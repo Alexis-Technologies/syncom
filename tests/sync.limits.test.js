@@ -37,6 +37,8 @@ describe('Hosting limits', () => {
       message: 'Push of 4 ops exceeds opsPerPush 3',
     });
     assert.deepStrictEqual(host.vector, {}, 'nothing applied');
+    // Counted at its rows, before one is unpacked: rows that are no op count too.
+    await assert.rejects(() => link.call('syncom/push', { ops: [1, 2, 3, 4] }), { code: 413, reason: 'OPS_PER_PUSH' });
     const answer = await link.call('syncom/push', { ops: packOps(ops('peer', 1, 3)) });
     assert.strictEqual(answer.applied, 3);
     const big = packOps(ops('peer', 4, 1, { text: 'x'.repeat(500) }));

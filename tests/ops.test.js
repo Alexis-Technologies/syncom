@@ -944,6 +944,20 @@ describe('ops module', () => {
 });
 
 describe('ops: a peer-shaped meta', () => {
+  it('should refuse a claim nested past the wire depth in wellFormed, never throw on it', () => {
+    const { wellFormed } = require('../src/shape.js');
+    let deep = {};
+    const top = deep;
+    for (let i = 0; i < 200_000; i++) {
+      deep.next = {};
+      deep = deep.next;
+    }
+    const write = { origin: 'peer', seq: 1, ts: 1, type: 'write', id: 'r', data: {} };
+    assert.strictEqual(wellFormed({ ...write, actor: top }), false);
+    assert.strictEqual(wellFormed({ ...write, from: top }), false);
+    assert.strictEqual(wellFormed({ ...write, actor: { name: 'alice' } }), true);
+  });
+
   it('should rebuild a merge meta in normalizeMeta from own keys and well-formed stamps alone', () => {
     const base = replay([op('set', 1, 'A', { data: { x: 1 } }), op('inc', 2, 'A', { seq: 2, key: 'n', value: 1 })]);
     const hostile = JSON.parse(

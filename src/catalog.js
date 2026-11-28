@@ -58,8 +58,9 @@ const valueOf = (data, path) => {
   if (isObject(data) && Object.hasOwn(data, path)) return data[path];
   const parts = partsOf(path);
   let value = data;
+  // Own keys only: `{ constructor: { $exists: true } }` once matched every record through the prototype.
   for (let i = 0; i < parts.length; i++) {
-    if (!isObject(value)) return undefined;
+    if (!isObject(value) || !Object.hasOwn(value, parts[i])) return undefined;
     value = value[parts[i]];
   }
   return value;

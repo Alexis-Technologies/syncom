@@ -597,7 +597,7 @@ op of it names as `prev`. The answer, from the run above:
 
 | Code | `reason` | When |
 | --- | --- | --- |
-| 400 | `BAD_HELLO` | No `node` |
+| 400 | `BAD_HELLO` | No `node`, or one that is no stream name (an `@`, a control character, past 128 characters) |
 | 400 | `PROTOCOL` | `version` is not this host's |
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
@@ -608,7 +608,8 @@ A refused hello reaches the dialer's `error` event with the code and is kept
 as `peers()[i].lastError`; the host is greeted again when the link
 reconnects, or after `enableNode(url, false)` and `true`. An answer without
 a node id is the dialer's `ALX_ERR_BAD_HELLO`. `schema` both ways is `{ version, hash }`
-— the node's schema version and the hash of its snapshot — or `null`; the
+— the node's schema version and the hash of its snapshot (a hash past 128 characters is none) — or `null`; `kinds`
+is read as at most 64 names of 128 characters; the
 host's `authorize` sees the dialer's, the dialer keeps the host's as
 `listNodes()[i].remote.schema`, and the `peer` and `hello` events carry it.
 The same version with another hash on the far side is **drift** (two builds
@@ -802,7 +803,9 @@ the first ones. `rowsPerQuery: Infinity` is no cap. A sealed (`encrypted:
 true`) record is never among the rows nor in a count: it is the key holder's
 alone. A `$regex` anywhere in the query is 400 `REGEX` unless the unit takes
 them (`unit({ query: { regex: 'safe' } })`: a pattern with no nested
-quantifier, backreference or lookaround; `regex: true`: any — a trusted
+quantifier, no quantified alternation, one unbounded quantifier and eight in
+all at most, no backreference or lookaround, run over a value's first 1 000
+characters; `regex: true`: any — a trusted
 peer's, since a pattern runs on the host's event loop). An entity or a query
 the cursor refuses is 400 `BAD_QUERY`. A caller that said no hello is 428
 `HELLO_FIRST` — unless the call carries one: `hello` is the [hello](#hello)'s

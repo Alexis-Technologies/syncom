@@ -1856,6 +1856,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A peer's query, op and hello are bounded before they are read** (the alexiskills review, E3; node-security).
+  - `unit({ query: { regex: 'safe' } })` passed `a*a*a*a*a*b`, `(a|aa)+$` and `.*.*.*x`: eleven characters held the
+    host's event loop for minutes. `safeRegex` now also refuses a quantified alternation, a second unbounded
+    quantifier (`*`, `+`, `{n,}`, `{n,m}` past 16) and more than eight quantifiers, and the host runs what passes over
+    a value's first 1 000 characters (`/a*b/` took four seconds over 100 000); the application's own queries read
+    values whole, and the query cache keys the two apart.
+  - A claim (`actor`, `from`) nested 200 000 deep made `wellFormed` throw `RangeError` where it never throws: its depth
+    is checked before its JSON is measured, and a push too deep to measure is past `bytesPerPush`.
+  - A push is counted at its rows before one is unpacked (`opsPerPush`, the rate); `hello`'s `node` must be a stream
+    name (an `@`, a control character, past 128 characters or `__proto__` is 400 `BAD_HELLO`); `kinds` is read as 64
+    names of 128 characters at most and a schema hash past 128 characters as none.
+  - A query's field path reads own keys alone: `{ constructor: { $exists: true } }` matched every record.
+  - A vector reads its own keys alone: a peer whose origin was `constructor` or `toString` never applied, and a
+    stream named `__proto__` is no stream.
+  - A validator's issues are kept to twenty, the rest said as one (`and 980 more`, code `truncated`).
+  - The relay's covered positions are a Set: the sorted array's insert and shift were O(n²) over a run held back.
 - **Two record ids that differ by case are two files on macOS and Windows** (the alexiskills review, node-fs-buffers).
   Both fold case by default, so `Abc` and `abc` were one file and one record's write was the other's; Windows also
   kept `con`, `nul`, `com1`… for devices and dropped a trailing dot. The files engine lays every id, key, tag and

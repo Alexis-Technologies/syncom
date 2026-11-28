@@ -310,7 +310,10 @@ const ENTRIES = [
     // 3.6 measured once ValidationError moved into the errors module it shares.
     // 4.0 with the canonical JSON in shape.js.
     // 4.6 with the log's stream index (a push and a merge pick by stream; 2026-10-27). 5, raised by name.
-    budget: 5.1,
+    // 5.15 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix,
+    // the claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (5.116 KB measured).
+    // 5.15, raised by measure.
+    budget: 5.15,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -538,7 +541,10 @@ const ENTRIES = [
   // alexiskills review, E1; 2026-11-28) (187.467 KB measured). 187.5, raised by measure.
   // 187.8 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
   // (the alexiskills review, E2; 2026-11-28) (187.782 KB measured). 187.8, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 187.8 },
+  // 188.25 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix,
+  // the claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (188.207 KB measured).
+  // 188.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 188.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -579,7 +585,10 @@ const ENTRIES = [
   // 44.1 with isQuotaError in the errors it shares with the core (sync-parity plan, S5). 44.5, raised by name.
   // 44.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (44.723 KB measured). 44.75, raised by name.
-  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 44.75 },
+  // 44.8 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix, the
+  // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (44.752 KB measured). 44.8,
+  // raised by measure.
+  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 44.8 },
   // The tree kind alone, with the fractional indexes a place is made of and
   // the argument checks it shares with the core (5.1 measured).
   // 5.5 with the field-name check unset shares with it (src/args.js).
@@ -609,7 +618,10 @@ const ENTRIES = [
     // 6.3 with the key pair read through a store (src/engine.js kvNamespace/fsiNamespace; engines plan, E1.3). 6.5, raised by name.
     // 6.6 with the engines' shared errors beside the contract (src/engine.js unreadableRecord, eexist; review №5 M-4). 6.75, raised by name.
     // 6.8 with isQuotaError in the errors it shares with the core (sync-parity plan, S5); was 6.75. 7, raised by name.
-    budget: 7.15,
+    // 7.2 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix, the
+    // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (7.162 KB measured). 7.2,
+    // raised by measure.
+    budget: 7.2,
   },
   // The chain: the blocks, SHA-256 through Web Crypto, the plugin. 2.9 with the digest module's SHA-256 in JavaScript,
   // which the chain does not call (a browser split of its own was not worth 0.4 KB). 3, raised by name.
@@ -710,7 +722,10 @@ const ENTRIES = [
   // place of array destructuring, the helpers the lint split out (34.591 KB measured). 34.65, raised by name.
   // 34.7 with the error classes of alexiskills 1.2 (2026-11-27): the code and the fields in the options,
   // `(message, { code, ...fields })`, at every construction (34.653 KB measured). 34.7, raised by name.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 34.7 },
+  // 35 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix, the
+  // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (34.969 KB measured). 35,
+  // raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -732,7 +747,10 @@ const ENTRIES = [
     // 8.6 with a migration that writes what the lens changed (migrateRecord: the record compared name by name, a
     // rename told by its value) — src/compose.js rides along, which an app bundle shares with the core
     // (2026-11-16). 8.6, raised by name.
-    budget: 8.8,
+    // 8.85 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix,
+    // the claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (8.827 KB measured).
+    // 8.85, raised by measure.
+    budget: 8.85,
   },
   // The OpenTelemetry adapter: the tracer and meter resolved, the instruments, the gauges.
   // 4.1 with nine instruments more — the query cache, live changes, plans, bulk rows, pipeline turns and lag, cleanup, dumps, named inserts (review №6, E7; 2026-11-02). 4.5, raised by name.
@@ -767,7 +785,10 @@ const ENTRIES = [
   // 17.0 with a live run delivering a row that stayed as the copy it was, nearest() streamed into its sink, the
   // cache bounded by rows and the key built once (review №6, E5.2–E5.3; 2026-11-02). 17.5, raised by name.
   // 17.5 with the sealed records joining a cursor's candidates (sync-parity plan, S5); was 17.5. 18, raised by name.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18 },
+  // 18.05 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix, the
+  // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (18.031 KB measured). 18.05,
+  // raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.05 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.

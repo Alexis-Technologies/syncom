@@ -42,8 +42,14 @@ const hasControl = (value) => {
   }
   return false;
 };
+// Never `__proto__`: a stream's name is a key of every vector, and that one would set the vector's prototype.
 const isStreamName = (value) =>
-  typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('@') && !hasControl(value);
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= 128 &&
+  value !== '__proto__' &&
+  !value.includes('@') &&
+  !hasControl(value);
 
 // A node id is its Ed25519 public key: 32 bytes as 43 base64url characters.
 // The last character carries two bits of key and four of padding, so only
@@ -156,7 +162,8 @@ const isClaim = (value) => {
   const type = typeof value;
   if (type === 'string') return value.length <= MAX_ACTOR;
   if (type === 'number' || type === 'boolean') return true;
-  return type === 'object' && JSON.stringify(value).length <= MAX_ACTOR;
+  // How deep first: JSON.stringify recurses, and a claim 200 000 levels deep threw where wellFormed never throws.
+  return type === 'object' && nestsWithin(value, MAX_WIRE_DEPTH) && JSON.stringify(value).length <= MAX_ACTOR;
 };
 
 const wellFormed = (op) =>

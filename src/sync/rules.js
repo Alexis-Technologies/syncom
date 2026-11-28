@@ -121,14 +121,22 @@ const grant = (asked, granted) => {
 // reports them, marks the host behind and pushes again from the vector at
 // the next sign of life on the link (`#recover` in src/sync/manager.js).
 const encoder = new TextEncoder();
-const limit = (otel, state, args, ops, limits) => {
+const limit = (otel, state, args, limits) => {
   const { opsPerPush, bytesPerPush, opsPerSecond } = limits;
-  if (opsPerPush !== undefined && ops.length > opsPerPush) {
+  // A row a packed op: counted before one is unpacked (a push that is no list unpacks to none).
+  const count = Array.isArray(args?.ops) ? args.ops.length : 0;
+  if (opsPerPush !== undefined && count > opsPerPush) {
     otel.recordLimited('ops');
-    throw coded(`Push of ${ops.length} ops exceeds opsPerPush ${opsPerPush}`, 413, 'OPS_PER_PUSH');
+    throw coded(`Push of ${count} ops exceeds opsPerPush ${opsPerPush}`, 413, 'OPS_PER_PUSH');
   }
   if (bytesPerPush !== undefined) {
-    const bytes = encoder.encode(JSON.stringify(args?.ops ?? null)).length;
+    // Too deep to measure (JSON.stringify recurses) is past any bound.
+    let bytes = Infinity;
+    try {
+      bytes = encoder.encode(JSON.stringify(args?.ops ?? null)).length;
+    } catch {
+      // A value nested past the stack: past bytesPerPush, refused below.
+    }
     if (bytes > bytesPerPush) {
       otel.recordLimited('bytes');
       throw coded(`Push of ${bytes} bytes exceeds bytesPerPush ${bytesPerPush}`, 413, 'BYTES_PER_PUSH');
@@ -139,11 +147,11 @@ const limit = (otel, state, args, ops, limits) => {
     const bucket = (state.bucket ??= { tokens: opsPerSecond, at });
     bucket.tokens = Math.min(opsPerSecond, bucket.tokens + ((at - bucket.at) / 1000) * opsPerSecond);
     bucket.at = at;
-    if (ops.length > bucket.tokens) {
+    if (count > bucket.tokens) {
       otel.recordLimited('rate');
-      throw coded(`Rate limited: ${ops.length} ops over opsPerSecond ${opsPerSecond}`, 429, 'OPS_PER_SECOND');
+      throw coded(`Rate limited: ${count} ops over opsPerSecond ${opsPerSecond}`, 429, 'OPS_PER_SECOND');
     }
-    bucket.tokens -= ops.length;
+    bucket.tokens -= count;
   }
 };
 

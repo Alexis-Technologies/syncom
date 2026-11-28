@@ -114,16 +114,20 @@ const keyScope = (key) => {
   return scope === BOOT_SCOPE ? null : scope;
 };
 
+// The seq a vector holds for a stream, by its own keys alone: a peer's origin `constructor` or `toString` once read
+// the prototype's function there, and that stream never applied.
+const seqAt = (vector, key) => (Object.hasOwn(vector, key) ? vector[key] : 0);
+
 // Whether an op is news to a node holding `vector`.
-const vectorHas = (vector, op) => (vector[opKey(op)] ?? 0) >= op.seq;
+const vectorHas = (vector, op) => seqAt(vector, opKey(op)) >= op.seq;
 
 // The op is the next one expected from its origin in its scope.
-const vectorNext = (vector, op) => (vector[opKey(op)] ?? 0) + 1 === op.seq;
+const vectorNext = (vector, op) => seqAt(vector, opKey(op)) + 1 === op.seq;
 
 // Mutates: records that `op` has been applied.
 const vectorAdvance = (vector, op) => {
   const key = opKey(op);
-  if ((vector[key] ?? 0) < op.seq) vector[key] = op.seq;
+  if (seqAt(vector, key) < op.seq) vector[key] = op.seq;
   return vector;
 };
 

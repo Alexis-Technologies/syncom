@@ -228,13 +228,14 @@ class SharedHub {
   #stopWait;
   #token = token();
   // The relay: the ops of this tick with their log positions, the chain every append runs on, the watermark (the
-  // last position every op at or below which is in the topic; 0 for none), the positions above it that are (sorted),
-  // and the recovery after a failed append.
+  // last position every op at or below which is in the topic; 0 for none), the positions above it that are (a Set:
+  // a sorted array's insert and shift were O(n) each, O(n²) over a run held back by one position the peers' traffic
+  // grows), and the recovery after a failed append.
   #buffer = [];
   #flushQueued = false;
   #appending = Promise.resolve();
   #appendedSeq = 0;
-  #covered = [];
+  #covered = new Set();
   #behind = false;
   #backoff = 0;
   #recoverTimer = null;
@@ -382,7 +383,7 @@ class SharedHub {
       running: this.#running,
       cursor: { ...this.#cursor },
       appended: this.#watermark(),
-      covered: this.#covered.length,
+      covered: this.#covered.size,
       behind: this.#behind,
       stuck: { ...this.#stuck },
       retrying: { ...this.#retrying },
@@ -508,25 +509,14 @@ class SharedHub {
   // reaches it — then the watermark moves over it (`#advance`). An op whose position the log holds but that was
   // never offered would hold the watermark; the recovery sets it straight from what the log holds.
   #cover(seq) {
-    if (seq <= this.#appendedSeq) return;
-    const list = this.#covered;
-    let low = 0;
-    let high = list.length;
-    while (low < high) {
-      const mid = (low + high) >>> 1;
-      if (list[mid] < seq) low = mid + 1;
-      else high = mid;
-    }
-    if (low < list.length && list[low] === seq) return;
-    list.splice(low, 0, seq);
+    if (seq <= this.#appendedSeq || this.#covered.has(seq)) return;
+    this.#covered.add(seq);
     this.#advance();
   }
 
   #advance() {
-    const list = this.#covered;
     let moved = false;
-    while (list.length > 0 && list[0] === this.#appendedSeq + 1) {
-      list.shift();
+    while (this.#covered.delete(this.#appendedSeq + 1)) {
       this.#appendedSeq++;
       moved = true;
     }
@@ -537,10 +527,9 @@ class SharedHub {
   #reached(seq) {
     if (seq <= this.#appendedSeq) return;
     this.#appendedSeq = seq;
-    const list = this.#covered;
-    let kept = 0;
-    while (kept < list.length && list[kept] <= seq) kept++;
-    if (kept > 0) list.splice(0, kept);
+    for (const covered of this.#covered) {
+      if (covered <= seq) this.#covered.delete(covered);
+    }
     this.#saveCursor();
   }
 

@@ -129,6 +129,10 @@ const comparison = (op, expected) => {
   };
 };
 
+// A pattern a host took from the wire under `regex: 'safe'` carries the length of a value it reads (src/query/
+// safe-regex.js boundRegex): a registry symbol, so no require and no JSON sets it.
+const PREFIX = Symbol.for('syncom.regexPrefix');
+
 const regexOf = (expected, options) => {
   const flags = (options ?? (expected instanceof RegExp ? expected.flags : '')).replaceAll(/[gy]/g, '');
   const source = expected instanceof RegExp ? expected.source : expected;
@@ -198,7 +202,9 @@ const compileField = (path, condition, depth = 0) => {
       tests.push((value) => (value !== undefined) === expected);
     } else if (op === '$regex') {
       const regex = regexOf(expected, options);
-      const hit = (value) => typeof value === 'string' && regex.test(value);
+      const prefix = expected instanceof RegExp ? (expected[PREFIX] ?? Infinity) : Infinity;
+      const hit = (value) =>
+        typeof value === 'string' && regex.test(value.length > prefix ? value.slice(0, prefix) : value);
       tests.push((value) => {
         if (!Array.isArray(value)) return hit(value);
         for (let i = 0; i < value.length; i++) {

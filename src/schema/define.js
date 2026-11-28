@@ -73,13 +73,21 @@ const toIssue = (issue) => {
   return typeof code === 'string' ? { path, message, code } : { path, message };
 };
 
+// The issues an error carries at most: a validator collects every one (a peer's record of a thousand wrong items
+// once made a thousand, built, logged and emitted per op), and what passes the bound is one issue that says how many.
+const MAX_ISSUES = 20;
+
 const toIssues = (issues) => {
   if (!Array.isArray(issues) || issues.length === 0) return [{ path: [], message: 'invalid' }];
   const out = [];
+  let more = 0;
   for (let i = 0; i < issues.length; i++) {
     // A hole is no issue, as the `map` this loop replaced skipped it; holes alone are a failure saying nothing.
-    if (i in issues) out.push(toIssue(issues[i]));
+    if (!(i in issues)) continue;
+    if (out.length < MAX_ISSUES) out.push(toIssue(issues[i]));
+    else more++;
   }
+  if (more > 0) out.push({ path: [], message: `and ${more} more`, code: 'truncated' });
   return out.length > 0 ? out : [{ path: [], message: 'invalid' }];
 };
 

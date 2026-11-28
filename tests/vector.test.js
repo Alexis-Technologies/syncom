@@ -5,6 +5,21 @@ const assert = require('node:assert/strict');
 const vector = require('../src/vector.js');
 
 describe('vector module', () => {
+  it('should read a vector by its own keys alone: an origin named constructor or toString applies, __proto__ is no stream', () => {
+    const { isStreamName } = require('../src/shape.js');
+    const held = {};
+    for (const origin of ['constructor', 'toString', 'hasOwnProperty']) {
+      const op = { origin, seq: 1 };
+      assert.strictEqual(vector.vectorHas(held, op), false, origin);
+      assert.strictEqual(vector.vectorNext(held, op), true, origin);
+      vector.vectorAdvance(held, op);
+      assert.strictEqual(vector.vectorNext(held, { origin, seq: 2 }), true, origin);
+    }
+    assert.deepStrictEqual(held, { constructor: 1, toString: 1, hasOwnProperty: 1 });
+    assert.strictEqual(isStreamName('__proto__'), false);
+    assert.strictEqual(isStreamName('constructor'), true);
+  });
+
   it('should tell behind, ahead, equal or concurrent with compareVectors', () => {
     assert.strictEqual(vector.compareVectors({ a: 1 }, { a: 1 }), 0);
     assert.strictEqual(vector.compareVectors({}, {}), 0);

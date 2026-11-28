@@ -154,7 +154,9 @@ const hello = (host) => (context, args) => greet(host, context, args, true);
 
 const greet = async (host, context, args, keep) => {
   const { storage } = host;
-  if (!args || typeof args.node !== 'string') throw refuse(host, 'hello needs a node id', 400, 'BAD_HELLO');
+  // A node id is a stream name (no `@`, no control character, 128 characters at most): it goes into the session,
+  // the events, the logs and every op's `via` — a peer's text of any size and shape once went there as it came.
+  if (!args || !isStreamName(args.node)) throw refuse(host, 'hello needs a node id', 400, 'BAD_HELLO');
   if (args.version !== undefined && args.version !== PROTOCOL) {
     throw refuse(host, `Unsupported protocol ${args.version}`, 400, 'PROTOCOL', args.node);
   }
@@ -255,8 +257,9 @@ const push = (host) => async (context, args) => {
   const state = peerOf(host, context, 'push');
   const { node, scopes } = state;
   if (!host.allow.push) throw refuseCall(host, 'push', 'This host takes no pushes', 403, 'READ_ONLY', node);
+  // The bounds before a row is read: an oversized push is refused at its length, never unpacked first.
+  limit(host.otel, state, args, limits);
   const ops = unpackOps(args?.ops);
-  limit(host.otel, state, args, ops, limits);
   // The scopes hello granted bound what a peer writes here, not only what
   // it reads: an op outside them is refused before anything sees it. No
   // stream is harmed — seqs run per scope, and a dialer that honours its

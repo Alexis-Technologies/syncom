@@ -222,6 +222,16 @@ describe('SyncomError', () => {
     });
   });
 
+  it('should refuse a hello whose node id is no stream name with BAD_HELLO', async (t2) => {
+    const other = await openTemp(t2, { logger: false, sync: { autoStart: false } });
+    const link = new MemoryLink(other.sync.unit({ access: 'public' }));
+    // A node id is a stream name: no `@`, no control character, 128 characters at most, never `__proto__`.
+    for (const node of ['a@b', 'line\nbreak', 'x'.repeat(129), '__proto__', '', 42]) {
+      await assert.rejects(() => link.call('syncom/hello', { node, version: 1 }), { code: 400, reason: 'BAD_HELLO' });
+    }
+    assert.strictEqual((await link.call('syncom/hello', { node: 'peer', version: 1 })).node, other.nodeId);
+  });
+
   it('should refuse at the host with a numeric code on the wire and a reason beside it', async (t2) => {
     const refusals = [];
     const logger = { debug() {}, info() {}, warn: (entry) => refusals.push(entry), error() {} };

@@ -528,7 +528,7 @@ option sits beside `sync` on `createDatabase()`, not inside it.
 | `tracked` | built in | wrpc's `tracked()`; the built-in produces the same shape |
 | `meta` | — | Copied onto every procedure, for a wrpc `onRequest` hook to read as `context.procedure.meta` |
 | `prove` | `true` under `signatures: 'require'` | Ask every peer to prove it holds the key that is its node id: hello answers a `challenge`, the peer signs it (`syncom/prove`, the dialer does so by itself), and until then push, snapshot, changes, query, count and blob are 403 `UNPROVEN` (a bad signature 403 `BAD_PROOF`). Needs the signing plugin |
-| `query` | `false` | Serve `query` and `count`: a thin client's read of this host's records through the query plugin, in its scopes, within `limits.rowsPerQuery`; never a sealed record. `true` is `{ regex: false }` (a `$regex` from the wire is 400 `REGEX`); `{ regex: 'safe' }` takes a pattern with no nested quantifier, backreference or lookaround; `{ regex: true }` any. A call may carry its hello (`hello: { node, token, scopes }`) for a stateless transport |
+| `query` | `false` | Serve `query` and `count`: a thin client's read of this host's records through the query plugin, in its scopes, within `limits.rowsPerQuery`; never a sealed record. `true` is `{ regex: false }` (a `$regex` from the wire is 400 `REGEX`); `{ regex: 'safe' }` takes a pattern with no nested quantifier, no quantified alternation, one unbounded quantifier (and eight in all) at most, no backreference or lookaround, run over a value's first 1 000 characters; `{ regex: true }` any. A call may carry its hello (`hello: { node, token, scopes }`) for a stateless transport |
 | `allow` | `{ push: true, changes: true, snapshot: true, blob: 'named' }` | Which procedures this unit serves: `push` off is 403 `READ_ONLY`, `snapshot`, `changes` or `blob` off 403 `NOT_SERVED`. `blob` `'named'` (`true`) serves a digest only to a peer that names a live record in its scopes holding it; `'any'` by digest alone |
 | `presence` | `{ timeout: 30000, rate: 20, max: 1024 }` | The unit's inbound event `on.presence`: a peer's [presence](../guide/presence) update — its own node's, of a scope it asked for, at most `rate` a second, signed under `'require'` — relayed to the scope's room; the host keeps the newest state per node (`max` per scope, for `timeout` ms) and hands them to a newcomer at hello |
 
@@ -1095,8 +1095,10 @@ deeper is a `TypeError`. A field name is not checked: a name no record has match
 the application's: a pattern runs on this node's event loop, and a pathological one (`^(a+)+$` over a long
 string) runs for minutes — so a host serving queries to peers (`unit({ query })`, see
 [`unit()` options](#unit-options)) refuses a `$regex` from the wire unless told to take them, `'safe'`
-letting through what `safeRegex` passes (no nested quantifier, no backreference, no lookaround — the
-shape, not a proof).
+letting through what `safeRegex` passes (no nested quantifier, no quantified alternation, at most one
+unbounded quantifier and eight in all, no backreference, no lookaround — the shape, not a proof) and running
+it over a value's first 1 000 characters: what passes is at worst quadratic in what it reads, and `/a*b/` took
+four seconds over 100 000 characters.
 
 The sort order of `order()`/`desc()` is one order for every value: nothing (`null`, absent) first, then
 booleans, numbers, strings; arrays and objects stay where they were. A result has one order — the keys,

@@ -2756,7 +2756,7 @@
         },
         "remoteQuery": {
           "mark": "✅",
-          "text": "`unit({ query: true | { regex } })`: `syncom/query` and `syncom/count` — a Mango query over an entity, sort keys, a window — the rows in the peer's scopes, walked until the window is full or `limits.rowsPerQuery` rows were read (`capped` says so); never a sealed record; a `$regex` from the wire refused unless the unit takes them (`'safe'` rejects nested quantifiers, backreferences and lookarounds); a thin client over plain HTTP carries its hello in the call; live results = ask again on `changes`",
+          "text": "`unit({ query: true | { regex } })`: `syncom/query` and `syncom/count` — a Mango query over an entity, sort keys, a window — the rows in the peer's scopes, walked until the window is full or `limits.rowsPerQuery` rows were read (`capped` says so); never a sealed record; a `$regex` from the wire refused unless the unit takes them (`'safe'` rejects nested quantifiers, quantified alternations, a second unbounded quantifier, backreferences and lookarounds, and reads a value's first 1 000 characters); a thin client over plain HTTP carries its hello in the call; live results = ask again on `changes`",
           "source": "src/sync/reads.js (query, count, walkScoped, regexRefusal); src/query/safe-regex.js; tests/sync.rules.test.js; tests/wrpc.integration.test.js; docs/guide/replication-websocket.md; docs/reference/wire.md#query-and-count",
           "detail": "A REST face is wrpc's (its express/fastify adapters over the same procedures)."
         },

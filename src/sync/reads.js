@@ -9,7 +9,7 @@
 
 const { refuseCall, peerOf, grant } = require('./rules.js');
 const { ATTACHMENTS_FIELD } = require('./protocol.js');
-const { safeRegex } = require('../query/safe-regex.js');
+const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { inScope } = require('../scope.js');
 const { isPlainObject, own } = require('../shape.js');
 const { CURSOR, DB, SOURCE } = require('../symbols.js');
@@ -70,6 +70,27 @@ const regexRefusal = (query, mode) => {
   return null;
 };
 
+// A query whose every `$regex` (a string, with its `$options`) is compiled under the bound of src/query/safe-regex.js:
+// matched over a value's first characters alone. A copy, the peer's query left as it is; called once
+// `regexRefusal` has bounded its size (a recursion at most MAX_QUERY_NODES deep). A malformed `$options` is left for
+// the cursor to refuse.
+const boundRegexes = (value) => {
+  if (Array.isArray(value)) {
+    const out = [];
+    for (let i = 0; i < value.length; i++) out.push(boundRegexes(value[i]));
+    return out;
+  }
+  if (!isPlainObject(value)) return value;
+  const options = value.$options;
+  const isPattern = typeof value.$regex === 'string' && (options === undefined || typeof options === 'string');
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (isPattern && key === '$options') continue;
+    out[key] = isPattern && key === '$regex' ? boundRegex(value.$regex, options ?? '') : boundRegexes(value[key]);
+  }
+  return out;
+};
+
 // `query` and `count` (`unit({ query: true })`): a thin client's read of this host's records through the query
 // plugin — `{ entity, query, order, limit, offset }` — the rows narrowed to the peer's scopes (as the host scopes a
 // record, the scope function reading the row; one it throws on is left out) and capped by `limits.rowsPerQuery`.
@@ -87,8 +108,10 @@ const cursorOf = (host, args, procedure, state) => {
   if (refused !== null) throw refuseCall(host, procedure, refused, 400, 'REGEX', state.node);
   let cursor = null;
   try {
+    // A safe pattern is at worst quadratic in what it reads: it reads a value's first characters alone.
+    const asked = host.query.regex === 'safe' ? boundRegexes(query) : query;
     // Through the seam as it is: the collection's sealed records are the key holder's and never a peer's.
-    cursor = host.storage[CURSOR](args.entity, query);
+    cursor = host.storage[CURSOR](args.entity, asked);
     if (Array.isArray(args.order)) {
       for (let i = 0; i < args.order.length; i++) {
         const key = args.order[i];

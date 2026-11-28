@@ -21,6 +21,16 @@ const standard = (validate) => ({ '~standard': { version: 1, vendor: 'test', val
 const typeError = (message) => ({ name: 'ArgumentError', message });
 
 describe('ValidationError', () => {
+  it('should keep twenty issues at most, the rest said as one', () => {
+    const many = [];
+    for (let i = 0; i < 1000; i++) many.push({ path: ['items', i], message: 'Expected a number' });
+    const issues = toIssues(many);
+    assert.strictEqual(issues.length, 21);
+    assert.deepStrictEqual(issues[19], { path: ['items', 19], message: 'Expected a number' });
+    assert.deepStrictEqual(issues[20], { path: [], message: 'and 980 more', code: 'truncated' });
+    assert.strictEqual(toIssues(many.slice(0, 20)).length, 20, 'twenty are kept whole');
+  });
+
   it('should name the entity and the first issue, and count the rest', () => {
     const issues = [
       { path: ['title'], message: 'is required', code: 'required' },

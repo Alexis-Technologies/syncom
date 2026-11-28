@@ -906,6 +906,36 @@ describe('Rules on the host and on the dialer', () => {
     assert.throws(() => host.sync.unit({ query: 'yes' }), { name: 'ArgumentError' });
   });
 
+  it('should run a safe $regex from the wire over the first thousand characters of a value, the application’s own over all of it', async (t2) => {
+    const host = await createStorage(t2, 'HP', { schema: { entities: { Doc: {} } }, sync: {} });
+    const long = `${'x'.repeat(2000)}needle`;
+    await host.insert({ $type: 'Doc', body: long });
+    await host.insert({ $type: 'Doc', body: 'a needle near the start' });
+    const link = new MemoryLink(host.sync.unit({ access: 'public', query: { regex: 'safe' } }));
+    await link.call('syncom/hello', { node: 'thin', version: 1 });
+    const wire = await link.call('syncom/query', {
+      entity: 'Doc',
+      query: { body: { $regex: 'needle', $options: 'i' } },
+    });
+    assert.deepStrictEqual(
+      wire.rows.map((row) => row.body),
+      ['a needle near the start'],
+      'past the thousandth character a peer’s pattern reads nothing',
+    );
+    // The application's own query reads the whole value, and a cached result of one is never the other's.
+    const local = await host.Doc.select({ body: { $regex: 'needle' } }).fetch();
+    assert.strictEqual(local.length, 2);
+    const again = await link.call('syncom/count', { entity: 'Doc', query: { body: { $regex: 'needle' } } });
+    assert.deepStrictEqual(again, { count: 1, capped: false });
+    // A malformed pattern or flag is the peer's mistake: 400, never a throw on the host.
+    await assert.rejects(
+      () => link.call('syncom/query', { entity: 'Doc', query: { body: { $regex: 'a', $options: 'q' } } }),
+      (error) => error.code === 400,
+    );
+    const { MATCHED_PREFIX } = require('../src/query/safe-regex.js');
+    assert.strictEqual(MATCHED_PREFIX, 1000);
+  });
+
   it('should walk the cursor of a scoped query until the window is full or the read budget is spent: a tenant past the first rows reads its rows; capped says when the budget ended it', async (t2) => {
     const schema = { entities: { Task: { index: ['n'] } } };
     const tenantOf = (id, data) => data.tenant ?? '*';

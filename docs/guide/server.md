@@ -121,7 +121,8 @@ window, limited to the caller's scopes and to `limits.rowsPerQuery` rows (500 un
 scoped caller the budget counts the rows the host reads, and the answer says `capped: true` when the
 budget ran out before the window was full. Records stored [encrypted](./encryption) are never served.
 A `$regex` from the wire is refused with 400 unless you allow it: `query: { regex: 'safe' }` takes
-patterns without nested quantifiers, backreferences or lookarounds, and `query: { regex: true }` takes
+patterns without nested quantifiers, quantified alternations, backreferences or lookarounds and with one
+unbounded quantifier at most, matched over the first 1 000 characters of a value, and `query: { regex: true }` takes
 any, which you should reserve for peers you trust, since a pattern runs on the host's event loop. For
 live results, dial over Server-Sent Events instead and keep a replica ([WebSocket](./replication-websocket)
 covers the transports).

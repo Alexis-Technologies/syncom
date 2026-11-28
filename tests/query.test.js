@@ -16,6 +16,13 @@ const rows = [
 const ids = (query) => rows.filter(compileQuery(query)).map((row) => row.id);
 
 describe('compileQuery', () => {
+  it('should read a field path by own keys alone: constructor, toString and __proto__ are no field of a record', () => {
+    assert.deepStrictEqual(ids({ constructor: { $exists: true } }), []);
+    assert.deepStrictEqual(ids({ 'meta.constructor': { $exists: true } }), []);
+    assert.deepStrictEqual(ids({ 'meta.toString': { $exists: true } }), []);
+    assert.deepStrictEqual(ids({ 'tags.length': 0 }), ['c'], 'an array’s own length is its own');
+  });
+
   it('should match equality on bare values, dotted paths, and arrays as sets of elements or as values', () => {
     assert.deepStrictEqual(ids({ n: 2 }), ['b']);
     assert.deepStrictEqual(ids({ s: 'apple', b: true }), ['a']);
@@ -220,28 +227,26 @@ describe('Cursor over a fake source', () => {
 });
 
 describe('query guards', () => {
-  it('should refuse nested quantifiers, backreferences and lookarounds in safeRegex, and take the rest', () => {
+  it('should refuse nested quantifiers, quantified alternations, two unbounded quantifiers, backreferences and lookarounds in safeRegex, and take the rest', () => {
     const { safeRegex } = require('../src/query/safe-regex.js');
-    // The shape of the pattern is judged, never its meaning: a quantified group with a quantifier inside, a
-    // backreference, a lookaround is refused; the rest passes — an overlapping alternation under a quantifier
-    // (`(a|aa)*`) among it, which is why `regex: true` stays a trusted peer's and 'safe' is a door, not a proof.
+    // The shape of the pattern is judged, never its meaning: what passes is at worst quadratic in what it reads,
+    // and a host reads a value's first thousand characters alone with it.
     for (const source of [
       '^al.*a$',
-      'a+b*c?',
+      'a+bc?',
       '(ab)+c',
-      '(a|b)*',
-      '(a|aa)*',
+      '(foo|bar)baz',
       '[a+]+',
       '\\(+\\)',
       'a{2,3}b{1,}',
-      '(a+)b+',
+      'a{1,16}b+',
       '(?:ab)+',
       '(?<n>ab)+',
       'a(?:b)?',
       '^T-[12]$',
       'x{',
-      '(a+)(b+)',
       '(a+)',
+      'colou?r',
     ]) {
       assert.strictEqual(safeRegex(source), true, source);
     }
@@ -261,6 +266,18 @@ describe('query guards', () => {
       '((a+)b)+',
       'a\\',
       '(a+)+?',
+      // An alternation under a quantifier, nested or not.
+      '(a|b)*',
+      '(a|aa)*',
+      '(x(a|aa))*',
+      // Two unbounded quantifiers, a bounded one past 16 counted as one: a power more each.
+      'a*a*a*a*a*b',
+      '.*.*.*x',
+      'a+b*c?',
+      '(a+)(b+)',
+      'a{1,100}b+',
+      // Past eight quantifiers in all.
+      'a?a?a?a?a?a?a?a?a?',
     ]) {
       assert.strictEqual(safeRegex(source), false, source);
     }

@@ -15,11 +15,15 @@ const MAX = 100;
 const MAX_ROWS = 10_000;
 const HOLE = Object.freeze({ $hole: true });
 
-// A RegExp has no JSON of its own: keyed by its source and flags. An `undefined` value has none either, and
-// `{ f: undefined }` asks for a field missing where `{}` asks nothing: keyed as what it is, never dropped.
+// A RegExp has no JSON of its own: keyed by its source, its flags and the length of a value it reads (a host's
+// pattern from the wire, src/query/safe-regex.js — never the same result as the application's own). An `undefined`
+// value has none either, and `{ f: undefined }` asks for a field missing where `{}` asks nothing: keyed as what it is.
+const PREFIX = Symbol.for('syncom.regexPrefix');
 const replacer = (key, value) => {
   if (value === undefined) return { $undefined: true };
-  return value instanceof RegExp ? { $regex: value.source, $options: value.flags } : value;
+  return value instanceof RegExp
+    ? { $regex: value.source, $options: value.flags, $prefix: value[PREFIX] ?? null }
+    : value;
 };
 
 // A value with its object keys sorted at every depth, as text: `{ a, b }` and `{ b, a }` are one query.
