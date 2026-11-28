@@ -1536,11 +1536,15 @@ class Replication extends Emitter {
         conflicts[i] = null;
         continue;
       }
+      // A record that cannot be read here (a read hook, the lens, the database closing) is no record gone: read as
+      // `null`, a `resolve` that answers null for "deleted here" once deleted it and pushed the deletion. Parked.
       let local = null;
       try {
         local = plain(await this.#db.get(row.id));
-      } catch {
-        local = null;
+      } catch (error) {
+        this.#park(row.id, { code: error?.code ?? 'read', message: error?.message ?? `${error}` });
+        conflicts[i] = null;
+        continue;
       }
       decided.push(await this.#decide(row.id, local, remote));
     }

@@ -23,6 +23,28 @@ const { ArgumentError } = require('../argument-errors.js');
 const DEFAULT_LONGPOLL = 60_000;
 // A long poll the server never answers (a proxy holding the connection) is given up after the wait and this much.
 const LONGPOLL_GRACE = 10_000;
+// A long poll that fails is asked again after a pause that grows — a second, doubled up to a minute, ±25 % — and one
+// the database answers with a status that will not change (401, 403, 404: the credentials, the database gone) ends
+// the stream: `END`, and the connector's own backoff and `error` event take it from there. It once asked every
+// second for ever and said nothing.
+const PAUSE = 1000;
+const MAX_PAUSE = 60_000;
+const isFinal = (error) => {
+  const status = error?.statusCode;
+  return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+};
+// A pause the stream's stop cuts short, its listener let go of either way; a timer that keeps no process alive.
+const pauseFor = (ms, signal) =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener('abort', done, { once: true });
+  });
 
 const strip = (doc) => {
   const data = {};
@@ -130,6 +152,7 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
         let since = checkpoint;
         let stopped = false;
         const controller = new AbortController();
+        let pause = 0;
         const loop = async () => {
           for (;;) {
             if (stopped) return;
@@ -137,16 +160,21 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
               const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(longpoll + LONGPOLL_GRACE)]);
               const page = await changes(since, 100, { feed: 'longpoll', signal });
               if (stopped) return;
+              pause = 0;
               since = page.checkpoint;
               if (page.documents.length > 0) emit(page);
-            } catch {
+            } catch (error) {
               if (stopped) return;
-              // Asked again after a pause: a long poll that fails is the network's business.
-              await new Promise((resolve) => setTimeout(resolve, 1000));
+              if (isFinal(error)) {
+                stopped = true;
+                return void emit('END');
+              }
+              pause = pause === 0 ? PAUSE : Math.min(pause * 2, MAX_PAUSE);
+              await pauseFor(pause * (0.75 + Math.random() / 2), controller.signal);
             }
           }
         };
-        loop();
+        void loop();
         return () => {
           stopped = true;
           controller.abort();

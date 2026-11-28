@@ -1856,6 +1856,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Connectors** (the alexiskills review, E4; node-data-access, error-handling).
+  - The MongoDB adapter laid a record's data over its own fields, so a record holding `_rev`, `_updated` or `_deleted`
+    wrote them as given — every connector's checkpoint pushed into the future, a live document made a tombstone every
+    puller deleted, the compare-and-set broken. The adapter's fields now go last over the data without them.
+  - A conflict whose record cannot be read here (a read hook, the lens, the database closing) is parked: read as
+    `null`, a `resolve` that answers `null` deleted the record and pushed the deletion.
+  - CouchDB's long poll asked again every second for ever and said nothing, a 401 included: it pauses a second doubled
+    up to a minute (±25 %), cut short by the stream's stop, and a 4xx that will not change ends the stream (`END`), so
+    the connector's backoff and `error` event take over. A drive's probe ends the same way, and neither timer keeps a
+    process alive.
+
 - **A peer's query, op and hello are bounded before they are read** (the alexiskills review, E3; node-security).
   - `unit({ query: { regex: 'safe' } })` passed `a*a*a*a*a*b`, `(a|aa)+$` and `.*.*.*x`: eleven characters held the
     host's event loop for minutes. `safeRegex` now also refuses a quantified alternation, a second unbounded

@@ -487,6 +487,48 @@ describe('Connectors', () => {
     assert.deepStrictEqual(unhandled, []);
   });
 
+  it('should park a conflict whose record cannot be read here, never take it for a record gone: resolve answering null deletes nothing', async (t2) => {
+    const backend = createFakeBackend();
+    let failing = false;
+    const hooks = {
+      afterRead: () => {
+        if (failing) throw new Error('the read hook is down');
+      },
+    };
+    const a = await open(t2, 'A', { hooks });
+    // The record reads again only once the backend answered the push with a conflict.
+    const handlers = backend.handlers();
+    const push = handlers.push.handler;
+    handlers.push = {
+      ...handlers.push,
+      handler: async (rows) => {
+        const answer = await push(rows);
+        if (answer.length > 0) failing = true;
+        return answer;
+      },
+    };
+    const replication = replicate(a, {
+      name: 'main',
+      collection: 'Task',
+      ...handlers,
+      retryTime: 50,
+      resolve: () => null,
+    });
+    t2.after(() => replication.cancel().catch(() => {}));
+    const refused = [];
+    replication.on('refused', (event) => refused.push(event));
+    await replication.awaitInitialReplication();
+    const id = await a.insert({ $type: 'Task', title: 'v1', n: 1 });
+    await replication.awaitInSync();
+    backend.set(id, { title: 'backend v2', n: 2 });
+    await a.Task.update(id, { title: 'A v2' });
+    await waitUntil(() => replication.stats().parked === 1, { timeout: 5000 });
+    failing = false;
+    assert.deepStrictEqual(backend.read(id), { title: 'backend v2', n: 2 }, 'nothing deleted at the backend');
+    assert.deepStrictEqual(await a.get(id), { title: 'A v2', n: 1, $type: 'Task' }, 'nor here');
+    assert.ok(refused.some((event) => event.id === id && event.direction === 'push'));
+  });
+
   it('should not learn a pulled document the database refuses — nobody wins: a local edit of it is a conflict resolve decides, never a silent overwrite of the backend; reSync() asks the backend for it again, across a restart', async (t2) => {
     const rules = { strict: true };
     const validated = {

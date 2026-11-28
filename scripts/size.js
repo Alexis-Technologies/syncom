@@ -885,7 +885,10 @@ const ENTRIES = [
     label: 'connector — browser (@alexify/syncom/connector)',
     entry: 'src/connector/connector.js',
     platform: 'browser',
-    budget: 10.85,
+    // 10.9 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
+    // cannot be read parked, CouchDB's long poll backed off and ended at a final status (the alexiskills review, E4;
+    // 2026-11-28) (10.862 KB measured). 10.9, raised by measure.
+    budget: 10.9,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -905,10 +908,16 @@ const ENTRIES = [
   // where OneDrive speaks two: 2.1 KB measured, raised to 2.5 (sync-parity plan, S2c).
   // 2.65 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (2.607 KB measured). 2.65, raised by name.
-  { label: 'connector/gdrive — browser', entry: 'src/connector/gdrive.js', platform: 'browser', budget: 2.65 },
+  // 2.7 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
+  // cannot be read parked, CouchDB's long poll backed off and ended at a final status (the alexiskills review, E4;
+  // 2026-11-28) (2.689 KB measured). 2.7, raised by measure.
+  { label: 'connector/gdrive — browser', entry: 'src/connector/gdrive.js', platform: 'browser', budget: 2.7 },
   // OneDrive's first upload asks Graph to fail where the file is there (conflictBehavior=fail), and a 409 is tried
   // like a 412: 2.0 measured, at the line (review №7, E5.3; 2026-11-07). 2.25, raised by name.
-  { label: 'connector/onedrive — browser', entry: 'src/connector/onedrive.js', platform: 'browser', budget: 2.25 },
+  // 2.3 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
+  // cannot be read parked, CouchDB's long poll backed off and ended at a final status (the alexiskills review, E4;
+  // 2026-11-28) (2.271 KB measured). 2.3, raised by measure.
+  { label: 'connector/onedrive — browser', entry: 'src/connector/onedrive.js', platform: 'browser', budget: 2.3 },
   // Attachments: the plugin over the engine's blobs store — the plan said 2.5 KB; the browser digest half brings its
   // JavaScript SHA-256 along (hashText), 4.1 measured (sync-parity plan, S4). 4.5, raised by name.
   // 4.5 (at the limit) with the register validated, the bytes checked against it, sweep() and prepare() (review №7,

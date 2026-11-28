@@ -106,18 +106,30 @@ const jsonFile = (store, { poll = 0 } = {}) => {
       },
       ...(poll > 0 && probes
         ? {
+            // A probe a timer asks (one at a time, the process not held open for it); a failure the next probe tells,
+            // but a status that will not change (401, 403, 404) ends the stream: `END`, the connector's backoff after.
             stream(emit) {
               let busy = false;
-              const timer = setInterval(async () => {
-                if (busy) return;
-                busy = true;
+              const probe = async () => {
                 try {
                   if ((await store.probe()) !== etag) emit('RESYNC');
-                } catch {
-                  // The next probe tells.
+                } catch (error) {
+                  const status = error?.statusCode;
+                  const isFinal =
+                    Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+                  if (isFinal) {
+                    clearInterval(timer);
+                    emit('END');
+                  }
                 }
                 busy = false;
+              };
+              const timer = setInterval(() => {
+                if (busy) return;
+                busy = true;
+                void probe();
               }, poll);
+              timer.unref?.();
               return () => clearInterval(timer);
             },
           }

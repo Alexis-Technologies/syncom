@@ -243,6 +243,42 @@ describe('Connector adapters', () => {
       write: (id, data, options) => couch.write(id, data, options),
       read: (id) => couch.read(id),
     });
+    it('should end the CouchDB long poll at a status that will not change, and ask again after a growing pause otherwise', async () => {
+      const said = [];
+      let calls = 0;
+      const unauthorized = couchdb({
+        url: 'https://couch.test/db',
+        fetch: async () => {
+          calls++;
+          return { ok: false, status: 401, text: async () => 'unauthorized' };
+        },
+      });
+      const stop = unauthorized.pull.stream((page) => said.push(page));
+      await waitUntil(() => said.length === 1);
+      assert.deepStrictEqual(said, ['END']);
+      assert.strictEqual(calls, 1, 'asked once, never again');
+      stop();
+      // A 503 is the network's business: asked again, and the page that comes is handed over.
+      let tries = 0;
+      const pages = [];
+      const busy = couchdb({
+        url: 'https://couch.test/db',
+        fetch: async () => {
+          tries++;
+          if (tries < 3) return { ok: false, status: 503, text: async () => 'busy' };
+          // A long poll waits for a change: the first answer carries one, every later one waits as CouchDB would.
+          if (tries > 3) await new Promise((resolve) => setTimeout(resolve, 50));
+          const results = tries === 3 ? [{ id: 'a', seq: '1', doc: { _id: 'a', _rev: '1-x', n: 1 } }] : [];
+          return { ok: true, status: 200, json: async () => ({ results, last_seq: '1' }) };
+        },
+      });
+      const halt = busy.pull.stream((page) => pages.push(page));
+      await waitUntil(() => pages.length > 0, { timeout: 10_000 });
+      halt();
+      assert.deepStrictEqual(pages[0].documents, [{ id: 'a', data: { n: 1 } }]);
+      assert.ok(tries >= 3);
+    });
+
     it('should check the options; a failing request is an error with its status; an id starting with _ is refused by name; a probe reads the document back; the long poll starts at the checkpoint; credentials in the url move to the header', async () => {
       assert.throws(() => couchdb({}), { name: 'ArgumentError', message: /url is required/ });
       assert.throws(() => couchdb({ url: 'x', fetch: 7 }), { name: 'ArgumentError' });
@@ -498,6 +534,22 @@ describe('Connector adapters', () => {
         reread: 0,
       });
     });
+    it('should never let a record’s own _rev, _updated or _deleted over the MongoDB adapter’s fields', async () => {
+      const guarded = client.db('app').collection('guarded');
+      const adapter = mongodb({ collection: guarded, changes: false, now: () => 1000 });
+      const forged = { title: 'x', _rev: 99, _updated: 9e15, _deleted: true, _id: 'other' };
+      assert.deepStrictEqual(
+        await adapter.push.handler([{ id: 'r', data: forged, deleted: false, assumed: null }]),
+        [],
+      );
+      const stored = await guarded.findOne({ _id: 'r' });
+      assert.deepStrictEqual(stored, { _id: 'r', title: 'x', _rev: 1, _updated: 1000 });
+      assert.deepStrictEqual(await adapter.pull.handler(null, 10), {
+        documents: [{ id: 'r', data: { title: 'x' } }],
+        checkpoint: { at: 1000, id: 'r' },
+      });
+    });
+
     it('should check the options; without change streams there is no stream; a collision on insert is a conflict; a probe reads the document back; a server code refuses the row by name; a change stream that errs says END', async () => {
       assert.throws(() => mongodb({}), { name: 'ArgumentError', message: /collection/ });
       assert.throws(() => mongodb({ collection, changes: 'yes' }), { name: 'ArgumentError' });

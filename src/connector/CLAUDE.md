@@ -24,7 +24,8 @@ src/connector/jsonfile.js jsonFile(store, { poll }) — one JSON file as a backe
                           empty collection), a probe for the stream; requester — the fetch with the common headers that throws with the
                           status — requires same.js and argument-errors.js only
 src/connector/couchdb.js  @alexify/syncom/connector/couchdb — couchdb({ url, fetch, headers, longpoll }): the handlers over one CouchDB
-                          database through an injected fetch — _changes with the documents, a long poll from the checkpoint as the stream,
+                          database through an injected fetch — _changes with the documents, a long poll from the checkpoint as the
+                          stream (asked again after a pause doubled up to a minute, ±25 %; a 4xx that will not change ends it, END),
                           _bulk_docs with the revisions last seen, a conflict read back, a probe read back, another refusal the row's
                           `{ id, error }`; credentials in the url moved to the Authorization header — requires argument-errors.js only
 src/connector/graphql.js  @alexify/syncom/connector/graphql — graphql({ url, fetch, headers, request, pull, push, stream }): the application's

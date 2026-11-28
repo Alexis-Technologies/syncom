@@ -152,7 +152,13 @@ const mongodb = ({ collection, changes = true, lookback = 0, now = Date.now } = 
           }
           const held = revs.get(row.id);
           const next = (held ?? 0) + 1;
-          const doc = { _id: row.id, _rev: next, _updated: now(), ...(row.deleted ? { _deleted: true } : row.data) };
+          // The adapter's fields last, over the record's data without them: a record holding `_rev`, `_updated` or
+          // `_deleted` once wrote them as given — a checkpoint pushed past every future write, a live document made a
+          // tombstone every puller deletes, the compare-and-set broken.
+          const doc = row.deleted ? { _deleted: true } : strip(row.data);
+          doc._id = row.id;
+          doc._rev = next;
+          doc._updated = now();
           // Matched on the revision last seen; a document never seen is made, and one that is there collides.
           const filter = held === undefined ? { _id: row.id, _rev: { $exists: false } } : { _id: row.id, _rev: held };
           let result = null;
