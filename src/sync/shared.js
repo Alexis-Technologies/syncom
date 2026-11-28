@@ -558,7 +558,8 @@ class SharedHub {
     }
     this.#backoff = this.#backoff === 0 ? BACKOFF : Math.min(this.#backoff * 2, MAX_BACKOFF);
     if (!this.#running) return;
-    this.#recoverTimer = setTimeout(() => this.#recover(), this.#backoff);
+    // Jittered (±25 %), so hubs that failed together do not append again in step.
+    this.#recoverTimer = setTimeout(() => this.#recover(), this.#backoff * (0.75 + Math.random() / 2));
     this.#recoverTimer.unref?.();
   }
 
@@ -638,7 +639,7 @@ class SharedHub {
       }
       if (!this.#running) return;
       backoff = backoff === 0 ? BACKOFF : Math.min(backoff * 2, MAX_BACKOFF);
-      await sleep(backoff, this.#controller.signal);
+      await sleep(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
     }
   }
 
@@ -785,7 +786,7 @@ class SharedHub {
           );
         }
         backoff = backoff === 0 ? BACKOFF : Math.min(backoff * 2, MAX_BACKOFF);
-        await sleep(backoff, this.#controller.signal);
+        await sleep(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
       }
     }
   }

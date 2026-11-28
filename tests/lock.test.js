@@ -173,6 +173,33 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
     await holder.release();
   });
 
+  it("should cut a lock: 'wait' short with its signal, the open rejected with the signal's reason", async () => {
+    const fsi = memory();
+    const holder = await acquireLock({ fsi, path: 'held', mode: 'fail' });
+    const controller = new AbortController();
+    const waiting = acquireLock({
+      fsi,
+      path: 'held',
+      mode: 'wait',
+      poll: 10,
+      timeout: 60_000,
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(new Error('gave up')), 30);
+    await assert.rejects(waiting, /gave up/);
+    const opening = syncom.createDatabase({
+      path: 'held',
+      fsi,
+      logger: false,
+      lock: { mode: 'wait', poll: 10, signal: AbortSignal.abort(new Error('never')) },
+    });
+    await assert.rejects(opening, /never/);
+    assert.throws(() => require('../src/options.js').normalizeStorageOptions({ lock: { signal: 'soon' } }), {
+      name: 'ArgumentError',
+    });
+    await holder.release();
+  });
+
   it("should wait 60 seconds by default under lock: 'wait', Infinity only when asked", () => {
     const { normalizeStorageOptions } = require('../src/options.js');
     assert.deepStrictEqual(normalizeStorageOptions({ lock: 'wait' }).lock, { mode: 'wait', timeout: 60000 });

@@ -140,7 +140,7 @@ describe('Directions, allow, idle pages and the awaits', () => {
     await c.sync.awaitDocumentPushed(own);
     assert.deepStrictEqual(await h.get(own), { n: 2 });
     await c.sync.awaitDocumentPushed('never-written');
-    assert.throws(() => c.sync.awaitDocumentPushed(7), { name: 'ArgumentError' });
+    await assert.rejects(c.sync.awaitDocumentPushed(7), { name: 'ArgumentError' });
 
     // awaitInSync waits while the link is down (the feed cannot be read to its end); a signal cuts it short.
     const down = mesh.links.get('mem://H');

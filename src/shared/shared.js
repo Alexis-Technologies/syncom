@@ -508,13 +508,13 @@ class Shared extends Emitter {
     try {
       let granted = this.#election.leader;
       if (!granted && this.#election.mode !== 'follower') {
-        let grant = NOOP;
-        const lead = new Promise((resolve) => {
-          grant = resolve;
-        });
-        const off = this.#election.onLead(grant);
+        const lead = Promise.withResolvers();
+        const off = this.#election.onLead(lead.resolve);
         const waited = new AbortController();
-        granted = await Promise.race([lead.then(() => true), sleep(this.#grace, waited.signal).then(() => false)]);
+        granted = await Promise.race([
+          lead.promise.then(() => true),
+          sleep(this.#grace, waited.signal).then(() => false),
+        ]);
         waited.abort();
         off();
       }
@@ -603,10 +603,9 @@ class Shared extends Emitter {
   async #promote(first) {
     if (this.#closed || this.#leader || this.#promoting) return;
     this.#promoting = true;
-    let done = NOOP;
-    this.#promotion = new Promise((resolve) => {
-      done = resolve;
-    });
+    const promoted = Promise.withResolvers();
+    const done = promoted.resolve;
+    this.#promotion = promoted.promise;
     try {
       let writer = null;
       for (let attempt = 0; writer === null; attempt++) {
@@ -661,7 +660,8 @@ class Shared extends Emitter {
             this.#retry = null;
             if (!this.#closed) this.#election.request();
           },
-          Math.min(LOCKED_STEP * 2 ** attempt, MAX_BACKOFF),
+          // Jittered (±25 %): instances that failed to promote together ask again apart.
+          Math.min(LOCKED_STEP * 2 ** attempt, MAX_BACKOFF) * (0.75 + Math.random() / 2),
         );
       }
     } finally {

@@ -1856,6 +1856,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Async contracts and timers** (the alexiskills review, E9; js-async-patterns, node-event-loop, error-handling).
+  - `lock: { mode: 'wait', signal }` cuts an open's wait short (the file lock, Web Locks, MongoDB's lease), the open
+    rejecting with the signal's reason.
+  - A connector's `start()` after `cancel()` and `awaitDocumentPushed()` with a wrong id reject instead of throwing.
+  - A delay past 2^31 − 1 ms — `cleanup({ runEach })`, a connector's `retryTime`/`maxRetryTime`/`safetyTime`, an
+    election's `heartbeat`, `defer`, presence's `timeout` — is refused: Node fired such a timer after 1 ms, so a
+    31-day `runEach` swept every millisecond.
+  - A transaction signs its ops 64 at a time on the thread pool (a bulk of 10 000 queued every one at once), and the
+    backoffs of the relay, the shared hubs, a hosted shared feed, the dialer's recovery and a promotion are jittered.
+  - MongoDB's change stream that closes or ends, its lease taken, an IndexedDB transaction aborted without an error
+    and a handle's record repaired under it are syncom's errors (`ALX_ERR_FOLLOW_LOST`/`ALX_ERR_LEASE_LOST` with
+    `reason`, `ALX_ERR_ABORTED`, `ALX_ERR_REPAIRED`); an error read off the wire is made with its fields, never laid
+    on after; the hand-written deferreds are `Promise.withResolvers()`.
+
 - **Crypto and the remote engine** (the alexiskills review, E7 and E8; node-crypto-auth, node-multithreading).
   - `anonymize` hashed with xxHash32 under the salt, and for a string of 14 bytes or fewer the 128-bit salt shrank to
     one 32-bit state: short values (names, cities, phone numbers) were found again without the salt. A stand-in is

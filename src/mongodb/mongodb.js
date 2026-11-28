@@ -718,8 +718,11 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         listener({ p, records: [parts[1]] });
       });
       stream.on('error', (error) => ended(error));
-      stream.on('close', () => ended(new Error(`the change stream on ${p} closed`)));
-      stream.on('end', () => ended(new Error(`the change stream on ${p} ended`)));
+      // A stream that ends on its own is the follow lost, said with syncom's code (the core wraps it the same).
+      const streamOver = (reason) =>
+        new SyncomError(`The change stream on ${p} ${reason}`, { code: 'ALX_ERR_FOLLOW_LOST', path: p, reason });
+      stream.on('close', () => ended(streamOver('closed')));
+      stream.on('end', () => ended(streamOver('ended')));
       listening++;
       return () => {
         if (over()) stream.close()?.catch?.(() => {});
@@ -773,6 +776,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       poll = 100,
       timeout = Infinity,
       onLost = null,
+      signal = null,
     }) => {
       await ensure();
       const mine = token();
@@ -783,6 +787,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         if (held !== null) break;
         if (mode === 'fail') throw locked(p);
         if (Date.now() >= deadline) throw locked(p, `is still leased after ${timeout} ms`);
+        if (signal?.aborted) throw signal.reason;
         await sleep(poll);
       }
       const generation = held.gen;
@@ -820,7 +825,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           const result = await locks.updateOne({ _id: p, owner: mine, gen: generation }, [
             { $set: { expires: { $add: ['$$NOW', staleAfter] } } },
           ]);
-          if (result.matchedCount === 0) return void lost(new Error(`the lease on ${p} was taken by another instance`));
+          if (result.matchedCount === 0) {
+            const message = `The lease on ${p} was taken by another instance`;
+            return void lost(new SyncomError(message, { code: 'ALX_ERR_LEASE_LOST', path: p, reason: 'taken' }));
+          }
           renewed();
         } catch (error) {
           if (Date.now() >= lastRenewed + staleAfter - margin) return void lost(error);

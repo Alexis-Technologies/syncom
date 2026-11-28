@@ -547,7 +547,8 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
       if (iterator !== null) Promise.resolve(iterator.return?.()).catch(NOOP);
     }
     backoff = backoff === 0 ? FEED_BACKOFF : Math.min(backoff * 2, MAX_FEED_BACKOFF);
-    await sleep(backoff, signal);
+    // Jittered (±25 %), so feeds that failed together do not read again in step.
+    await sleep(backoff * (0.75 + Math.random() / 2), signal);
   }
 };
 

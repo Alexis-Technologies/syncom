@@ -58,16 +58,31 @@ const parseLock = (raw) => {
 
 const readLock = async (store) => parseLock(await readRaw(store));
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A pause the open's signal cuts short, its timer and listener let go of either way.
+const sleep = (ms, signal) =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return void resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 
 // Web Locks: `request` holds the lock for as long as the callback's promise
 // is pending; `ifAvailable` answers with `null` instead of waiting, and a
 // wait ends with `timeout` (the request's signal aborts: ALX_ERR_LOCKED, as
 // the poll's deadline says it) — it once waited forever, whatever was asked.
-const webLock = (locks, name, path, mode, timeout) => {
+const webLock = (locks, name, path, mode, timeout, given) => {
   const held = Promise.withResolvers();
   const isTimed = mode === 'wait' && Number.isFinite(timeout);
-  const signal = isTimed ? AbortSignal.timeout(timeout) : undefined;
+  const timer = isTimed ? AbortSignal.timeout(timeout) : null;
+  const waits = [];
+  if (timer !== null) waits.push(timer);
+  if (given) waits.push(given);
+  const signal = waits.length === 0 ? undefined : AbortSignal.any(waits);
   const options = mode === 'fail' ? { ifAvailable: true } : { signal };
   return new Promise((resolve, reject) => {
     locks
@@ -76,7 +91,10 @@ const webLock = (locks, name, path, mode, timeout) => {
         resolve({ release: async () => held.resolve() });
         return held.promise;
       })
-      .catch((error) => reject(signal?.aborted ? locked(path, `is still locked after ${timeout} ms`) : error));
+      .catch((error) => {
+        if (given?.aborted) return void reject(given.reason);
+        reject(timer?.aborted ? locked(path, `is still locked after ${timeout} ms`) : error);
+      });
   });
 };
 
@@ -129,7 +147,16 @@ const claimLock = async (store, raw, body, staleAfter) => {
  * `store` is the database's root namespace (src/engine.js `kvNamespace`); an
  * `fsi` with the `path` as its directory is taken instead where one is given.
  */
-const acquireLock = async ({ store, fsi, path, mode, staleAfter = DEFAULT_STALE, poll = 100, timeout = Infinity }) => {
+const acquireLock = async ({
+  store,
+  fsi,
+  path,
+  mode,
+  staleAfter = DEFAULT_STALE,
+  poll = 100,
+  timeout = Infinity,
+  signal = null,
+}) => {
   const lockStore = store ?? fsiNamespace(fsi, path);
   // Web Locks only where a lock outlives nothing but the tab: Node has a
   // `navigator.locks` too, scoped to one process, which is not what two
@@ -137,7 +164,7 @@ const acquireLock = async ({ store, fsi, path, mode, staleAfter = DEFAULT_STALE,
   const inBrowser = typeof globalThis.self !== 'undefined' || typeof globalThis.window !== 'undefined';
   const locks = inBrowser ? globalThis.navigator?.locks : null;
   if (locks && typeof locks.request === 'function') {
-    const lock = await webLock(locks, `syncom:${path}`, path, mode, timeout);
+    const lock = await webLock(locks, `syncom:${path}`, path, mode, timeout, signal);
     if (lock === null) throw locked(path);
     return lock;
   }
@@ -160,6 +187,7 @@ const acquireLock = async ({ store, fsi, path, mode, staleAfter = DEFAULT_STALE,
     },
   };
   for (;;) {
+    if (signal?.aborted) throw signal.reason;
     const raw = await readRaw(lockStore);
     const current = parseLock(raw);
     if (current === null || stale(current, staleAfter)) {
@@ -170,7 +198,7 @@ const acquireLock = async ({ store, fsi, path, mode, staleAfter = DEFAULT_STALE,
     }
     if (Date.now() >= deadline) throw locked(path, `is still locked after ${timeout} ms`);
     // Jittered, so openers waiting on one lock do not poll it in step.
-    await sleep(poll * (0.75 + Math.random() / 2));
+    await sleep(poll * (0.75 + Math.random() / 2), signal);
   }
 };
 

@@ -44,8 +44,17 @@ const normalizeLock = (lock) => {
     }
     options[key] = value;
   }
+  const { signal } = rest;
+  if (signal !== undefined) {
+    if (typeof signal?.aborted !== 'boolean' || typeof signal.addEventListener !== 'function') {
+      throw new ArgumentError('createDatabase({ lock }): lock.signal must be an AbortSignal');
+    }
+    options.signal = signal;
+  }
   for (const key of Object.keys(rest)) {
-    if (!LOCK_KNOWN.has(key)) throw new ArgumentError(`createDatabase({ lock }): unknown key '${key}'`);
+    if (!LOCK_KNOWN.has(key) && key !== 'signal') {
+      throw new ArgumentError(`createDatabase({ lock }): unknown key '${key}'`);
+    }
   }
   if (mode === 'wait' && options.timeout === undefined) options.timeout = DEFAULT_LOCK_WAIT;
   return options;
@@ -132,8 +141,11 @@ const normalizeStorageOptions = (options) => {
   // the writes of one record within the window coalesce into one file and
   // one block — see the DeferredWindow (src/defer.js).
   const defer = options.defer;
-  if (defer !== undefined && !(Number.isInteger(defer) && defer >= 0)) {
-    throw new ArgumentError('createDatabase({ defer }): defer must be a non-negative integer of milliseconds');
+  // A timer takes 2^31 − 1 ms at most: past it Node fires after 1 ms.
+  if (defer !== undefined && !(Number.isInteger(defer) && defer >= 0 && defer <= 2 ** 31 - 1)) {
+    throw new ArgumentError(
+      'createDatabase({ defer }): defer must be a non-negative integer of milliseconds, 2^31 − 1 at most',
+    );
   }
   // Signed ops: 'verify' signs this node's and checks a peer's when it
   // carries a signature; 'require' refuses unsigned ones too; false does

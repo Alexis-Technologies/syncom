@@ -97,6 +97,12 @@ describe('tombstone cleanup', () => {
     assert.throws(() => cleanup({}), TypeError);
     assert.throws(() => cleanup(again, { minimumDeletedTime: -1 }), TypeError);
     assert.throws(() => cleanup(again, { runEach: 0 }), TypeError);
+    // A timer takes 2^31 − 1 ms at most: 31 days would fire every millisecond.
+    assert.throws(() => cleanup(again, { runEach: 31 * 24 * 60 * 60 * 1000 }), {
+      name: 'ArgumentError',
+      message: /at most/,
+    });
+    assert.throws(() => syncom.createDatabase({ defer: 2 ** 31 }), { name: 'ArgumentError', message: /at most/ });
     await b.close();
   });
 

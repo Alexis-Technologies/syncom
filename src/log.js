@@ -620,10 +620,10 @@ class OpLog {
       resolve: null,
       reject: null,
     };
-    group.promise = new Promise((resolve, reject) => {
-      group.resolve = resolve;
-      group.reject = reject;
-    });
+    const settled = Promise.withResolvers();
+    group.promise = settled.promise;
+    group.resolve = settled.resolve;
+    group.reject = settled.reject;
     // A rejection nobody awaits yet is not unhandled: every ticket chains on it.
     group.promise.catch(() => {});
     return group;

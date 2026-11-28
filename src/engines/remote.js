@@ -721,7 +721,9 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       };
     }
     if (capabilities.lock === 'native') {
-      db.lock = async ({ onLost = null, ...options }) => {
+      // A signal is this side's and crosses no port: the wait is cut short here, the lease let go of if it came after.
+      db.lock = async ({ onLost = null, signal = null, ...options }) => {
+        if (signal?.aborted) throw signal.reason;
         const { id: lockId, gen, expiresAt } = await value({ h, lock: options });
         if (onLost !== null) losses.set(lockId, onLost);
         return {

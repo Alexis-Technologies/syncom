@@ -235,7 +235,10 @@ const ENTRIES = [
   // close the first (the alexiskills review, E6; 2026-11-28) (81.139 KB measured). 81.15, raised by measure.
   // 81.2 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard (the
   // alexiskills review, E7–E8; 2026-11-28) (81.182 KB measured). 81.2, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.2 },
+  // 81.45 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+  // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (81.404 KB measured). 81.45,
+  // raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.45 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -289,7 +292,10 @@ const ENTRIES = [
     // second close the first (the alexiskills review, E6; 2026-11-28) (11.777 KB measured). 11.8, raised by measure.
     // 11.95 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
     // (the alexiskills review, E7–E8; 2026-11-28) (11.940 KB measured). 11.95, raised by measure.
-    budget: 11.95,
+    // 12.1 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+    // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (12.087 KB measured). 12.1,
+    // raised by measure.
+    budget: 12.1,
   },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
@@ -333,7 +339,10 @@ const ENTRIES = [
     entry: 'src/presence/presence.js',
     platform: 'browser',
     // 3.8 measured: shape.js (the canonical JSON, the stream and key checks) comes with the emitter.
-    budget: 4.75,
+    // 4.8 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+    // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (4.765 KB measured). 4.8,
+    // raised by measure.
+    budget: 4.8,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -562,7 +571,10 @@ const ENTRIES = [
   // second close the first (the alexiskills review, E6; 2026-11-28) (189.241 KB measured). 189.25, raised by measure.
   // 189.3 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard (the
   // alexiskills review, E7–E8; 2026-11-28) (189.285 KB measured). 189.3, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.3 },
+  // 189.55 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+  // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (189.534 KB measured).
+  // 189.55, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.55 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -675,7 +687,10 @@ const ENTRIES = [
     // second close the first (the alexiskills review, E6; 2026-11-28) (10.643 KB measured). 10.65, raised by measure.
     // 10.7 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
     // (the alexiskills review, E7–E8; 2026-11-28) (10.672 KB measured). 10.7, raised by measure.
-    budget: 10.7,
+    // 10.8 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+    // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (10.795 KB measured). 10.8,
+    // raised by measure.
+    budget: 10.8,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -860,7 +875,10 @@ const ENTRIES = [
     // raised by name.
     // 42.45 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
     // (the alexiskills review, E7–E8; 2026-11-28) (42.427 KB measured). 42.45, raised by measure.
-    budget: 42.45,
+    // 42.5 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+    // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (42.484 KB measured). 42.5,
+    // raised by measure.
+    budget: 42.5,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -893,7 +911,10 @@ const ENTRIES = [
   // (the alexiskills review, E2; 2026-11-28) (7.656 KB measured). 7.7, raised by measure.
   // 7.8 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
   // close the first (the alexiskills review, E6; 2026-11-28) (7.756 KB measured). 7.8, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.8 },
+  // 7.95 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the backoffs
+  // jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (7.921 KB measured). 7.95, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.95 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -927,7 +948,10 @@ const ENTRIES = [
     // 11.1 with events that never end the process: the presence and undo events contained, syncom's own listeners left
     // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (11.069 KB measured).
     // 11.1, raised by measure.
-    budget: 11.1,
+    // 11.15 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+    // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (11.125 KB measured).
+    // 11.15, raised by measure.
+    budget: 11.15,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -997,7 +1021,10 @@ const ENTRIES = [
     // close the first (the alexiskills review, E6; 2026-11-28) (9.058 KB measured). 9.1, raised by measure.
     // 9.15 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
     // (the alexiskills review, E7–E8; 2026-11-28) (9.136 KB measured). 9.15, raised by measure.
-    budget: 9.15,
+    // 9.25 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
+    // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (9.201 KB measured). 9.25,
+    // raised by measure.
+    budget: 9.25,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.

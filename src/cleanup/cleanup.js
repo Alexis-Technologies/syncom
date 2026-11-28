@@ -29,6 +29,9 @@ const { opKey } = require('../vector.js');
 const { traced } = require('../telemetry/writer.js');
 const { ArgumentError } = require('../argument-errors.js');
 
+// The longest delay a timer takes (2^31 − 1 ms, about 24.8 days).
+const MAX_DELAY = 2 ** 31 - 1;
+
 const DAY = 24 * 60 * 60 * 1000;
 const MINIMUM_DELETED_TIME = 31 * DAY;
 const RUN_EACH = 5 * 60 * 1000;
@@ -81,8 +84,9 @@ const cleanup = (
   if (!Number.isFinite(minimumDeletedTime) || minimumDeletedTime < 0) {
     throw new ArgumentError('cleanup(): minimumDeletedTime must be a non-negative number of milliseconds');
   }
-  if (!Number.isFinite(runEach) || runEach <= 0) {
-    throw new ArgumentError('cleanup(): runEach must be a positive number of milliseconds');
+  // A timer takes 2^31 − 1 ms at most: past it Node fires after 1 ms (`runEach: 31 days` once swept every millisecond).
+  if (!Number.isFinite(runEach) || runEach <= 0 || runEach > MAX_DELAY) {
+    throw new ArgumentError(`cleanup(): runEach must be a positive number of milliseconds, ${MAX_DELAY} at most`);
   }
   if (leader !== null && !isLeader(leader)) {
     throw new ArgumentError('cleanup(): leader is what openShared() answers (live, isLeader)');

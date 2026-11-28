@@ -439,7 +439,10 @@ class SyncManager extends Emitter {
    * goes to (a node of the op's scope that takes pushes) — at once when this node made none.
    */
   awaitDocumentPushed(id, { signal = null } = {}) {
-    if (typeof id !== 'string') throw new ArgumentError('awaitDocumentPushed(id): id must be a string');
+    // A promise either way: a wrong id rejects, never throws.
+    if (typeof id !== 'string') {
+      return Promise.reject(new ArgumentError('awaitDocumentPushed(id): id must be a string'));
+    }
     const own = this.#storage.nodeId;
     let newest = null;
     const entries = this.#storage.log.entriesOf(id);
@@ -1098,7 +1101,8 @@ class SyncManager extends Emitter {
   #fallBehind(peer, error) {
     if (peer.closed) return;
     peer.behind = true;
-    peer.recoverAfter = Date.now() + peer.backoff;
+    // Jittered (±25 %): peers that failed together recover apart. A stamp, never a timer.
+    peer.recoverAfter = Date.now() + peer.backoff * (0.75 + Math.random() / 2);
     peer.backoff = peer.backoff === 0 ? RECOVER_BACKOFF : Math.min(peer.backoff * 2, MAX_RECOVER_BACKOFF);
     if (error) this.#fail(peer, error);
   }

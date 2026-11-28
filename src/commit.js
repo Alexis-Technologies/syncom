@@ -832,6 +832,17 @@ const prepared = (core, op, applied, current, ctx, source, via) => {
 
 const NOOP = () => {};
 
+// The ops of a transaction signed SIGN_AT_ONCE at a time on the thread pool: a bulk of 10 000 queued every one at
+// once, and every other fs or crypto call of the process waited behind them.
+const SIGN_AT_ONCE = 64;
+const signAll = async (core, ops, count) => {
+  for (let from = 0; from < count; from += SIGN_AT_ONCE) {
+    const batch = [];
+    for (let i = from; i < count && i < from + SIGN_AT_ONCE; i++) batch.push(core.sign(ops[i], true));
+    await Promise.all(batch);
+  }
+};
+
 /**
  * A local write made at once, outside the mutation queue — what the storage
  * runs on an idle queue for a live record it holds, with nothing
@@ -1273,12 +1284,9 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
   // pool when there are several, or writes queued behind; alone and
   // unhurried, here.
   const { fps, headers } = await link(ops, core.fingerprintOf, core.sign !== null);
-  const signing = core.sign !== null && (count > 1 || core.pipelined()) ? [] : null;
-  if (signing !== null) {
-    for (let i = 0; i < count; i++) signing.push(core.sign(ops[i], true));
-  }
+  const isPipelined = core.sign !== null && (count > 1 || core.pipelined());
   let ready = null;
-  if (signing !== null) ready = Promise.all(signing);
+  if (isPipelined) ready = signAll(core, ops, count);
   else if (core.sign !== null) await core.sign(ops[0], false);
   const ticket = core.log.enqueue(ops, { ready, fps, headers });
   const positions = [];

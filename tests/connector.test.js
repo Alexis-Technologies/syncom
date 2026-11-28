@@ -115,7 +115,7 @@ describe('Connectors', () => {
     assert.strictEqual(replication.canceled, true);
     assert.strictEqual(replication.active, false);
     await replication.cancel();
-    assert.throws(() => replication.start(), { code: 'ALX_ERR_REPLICATION_FAILED' });
+    await assert.rejects(replication.start(), { code: 'ALX_ERR_REPLICATION_FAILED' });
   });
 
   it('should leave a conflict to the backend to win — the record is set to its state and both converge — unless resolve says otherwise', async (t2) => {

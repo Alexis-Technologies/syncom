@@ -116,11 +116,7 @@ class TextHandle extends Emitter {
     // Nothing waiting: the flush in flight, if one is — it rejects when its edits could not be logged.
     if (this.#pending.length === 0) return this.#unsettled > 0 ? this.#flushing : RESOLVED;
     if (this.#waiting === null) {
-      const waiting = { promise: null, resolve: null, reject: null };
-      waiting.promise = new Promise((resolve, reject) => {
-        waiting.resolve = resolve;
-        waiting.reject = reject;
-      });
+      const waiting = Promise.withResolvers();
       waiting.promise.catch(() => {});
       this.#waiting = waiting;
     }
@@ -455,7 +451,8 @@ class TextHandle extends Emitter {
       this.#heardTurns++;
       this.#base = event.entry;
       this.#overlay = event.entry;
-      return void this.#unlogged(null, new Error(`Record ${this.id} was made again from the log (repair)`));
+      const message = `Record ${this.id} was made again from the log (repair)`;
+      return void this.#unlogged(null, new SyncomError(message, { code: 'ALX_ERR_REPAIRED', id: this.id }));
     }
     // The turn of the oldest flush still out — its ops are that flush's
     // (grown, or fewer: a moot one is not logged). The base it leaves is the

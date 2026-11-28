@@ -20,6 +20,16 @@ const lay = (target, fields) => {
   return target;
 };
 
+// A SyncomError's options: its code and the safe fields, given at construction as the class asks — never laid on it
+// after it was made.
+const optionsOf = (code, fields) => {
+  const options = { code };
+  for (const key of Object.keys(fields)) {
+    if (!RESERVED.has(key) && !UNSAFE.has(key)) options[key] = fields[key];
+  }
+  return options;
+};
+
 /** An error as JSON carries it: `{ name, message, code?, fields }`, the fields a data error's alone. */
 const packError = (error) => {
   if (error === null || typeof error !== 'object') return { name: 'Error', message: String(error), fields: {} };
@@ -47,7 +57,7 @@ const unpackError = (packed, fallback = 'The other side answered an error') => {
     return new DataError(message, { code: packed.code, details });
   }
   if (DATA_ERRORS.has(name) && typeof packed.code === 'string') {
-    return lay(new SyncomError(message, { code: packed.code }), fields);
+    return new SyncomError(message, optionsOf(packed.code, fields));
   }
   if (name === 'ArgumentError') return new ArgumentError(message);
   if (name === 'ArgumentRangeError') return new ArgumentRangeError(message);

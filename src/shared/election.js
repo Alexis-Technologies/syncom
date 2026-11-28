@@ -55,8 +55,9 @@ const elect = ({
   token = randomToken(),
 } = {}) => {
   if (typeof name !== 'string' || name.length === 0) throw new ArgumentError('elect(): name is required');
-  if (!Number.isFinite(heartbeat) || heartbeat <= 0) {
-    throw new ArgumentError('elect(): heartbeat must be a positive number');
+  // A timer takes 2^31 − 1 ms at most: past it Node fires after 1 ms.
+  if (!Number.isFinite(heartbeat) || heartbeat <= 0 || heartbeat > 2 ** 31 - 1) {
+    throw new ArgumentError('elect(): heartbeat must be a positive number, 2^31 − 1 at most');
   }
   if (!Number.isInteger(misses) || misses < 1) throw new ArgumentError('elect(): misses must be a positive integer');
   if (typeof follower !== 'boolean') throw new ArgumentError('elect(): follower must be a boolean');
@@ -115,15 +116,14 @@ const elect = ({
       wanted = true;
       if (released || pending || leader) return;
       pending = true;
-      const held = new Promise((resolve) => {
-        free = resolve;
-      });
+      const held = Promise.withResolvers();
+      free = held.resolve;
       locks
         .request(name, { mode: 'exclusive' }, () => {
           pending = false;
           if (released || !wanted) return undefined;
           granted();
-          return held;
+          return held.promise;
         })
         .catch(() => {
           // The request was aborted — the lock stolen from under a holder: a loss, said; before a grant, nothing.

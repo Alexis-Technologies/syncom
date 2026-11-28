@@ -55,6 +55,9 @@ const { notify } = require('../hooks.js');
 const { Emitter } = require('../emitter.js');
 const { canonical, same } = require('./same.js');
 
+// The longest delay a timer takes (2^31 − 1 ms, about 24.8 days).
+const MAX_DELAY = 2 ** 31 - 1;
+
 const NAMESPACE = 'connector';
 const DEFAULT_BATCH = 100;
 const DEFAULT_RETRY = 5000;
@@ -287,14 +290,15 @@ class Replication extends Emitter {
       throw new ArgumentError('replicate() takes a pull, a push, or both');
     }
     if (typeof live !== 'boolean') throw new ArgumentError('replicate(): live must be a boolean');
-    if (!Number.isFinite(retryTime) || retryTime <= 0) {
-      throw new ArgumentError('replicate(): retryTime must be a positive number');
+    // A timer takes 2^31 − 1 ms at most: past it Node fires after 1 ms.
+    if (!Number.isFinite(retryTime) || retryTime <= 0 || retryTime > MAX_DELAY) {
+      throw new ArgumentError(`replicate(): retryTime must be a positive number, ${MAX_DELAY} at most`);
     }
-    if (!Number.isFinite(maxRetryTime) || maxRetryTime < retryTime) {
-      throw new ArgumentError('replicate(): maxRetryTime must be a number of at least retryTime');
+    if (!Number.isFinite(maxRetryTime) || maxRetryTime < retryTime || maxRetryTime > MAX_DELAY) {
+      throw new ArgumentError(`replicate(): maxRetryTime must be a number of at least retryTime, ${MAX_DELAY} at most`);
     }
-    if (!Number.isFinite(safetyTime) || safetyTime < 0) {
-      throw new ArgumentError('replicate(): safetyTime must be a non-negative number');
+    if (!Number.isFinite(safetyTime) || safetyTime < 0 || safetyTime > MAX_DELAY) {
+      throw new ArgumentError(`replicate(): safetyTime must be a non-negative number, ${MAX_DELAY} at most`);
     }
     if (!Number.isInteger(batchSize) || batchSize <= 0) {
       throw new ArgumentError('replicate(): batchSize must be a positive integer');
@@ -395,12 +399,14 @@ class Replication extends Emitter {
    * live half (the backend's stream or a pull every `retryTime`, the turns pushed as they come).
    */
   start() {
+    // A promise either way: a canceled connector's start rejects, never throws.
     if (this.#canceled) {
-      throw new SyncomError(`Connector ${this.#name} was canceled`, {
+      const error = new SyncomError(`Connector ${this.#name} was canceled`, {
         code: 'ALX_ERR_REPLICATION_FAILED',
         direction: null,
         name: this.#name,
       });
+      return Promise.reject(error);
     }
     if (this.#active) return this.#initial;
     this.#active = true;

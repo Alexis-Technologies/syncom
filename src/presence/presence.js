@@ -371,7 +371,10 @@ const createPresence = (storage, { scope = GLOBAL_SCOPE, timeout = DEFAULT_TIMEO
   if (typeof scope !== 'string' || !isStreamName(scope)) {
     throw new ArgumentError('createPresence(): scope is a stream name');
   }
-  if (!Number.isFinite(timeout) || timeout <= 0) throw new ArgumentError('createPresence(): timeout is ms > 0');
+  // Its sweep runs every half of it: a timer takes 2^31 − 1 ms at most, past it Node fires after 1 ms.
+  if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 2 ** 32 - 2) {
+    throw new ArgumentError('createPresence(): timeout is ms > 0, 2^32 − 2 at most');
+  }
   return new Presence(storage, { scope, timeout });
 };
 

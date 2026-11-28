@@ -53,7 +53,13 @@ const completion = (tx) =>
   new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
-    tx.onabort = (event) => reject(tx.error ?? event?.target?.error ?? new Error('transaction aborted'));
+    // An abort that names no error (the browser's, a `versionchange`) is said with syncom's code all the same.
+    tx.onabort = (event) =>
+      reject(
+        tx.error ??
+          event?.target?.error ??
+          new SyncomError('The IndexedDB transaction was aborted', { code: 'ALX_ERR_ABORTED' }),
+      );
   });
 
 const unreadable = (id) => unreadableRecord(SyncomError, id);

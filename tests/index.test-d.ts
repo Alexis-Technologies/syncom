@@ -873,6 +873,8 @@ storage.clear('change');
 
 // E7a: lock knobs, the listener cap, exclusive create
 expectAssignable<StorageOptions>({ lock: { mode: 'wait', timeout: 5000, poll: 50, staleAfter: 60_000 } });
+expectAssignable<StorageOptions>({ lock: { mode: 'wait', signal: AbortSignal.timeout(5000) } });
+expectError(syncom.createDatabase({ lock: { mode: 'wait', signal: 'soon' } }));
 expectError(syncom.createDatabase({ lock: { mode: 'maybe' } }));
 expectAssignable<StorageOptions>({ maxListeners: 20 });
 expectError(syncom.createDatabase({ maxListeners: 'many' }));

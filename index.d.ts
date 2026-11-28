@@ -639,6 +639,8 @@ export interface Refusal {
 export type SyncomErrorCode =
   | 'ALX_ERR_CLOSED'
   | 'ALX_ERR_CLOSE_FAILED'
+  | 'ALX_ERR_ABORTED'
+  | 'ALX_ERR_REPAIRED'
   | 'ALX_ERR_IN_HOOK'
   | 'ALX_ERR_IN_TRANSACTION'
   | 'ALX_ERR_PIPELINE_FAILED'
@@ -1712,15 +1714,17 @@ export interface PeerRef {
   inbox?: true;
 }
 
-/** The lockfile's knobs: `open({ lock: { mode, staleAfter, poll, timeout } })`. */
+/** The lock's knobs: `createDatabase({ lock: { mode, staleAfter, poll, timeout, signal } })`. */
 export interface LockOptions {
   mode?: 'fail' | 'wait';
   /** A lockfile whose process cannot be checked is stale after this many ms (default 30 minutes); an engine's lease (MongoDB) lapses after it unless renewed (default 30 s). */
   staleAfter?: number;
   /** How often `'wait'` looks again, in ms (default 100); how often a failed renewal of an engine's lease is tried again. */
   poll?: number;
-  /** How long `'wait'` waits before `ALX_ERR_LOCKED`, in ms (default forever). */
+  /** How long `'wait'` waits before `ALX_ERR_LOCKED`, in ms (default 60 000; `Infinity` for good). */
   timeout?: number;
+  /** Cuts a `'wait'` short: the open rejects with `signal.reason`. */
+  signal?: AbortSignal;
 }
 
 /** What `storage.stats()` answers — every number from memory, no I/O. */
