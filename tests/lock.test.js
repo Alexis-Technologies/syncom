@@ -126,11 +126,49 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
     assert.ok(results.filter((r) => r.status === 'rejected').every((r) => r.reason.code === 'ALX_ERR_LOCKED'));
     await won[0].value.release();
     assert.strictEqual(await fsi.exists('store', LOCK_FILE), false);
-    // Without create(): write, read back, retry — still one holder at a time.
+    // Without create() two openers could each write the lock and read their own back: refused, never a lock in name.
     const plain = { ...fsi, create: undefined };
-    const first = await acquireLock({ fsi: plain, path: 'store', mode: 'fail' });
-    await assert.rejects(() => acquireLock({ fsi: plain, path: 'store', mode: 'fail' }), { code: 'ALX_ERR_LOCKED' });
-    await first.release();
+    await assert.rejects(() => acquireLock({ fsi: plain, path: 'store', mode: 'fail' }), {
+      name: 'DataError',
+      code: 'ALX_ERR_LOCK_UNSUPPORTED',
+      details: { path: 'store' },
+    });
+    assert.strictEqual(await fsi.exists('store', LOCK_FILE), false);
+  });
+
+  it('should let exactly one of the openers racing for a stale lock take it over, under the takeover guard', async () => {
+    const fsi = memory();
+    // A lock whose process is gone (no such pid) is stale; six openers read it at once.
+    for (let round = 0; round < 5; round++) {
+      await fsi.write('stale', LOCK_FILE, JSON.stringify({ pid: 2 ** 30 + round, id: 'gone', since: 1 }));
+      const results = await Promise.allSettled(
+        Array.from({ length: 6 }, () => acquireLock({ fsi, path: 'stale', mode: 'fail' })),
+      );
+      const won = results.filter((r) => r.status === 'fulfilled');
+      assert.strictEqual(won.length, 1, `round ${round}: one holder`);
+      assert.strictEqual(await fsi.exists('stale', 'lock.json.takeover'), false, 'the guard is let go of');
+      await won[0].value.release();
+    }
+    // A guard an opener left as it died mid-takeover is stale too: taken over in turn.
+    await fsi.write('stale', LOCK_FILE, JSON.stringify({ pid: 2 ** 30, id: 'gone', since: 1 }));
+    await fsi.write('stale', 'lock.json.takeover', JSON.stringify({ pid: 2 ** 30 + 1, id: 'dead', since: 1 }));
+    const holder = await acquireLock({ fsi, path: 'stale', mode: 'fail' });
+    await holder.release();
+  });
+
+  it("should wait 60 seconds by default under lock: 'wait', Infinity only when asked", () => {
+    const { normalizeStorageOptions } = require('../src/options.js');
+    assert.deepStrictEqual(normalizeStorageOptions({ lock: 'wait' }).lock, { mode: 'wait', timeout: 60000 });
+    assert.deepStrictEqual(normalizeStorageOptions({ lock: { mode: 'wait', poll: 5 } }).lock, {
+      mode: 'wait',
+      poll: 5,
+      timeout: 60000,
+    });
+    assert.deepStrictEqual(normalizeStorageOptions({ lock: { mode: 'wait', timeout: Infinity } }).lock, {
+      mode: 'wait',
+      timeout: Infinity,
+    });
+    assert.deepStrictEqual(normalizeStorageOptions({ lock: 'fail' }).lock, { mode: 'fail' });
   });
 
   it("should give up 'wait' after `timeout`, with LOCKED", async () => {

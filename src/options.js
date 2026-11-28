@@ -16,6 +16,9 @@ const DEFAULT_FLUSH_EVERY = 64;
 const DEFAULT_MAX_SKEW = 86_400_000;
 
 const LOCK_KEYS = ['staleAfter', 'poll', 'timeout'];
+// How long `lock: 'wait'` waits before ALX_ERR_LOCKED unless `timeout` says otherwise (Infinity waits for good): a
+// holder that never lets go once kept an open waiting forever.
+const DEFAULT_LOCK_WAIT = 60 * 1000;
 const LOCK_KNOWN = new Set(LOCK_KEYS);
 
 // `createDatabase({ lock })`: `'fail'` (the default), `'wait'`, `false`, or an object
@@ -23,7 +26,8 @@ const LOCK_KNOWN = new Set(LOCK_KEYS);
 // here means no lock at all.
 const normalizeLock = (lock) => {
   if (lock === false) return null;
-  if (lock === undefined || lock === 'fail' || lock === 'wait') return { mode: lock ?? 'fail' };
+  if (lock === 'wait') return { mode: 'wait', timeout: DEFAULT_LOCK_WAIT };
+  if (lock === undefined || lock === 'fail') return { mode: 'fail' };
   if (!isPlainObject(lock)) {
     throw new ArgumentError("createDatabase({ lock }): lock must be 'fail', 'wait', false or an object");
   }
@@ -43,6 +47,7 @@ const normalizeLock = (lock) => {
   for (const key of Object.keys(rest)) {
     if (!LOCK_KNOWN.has(key)) throw new ArgumentError(`createDatabase({ lock }): unknown key '${key}'`);
   }
+  if (mode === 'wait' && options.timeout === undefined) options.timeout = DEFAULT_LOCK_WAIT;
   return options;
 };
 

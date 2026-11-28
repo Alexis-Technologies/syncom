@@ -12,7 +12,7 @@
 //   kv       small named texts beside the records — node.json, schema.json, revoked.json,
 //            tags.json, the keys, the lock, the registry, the chain's blocks —
 //            `get/has/list/put/remove` by namespace and key; `create` where the
-//            medium can make a key exclusively (the lock prefers it)
+//            medium can make a key exclusively (the lock needs it)
 //   records  the records by id: `get(id)` the stored record as the engine
 //            holds it (`{ data, meta, encrypted, timestamp, block, gen?, type? }` — `type` the
 //            collection of a tombstone, whose data is empty),

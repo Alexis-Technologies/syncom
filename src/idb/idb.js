@@ -94,6 +94,15 @@ const createIdbFsi = ({ name: databaseName = 'syncom', store = 'files', indexedD
     async write(dir, name, content) {
       await run('readwrite', (files) => files.put({ dir, name, content: `${content}` }));
     },
+    // Exclusive: `add` refuses a key that is there (ConstraintError, EEXIST as an fsi says it) — what the lock needs.
+    async create(dir, name, content) {
+      try {
+        await run('readwrite', (files) => files.add({ dir, name, content: `${content}` }));
+      } catch (error) {
+        if (error?.name !== 'ConstraintError') throw error;
+        throw Object.assign(new Error(`EEXIST: file already exists, ${dir}/${name}`), { code: 'EEXIST' });
+      }
+    },
     async exists(dir, name) {
       return (await run('readonly', (files) => files.getKey([dir, name]))) !== undefined;
     },

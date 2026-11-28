@@ -31,6 +31,7 @@ const failing = (fsi) => {
     exists: (dir, name) => fsi.exists(dir, name),
     remove: (dir, name) => fsi.remove(dir, name),
     list: (dir) => fsi.list(dir),
+    create: (dir, name, content) => fsi.create(dir, name, content),
     fail: false,
   };
   return wrapped;
@@ -844,6 +845,7 @@ const runCollectionTests = (assert, createStorage) => {
       exists: (dir, name) => fsi.exists(dir, name),
       remove: (dir, name) => fsi.remove(dir, name),
       list: (dir) => fsi.list(dir),
+      create: (dir, name, content) => fsi.create(dir, name, content),
     };
     const db = await createStorage(t2, 'A', { fsi: counted, schema: { entities: { Post: {} } } });
     const rows = [];
@@ -935,6 +937,7 @@ const runCollectionTests = (assert, createStorage) => {
       exists: (dir, name) => fsi.exists(dir, name),
       remove: (dir, name) => fsi.remove(dir, name),
       list: (dir) => fsi.list(dir),
+      create: (dir, name, content) => fsi.create(dir, name, content),
     };
     const db = await createStorage(t2, 'A', {
       fsi: counting,

@@ -41,7 +41,10 @@ export interface Fsi {
   list(dir: string): Promise<string[]>;
   /** fsync, where the backend has one; what `open({ durable: true })` calls after every write. */
   sync?(dir: string, filename: string): Promise<void>;
-  /** Exclusive create — rejects with `code: 'EEXIST'` when the file is there; what the directory lock uses when present. */
+  /**
+   * Exclusive create — rejects with `code: 'EEXIST'` when the file is there; what the directory lock needs outside a
+   * browser (a backend without it opens only under `lock: false`).
+   */
   create?(dir: string, filename: string, content: string): Promise<void>;
   /** At the end of the file, made when absent; what the op log's journal writes with when present (a file per group without it). */
   append?(dir: string, filename: string, content: string): Promise<void>;
@@ -719,6 +722,7 @@ export type DataErrorCode =
   | 'ALX_ERR_INVALID_VERSION'
   | 'ALX_ERR_NO_CHAIN'
   | 'ALX_ERR_PLUGIN_MISSING'
+  | 'ALX_ERR_LOCK_UNSUPPORTED'
   | 'ALX_ERR_BLOB_TOO_LARGE'
   | 'ALX_ERR_PRESENCE_SIZE';
 

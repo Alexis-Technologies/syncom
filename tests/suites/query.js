@@ -19,6 +19,7 @@ const counting = (fsi) => {
     exists: (dir, name) => fsi.exists(dir, name),
     remove: (dir, name) => fsi.remove(dir, name),
     list: (dir) => fsi.list(dir),
+    create: (dir, name, content) => fsi.create(dir, name, content),
     dataReads: () => reads,
     reset: () => void (reads = 0),
   };

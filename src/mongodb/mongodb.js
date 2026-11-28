@@ -283,7 +283,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       put: (ns, key, value) =>
         fenced((session) => bulk(c.kv, [put(keyOf([p, ns, key]), { p, ns, key, v: `${value}` })], session)),
       remove: (ns, key) => fenced((session) => bulk(c.kv, [del(keyOf([p, ns, key]))], session)),
-      // The exclusive create the lock prefers: an insert, refused on the key's unique `_id`.
+      // The exclusive create the lock needs: an insert, refused on the key's unique `_id`.
       create: async (ns, key, value) => {
         await ensure();
         const _id = keyOf([p, ns, key]);

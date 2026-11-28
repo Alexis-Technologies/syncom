@@ -234,7 +234,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       list: async (ns) => sortedColumn(await all(SQL.kvList, [p, ns]), 'key'),
       put: (ns, key, value) => run(SQL.kvPut, [p, ns, key, `${value}`]),
       remove: (ns, key) => run(SQL.kvRemove, [p, ns, key]),
-      // The exclusive create the lock prefers: the key read and made in one transaction.
+      // The exclusive create the lock needs: the key read and made in one transaction.
       create: (ns, key, value) =>
         transaction(async (tx) => {
           if (!none(await tx.get(SQL.kvGet, [p, ns, key]))) throw eexist(`${ns}/${key}`);

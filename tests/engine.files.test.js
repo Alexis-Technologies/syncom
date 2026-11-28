@@ -71,9 +71,9 @@ describe('files engine over the IndexedDB file store', () => {
     create: () => filesEngine(createIdbFsi({ indexedDB: new IDBFactory(), name: 'app' })),
     root: vroot,
   });
-  it('should report the capabilities no create and no append', () => {
+  it('should report the capabilities an exclusive create and no append', () => {
     const engine = filesEngine(createIdbFsi({ indexedDB: new IDBFactory(), name: 'app' }));
-    assert.strictEqual(engine.capabilities.exclusiveCreate, false);
+    assert.strictEqual(engine.capabilities.exclusiveCreate, true);
     assert.strictEqual(engine.capabilities.append, false);
   });
 });

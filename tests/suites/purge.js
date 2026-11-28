@@ -164,6 +164,7 @@ const runPurgeTests = (assert, createStorage) => {
       exists: (dir, name) => inner.exists(dir, name),
       remove: (dir, name) => inner.remove(dir, name),
       list: (dir) => inner.list(dir),
+      create: (dir, name, content) => inner.create(dir, name, content),
       // A rewrite of a sealed segment fails; the roll that seals one does not.
       write: async (dir, name, content) => {
         if (failing && name.startsWith('seg-') && (await inner.exists(dir, name))) throw new Error('disk full');

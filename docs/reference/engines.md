@@ -261,7 +261,7 @@ An fsi is five functions over "a directory and a file name", plus three optional
 | `remove(dir, name)` | A no-op when the file is absent |
 | `list(dir)` | File names only, sorted; an absent directory is `[]` |
 | `sync(dir, name)` *(optional)* | fsync: what `durable: true` calls after every write |
-| `create(dir, name, content)` *(optional)* | Exclusive create, rejects with `code: 'EEXIST'` when the file is there; what the lock prefers |
+| `create(dir, name, content)` *(optional)* | Exclusive create, rejects with `code: 'EEXIST'` when the file is there; what the lock needs where there are no Web Locks (a backend without it opens only under `lock: false`, `ALX_ERR_LOCK_UNSUPPORTED` otherwise) |
 | `append(dir, name, content)` *(optional)* | Adds `content` at the end of the file, making the file and its directory when absent; what the log's journal writes with (a line per group into one journal instead of a file per group) |
 | `forget(dir)` *(optional)* | Lets go of what the process holds for `dir` and every directory under it: on `node:fs` the descriptors held open for appends and the note that the directory was made. A files engine's database calls it when it closes |
 

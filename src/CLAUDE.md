@@ -560,13 +560,13 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   wrapper, since its engine is `shared` and the store is its writer's; undefined where the engine keeps none, NULL
   once this instance lost its lease, which writes nothing more. `[CURSOR](entity, query, { source, sealed })` leaves sealed records out unless `sealed`: the facade's
   collections ask, a host's query, an agent's tools and a connector read the seam as it is (SEC-7).
-- **`createDatabase()` is exclusive by default (`lock: 'fail'`).** A test that opens
-  the same directory twice must `close()` the first storage or pass
-  `lock: false`; `bench/storage.js` does the latter. Never weaken the
-  default to make a test pass — two instances minting the same seq is the
-  bug the lock exists for. `acquireLock` prefers `fsi.create` (exclusive) and
-  falls back to write-then-read-back; `createDatabase({ lock: { ... } })` is the object
-  form (`normalizeLock`).
+- **`createDatabase()` is exclusive by default (`lock: 'fail'`).** A test that opens the same directory twice must
+  `close()` the first storage or pass `lock: false`; `bench/storage.js` does the latter. Never weaken the default to
+  make a test pass — two instances minting the same seq is the bug the lock exists for. `acquireLock` takes Web Locks
+  in a browser and otherwise needs the store's exclusive `create`: a backend without it is `ALX_ERR_LOCK_UNSUPPORTED`
+  (it once wrote the lock and read it back, and two openers each read their own); a stale lock is taken over by one
+  opener at a time, under the exclusive `lock.json.takeover`; `'wait'` gives up after `timeout` (60 s by default; Web
+  Locks through the request's signal). `createDatabase({ lock: { ... } })` is the object form (`normalizeLock`).
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,
   `pieces`, `copies`, `log`, `write(batch)`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
   the lock — a key of the root namespace, or the engine's own lease where `capabilities.lock` is `'native'` (lost, the

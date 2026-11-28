@@ -12,7 +12,7 @@
 // promise in the browser.
 //
 // The platform's backend: its five functions by name, and `defaultFsi`, the whole of it — node:fs with the three an
-// adapter may add (`sync`, fsync, what `durable` calls; `create`, exclusive, what the lock prefers; `append`, what the
+// adapter may add (`sync`, fsync, what `durable` calls; `create`, exclusive, what the lock needs; `append`, what the
 // journal prefers), so a backend built from it (a spy, `layered()`, `atRest()`) loses none. Not the three by name:
 // `sync` is the replication plugin's name in `/all` and `/sync`.
 const fsi = require('./fsi.js');

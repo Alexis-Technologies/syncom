@@ -226,7 +226,9 @@ const ENTRIES = [
   // `(message, { code, ...fields })`, at every construction (79.897 KB measured). 79.9, raised by name.
   // 80.5 with the case-safe file names of the files engine and the files the log does not replay written whole (the
   // alexiskills review, E1; 2026-11-28) (80.490 KB measured). 80.5, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 80.5 },
+  // 80.8 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
+  // (the alexiskills review, E2; 2026-11-28) (80.771 KB measured). 80.8, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 80.8 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -274,7 +276,9 @@ const ENTRIES = [
     // 2026-11-07). 11.25, raised by name.
     // 11.4 with the case-safe file names of the files engine and the files the log does not replay written whole (the
     // alexiskills review, E1; 2026-11-28) (11.354 KB measured). 11.4, raised by measure.
-    budget: 11.4,
+    // 11.65 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner
+    // id (the alexiskills review, E2; 2026-11-28) (11.620 KB measured). 11.65, raised by measure.
+    budget: 11.65,
   },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
@@ -532,7 +536,9 @@ const ENTRIES = [
   // `(message, { code, ...fields })`, at every construction (186.785 KB measured). 186.8, raised by name.
   // 187.5 with the case-safe file names of the files engine and the files the log does not replay written whole (the
   // alexiskills review, E1; 2026-11-28) (187.467 KB measured). 187.5, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 187.5 },
+  // 187.8 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
+  // (the alexiskills review, E2; 2026-11-28) (187.782 KB measured). 187.8, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 187.8 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -630,7 +636,9 @@ const ENTRIES = [
     // 9.2 with rotateAtRest: the copy (engines/copy.js, the lock, the keys) rides along for the rotation by copy (sync-parity plan, S5). 9.5, raised by name.
     // 9.6 with the blobs' door at the at-rest store, estimate() passed through and the copy's ALX_ERR_BLOBS_UNSUPPORTED it
     // bundles (review №7, E7.1/E7.3; 2026-11-07). 10.5, raised by name — E7.4's at-rest blobs as bytes land under it.
-    budget: 10.5,
+    // 10.6 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
+    // (the alexiskills review, E2; 2026-11-28) (10.596 KB measured). 10.6, raised by measure.
+    budget: 10.6,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -826,7 +834,9 @@ const ENTRIES = [
   // place of array destructuring, the helpers the lint split out (7.371 KB measured). 7.4, raised by name.
   // 7.45 with the case-safe file names of the files engine and the files the log does not replay written whole (the
   // alexiskills review, E1; 2026-11-28) (7.409 KB measured). 7.45, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.45 },
+  // 7.7 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
+  // (the alexiskills review, E2; 2026-11-28) (7.656 KB measured). 7.7, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.7 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

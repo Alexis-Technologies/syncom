@@ -152,6 +152,7 @@ describe('pipelines', () => {
       exists: (dir, name) => fsi.exists(dir, name),
       remove: (dir, name) => fsi.remove(dir, name),
       list: (dir) => fsi.list(dir),
+      create: (dir, name, content) => fsi.create(dir, name, content),
     };
     const db = await syncom.createDatabase({ path: '/r', fsi: slow, defer: 0, logger: false, schema });
     const rows = [];

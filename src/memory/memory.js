@@ -2,7 +2,7 @@
 
 // A backend in memory (@alexify/syncom/memory): `memory()` is a Map of
 // `dir/name` to content behind the five functions of the contract, plus the
-// exclusive `create` the lock prefers, `size` and `dump()`. Nothing survives
+// exclusive `create` the lock needs, `size` and `dump()`. Nothing survives
 // the process, and two storages opened over one of them share it — a mesh in
 // one process, a node that must not touch the disk, a test, a benchmark. The
 // top layer of a `layered()` backend, as a rule. `memoryEngine()` (./engine.js)

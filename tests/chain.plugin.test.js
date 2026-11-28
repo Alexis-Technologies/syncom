@@ -50,6 +50,7 @@ describe('chain as a plugin', () => {
       exists: (dir, name) => fsi.exists(dir, name),
       remove: (dir, name) => fsi.remove(dir, name),
       list: (dir) => fsi.list(dir),
+      create: (dir, name, content) => fsi.create(dir, name, content),
     };
     const options = {
       defer: 0,

@@ -57,6 +57,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **The directory lock is exclusive or refused** (the alexiskills review, E2; js-async-concurrency). Outside a browser
+  the lock was `lock.json` written and read back where the backend had no exclusive `create`, and two openers could
+  each read their own and both hold the database — minting the same seqs, which is what the lock exists to prevent.
+  A backend without `create` and without Web Locks is now `ALX_ERR_LOCK_UNSUPPORTED` (a `DataError`; `lock: false`
+  opens it), and the IndexedDB file store (`createIdbFsi`) has an exclusive `create` through `add()`. A stale lock is
+  taken over by one opener at a time, under the exclusive `lock.json.takeover`: two that read the same stale lock
+  once both removed it, the second removing the first's new one. `lock: 'wait'` gives up after 60 seconds by default
+  (`timeout: Infinity` waits for good), and under Web Locks too, through the request's signal: it ignored `timeout`
+  there and waited forever. The poll is jittered and the owner id comes from `crypto.getRandomValues`.
+
 - **Every error class takes `(message, options = {})`, as `Error` does (alexiskills 1.2).** `SyncomError`,
   `DataError`, `HookError`, `ValidationError`, `ArgumentError` and `ArgumentRangeError` take the message first and
   the rest in `options`: the code, the fields the code documents (laid on a `SyncomError` under their own names, as

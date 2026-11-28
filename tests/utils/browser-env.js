@@ -19,8 +19,11 @@ const { installMockOpfs } = require('./mock-opfs.js');
 const ROOT = path.join(__dirname, '..', '..');
 const pkg = require('../../package.json');
 
-const installBrowserGlobals = () => {
+// A browser has Web Locks: the halves lock a path through them, as in every browser OPFS runs in (a lock file
+// there would need an exclusive create OPFS lacks). `{ locks: false }` leaves them out.
+const installBrowserGlobals = ({ locks = true } = {}) => {
   const opfs = installMockOpfs();
+  const webLocks = locks ? installMockLocks() : null;
   const prevCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
   Object.defineProperty(globalThis, 'crypto', {
     value: webcrypto,
@@ -35,6 +38,7 @@ const installBrowserGlobals = () => {
     globalThis.atob = (s) => Buffer.from(s, 'base64').toString('latin1');
   }
   const uninstall = () => {
+    webLocks?.uninstall();
     opfs.uninstall();
     if (prevCrypto) {
       Object.defineProperty(globalThis, 'crypto', prevCrypto);
@@ -113,7 +117,13 @@ const installMockLocks = () => {
       if (options.ifAvailable) {
         return callback(null);
       }
-      await held.get(name);
+      // A wait ends with its signal, as the platform's: the request rejects with the signal's reason.
+      const signal = options.signal;
+      if (signal?.aborted) throw signal.reason;
+      const aborted = new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      await Promise.race([held.get(name), aborted]);
     }
     let release = null;
     held.set(name, new Promise((resolve) => (release = resolve)));
@@ -124,6 +134,7 @@ const installMockLocks = () => {
       release();
     }
   };
+  const previous = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
   globalThis.navigator.locks = { request, held: () => [...held.keys()] };
   // What tells src/lock.js it is in a browser (Node has navigator.locks too).
   const hadSelf = Object.hasOwn(globalThis, 'self');
@@ -132,7 +143,8 @@ const installMockLocks = () => {
   }
   return {
     uninstall: () => {
-      delete globalThis.navigator.locks;
+      if (previous === undefined) delete globalThis.navigator.locks;
+      else Object.defineProperty(globalThis.navigator, 'locks', previous);
       if (!hadSelf) {
         delete globalThis.self;
       }

@@ -164,6 +164,7 @@ describe('Attachments', () => {
         return fsi.remove(dir, name);
       },
       list: (dir) => fsi.list(dir),
+      create: (dir, name, content) => fsi.create(dir, name, content),
     };
     const warnings = [];
     const db = await syncom.createDatabase({

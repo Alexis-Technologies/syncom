@@ -56,6 +56,7 @@ const filling = {
   exists: (...args) => backend.exists(...args),
   remove: (...args) => backend.remove(...args),
   list: (...args) => backend.list(...args),
+  create: (...args) => backend.create(...args),
   write: async (dir, ...rest) => {
     if (refuse === 'log' && dir.includes('/log')) throw full();
     if (refuse === 'records' && dir.endsWith('/data')) throw full();

@@ -46,7 +46,7 @@ is no conflict handler. One API in Node.js and the browser.
 - [Filesystem (Node.js)](https://syncomjs.vercel.app/guide/storage-filesystem): Store a database as plain JSON files with Node's file system, the default in Node.js, and learn what is on disk, how fsync works and how the lock behaves.
 - [SQLite](https://syncomjs.vercel.app/guide/storage-sqlite): Keep databases in one SQLite file with sqliteEngine(), over node:sqlite or a driver such as better-sqlite3, with one transaction per write.
 - [MongoDB](https://syncomjs.vercel.app/guide/storage-mongodb): Store databases in MongoDB with mongoEngine(), the driver yours; a lease keeps one writer per database and other instances follow it by change streams.
-- [localStorage](https://syncomjs.vercel.app/guide/storage-localstorage): Why syncom ships no localStorage storage, what to use in the browser instead, and a backend of five functions over Web Storage if you need one.
+- [localStorage](https://syncomjs.vercel.app/guide/storage-localstorage): Why syncom ships no localStorage storage, what to use in the browser instead, and a backend of six functions over Web Storage if you need one.
 - [Expo](https://syncomjs.vercel.app/guide/storage-expo): Reach Expo through the SQLite engine with a small expo-sqlite driver, and what an Expo or React Native app should know before it relies on it.
 - [Dexie.js](https://syncomjs.vercel.app/guide/storage-dexie): Why syncom has no Dexie.js storage, and how its own IndexedDB engine gives you the same browser storage with no dependency.
 - [DenoKV](https://syncomjs.vercel.app/guide/storage-denokv): Why syncom ships no Deno KV storage, what runs under Deno today, and how an engine of your own over Deno KV would plug in.

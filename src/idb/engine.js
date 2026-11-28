@@ -191,7 +191,7 @@ const idbEngine = ({
       put: (ns, key, value) =>
         transaction(['kv'], 'readwrite', ({ kv: s }) => void s.put({ p, ns, key, value: `${value}` })),
       remove: (ns, key) => transaction(['kv'], 'readwrite', ({ kv: s }) => void s.delete([p, ns, key])),
-      // `add` refuses a key that is there: the exclusive create the lock prefers.
+      // `add` refuses a key that is there: the exclusive create the lock needs.
       create: (ns, key, value) =>
         transaction(['kv'], 'readwrite', async ({ kv: s }) => {
           try {
