@@ -233,7 +233,9 @@ const ENTRIES = [
   // raised by measure.
   // 81.15 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
   // close the first (the alexiskills review, E6; 2026-11-28) (81.139 KB measured). 81.15, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.15 },
+  // 81.2 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard (the
+  // alexiskills review, E7–E8; 2026-11-28) (81.182 KB measured). 81.2, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.2 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -285,7 +287,9 @@ const ENTRIES = [
     // id (the alexiskills review, E2; 2026-11-28) (11.620 KB measured). 11.65, raised by measure.
     // 11.8 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a
     // second close the first (the alexiskills review, E6; 2026-11-28) (11.777 KB measured). 11.8, raised by measure.
-    budget: 11.8,
+    // 11.95 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
+    // (the alexiskills review, E7–E8; 2026-11-28) (11.940 KB measured). 11.95, raised by measure.
+    budget: 11.95,
   },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
@@ -556,7 +560,9 @@ const ENTRIES = [
   // 188.85, raised by measure.
   // 189.25 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a
   // second close the first (the alexiskills review, E6; 2026-11-28) (189.241 KB measured). 189.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.25 },
+  // 189.3 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard (the
+  // alexiskills review, E7–E8; 2026-11-28) (189.285 KB measured). 189.3, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -667,7 +673,9 @@ const ENTRIES = [
     // (the alexiskills review, E2; 2026-11-28) (10.596 KB measured). 10.6, raised by measure.
     // 10.65 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a
     // second close the first (the alexiskills review, E6; 2026-11-28) (10.643 KB measured). 10.65, raised by measure.
-    budget: 10.65,
+    // 10.7 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
+    // (the alexiskills review, E7–E8; 2026-11-28) (10.672 KB measured). 10.7, raised by measure.
+    budget: 10.7,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -747,7 +755,9 @@ const ENTRIES = [
   // raised by measure.
   // 35.75 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
   // close the first (the alexiskills review, E6; 2026-11-28) (35.702 KB measured). 35.75, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.75 },
+  // 35.8 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard (the
+  // alexiskills review, E7–E8; 2026-11-28) (35.754 KB measured). 35.8, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.8 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -848,7 +858,9 @@ const ENTRIES = [
     // (2026-11-16). 41.7, raised by name.
     // 41.8 (over by bytes) with a kind change in a diff and the refusal's kinds it bundles (2026-11-16). 41.8,
     // raised by name.
-    budget: 42.35,
+    // 42.45 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
+    // (the alexiskills review, E7–E8; 2026-11-28) (42.427 KB measured). 42.45, raised by measure.
+    budget: 42.45,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -983,7 +995,9 @@ const ENTRIES = [
     // raised by measure.
     // 9.1 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
     // close the first (the alexiskills review, E6; 2026-11-28) (9.058 KB measured). 9.1, raised by measure.
-    budget: 9.1,
+    // 9.15 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard
+    // (the alexiskills review, E7–E8; 2026-11-28) (9.136 KB measured). 9.15, raised by measure.
+    budget: 9.15,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.

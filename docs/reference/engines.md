@@ -522,9 +522,11 @@ cannot write fails the append on the calling side. The served side trusts the po
 no further: a call names a store and a method of the contract and nothing else, every key, id, tag, piece's
 name and path is checked before a store sees it, and `remove(path)` takes only what that port opened, or the
 paths `allow` lists, which also limits what the port may open. A port that closes or a worker that exits fails
-every call waiting and every call after with `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), and the served side lets
-go of what the port held (its leases, subscriptions, databases); a call past `timeout` ms (0, the default,
-waits) fails the same with `reason: 'timeout'`. `engine.stats()` is `{ inflight, oldestMs, calls, failures,
+every call waiting and every call after with `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), a worker's uncaught
+exception or a message that does not deserialize the same with `reason: 'error'` (heard, never this process's
+crash), and the served side lets go of what the port held (its leases, subscriptions, databases); a call past
+`timeout` ms (30 000 by default, 0 waits for good) fails the same with `reason: 'timeout'`. A blob's bytes cross
+moved (the transfer list), not copied. `engine.stats()` is `{ inflight, oldestMs, calls, failures,
 closed }`. See [Worker](../guide/storage-worker) and [Remote engine](../guide/storage-remote).
 
 ## Copying a database between engines

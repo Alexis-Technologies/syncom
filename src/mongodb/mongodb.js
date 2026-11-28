@@ -38,6 +38,7 @@ const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
+const { randomText } = require('../random.js');
 
 const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs'];
 // A lease per database path: `{ _id: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.
@@ -112,7 +113,7 @@ const bytesOf = (value) => {
   return null;
 };
 
-const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const token = () => `${Date.now().toString(36)}${randomText(6)}`;
 
 /**
  * `mongoEngine({ client, db, name, transactions, changes })` — the engine over

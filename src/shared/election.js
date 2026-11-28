@@ -15,14 +15,15 @@
 // go and `request()` asks for it again — an instance that could not open as
 // the leader steps aside and comes back. Two leaders at once never write at once: the database's own
 // lock is the last word, and a claimant it refuses tries again. A
-// `follower` never leads (a tab beside a SharedWorker that does). Requires argument-errors.js only.
+// `follower` never leads (a tab beside a SharedWorker that does). Requires argument-errors.js and random.js only.
 
 const { ArgumentError } = require('../argument-errors.js');
+const { randomText } = require('../random.js');
 
 const DEFAULT_HEARTBEAT = 1000;
 const DEFAULT_MISSES = 3;
 
-const randomToken = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+const randomToken = () => `${Date.now().toString(36)}${randomText(8)}`;
 
 const listen = (channel, listener) => {
   if (typeof channel.addEventListener === 'function') {

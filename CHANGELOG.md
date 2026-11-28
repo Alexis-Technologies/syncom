@@ -1856,6 +1856,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Crypto and the remote engine** (the alexiskills review, E7 and E8; node-crypto-auth, node-multithreading).
+  - `anonymize` hashed with xxHash32 under the salt, and for a string of 14 bytes or fewer the 128-bit salt shrank to
+    one 32-bit state: short values (names, cities, phone numbers) were found again without the salt. A stand-in is
+    the first 64 bits of a SHA-256 of the salt and the string now (still `~` and 16 hex digits); `src/hash.js` is gone.
+  - The node half of a sealed record took a GCM tag down to 4 bytes where Web Crypto takes 16: an envelope opens only
+    with a 12-byte IV and a 16-byte tag on both halves (`ALX_ERR_BAD_ENVELOPE` otherwise).
+  - A log's epoch, a writer's, an election's, a hub's and a lock's tokens come from `crypto.getRandomValues`
+    (`src/random.js`), never `Math.random`.
+  - A remote engine's port that errs — a worker's uncaught exception, a message that does not deserialize — fails
+    every call as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'error'`): unheard, the worker's error crashed the main process
+    and a `messageerror` left its call waiting for good. A call times out at 30 seconds by default (0 waits for good),
+    and a blob's bytes cross the port moved, not copied.
+
 - **A close lets go of everything, and a second close waits for the first** (the alexiskills review, E6;
   node-graceful-shutdown, node-websocket-realtime).
   - `close()` stopped at its first failure — the sync stop, the seal, the lock's release — and left the directory

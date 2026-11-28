@@ -10,7 +10,7 @@ src/shared/shared.js      @alexify/syncom/shared — openShared({ createDatabase
                           recorded transaction, live things made again at a failover, serve() — requires emitter.js, errors.js, hooks.js,
                           election.js, channel.js only
 src/shared/election.js    elect({ name, locks, channel, follower, heartbeat, misses }) — Web Locks, or a heartbeat over a BroadcastChannel, a
-                          follower that never leads, or alone; re-armable: onLead at every grant, yield(), request() — requires argument-errors.js only
+                          follower that never leads, or alone; re-armable: onLead at every grant, yield(), request() — requires argument-errors.js, random.js only
 src/shared/channel.js     the follower's channel to the leader: describe/revive (wire-error.js's packError/unpackError), answerOf, unwrap,
                           callLeader — requires errors.js, wire-error.js only
 ```

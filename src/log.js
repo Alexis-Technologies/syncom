@@ -35,6 +35,7 @@ const { GLOBAL_SCOPE, inScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
 const { scrubOp } = require('./header.js');
 const { fileOf, readFile, segmentOf, readSegment } = require('./files/journal.js');
+const { randomText } = require('./random.js');
 
 const DEFAULT_ROLL_AFTER = 64;
 const DEFAULT_RETENTION_OPS = 10_000;
@@ -157,7 +158,7 @@ class OpLog {
     } else {
       // No (readable) index: a new incarnation. Existing segments are still
       // picked up below, but their ids belong to an epoch nobody can resume.
-      this.#epoch = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+      this.#epoch = `${Date.now().toString(36)}${randomText(6)}`;
       // Without an index everything the medium holds is retained from its first entry.
       this.#floor = loaded.floor;
     }

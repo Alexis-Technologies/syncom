@@ -358,6 +358,37 @@ describe('an engine over a message port', () => {
     await slowServer.close();
   });
 
+  it('should fail the calls of a port that errs — a worker’s uncaught exception, a message that does not deserialize — never crash, and time a call out at 30 s by default', async () => {
+    const { EventEmitter } = require('node:events');
+    for (const event of ['error', 'messageerror']) {
+      const port = new EventEmitter();
+      port.postMessage = () => {};
+      const engine = remoteEngine(port, { name: 'memory', capabilities: memoryEngine().capabilities });
+      const opening = engine.open('/err', {});
+      port.emit(event, new Error('the worker threw'));
+      await assert.rejects(opening, { code: 'ALX_ERR_ENGINE_UNREACHABLE', reason: 'error' });
+      await assert.rejects(engine.open('/err', {}), { code: 'ALX_ERR_ENGINE_UNREACHABLE', reason: 'error' });
+      assert.strictEqual(port.listenerCount(event), 1, 'heard, so nothing is thrown');
+    }
+    const quiet = new EventEmitter();
+    quiet.postMessage = () => {};
+    const engine = remoteEngine(quiet, { name: 'memory', capabilities: memoryEngine().capabilities });
+    const started = performance.now();
+    const pending = engine.open('/slow', {});
+    const timers = require('node:timers/promises');
+    const raced = await Promise.race([
+      pending.then(
+        () => 'answered',
+        () => 'failed',
+      ),
+      timers.setTimeout(50, 'waiting'),
+    ]);
+    assert.strictEqual(raced, 'waiting', 'a call waits for its answer, up to the default');
+    assert.ok(performance.now() - started < 30_000);
+    quiet.emit('close');
+    await assert.rejects(pending, { reason: 'closed' });
+  });
+
   it('should refuse on the served side what the contract does not name: a store, a method, a path, a key, a filter', async () => {
     const inner = memoryEngine();
     const { port1, port2 } = new MessageChannel();

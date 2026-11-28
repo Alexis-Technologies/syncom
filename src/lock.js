@@ -2,6 +2,7 @@
 
 const { SyncomError, DataError } = require('./errors.js');
 const { fsiNamespace } = require('./engine.js');
+const { randomText } = require('./random.js');
 // Exclusive open. Two storages over one directory would both read the log's
 // vector and both mint the next `origin:seq` — the same number for two
 // different ops, which a peer drops as a duplicate and nothing ever
@@ -18,13 +19,8 @@ const DEFAULT_STALE = 30 * 60 * 1000;
 const locked = (path, why = 'is locked by another instance') =>
   new SyncomError(`Storage at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
 
-// An owner id no other opener draws: the time it was made, and eight random bytes of the platform's generator.
-const random = () => {
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
-  let text = Date.now().toString(36);
-  for (let i = 0; i < bytes.length; i++) text += bytes[i].toString(16).padStart(2, '0');
-  return text;
-};
+// An owner id no other opener draws: the time it was made, and random text of the platform's generator.
+const random = () => `${Date.now().toString(36)}${randomText(12)}`;
 
 // Whether the process that wrote a lockfile is still running: true, false,
 // or null when there is no way to tell (no pid, or no `process.kill`).

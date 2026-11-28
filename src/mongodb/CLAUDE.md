@@ -10,12 +10,12 @@ src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, 
                           first seq), meta; `_id` the key as JSON, the key's fields flat beside it over an index per collection;
                           a bulk write per collection per write set, in a session transaction under `transactions: true`; change
                           streams as `db.changes`; the subpath also exports mongoSharedLog — requires engine.js, blobs.js,
-                          errors.js, shared-log.js only
+                          errors.js, shared-log.js, random.js only
 src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention: { maxEntries, topics }, logger }):
                           a shared log (wrpc's BrokerLog shape) over two collections — a topic's entries `[topic, n]` numbered by its head
                           document (`<collection>_heads`: epoch, next, first) in one findOneAndUpdate; a read a range by `n` (the head once a
                           page) then a tail woken by a change stream or a poll; a hole told, a tombstone passed; 410/400 as wrpc's feeds
-                          speak them; trim, trimBefore, retention — requires argument-errors.js only
+                          speak them; trim, trimBefore, retention — requires argument-errors.js, random.js only
 ```
 
 ## Rules

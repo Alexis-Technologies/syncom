@@ -29,6 +29,7 @@
 // connects or closes it. Requires nothing of the core.
 
 const { ArgumentError } = require('../argument-errors.js');
+const { randomText } = require('../random.js');
 
 const DEFAULT_COLLECTION = 'shared';
 const LOG_ID = /^[A-Za-z0-9_-]{1,64}\.\d{1,16}$/;
@@ -67,7 +68,7 @@ const toHeaders = (value) => {
   return headers;
 };
 
-const epochOf = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const epochOf = () => `${Date.now().toString(36)}${randomText(6)}`;
 const sleep = (ms, signal) =>
   new Promise((resolve) => {
     if (signal?.aborted) return void resolve();

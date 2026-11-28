@@ -27,6 +27,7 @@
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
+const { randomText } = require('../random.js');
 
 const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs'];
 const KEYS = {
@@ -103,7 +104,7 @@ const idbEngine = ({
     shared: true,
     blobs: true,
   });
-  const token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const token = `${Date.now().toString(36)}${randomText(6)}`;
   let opening = null;
   let bus = null;
 

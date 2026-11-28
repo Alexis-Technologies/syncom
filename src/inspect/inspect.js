@@ -15,7 +15,7 @@
 const { compose, decompose } = require('../compose.js');
 const { asJson, isRecordId, invalidId, isPlainObject, own } = require('../shape.js');
 const { SOURCE, PLUGINS } = require('../symbols.js');
-const { checksum } = require('../hash.js');
+const { sha256Now } = require('../crypto/sha256.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 const count = (object) => (object ? Object.keys(object).length : 0);
@@ -148,10 +148,19 @@ const inspect = async (storage, id) => {
 };
 
 // A string's stand-in: stable for one salt, so the same id or word reads
-// the same everywhere in the copy. Two xxHash32 under the salt — 64 bits, so
-// the stand-ins of a large dump do not collide; not a cryptographic hash: a
-// short word is found again by anyone who has the salt and guesses it.
-const hashed = (text, salt) => `~${checksum(`${salt}\n${text}`)}${checksum(`${salt}\r${text}`)}`;
+// the same everywhere in the copy — the first 64 bits of the SHA-256 of the
+// salt and the text, so the stand-ins of a large dump do not collide. A short
+// word is found again by whoever holds the salt and guesses it, and by no one
+// else: under xxHash32 a string of 14 bytes or fewer let the 128-bit salt
+// shrink to one 32-bit state, and short values (names, cities, phone numbers)
+// were found again without the salt. Cut to 64 bits, no length extension
+// reaches past it. At once on both halves (src/crypto/sha256.js).
+const hashed = (text, salt) => {
+  const digest = sha256Now(`${salt}\n${text}`);
+  let out = '~';
+  for (let i = 0; i < 8; i++) out += (digest[i] < 16 ? '0' : '') + digest[i].toString(16);
+  return out;
+};
 
 // A salt no one else has, for a copy that needs no stable hashes across calls.
 const freshSalt = () => {

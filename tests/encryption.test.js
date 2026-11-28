@@ -15,6 +15,18 @@ const KEY = Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1);
 const OTHER = new Uint8Array(32).fill(9);
 
 describe('encryption as blocks', () => {
+  it('should open a sealed envelope only with a 12-byte IV and a 16-byte tag, as Web Crypto does', async () => {
+    const { generateKeys, encrypt, decrypt } = require('../src/encryption/rsa.js');
+    const { publicKey, privateKey } = await generateKeys();
+    const sealed = encrypt({ secret: 'x' }, publicKey);
+    assert.deepStrictEqual(decrypt(sealed, privateKey), { secret: 'x' });
+    const envelope = JSON.parse(sealed);
+    const shortTag = { ...envelope, tag: Buffer.from(envelope.tag, 'base64').subarray(0, 4).toString('base64') };
+    assert.throws(() => decrypt(JSON.stringify(shortTag), privateKey), { code: 'ALX_ERR_BAD_ENVELOPE' });
+    const longIv = { ...envelope, iv: Buffer.alloc(16).toString('base64') };
+    assert.throws(() => decrypt(JSON.stringify(longIv), privateKey), { code: 'ALX_ERR_BAD_ENVELOPE' });
+  });
+
   it('should refuse an encrypted write without the plugin with PLUGIN_MISSING, at open() and per call', async (t2) => {
     const fsi = memory();
     await assert.rejects(() => core.createDatabase({ path: 'asked', fsi, logger: false, encrypted: true }), {

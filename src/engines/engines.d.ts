@@ -33,7 +33,7 @@ export function serveEngine(engine: Engine, port: EnginePort, options?: ServeEng
 export interface RemoteEngineOptions {
   name: string;
   capabilities: EngineCapabilities;
-  /** A call waiting longer than this many ms fails as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'timeout'`); 0, the default, waits. */
+  /** A call waiting longer than this many ms fails as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'timeout'`): 30 000 by default, 0 waits for good. */
   timeout?: number;
 }
 

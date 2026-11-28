@@ -213,10 +213,14 @@ const unreachable = (reason, fields = {}) =>
 
 // A port as `{ send, listen, onClose }`: Node's MessagePort speaks
 // `on('message')` with the data, a browser's `addEventListener` with an
-// event; the other side gone is a MessagePort's `close`, a Worker's `exit`.
+// event; the other side gone is a MessagePort's `close`, a Worker's `exit` —
+// and its `error` (a worker's uncaught exception: unheard, it crashed this
+// process) or a `messageerror` (a message that does not deserialize: the
+// call it answered waited for good), each told as the reason it is.
 const portOf = (port) => {
   if (typeof port?.postMessage !== 'function') throw new ArgumentError('the port has no postMessage()');
-  const send = (message) => port.postMessage(message);
+  const send = (message, transfer) =>
+    transfer === undefined ? port.postMessage(message) : port.postMessage(message, transfer);
   const node = typeof port.on === 'function';
   const listen = (fn) => {
     if (node) {
@@ -229,17 +233,28 @@ const portOf = (port) => {
     return () => port.removeEventListener('message', onEvent);
   };
   const onClose = (fn) => {
-    const once = () => fn();
+    const closed = () => fn('closed');
+    const errored = () => fn('error');
     if (node) {
-      port.on('close', once);
-      port.on('exit', once);
+      port.on('close', closed);
+      port.on('exit', closed);
+      port.on('error', errored);
+      port.on('messageerror', errored);
       return () => {
-        port.off?.('close', once);
-        port.off?.('exit', once);
+        port.off?.('close', closed);
+        port.off?.('exit', closed);
+        port.off?.('error', errored);
+        port.off?.('messageerror', errored);
       };
     }
-    port.addEventListener?.('close', once);
-    return () => port.removeEventListener?.('close', once);
+    port.addEventListener?.('close', closed);
+    port.addEventListener?.('error', errored);
+    port.addEventListener?.('messageerror', errored);
+    return () => {
+      port.removeEventListener?.('close', closed);
+      port.removeEventListener?.('error', errored);
+      port.removeEventListener?.('messageerror', errored);
+    };
   };
   return { send, listen, onClose };
 };
@@ -427,7 +442,15 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       answer = { id: message.id, error: packError(error) };
     }
     try {
-      send(answer);
+      // A blob's bytes moved, not copied (up to 64 MiB once cloned on each side): only a whole buffer of its own —
+      // every store answers a fresh copy, and a view into a shared pool is never detached.
+      const bytes = answer.ok;
+      const isOwnBuffer =
+        message.store === 'blobs' &&
+        bytes instanceof Uint8Array &&
+        bytes.byteOffset === 0 &&
+        bytes.byteLength === bytes.buffer.byteLength;
+      send(answer, isOwnBuffer ? [bytes.buffer] : undefined);
     } catch (error) {
       // An answer that does not clone: the error crosses instead of it. A
       // port that is gone throws here too; its close is heard below.
@@ -480,7 +503,11 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
  * what the other side was given; `connectEngine(port)` asks instead. A call
  * past `timeout` ms (0, none, by default) fails as `ALX_ERR_ENGINE_UNREACHABLE`.
  */
-const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
+// How long a call waits for its answer unless `timeout` says otherwise (0: for good): a served side stuck in a loop
+// never closes its port, and every call waited on it for good.
+const DEFAULT_TIMEOUT = 30_000;
+
+const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = {}) => {
   if (typeof name !== 'string' || name.length === 0) {
     throw new ArgumentError('remoteEngine(): name — or connectEngine(port)');
   }
@@ -535,7 +562,7 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
     } else waiting.resolve(message);
   };
   const stop = listen(onMessage);
-  const unclose = onClose(() => fail(unreachable('closed')));
+  const unclose = onClose((reason) => fail(unreachable(reason)));
   const ask = (body) =>
     new Promise((resolve, reject) => {
       calls++;
@@ -743,7 +770,7 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
 };
 
 /** The engine served over `port`, asked what it is: `await connectEngine(port, { timeout })`. */
-const connectEngine = async (port, { timeout = 0 } = {}) => {
+const connectEngine = async (port, { timeout = DEFAULT_TIMEOUT } = {}) => {
   const { send, listen, onClose } = portOf(port);
   const info = await new Promise((resolve, reject) => {
     const id = `hello-${Date.now().toString(36)}`;
@@ -761,7 +788,7 @@ const connectEngine = async (port, { timeout = 0 } = {}) => {
       if (message.error !== undefined) done(reject, unpackError(message.error));
       else done(resolve, message.ok);
     });
-    unclose = onClose(() => done(reject, unreachable('closed')));
+    unclose = onClose((reason) => done(reject, unreachable(reason)));
     if (timeout > 0) {
       timer = setTimeout(() => done(reject, unreachable('timeout', { ms: timeout })), timeout);
       timer.unref?.();

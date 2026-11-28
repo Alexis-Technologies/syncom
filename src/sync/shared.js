@@ -53,6 +53,7 @@ const { vectorAdvance, opKey, parseEventId } = require('../vector.js');
 const { isPlainObject, wellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
+const { randomText } = require('../random.js');
 
 const DEFAULT_TOPIC = 'syncom';
 // The kv namespace and key of the cursor.
@@ -86,7 +87,7 @@ const DEFAULT_STOP_WAIT = 5000;
 const MAX_EXPECTED = 1024;
 const NOOP = () => {};
 
-const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+const token = () => `${Date.now().toString(36)}${randomText(8)}`;
 
 /** A pause of `ms`, cut short by `signal`. */
 const sleep = (ms, signal = null) =>
