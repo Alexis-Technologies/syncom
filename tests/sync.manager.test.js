@@ -331,7 +331,10 @@ describe('SyncManager: the registry on disk', () => {
     await first.sync.addNode({ url: 'mem://a' });
     await first.sync.addNode({ url: 'mem://b' });
     await first.close();
-    await fs.writeFile(path.join(dir, 'remote', `${encodeURIComponent('mem://a')}.json`), '{torn');
+    // The file of mem://a as the files engine laid it down: `%3A` holds capitals, so its name is marked (`^…`).
+    const names = await fs.readdir(path.join(dir, 'remote'));
+    const torn = names.find((name) => name.startsWith(encodeURIComponent('mem://a').toLowerCase()));
+    await fs.writeFile(path.join(dir, 'remote', torn), '{torn');
     const second = await syncom.createDatabase({ defer: 0, path: dir, logger });
     t.after(() => second.close());
     assert.deepStrictEqual(

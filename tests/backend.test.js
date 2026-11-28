@@ -93,4 +93,26 @@ describe('withSync', () => {
     const { append, ...withoutAppend } = inner;
     assert.strictEqual(withSync({ ...withoutAppend, sync: async () => {} }).append, undefined);
   });
+
+  it('should tell an atomic write it is durable, and pass forget through where the backend has it', async () => {
+    const options = [];
+    const forgotten = [];
+    const inner = memory();
+    const spied = {
+      ...inner,
+      write: async (dir, name, content, given) => {
+        options.push(given);
+        return inner.write(dir, name, content, given);
+      },
+      sync: async () => {},
+      forget: async (dir) => void forgotten.push(dir),
+    };
+    const durable = withSync(spied);
+    await durable.write('d', 'plain', 'x');
+    await durable.write('d', 'index.json', 'x', { atomic: true, mode: 0o600 });
+    assert.deepStrictEqual(options, [undefined, { atomic: true, mode: 0o600, durable: true }]);
+    await durable.forget('d');
+    assert.deepStrictEqual(forgotten, ['d']);
+    assert.strictEqual(withSync({ ...inner, sync: async () => {} }).forget, undefined);
+  });
 });

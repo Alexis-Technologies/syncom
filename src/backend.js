@@ -11,8 +11,10 @@
 // combinator of `@alexify/syncom/layered` are subpaths. An adapter may add
 // `sync(dir, name)` — fsync — which `createDatabase({ durable: true })` calls after
 // every write, `create(dir, name, content)` — exclusive — which the lock
-// prefers, and `append(dir, name, content)` — at the end of the file, made
-// when absent — which the log's journal prefers to a file per group.
+// prefers, `append(dir, name, content)` — at the end of the file, made
+// when absent — which the log's journal prefers to a file per group, and
+// `forget(dir)` — what the process holds for a directory let go of — which a
+// files engine's database calls when it closes.
 
 const { ArgumentError } = require('./argument-errors.js');
 
@@ -46,11 +48,14 @@ const withSync = (fsi) => {
     remove: (dir, name) => fsi.remove(dir, name),
     list: (dir) => fsi.list(dir),
     sync: (dir, name) => fsi.sync(dir, name),
+    // An atomic write is told it is durable: the adapter syncs the temporary file before the rename and the
+    // directory after it (src/fsi.js), which a sync of the renamed file alone, after the fact, is not.
     async write(dir, name, content, options) {
-      await fsi.write(dir, name, content, options);
+      await fsi.write(dir, name, content, options?.atomic === true ? { ...options, durable: true } : options);
       await fsi.sync(dir, name);
     },
   };
+  if (typeof fsi.forget === 'function') wrapped.forget = (dir) => fsi.forget(dir);
   if (typeof fsi.create === 'function') {
     wrapped.create = async (dir, name, content) => {
       await fsi.create(dir, name, content);

@@ -23,8 +23,17 @@ export interface Fsi {
   /**
    * Creates the directory. `options.mode` is a hint for a backend with file
    * permissions (the private key asks for owner-only); the others ignore it.
+   * `options.atomic` asks for the file whole or not at all (a temporary file
+   * renamed into place on node:fs); `options.durable` beside it, which
+   * `durable: true` adds, syncs the temporary file before the rename and the
+   * directory after it.
    */
-  write(dir: string, filename: string, content: string, options?: { mode?: number }): Promise<void>;
+  write(
+    dir: string,
+    filename: string,
+    content: string,
+    options?: { mode?: number; atomic?: boolean; durable?: boolean },
+  ): Promise<void>;
   exists(dir: string, filename: string): Promise<boolean>;
   /** A no-op when the file is absent. */
   remove(dir: string, filename: string): Promise<void>;
@@ -36,6 +45,8 @@ export interface Fsi {
   create?(dir: string, filename: string, content: string): Promise<void>;
   /** At the end of the file, made when absent; what the op log's journal writes with when present (a file per group without it). */
   append?(dir: string, filename: string, content: string): Promise<void>;
+  /** What the process holds for `dir` and below let go of (descriptors held for appends); what a closing database calls. */
+  forget?(dir: string): Promise<void>;
 }
 
 /** Whether `value` has the five functions of the backend contract. */
@@ -231,11 +242,11 @@ export function exists(dir: string, filename: string): Promise<boolean>;
 export function remove(dir: string, filename: string): Promise<void>;
 export function list(dir: string): Promise<string[]>;
 /**
- * The platform's own backend whole — node:fs here, with the three an adapter may add: `sync` (what `durable` calls),
- * `create` (the lock's exclusive create), `append` (the journal's). What a backend built by hand starts from
- * (`{ ...defaultFsi, sync: spy }`, `layered([defaultFsi, …])`, `atRest(defaultFsi, …)`), frozen.
+ * The platform's own backend whole — node:fs here, with the four an adapter may add: `sync` (what `durable` calls),
+ * `create` (the lock's exclusive create), `append` (the journal's), `forget` (a close's). What a backend built by
+ * hand starts from (`{ ...defaultFsi, sync: spy }`, `layered([defaultFsi, …])`, `atRest(defaultFsi, …)`), frozen.
  */
-export const defaultFsi: Readonly<Fsi & Required<Pick<Fsi, 'sync' | 'create' | 'append'>>>;
+export const defaultFsi: Readonly<Fsi & Required<Pick<Fsi, 'sync' | 'create' | 'append' | 'forget'>>>;
 
 // ---------------------------------------------------------------------------
 // Replication model (src/ops.js, src/vector.js, src/log.js)

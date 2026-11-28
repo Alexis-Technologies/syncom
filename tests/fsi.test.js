@@ -92,4 +92,94 @@ describe('fsi module', () => {
       await cleanupTemp(dir);
     }
   });
+  it('should sync the temporary file and the directory of an atomic durable write, leaving nothing behind', async () => {
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs/promises');
+    const dir = await createTemp();
+    try {
+      await fsi.write(dir, 'index.json', '{"a":1}', { atomic: true, durable: true });
+      await fsi.write(dir, 'index.json', '{"a":2}', { atomic: true, durable: true, mode: 0o600 });
+      assert.strictEqual(await fsi.read(dir, 'index.json'), '{"a":2}');
+      assert.deepStrictEqual(await fs.readdir(dir), ['index.json'], 'no temporary file is left');
+      if (process.platform !== 'win32') assert.strictEqual((await fs.stat(`${dir}/index.json`)).mode & 0o777, 0o600);
+    } finally {
+      await cleanupTemp(dir);
+    }
+  });
+
+  it('should remove the temporary file of an atomic write that fails', async () => {
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs/promises');
+    const dir = await createTemp();
+    try {
+      // A directory where the target is: the rename fails (EISDIR / EPERM), the staged file goes with it.
+      await fs.mkdir(`${dir}/taken`);
+      await assert.rejects(fsi.write(dir, 'taken', 'x', { atomic: true }));
+      assert.deepStrictEqual(await fs.readdir(dir), ['taken']);
+    } finally {
+      await cleanupTemp(dir);
+    }
+  });
+
+  it('should make the directory again for fsi create when it went away, and refuse a file that is there', async () => {
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs/promises');
+    const dir = await createTemp();
+    try {
+      await fsi.create(`${dir}/db`, 'lock.json', '1');
+      await fs.rm(`${dir}/db`, { recursive: true });
+      await fsi.create(`${dir}/db`, 'lock.json', '2');
+      assert.strictEqual(await fsi.read(`${dir}/db`, 'lock.json'), '2');
+      await assert.rejects(fsi.create(`${dir}/db`, 'lock.json', '3'), { code: 'EEXIST' });
+    } finally {
+      await cleanupTemp(dir);
+    }
+  });
+
+  it('should take a directory under the name for no file in exists and remove, and fail what is no absence', async () => {
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs/promises');
+    const { fileExists } = require('../src/utils.js');
+    const dir = await createTemp();
+    try {
+      await fs.mkdir(`${dir}/sub`);
+      assert.strictEqual(await fsi.exists(dir, 'sub'), false);
+      await fsi.remove(dir, 'sub');
+      await fsi.remove(dir, 'absent');
+      assert.strictEqual(await fsi.exists(`${dir}/absent-dir`, 'x'), false);
+      if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+        // A directory that cannot be searched: its files are not "absent", the stat failed.
+        await fsi.write(`${dir}/locked`, 'index.json', '{}');
+        await fs.chmod(`${dir}/locked`, 0o000);
+        try {
+          await assert.rejects(fileExists(`${dir}/locked/index.json`), { code: 'EACCES' });
+          await assert.rejects(fsi.exists(`${dir}/locked`, 'index.json'), { code: 'EACCES' });
+        } finally {
+          await fs.chmod(`${dir}/locked`, 0o700);
+        }
+      }
+    } finally {
+      await cleanupTemp(dir);
+    }
+  });
+
+  it('should let go of the descriptors and directories it holds under a path in fsi forget, and write there again', async () => {
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs/promises');
+    const dir = await createTemp();
+    try {
+      await fsi.append(`${dir}/db/log/open`, 'j.jsonl', 'a\n');
+      await fsi.append(`${dir}/other`, 'j.jsonl', 'a\n');
+      await fsi.forget(`${dir}/db`);
+      await fs.rm(`${dir}/db`, { recursive: true });
+      // Forgotten: the directory is made again at once, never a write into what was removed.
+      await fsi.append(`${dir}/db/log/open`, 'j.jsonl', 'b\n');
+      assert.strictEqual(await fsi.read(`${dir}/db/log/open`, 'j.jsonl'), 'b\n');
+      await fsi.append(`${dir}/other`, 'j.jsonl', 'b\n');
+      assert.strictEqual(await fsi.read(`${dir}/other`, 'j.jsonl'), 'a\nb\n');
+      await fsi.forget(`${dir}`);
+    } finally {
+      await cleanupTemp(dir);
+    }
+  });
 });

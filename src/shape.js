@@ -17,9 +17,10 @@ const own = (object, key) =>
 // cache, the log entries and the next op's base to themselves.
 const asJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
-// A record id is a file name on three platforms, a key in every peer's
-// catalog and a line in every peer's log: letters, digits, `.`, `_`, `-`,
-// `@`, not starting with a dot, 128 characters at most. Checked where an id
+// A record id is a file name on three platforms (the files engine marks its
+// capitals, src/files/files.js `fileName`: macOS and Windows fold case), a
+// key in every peer's catalog and a line in every peer's log: letters,
+// digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at most. Checked where an id
 // enters — the local write path, a peer's op, a snapshot record — so
 // nothing below has to.
 const RECORD_ID = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;

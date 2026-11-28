@@ -35,16 +35,26 @@ const taskScope = () => {
 
 const generateUUID = crypto.randomUUID;
 
+// ENOENT and ENOTDIR are "not there"; anything else (EACCES, EIO, ESTALE) is a medium that failed, never an absent
+// file: a stat that failed for no reason once read as "no index", and the log wrote a fresh one over the real.
+const isMissing = (error) => error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
+const statOrNull = async (path) => {
+  try {
+    return await fsp.stat(path);
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+};
+
 const fileExists = async (path) => {
-  const stats = await fsp.stat(path).catch(() => null);
-  if (!stats) return false;
-  return !stats.isDirectory();
+  const stats = await statOrNull(path);
+  return stats !== null && !stats.isDirectory();
 };
 
 const directoryExists = async (path) => {
-  const stats = await fsp.stat(path).catch(() => null);
-  if (!stats) return false;
-  return stats.isDirectory();
+  const stats = await statOrNull(path);
+  return stats !== null && stats.isDirectory();
 };
 
 // How much room the medium under `path` has: Node asks the file system (`statfs`; the directory, else the
@@ -68,6 +78,7 @@ module.exports = {
   createLogger,
   generateUUID,
   taskScope,
+  isMissing,
   fileExists,
   directoryExists,
   estimateStorage,

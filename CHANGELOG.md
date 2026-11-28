@@ -1846,6 +1846,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Two record ids that differ by case are two files on macOS and Windows** (the alexiskills review, node-fs-buffers).
+  Both fold case by default, so `Abc` and `abc` were one file and one record's write was the other's; Windows also
+  kept `con`, `nul`, `com1`… for devices and dropped a trailing dot. The files engine lays every id, key, tag and
+  namespace part down lowercase with a bitmap of its capitals after a `^` (`Abc` is `data/abc^1.json`), marks a
+  device name and a trailing dot or space the same way, doubles `^` and escapes `<>:"|?*`; a plain lowercase name is
+  itself, so every file the core names is where it was. A development database whose ids hold capitals is deleted,
+  not migrated (nothing published).
+- **The files the log does not replay land whole, and durably where asked.** Under `durable: true` an atomic write
+  syncs its temporary file before the rename and the directory after it (`options.durable`, which `withSync` adds);
+  a blob and a key pair are written atomically (a blob cut short answered `has()` for good; a key pair cut short
+  kept the node from opening); a staged write that fails leaves no temporary file; `create` makes its directory again
+  when it was removed (the lock's `create` failed with a raw `ENOENT` after a directory was deleted in-process); a
+  `stat` that fails other than `ENOENT`/`ENOTDIR` fails the call instead of reading "absent" (the journal once wrote a
+  fresh `index.json` over the real one), and the journal reads its index once instead of an `exists` and a read; an
+  OPFS write that fails aborts its writable. A closing files database calls the backend's new optional
+  `forget(dir)`, which lets go of the descriptors node:fs held open for its journal.
 - **A sparse array from the caller works again where an array method read it** (alexiskills 1.1.2). The lean-core
   release made loops of `every`, `some`, `map` and `flatMap` that read a hole as `undefined`, so a list with a hole
   was refused or misread; each skips it again, as the method did, and hands on a dense copy: an entity's `index`

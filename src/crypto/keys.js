@@ -34,9 +34,10 @@ const loadKeyPair = async (store, where, generateKeys, files = KEY_FILES) => {
   if (hasPublic !== hasPrivate) throw incomplete(where, hasPublic, files);
   if (hasPublic) return { publicKey: await store.get(files.public), privateKey: await store.get(files.private) };
   const keys = await generateKeys();
-  await store.put(files.public, keys.publicKey);
-  // Owner-only where the store has permissions; a hint elsewhere.
-  await store.put(files.private, keys.privateKey, { mode: KEY_FILE_MODE });
+  // Each half whole or not at all (a crash mid-write once left a PEM cut short, and the node could not open); the
+  // private one owner-only where the store has permissions, a hint elsewhere.
+  await store.put(files.public, keys.publicKey, { atomic: true });
+  await store.put(files.private, keys.privateKey, { atomic: true, mode: KEY_FILE_MODE });
   return { publicKey: keys.publicKey, privateKey: keys.privateKey };
 };
 

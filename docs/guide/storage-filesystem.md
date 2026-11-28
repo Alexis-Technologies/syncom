@@ -49,7 +49,7 @@ board/
 ├── lock.json        { pid, id, since }: present while an instance holds the directory
 ├── keys/            public.pem, private.pem (RSA, seals records); sign-public.pem, sign-private.pem (Ed25519, signs ops)
 ├── blockchain/      <hash>.json per block; .blockchain.json holds the tail
-├── data/            <id>.json per record; a list or text of 1 024 runs or more keeps its runs in <id>~<n>.json beside it
+├── data/            <id>.json per record (capitals marked: Task-1 is task-1^1.json); a list or text of 1 024 runs or more keeps its runs in <id>~<n>.json beside it
 ├── index/           catalog.json: the catalog of records and indexed values (derived, rebuilt when missing)
 ├── log/             index.json, seg-<from>.json per sealed segment, open/ for the groups not sealed yet
 ├── tags.json        { format, tags }: the tags taken here, and tags/<name>/ with what each tag keeps

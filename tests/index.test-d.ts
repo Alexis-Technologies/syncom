@@ -1188,6 +1188,11 @@ storage.document<Post>('id').then((record) => {
   expectType<Promise<void>>(syncom.defaultFsi.sync('dir', 'file'));
   expectType<Promise<void>>(syncom.defaultFsi.create('dir', 'file', 'text'));
   expectType<Promise<void>>(syncom.defaultFsi.append('dir', 'file', 'text'));
+  expectType<Promise<void>>(syncom.defaultFsi.forget('dir'));
+  expectType<Promise<void>>(
+    syncom.defaultFsi.write('dir', 'file', 'text', { atomic: true, durable: true, mode: 0o600 }),
+  );
+  expectError(syncom.defaultFsi.write('dir', 'file', 'text', { durable: 'yes' }));
   const spied: Fsi = { ...syncom.defaultFsi, sync: async () => {} };
   expectType<Promise<syncom.EngineDb>>(syncom.filesEngine(spied).open('app', { durable: true }));
   expectError((syncom.defaultFsi.read = syncom.read));

@@ -21,10 +21,16 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
 
 ## Rules
 
-- **Nothing on disk changes.** A database opened through `createDatabase({ fsi })` is `filesEngine(fsi)`, and every file is where it
-  was before the engines: the fixture tests that alter files by hand (`tests/log.test.js`, `tests/storage.pieces.test.js`,
-  `tests/suites/tags.js`) are the proof. A new store or key of the contract maps onto a directory and a file here, never onto
-  a new format.
+- **Nothing on disk changes but a name's case.** A database opened through `createDatabase({ fsi })` is `filesEngine(fsi)`, and
+  every file is where it was before the engines: the fixture tests that alter files by hand (`tests/log.test.js`,
+  `tests/storage.pieces.test.js`, `tests/suites/tags.js`) are the proof. A new store or key of the contract maps onto a
+  directory and a file here, never onto a new format.
+- **A name is a file of its own on every file system.** macOS and Windows fold case by default: `Abc` and `abc` were one file,
+  and one record's write was the other's. `fileName`/`nameOf` (files.js) lay every key, id, piece's id, tag and namespace part
+  down lowercase with `^` and a bitmap of its capitals after it (`abc^1`), mark a Windows device name and a trailing dot or
+  space the same way, double `^` and write `<>:"|?*` as `^%xx` — a plain lowercase name is itself, so every file the core
+  names stays where it was. A listing reads back only a canonical spelling (`nameOf` re-encodes and compares). A bitmap, never
+  a mark per capital: a peer's 128-character id of capitals stays a 155-character name, under every file system's 255.
 - **The order of a write set is the crash order.** The kv puts first (a chain block before the records it names), then the
   tags' copies (a record as it was, before its file changes: a crash between leaves a copy, never a changed record
   without one), then per record the pieces it makes, its file, the pieces it drops (src/entries.js says why), then the kv

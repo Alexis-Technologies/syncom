@@ -224,7 +224,9 @@ const ENTRIES = [
   // skipped and a dense copy handed on in the schema, the query and the patches (79.775 KB measured). 79.8, raised by name.
   // 79.9 with the error classes of alexiskills 1.2 (2026-11-27): the code and the fields in the options,
   // `(message, { code, ...fields })`, at every construction (79.897 KB measured). 79.9, raised by name.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 79.9 },
+  // 80.5 with the case-safe file names of the files engine and the files the log does not replay written whole (the
+  // alexiskills review, E1; 2026-11-28) (80.490 KB measured). 80.5, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 80.5 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -270,7 +272,9 @@ const ENTRIES = [
     // (ALX_ERR_BLOBS_UNSUPPORTED; review №7, E7.1/E7.3; 2026-11-07). 11, raised by name.
     // 11.0 (at the line) with the served store taking the seal's bytes past the cap (MAX_STORED_BYTES; review №7, E12;
     // 2026-11-07). 11.25, raised by name.
-    budget: 11.35,
+    // 11.4 with the case-safe file names of the files engine and the files the log does not replay written whole (the
+    // alexiskills review, E1; 2026-11-28) (11.354 KB measured). 11.4, raised by measure.
+    budget: 11.4,
   },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
@@ -526,7 +530,9 @@ const ENTRIES = [
   // skipped and a dense copy handed on in the schema, the query and the patches (186.630 KB measured). 186.65, raised by name.
   // 186.8 with the error classes of alexiskills 1.2 (2026-11-27): the code and the fields in the options,
   // `(message, { code, ...fields })`, at every construction (186.785 KB measured). 186.8, raised by name.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 186.8 },
+  // 187.5 with the case-safe file names of the files engine and the files the log does not replay written whole (the
+  // alexiskills review, E1; 2026-11-28) (187.467 KB measured). 187.5, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 187.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -607,7 +613,9 @@ const ENTRIES = [
   // 2026-11-02). 4, raised by name.
   // 4.15 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (4.111 KB measured). 4.15, raised by name.
-  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.15 },
+  // 4.25 with the case-safe file names of the files engine and the files the log does not replay written whole (the
+  // alexiskills review, E1; 2026-11-28) (4.212 KB measured). 4.25, raised by measure.
+  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.25 },
   // Sealed records (the RSA half) and the at-rest wrapper (AES-GCM, PBKDF2).
   // 4.1 with the key pair read through a store (engines plan, E1.3). 4.5, raised by name.
   // 5.7 with atRest over an engine (src/encryption/at-rest-engine.js: every store's value sealed, the log's entries and
@@ -637,7 +645,9 @@ const ENTRIES = [
     // 3.3 with the engines' shared errors beside the contract (review №5 M-4). 3.5, raised by name.
     // 3.5 with the blobs store and the change stream (sync-parity plan, S3/S4). 4, raised by name.
     // 4.0 (at the line) with a SyncomError's fields guarded (review №7, E11.3; 2026-11-07). 4.25, raised by name.
-    budget: 4.25,
+    // 4.3 with the case-safe file names of the files engine and the files the log does not replay written whole (the
+    // alexiskills review, E1; 2026-11-28) (4.274 KB measured). 4.3, raised by measure.
+    budget: 4.3,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.
@@ -797,7 +807,9 @@ const ENTRIES = [
   // raised by name.
   // 3.15 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (3.120 KB measured). 3.15, raised by name.
-  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.15 },
+  // 3.2 with the case-safe file names of the files engine and the files the log does not replay written whole (the
+  // alexiskills review, E1; 2026-11-28) (3.169 KB measured). 3.2, raised by measure.
+  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.2 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).
@@ -812,7 +824,9 @@ const ENTRIES = [
   // E7.4; 2026-11-07). 7.25, raised by name.
   // 7.4 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (7.371 KB measured). 7.4, raised by name.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.4 },
+  // 7.45 with the case-safe file names of the files engine and the files the log does not replay written whole (the
+  // alexiskills review, E1; 2026-11-28) (7.409 KB measured). 7.45, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.45 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

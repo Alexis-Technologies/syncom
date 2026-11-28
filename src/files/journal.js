@@ -556,8 +556,11 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
   };
 
   const load = async () => {
-    const hasIndex = await fsi.exists(path, INDEX);
-    const index = hasIndex ? indexOf(parseJson(await fsi.read(path, INDEX))) : null;
+    // One read, never an exists and a read: a stat that failed read as "no index" once, and a fresh index was
+    // written over the real one.
+    const text = await readOrNull(fsi, path, INDEX);
+    const hasIndex = text !== null;
+    const index = hasIndex ? indexOf(parseJson(text)) : null;
     const indexed = index !== null;
     const state = gathering(indexed, indexed ? index.floor : 1);
     await loadSegments(state);

@@ -236,7 +236,14 @@ A kv namespace is a directory under the path and a key a file in it:
 | `log` | `<path>/log/`: `index.json`, `seg-<from>.json` per sealed segment, `open/<first>-<session><n>.jsonl` journals where the fsi appends (`open/<first>.json` per group where it does not), `corrupt/` for files that failed their checksum |
 
 The [guide](../guide/storage-filesystem#see-what-is-on-disk) lists what each file holds. A name reaches the
-backend only as `isKvKey` admits it. The backend lists in its own order, so `records.ids` and `copies.ids`
+backend only as `isKvKey` admits it, and as a file of its own on every file system: macOS and Windows fold case by
+default, so `Abc` and `abc` would be one file there. A key, an id, a tag or a namespace's part is laid down lowercase,
+`^` doubled and `<>:"|?*` as `^%` with two hex digits; where it holds a capital, names a Windows device (`con`, `nul`,
+`com1`… with any extension) or ends in a dot or a space, `^` follows with the capitals' places as a bitmap in base 32
+(`0`–`9`, `a`–`v`): `Abc` is `abc^1.json`, `con` is `con^.json`, a key `a:b` is `a^%3ab`. A plain name, lowercase and
+none of the above, is itself, so `catalog.json` and `index.json` are where they always were. A record id's file stays
+within 155 characters; a kv key long enough to pass the file system's 255 once marked fails as that file system
+fails. Past ASCII a name is as given. The backend lists in its own order, so `records.ids` and `copies.ids`
 collect every name, sort, and page after. A write set is never atomic: the log append stays the commit point
 and a landing that fails is `ALX_ERR_UNPERSISTED`. `remove(path)` empties every directory of the layout (`DIRS` in
 `src/layout.js`, the tags' two each) and `branch.json` last, so a removal cut short leaves a directory
@@ -249,13 +256,14 @@ An fsi is five functions over "a directory and a file name", plus three optional
 | Function | Meaning |
 | --- | --- |
 | `read(dir, name)` | `Promise<string>`; a missing file rejects with `code: 'ENOENT'` or `name: 'NotFoundError'` |
-| `write(dir, name, content, options?)` | Creates the directory; the whole file. `options.mode` is a permissions hint. `options.atomic` asks for the file to land whole or not at all: on `node:fs` a temporary file renamed into place (never listed); OPFS, IndexedDB and memory write whole already. The engine asks it for the files the log does not replay (its index, its segments, `node.json`, `tags.json`, the catalog, the registry, checkpoints) |
+| `write(dir, name, content, options?)` | Creates the directory; the whole file. `options.mode` is a permissions hint. `options.atomic` asks for the file to land whole or not at all: on `node:fs` a temporary file renamed into place (never listed, removed when the write fails); OPFS, IndexedDB and memory write whole already. The engine asks it for the files the log does not replay (its index, its segments, `node.json`, `tags.json`, the catalog, the registry, checkpoints, a blob, a key pair). `options.durable`, which `durable: true` adds to an atomic write, fsyncs the temporary file before the rename and the directory after it |
 | `exists(dir, name)` | `Promise<boolean>` |
 | `remove(dir, name)` | A no-op when the file is absent |
 | `list(dir)` | File names only, sorted; an absent directory is `[]` |
 | `sync(dir, name)` *(optional)* | fsync: what `durable: true` calls after every write |
 | `create(dir, name, content)` *(optional)* | Exclusive create, rejects with `code: 'EEXIST'` when the file is there; what the lock prefers |
 | `append(dir, name, content)` *(optional)* | Adds `content` at the end of the file, making the file and its directory when absent; what the log's journal writes with (a line per group into one journal instead of a file per group) |
+| `forget(dir)` *(optional)* | Lets go of what the process holds for `dir` and every directory under it: on `node:fs` the descriptors held open for appends and the note that the directory was made. A files engine's database calls it when it closes |
 
 `isFsi(value)` tells whether an object has the five. `createDatabase()` checks them and throws a `TypeError`
 naming the method missing. The engine relies on two things: `write` is whole-file and visible to the next

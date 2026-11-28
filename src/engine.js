@@ -122,13 +122,12 @@ const kvNamespace = (kv, ns) => {
 
 // A directory of an fsi as the same store: for what still takes an fsi — a
 // `Blockchain` of its own, `loadKeys(path, { fsi })`, the lock in a test.
+const isAbsentFile = (error) => error?.code === 'ENOENT' || error?.name === 'NotFoundError';
 const fsiNamespace = (fsi, dir) => {
   const store = {
     has: (key) => fsi.exists(dir, key),
-    async get(key) {
-      if (!(await fsi.exists(dir, key))) return null;
-      return fsi.read(dir, key);
-    },
+    // A read, null where the file is not there (ENOENT; OPFS's NotFoundError): never an exists, then a read.
+    get: (key) => fsi.read(dir, key).catch((error) => (isAbsentFile(error) ? null : Promise.reject(error))),
     put: (key, value, options) => fsi.write(dir, key, value, options),
     remove: (key) => fsi.remove(dir, key),
     list: () => fsi.list(dir),

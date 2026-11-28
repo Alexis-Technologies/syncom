@@ -2,7 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { fileExists } = require('./utils.js');
+const { fileExists, isMissing } = require('./utils.js');
 
 const read = (dir, filename) => fs.readFile(path.join(dir, filename), 'utf8');
 
@@ -16,12 +16,53 @@ const known = new Set();
 // a reader or a crash sees the old file or the new one, never one cut short
 // (a plain write truncates first). The files the log does not replay ask for
 // it — the log's index and a rewritten segment, node.json, tags.json, the
-// catalog; a record file does not (the log's replay mends a torn one, and a
-// rename on every landing cost a third of the disk's write rate). The
-// temporary names end in TMP and are never listed.
+// catalog, a blob, a key pair; a record file does not (the log's replay mends
+// a torn one, and a rename on every landing cost a third of the disk's write
+// rate). The temporary names end in TMP and are never listed. With
+// `{ durable: true }` beside it (withSync, src/backend.js) the temporary file
+// is fsynced before the rename and the directory after it: synced only after
+// the rename, a power cut between could leave the new name over an empty file.
 const TMP = '.tmp~';
 let temporaries = 0;
 const temporary = (filename) => `${filename}.${process.pid}-${++temporaries}${TMP}`;
+
+// A directory made once per process, and again where it was removed behind our back (ENOENT, once).
+const inDir = async (dir, run) => {
+  if (!known.has(dir)) {
+    await fs.mkdir(dir, { recursive: true });
+    known.add(dir);
+  }
+  try {
+    return await run();
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+    await fs.mkdir(dir, { recursive: true });
+    return run();
+  }
+};
+
+// A directory's entry made durable: Windows opens no directory (EISDIR, EPERM), and there the rename is its own.
+const syncDir = async (dir) => {
+  let handle = null;
+  try {
+    handle = await fs.open(dir, 'r');
+    await handle.sync();
+  } catch (error) {
+    if (error?.code !== 'EISDIR' && error?.code !== 'EPERM' && error?.code !== 'EINVAL') throw error;
+  } finally {
+    await handle?.close();
+  }
+};
+
+const writeSynced = async (file, content, mode) => {
+  const handle = await fs.open(file, 'w', mode);
+  try {
+    await handle.writeFile(content);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+};
 
 // `options.mode` is a hint for a backend with file permissions — the
 // private key asks for owner-only; adapters without permissions ignore it.
@@ -29,48 +70,29 @@ const write = async (dir, filename, content, options) => {
   const mode = options?.mode;
   const target = path.join(dir, filename);
   const fileOptions = mode === undefined ? undefined : { mode };
-  if (!known.has(dir)) {
-    await fs.mkdir(dir, { recursive: true });
-    known.add(dir);
-  }
-  if (options?.atomic !== true) {
-    try {
-      await fs.writeFile(target, content, fileOptions);
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error;
-      await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(target, content, fileOptions);
-    }
-    return;
-  }
+  if (options?.atomic !== true) return void (await inDir(dir, () => fs.writeFile(target, content, fileOptions)));
   // A descriptor held for appends points at the file the rename replaces.
   await release(target);
   const staged = path.join(dir, temporary(filename));
+  const isDurable = options?.durable === true;
   try {
-    await fs.writeFile(staged, content, fileOptions);
-  } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(staged, content, fileOptions);
-  }
-  try {
+    await inDir(dir, () =>
+      isDurable ? writeSynced(staged, content, mode) : fs.writeFile(staged, content, fileOptions),
+    );
     await fs.rename(staged, target);
   } catch (error) {
+    // A staged write cut short (ENOSPC, EIO) or a rename refused leaves no temporary file behind.
     await fs.unlink(staged).catch(() => {});
     throw error;
   }
+  if (isDurable) await syncDir(dir);
 };
 
 // Exclusive: the file must not exist, or the write fails with EEXIST. What
 // the directory lock uses to make two openers racing for a free lock lose
 // deterministically — the optional sixth function of the contract.
-const create = async (dir, filename, content) => {
-  if (!known.has(dir)) {
-    await fs.mkdir(dir, { recursive: true });
-    known.add(dir);
-  }
-  await fs.writeFile(path.join(dir, filename), content, { flag: 'wx' });
-};
+const create = (dir, filename, content) =>
+  inDir(dir, () => fs.writeFile(path.join(dir, filename), content, { flag: 'wx' }));
 
 // Descriptors held open for appends. A log appends to one file for a while,
 // and an open, a write and a close per append cost about ten times a write
@@ -145,10 +167,34 @@ const append = async (dir, filename, content) => {
 
 const exists = (dir, filename) => fileExists(path.join(dir, filename));
 
+// An absent file is what a remove is for; a directory under the name is not a file's (EISDIR on Linux, EPERM on
+// macOS), and anything else fails: an unlink, never an exists then an unlink.
 const remove = async (dir, filename) => {
   const filePath = path.join(dir, filename);
   await release(filePath);
-  if (await fileExists(filePath)) await fs.unlink(filePath);
+  try {
+    await fs.unlink(filePath);
+  } catch (error) {
+    if (isMissing(error)) return;
+    const isDirectory = (error?.code === 'EISDIR' || error?.code === 'EPERM') && !(await fileExists(filePath));
+    if (!isDirectory) throw error;
+  }
+};
+
+// What the process holds for a directory and every one under it let go of — the descriptors held for appends and
+// the note that it exists: a closed database's journal is no longer held open (on Windows an open descriptor keeps
+// its file from being removed), and the set of directories made does not grow for the life of the process.
+const forget = async (dir) => {
+  const root = path.join(dir);
+  const isUnder = (other) => other === root || other.startsWith(`${root}${path.sep}`);
+  const letGo = [];
+  for (const entry of held) {
+    if (isUnder(entry[1].dir)) letGo.push(release(entry[0]));
+  }
+  await Promise.all(letGo);
+  for (const made of known) {
+    if (isUnder(path.join(made))) known.delete(made);
+  }
 };
 
 // The file names in a directory (no subdirectories); a missing directory is
@@ -178,4 +224,4 @@ const sync = async (dir, filename) => {
   }
 };
 
-module.exports = { read, write, exists, remove, list, sync, create, append };
+module.exports = { read, write, exists, remove, list, sync, create, append, forget };
