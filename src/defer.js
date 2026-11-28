@@ -125,10 +125,10 @@ class DeferredWindow {
   async #land() {
     try {
       if (this.#slots.size > 0) {
-        const started = Date.now();
+        const startedMs = Date.now();
         const records = this.#slots.size;
         await this.#landSlots();
-        this.#cost = Date.now() - started;
+        this.#cost = Date.now() - startedMs;
         this.#host.recordFlush(this.#cost, records);
       }
     } finally {
@@ -164,4 +164,4 @@ class DeferredWindow {
   }
 }
 
-module.exports = { DeferredWindow, DEFER_RECORDS, DEFER_POSITIONS };
+module.exports = { DEFER_RECORDS, DEFER_POSITIONS, DeferredWindow };

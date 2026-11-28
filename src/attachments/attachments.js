@@ -115,6 +115,24 @@ const markOf = (data, marked) => {
   }
 };
 
+const attachments = ({ compression = null } = {}) => {
+  if (compression !== null && !ENCODINGS.has(compression)) {
+    throw new ArgumentError("attachments(): compression is 'gzip', 'deflate' or null");
+  }
+  if (compression !== null && typeof globalThis.CompressionStream !== 'function') {
+    throw new ArgumentError('attachments(): this platform has no CompressionStream');
+  }
+  return Object.freeze({
+    name: 'attachments',
+    setup({ db, storage, logger }) {
+      if (db === null || db === undefined || db.blobs === undefined) {
+        throw new ArgumentError('attachments: the engine has no blobs store (capabilities.blobs)');
+      }
+      return { attachments: new Attachments(storage, db, compression, logger) };
+    },
+  });
+};
+
 class Attachments {
   #storage;
   #db;
@@ -245,19 +263,18 @@ class Attachments {
     // The live records, a page at a time: a row that is gone names nothing.
     const ids = seam.all();
     let page = [];
-    for (let i = 0; i <= ids.length; i++) {
-      if (i < ids.length) {
-        const row = seam.row(ids[i]);
-        if (row === null || row.gone === true) continue;
-        page.push(ids[i]);
-      }
-      if (page.length < SWEEP_PAGE && i < ids.length) continue;
-      if (page.length > 0) {
-        const found = await seam.loadMany(page);
-        for (const data of found.values()) markOf(data, marked);
-        page = [];
-      }
+    const markPage = async () => {
+      const found = await seam.loadMany(page);
+      for (const data of found.values()) markOf(data, marked);
+      page = [];
+    };
+    for (let i = 0; i < ids.length; i++) {
+      const row = seam.row(ids[i]);
+      if (row === null || row.gone === true) continue;
+      page.push(ids[i]);
+      if (page.length >= SWEEP_PAGE) await markPage();
     }
+    if (page.length > 0) await markPage();
     // A tag's copies: the records as they were, their registers too (a sealed copy reads as none here).
     if (tags) {
       const names = [PENDING_TAG];
@@ -404,22 +421,4 @@ class Attachments {
 }
 
 /** The plugin: `db.attachments`. `compression` is `'gzip'`, `'deflate'` or none. */
-const attachments = ({ compression = null } = {}) => {
-  if (compression !== null && !ENCODINGS.has(compression)) {
-    throw new ArgumentError("attachments(): compression is 'gzip', 'deflate' or null");
-  }
-  if (compression !== null && typeof globalThis.CompressionStream !== 'function') {
-    throw new ArgumentError('attachments(): this platform has no CompressionStream');
-  }
-  return Object.freeze({
-    name: 'attachments',
-    setup({ db, storage, logger }) {
-      if (db === null || db === undefined || db.blobs === undefined) {
-        throw new ArgumentError('attachments: the engine has no blobs store (capabilities.blobs)');
-      }
-      return { attachments: new Attachments(storage, db, compression, logger) };
-    },
-  });
-};
-
-module.exports = { attachments, Attachments, FIELD };
+module.exports = { FIELD, attachments, Attachments };

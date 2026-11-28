@@ -93,4 +93,4 @@ class Observers {
   }
 }
 
-module.exports = { Observers, touches };
+module.exports = { touches, Observers };

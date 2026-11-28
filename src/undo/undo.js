@@ -214,6 +214,47 @@ const stepView = (step) => ({
 // step may leave a field of another kind than it found it (an unset, then
 // the field made again), so one map for both sides read a counter's sum as
 // a register's value, or a register's as a counter's.
+const createUndo = (storage, options = {}) => {
+  const { mergeInterval = 500, limit = 100, scope, exclude = null, actor, onPush, onPop } = options;
+  const { trackedSources = null, records = null, paths = null } = options;
+  if (!Number.isFinite(mergeInterval) || mergeInterval < 0) {
+    throw new ArgumentError('createUndo(): mergeInterval is ms ≥ 0');
+  }
+  if (!Number.isInteger(limit) || limit < 1) throw new ArgumentError('createUndo(): limit is a positive integer');
+  if (exclude !== null && typeof exclude !== 'function') throw new ArgumentError('createUndo(): exclude is a function');
+  if (scope !== undefined && typeof scope !== 'string') throw new ArgumentError('createUndo(): scope is a string');
+  if (trackedSources !== null && typeof trackedSources?.[Symbol.iterator] !== 'function') {
+    throw new ArgumentError('createUndo(): trackedSources is a list of sources');
+  }
+  if (records !== null && typeof records !== 'function' && typeof records?.[Symbol.iterator] !== 'function') {
+    throw new ArgumentError('createUndo(): records is a list of ids, or a predicate');
+  }
+  if (paths !== null && !isPathList(paths)) throw new ArgumentError('createUndo(): paths is a list of field paths');
+  for (const entry of [
+    ['onPush', onPush],
+    ['onPop', onPop],
+  ]) {
+    const name = entry[0];
+    const fn = entry[1];
+    if (fn !== undefined && typeof fn !== 'function') throw new ArgumentError(`createUndo(): ${name} is a function`);
+  }
+  if (!storage || typeof storage.on !== 'function' || !storage.log) {
+    throw new ArgumentError('createUndo() takes a storage');
+  }
+  return new UndoManager(storage, {
+    mergeInterval,
+    limit,
+    scope,
+    exclude,
+    actor,
+    onPush,
+    onPop,
+    trackedSources: trackedSources === null ? null : new Set(trackedSources),
+    records: records === null || typeof records === 'function' ? records : new Set(records),
+    paths,
+  });
+};
+
 class Kept {
   constructor(event) {
     this.first = event;
@@ -610,45 +651,4 @@ class UndoManager extends Emitter {
  * under them) keep the stack to the commits they name; `onPush(event)` and
  * `onPop(event)` are the `push` and `pop` listeners.
  */
-const createUndo = (storage, options = {}) => {
-  const { mergeInterval = 500, limit = 100, scope, exclude = null, actor, onPush, onPop } = options;
-  const { trackedSources = null, records = null, paths = null } = options;
-  if (!Number.isFinite(mergeInterval) || mergeInterval < 0) {
-    throw new ArgumentError('createUndo(): mergeInterval is ms ≥ 0');
-  }
-  if (!Number.isInteger(limit) || limit < 1) throw new ArgumentError('createUndo(): limit is a positive integer');
-  if (exclude !== null && typeof exclude !== 'function') throw new ArgumentError('createUndo(): exclude is a function');
-  if (scope !== undefined && typeof scope !== 'string') throw new ArgumentError('createUndo(): scope is a string');
-  if (trackedSources !== null && typeof trackedSources?.[Symbol.iterator] !== 'function') {
-    throw new ArgumentError('createUndo(): trackedSources is a list of sources');
-  }
-  if (records !== null && typeof records !== 'function' && typeof records?.[Symbol.iterator] !== 'function') {
-    throw new ArgumentError('createUndo(): records is a list of ids, or a predicate');
-  }
-  if (paths !== null && !isPathList(paths)) throw new ArgumentError('createUndo(): paths is a list of field paths');
-  for (const entry of [
-    ['onPush', onPush],
-    ['onPop', onPop],
-  ]) {
-    const name = entry[0];
-    const fn = entry[1];
-    if (fn !== undefined && typeof fn !== 'function') throw new ArgumentError(`createUndo(): ${name} is a function`);
-  }
-  if (!storage || typeof storage.on !== 'function' || !storage.log) {
-    throw new ArgumentError('createUndo() takes a storage');
-  }
-  return new UndoManager(storage, {
-    mergeInterval,
-    limit,
-    scope,
-    exclude,
-    actor,
-    onPush,
-    onPop,
-    trackedSources: trackedSources === null ? null : new Set(trackedSources),
-    records: records === null || typeof records === 'function' ? records : new Set(records),
-    paths,
-  });
-};
-
 module.exports = { createUndo, UndoManager };

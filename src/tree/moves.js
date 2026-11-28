@@ -233,7 +233,7 @@ const joinTrees = (a, b) => {
   return out;
 };
 
-// ---- the fold ---------------------------------------------------------------
+// The fold.
 
 // A block's state: the head of its lineage (the block an op hands it to),
 // the nodes by id in the order the block's JSON lists them, every parent's
@@ -467,7 +467,7 @@ const land = (s, e, fresh) => {
   for (let j = i; j < log.length; j++) step(s, log[j], true);
 };
 
-// ---- what a reading shows ----------------------------------------------------
+// What a reading shows.
 
 // A node's parent now, or (`before`) before the op.
 const parentIn = (s, n, before) => (before && s.was.has(n) ? s.was.get(n)[0] : n.parent);
@@ -535,7 +535,7 @@ const renderTree = (tree) => {
   return s.reading;
 };
 
-// ---- what an op changed -------------------------------------------------------
+// What an op changed.
 
 // Two changes in a reading's order, by their keys — a node's index and its
 // ancestors', the root's first: the roots, then the children of the last
@@ -767,20 +767,20 @@ const heightOf = (s, name) => {
 };
 
 module.exports = {
+  isNodeId,
   TRASH,
   MAX_DEPTH,
   MAX_FI,
   MAX_WALK,
   MAX_MOVES,
-  walks,
-  isNodeId,
   createTree,
+  walks,
   normalizeTree,
-  applyTreeMove,
   pruneTree,
   joinTrees,
   stateOf,
   renderTree,
+  applyTreeMove,
   under,
   kidsOf,
   shows,

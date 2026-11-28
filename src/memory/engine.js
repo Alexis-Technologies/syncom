@@ -24,13 +24,8 @@ const CAPABILITIES = capabilitiesOf({
 
 // A record handed in as text that is no record: kept as the text, read as
 // ALX_ERR_INTEGRITY — what a torn file reads as under the files engine.
-class Torn {
-  constructor(text) {
-    this.text = text;
-  }
-}
 const unreadable = (id) => unreadableRecord(SyncomError, id);
-// A record given as text: the object it parses to, or the text kept aside.
+
 const parsed = (text) => {
   try {
     const value = JSON.parse(text);
@@ -47,14 +42,8 @@ const sorted = (keys) => {
   return names;
 };
 
-// A deep copy through JSON: what the index is saved as (the log's vector is
-// a live object; the copy stands still).
 const frozenCopy = (value) => JSON.parse(JSON.stringify(value));
 
-// The op log's medium over arrays: `append` pushes the entries — the very
-// objects the log holds, so a scrub that strips an op in memory has stripped
-// it here too — `seal` records a range, `drop` takes a range away, the index
-// is a copy. A reopen loads every entry back as it is.
 const logStore = () => {
   let index = null;
   let entries = [];
@@ -399,10 +388,6 @@ const openDb = (path) => {
   });
 };
 
-/**
- * `memoryEngine()` — the engine in memory: `open(path)` answers the same
- * database for the same path until `remove(path)`; nothing touches the disk.
- */
 const memoryEngine = () => {
   const databases = new Map();
   return Object.freeze({
@@ -423,4 +408,20 @@ const memoryEngine = () => {
   });
 };
 
+class Torn {
+  constructor(text) {
+    this.text = text;
+  }
+}
+// A record given as text: the object it parses to, or the text kept aside.
+// A deep copy through JSON: what the index is saved as (the log's vector is
+// a live object; the copy stands still).
+// The op log's medium over arrays: `append` pushes the entries — the very
+// objects the log holds, so a scrub that strips an op in memory has stripped
+// it here too — `seal` records a range, `drop` takes a range away, the index
+// is a copy. A reopen loads every entry back as it is.
+/**
+ * `memoryEngine()` — the engine in memory: `open(path)` answers the same
+ * database for the same path until `remove(path)`; nothing touches the disk.
+ */
 module.exports = { memoryEngine };

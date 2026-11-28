@@ -53,6 +53,9 @@ const fpAt = (fps, byIndex, i, op) => {
   return byIndex ? fps[i] : fps.get(op);
 };
 
+const appliedHere = (entry, version) =>
+  !entry.skipped || (entry.held !== undefined && version !== null && entry.held <= version);
+
 class OpLog {
   // The medium: the files engine's journals and segments (src/files/journal.js),
   // or a native engine's log store — every file name is its, the log knows seqs.
@@ -525,10 +528,14 @@ class OpLog {
    * in it, so an append makes no promise of its own. `onDurable` runs once
    * the group is durable, before `done` settles, in append order.
    */
-  enqueue(
-    ops,
-    { skipped = null, held = null, ready = null, fps = null, headers = null, scrubbed = null, onDurable = null } = {},
-  ) {
+  enqueue(ops, options = {}) {
+    const skipped = options.skipped ?? null;
+    const held = options.held ?? null;
+    const ready = options.ready ?? null;
+    const fps = options.fps ?? null;
+    const headers = options.headers ?? null;
+    const scrubbed = options.scrubbed ?? null;
+    const onDurable = options.onDurable ?? null;
     const entries = [];
     if (ops.length === 0) return { entries, done: DONE };
     const group = (this.#group ??= this.#newGroup());
@@ -652,7 +659,7 @@ class OpLog {
     const { entries } = group;
     const first = entries[0].seq;
     const last = entries[entries.length - 1].seq;
-    const started = this.#otel.enabled ? now() : 0;
+    const startedMs = this.#otel.enabled ? now() : 0;
     // What the ops still wait for before they can be written (a signature being made).
     if (group.ready.length > 0) {
       try {
@@ -676,7 +683,7 @@ class OpLog {
     // happens — a throw past this point would leave them, and every write
     // landing behind them in log order, waiting for good.
     try {
-      if (started) this.#otel.recordAppend(now() - started, entries.length);
+      if (startedMs) this.#otel.recordAppend(now() - startedMs, entries.length);
       const seqs = this.#sealApplied ? [] : null;
       for (const entry of entries) {
         this.#entries.push(entry);
@@ -1173,9 +1180,6 @@ class OpLog {
 // Whether this node applied a log entry: not skipped, or held for a schema
 // version this node has since reached (and replayed). What a replay, a
 // repair and a version of the past read the log by.
-const appliedHere = (entry, version) =>
-  !entry.skipped || (entry.held !== undefined && version !== null && entry.held <= version);
-
 module.exports = {
   OpLog,
   appliedHere,

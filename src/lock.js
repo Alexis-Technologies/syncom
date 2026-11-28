@@ -179,7 +179,7 @@ const acquireLock = async ({
   }
   const id = random();
   const pid = globalThis.process?.pid ?? null;
-  const deadline = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+  const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
   const holder = {
     release: async () => {
       const now = await readLock(lockStore);
@@ -196,10 +196,10 @@ const acquireLock = async ({
     } else if (mode === 'fail') {
       throw locked(path);
     }
-    if (Date.now() >= deadline) throw locked(path, `is still locked after ${timeout} ms`);
+    if (Date.now() >= deadlineMs) throw locked(path, `is still locked after ${timeout} ms`);
     // Jittered, so openers waiting on one lock do not poll it in step.
     await sleep(poll * (0.75 + Math.random() / 2), signal);
   }
 };
 
-module.exports = { acquireLock, LOCK_FILE };
+module.exports = { LOCK_FILE, acquireLock };

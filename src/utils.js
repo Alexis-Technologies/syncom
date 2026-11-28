@@ -76,8 +76,8 @@ const persistStorage = async () => true;
 module.exports = {
   Emitter,
   createLogger,
-  generateUUID,
   taskScope,
+  generateUUID,
   isMissing,
   fileExists,
   directoryExists,

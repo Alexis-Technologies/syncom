@@ -378,7 +378,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
     return covered === entries.length ? lines : [fileOf(entries)];
   };
 
-  // ---- the open: segments, then the open files, newest first -----------
+  // The open: segments, then the open files, newest first.
 
   // The sealed segments are what the directory lists (`seg-<from>.json`),
   // each read whole: the index names none of them. A segment's start not
@@ -759,4 +759,4 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
   });
 };
 
-module.exports = { createJournalStore, fileOf, readFile, segmentOf, readSegment, indexOf, pad, isAbsent };
+module.exports = { pad, fileOf, isAbsent, indexOf, readFile, segmentOf, readSegment, createJournalStore };

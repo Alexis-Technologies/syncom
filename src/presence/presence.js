@@ -87,10 +87,22 @@ const isEntry = (entry) =>
   (entry[3] === null || isPlainObject(entry[3])) &&
   (entry.length === 4 || (typeof entry[4] === 'string' && SIGNATURE.test(entry[4])));
 
+const createPresence = (storage, { scope = GLOBAL_SCOPE, timeout = DEFAULT_TIMEOUT } = {}) => {
+  if (!storage || typeof storage.nodeId !== 'string') throw new ArgumentError('createPresence() takes a storage');
+  if (typeof scope !== 'string' || !isStreamName(scope)) {
+    throw new ArgumentError('createPresence(): scope is a stream name');
+  }
+  // Its sweep runs every half of it: a timer takes 2^31 − 1 ms at most, past it Node fires after 1 ms.
+  if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 2 ** 32 - 2) {
+    throw new ArgumentError('createPresence(): timeout is ms > 0, 2^32 − 2 at most');
+  }
+  return new Presence(storage, { scope, timeout });
+};
+
 class Presence extends Emitter {
   #node;
   #scope;
-  #timeout;
+  #timeoutMs;
   #signer;
   #require;
   #logger;
@@ -106,7 +118,7 @@ class Presence extends Emitter {
     super();
     this.#node = storage.nodeId;
     this.#scope = scope;
-    this.#timeout = timeout;
+    this.#timeoutMs = timeout;
     this.#signer = storage[SIGNER] ?? null;
     this.#require = storage.signatures === 'require';
     this.#logger = storage.logger ?? null;
@@ -126,7 +138,7 @@ class Presence extends Emitter {
 
   /** How long a state lives without a renewal, in ms. */
   get timeout() {
-    return this.#timeout;
+    return this.#timeoutMs;
   }
 
   /** This node's state, or null. */
@@ -181,7 +193,7 @@ class Presence extends Emitter {
     if (copy === null) this.#stopRenewing();
     else if (this.#renew === null) {
       // A renewal that fails (the signer, say) is said, never a rejection left unheard in a timer: that ended Node.
-      const every = Math.max(50, Math.floor(this.#timeout / 3));
+      const every = Math.max(50, Math.floor(this.#timeoutMs / 3));
       this.#renew = setInterval(() => void this.#renewLocal().catch((error) => this.#renewFailed(error)), every);
       if (typeof this.#renew.unref === 'function') this.#renew.unref();
     }
@@ -244,7 +256,7 @@ class Presence extends Emitter {
   // A state not renewed within the timeout is gone — not this node's,
   // which renews itself.
   #expire() {
-    const floor = Date.now() - this.#timeout;
+    const floor = Date.now() - this.#timeoutMs;
     const removed = [];
     for (const pair of this.#states) {
       const node = pair[0];
@@ -288,7 +300,7 @@ class Presence extends Emitter {
     const added = [];
     const updated = [];
     const removed = [];
-    const floor = Date.now() - this.#timeout;
+    const floor = Date.now() - this.#timeoutMs;
     for (const entry of update.s) {
       if (!isEntry(entry) || !sized(entry[3]) || (from !== null && entry[0] !== from)) {
         out.refused++;
@@ -366,27 +378,15 @@ class Presence extends Emitter {
  * of that scope — and `timeout` (30 000 ms) how long a state lives without
  * a renewal.
  */
-const createPresence = (storage, { scope = GLOBAL_SCOPE, timeout = DEFAULT_TIMEOUT } = {}) => {
-  if (!storage || typeof storage.nodeId !== 'string') throw new ArgumentError('createPresence() takes a storage');
-  if (typeof scope !== 'string' || !isStreamName(scope)) {
-    throw new ArgumentError('createPresence(): scope is a stream name');
-  }
-  // Its sweep runs every half of it: a timer takes 2^31 − 1 ms at most, past it Node fires after 1 ms.
-  if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 2 ** 32 - 2) {
-    throw new ArgumentError('createPresence(): timeout is ms > 0, 2^32 − 2 at most');
-  }
-  return new Presence(storage, { scope, timeout });
-};
-
 module.exports = {
-  createPresence,
-  Presence,
-  isUpdate,
-  isEntry,
-  sized,
   MAX_STATE_BYTES,
   MAX_KEYS,
   MAX_DEPTH,
   MAX_STATES,
   MAX_AHEAD,
+  sized,
+  isUpdate,
+  isEntry,
+  createPresence,
+  Presence,
 };

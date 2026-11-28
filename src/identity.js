@@ -106,4 +106,4 @@ const loadIdentity = async ({ store, keyId, kinds, getId, logger }) => {
   return nodeId;
 };
 
-module.exports = { NODE_FILE, MOVED_FILE, loadIdentity, corruptFile };
+module.exports = { NODE_FILE, MOVED_FILE, corruptFile, loadIdentity };

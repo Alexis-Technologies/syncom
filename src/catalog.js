@@ -1163,4 +1163,4 @@ class Catalog {
   }
 }
 
-module.exports = { Catalog, valueOf, textOf, isTextIndex, rankOf, compare };
+module.exports = { rankOf, compare, valueOf, textOf, isTextIndex, Catalog };

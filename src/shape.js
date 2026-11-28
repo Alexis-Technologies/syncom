@@ -240,14 +240,18 @@ const deepEqual = (a, b) => {
 // apply path reads): OK, UNSIGNED under 'require', FORGED.
 const VERDICT = Object.freeze({ OK: 'ok', UNSIGNED: 'unsigned', FORGED: 'forged' });
 
+// Whether an object holds an own key: `Object.keys(x).length > 0` built the array of every key to answer — the whole
+// of a set of 20 000 elements per op, for a kind check. The walk stops at the first own key; an inherited one is
+// skipped; nothing there (undefined, null) holds none. The op model's and the sequence engine's one copy.
+const hasAny = (object) => {
+  if (object === undefined || object === null) return false;
+  for (const key in object) {
+    if (Object.hasOwn(object, key)) return true;
+  }
+  return false;
+};
+
 module.exports = {
-  VERDICT,
-  MAX_MESSAGE,
-  MAX_BATCH,
-  MAX_ACTOR,
-  MAX_JSON_DEPTH,
-  MAX_WIRE_DEPTH,
-  nestsWithin,
   isPlainObject,
   own,
   asJson,
@@ -257,7 +261,15 @@ module.exports = {
   isKeyId,
   OP_TYPES,
   VALIDATED,
+  MAX_MESSAGE,
+  MAX_BATCH,
+  MAX_JSON_DEPTH,
+  MAX_WIRE_DEPTH,
+  nestsWithin,
+  MAX_ACTOR,
   wellFormed,
-  deepEqual,
   canonical,
+  deepEqual,
+  VERDICT,
+  hasAny,
 };

@@ -220,6 +220,18 @@ const closed = (path) => new SyncomError(`The shared database at ${path} is clos
 // A live Document of the current instance, made again over the next: `data()`, the `update` event (data, delta)
 // — and once after a failover, with the data as the new instance reads it (delta null). A bind that failed is
 // what `data()` throws, never a read of nothing.
+const stopOf = async (stop, logger) => {
+  if (stop === null || stop === undefined) return;
+  try {
+    const fn = await stop;
+    if (typeof fn === 'function') fn();
+  } catch (error) {
+    logger().warn({ event: 'tabs.rebind.failed', err: error });
+  }
+};
+
+const openShared = (options) => new Shared(options)[START]();
+
 class SharedDocument extends Emitter {
   #id;
   #doc = null;
@@ -418,16 +430,6 @@ class SharedLocal {
 }
 
 // What `live()`'s `make` answered: the stop function, or a promise of one — stopped when it is there.
-const stopOf = async (stop, logger) => {
-  if (stop === null || stop === undefined) return;
-  try {
-    const fn = await stop;
-    if (typeof fn === 'function') fn();
-  } catch (error) {
-    logger().warn({ event: 'tabs.rebind.failed', err: error });
-  }
-};
-
 class Shared extends Emitter {
   #make;
   #dial;
@@ -1139,19 +1141,17 @@ class Shared extends Emitter {
 }
 
 /** Opens the database as one of several instances: `await openShared({ createDatabase, path, engine, …, channel, election })`. */
-const openShared = (options) => new Shared(options)[START]();
-
 module.exports = {
-  openShared,
-  Shared,
-  SharedDocument,
-  SharedCollection,
-  SharedAttachments,
-  SharedLocal,
   elect,
   MUTATORS,
   TX_WRITERS,
   READERS,
   COLLECTION_WRITERS,
   PROCEDURES,
+  openShared,
+  SharedDocument,
+  SharedCollection,
+  SharedAttachments,
+  SharedLocal,
+  Shared,
 };

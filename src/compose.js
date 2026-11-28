@@ -179,4 +179,4 @@ const decompose = (view, entry, plugins = null) => {
   return out;
 };
 
-module.exports = { compose, composeData, decompose, readAt, valueAt };
+module.exports = { valueAt, compose, composeData, readAt, decompose };

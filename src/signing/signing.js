@@ -32,4 +32,4 @@ const signing = Object.freeze({
   },
 });
 
-module.exports = { signing, calculateHash, generateSigningKeys, loadSigningKeys, sign, verify };
+module.exports = { calculateHash, generateSigningKeys, loadSigningKeys, sign, verify, signing };

@@ -65,6 +65,13 @@ const compareHits = (a, b) => {
   return a.id < b.id ? -1 : 1;
 };
 
+const createSearch = ({ minOverlap = 0.3 } = {}) => {
+  if (typeof minOverlap !== 'number' || !(minOverlap >= 0 && minOverlap <= 1)) {
+    throw new ArgumentError('createSearch({ minOverlap }): minOverlap must be a number between 0 and 1');
+  }
+  return () => new TrigramIndex(minOverlap);
+};
+
 class TrigramIndex {
   // gram → Map<id, tf>
   #postings = new Map();
@@ -135,14 +142,7 @@ class TrigramIndex {
 }
 
 /** For `createDatabase({ search })`: a fresh trigram index per searchable entity. */
-const createSearch = ({ minOverlap = 0.3 } = {}) => {
-  if (typeof minOverlap !== 'number' || !(minOverlap >= 0 && minOverlap <= 1)) {
-    throw new ArgumentError('createSearch({ minOverlap }): minOverlap must be a number between 0 and 1');
-  }
-  return () => new TrigramIndex(minOverlap);
-};
-
 const { cosine, euclidean, manhattan, dot, isVector } = require('./distance.js');
 const { ArgumentError } = require('../argument-errors.js');
 
-module.exports = { createSearch, normalize, trigrams, cosine, euclidean, manhattan, dot, isVector };
+module.exports = { normalize, trigrams, createSearch, cosine, euclidean, manhattan, dot, isVector };

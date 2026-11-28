@@ -201,4 +201,4 @@ const drop = async (storage) => {
   await sweep(storage);
 };
 
-module.exports = { branch, merge, branchInfo, drop };
+module.exports = { merge, branch, branchInfo, drop };

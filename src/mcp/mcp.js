@@ -327,4 +327,4 @@ const createTools = (db, options = {}) => {
   return out;
 };
 
-module.exports = { createTools, checkArgs, MAX_LIMIT };
+module.exports = { MAX_LIMIT, checkArgs, createTools };

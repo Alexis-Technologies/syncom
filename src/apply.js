@@ -49,10 +49,13 @@ const VERIFY_CHUNK = 64;
 // `authorize`, on a host: `({ op, peer, current, after }) => boolean`, asked
 // of every op before it is applied — false refuses it (logged skipped and
 // withheld, relayed as a no-op, named in `refused` for the pusher).
-const openBatch = (
-  core,
-  { via = null, scopes = null, peer = null, adoptFrom = null, bound = null, authorize = null } = {},
-) => {
+const openBatch = (core, options = {}) => {
+  const via = options.via ?? null;
+  const scopes = options.scopes ?? null;
+  const peer = options.peer ?? null;
+  const adoptFrom = options.adoptFrom ?? null;
+  const bound = options.bound ?? null;
+  const authorize = options.authorize ?? null;
   const at = Date.now();
   return {
     core,
@@ -717,7 +720,7 @@ const applyRemote = async (core, ops, options) => {
 
 const tracedApply = async (core, ops, options) => {
   const { otel } = core;
-  const started = now();
+  const startedMs = now();
   let result = null;
   try {
     const attributes = { 'syncom.ops.count': ops.length };
@@ -740,7 +743,7 @@ const tracedApply = async (core, ops, options) => {
     );
     return result;
   } finally {
-    otel.recordApply(result ?? NOTHING, now() - started);
+    otel.recordApply(result ?? NOTHING, now() - startedMs);
   }
 };
 
@@ -750,4 +753,4 @@ const applyBatch = (core, ops, options = {}) => {
   return tracedApply(core, ops, options);
 };
 
-module.exports = { applyBatch, checkPage };
+module.exports = { checkPage, applyBatch };

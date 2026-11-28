@@ -23,17 +23,15 @@ const {
   parseElem,
   parseRun,
 } = require('./keys.js');
-
-const { Span } = R;
-
-// ---- names ------------------------------------------------------------------------------------------
-
 // The names a lineage interns, the run records, the children at an offset, the owners and SPAN: ./names.js.
 const { RunId, Doc, intern, SPAN, keyOf, nextOwner, Run, copyRun, Child } = require('./names.js');
 // A peer's plain block checked into the canonical shape, and the newest stamp a plain block holds: ./normalize.js.
 const { normalizeJson, stampsMax } = require('./normalize.js');
+const { hasAny } = require('../shape.js');
 
-// ---- the block ------------------------------------------------------------------------------------
+const { Span } = R;
+
+// The block.
 
 // What the engine did that costs more than the path an op copies — counted so a test can say it did
 // not happen: a version rebuilt from its JSON under another base (`prune` taking something, a block
@@ -54,82 +52,8 @@ const counters = {
 // The engine's state of a block: the tables of its lineage, its owner (an op's, or a hydration's) and
 // whether a later op froze it, the rope and the id index, the roots, what waits, the counts the bounds
 // read, the registers and the marks, and what is cached for this version.
-class State {
-  constructor(doc, kind, owner) {
-    this.doc = doc;
-    this.kind = kind;
-    this.owner = owner;
-    this.frozen = false;
-    this.base = null;
-    this.root = null;
-    this.ids = I.EMPTY;
-    this.runCount = 0;
-    this.roots = null;
-    this.ownRoots = false;
-    this.pending = C.EMPTY;
-    this.pendingRuns = 0;
-    // Registers (`pos`, `vals`) of elements not here, and marks switched off before they arrived: counted
-    // as they come and go, so the pending work a bound reads is never walked.
-    this.pendingRegs = 0;
-    this.pendingMarks = 0;
-    this.slots = 0;
-    // The slots of the extensions that wait in `ext`: counted toward MAX_FIELD with the runs'.
-    this.extSlots = 0;
-    this.oldest = null;
-    this.oldestAnchor = null;
-    this.ts = 0;
-    this.cuts = null;
-    this.ext = null;
-    this.pos = C.EMPTY;
-    this.vals = C.EMPTY;
-    this.marks = C.EMPTY;
-    this.marksIndex = null;
-    this.tokens = null;
-    this.views = null;
-    this.rendered = null;
-    this.derivedFrom = null;
-    this.elems = null;
-    this.elemIndex = null;
-    this.json = null;
-    this.walked = null;
-  }
-}
-
-// The state of a block is a private field the plain object is stamped with — a constructor that returns
-// the object it is given lends it its fields — so the object reads, serializes, spreads and compares as
-// the JSON it shows, and finding its state is a field read: a WeakMap entry per version cost an op more
-// than the rest of its face, most of it in the collector.
-class Face {
-  constructor(object) {
-    return object;
-  }
-}
-class STATE extends Face {
-  #state;
-  constructor(object, state) {
-    super(object);
-    this.#state = state;
-  }
-  /** The engine's state of a block, or undefined for anything else. */
-  static get(object) {
-    return typeof object === 'object' && object !== null && #state in object ? object.#state : undefined;
-  }
-  static has(object) {
-    return typeof object === 'object' && object !== null && #state in object;
-  }
-}
 const stamp = (block, state) => new STATE(block, state);
 
-const MAPS = ['cuts', 'ext', 'pos', 'vals', 'marks'];
-const REGISTERS = ['pos', 'vals', 'marks'];
-const hasAny = (map) => {
-  if (map === undefined || map === null) return false;
-  for (const key in map) {
-    if (Object.hasOwn(map, key)) return true;
-  }
-  return false;
-};
-// A register map or the marks as the record holds them: a plain object, in the order the trie walks.
 const viewOf = (block, name) => {
   const st = STATE.get(block);
   const views = (st.views ??= { pos: null, vals: null, marks: null });
@@ -140,24 +64,7 @@ const viewOf = (block, name) => {
   views[name] = out;
   return out;
 };
-const VIEW = {};
-for (const name of REGISTERS) {
-  VIEW[name] = {
-    get() {
-      return viewOf(this, name);
-    },
-    enumerable: true,
-    configurable: true,
-  };
-}
-// `runs`, one getter every block shares.
-const RUNS = {
-  get() {
-    return runsJson(this);
-  },
-  enumerable: true,
-  configurable: true,
-};
+
 const createBlock = (state) => {
   const block = { k: state.kind, ts: state.ts };
   Object.defineProperty(block, 'runs', RUNS);
@@ -169,7 +76,6 @@ const createBlock = (state) => {
   return stamp(block, state);
 };
 
-// A plain register map or marks as the engine's map: the tuples as they are.
 const mapOf = (plain, owner) => {
   let map = C.EMPTY;
   if (plain === undefined || plain === null) return map;
@@ -178,7 +84,6 @@ const mapOf = (plain, owner) => {
   return map;
 };
 
-// A block as plain JSON, to hydrate again (a base it has not seen, a prune, a join).
 const plainOf = (block) => {
   const out = { k: block.k, ts: block.ts, runs: runsJson(block, false) };
   for (const name of MAPS) {
@@ -188,12 +93,12 @@ const plainOf = (block) => {
 };
 
 const runById = (st, id) => I.get(st.ids, id.n * SPAN);
+
 const runOf = (st, key) => {
   const id = st.doc.byKey.get(key);
   return id === undefined ? undefined : I.get(st.ids, id.n * SPAN);
 };
 
-// A run's content as one canonical RLE: its spans in offset order, the pieces that read alike joined.
 const rleOf = (st, run) => {
   if (!run.placed) return run.rle;
   const text = isText(st.kind);
@@ -212,9 +117,6 @@ const rleOf = (st, run) => {
   return out;
 };
 
-// A run's JSON tuple, kept on its record: a record is replaced whenever it or its spans change, so a
-// version's `runs` reuses the tuple of every run the op left alone. Kept only where a version is
-// serialized (`keep`).
 const tupleOf = (st, run, keep) => {
   if (run.tuple !== null) return run.tuple;
   const tuple = run.elem !== null ? [run.at, rleOf(st, run), run.elem] : [run.at, rleOf(st, run)];
@@ -222,7 +124,6 @@ const tupleOf = (st, run, keep) => {
   return tuple;
 };
 
-// Every run record of a version, in the order of their numbers.
 const recordsOf = (st) => {
   const out = [];
   const cursor = I.seek(st.ids, -1);
@@ -232,7 +133,6 @@ const recordsOf = (st) => {
   return out;
 };
 
-// The `runs` map of a block, in walk order then the waiting ones by key; made once per version.
 const runsJson = (block, keep = true) => {
   const st = STATE.get(block);
   if (st.json !== null) return st.json;
@@ -253,39 +153,27 @@ const runsJson = (block, keep = true) => {
   st.json = out;
   return out;
 };
+
 const compareKeys = (a, b) => {
   if (a < b) return -1;
   return a > b ? 1 : 0;
 };
+
 const byKey = (a, b) => compareKeys(a.id.key, b.id.key);
+
 const byIdKey = (a, b) => compareKeys(a.key, b.key);
 
-// ---- a block in pieces ------------------------------------------------------------------------------
-
-// A block of PIECES_MIN runs or more is written in pieces (src/entries.js): its runs by their numbers in
-// the lineage, PIECE_RUNS a piece, the rest of the block whole beside them (`head`). A run is numbered
-// as it is first named, so what an op makes lands in the newest piece, wherever it is typed. A piece's
-// `key` is its TOKEN: an op that changes the JSON of a run of the piece — makes it, grows it, cuts it —
-// gives the piece a new one, so the file of every other piece stays. What the JSON leaves out (a run's
-// children, its spans split where they read alike) is written quietly and keeps the token.
-const PIECES_MIN = 1024;
-const PIECE_RUNS = 512;
-class Token {
-  constructor(owner) {
-    this.owner = owner;
-  }
-}
 const pieceOf = (id) => Math.floor(id.n / PIECE_RUNS);
-// Whether run `id` is of the newest piece of its lineage: the runs a local insert grows.
+
 const isNew = (st, id) => pieceOf(id) === Math.floor((st.doc.count - 1) / PIECE_RUNS);
-// The piece of run `id` written by draft `d`: a new token, once per op.
+
 const touchToken = (d, id) => {
   if (d.tokens === null) return;
   const at = pieceOf(id);
   const held = C.get(d.tokens, at);
   if (held === undefined || held.owner !== d.owner) d.tokens = C.set(d.tokens, at, new Token(d.owner), d.owner);
 };
-// A token for every piece a version holds a run of: what its first write in pieces names.
+
 const tokensOf = (st) => {
   const owner = nextOwner();
   let tokens = C.EMPTY;
@@ -300,6 +188,7 @@ const tokensOf = (st) => {
   }
   return tokens;
 };
+
 const piecesOf = (block) => {
   const st = STATE.get(block);
   const head = {};
@@ -334,7 +223,7 @@ const piecesOf = (block) => {
   slots.length = filled;
   return { head, slots };
 };
-// The runs of piece `at`, in the order of their numbers.
+
 const pieceText = (st, at) => {
   const out = {};
   const end = (at + 1) * PIECE_RUNS;
@@ -347,30 +236,10 @@ const pieceText = (st, at) => {
   return JSON.stringify(out);
 };
 
-/** An empty block of a kind, under `base` — the field's floor, so the first op on it rebuilds nothing. */
 const createSeq = (kind, base = null) => hydrate({ k: kind, ts: 0, runs: {} }, base);
 
-// ---- the rope: hydration ----------------------------------------------------------------------------
-
-// Whether an element's stamp fell below the base: its run was dropped, and a run anchored at it reads
-// from the head.
 const belowBase = (ts, origin, base) => base !== null && compareClock([ts, origin], base) < 0;
 
-// A run's record from its tuple, unplaced: its name and its anchor's interned.
-const recordOf = (doc, key, tuple, owner, anchor = parseAnchor(tuple[0])) => {
-  const made = parseRun(key);
-  const id = intern(doc, key, made.ts, made.origin);
-  const e = anchor.elem;
-  const aId = e === null ? null : intern(doc, e.run, e.ts, e.origin);
-  const run = new Run(id, tuple[0], anchor.side, aId, e === null ? 0 : e.offset, tuple[2] ?? null, 0, owner);
-  run.rle = tuple[1];
-  run.len = rleLength(tuple[1]);
-  return run;
-};
-
-// Whether slot `off` of run `id` shows, beside being alive: a list slot shows when it is the position
-// its element's register names — its own slot when no move named one, else the position run the newest
-// move made.
 const showsAt = (kind, pos, id, elem, off) => {
   if (isText(kind)) return true;
   const name = elem ?? elemKey(id.key, off);
@@ -379,7 +248,6 @@ const showsAt = (kind, pos, id, elem, off) => {
   return elem === name && id.key === winner[2];
 };
 
-// Where each piece of a run's content starts, the first at `base`.
 const startsOf = (pieces, base) => {
   const out = [];
   let at = base;
@@ -389,6 +257,7 @@ const startsOf = (pieces, base) => {
   }
   return out;
 };
+
 const pieceAt = (starts, off) => {
   let lo = 0;
   let hi = starts.length - 1;
@@ -400,20 +269,11 @@ const pieceAt = (starts, off) => {
   return lo;
 };
 
-// A body grows by SEG_MAX slots at most (the rule since the first engine: a text typed long is what was typed, sealed
-// flat, and the end being typed; a list's spans of SEG_MAX).
-const SEG_MAX = 2048;
-
-let sealed = 0;
 const seal = (body) => {
   counters.seals++;
   if (typeof body === 'string' && body.length > 0) sealed ^= body.charCodeAt(body.length >> 1);
 };
 
-// A span of `len` slots of run `id` at `off` after the items `out` holds, joined to the last when it
-// continues it (same run, next slot, shown alike, both alive or both gaps) and the two hold SEG_MAX
-// slots at most; a new one goes into `segs` too — a list's content past the cap in spans of SEG_MAX, a
-// text's piece whole.
 const pushSeg = (id, off, len, vis, body, out, segs, owner) => {
   const last = out.length > 0 ? out[out.length - 1] : null;
   if (
@@ -447,9 +307,6 @@ const pushSeg = (id, off, len, vis, body, out, segs, owner) => {
   }
 };
 
-// The spans of slots [from, to) of run `id` from its content `pieces` (starting at `starts`): a piece is
-// one span — a text's piece its own string, a gap a gap — unless the run is a list under moves, where
-// each slot shows or not by its register.
 const emitPieces = (kind, pos, id, elem, pieces, starts, from, to, out, segs, owner) => {
   const text = isText(kind);
   const perSlot = !text && pos.size > 0;
@@ -474,7 +331,6 @@ const emitPieces = (kind, pos, id, elem, pieces, starts, from, to, out, segs, ow
   }
 };
 
-/** The spans of `content` as the slots of `run` from `from` on, made `owner`'s. */
 const segmentsOf = (kind, pos, run, from, content, owner) => {
   const out = [];
   const segs = [];
@@ -494,15 +350,12 @@ const segmentsOf = (kind, pos, run, from, content, owner) => {
   return out;
 };
 
-// The runs hung at offset `off` on one side of a run (a list of Child), or undefined.
 const childrenAt = (list, off) => {
   if (list === null) return undefined;
   const entry = C.at(list, off);
   return entry === undefined ? undefined : entry.ids;
 };
-const NONE = Object.freeze([]);
 
-// The offsets of a run where a child hangs, in order — where the walk of its content stops.
 const offsetsOf = (list, out) => {
   const { chunks } = list;
   for (let c = 0; c < chunks.length; c++) {
@@ -511,6 +364,7 @@ const offsetsOf = (list, out) => {
   }
   return out;
 };
+
 const eventsOf = (r) => {
   if (r.L === null) return r.R === null ? NONE : offsetsOf(r.R, []);
   if (r.R === null) return offsetsOf(r.L, []);
@@ -530,32 +384,13 @@ const eventsOf = (r) => {
   return out;
 };
 
-// ---- the walk of a subtree --------------------------------------------------------------------------
-
-// A walk: the version it reads runs from (none for a hydration's own records), the run it places (not
-// in the version yet), what it emits, the placed copies it makes — or, when the records are the walk's
-// own (`own`: a hydration's, shared with nothing yet), the records themselves placed in place.
-class Walk {
-  constructor(st, extra, kind, pos, copies, owned, owner) {
-    this.st = st;
-    this.extra = extra;
-    this.kind = kind;
-    this.pos = pos;
-    this.items = [];
-    this.copies = copies;
-    this.own = owned;
-    this.owner = owner;
-  }
-}
 const runAt = (w, id) => {
   const copy = w.copies.get(id);
   if (copy !== undefined) return copy;
   if (w.extra !== null && w.extra.id === id) return w.extra;
   return runById(w.st, id);
 };
-// The right children of slot `off` of `r` in walk order, its continuation among them by origin (CONT).
-const CONT = null;
-const ONLY_CONT = Object.freeze([CONT]);
+
 const rightsOf = (r, off) => {
   const explicit = childrenAt(r.R, off);
   const cont = off + 1 < r.len;
@@ -573,6 +408,7 @@ const rightsOf = (r, off) => {
   if (!placed) rights.push(CONT);
   return rights;
 };
+
 const enter = (w, id) => {
   const g = runAt(w, id);
   const open = new Span(id, 0, 0, false, null, 1, w.owner);
@@ -591,35 +427,22 @@ const enter = (w, id) => {
   w.copies.set(id, r);
   return r;
 };
+
 const leave = (w, r) => {
   r.close = new Span(r.id, 0, 0, false, null, 2, w.owner);
   w.items.push(r.close);
 };
-class Frame {
-  constructor(r, off, first, ev, starts) {
-    this.r = r;
-    this.off = off;
-    this.phase = 0;
-    this.i = 0;
-    this.rights = null;
-    this.first = first;
-    this.ev = ev;
-    this.ei = 0;
-    this.starts = starts;
-  }
-}
+
 const openFrame = (w, id) => {
   const r = enter(w, id);
   return new Frame(r, 0, true, eventsOf(r), startsOf(r.rle, 0));
 };
-// The frame on top done: its run left when the frame entered it.
+
 const popFrame = (w, stack) => {
   const f = stack.pop();
   if (f.first) leave(w, f.r);
 };
-// The walk of run `top` and the runs hung under it, as spans in order (the first engine's walk, frame by frame: a
-// run's continuation steps the frame in place when it is the only right child, else it is a frame of
-// its own; a run's close falls when the frame it was entered by pops).
+
 const walkSubtree = (w, top) => {
   const stack = [openFrame(w, top)];
   const { kind, pos, items, owner } = w;
@@ -664,9 +487,6 @@ const walkSubtree = (w, top) => {
   }
 };
 
-// The block of a plain (canonical) block JSON, built under `base`: the run records, where each stands
-// — a root, a child, or waiting — the walk as the rope and the records with their spans as the id index,
-// in one pass.
 const hydrate = (seq, base) => {
   counters.hydrations++;
   const kind = seq.k;
@@ -826,10 +646,13 @@ const hydrate = (seq, base) => {
   st.pendingMarks = pendingMarks;
   return createBlock(st);
 };
+
 const byRecordOrigin = (a, b) => byOrigin(a.id, b.id);
+
 const byNumber = (a, b) => a.id.n - b.id.n;
-// One side's children from its entries as they were gathered: each list by origin, the entries by offset.
+
 const byOff = (a, b) => a.off - b.off;
+
 const childrenList = (entries) => {
   for (let i = 0; i < entries.length; i++) {
     if (entries[i].ids.length > 1) entries[i].ids.sort(byOrigin);
@@ -843,11 +666,6 @@ const stampOfKey = (key) => {
   return [ts, origin];
 };
 
-// The engine's block of each plain block it was asked for, with the base it was built under.
-const HYDRATED = new WeakMap();
-
-// A plain block checked into the canonical shape and hydrated, its stamp as given or the newest it holds;
-// one that reads as nothing an empty block of its kind.
 const hydrateJson = (seq, base) => {
   const plain = normalizeJson(seq);
   if (plain === null) return hydrate({ k: seq.k === 'l' ? 'l' : 't', ts: 0, runs: {} }, base);
@@ -855,8 +673,6 @@ const hydrateJson = (seq, base) => {
   return hydrate(plain, base);
 };
 
-// A block as the engine holds it, from whatever was given: a block of this engine (rebuilt under `base`
-// when it was built under another), or plain JSON hydrated — once per plain block and base.
 const asBlock = (seq, base = null) => {
   const st = STATE.get(seq);
   if (st === undefined) {
@@ -872,15 +688,11 @@ const asBlock = (seq, base = null) => {
   }
   return seq;
 };
+
 const sameBase = (a, b) => a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
 
-/** What a reading reads through: the block itself, hydrated when plain. */
 const buildIndex = (seq, base = null) => asBlock(seq, base);
 
-// ---- drafts -----------------------------------------------------------------------------------------
-
-// The state an op writes: the block it starts from frozen (O(1): every node of it is copied before it
-// is written), a new owner, the fields shared until written.
 const draft = (block) => {
   const st = STATE.get(block);
   st.frozen = true;
@@ -913,10 +725,9 @@ const draft = (block) => {
   d.tokens = st.tokens;
   return d;
 };
-/** The block of a draft. */
+
 const finish = (d) => createBlock(d);
 
-// The roots of a draft, its own to change.
 const rootsOf = (d) => {
   if (!d.ownRoots) {
     d.roots = d.roots.slice();
@@ -925,16 +736,13 @@ const rootsOf = (d) => {
   return d.roots;
 };
 
-// A run's record set in a draft (a new one, or one replaced).
 const setRun = (d, run) => {
   d.ids = I.set(d.ids, run.id.n * SPAN, run, d.owner);
   if (I.wasAdded()) d.runCount++;
   touchToken(d, run.id);
   return run;
 };
-// The record of run `id`, the draft's own to change: copied (and set) unless it is. `quiet` where its
-// JSON stays as it was — its children, its place, its spans split — so its tuple and its piece's token
-// stay too.
+
 const writableRun = (d, id, quiet = false) => {
   const run = runById(d, id);
   if (run.owner === d.owner) {
@@ -950,8 +758,7 @@ const writableRun = (d, id, quiet = false) => {
   d.ids = I.set(d.ids, id.n * SPAN, copy, d.owner);
   return copy;
 };
-// The spans of run `id` in the id index: `added` set, `removed` taken where none of `added` stands at
-// its offset; the record touched, as its JSON changed — unless `quiet`: the same slots, split.
+
 const setSpans = (d, id, removed, added, quiet = false) => {
   const { owner } = d;
   for (let i = 0; i < added.length; i++) d.ids = I.set(d.ids, keyOf(id.n, added[i].off), added[i], owner);
@@ -964,39 +771,29 @@ const setSpans = (d, id, removed, added, quiet = false) => {
   writableRun(d, id, quiet);
 };
 
-// ---- the rope: reading ------------------------------------------------------------------------------
-
-// The span holding slot `off` of a placed run; undefined past its length.
 const segOf = (st, run, off) => {
   const seg = I.floor(st.ids, keyOf(run.id.n, off));
   return seg instanceof Span && seg.run === run.id && off < seg.off + seg.len ? seg : undefined;
 };
-// The last span of a placed run.
+
 const lastSegOf = (st, run) => I.floor(st.ids, keyOf(run.id.n, SPAN - 2));
 
-// Whether the block holds the element `key` names: its run, long enough.
 const holdsElem = (st, key) => {
   const e = parseElem(key);
   const run = runOf(st, e.run);
   return run !== undefined && e.offset < run.len;
 };
 
-// The character a text's embed sits in: U+FFFC; its value is the slot's entry in `vals`.
-const EMBED = '\uFFFC';
-
-/** How many visible elements the field reads as. */
 const lengthOf = (block) => STATE.get(block).root.v;
-/** Every slot of the walk, tombstones included. */
+
 const totalOf = (block) => STATE.get(block).root.s;
 
-/** What the slot at visible index `i` holds — before any value assigned to it. */
 const heldAt = (block, i) => {
   const st = STATE.get(block);
   const found = R.spanAt(st.root, true, i);
   return found === null ? undefined : found.span.body[i - found.v];
 };
 
-// The value of slot `k` of `span`: what an assignment set, else what it holds.
 const valueOf = (st, span, k) => {
   const held = span.body[k];
   if (st.vals.size === 0 || (isText(st.kind) && held !== EMBED)) return held;
@@ -1013,7 +810,6 @@ const valueAt = (block, i) => {
   return valueOf(st, span, i - v);
 };
 
-/** What visible [i, i + count) reads as, from the rope in O(log n + count). */
 const valuesAt = (block, i, count) => {
   const st = STATE.get(block);
   const text = isText(st.kind);
@@ -1032,7 +828,6 @@ const valuesAt = (block, i, count) => {
   return out;
 };
 
-// The runs an element of which holds an assigned value.
 const assignedRuns = (st) => {
   const out = new Set();
   const pairs = C.pairs(st.vals);
@@ -1043,7 +838,6 @@ const assignedRuns = (st) => {
   return out;
 };
 
-// A list's visible elements made whole: a slot's value off its span, or its register where one was set.
 const renderList = (st) => {
   counters.listRenders++;
   const out = [];
@@ -1061,8 +855,6 @@ const renderList = (st) => {
   return out;
 };
 
-// What the field reads as: the visible elements in order — kept per version; a text's from the rope's
-// own cache, a list's made whole when nothing gave it from the version before (`derive`).
 const render = (block) => {
   const st = STATE.get(block);
   if (st.rendered !== null) return st.rendered;
@@ -1077,11 +869,6 @@ const render = (block) => {
   return out;
 };
 
-/**
- * A list's reading after an op, derived from the reading before it and what the op changed instead of
- * made whole. Kept as the block's reading when its length is the block's; nothing when `before` was
- * never read.
- */
 const derive = (before, block, changes) => {
   const st = STATE.get(block);
   const prev = STATE.get(before).rendered;
@@ -1112,7 +899,6 @@ const derive = (before, block, changes) => {
   if (out.length === st.root.v) st.rendered = out;
 };
 
-// A list's reading to be derived when it is read: kept only where the reading before was made.
 const deriveLater = (before, block, changes) => {
   const st = STATE.get(block);
   if (isText(st.kind) || st.rendered !== null || !Array.isArray(changes)) return;
@@ -1120,7 +906,6 @@ const deriveLater = (before, block, changes) => {
   st.derivedFrom = { before, changes };
 };
 
-// The names of the visible elements in order, kept per version.
 const elems = (block) => {
   const st = STATE.get(block);
   if (st.elems !== null) return st.elems;
@@ -1136,10 +921,6 @@ const elems = (block) => {
   return out;
 };
 
-/**
- * Where the element `key` shows in the reading, or -1: its showing slot — the position run the newest
- * move named, else its own — read from the rope, O(log n).
- */
 const indexOfElem = (block, key) => {
   const st = STATE.get(block);
   const e = parseElem(key);
@@ -1153,9 +934,9 @@ const indexOfElem = (block, key) => {
   const at = positionOfSlot(st, run, off);
   return at.vis ? at.v : -1;
 };
+
 const hasElem = (block, key) => indexOfElem(block, key) !== -1;
 
-// The element at visible index `i`: its name, or null out of range.
 const elemAt = (block, i) => {
   const st = STATE.get(block);
   const found = R.spanAt(st.root, true, i);
@@ -1165,23 +946,17 @@ const elemAt = (block, i) => {
   return run.elem ?? elemKey(span.run.key, span.off + (i - v));
 };
 
-// The slot visible index `i` shows at, as a cut range.
 const slotAt = (block, i) => {
   const st = STATE.get(block);
   const found = R.spanAt(st.root, true, i);
   return found === null ? null : [found.span.run.key, found.span.off + (i - found.v), 1];
 };
 
-// The element at slot ordinal `s` of the walk.
 const elemAtSlot = (st, s) => {
   const found = R.spanAt(st.root, false, s);
   return elemKey(found.span.run.key, found.span.off + (s - found.s));
 };
 
-// Where a local insertion of `len` elements at visible index `i` goes: the anchor of a new run, or the
-// run of this origin to extend — one of the newest piece (`isNew`): an older run is left as it is (a
-// new run hangs after it), so what an op makes stays in the newest piece of a block written in pieces.
-// Null when `i` is out of range. Fugue's rule, read off the rope.
 const placeInsert = (block, i, origin, len = 1) => {
   const st = STATE.get(block);
   const length = st.root.v;
@@ -1202,7 +977,6 @@ const placeInsert = (block, i, origin, len = 1) => {
   return { at: `<${elemAtSlot(st, s + k + 1)}` };
 };
 
-// The visible elements [i, i + count) as cut ranges, grouped by run. Null when not within the field.
 const rangesOf = (block, i, count) => {
   const st = STATE.get(block);
   const length = st.root.v;
@@ -1228,7 +1002,6 @@ const rangesOf = (block, i, count) => {
   return out;
 };
 
-// A place in the field that survives edits around it. Null out of range.
 const cursorAt = (block, i, side) => {
   const st = STATE.get(block);
   const length = st.root.v;
@@ -1241,14 +1014,6 @@ const cursorAt = (block, i, side) => {
   return i === length ? END : `<${slot(i)}`;
 };
 
-// Where a slot of a placed run sits: the slots and visible slots before it, and whether it shows.
-class Position {
-  constructor(s, v, vis) {
-    this.s = s;
-    this.v = v;
-    this.vis = vis;
-  }
-}
 const positionOfSlot = (st, run, off) => {
   const seg = segOf(st, run, off);
   const at = R.positionOf(st, seg);
@@ -1256,10 +1021,6 @@ const positionOfSlot = (st, run, off) => {
   return new Position(at.s + k, at.v + (seg.vis ? k : 0), seg.vis);
 };
 
-/**
- * The visible slots of `[off, off + len)` of run `run`, as the reading shows them: `{ index, count }`,
- * or null when the run is not placed here.
- */
 const spanOf = (block, run, off, len) => {
   const st = STATE.get(block);
   const r = runOf(st, run);
@@ -1270,10 +1031,6 @@ const spanOf = (block, run, off, len) => {
   return { index: a.v, count: b.v + (b.vis ? 1 : 0) - a.v };
 };
 
-/**
- * The visible slots of `[off, off + len)` of run `run` as the reading shows them, one `{ index, count }`
- * per stretch, merged where two meet; ascending; null when the run is not placed here.
- */
 const spansOf = (block, run, off, len) => {
   const st = STATE.get(block);
   const r = runOf(st, run);
@@ -1296,7 +1053,6 @@ const spansOf = (block, run, off, len) => {
   return out;
 };
 
-// Where a cursor is now. Null once the slot is gone — its run not here, or dropped by a reset.
 const indexOfCursor = (block, token) => {
   if (token === HEAD) return 0;
   if (token === END) return lengthOf(block);
@@ -1309,9 +1065,6 @@ const indexOfCursor = (block, token) => {
   return at.v + (anchor.side === 'R' && at.vis ? 1 : 0);
 };
 
-// Where an anchor falls in the walk: the ordinal before the element for `<e`, after it for `>e`; the
-// head for `^`, an anchor below the base, or an element dropped by it; the end for `$`; null while the
-// element has not arrived.
 const anchorOrdinal = (block, token, base = null) => {
   if (token === HEAD) return 0;
   if (token === END) return STATE.get(block).root.s;
@@ -1323,13 +1076,11 @@ const anchorOrdinal = (block, token, base = null) => {
   return positionOfSlot(st, run, elem.offset).s + (side === 'L' ? 0 : 1);
 };
 
-// What waits in a block: runs out of the walk, cuts and extensions of runs not here, registers of
-// elements no run holds, marks switched off before they arrived — the runs, the registers and the marks
-// counted as they came (never walked here), the cuts and the extensions by their lists.
 const pendingCount = (block) => {
   const st = STATE.get(block);
   return waiting(st, block.cuts, block.ext);
 };
+
 const waiting = (st, cuts, ext) => {
   let n = st.pendingRuns + st.pendingRegs + st.pendingMarks;
   const cutKeys = keysOf(cuts);
@@ -1339,8 +1090,6 @@ const waiting = (st, cuts, ext) => {
   return n;
 };
 
-// Slots [from, to) of run `key` are here now — the run made, or grown: a register of one of them waits
-// no more. Probed slot by slot only while a register waits; an op pays for every slot it lays anyway.
 const arrivedSlots = (d, key, from, to) => {
   if (d.pendingRegs === 0) return;
   for (let off = from; off < to; off++) {
@@ -1350,15 +1099,10 @@ const arrivedSlots = (d, key, from, to) => {
   }
 };
 
-// The index a run's arrival (placed, or grown) leaves: none when an anchor waited for it.
 const arrived = (d, id) => {
   if (d.marksIndex !== null && d.marksIndex.waits.has(id.key)) d.marksIndex = null;
 };
 
-/**
- * The block of a sequence field as the engine reads it — the block itself, or, when the record holds
- * plain JSON, its hydration under the field's floor, made once per plain block.
- */
 const indexOf = (entry, field) => {
   const seq = own(entry.meta.blocks ?? {}, field);
   if (seq === undefined) return null;
@@ -1366,13 +1110,11 @@ const indexOf = (entry, field) => {
   return asBlock(seq, floorOf(entry.meta, field));
 };
 
-/** What the engine counted, and the rope: `rehints` (hints set again for a head), `walks`. */
 const stats = () => {
   const rope = R.stats();
   return { ...counters, rehints: rope.rehints, walks: rope.walks };
 };
 
-/** The spans of placed run `run` of a block, in offset order — `[off, len, alive]`; null unplaced. */
 const segmentsIn = (block, run) => {
   const st = STATE.get(block);
   const r = runOf(st, run);
@@ -1386,28 +1128,306 @@ const segmentsIn = (block, run) => {
   return out;
 };
 
+class State {
+  constructor(doc, kind, owner) {
+    this.doc = doc;
+    this.kind = kind;
+    this.owner = owner;
+    this.frozen = false;
+    this.base = null;
+    this.root = null;
+    this.ids = I.EMPTY;
+    this.runCount = 0;
+    this.roots = null;
+    this.ownRoots = false;
+    this.pending = C.EMPTY;
+    this.pendingRuns = 0;
+    // Registers (`pos`, `vals`) of elements not here, and marks switched off before they arrived: counted
+    // as they come and go, so the pending work a bound reads is never walked.
+    this.pendingRegs = 0;
+    this.pendingMarks = 0;
+    this.slots = 0;
+    // The slots of the extensions that wait in `ext`: counted toward MAX_FIELD with the runs'.
+    this.extSlots = 0;
+    this.oldest = null;
+    this.oldestAnchor = null;
+    this.ts = 0;
+    this.cuts = null;
+    this.ext = null;
+    this.pos = C.EMPTY;
+    this.vals = C.EMPTY;
+    this.marks = C.EMPTY;
+    this.marksIndex = null;
+    this.tokens = null;
+    this.views = null;
+    this.rendered = null;
+    this.derivedFrom = null;
+    this.elems = null;
+    this.elemIndex = null;
+    this.json = null;
+    this.walked = null;
+  }
+}
+
+// The state of a block is a private field the plain object is stamped with — a constructor that returns
+// the object it is given lends it its fields — so the object reads, serializes, spreads and compares as
+// the JSON it shows, and finding its state is a field read: a WeakMap entry per version cost an op more
+// than the rest of its face, most of it in the collector.
+class Face {
+  constructor(object) {
+    return object;
+  }
+}
+class STATE extends Face {
+  #state;
+  constructor(object, state) {
+    super(object);
+    this.#state = state;
+  }
+  /** The engine's state of a block, or undefined for anything else. */
+  static get(object) {
+    return typeof object === 'object' && object !== null && #state in object ? object.#state : undefined;
+  }
+  static has(object) {
+    return typeof object === 'object' && object !== null && #state in object;
+  }
+}
+const MAPS = ['cuts', 'ext', 'pos', 'vals', 'marks'];
+const REGISTERS = ['pos', 'vals', 'marks'];
+// A register map or the marks as the record holds them: a plain object, in the order the trie walks.
+const VIEW = {};
+for (const name of REGISTERS) {
+  VIEW[name] = {
+    get() {
+      return viewOf(this, name);
+    },
+    enumerable: true,
+    configurable: true,
+  };
+}
+// `runs`, one getter every block shares.
+const RUNS = {
+  get() {
+    return runsJson(this);
+  },
+  enumerable: true,
+  configurable: true,
+};
+// A plain register map or marks as the engine's map: the tuples as they are.
+// A block as plain JSON, to hydrate again (a base it has not seen, a prune, a join).
+// A run's content as one canonical RLE: its spans in offset order, the pieces that read alike joined.
+// A run's JSON tuple, kept on its record: a record is replaced whenever it or its spans change, so a
+// version's `runs` reuses the tuple of every run the op left alone. Kept only where a version is
+// serialized (`keep`).
+// Every run record of a version, in the order of their numbers.
+// The `runs` map of a block, in walk order then the waiting ones by key; made once per version.
+// A block in pieces.
+
+// A block of PIECES_MIN runs or more is written in pieces (src/entries.js): its runs by their numbers in
+// the lineage, PIECE_RUNS a piece, the rest of the block whole beside them (`head`). A run is numbered
+// as it is first named, so what an op makes lands in the newest piece, wherever it is typed. A piece's
+// `key` is its TOKEN: an op that changes the JSON of a run of the piece — makes it, grows it, cuts it —
+// gives the piece a new one, so the file of every other piece stays. What the JSON leaves out (a run's
+// children, its spans split where they read alike) is written quietly and keeps the token.
+const PIECES_MIN = 1024;
+const PIECE_RUNS = 512;
+class Token {
+  constructor(owner) {
+    this.owner = owner;
+  }
+}
+// Whether run `id` is of the newest piece of its lineage: the runs a local insert grows.
+// The piece of run `id` written by draft `d`: a new token, once per op.
+// A token for every piece a version holds a run of: what its first write in pieces names.
+// The runs of piece `at`, in the order of their numbers.
+/** An empty block of a kind, under `base` — the field's floor, so the first op on it rebuilds nothing. */
+// The rope: hydration.
+
+// Whether an element's stamp fell below the base: its run was dropped, and a run anchored at it reads
+// from the head.
+// A run's record from its tuple, unplaced: its name and its anchor's interned.
+const recordOf = (doc, key, tuple, owner, anchor = parseAnchor(tuple[0])) => {
+  const made = parseRun(key);
+  const id = intern(doc, key, made.ts, made.origin);
+  const e = anchor.elem;
+  const aId = e === null ? null : intern(doc, e.run, e.ts, e.origin);
+  const run = new Run(id, tuple[0], anchor.side, aId, e === null ? 0 : e.offset, tuple[2] ?? null, 0, owner);
+  run.rle = tuple[1];
+  run.len = rleLength(tuple[1]);
+  return run;
+};
+
+// Whether slot `off` of run `id` shows, beside being alive: a list slot shows when it is the position
+// its element's register names — its own slot when no move named one, else the position run the newest
+// move made.
+// Where each piece of a run's content starts, the first at `base`.
+// A body grows by SEG_MAX slots at most (the rule since the first engine: a text typed long is what was typed, sealed
+// flat, and the end being typed; a list's spans of SEG_MAX).
+const SEG_MAX = 2048;
+
+let sealed = 0;
+// A span of `len` slots of run `id` at `off` after the items `out` holds, joined to the last when it
+// continues it (same run, next slot, shown alike, both alive or both gaps) and the two hold SEG_MAX
+// slots at most; a new one goes into `segs` too — a list's content past the cap in spans of SEG_MAX, a
+// text's piece whole.
+// The spans of slots [from, to) of run `id` from its content `pieces` (starting at `starts`): a piece is
+// one span — a text's piece its own string, a gap a gap — unless the run is a list under moves, where
+// each slot shows or not by its register.
+/** The spans of `content` as the slots of `run` from `from` on, made `owner`'s. */
+// The runs hung at offset `off` on one side of a run (a list of Child), or undefined.
+const NONE = Object.freeze([]);
+
+// The offsets of a run where a child hangs, in order — where the walk of its content stops.
+// The walk of a subtree.
+
+// A walk: the version it reads runs from (none for a hydration's own records), the run it places (not
+// in the version yet), what it emits, the placed copies it makes — or, when the records are the walk's
+// own (`own`: a hydration's, shared with nothing yet), the records themselves placed in place.
+class Walk {
+  constructor(st, extra, kind, pos, copies, owned, owner) {
+    this.st = st;
+    this.extra = extra;
+    this.kind = kind;
+    this.pos = pos;
+    this.items = [];
+    this.copies = copies;
+    this.own = owned;
+    this.owner = owner;
+  }
+}
+// The right children of slot `off` of `r` in walk order, its continuation among them by origin (CONT).
+const CONT = null;
+const ONLY_CONT = Object.freeze([CONT]);
+class Frame {
+  constructor(r, off, first, ev, starts) {
+    this.r = r;
+    this.off = off;
+    this.phase = 0;
+    this.i = 0;
+    this.rights = null;
+    this.first = first;
+    this.ev = ev;
+    this.ei = 0;
+    this.starts = starts;
+  }
+}
+// The frame on top done: its run left when the frame entered it.
+// The walk of run `top` and the runs hung under it, as spans in order (the first engine's walk, frame by frame: a
+// run's continuation steps the frame in place when it is the only right child, else it is a frame of
+// its own; a run's close falls when the frame it was entered by pops).
+// The block of a plain (canonical) block JSON, built under `base`: the run records, where each stands
+// — a root, a child, or waiting — the walk as the rope and the records with their spans as the id index,
+// in one pass.
+// One side's children from its entries as they were gathered: each list by origin, the entries by offset.
+// The engine's block of each plain block it was asked for, with the base it was built under.
+const HYDRATED = new WeakMap();
+
+// A plain block checked into the canonical shape and hydrated, its stamp as given or the newest it holds;
+// one that reads as nothing an empty block of its kind.
+// A block as the engine holds it, from whatever was given: a block of this engine (rebuilt under `base`
+// when it was built under another), or plain JSON hydrated — once per plain block and base.
+/** What a reading reads through: the block itself, hydrated when plain. */
+// Drafts.
+
+// The state an op writes: the block it starts from frozen (O(1): every node of it is copied before it
+// is written), a new owner, the fields shared until written.
+/** The block of a draft. */
+// The roots of a draft, its own to change.
+// A run's record set in a draft (a new one, or one replaced).
+// The record of run `id`, the draft's own to change: copied (and set) unless it is. `quiet` where its
+// JSON stays as it was — its children, its place, its spans split — so its tuple and its piece's token
+// stay too.
+// The spans of run `id` in the id index: `added` set, `removed` taken where none of `added` stands at
+// its offset; the record touched, as its JSON changed — unless `quiet`: the same slots, split.
+// The rope: reading.
+
+// The span holding slot `off` of a placed run; undefined past its length.
+// The last span of a placed run.
+// Whether the block holds the element `key` names: its run, long enough.
+// The character a text's embed sits in: U+FFFC; its value is the slot's entry in `vals`.
+const EMBED = '\uFFFC';
+
+/** How many visible elements the field reads as. */
+/** Every slot of the walk, tombstones included. */
+/** What the slot at visible index `i` holds — before any value assigned to it. */
+// The value of slot `k` of `span`: what an assignment set, else what it holds.
+/** What visible [i, i + count) reads as, from the rope in O(log n + count). */
+// The runs an element of which holds an assigned value.
+// A list's visible elements made whole: a slot's value off its span, or its register where one was set.
+// What the field reads as: the visible elements in order — kept per version; a text's from the rope's
+// own cache, a list's made whole when nothing gave it from the version before (`derive`).
+/**
+ * A list's reading after an op, derived from the reading before it and what the op changed instead of
+ * made whole. Kept as the block's reading when its length is the block's; nothing when `before` was
+ * never read.
+ */
+// A list's reading to be derived when it is read: kept only where the reading before was made.
+// The names of the visible elements in order, kept per version.
+/**
+ * Where the element `key` shows in the reading, or -1: its showing slot — the position run the newest
+ * move named, else its own — read from the rope, O(log n).
+ */
+// The element at visible index `i`: its name, or null out of range.
+// The slot visible index `i` shows at, as a cut range.
+// The element at slot ordinal `s` of the walk.
+// Where a local insertion of `len` elements at visible index `i` goes: the anchor of a new run, or the
+// run of this origin to extend — one of the newest piece (`isNew`): an older run is left as it is (a
+// new run hangs after it), so what an op makes stays in the newest piece of a block written in pieces.
+// Null when `i` is out of range. Fugue's rule, read off the rope.
+// The visible elements [i, i + count) as cut ranges, grouped by run. Null when not within the field.
+// A place in the field that survives edits around it. Null out of range.
+// Where a slot of a placed run sits: the slots and visible slots before it, and whether it shows.
+class Position {
+  constructor(s, v, vis) {
+    this.s = s;
+    this.v = v;
+    this.vis = vis;
+  }
+}
+/**
+ * The visible slots of `[off, off + len)` of run `run`, as the reading shows them: `{ index, count }`,
+ * or null when the run is not placed here.
+ */
+/**
+ * The visible slots of `[off, off + len)` of run `run` as the reading shows them, one `{ index, count }`
+ * per stretch, merged where two meet; ascending; null when the run is not placed here.
+ */
+// Where a cursor is now. Null once the slot is gone — its run not here, or dropped by a reset.
+// Where an anchor falls in the walk: the ordinal before the element for `<e`, after it for `>e`; the
+// head for `^`, an anchor below the base, or an element dropped by it; the end for `$`; null while the
+// element has not arrived.
+// What waits in a block: runs out of the walk, cuts and extensions of runs not here, registers of
+// elements no run holds, marks switched off before they arrived — the runs, the registers and the marks
+// counted as they came (never walked here), the cuts and the extensions by their lists.
+// Slots [from, to) of run `key` are here now — the run made, or grown: a register of one of them waits
+// no more. Probed slot by slot only while a register waits; an op pays for every slot it lays anyway.
+// The index a run's arrival (placed, or grown) leaves: none when an anchor waited for it.
+/**
+ * The block of a sequence field as the engine reads it — the block itself, or, when the record holds
+ * plain JSON, its hydration under the field's floor, made once per plain block.
+ */
+/** What the engine counted, and the rope: `rehints` (hints set again for a head), `walks`. */
+/** The spans of placed run `run` of a block, in offset order — `[off, len, alive]`; null unplaced. */
 module.exports = {
-  Span,
   RunId,
   Run,
   Child,
-  STATE,
-  counters,
   SPAN,
   keyOf,
   intern,
-  plainOf,
-  createSeq,
   normalizeJson,
   stampsMax,
+  Span,
+  counters,
+  plainOf,
+  runById,
+  runOf,
+  piecesOf,
+  createSeq,
   belowBase,
-  recordOf,
-  SEG_MAX,
   seal,
   segmentsOf,
   childrenAt,
-  NONE,
-  Walk,
   walkSubtree,
   hydrate,
   stampOfKey,
@@ -1420,12 +1440,9 @@ module.exports = {
   setRun,
   writableRun,
   setSpans,
-  runById,
-  runOf,
   segOf,
   lastSegOf,
   holdsElem,
-  EMBED,
   lengthOf,
   totalOf,
   heldAt,
@@ -1454,7 +1471,12 @@ module.exports = {
   indexOf,
   stats,
   segmentsIn,
+  STATE,
   PIECES_MIN,
   PIECE_RUNS,
-  piecesOf,
+  recordOf,
+  SEG_MAX,
+  NONE,
+  Walk,
+  EMBED,
 };

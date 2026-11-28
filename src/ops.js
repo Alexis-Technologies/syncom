@@ -113,7 +113,7 @@
 // hold one meta.
 
 const { compareClock, maxClock, floorOf, opKey } = require('./vector.js');
-const { deepEqual, OP_TYPES, asJson, isPlainObject, own } = require('./shape.js');
+const { deepEqual, OP_TYPES, asJson, isPlainObject, own, hasAny } = require('./shape.js');
 // The wire's packing is src/sync/wire.js's; re-exported for the readers of this module.
 const { packOps, unpackOps } = require('./sync/wire.js');
 const { lazyField, putLazy, copyData } = require('./lazy.js');
@@ -131,18 +131,6 @@ const EMPTY = Object.freeze({});
 const setsOf = (meta) => meta.sets ?? EMPTY;
 const blocksOf = (meta) => meta.blocks ?? EMPTY;
 const goneOf = (meta) => meta.gone ?? EMPTY;
-
-// Whether an object holds an own key: `Object.keys(x).length > 0` built
-// the array of every key to answer — the whole of a set of 20 000 elements
-// per op, for a kind check. The walk stops at the first own key; an
-// inherited one (there is none on the trusted shapes) is skipped.
-const hasAny = (object) => {
-  // every key is checked to be own
-  for (const key in object) {
-    if (Object.hasOwn(object, key)) return true;
-  }
-  return false;
-};
 
 // A set field's elements, copied whole: the map, every slot map and slot.
 const cloneElements = (from) => {
@@ -1479,25 +1467,25 @@ const kindsOf = (entry, plugins = null) => {
 };
 
 module.exports = {
-  MAX_COUNT,
-  MAX_PATHS,
-  createEntry,
-  cloneEntry,
-  applyOp,
-  mergeEntry,
-  isAlive,
-  isCounter,
-  streamOrigin,
-  isSet,
-  isBlock,
-  kindOf,
-  kindsOf,
-  observedTags,
-  latestClock,
-  latestHeld,
-  settleMeta,
-  normalizeMeta,
   deepEqual,
   packOps,
   unpackOps,
+  MAX_PATHS,
+  createEntry,
+  cloneEntry,
+  MAX_COUNT,
+  streamOrigin,
+  isCounter,
+  isSet,
+  isBlock,
+  settleMeta,
+  normalizeMeta,
+  latestClock,
+  latestHeld,
+  applyOp,
+  isAlive,
+  mergeEntry,
+  observedTags,
+  kindOf,
+  kindsOf,
 };

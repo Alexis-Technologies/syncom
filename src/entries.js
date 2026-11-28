@@ -114,14 +114,14 @@ class EntryStore {
   // One write set of the engine, its time told (`measure(ms, ok)`): what `stats().engine` and the engine's histogram count.
   async #write(batch) {
     if (this.#measure === null) return void (await this.#db.write(batch));
-    const started = now();
+    const startedMs = now();
     try {
       await this.#db.write(batch);
     } catch (error) {
-      this.#measure(now() - started, false);
+      this.#measure(now() - startedMs, false);
       throw error;
     }
-    this.#measure(now() - started, true);
+    this.#measure(now() - startedMs, true);
   }
 
   /** The record's file as it is — its text — or null when there is none. */

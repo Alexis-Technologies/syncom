@@ -350,4 +350,4 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
   });
 };
 
-module.exports = { createCodeMirror, deltaOfChanges, changesOfDelta };
+module.exports = { deltaOfChanges, changesOfDelta, createCodeMirror };

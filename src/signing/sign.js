@@ -103,14 +103,14 @@ const verifyOp = async (op, mode) => {
 };
 
 module.exports = {
+  canonical,
   HEADER_VERSION,
+  payloadOf,
+  signedMessage,
   OK,
   UNSIGNED,
   FORGED,
-  canonical,
-  payloadOf,
-  signedMessage,
   signOp,
-  verifyOp,
   isHeldKey,
+  verifyOp,
 };

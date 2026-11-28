@@ -50,7 +50,6 @@ const EMBED = '￼';
 const MAX_FAILURES = 5;
 const NOOP = () => {};
 
-// ---------------------------------------------------------------------------
 // Deltas
 
 const isOp = (op) =>
@@ -113,7 +112,6 @@ const applyToText = (text, delta) => {
   return out + text.slice(at);
 };
 
-// ---------------------------------------------------------------------------
 // Spans and blocks
 
 const marksOf = (span) => (span.marks !== undefined && Object.keys(span.marks).length > 0 ? span.marks : undefined);
@@ -277,7 +275,6 @@ const diffSpans = (before, after) => {
 /** `diffSpans` over two block lists (what `blocks()` reads, or `spansToBlocks` makes). */
 const diffBlocks = (before, after) => diffSpans(blocksToSpans(before), blocksToSpans(after));
 
-// ---------------------------------------------------------------------------
 // Selections and presence
 
 const checkStorage = (name, storage) => {
@@ -335,7 +332,6 @@ const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } =
   return out;
 };
 
-// ---------------------------------------------------------------------------
 // The binding
 
 /**
@@ -477,7 +473,6 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   });
 };
 
-// ---------------------------------------------------------------------------
 // For adapters
 
 // What an adapter's document differs from the field by, for an editor whose
@@ -487,6 +482,34 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
 // itself, so a peer's change is never answered with an edit — and composed
 // in front of the editor's next edit (`send`). `toDoc`/`toField` map an
 // index across it; the way back is `diff(read(), base)`, made when asked.
+const createFit = (read, diff) => {
+  if (typeof read !== 'function' || typeof diff !== 'function') {
+    throw new ArgumentError('createFit() takes read and diff');
+  }
+  return new Fit(read, diff);
+};
+
+const undoSteps = (manager, binding, report) => {
+  if (!manager || typeof manager.undo !== 'function' || typeof manager.redo !== 'function') {
+    throw new ArgumentError('commands() takes an undo manager: createUndo() from @alexify/syncom/undo');
+  }
+  const step = (name, can) => (run) => {
+    if (!manager[can]) return false;
+    if (run) {
+      const text = binding();
+      const settled = text === null ? Promise.resolve() : text.flush();
+      void settled.then(() => manager[name]()).catch(report);
+    }
+    return true;
+  };
+  return { undo: step('undo', 'canUndo'), redo: step('redo', 'canRedo') };
+};
+
+const failureReporter = (storage, id, path) => (event, onError) => (error) => {
+  if (typeof onError === 'function') onError(error);
+  else storage.logger?.warn?.({ event, id, field: path, err: error });
+};
+
 class Fit {
   #read;
   #diff;
@@ -527,13 +550,6 @@ class Fit {
 }
 
 /** A fit over the document `read()` reads, `diff(from, to)` the delta between two of its readings. */
-const createFit = (read, diff) => {
-  if (typeof read !== 'function' || typeof diff !== 'function') {
-    throw new ArgumentError('createFit() takes read and diff');
-  }
-  return new Fit(read, diff);
-};
-
 /**
  * Undo and redo over an undo manager of the storage's (`createUndo()` of
  * @alexify/syncom/undo) for an adapter's commands: `undo(run)`/`redo(run)`
@@ -541,28 +557,7 @@ const createFit = (read, diff) => {
  * every edit the binding (`binding()`, null before it is made) sent has
  * landed; a failure goes to `report`.
  */
-const undoSteps = (manager, binding, report) => {
-  if (!manager || typeof manager.undo !== 'function' || typeof manager.redo !== 'function') {
-    throw new ArgumentError('commands() takes an undo manager: createUndo() from @alexify/syncom/undo');
-  }
-  const step = (name, can) => (run) => {
-    if (!manager[can]) return false;
-    if (run) {
-      const text = binding();
-      const settled = text === null ? Promise.resolve() : text.flush();
-      void settled.then(() => manager[name]()).catch(report);
-    }
-    return true;
-  };
-  return { undo: step('undo', 'canUndo'), redo: step('redo', 'canRedo') };
-};
-
 /** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
-const failureReporter = (storage, id, path) => (event, onError) => (error) => {
-  if (typeof onError === 'function') onError(error);
-  else storage.logger?.warn?.({ event, id, field: path, err: error });
-};
-
 module.exports = {
   EMBED,
   compose,

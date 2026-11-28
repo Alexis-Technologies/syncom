@@ -298,20 +298,20 @@ const handPresence = (host, context, scopes) => {
 };
 
 module.exports = {
+  proveMessage,
+  normalizeAllow,
   coded,
+  normalizeLimits,
+  grant,
+  limit,
   refuse,
+  challengeOf,
   refuseCall,
   peerOf,
   announceRefused,
   refuseOps,
-  normalizeAllow,
-  normalizeLimits,
-  limit,
-  grant,
-  challengeOf,
-  proveMessage,
-  prove,
   joinRooms,
   remember,
+  prove,
   handPresence,
 };

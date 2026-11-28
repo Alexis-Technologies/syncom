@@ -27,46 +27,8 @@
 const MAX = 32;
 
 // A span of a run's slots, or a fence; `leaf` the handle of the leaf that holds it.
-class Span {
-  constructor(run, off, len, vis, body, fence, owner) {
-    this.run = run;
-    this.off = off;
-    this.len = len;
-    this.vis = vis;
-    this.body = body;
-    this.fence = fence;
-    this.leaf = null;
-    this.owner = owner;
-  }
-}
-
-// What the hints name: a node across its copies — the one written last.
-class Handle {
-  constructor(node) {
-    this.node = node;
-  }
-}
-
-// A node of the tree: a leaf's `kids` are spans, an inner node's are nodes; `handle` its own (its copies'
-// too), `up` its parent's.
-class Node {
-  constructor(leaf, kids, owner, handle) {
-    this.leaf = leaf;
-    this.kids = kids;
-    this.s = 0;
-    this.v = 0;
-    this.handle = handle ?? new Handle(this);
-    this.up = null;
-    this.owner = owner;
-    this.text = null;
-  }
-}
-
 const visibleOf = (span) => (span.vis ? span.len : 0);
 
-const counters = { rehints: 0, walks: 0 };
-
-// The measures of a node from what it holds, and the hints of what it holds set to it.
 const adopt = (node) => {
   let s = 0;
   let v = 0;
@@ -93,7 +55,6 @@ const adopt = (node) => {
   return node;
 };
 
-// `list` cut into nodes of at most MAX, as even as they come.
 const nodesOf = (list, leaf, owner) => {
   const count = Math.ceil(list.length / MAX);
   const size = Math.ceil(list.length / count);
@@ -102,7 +63,6 @@ const nodesOf = (list, leaf, owner) => {
   return out;
 };
 
-/** The tree of `spans`, in order, made `owner`'s: bottom-up, O(n). No spans is an empty leaf. */
 const fromSpans = (spans, owner) => {
   if (spans.length === 0) return adopt(new Node(true, [], owner, null));
   let level = nodesOf(spans, true, owner);
@@ -110,24 +70,6 @@ const fromSpans = (spans, owner) => {
   return level[0];
 };
 
-// ---- going down -----------------------------------------------------------------------------------
-
-// A cursor: the path from the root to a span, and the span's place in slots and visible slots. `next`
-// walks it on one span in amortized O(1); nothing here reads a hint.
-class Cursor {
-  constructor() {
-    this.nodes = [];
-    this.at = [];
-    this.span = null;
-    this.s = 0;
-    this.v = 0;
-  }
-}
-
-/**
- * The cursor at the span covering unit `at` of the visible slots (`visible`) or of every slot: the first
- * whose units reach past `at`, with the measures before it. Null past the end.
- */
 const locate = (root, visible, at) => {
   if (at < 0 || at >= (visible ? root.v : root.s)) return null;
   const cursor = new Cursor();
@@ -167,17 +109,6 @@ const locate = (root, visible, at) => {
   return null;
 };
 
-// What `spanAt` found: the span and the measures before it (one per call: read at once).
-class Place {
-  constructor() {
-    this.span = null;
-    this.s = 0;
-    this.v = 0;
-  }
-}
-const PLACE = new Place();
-
-/** The span covering unit `at` with the measures before it — `PLACE`, read before the next call — or null. */
 const spanAt = (root, visible, at) => {
   if (at < 0 || at >= (visible ? root.v : root.s)) return null;
   let node = root;
@@ -212,7 +143,6 @@ const spanAt = (root, visible, at) => {
   return null;
 };
 
-/** The cursor at the first span, or null for an empty tree. */
 const first = (root) => {
   const cursor = new Cursor();
   let node = root;
@@ -228,7 +158,6 @@ const first = (root) => {
   return cursor;
 };
 
-/** Moves the cursor to the next span; null at the end (the cursor is then spent). */
 const next = (cursor) => {
   const { nodes, at } = cursor;
   const span = cursor.span;
@@ -265,7 +194,6 @@ const next = (cursor) => {
   return null;
 };
 
-/** Every span in order, as one array. */
 const allSpans = (root) => {
   const out = [];
   const cursor = first(root);
@@ -274,9 +202,6 @@ const allSpans = (root) => {
   return out;
 };
 
-// The visible bodies under `node` as one string, kept on the node: after an edit only the path written
-// concatenates again — a leaf's bodies and the levels above alike, a rope in V8 until it is read, so
-// the whole is never copied here (a join would copy).
 const textOf = (node) => {
   if (node.text !== null) return node.text;
   let out = '';
@@ -292,18 +217,8 @@ const textOf = (node) => {
   return out;
 };
 
-/** The visible bodies of the tree in order, as one string — a text's reading, O(log n) after an edit. */
 const text = (root) => textOf(root);
 
-// ---- going up -------------------------------------------------------------------------------------
-
-// The path a climb found, leaf first: PATH[k] a node, AT[k] where the one below it (the span, for the
-// leaf) stands among its kids. Read at once, before the next climb.
-const PATH = [];
-const AT = [];
-
-// The levels from `span` to `root` through the hints, filled into PATH/AT; -1 where they do not lead
-// there.
 const climb = (root, span) => {
   if (span.leaf === null) return -1;
   let node = span.leaf.node;
@@ -324,7 +239,6 @@ const climb = (root, span) => {
   return node === root ? depth + 1 : -1;
 };
 
-// Every hint of the tree set again: the parents, the leaves of the spans.
 const rehint = (root) => {
   counters.rehints++;
   root.up = null;
@@ -344,7 +258,6 @@ const rehint = (root) => {
   }
 };
 
-// The levels of `span` in the tree of `holder`, the hints set again when they do not lead there.
 const levelsOf = (holder, span) => {
   const levels = climb(holder.root, span);
   if (levels !== -1) return levels;
@@ -352,7 +265,6 @@ const levelsOf = (holder, span) => {
   return climb(holder.root, span);
 };
 
-// The place of every span of a frozen version, from one walk: slots and visible slots before it.
 const walkedOf = (holder) => {
   if (holder.walked !== null) return holder.walked;
   counters.walks++;
@@ -365,10 +277,6 @@ const walkedOf = (holder) => {
   return out;
 };
 
-/**
- * The slots and visible slots before `span` in the tree of `holder` (`PLACE`, read at once): through the
- * hints where they hold; else by setting them again (a head) or from the version's own walk (frozen).
- */
 const positionOf = (holder, span) => {
   let levels = climb(holder.root, span);
   if (levels === -1) {
@@ -403,17 +311,16 @@ const positionOf = (holder, span) => {
   return PLACE;
 };
 
-// The last span under `node`, or its first.
 const lastUnder = (node) => {
   while (!node.leaf) node = node.kids[node.kids.length - 1];
   return node.kids[node.kids.length - 1];
 };
+
 const firstUnder = (node) => {
   while (!node.leaf) node = node.kids[0];
   return node.kids[0];
 };
 
-/** The span before `span` in the tree of `holder` (a head), or null. */
 const before = (holder, span) => {
   const levels = levelsOf(holder, span);
   if (AT[0] > 0) return PATH[0].kids[AT[0] - 1];
@@ -423,7 +330,6 @@ const before = (holder, span) => {
   return null;
 };
 
-/** The span after `span` in the tree of `holder` (a head), or null. */
 const after = (holder, span) => {
   const levels = levelsOf(holder, span);
   if (AT[0] + 1 < PATH[0].kids.length) return PATH[0].kids[AT[0] + 1];
@@ -433,9 +339,6 @@ const after = (holder, span) => {
   return null;
 };
 
-// ---- writing --------------------------------------------------------------------------------------
-
-// A copy of a node, `owner`'s, holding what it holds: the handle moved to it.
 const copyOf = (node, owner) => {
   const copy = new Node(node.leaf, node.kids.slice(), owner, node.handle);
   copy.s = node.s;
@@ -445,7 +348,6 @@ const copyOf = (node, owner) => {
   return copy;
 };
 
-// The path PATH[0..levels) made the holder's, top down: each node copied unless it is the holder's.
 const own = (holder, levels) => {
   const { owner } = holder;
   let top = PATH[levels - 1];
@@ -463,7 +365,6 @@ const own = (holder, levels) => {
   }
 };
 
-// `items` in place of `remove` kids of `list` from `at`.
 const spliceIn = (list, at, remove, items) => {
   const n = list.length;
   const delta = items.length - remove;
@@ -477,8 +378,6 @@ const spliceIn = (list, at, remove, items) => {
   for (let k = 0; k < items.length; k++) list[at + k] = items[k];
 };
 
-// After the leaf PATH[0] changed: a node past MAX split, its pieces beside it in its parent; a node left
-// with nothing dropped from its parent; the root grown a level, or an empty leaf.
 const fix = (holder, levels) => {
   const { owner } = holder;
   for (let k = 0; k < levels; k++) {
@@ -509,7 +408,6 @@ const fix = (holder, levels) => {
   }
 };
 
-// `items` in place of `remove` spans of the leaf of `span` from `span`'s place + `shift`.
 const edit = (holder, span, shift, remove, items) => {
   const levels = levelsOf(holder, span);
   own(holder, levels);
@@ -536,23 +434,128 @@ const edit = (holder, span, shift, remove, items) => {
   fix(holder, levels);
 };
 
-/** `items` inserted before `span` in the tree of `holder`. */
 const insertBefore = (holder, span, items) => edit(holder, span, 0, 0, items);
-/** `items` inserted after `span`. */
+
 const insertAfter = (holder, span, items) => edit(holder, span, 1, 0, items);
-/** `span` replaced by `items` — none to remove it. */
+
 const replace = (holder, span, items) => edit(holder, span, 0, 1, items);
 
-/** What the trees counted: `rehints` (hints set again for a head), `walks` (a frozen version's places). */
 const stats = () => ({ rehints: counters.rehints, walks: counters.walks });
 
-/** The depth of a tree and whether every node within MAX: for a test. */
 const shapeOf = (root) => {
   let depth = 1;
   for (let node = root; !node.leaf; node = node.kids[0]) depth++;
   return depth;
 };
 
+class Span {
+  constructor(run, off, len, vis, body, fence, owner) {
+    this.run = run;
+    this.off = off;
+    this.len = len;
+    this.vis = vis;
+    this.body = body;
+    this.fence = fence;
+    this.leaf = null;
+    this.owner = owner;
+  }
+}
+
+// What the hints name: a node across its copies — the one written last.
+class Handle {
+  constructor(node) {
+    this.node = node;
+  }
+}
+
+// A node of the tree: a leaf's `kids` are spans, an inner node's are nodes; `handle` its own (its copies'
+// too), `up` its parent's.
+class Node {
+  constructor(leaf, kids, owner, handle) {
+    this.leaf = leaf;
+    this.kids = kids;
+    this.s = 0;
+    this.v = 0;
+    this.handle = handle ?? new Handle(this);
+    this.up = null;
+    this.owner = owner;
+    this.text = null;
+  }
+}
+
+const counters = { rehints: 0, walks: 0 };
+
+// The measures of a node from what it holds, and the hints of what it holds set to it.
+// `list` cut into nodes of at most MAX, as even as they come.
+/** The tree of `spans`, in order, made `owner`'s: bottom-up, O(n). No spans is an empty leaf. */
+// Going down.
+
+// A cursor: the path from the root to a span, and the span's place in slots and visible slots. `next`
+// walks it on one span in amortized O(1); nothing here reads a hint.
+class Cursor {
+  constructor() {
+    this.nodes = [];
+    this.at = [];
+    this.span = null;
+    this.s = 0;
+    this.v = 0;
+  }
+}
+
+/**
+ * The cursor at the span covering unit `at` of the visible slots (`visible`) or of every slot: the first
+ * whose units reach past `at`, with the measures before it. Null past the end.
+ */
+// What `spanAt` found: the span and the measures before it (one per call: read at once).
+class Place {
+  constructor() {
+    this.span = null;
+    this.s = 0;
+    this.v = 0;
+  }
+}
+const PLACE = new Place();
+
+/** The span covering unit `at` with the measures before it — `PLACE`, read before the next call — or null. */
+/** The cursor at the first span, or null for an empty tree. */
+/** Moves the cursor to the next span; null at the end (the cursor is then spent). */
+/** Every span in order, as one array. */
+// The visible bodies under `node` as one string, kept on the node: after an edit only the path written
+// concatenates again — a leaf's bodies and the levels above alike, a rope in V8 until it is read, so
+// the whole is never copied here (a join would copy).
+/** The visible bodies of the tree in order, as one string — a text's reading, O(log n) after an edit. */
+// Going up.
+
+// The path a climb found, leaf first: PATH[k] a node, AT[k] where the one below it (the span, for the
+// leaf) stands among its kids. Read at once, before the next climb.
+const PATH = [];
+const AT = [];
+
+// The levels from `span` to `root` through the hints, filled into PATH/AT; -1 where they do not lead
+// there.
+// Every hint of the tree set again: the parents, the leaves of the spans.
+// The levels of `span` in the tree of `holder`, the hints set again when they do not lead there.
+// The place of every span of a frozen version, from one walk: slots and visible slots before it.
+/**
+ * The slots and visible slots before `span` in the tree of `holder` (`PLACE`, read at once): through the
+ * hints where they hold; else by setting them again (a head) or from the version's own walk (frozen).
+ */
+// The last span under `node`, or its first.
+/** The span before `span` in the tree of `holder` (a head), or null. */
+/** The span after `span` in the tree of `holder` (a head), or null. */
+// Writing.
+
+// A copy of a node, `owner`'s, holding what it holds: the handle moved to it.
+// The path PATH[0..levels) made the holder's, top down: each node copied unless it is the holder's.
+// `items` in place of `remove` kids of `list` from `at`.
+// After the leaf PATH[0] changed: a node past MAX split, its pieces beside it in its parent; a node left
+// with nothing dropped from its parent; the root grown a level, or an empty leaf.
+// `items` in place of `remove` spans of the leaf of `span` from `span`'s place + `shift`.
+/** `items` inserted before `span` in the tree of `holder`. */
+/** `items` inserted after `span`. */
+/** `span` replaced by `items` — none to remove it. */
+/** What the trees counted: `rehints` (hints set again for a head), `walks` (a frozen version's places). */
+/** The depth of a tree and whether every node within MAX: for a test. */
 module.exports = {
   Span,
   fromSpans,

@@ -51,7 +51,6 @@ const encryption = Object.freeze({
   },
 });
 
-// ---------------------------------------------------------------------------
 // At rest
 
 // `enc1:` binds each ciphertext to its file name (the additional data of
@@ -263,4 +262,4 @@ const rotateAtRest = async (target, { path, from, to, into, batch } = {}) => {
   return counts;
 };
 
-module.exports = { encryption, atRest, rotateAtRest, generateKeys, encrypt, decrypt, loadKeys };
+module.exports = { generateKeys, encrypt, decrypt, loadKeys, encryption, atRest, rotateAtRest };

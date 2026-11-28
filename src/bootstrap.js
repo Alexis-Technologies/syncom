@@ -113,7 +113,7 @@ const mergeOne = async (batch, record) => {
   const { id } = record;
   // A stamp beyond the skew allowed is refused here as an op's is in
   // applyRemote: a snapshot is the other way a clock reaches this node.
-  const started = otel.enabled ? now() : 0;
+  const startedMs = otel.enabled ? now() : 0;
   const data = asJson(record.data);
   const meta = settleMeta(asJson(record.meta));
   const latest = latestClock(meta, false, core.limits);
@@ -151,7 +151,7 @@ const mergeOne = async (batch, record) => {
     }
   }
   if (!changed) {
-    if (otel.enabled) otel.recordCommit('merge', 'noop', now() - started, 'queue');
+    if (otel.enabled) otel.recordCommit('merge', 'noop', now() - startedMs, 'queue');
     return;
   }
   op.seq = ++batch.seq;
@@ -164,7 +164,7 @@ const mergeOne = async (batch, record) => {
   let joined = batch.deltas.get(id);
   if (joined === undefined) batch.deltas.set(id, (joined = {}));
   assignData(joined, delta);
-  batch.pending.push({ ctx, op, started, changes });
+  batch.pending.push({ ctx, op, startedMs, changes });
 };
 
 /**
@@ -214,7 +214,7 @@ const mergeBatch = async (core, records, via, from) => {
   // all are durable — and the turn after them; the first failure is thrown once.
   let failed = null;
   for (let i = 0; i < batch.pending.length; i++) {
-    const { ctx, op, started, changes: own } = batch.pending[i];
+    const { ctx, op, startedMs, changes: own } = batch.pending[i];
     try {
       await core.hook('afterWrite', ctx, op);
     } catch (error) {
@@ -225,7 +225,7 @@ const mergeBatch = async (core, records, via, from) => {
       // One entry per op, in order (`mergeOne` pushes both): the position the announce names.
       core.emit('change', op, via, { changes: own, seq: entries[i].seq });
       for (const change of own) changes.push({ id: op.id, ...change });
-      if (core.otel.enabled) core.otel.recordCommit('merge', 'applied', now() - started, 'queue');
+      if (core.otel.enabled) core.otel.recordCommit('merge', 'applied', now() - startedMs, 'queue');
     }
   }
   if (core.listening('transaction')) {

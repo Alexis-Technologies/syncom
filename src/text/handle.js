@@ -39,6 +39,71 @@ const RESOLVED = Promise.resolve();
 const NOOP = () => {};
 const NONE = Object.freeze([]);
 
+const openText = async (core, id, key, { window, actor, source } = {}) => {
+  // A transaction's core makes its ops in one turn of the queue; a handle logs its own.
+  if (core.commitResolved !== undefined) {
+    throw new ArgumentError('openText() opens on the storage, not inside a transaction');
+  }
+  fieldName('openText', key);
+  if (!isRecordId(id)) throw invalidId(id);
+  if (window !== undefined && (!Number.isFinite(window) || window < 0)) {
+    throw new ArgumentError('openText() takes window as a number of milliseconds');
+  }
+  let who = core.actorOf(actor);
+  if (who !== null && typeof who === 'object') who = await who;
+  // The base: the record as announced, read in a turn of the queue once what
+  // was in flight has landed, so no op reaches the handle twice.
+  const base = await core.run(async () => {
+    await core.drain();
+    const entry = await core.current(id);
+    if (entry?.encrypted === true) {
+      throw new SyncomError(`Record ${id} is encrypted`, { code: 'ALX_ERR_ENCRYPTED', id });
+    }
+    return entry;
+  });
+  // A field of another kind would refuse every edit: refused here, once.
+  const kind = base === null || !core.alive(base) ? undefined : core.kindOf(base, key);
+  if (kind !== undefined && kind !== 'text') {
+    throw new SyncomError(`Field ${key} of record ${id} is a ${kind}, not a text`, {
+      code: 'ALX_ERR_FIELD_KIND',
+      field: key,
+      kind,
+    });
+  }
+  return new TextHandle(core, id, key, base, {
+    window: window ?? core.defer,
+    actor: who,
+    source: source ?? Symbol('syncom.handle'),
+  });
+};
+
+const pushChange = (changes, change) => {
+  const at = changes.length - 1;
+  const last = at >= 0 ? changes[at] : null;
+  if (
+    last !== null &&
+    last.action === 'splice' &&
+    change.action === 'splice' &&
+    last.count === 0 &&
+    change.count === 0 &&
+    typeof last.content === 'string' &&
+    typeof change.content === 'string' &&
+    last.index + last.content.length === change.index
+  ) {
+    changes[at] = { ...last, content: last.content + change.content };
+    return;
+  }
+  changes.push(change);
+};
+
+const soleInsert = (changes, content) => {
+  if (changes.length !== 1) return null;
+  const change = changes[0];
+  return change.action === 'splice' && change.count === 0 && change.content === content ? change : null;
+};
+
+const readingOf = (entry, key) => (entry === null ? '' : render(entry, key));
+
 class TextHandle extends Emitter {
   #core;
   #source;
@@ -584,74 +649,9 @@ class TextHandle extends Emitter {
  * `defer` by default, 0 for the end of the turn). `actor` is who the edits
  * say made them, `source` what their commit and transaction events carry.
  */
-const openText = async (core, id, key, { window, actor, source } = {}) => {
-  // A transaction's core makes its ops in one turn of the queue; a handle logs its own.
-  if (core.commitResolved !== undefined) {
-    throw new ArgumentError('openText() opens on the storage, not inside a transaction');
-  }
-  fieldName('openText', key);
-  if (!isRecordId(id)) throw invalidId(id);
-  if (window !== undefined && (!Number.isFinite(window) || window < 0)) {
-    throw new ArgumentError('openText() takes window as a number of milliseconds');
-  }
-  let who = core.actorOf(actor);
-  if (who !== null && typeof who === 'object') who = await who;
-  // The base: the record as announced, read in a turn of the queue once what
-  // was in flight has landed, so no op reaches the handle twice.
-  const base = await core.run(async () => {
-    await core.drain();
-    const entry = await core.current(id);
-    if (entry?.encrypted === true) {
-      throw new SyncomError(`Record ${id} is encrypted`, { code: 'ALX_ERR_ENCRYPTED', id });
-    }
-    return entry;
-  });
-  // A field of another kind would refuse every edit: refused here, once.
-  const kind = base === null || !core.alive(base) ? undefined : core.kindOf(base, key);
-  if (kind !== undefined && kind !== 'text') {
-    throw new SyncomError(`Field ${key} of record ${id} is a ${kind}, not a text`, {
-      code: 'ALX_ERR_FIELD_KIND',
-      field: key,
-      kind,
-    });
-  }
-  return new TextHandle(core, id, key, base, {
-    window: window ?? core.defer,
-    actor: who,
-    source: source ?? Symbol('syncom.handle'),
-  });
-};
-
 // `change` onto `changes`: an insert that continues the one reported last is
 // that change, grown — N keystrokes typed on are one change, as they are one
 // op — never the last change edited in place (the observers were handed it).
-const pushChange = (changes, change) => {
-  const at = changes.length - 1;
-  const last = at >= 0 ? changes[at] : null;
-  if (
-    last !== null &&
-    last.action === 'splice' &&
-    change.action === 'splice' &&
-    last.count === 0 &&
-    change.count === 0 &&
-    typeof last.content === 'string' &&
-    typeof change.content === 'string' &&
-    last.index + last.content.length === change.index
-  ) {
-    changes[at] = { ...last, content: last.content + change.content };
-    return;
-  }
-  changes.push(change);
-};
-
 // The one insert of `content` a grown edit reads as, or null for anything else.
-const soleInsert = (changes, content) => {
-  if (changes.length !== 1) return null;
-  const change = changes[0];
-  return change.action === 'splice' && change.count === 0 && change.content === content ? change : null;
-};
-
 // For the tests: the field as it reads, rendered from an entry.
-const readingOf = (entry, key) => (entry === null ? '' : render(entry, key));
-
-module.exports = { openText, TextHandle, readingOf };
+module.exports = { openText, readingOf, TextHandle };

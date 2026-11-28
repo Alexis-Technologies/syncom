@@ -1255,4 +1255,4 @@ class Cursor {
   }
 }
 
-module.exports = { compileQuery, compareRows, fieldsOf, Cursor };
+module.exports = { compileQuery, fieldsOf, compareRows, Cursor };

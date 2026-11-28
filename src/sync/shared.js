@@ -317,7 +317,6 @@ class SharedHub {
     return this.#running;
   }
 
-  // -------------------------------------------------------------------------
   // Lifecycle
 
   async start() {
@@ -448,7 +447,6 @@ class SharedHub {
     }
   }
 
-  // -------------------------------------------------------------------------
   // The relay
 
   /**
@@ -608,7 +606,6 @@ class SharedHub {
     }
   }
 
-  // -------------------------------------------------------------------------
   // The consumer
 
   async #consume(name, topic) {
@@ -935,7 +932,6 @@ class SharedHub {
     }
   }
 
-  // -------------------------------------------------------------------------
   // What the hosting side asks
 
   /**
@@ -1116,4 +1112,4 @@ class SharedHub {
   }
 }
 
-module.exports = { SharedHub, normalizeShared, parseEntry, sleep, DEFAULT_TOPIC };
+module.exports = { DEFAULT_TOPIC, sleep, normalizeShared, parseEntry, SharedHub };

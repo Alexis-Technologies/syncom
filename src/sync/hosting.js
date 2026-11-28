@@ -46,12 +46,12 @@ const {
   handPresence,
 } = require('./rules.js');
 const { normalizeQuery, query, count, blob, blobNamed, namedBlobs } = require('./reads.js');
-
-// The scopes a hello may ask for: every op of a feed is matched against them.
-const MAX_SCOPES = 256;
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
 const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf } = require('./protocol.js');
 const { parseEntry, sleep } = require('./shared.js');
+
+// The scopes a hello may ask for: every op of a feed is matched against them.
+const MAX_SCOPES = 256;
 
 const DEFAULT_PAGE_BYTES = 4 << 20;
 

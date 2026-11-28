@@ -6,6 +6,31 @@
 // room a run takes in the id index (SPAN). No requires.
 // A run's name, parsed once where it enters and shared by every version of the lineage: its number
 // within the lineage (`n`), its stamp, its origin, its key as the JSON spells it.
+const intern = (doc, key, ts, origin) => {
+  let id = doc.byKey.get(key);
+  if (id === undefined) {
+    id = new RunId(doc.count++, ts, origin, key);
+    doc.byKey.set(key, id);
+  }
+  return id;
+};
+
+const keyOf = (n, off) => n * SPAN + off + 1;
+
+const nextOwner = () => ++owners;
+
+const copyRun = (run, owner) => {
+  const r = new Run(run.id, run.at, run.side, run.aId, run.aOff, run.elem, run.len, owner);
+  r.placed = run.placed;
+  r.rle = run.rle;
+  r.open = run.open;
+  r.close = run.close;
+  r.L = run.L;
+  r.R = run.R;
+  r.tails = run.tails;
+  return r;
+};
+
 class RunId {
   constructor(n, ts, origin, key) {
     this.n = n;
@@ -22,27 +47,14 @@ class Doc {
     this.count = 0;
   }
 }
-const intern = (doc, key, ts, origin) => {
-  let id = doc.byKey.get(key);
-  if (id === undefined) {
-    id = new RunId(doc.count++, ts, origin, key);
-    doc.byKey.set(key, id);
-  }
-  return id;
-};
-
 // A run's record and its spans in the id index (./ids.js): the record at offset -1, a span at its own.
 // SPAN is the room a run takes there: a run holds MAX_RUN slots at most (./rle.js; `applySplice`,
 // `settleRun` and `normalizeJson` hold every path to it), so SPAN must stay above MAX_RUN — it is twice
 // it, and tests/sequence.test.js holds the two apart. A run past SPAN would write over the next run's
 // keys.
 const SPAN = 2097152;
-const keyOf = (n, off) => n * SPAN + off + 1;
-
 // The owners: one per op, one per hydration (./cow.js).
 let owners = 0;
-const nextOwner = () => ++owners;
-
 // A run's record, one per version that changed it: where it hangs (`side` of slot `aOff` of run `aId`,
 // none for the head), the element a position run names (`elem`), its length, its content while it
 // waits out of the walk (`rle`), its fences once placed, its children by offset on each side (`L`, `R`:
@@ -69,17 +81,6 @@ class Run {
     this.segs = null;
   }
 }
-const copyRun = (run, owner) => {
-  const r = new Run(run.id, run.at, run.side, run.aId, run.aOff, run.elem, run.len, owner);
-  r.placed = run.placed;
-  r.rle = run.rle;
-  r.open = run.open;
-  r.close = run.close;
-  r.L = run.L;
-  r.R = run.R;
-  r.tails = run.tails;
-  return r;
-};
 // The runs hung at one offset of a run, sorted by origin then stamp.
 class Child {
   constructor(off, ids) {
@@ -88,4 +89,4 @@ class Child {
   }
 }
 
-module.exports = { RunId, Doc, intern, SPAN, keyOf, nextOwner, Run, copyRun, Child };
+module.exports = { intern, keyOf, nextOwner, copyRun, RunId, Doc, SPAN, Run, Child };

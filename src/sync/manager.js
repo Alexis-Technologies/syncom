@@ -233,7 +233,6 @@ class SyncManager extends Emitter {
     return this.#started;
   }
 
-  // ---------------------------------------------------------------------
   // Registry
 
   async addNode(nodeData) {
@@ -341,7 +340,6 @@ class SyncManager extends Emitter {
     return false;
   }
 
-  // ---------------------------------------------------------------------
   // Waiting for the peers
 
   // Every waiter's check, run once more: what moved may be what one waited for.
@@ -463,7 +461,6 @@ class SyncManager extends Emitter {
     }, signal);
   }
 
-  // ---------------------------------------------------------------------
   // The dialing side
 
   async start() {
@@ -1823,7 +1820,6 @@ class SyncManager extends Emitter {
     });
   }
 
-  // ---------------------------------------------------------------------
   // The hosting side
 
   /**
@@ -1962,4 +1958,4 @@ class SyncManager extends Emitter {
   }
 }
 
-module.exports = { SyncManager, isSyncLink };
+module.exports = { isSyncLink, SyncManager };

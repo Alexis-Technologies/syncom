@@ -158,4 +158,4 @@ class QueryCache {
   }
 }
 
-module.exports = { QueryCache, keyOf };
+module.exports = { keyOf, QueryCache };

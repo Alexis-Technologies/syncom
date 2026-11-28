@@ -19,4 +19,4 @@ const withDatabase = async (open, fn) => {
   }
 };
 
-module.exports = { MemoryLink, createMesh, settle, waitUntil, sameVectors, prng, withDatabase, memoryEngine };
+module.exports = { MemoryLink, createMesh, settle, waitUntil, sameVectors, prng, memoryEngine, withDatabase };

@@ -17,8 +17,6 @@
 // `sync` is the replication plugin's name in `/all` and `/sync`.
 const fsi = require('./fsi.js');
 
-const { read, write, exists, remove, list } = fsi;
-const defaultFsi = Object.freeze({ ...fsi });
 const { isFsi } = require('./backend.js');
 const { isEngine } = require('./engine.js');
 const { filesEngine } = require('./files/files.js');
@@ -31,6 +29,9 @@ const { outbound } = require('./sync/outbound.js');
 const { compareVectors } = require('./vector.js');
 const { SyncomError, ArgumentError, ArgumentRangeError, DataError, ValidationError } = require('./errors.js');
 const { createPlugins } = require('./plugin.js');
+
+const { read, write, exists, remove, list } = fsi;
+const defaultFsi = Object.freeze({ ...fsi });
 
 module.exports = {
   ...require('./crdt.js'),

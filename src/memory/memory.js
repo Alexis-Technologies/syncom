@@ -64,4 +64,4 @@ const memory = () => {
   };
 };
 
-module.exports = { memory, memoryEngine };
+module.exports = { memoryEngine, memory };

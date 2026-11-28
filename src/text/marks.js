@@ -118,21 +118,12 @@ const applyMark = (given, stamp, payload, base = null, pendingMax = PENDING_MAX)
 /** The mark `id` of a text's block — `[from, to, key, value, flags]` — or undefined. */
 const markOf = (block, id) => (typeof id === 'string' ? C.get(STATE.get(block).marks, id) : undefined);
 
-// ---- the index of the marks -------------------------------------------------------------------------
+// The index of the marks.
 //
 // The anchors of the marks in force sorted in walk order (an anchor at ordinal o is 2o + 1 before a slot
 // and 2o after one; the head 0, the end 2·total + 1), a max segment tree over the opening anchors, the
 // marks of each key in stamp order: how it is kept and read is written here, at each piece.
 
-class End {
-  constructor(m, open, run, offset, after) {
-    this.m = m;
-    this.open = open;
-    this.run = run;
-    this.offset = offset;
-    this.after = after;
-  }
-}
 const anchorEnd = (st, token, base, m, open, waits) => {
   if (token === HEAD) return new End(m, open, null, 0, true);
   if (token === END) return new End(m, open, null, 0, false);
@@ -146,77 +137,19 @@ const anchorEnd = (st, token, base, m, open, waits) => {
   return new End(m, open, elem.run, elem.offset, side === 'R');
 };
 
-// An anchor's place in the version, as a number.
 const endKey = (st, end) => {
   counters.anchorReads++;
   if (end.run === null) return end.after ? 0 : 2 * st.root.s + 1;
   return 2 * positionOfSlot(st, runOf(st, end.run), end.offset).s + (end.after ? 2 : 1);
 };
 
-class MarkEntry {
-  constructor(id, n, ts, origin, mark) {
-    this.id = id;
-    this.n = n;
-    this.ts = ts;
-    this.origin = origin;
-    this.from = mark[0];
-    this.to = mark[1];
-    this.key = mark[2];
-    this.value = mark[3];
-    this.many = (mark[4] & MANY) !== 0;
-  }
-}
 const markEntry = (id, mark, n) => {
   const { ts, origin } = parseRun(id);
   return new MarkEntry(id, n, ts, origin, mark);
 };
 
-class MarksIndex {
-  constructor(base, ends, byKey, waits, next) {
-    this.base = base;
-    this.ends = ends;
-    this.byKey = byKey;
-    this.waits = waits;
-    this.next = next;
-    // The opening anchors in order (`opens`, with where each opens, `A`) and a max segment tree over
-    // where each closes (`tree`, its leaves from `size` on, -1 past the last): built once, by the first
-    // read — a mark op makes an index of its own (its sorted anchors) and reads none, so a run of mark
-    // ops never builds a tree per op (O(m) each).
-    this.opens = null;
-    this.A = null;
-    this.tree = null;
-    this.size = 1;
-  }
-
-  built() {
-    if (this.opens !== null) return this;
-    const { ends, next } = this;
-    const closeAt = new Int32Array(next);
-    for (let i = 0; i < ends.length; i++) {
-      if (!ends[i].open) closeAt[ends[i].m.n] = i;
-    }
-    const count = ends.length >> 1;
-    let size = 1;
-    while (size < count) size <<= 1;
-    const tree = new Int32Array(2 * size).fill(-1);
-    const A = new Int32Array(count);
-    const opens = [];
-    for (let i = 0; i < ends.length; i++) {
-      if (!ends[i].open) continue;
-      A[opens.length] = i;
-      tree[size + opens.length] = closeAt[ends[i].m.n];
-      opens.push(ends[i].m);
-    }
-    for (let i = size - 1; i >= 1; i--) tree[i] = Math.max(tree[2 * i], tree[2 * i + 1]);
-    this.opens = opens;
-    this.A = A;
-    this.tree = tree;
-    this.size = size;
-    return this;
-  }
-}
-
 const byStamp = (x, y) => compareClock([x.ts, x.origin], [y.ts, y.origin]);
+
 const keyedWith = (byKey, entry) => {
   const out = new Map(byKey);
   const held = byKey.get(entry.key);
@@ -230,7 +163,6 @@ const keyedWith = (byKey, entry) => {
   return out;
 };
 
-// The index of the marks in force of a version, made whole.
 const buildMarks = (st, base) => {
   counters.markIndexes++;
   const waits = new Set();
@@ -263,7 +195,6 @@ const buildMarks = (st, base) => {
   return new MarksIndex(base, sorted, byKey, waits, next);
 };
 
-// Where an anchor of number `key` goes among the sorted anchors: after every one at or below it.
 const insertionOf = (st, ends, key) => {
   let lo = 0;
   let hi = ends.length;
@@ -281,7 +212,6 @@ const insertAt = (list, at, item) => {
   list[at] = item;
 };
 
-// The index with mark `id` in force added — over the draft of the op that makes it.
 const withMark = (d, index, id, mark, base) => {
   if (index === null || !sameBase(index.base, base)) return null;
   const m = markEntry(id, mark, index.next);
@@ -301,7 +231,6 @@ const withMark = (d, index, id, mark, base) => {
   return new MarksIndex(base, ends, keyedWith(index.byKey, m), index.waits, next);
 };
 
-// The index with mark `id` switched off.
 const withoutMark = (index, id) => {
   if (index === null) return null;
   const ends = [];
@@ -323,13 +252,11 @@ const withoutMark = (index, id) => {
   return new MarksIndex(index.base, ends, byKey, index.waits, index.next);
 };
 
-// The version's index for `base`, made when it has none.
 const marksIndexOf = (st, base) => {
   if (st.marksIndex === null || !sameBase(st.marksIndex.base, base)) st.marksIndex = buildMarks(st, base);
   return st.marksIndex;
 };
 
-// The marks in force at the slot of ordinal `ordinal`: opened at or below it, closed past it.
 const marksOver = (st, index, ordinal) => {
   const { ends, opens, A, tree, size } = index.built();
   const p = insertionOf(st, ends, 2 * ordinal + 1);
@@ -362,8 +289,6 @@ const byKeyThenStamp = (x, y) => {
   return x.key > y.key ? 1 : compareClock([x.ts, x.origin], [y.ts, y.origin]);
 };
 
-// The style of the marks in force at one point: per key the newest value, none when null; MANY marks
-// list as `{ id, value }`, the ones newer than the key's newest plain mark.
 const styleOf = (active) => {
   let marks = null;
   const stacked = new Set();
@@ -388,7 +313,6 @@ const styleOf = (active) => {
   return marks && Object.keys(marks).length > 0 ? marks : null;
 };
 
-/** The style of the visible element at `index` — per key the newest value, a stack listed — or null. */
 const styleAt = (block, index, base = null) => {
   const st = STATE.get(block);
   if (st.marks.size === 0) return null;
@@ -401,15 +325,12 @@ const styleAt = (block, index, base = null) => {
   return active.length === 0 ? null : styleOf(active);
 };
 
-// Where an anchor of the index stands in the reading: the visible slots before it.
 const visibleOfEnd = (st, end) => {
   if (end.run === null) return end.after ? 0 : st.root.v;
   const at = positionOfSlot(st, runOf(st, end.run), end.offset);
   return at.v + (end.after && at.vis ? 1 : 0);
 };
 
-// Where a mark of `key` stamped `stamp` does not decide the reading: the visible ranges of the newer
-// marks of the key in force, sorted by start.
 const newerRanges = (block, key, stamp, stacked, base = null) => {
   const out = [];
   const st = STATE.get(block);
@@ -432,8 +353,6 @@ const newerRanges = (block, key, stamp, stacked, base = null) => {
   return out;
 };
 
-// The ordinal of every anchor the marks name, and the ordinal of every visible slot — read in one walk
-// of the rope, no hints, so a block of any version reads its spans.
 const walkMarks = (block, base) => {
   const st = STATE.get(block);
   const wanted = new Map();
@@ -485,13 +404,11 @@ const walkMarks = (block, base) => {
   return { marks, ords, ordinalOf, total: ord };
 };
 
-// The expand rule a mark's anchors stand for: growing before its start, after its end, both or neither.
 const expandOf = (before, after) => {
   if (before) return after ? 'both' : 'before';
   return after ? 'after' : 'none';
 };
 
-// The marks in force over the reading, as the calls that would make them again, in stamp order.
 const marksIn = (block, seq = block, base = null) => {
   const length = lengthOf(block);
   if (length === 0 || STATE.get(block).marks.size === 0) return [];
@@ -524,7 +441,6 @@ const marksIn = (block, seq = block, base = null) => {
   return out;
 };
 
-// The text as runs of equal style: `[{ text, marks }]`, a sweep over the walk.
 const spans = (block, seq = block, base = null) => {
   const st = STATE.get(block);
   const length = st.root.v;
@@ -575,6 +491,91 @@ const spans = (block, seq = block, base = null) => {
   return out;
 };
 
+class End {
+  constructor(m, open, run, offset, after) {
+    this.m = m;
+    this.open = open;
+    this.run = run;
+    this.offset = offset;
+    this.after = after;
+  }
+}
+// An anchor's place in the version, as a number.
+class MarkEntry {
+  constructor(id, n, ts, origin, mark) {
+    this.id = id;
+    this.n = n;
+    this.ts = ts;
+    this.origin = origin;
+    this.from = mark[0];
+    this.to = mark[1];
+    this.key = mark[2];
+    this.value = mark[3];
+    this.many = (mark[4] & MANY) !== 0;
+  }
+}
+class MarksIndex {
+  constructor(base, ends, byKey, waits, next) {
+    this.base = base;
+    this.ends = ends;
+    this.byKey = byKey;
+    this.waits = waits;
+    this.next = next;
+    // The opening anchors in order (`opens`, with where each opens, `A`) and a max segment tree over
+    // where each closes (`tree`, its leaves from `size` on, -1 past the last): built once, by the first
+    // read — a mark op makes an index of its own (its sorted anchors) and reads none, so a run of mark
+    // ops never builds a tree per op (O(m) each).
+    this.opens = null;
+    this.A = null;
+    this.tree = null;
+    this.size = 1;
+  }
+
+  built() {
+    if (this.opens !== null) return this;
+    const { ends, next } = this;
+    const closeAt = new Int32Array(next);
+    for (let i = 0; i < ends.length; i++) {
+      if (!ends[i].open) closeAt[ends[i].m.n] = i;
+    }
+    const count = ends.length >> 1;
+    let size = 1;
+    while (size < count) size <<= 1;
+    const tree = new Int32Array(2 * size).fill(-1);
+    const A = new Int32Array(count);
+    const opens = [];
+    for (let i = 0; i < ends.length; i++) {
+      if (!ends[i].open) continue;
+      A[opens.length] = i;
+      tree[size + opens.length] = closeAt[ends[i].m.n];
+      opens.push(ends[i].m);
+    }
+    for (let i = size - 1; i >= 1; i--) tree[i] = Math.max(tree[2 * i], tree[2 * i + 1]);
+    this.opens = opens;
+    this.A = A;
+    this.tree = tree;
+    this.size = size;
+    return this;
+  }
+}
+
+// The index of the marks in force of a version, made whole.
+// Where an anchor of number `key` goes among the sorted anchors: after every one at or below it.
+// The index with mark `id` in force added — over the draft of the op that makes it.
+// The index with mark `id` switched off.
+// The version's index for `base`, made when it has none.
+// The marks in force at the slot of ordinal `ordinal`: opened at or below it, closed past it.
+// The style of the marks in force at one point: per key the newest value, none when null; MANY marks
+// list as `{ id, value }`, the ones newer than the key's newest plain mark.
+/** The style of the visible element at `index` — per key the newest value, a stack listed — or null. */
+// Where an anchor of the index stands in the reading: the visible slots before it.
+// Where a mark of `key` stamped `stamp` does not decide the reading: the visible ranges of the newer
+// marks of the key in force, sorted by start.
+// The ordinal of every anchor the marks name, and the ordinal of every visible slot — read in one walk
+// of the rope, no hints, so a block of any version reads its spans.
+// The expand rule a mark's anchors stand for: growing before its start, after its end, both or neither.
+// The marks in force over the reading, as the calls that would make them again, in stamp order.
+// The text as runs of equal style: `[{ text, marks }]`, a sweep over the walk.
 module.exports = {
   REVERSED,
   markAnchors,

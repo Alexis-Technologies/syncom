@@ -12,7 +12,6 @@ const { floorOf } = require('../vector.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { blockOf, render, revisionOf, marksAt, markerArgs } = require('./kind.js');
 
-// ---------------------------------------------------------------------------
 // Deltas (Quill's form): `[{ retain, attributes? }, { insert, attributes? },
 // { delete }]` — what an editor binding exchanges. `toDelta` composes a
 // text's changes into one; `applyDelta` makes a delta the field's edits, as
@@ -233,8 +232,4 @@ const applyDelta = async (core, id, key, delta, { actor, message, source, expect
   return result;
 };
 
-module.exports = {
-  isDeltaOp,
-  toDelta,
-  applyDelta,
-};
+module.exports = { toDelta, isDeltaOp, applyDelta };

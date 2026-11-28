@@ -591,4 +591,4 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   });
 };
 
-module.exports = { createProseMirror, docToSpans, spansToDoc, indexOfPos, posOfIndex };
+module.exports = { docToSpans, spansToDoc, indexOfPos, posOfIndex, createProseMirror };

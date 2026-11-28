@@ -662,4 +662,4 @@ const telemetry = Object.freeze({
   },
 });
 
-module.exports = { telemetry, createTelemetry };
+module.exports = { createTelemetry, telemetry };

@@ -163,12 +163,12 @@ const normalizeRle = (kind, rle) => {
 
 module.exports = {
   MAX_RUN,
-  GAP,
   isText,
   present,
   isGap,
   segLength,
   rleLength,
+  GAP,
   rleExpand,
   rleAppend,
   rleCut,

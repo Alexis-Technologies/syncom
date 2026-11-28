@@ -125,4 +125,4 @@ const createIdbFsi = ({ name: databaseName = 'syncom', store = 'files', indexedD
   };
 };
 
-module.exports = { createIdbFsi, idbEngine };
+module.exports = { idbEngine, createIdbFsi };

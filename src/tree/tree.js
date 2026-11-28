@@ -26,7 +26,6 @@ const blockOf = (entry, field) => {
   return block !== undefined && block.k === 'tree' ? block : undefined;
 };
 
-// ---------------------------------------------------------------------------
 // The kind module.
 
 const takes = () => ['tree'];
@@ -193,7 +192,6 @@ const resolve = (core, id, type, payload, current) => {
   return { node, parent, fi };
 };
 
-// ---------------------------------------------------------------------------
 // Patches: a tree's nodes in reading order with their parent and the
 // sibling before; the moves that make `from` read as `to` — every child of
 // a parent whose children changed, in order (the first to the end, each
@@ -271,7 +269,6 @@ const migrate = (kind, key, value) => {
 
 const compact = () => [];
 
-// ---------------------------------------------------------------------------
 // The storage methods, over the `core` Storage lends.
 
 /**

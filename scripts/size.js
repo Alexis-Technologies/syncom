@@ -295,7 +295,9 @@ const ENTRIES = [
     // 12.1 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
     // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (12.087 KB measured). 12.1,
     // raised by measure.
-    budget: 12.1,
+    // 12.15 with the modules in order: the functions above the classes, the exports in the order of the file (the
+    // alexiskills review, E12; 2026-11-28) (12.112 KB measured). 12.15, raised by measure.
+    budget: 12.15,
   },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
@@ -315,7 +317,9 @@ const ENTRIES = [
   // write and the withheld scrub each add to what undo bundles of the core (2026-11-15). 9.1, raised by name.
   // 9.2 with a step's two sides read by their own kinds and a kind-changing field's patches kept together
   // (2026-11-16). 9.2, raised by name.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.2 },
+  // 9.25 with the modules in order: the functions above the classes, the exports in the order of the file (the
+  // alexiskills review, E12; 2026-11-28) (9.216 KB measured). 9.25, raised by measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.25 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -330,7 +334,9 @@ const ENTRIES = [
     // 5.15 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix,
     // the claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (5.116 KB measured).
     // 5.15, raised by measure.
-    budget: 5.15,
+    // 5.2 with the modules in order: the functions above the classes, the exports in the order of the file (the
+    // alexiskills review, E12; 2026-11-28) (5.157 KB measured). 5.2, raised by measure.
+    budget: 5.2,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -574,7 +580,9 @@ const ENTRIES = [
   // 189.55 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
   // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (189.534 KB measured).
   // 189.55, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.55 },
+  // 189.6 with the modules in order: the functions above the classes, the exports in the order of the file (the
+  // alexiskills review, E12; 2026-11-28) (189.596 KB measured). 189.6, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.6 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -621,7 +629,9 @@ const ENTRIES = [
   // 45.05 with events that never end the process: the presence and undo events contained, syncom's own listeners left
   // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (45.022 KB measured). 45.05,
   // raised by measure.
-  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.05 },
+  // 45.1 with the modules in order: the functions above the classes, the exports in the order of the file (the
+  // alexiskills review, E12; 2026-11-28) (45.061 KB measured). 45.1, raised by measure.
+  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.1 },
   // The tree kind alone, with the fractional indexes a place is made of and
   // the argument checks it shares with the core (5.1 measured).
   // 5.5 with the field-name check unset shares with it (src/args.js).
@@ -837,7 +847,9 @@ const ENTRIES = [
   // 18.05 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix, the
   // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (18.031 KB measured). 18.05,
   // raised by measure.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.05 },
+  // 18.1 with the modules in order: the functions above the classes, the exports in the order of the file (the
+  // alexiskills review, E12; 2026-11-28) (18.058 KB measured). 18.1, raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.1 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.
@@ -880,7 +892,9 @@ const ENTRIES = [
     // 42.5 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
     // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (42.484 KB measured). 42.5,
     // raised by measure.
-    budget: 42.5,
+    // 42.55 with the modules in order: the functions above the classes, the exports in the order of the file (the
+    // alexiskills review, E12; 2026-11-28) (42.528 KB measured). 42.55, raised by measure.
+    budget: 42.55,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -916,7 +930,9 @@ const ENTRIES = [
   // 7.95 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the backoffs
   // jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (7.921 KB measured). 7.95, raised by
   // measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.95 },
+  // 8 with the modules in order: the functions above the classes, the exports in the order of the file (the alexiskills
+  // review, E12; 2026-11-28) (7.952 KB measured). 8, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 8 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

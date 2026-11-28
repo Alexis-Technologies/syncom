@@ -197,7 +197,7 @@ const mongoSharedLog = ({
     await ensure();
     let numbered = null;
     for (let attempt = 1; ; attempt++) {
-      const started = Date.now();
+      const startedMs = Date.now();
       numbered = await number(topic);
       const { n } = numbered;
       try {
@@ -208,7 +208,7 @@ const mongoSharedLog = ({
         throw error;
       }
       // Landed within the gap a reader waits: no reader passed the number.
-      if (Date.now() - started < gapTimeout) break;
+      if (Date.now() - startedMs < gapTimeout) break;
       // Slower than the gap: a live reader may have passed the number as a hole — the entry moves to a fresh one.
       await tombstone(topic, n);
       if (attempt >= MAX_RENUMBER) {
@@ -436,4 +436,4 @@ const mongoSharedLog = ({
   });
 };
 
-module.exports = { mongoSharedLog, closeQuietly };
+module.exports = { closeQuietly, mongoSharedLog };

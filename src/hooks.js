@@ -12,19 +12,6 @@ const { SyncomError, ArgumentError } = require('./errors.js');
 // listener that throws is logged and forgotten.
 
 // `hook` names the hook, `cause` is what it threw.
-class HookError extends SyncomError {
-  constructor(message, options = {}) {
-    const { hook = null } = options;
-    super(message, options);
-    this.name = 'HookError';
-    this.code = 'ALX_ERR_HOOK_FAILED';
-    this.hook = hook;
-  }
-}
-
-// Unknown names throw: a hook with a typo that silently never runs is a
-// validation that silently never runs. One function per name — a return
-// value (a replacement, a verdict) could not be chained across a list.
 const normalizeHooks = (hooks, allowed, label) => {
   const result = {};
   for (const name of allowed) result[name] = null;
@@ -41,8 +28,6 @@ const normalizeHooks = (hooks, allowed, label) => {
   return result;
 };
 
-// Returns what the hook returns; a throw becomes a HookError naming the hook,
-// with the original as `cause`. An absent hook is a no-op.
 const runHook = async (hooks, name, ...args) => {
   const fn = hooks[name];
   if (!fn) return undefined;
@@ -53,6 +38,28 @@ const runHook = async (hooks, name, ...args) => {
   }
 };
 
+const notify = (emitter, logger, event, ...args) => {
+  if (emitter.listenerCount(event) === 0) return;
+  emitter.dispatch(event, args, (err) => {
+    logger.warn({ event: 'listener.error', name: event, err });
+  });
+};
+
+class HookError extends SyncomError {
+  constructor(message, options = {}) {
+    const { hook = null } = options;
+    super(message, options);
+    this.name = 'HookError';
+    this.code = 'ALX_ERR_HOOK_FAILED';
+    this.hook = hook;
+  }
+}
+
+// Unknown names throw: a hook with a typo that silently never runs is a
+// validation that silently never runs. One function per name — a return
+// value (a replacement, a verdict) could not be chained across a list.
+// Returns what the hook returns; a throw becomes a HookError naming the hook,
+// with the original as `cause`. An absent hook is a no-op.
 // The one way an event leaves the engine. Listeners run at once, in order
 // (Emitter#dispatch), and are never awaited, so a slow listener does not hold
 // the mutation queue and one that writes back to the storage queues behind
@@ -61,11 +68,4 @@ const runHook = async (hooks, name, ...args) => {
 // application's bug, and the application should see it), never surfaced to
 // the caller. The count check is what keeps an unhandled `error` from
 // throwing; no promise is made for a listener that returns none.
-const notify = (emitter, logger, event, ...args) => {
-  if (emitter.listenerCount(event) === 0) return;
-  emitter.dispatch(event, args, (err) => {
-    logger.warn({ event: 'listener.error', name: event, err });
-  });
-};
-
-module.exports = { HookError, normalizeHooks, runHook, notify };
+module.exports = { normalizeHooks, runHook, notify, HookError };

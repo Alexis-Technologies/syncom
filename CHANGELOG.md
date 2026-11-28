@@ -2905,6 +2905,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The modules of `src/` in the order js-conventions asks** (the alexiskills review, E12). The requires first, then
+  the constants (three files had a constant among their requires), the functions (226 defined after a class in 20
+  files moved above it, `src/text/*` most of them), the classes, and `module.exports` last with its names in the
+  order the file defines them (95 files). `tests/package/module-order.test.js` holds all three. The banner lines are
+  gone, `hasAny` is one (`src/shape.js`), three signatures fit one line with their defaults in the body, and the
+  numeric names say their unit (`#timeoutMs`, `#lockWaitMs`, `startedMs`, `deadlineMs`).
 - **The package and its documents** (the alexiskills review, E11; node-modules-packages, npm-publish,
   node-observability, js-contracts-schemas). `@alexify/metaschema` ^4.0.0 and `@types/node` ^24 (the floor `engines`
   says) are the devDependencies the schema tests, the docs' examples and the types run on; `"sideEffects": false`

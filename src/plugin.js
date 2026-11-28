@@ -232,4 +232,4 @@ const limitsOf = (limits) => ({
   plugins: limits?.plugins ?? EMPTY,
 });
 
-module.exports = { PENDING_MAX, CORE_RANK, HOME, createPlugins, isPlugin, missing, limitsOf, EMPTY };
+module.exports = { PENDING_MAX, CORE_RANK, HOME, missing, isPlugin, createPlugins, EMPTY, limitsOf };

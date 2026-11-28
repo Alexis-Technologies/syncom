@@ -27,7 +27,6 @@ const blockOf = (entry, field) => {
   return block !== undefined && (block.k === 't' || block.k === 'l') ? block : undefined;
 };
 
-// ---------------------------------------------------------------------------
 // The kind module: what the core calls (src/ops.js applyBlock, normalizeMeta,
 // applyBase, mergeEntry; src/commit.js prepareOp; src/patch.js).
 
@@ -352,7 +351,6 @@ const prepends = (a, b) => {
   return { ...x, content: y.content + x.content };
 };
 
-// ---------------------------------------------------------------------------
 // Own references. What an op names of its own origin's — the run it extends
 // (only ever its own), a run it cuts, the element it sets or moves, the
 // anchor of its new run, a mark it switches off — travels without the
@@ -648,7 +646,6 @@ const resolve = (core, id, type, payload, current) => {
   return resolveMark(core, id, payload, current);
 };
 
-// ---------------------------------------------------------------------------
 // Markers: what a text's embed slot holds, as the API spells it.
 
 /** The marker a value is, if any — normalized: parents the strings, attrs the object, `isEmbed` the flag. */
@@ -721,12 +718,11 @@ module.exports = {
   render,
   pieces,
   revisionOf,
+  coalesce,
+  PREPEND_MAX,
+  prepends,
   NESTS,
   LAZY,
-  coalesce,
-  prepends,
-  PREPEND_MAX,
-  extentKey,
   members,
   holds,
   pick,
@@ -734,6 +730,7 @@ module.exports = {
   prune,
   join,
   wholeCharacters,
+  extentKey,
   resolve,
   markerArgs,
   valsArgs,

@@ -151,12 +151,12 @@ const setElements = (method, key, elements) => {
 };
 
 module.exports = {
-  EMBED,
   isNodeId,
   isJsonValue,
-  jsonValue,
   fieldName,
   fieldNames,
+  jsonValue,
+  EMBED,
   spliceArgs,
   treeArgs,
   markArgs,

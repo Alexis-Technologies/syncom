@@ -543,13 +543,6 @@ const layCuts = (d, kind, cut, base) => {
 // What a splice's cuts will do, read and not written: whether anything changes, the ranges that will
 // wait, and the first that would pass `pendingMax` — the refusal as the first engine made it, its count the pending work with the
 // ranges before it counted (`count`: the block's, made once when asked).
-class CutPlan {
-  constructor() {
-    this.changed = false;
-    this.ranges = [];
-    this.stop = null;
-  }
-}
 const planCuts = (seq, st, cut, base, pendingMax, count) => {
   const plan = new CutPlan();
   // A run not here yet whose content a range before cut (still unplaced, cut again): read from the draft.
@@ -598,20 +591,16 @@ const planCuts = (seq, st, cut, base, pendingMax, count) => {
   return plan;
 };
 
-// A register write, LWW by stamp: false when the one the map holds is as new.
 const newer = (map, key, stamp) => {
   const held = C.get(map, key);
   return held === undefined || compareClock([held[0], held[1]], stamp) < 0;
 };
-// A value register written: a new one of an element not here is pending work, counted as it comes.
+
 const setVal = (d, elem, ts, origin, value) => {
   if (C.get(d.vals, elem) === undefined && !holdsElem(d, elem)) d.pendingRegs++;
   d.vals = C.set(d.vals, elem, [ts, origin, value], d.owner);
 };
 
-// The markers of a splice's embed slots laid as value registers of the slots `start` on of `runKeyOf` —
-// a register like any other, last writer wins: an assign to one of these slots that came first keeps its
-// value when it is the newer, whichever arrived first. A function of the module, not a closure per splice.
 const assignVals = (d, vals, stamp, runKeyOf, start) => {
   if (vals === undefined || vals.length === 0) return;
   const ts = stamp[0];
@@ -622,14 +611,11 @@ const assignVals = (d, vals, stamp, runKeyOf, start) => {
   }
 };
 
-// The pending work of a block, counted once, when a bound first asks.
 const counter = (seq) => {
   let n = -1;
   return () => (n === -1 ? (n = pendingCount(seq)) : n);
 };
 
-// How many of a splice's markers would be registers of slots not here (the run, or the extension, waits):
-// pending work, counted before anything is written.
 const freshVals = (st, vals, key, start) => {
   if (vals === undefined) return 0;
   let fresh = 0;
@@ -643,18 +629,13 @@ const freshVals = (st, vals, key, start) => {
   return fresh;
 };
 
-// A new run's place: a root, under a placed parent, under one here but not placed, or waiting.
-const ROOTED = 0;
-const PLACED = 1;
-const ATTACHED = 2;
-const WAITING = 3;
 const placeOf = (st, aId, aOff, base) => {
   if (aId === null || belowBase(aId.ts, aId.origin, base)) return ROOTED;
   const parent = runById(st, aId);
   if (parent === undefined || aOff >= parent.len) return WAITING;
   return parent.placed ? PLACED : ATTACHED;
 };
-// A new run laid in a draft where `placeOf` says.
+
 const layRun = (d, record, where) => {
   if (where === ROOTED || where === PLACED) return void placeRun(d, record);
   setRun(d, record);
@@ -673,9 +654,6 @@ const layRun = (d, record, where) => {
   settleRun(d, record.id);
 };
 
-// A new run whose anchor is not here waits for it, and the values riding on it with it (registers of
-// slots not here): the refusal past `pendingMax`, else null — a root's, or one anchored below the base,
-// waits for nothing.
 const waitingRunRefused = (seq, st, anchor, base, count, waits, vals, key, pendingMax) => {
   const e = anchor.elem;
   if (e === null || belowBase(e.ts, e.origin, base)) return null;
@@ -685,7 +663,6 @@ const waitingRunRefused = (seq, st, anchor, base, count, waits, vals, key, pendi
   return n >= pendingMax ? refused(seq, 'pending', n, pendingMax) : null;
 };
 
-// Whether an extension of `run` waits at `from` already.
 const parkedAt = (ext, run, from) => {
   const held = (ext && own(ext, run)) || NONE;
   for (let i = 0; i < held.length; i++) {
@@ -694,10 +671,6 @@ const parkedAt = (ext, run, from) => {
   return false;
 };
 
-// One `splice`: cuts first, then the insertion — a new run anchored at `at`, or `{ run, from }` extending
-// a run of this origin. Returns the block it leaves and whether anything moved; `reason` names a refusal
-// ('bound') or a payload the rule does not admit ('malformed'), either leaving the block as it was — and
-// every one of them, with its count, is known before anything is written. `stamp` is `[ts, origin]`.
 const applySplice = (given, stamp, payload, base = null, pendingMax = PENDING_MAX) => {
   const ts = stamp[0];
   const origin = stamp[1];
@@ -835,9 +808,6 @@ const applySplice = (given, stamp, payload, base = null, pendingMax = PENDING_MA
   return { seq: finish(d), changed: true, reason: null };
 };
 
-// ---- registers: assign and move ---------------------------------------------------------------------
-
-// An `assign`: the element's value register (a list's element, a text's embed slot).
 const applyAssign = (given, stamp, payload, base = null, pendingMax = PENDING_MAX) => {
   const seq = asBlock(given, base);
   if (!payload || typeof payload !== 'object') return malformed(seq);
@@ -856,8 +826,6 @@ const applyAssign = (given, stamp, payload, base = null, pendingMax = PENDING_MA
   return { seq: finish(d), changed: true, reason: null };
 };
 
-// The slot an element shows at under `pos`: its position run's one slot when a move named one, else its
-// own; null when that run is not here.
 const slotShowing = (d, elem) => {
   const winner = C.get(d.pos, elem);
   if (winner === undefined) {
@@ -867,11 +835,9 @@ const slotShowing = (d, elem) => {
   }
   return runOf(d, winner[2]) ?? null;
 };
+
 const offsetShowing = (d, elem) => (C.get(d.pos, elem) === undefined ? parseElem(elem).offset : 0);
 
-// A `move`: cuts the slot the element showed at, adds a position run that names it (whatever the
-// register says — another node may anchor on it) and points the position register at that run when the
-// stamp is newer.
 const applyMove = (given, stamp, payload, base = null, pendingMax = PENDING_MAX) => {
   const ts = stamp[0];
   const origin = stamp[1];
@@ -941,7 +907,7 @@ const applyMove = (given, stamp, payload, base = null, pendingMax = PENDING_MAX)
   }
   return { seq: finish(d), changed: true, reason: null };
 };
-// The position register of `elem` pointed at run `key`; the slot it showed at hidden.
+
 const moveRegister = (d, elem, ts, origin, key) => {
   const was = slotShowing(d, elem);
   const off = was === null ? 0 : offsetShowing(d, elem);
@@ -951,6 +917,44 @@ const moveRegister = (d, elem, ts, origin, key) => {
   if (was !== null && was.placed) setShown(d, was.id, off, false);
 };
 
+class CutPlan {
+  constructor() {
+    this.changed = false;
+    this.ranges = [];
+    this.stop = null;
+  }
+}
+// A register write, LWW by stamp: false when the one the map holds is as new.
+// A value register written: a new one of an element not here is pending work, counted as it comes.
+// The markers of a splice's embed slots laid as value registers of the slots `start` on of `runKeyOf` —
+// a register like any other, last writer wins: an assign to one of these slots that came first keeps its
+// value when it is the newer, whichever arrived first. A function of the module, not a closure per splice.
+// The pending work of a block, counted once, when a bound first asks.
+// How many of a splice's markers would be registers of slots not here (the run, or the extension, waits):
+// pending work, counted before anything is written.
+// A new run's place: a root, under a placed parent, under one here but not placed, or waiting.
+const ROOTED = 0;
+const PLACED = 1;
+const ATTACHED = 2;
+const WAITING = 3;
+// A new run laid in a draft where `placeOf` says.
+// A new run whose anchor is not here waits for it, and the values riding on it with it (registers of
+// slots not here): the refusal past `pendingMax`, else null — a root's, or one anchored below the base,
+// waits for nothing.
+// Whether an extension of `run` waits at `from` already.
+// One `splice`: cuts first, then the insertion — a new run anchored at `at`, or `{ run, from }` extending
+// a run of this origin. Returns the block it leaves and whether anything moved; `reason` names a refusal
+// ('bound') or a payload the rule does not admit ('malformed'), either leaving the block as it was — and
+// every one of them, with its count, is known before anything is written. `stamp` is `[ts, origin]`.
+// Registers: assign and move.
+
+// An `assign`: the element's value register (a list's element, a text's embed slot).
+// The slot an element shows at under `pos`: its position run's one slot when a move named one, else its
+// own; null when that run is not here.
+// A `move`: cuts the slot the element showed at, adds a position run that names it (whatever the
+// register says — another node may anchor on it) and points the position register at that run when the
+// stamp is newer.
+// The position register of `elem` pointed at run `key`; the slot it showed at hidden.
 module.exports = {
   settleRun,
   applySplice,

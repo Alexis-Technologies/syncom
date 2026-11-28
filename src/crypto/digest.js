@@ -22,4 +22,4 @@ const sha256 = async (data) => crypto.hash('sha256', JSON.stringify(data), 'hex'
 // SHA-256 of bytes as hex: what names an attachment's blob.
 const hashBytes = async (bytes) => crypto.hash('sha256', bytes, 'hex');
 
-module.exports = { sha256, hashOf, hashText, hashBytes };
+module.exports = { hashOf, hashText, sha256, hashBytes };

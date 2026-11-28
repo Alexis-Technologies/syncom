@@ -45,12 +45,13 @@ const { fieldName } = require('./args.js');
 const { compose, composeData, decompose } = require('./compose.js');
 const { diffViews } = require('./patch.js');
 
-// The ids a `storage.unpersisted` line names; past them it says how many.
-const UNPERSISTED_NAMED = 32;
 const { COMMIT, REFRESH, SOURCE, PLUGINS, CURSOR, SIGNER, REWIND, DB, CREATE, LISTEN } = require('./symbols.js');
 const { missing, HOME } = require('./plugin.js');
 const { SyncomError, isQuotaError, ArgumentError, DataError } = require('./errors.js');
 const { loadIdentity } = require('./identity.js');
+
+// The ids a `storage.unpersisted` line names; past them it says how many.
+const UNPERSISTED_NAMED = 32;
 
 // What a storage without the schema plugin runs with: no entities, version 1.
 const NO_SCHEMA = Object.freeze({ version: 1, entities: new Map(), snapshot: undefined, ahead: 'apply', view: null });
@@ -99,6 +100,8 @@ const NOOP = () => {};
 const REINDEX_PAGE = 500;
 // How many chain blocks a cold read verified are kept parsed: the records of a batch are read close together.
 const VERIFIED_BLOCKS = 8;
+
+const createDatabase = (options) => new Database(options);
 
 class Database extends Emitter {
   #path;
@@ -183,7 +186,7 @@ class Database extends Emitter {
   #getId;
   #logger;
   #otel;
-  #lockWait = 0;
+  #lockWaitMs = 0;
   // The engine's write sets: how many, how many failed, the time they took (ms) — `stats().engine`.
   #engineStats = { writes: 0, failures: 0, ms: 0 };
   // A follower's: the records heard through the change stream, the re-reads that failed, the catch-ups run.
@@ -427,7 +430,7 @@ class Database extends Emitter {
       if (this.#readOnly && db.changes !== undefined) this.#subscribeChanges();
       if (lock !== null) {
         // Recorded once the writer is set up (a plugin's, after the lock).
-        const started = now();
+        const startedMs = now();
         // The engine's own lease where it has one (MongoDB), the lock key of the root namespace otherwise.
         const native = db.capabilities.lock === 'native' && typeof db.lock === 'function';
         this.#lock = native
@@ -436,7 +439,7 @@ class Database extends Emitter {
         this.#lockKind = native ? 'native' : 'kv';
         // A lease that tells of its renewals (an engine's own; one served over a port does not): the `lease` events.
         this.#unleash = this.#lock.subscribe?.((event) => this.#leaseState(event)) ?? null;
-        this.#lockWait = now() - started;
+        this.#lockWaitMs = now() - startedMs;
       }
       await this.#open();
     } catch (error) {
@@ -507,7 +510,7 @@ class Database extends Emitter {
       if (isWriter(given)) this.#otel = writerOf(given);
       else throw missing('createDatabase({ telemetry })', 'telemetry');
     }
-    if (this.#lockWait > 0 && this.#otel.enabled) this.#otel.recordLockWait(this.#lockWait);
+    if (this.#lockWaitMs > 0 && this.#otel.enabled) this.#otel.recordLockWait(this.#lockWaitMs);
     if (this.#signatures === 'require' && this.#identity === null) {
       throw missing("sync.signatures 'require'", 'signing');
     }
@@ -1069,7 +1072,7 @@ class Database extends Emitter {
     if (tail.length === 0) return;
     const otel = this.#otel;
     if (!otel.enabled) return void (await this.#replay(tail));
-    const started = now();
+    const startedMs = now();
     try {
       const attributes = { 'syncom.ops.count': tail.length };
       await traced(
@@ -1080,7 +1083,7 @@ class Database extends Emitter {
         (records) => ({ 'syncom.records': records }),
       );
     } finally {
-      otel.recordReplay(now() - started);
+      otel.recordReplay(now() - startedMs);
     }
   }
 
@@ -1828,13 +1831,13 @@ class Database extends Emitter {
   async #hook(name, ...args) {
     if (!this.#hooks[name]) return undefined;
     const otel = this.#otel;
-    const started = otel.enabled ? now() : 0;
+    const startedMs = otel.enabled ? now() : 0;
     this.#inHook++;
     try {
       return await runHook(this.#hooks, name, ...args);
     } finally {
       this.#inHook--;
-      if (started) otel.recordHook(name, now() - started);
+      if (startedMs) otel.recordHook(name, now() - startedMs);
     }
   }
 
@@ -1987,7 +1990,6 @@ class Database extends Emitter {
     return null;
   }
 
-  // ---------------------------------------------------------------------
   // The one local write path — src/commit.js, inside the queue.
 
   [COMMIT](type, id, payload, options = {}) {
@@ -2047,7 +2049,6 @@ class Database extends Emitter {
     }
   }
 
-  // ---------------------------------------------------------------------
   // Public API
 
   async saveData(id, data, options = {}) {
@@ -2190,7 +2191,6 @@ class Database extends Emitter {
     return replaced === undefined ? data : replaced;
   }
 
-  // ---------------------------------------------------------------------
   // Versions, patches and tags — src/versions/api.js, one delegate each.
 
   async diff(id, from, to) {
@@ -2500,7 +2500,6 @@ class Database extends Emitter {
     await this[COMMIT]('set', id, { data: delta }, { actor });
   }
 
-  // ---------------------------------------------------------------------
   // The field kinds beyond registers: counters and sets from src/fields.js,
   // one delegate each; a plugin's methods — lists, texts, trees — through
   // its module (src/plugin.js). A method of a plugin this storage was not
@@ -2888,7 +2887,6 @@ class Database extends Emitter {
     return isAlive(entry) ? entry.data : null;
   }
 
-  // ---------------------------------------------------------------------
   // Replication — src/apply.js and src/bootstrap.js, inside the queue.
 
   /**
@@ -3076,6 +3074,4 @@ class Database extends Emitter {
 Database.Collection = Collection;
 Database.Document = Document;
 
-const createDatabase = (options) => new Database(options);
-
-module.exports = { Database, createDatabase, dropDatabase };
+module.exports = { dropDatabase, createDatabase, Database };

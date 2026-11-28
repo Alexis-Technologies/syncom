@@ -191,4 +191,4 @@ const migrateStorage = async ({ from, to, path, mode = 'copy', batch = PAGE } = 
   return { mode, records };
 };
 
-module.exports = { exportPages, exportJSON, importJSON, migrateStorage, FORMAT };
+module.exports = { FORMAT, exportPages, exportJSON, importJSON, migrateStorage };

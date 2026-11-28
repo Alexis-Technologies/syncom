@@ -311,4 +311,4 @@ const count = (host) => async (context, args) => {
  * a schema that disagrees with this node's.
  */
 
-module.exports = { normalizeQuery, query, count, blob, blobNamed, namedBlobs };
+module.exports = { normalizeQuery, query, namedBlobs, blobNamed, blob, count };

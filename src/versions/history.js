@@ -105,4 +105,4 @@ const fold = (entries, start, limits = null) => {
   return steps;
 };
 
-module.exports = { isReset, parseVersion, within, exactStart, fold, gone };
+module.exports = { isReset, gone, parseVersion, within, exactStart, fold };

@@ -151,4 +151,4 @@ const spread = (lower, upper, n, options = {}) => {
   return out;
 };
 
-module.exports = { between, spread, compare, isKey };
+module.exports = { isKey, compare, between, spread };

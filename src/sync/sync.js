@@ -22,4 +22,4 @@ const sync = Object.freeze({
   },
 });
 
-module.exports = { sync, SyncManager, isSyncLink };
+module.exports = { SyncManager, isSyncLink, sync };

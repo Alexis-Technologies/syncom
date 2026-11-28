@@ -13,7 +13,6 @@ const { floorOf } = require('../vector.js');
 const { blockOf, markerAt, valsArgs } = require('./kind.js');
 const { ArgumentError } = require('../argument-errors.js');
 
-// ---------------------------------------------------------------------------
 // Patches (src/patch.js diffViews / realize): a text's or a list's edits as
 // splices (Myers), laid in runs of at most MAX_RUN elements — one splice is
 // one run, and a run holds no more (src/text/rle.js).
@@ -271,12 +270,4 @@ const values = (entry, field) => {
   return out;
 };
 
-module.exports = {
-  diff,
-  recreate,
-  realize,
-  migrate,
-  compact,
-  editors,
-  values,
-};
+module.exports = { diff, recreate, realize, compact, migrate, editors, values };

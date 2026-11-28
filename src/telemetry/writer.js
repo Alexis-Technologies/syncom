@@ -224,16 +224,16 @@ const traced = (otel, name, attributes, task, after) =>
   });
 
 module.exports = {
-  writerOf,
-  isWriter,
-  contained,
-  METHODS,
-  traced,
-  now,
-  DISABLED,
-  SCOPE_NAME,
   SPAN_STATUS_ERROR,
+  SCOPE_NAME,
   IDENTITY_KEYS,
   hasMethod,
   noop,
+  now,
+  DISABLED,
+  isWriter,
+  METHODS,
+  contained,
+  writerOf,
+  traced,
 };

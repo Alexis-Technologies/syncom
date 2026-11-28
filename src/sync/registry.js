@@ -86,4 +86,4 @@ class NodeRegistry {
   }
 }
 
-module.exports = { NodeRegistry, REMOTE };
+module.exports = { REMOTE, NodeRegistry };

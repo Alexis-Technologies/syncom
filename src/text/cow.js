@@ -39,41 +39,6 @@ const popcount = (x) => {
 };
 
 // A key and its value, never changed once made: a set makes another.
-class Pair {
-  constructor(key, value, hash) {
-    this.key = key;
-    this.value = value;
-    this.hash = hash;
-  }
-}
-// A node: a slot per set bit of `bitmap`, each a Pair or a node below.
-class Branch {
-  constructor(bitmap, slots, owner) {
-    this.bitmap = bitmap;
-    this.slots = slots;
-    this.owner = owner;
-  }
-}
-// The keys that share every bit the trie reads, sorted by key.
-class Bucket {
-  constructor(pairs, owner) {
-    this.pairs = pairs;
-    this.owner = owner;
-  }
-}
-class HMap {
-  constructor(root, size, owner) {
-    this.root = root;
-    this.size = size;
-    this.owner = owner;
-  }
-}
-
-const EMPTY_BRANCH = new Branch(0, [], 0);
-/** The empty map. */
-const EMPTY = new HMap(EMPTY_BRANCH, 0, 0);
-
-/** The value under `key`, or undefined. */
 const get = (map, key) => {
   const hash = hashOf(key);
   let node = map.root;
@@ -93,10 +58,8 @@ const get = (map, key) => {
   }
 };
 
-/** Whether the map holds `key`. */
 const has = (map, key) => get(map, key) !== undefined;
 
-// Two pairs under one node at `depth`: split until their hashes part.
 const merge = (a, b, depth, owner) => {
   if (depth >= DEPTH) return new Bucket(a.key < b.key ? [a, b] : [b, a], owner);
   const ia = (a.hash >>> (depth * BITS)) & MASK;
@@ -105,14 +68,12 @@ const merge = (a, b, depth, owner) => {
   return new Branch((1 << ia) | (1 << ib), ia < ib ? [a, b] : [b, a], owner);
 };
 
-// Whether the last write added a key, or took one (a write never re-enters).
-let grown = 0;
-
 const insertAt = (list, at, item) => {
   list.push(item);
   for (let i = list.length - 1; i > at; i--) list[i] = list[i - 1];
   list[at] = item;
 };
+
 const removeAt = (list, at) => {
   for (let i = at; i < list.length - 1; i++) list[i] = list[i + 1];
   list.pop();
@@ -153,10 +114,6 @@ const setIn = (node, pair, depth, owner) => {
   return node;
 };
 
-/**
- * The map with `key` set to `value`: the map itself, changed, when it is `owner`'s; else a new map, the
- * one given untouched.
- */
 const set = (map, key, value, owner) => {
   grown = 0;
   const root = setIn(map.root, new Pair(key, value, hashOf(key)), 0, owner);
@@ -168,7 +125,6 @@ const set = (map, key, value, owner) => {
   return new HMap(root, map.size + grown, owner);
 };
 
-// A node without `key` (`hash`), or null when nothing is left in it.
 const removeIn = (node, key, hash, depth, owner) => {
   const mine = owner !== 0 && node.owner === owner;
   if (node instanceof Bucket) {
@@ -206,7 +162,6 @@ const removeIn = (node, key, hash, depth, owner) => {
   return node;
 };
 
-/** The map without `key` — the map itself when it holds no such key, or when it is `owner`'s. */
 const remove = (map, key, owner) => {
   grown = 0;
   const root = removeIn(map.root, key, hashOf(key), 0, owner);
@@ -219,7 +174,6 @@ const remove = (map, key, owner) => {
   return new HMap(root, map.size - 1, owner);
 };
 
-/** Every Pair (`key`, `value`) of the map, in the order its trie walks them. */
 const pairs = (map) => {
   const out = [];
   if (map.size === 0) return out;
@@ -251,31 +205,12 @@ const pairs = (map) => {
   return out;
 };
 
-/**
- * Where a string key falls in the walk of a trie of strings below its first five bits: the next 25
- * bits of its hash, five at a time, the first the highest — the order the keys of one child of the root
- * walk in (keys equal there walk by key).
- */
 const walkOrderOf = (hash) => {
   let out = 0;
   for (let depth = 1; depth < DEPTH; depth++) out = out * 32 + ((hash >>> (depth * BITS)) & MASK);
   return out;
 };
 
-// ---- the sorted list in chunks ---------------------------------------------------------------------
-
-const CHUNK = 64;
-
-class List {
-  constructor(chunks, size) {
-    this.chunks = chunks;
-    this.size = size;
-  }
-}
-/** The empty list. */
-const EMPTY_LIST = new List([], 0);
-
-/** A list of `entries`, already ascending by `off`. */
 const listOf = (entries) => {
   if (entries.length === 0) return EMPTY_LIST;
   const chunks = [];
@@ -283,7 +218,6 @@ const listOf = (entries) => {
   return new List(chunks, entries.length);
 };
 
-/** The entries in order, as one array. */
 const entriesOf = (list) => {
   const out = [];
   for (let c = 0; c < list.chunks.length; c++) {
@@ -293,27 +227,12 @@ const entriesOf = (list) => {
   return out;
 };
 
-/** The last entry, or undefined. */
 const last = (list) => {
   if (list.size === 0) return undefined;
   const chunk = list.chunks[list.chunks.length - 1];
   return chunk[chunk.length - 1];
 };
 
-// Where `floorEntry` found an entry: its chunk and its place in it (one per call: read at once).
-class Found {
-  constructor() {
-    this.c = 0;
-    this.i = 0;
-    this.entry = null;
-  }
-}
-const FOUND = new Found();
-
-/**
- * The last entry whose `off` is at or before `key` — `FOUND` with its chunk and place — or null when
- * every entry is past `key`, or none is held. The answer is read before the next call.
- */
 const floorEntry = (list, key) => {
   const { chunks } = list;
   if (chunks.length === 0 || chunks[0][0].off > key) return null;
@@ -338,13 +257,11 @@ const floorEntry = (list, key) => {
   return FOUND;
 };
 
-/** The entry whose `off` is `key`, or undefined. */
 const at = (list, key) => {
   const found = floorEntry(list, key);
   return found !== null && found.entry.off === key ? found.entry : undefined;
 };
 
-// `held` as chunks of at most CHUNK, as even as they come.
 const chunked = (held, out) => {
   if (held.length === 0) return;
   if (held.length <= CHUNK) return void out.push(held);
@@ -353,11 +270,6 @@ const chunked = (held, out) => {
   for (let k = 0; k < held.length; k += size) out.push(held.slice(k, k + size));
 };
 
-/**
- * The list with `deleteCount` entries from position (`c`, `i`) replaced by `entries` (keeping it ascending):
- * the chunks touched copied into one — split when it overflows, dropped when nothing is left — the rest
- * shared. An empty list takes (0, 0).
- */
 const splice = (list, c, i, deleteCount, entries) => {
   const { chunks } = list;
   if (chunks.length === 0) {
@@ -391,6 +303,95 @@ const splice = (list, c, i, deleteCount, entries) => {
   return new List(out, list.size - (deleteCount - left) + entries.length);
 };
 
+class Pair {
+  constructor(key, value, hash) {
+    this.key = key;
+    this.value = value;
+    this.hash = hash;
+  }
+}
+// A node: a slot per set bit of `bitmap`, each a Pair or a node below.
+class Branch {
+  constructor(bitmap, slots, owner) {
+    this.bitmap = bitmap;
+    this.slots = slots;
+    this.owner = owner;
+  }
+}
+// The keys that share every bit the trie reads, sorted by key.
+class Bucket {
+  constructor(held, owner) {
+    this.pairs = held;
+    this.owner = owner;
+  }
+}
+class HMap {
+  constructor(root, size, owner) {
+    this.root = root;
+    this.size = size;
+    this.owner = owner;
+  }
+}
+
+const EMPTY_BRANCH = new Branch(0, [], 0);
+/** The empty map. */
+const EMPTY = new HMap(EMPTY_BRANCH, 0, 0);
+
+/** The value under `key`, or undefined. */
+/** Whether the map holds `key`. */
+// Two pairs under one node at `depth`: split until their hashes part.
+// Whether the last write added a key, or took one (a write never re-enters).
+let grown = 0;
+
+/**
+ * The map with `key` set to `value`: the map itself, changed, when it is `owner`'s; else a new map, the
+ * one given untouched.
+ */
+// A node without `key` (`hash`), or null when nothing is left in it.
+/** The map without `key` — the map itself when it holds no such key, or when it is `owner`'s. */
+/** Every Pair (`key`, `value`) of the map, in the order its trie walks them. */
+/**
+ * Where a string key falls in the walk of a trie of strings below its first five bits: the next 25
+ * bits of its hash, five at a time, the first the highest — the order the keys of one child of the root
+ * walk in (keys equal there walk by key).
+ */
+// The sorted list in chunks.
+
+const CHUNK = 64;
+
+class List {
+  constructor(chunks, size) {
+    this.chunks = chunks;
+    this.size = size;
+  }
+}
+/** The empty list. */
+const EMPTY_LIST = new List([], 0);
+
+/** A list of `entries`, already ascending by `off`. */
+/** The entries in order, as one array. */
+/** The last entry, or undefined. */
+// Where `floorEntry` found an entry: its chunk and its place in it (one per call: read at once).
+class Found {
+  constructor() {
+    this.c = 0;
+    this.i = 0;
+    this.entry = null;
+  }
+}
+const FOUND = new Found();
+
+/**
+ * The last entry whose `off` is at or before `key` — `FOUND` with its chunk and place — or null when
+ * every entry is past `key`, or none is held. The answer is read before the next call.
+ */
+/** The entry whose `off` is `key`, or undefined. */
+// `held` as chunks of at most CHUNK, as even as they come.
+/**
+ * The list with `deleteCount` entries from position (`c`, `i`) replaced by `entries` (keeping it ascending):
+ * the chunks touched copied into one — split when it overflows, dropped when nothing is left — the rest
+ * shared. An empty list takes (0, 0).
+ */
 module.exports = {
   EMPTY,
   get,

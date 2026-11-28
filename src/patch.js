@@ -78,13 +78,11 @@ const recreate = (field, kind, value, plugins, context) => {
  * `set` wins over it). `plugins` is the registry whose kinds the fields may
  * be of.
  */
-const diffViews = (
-  from,
-  fromKinds,
-  to,
-  toKinds,
-  { purged = false, exact = true, plugins = EMPTY, context = {} } = {},
-) => {
+const diffViews = (from, fromKinds, to, toKinds, options = {}) => {
+  const purged = options.purged ?? false;
+  const exact = options.exact ?? true;
+  const plugins = options.plugins ?? EMPTY;
+  const context = options.context ?? {};
   if (to === null) {
     if (purged) return [{ action: 'purge' }];
     return from === null ? [] : [{ action: 'delete' }];

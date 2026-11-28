@@ -153,4 +153,4 @@ class UploadQueue {
   }
 }
 
-module.exports = { UploadQueue, MAX_UPLOADS };
+module.exports = { MAX_UPLOADS, UploadQueue };

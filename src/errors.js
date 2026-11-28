@@ -99,11 +99,11 @@ class ValidationError extends SyncomError {
 }
 
 module.exports = {
-  isQuotaError,
-  describeIssues,
-  SyncomError,
   ArgumentError,
   ArgumentRangeError,
   DataError,
+  isQuotaError,
+  describeIssues,
+  SyncomError,
   ValidationError,
 };

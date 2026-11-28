@@ -49,4 +49,4 @@ const hashOf = (data) => {
   return text.length <= LARGE ? hashText(text) : digestOf(text).then(base64url);
 };
 
-module.exports = { sha256, hashOf, hashText, hashBytes };
+module.exports = { sha256, hashBytes, hashText, hashOf };

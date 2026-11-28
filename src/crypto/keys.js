@@ -41,4 +41,4 @@ const loadKeyPair = async (store, where, generateKeys, files = KEY_FILES) => {
   return { publicKey: keys.publicKey, privateKey: keys.privateKey };
 };
 
-module.exports = { loadKeyPair, KEY_FILES, SIGNING_FILES, KEY_FILE_MODE };
+module.exports = { KEY_FILE_MODE, KEY_FILES, SIGNING_FILES, loadKeyPair };

@@ -284,7 +284,7 @@ class MemoryLink extends Emitter {
     });
   }
 
-  // --- the hazards -------------------------------------------------------
+  // The hazards.
 
   /** The socket died: live feeds stop, calls fail, `close` is announced — the host's client hears it too. */
   disconnect() {

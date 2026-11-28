@@ -192,4 +192,4 @@ const normalizeStorageOptions = (options) => {
   };
 };
 
-module.exports = { normalizeStorageOptions, DEFAULT_DEFER };
+module.exports = { DEFAULT_DEFER, normalizeStorageOptions };

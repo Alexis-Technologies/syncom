@@ -156,7 +156,6 @@ const normalizeValidator = (schema, entity, validator) => {
   return fromFunction(compiled, entity);
 };
 
-// ---------------------------------------------------------------------------
 // What the engine reads off a schema object: the field map (metaschema
 // `fields`, zod `shape`, valibot `entries`) and metaschema's `indexes`.
 
@@ -533,11 +532,4 @@ const normalizeSchema = (schema, { validator } = {}) => {
   return { version, entities, snapshot: schema.snapshot, migrations, ahead, lens };
 };
 
-module.exports = {
-  normalizeSchema,
-  defineEntity,
-  normalizeValidator,
-  deriveIdField,
-  derivedIndexes,
-  toIssues,
-};
+module.exports = { toIssues, normalizeValidator, deriveIdField, derivedIndexes, defineEntity, normalizeSchema };

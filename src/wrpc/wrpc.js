@@ -130,4 +130,4 @@ const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
   };
 };
 
-module.exports = { createWrpcLink, createSharedChannel, isSyncLink, SYNC_INTROSPECTION };
+module.exports = { isSyncLink, SYNC_INTROSPECTION, createWrpcLink, createSharedChannel };

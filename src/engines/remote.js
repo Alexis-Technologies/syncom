@@ -800,4 +800,4 @@ const connectEngine = async (port, { timeout = DEFAULT_TIMEOUT } = {}) => {
   return remoteEngine(port, { ...info, timeout });
 };
 
-module.exports = { serveEngine, remoteEngine, connectEngine, STORES };
+module.exports = { STORES, serveEngine, remoteEngine, connectEngine };

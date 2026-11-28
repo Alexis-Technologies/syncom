@@ -1071,7 +1071,7 @@ const conflictsIn = async (core, uniques, id, entry) => {
 const tracedPrepare = async (core, type, id, payload, options) => {
   const { otel } = core;
   if (!otel.enabled) return prepare(core, type, id, payload, options);
-  const started = now();
+  const startedMs = now();
   try {
     const attributes = { 'syncom.op.type': type, 'syncom.record.id': id };
     const made = await traced(
@@ -1084,10 +1084,10 @@ const tracedPrepare = async (core, type, id, payload, options) => {
         'syncom.scope': op && op !== MISMATCH ? (op.scope ?? GLOBAL_SCOPE) : undefined,
       }),
     );
-    otel.recordCommit(type, commitResult(made.op), now() - started, 'queue');
+    otel.recordCommit(type, commitResult(made.op), now() - startedMs, 'queue');
     return made;
   } catch (error) {
-    otel.recordCommit(type, 'error', now() - started, 'queue');
+    otel.recordCommit(type, 'error', now() - startedMs, 'queue');
     throw error;
   }
 };
@@ -1357,7 +1357,7 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
 // are counted, never spanned.)
 const tracedCommit = async (core, type, id, payload, options) => {
   const { otel } = core;
-  const started = now();
+  const startedMs = now();
   let out = null;
   try {
     const task = () => commitLocal(core, type, id, payload, options);
@@ -1367,18 +1367,18 @@ const tracedCommit = async (core, type, id, payload, options) => {
       'syncom.scope': op ? (op.scope ?? GLOBAL_SCOPE) : undefined,
     }));
   } catch (error) {
-    otel.recordCommit(type, 'error', now() - started, 'queue');
+    otel.recordCommit(type, 'error', now() - startedMs, 'queue');
     throw error;
   }
   const result = commitResult(out.op);
   if (out.done === null) {
-    otel.recordCommit(type, result, now() - started, 'queue');
+    otel.recordCommit(type, result, now() - startedMs, 'queue');
     return out;
   }
   const done = out.done.then(
-    () => otel.recordCommit(type, result, now() - started, 'queue'),
+    () => otel.recordCommit(type, result, now() - startedMs, 'queue'),
     (error) => {
-      otel.recordCommit(type, 'error', now() - started, 'queue');
+      otel.recordCommit(type, 'error', now() - startedMs, 'queue');
       throw error;
     },
   );
@@ -1429,4 +1429,4 @@ const upgrading = async (core, type, id, payload, options) => {
   }
 };
 
-module.exports = { commit, commitAtOnce, transact, rehearse, link, prepareOp, applyLocal, MISMATCH, ABSENT };
+module.exports = { MISMATCH, ABSENT, prepareOp, applyLocal, link, rehearse, commitAtOnce, transact, commit };

@@ -226,4 +226,4 @@ const check = async (core, entity, data) => {
   return def.validator(project(def, id, data));
 };
 
-module.exports = { SCHEMA_FILE, loadVersion, migrate, migrateRecord, check };
+module.exports = { SCHEMA_FILE, loadVersion, migrateRecord, migrate, check };

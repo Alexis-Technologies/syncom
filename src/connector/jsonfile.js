@@ -200,4 +200,4 @@ const requester = (fetch, { headers = {}, token = null, label }) => {
   };
 };
 
-module.exports = { jsonFile, requester, RETRIES };
+module.exports = { RETRIES, jsonFile, requester };

@@ -103,4 +103,4 @@ const boundRegex = (source, flags) => {
   return regex;
 };
 
-module.exports = { safeRegex, boundRegex, PREFIX, MATCHED_PREFIX };
+module.exports = { MATCHED_PREFIX, PREFIX, safeRegex, boundRegex };

@@ -130,4 +130,4 @@ const chain = Object.freeze({
   },
 });
 
-module.exports = { chain, Blockchain };
+module.exports = { Blockchain, chain };

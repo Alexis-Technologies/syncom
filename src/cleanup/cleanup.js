@@ -230,4 +230,4 @@ const cleanup = (
   return handle;
 };
 
-module.exports = { cleanup, MINIMUM_DELETED_TIME };
+module.exports = { MINIMUM_DELETED_TIME, cleanup };

@@ -348,4 +348,4 @@ class SortedIndex {
   }
 }
 
-module.exports = { SortedIndex, CHUNK, rankOf, compare, compareEntries, beforePosition };
+module.exports = { CHUNK, rankOf, compare, compareEntries, beforePosition, SortedIndex };

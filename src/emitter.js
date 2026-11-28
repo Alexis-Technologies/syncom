@@ -189,4 +189,4 @@ class Emitter {
   }
 }
 
-module.exports = { Emitter, DEFAULT_MAX_LISTENERS, LISTEN };
+module.exports = { DEFAULT_MAX_LISTENERS, LISTEN, Emitter };

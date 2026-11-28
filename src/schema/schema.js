@@ -38,4 +38,4 @@ const schema = Object.freeze({
   methods: { migrate, check },
 });
 
-module.exports = { schema, ValidationError };
+module.exports = { ValidationError, schema };

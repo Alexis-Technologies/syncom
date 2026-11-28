@@ -780,13 +780,13 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     }) => {
       await ensure();
       const mine = token();
-      const deadline = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+      const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
       let held = null;
       for (;;) {
         held = await take(mine, staleAfter);
         if (held !== null) break;
         if (mode === 'fail') throw locked(p);
-        if (Date.now() >= deadline) throw locked(p, `is still leased after ${timeout} ms`);
+        if (Date.now() >= deadlineMs) throw locked(p, `is still leased after ${timeout} ms`);
         if (signal?.aborted) throw signal.reason;
         await sleep(poll);
       }
@@ -961,4 +961,4 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   });
 };
 
-module.exports = { mongoEngine, mongoSharedLog };
+module.exports = { mongoSharedLog, mongoEngine };

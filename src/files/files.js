@@ -433,4 +433,4 @@ const filesEngine = (fsi) => {
   });
 };
 
-module.exports = { filesEngine, DIRS };
+module.exports = { DIRS, filesEngine };

@@ -50,4 +50,4 @@ const checkBlobBytes = (bytes, label, max = MAX_BLOB_BYTES) => {
   return bytes;
 };
 
-module.exports = { MAX_BLOB_BYTES, MAX_STORED_BYTES, SEAL_OVERHEAD, isDigest, checkDigest, checkBlobBytes };
+module.exports = { MAX_BLOB_BYTES, SEAL_OVERHEAD, MAX_STORED_BYTES, isDigest, checkDigest, checkBlobBytes };

@@ -226,4 +226,4 @@ const elect = ({
   return result;
 };
 
-module.exports = { elect, DEFAULT_HEARTBEAT, DEFAULT_MISSES };
+module.exports = { DEFAULT_HEARTBEAT, DEFAULT_MISSES, elect };

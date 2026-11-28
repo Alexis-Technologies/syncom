@@ -158,6 +158,16 @@ const checkHandlers = (name, side, value, methods) => {
   return value;
 };
 
+const replicate = (db, options = {}) => {
+  if (!isDatabase(db)) throw new ArgumentError('replicate() takes a database');
+  if (!isPlainObject(options)) throw new ArgumentError('replicate() takes options');
+  const { autoStart = true, ...rest } = options;
+  if (typeof autoStart !== 'boolean') throw new ArgumentError('replicate(): autoStart must be a boolean');
+  const replication = new Replication(db, rest);
+  if (autoStart) replication.start().catch(NOOP);
+  return replication;
+};
+
 class Replication extends Emitter {
   #db;
   #name;
@@ -390,7 +400,6 @@ class Replication extends Emitter {
     };
   }
 
-  // -------------------------------------------------------------------------
   // Lifecycle
 
   /**
@@ -676,7 +685,6 @@ class Replication extends Emitter {
     return retryIn;
   }
 
-  // -------------------------------------------------------------------------
   // Pull
 
   // `task` on the pull side's queue: after everything queued before it, before everything after.
@@ -1185,7 +1193,6 @@ class Replication extends Emitter {
     }).catch(NOOP);
   }
 
-  // -------------------------------------------------------------------------
   // Push
 
   // The backend's state of a record as this node knows it now: `text` the canonical JSON of the backend's shape,
@@ -1605,14 +1612,4 @@ class Replication extends Emitter {
  * A connector over `db`: the collection kept in step with a backend through
  * the `pull` and `push` handlers. Started unless `autoStart: false`.
  */
-const replicate = (db, options = {}) => {
-  if (!isDatabase(db)) throw new ArgumentError('replicate() takes a database');
-  if (!isPlainObject(options)) throw new ArgumentError('replicate() takes options');
-  const { autoStart = true, ...rest } = options;
-  if (typeof autoStart !== 'boolean') throw new ArgumentError('replicate(): autoStart must be a boolean');
-  const replication = new Replication(db, rest);
-  if (autoStart) replication.start().catch(NOOP);
-  return replication;
-};
-
 module.exports = { replicate, Replication };

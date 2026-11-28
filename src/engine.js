@@ -191,13 +191,13 @@ const eexist = (key) => Object.assign(new Error(`EEXIST: key already exists, ${k
 
 module.exports = {
   CAPABILITIES,
-  KV_NAMESPACES,
   isEngine,
   checkEngine,
   checkEngineDb,
   capabilitiesOf,
   kvNamespace,
   fsiNamespace,
+  KV_NAMESPACES,
   isKvKey,
   isKvNamespace,
   checkKvKey,

@@ -224,4 +224,4 @@ const sync = async (dir, filename) => {
   }
 };
 
-module.exports = { read, write, exists, remove, list, sync, create, append, forget };
+module.exports = { read, write, create, append, exists, remove, forget, list, sync };

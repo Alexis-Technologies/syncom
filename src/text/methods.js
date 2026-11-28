@@ -27,7 +27,6 @@ const editorOf = async (core, id, key, index) => {
   return parsed === null ? null : { origin: parsed.origin, ts: parsed.ts };
 };
 
-// ---------------------------------------------------------------------------
 // The storage methods, over the `core` Storage lends. Every write is one op
 // through the queued commit; `updateText` diffs inside the queue and commits
 // each hunk through the local write path. The readers (`spans`, `cursor`,
@@ -399,13 +398,13 @@ const move = (core, id, key, from, to, options) => {
 
 module.exports = {
   editorOf,
-  typedSpans,
   splice,
   push,
   updateText,
   mark,
   unmark,
   unmarkById,
+  typedSpans,
   spans,
   revision,
   block,

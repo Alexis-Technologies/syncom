@@ -65,7 +65,7 @@ const fingerprintOf = (op) => hashText(headerText(op));
 
 // The header's fields after its version, in its order: what `opOf` reads back.
 const FIELDS = ['origin', 'seq', 'ts', 'type', 'id', 'scope', 'from', 'v', 'actor', 'digest', 'msg', 'prev'];
-const KNOWN = new Set([...FIELDS, ...PAYLOAD]);
+const KNOWN = new Set(FIELDS.concat(PAYLOAD));
 
 // What of an op is in neither its header nor its payload — the signature,
 // the nonce — or null.
@@ -142,12 +142,12 @@ module.exports = {
   payloadOf,
   headerOf,
   headerText,
-  restOf,
-  opOf,
   signedMessage,
   digestOf,
   fingerprintOf,
-  digest,
+  restOf,
+  opOf,
   scrubOp,
   withholdOp,
+  digest,
 };
