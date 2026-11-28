@@ -263,3 +263,6 @@ since)` leaves out a stream document whose record a turn learned of after `since
   and a file whose metadata answers no ETag is read but refused (428), never taken for no file. Two devices' first
   pushes into an empty drive once left the second over the first, then deleted the first's record through "the
   backend wins"; a 428 for a file another device made once left a device retrying the same push until its next pull.
+- **An adapter's error is a plain `Error` with `statusCode`, on purpose.** An adapter bundles nothing of the core (about
+  2 KB each, `scripts/size.js`): `src/errors.js` in each would double it. The connector wraps what a handler throws as
+  `ALX_ERR_REPLICATION_FAILED` with it as the `cause` (`#failed`), so a caller switches on a code all the same.

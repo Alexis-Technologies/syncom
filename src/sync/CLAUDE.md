@@ -230,3 +230,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   page in `#receive`, an op in `#fanOut`) or on `sync()`, backed off by a
   timestamp. Every push goes through `#serializePush` — never call
   `#sendPages` from a new place.
+- **The `error` event lays `url` on the error it hands on — the one field set after an error is made.** A refusal comes
+  as the link delivered it, its numeric `code` the host's (docs/reference/events.md), so the manager cannot make it
+  anew with the field; a value that takes no field (a string, `undefined`, a frozen error) is wrapped instead
+  (`ALX_ERR_SYNC_FAILED`, the value its `cause`: `#told` in src/sync/manager.js) — `Object.assign` threw on it once.

@@ -173,3 +173,6 @@ field)` — for every extension while a handle is open, and a writer whose readi
   a timer fire. Each of these was once O(n) per op and took a typing rate from tens of thousands
   to a few thousand; `bench/compare` (fresh process, thousands of awaited ops) is what shows it —
   a short microbenchmark inside one deferred window does not.
+- **A flush nobody awaits that fails after its append is logged, never told as `error`.** The window's and the pending
+  bound's flushes (`#flushFailed` in src/text/handle.js): one that logged nothing is `#unlogged`'s already; one an
+  `afterWrite` hook failed kept its edits, and an editor binding hears `error` as the field lost and reloads.

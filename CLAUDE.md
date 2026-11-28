@@ -1,15 +1,12 @@
 # CLAUDE.md
 
-Repo-specific notes for agents working on `@alexify/syncom`. Read
-[CONTRIBUTING.md](./CONTRIBUTING.md) too — these notes only add what is easy to
-get wrong.
+Repo-specific notes for agents working on `@alexify/syncom`. Read [CONTRIBUTING.md](./CONTRIBUTING.md) too — these
+notes only add what is easy to get wrong.
 
-The notes are split by where they bite. This file holds what applies to the
-whole repository; a folder with a CLAUDE.md of its own holds the rules of the
-code in it — Claude Code reads one when it reads a file of that folder. A rule
-lives in ONE file: the folder of the module it is about, or the nearest folder
-above every module it spans (`src/` for the core). The nearest CLAUDE.md wins
-if two ever seem to disagree; fix the one that is wrong.
+The notes are split by where they bite. This file holds what applies to the whole repository; a folder with a
+CLAUDE.md of its own holds the rules of the code in it — Claude Code reads one when it reads a file of that folder. A
+rule lives in ONE file: the folder of the module it is about, or the nearest folder above every module it spans
+(`src/` for the core). The nearest CLAUDE.md wins if two ever seem to disagree; fix the one that is wrong.
 
 | File | What it holds |
 | --- | --- |
@@ -53,12 +50,10 @@ if two ever seem to disagree; fix the one that is wrong.
 
 ## What this package is
 
-A local-first data engine: records on disk (or OPFS), every write committed to
-a hash-linked log AND appended to an operation log that peers replicate over
-an injected transport (wrpc through `@alexify/syncom/wrpc`). **Zero runtime
-dependencies**, and that is a load-bearing constraint, not a preference — wrpc
-is a devDependency for one skip-guarded integration test and is otherwise an
-object the caller hands in.
+A local-first data engine: records on disk (or OPFS), every write committed to a hash-linked log AND appended to an
+operation log that peers replicate over an injected transport (wrpc through `@alexify/syncom/wrpc`). **Zero runtime
+dependencies**, and that is a load-bearing constraint, not a preference — wrpc is a devDependency for one skip-guarded
+integration test and is otherwise an object the caller hands in.
 
 ## Layout
 
@@ -70,8 +65,7 @@ THIRD_PARTY_NOTICES.md    the MIT notices of the algorithms adapted (Fugue, Yjs,
 scripts/size.js           bundle-size report with browser budgets
 ```
 
-The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each
-folder's CLAUDE.md.
+The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each folder's CLAUDE.md.
 
 ## Gates
 
@@ -93,9 +87,8 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
   the event-reduce idea written anew); the clones live in `../../open-source/local-first-alternatives/`.
 - **CommonJS everywhere in `src/`.** No `import`, no `type: module`, no build. `package.json` says
   `"type": "commonjs"` and keeps saying it: Deno reads a `.js` file as an ES module without it (the `smoke-deno` job).
-- **No runtime dependencies.** Helpers go in `src/utils.js`. `scripts/size.js`
-  fails at resolve time on any bare import reaching a browser bundle, so a
-  stray `require('some-pkg')` in shared code breaks `pnpm size`, not just the
+- **No runtime dependencies.** Helpers go in `src/utils.js`. `scripts/size.js` fails at resolve time on any bare
+  import reaching a browser bundle, so a stray `require('some-pkg')` in shared code breaks `pnpm size`, not just the
   dependency count.
 - **Every error syncom throws on purpose has a `code`, and every code starts with `ALX_ERR_`.** `src/errors.js`:
   - a failure that can happen to correct calling code — given the data, the files or the peers — is
@@ -211,6 +204,14 @@ Where syncom keeps a way of its own, on purpose:
 - **A database grows after its construction**: a collection is an own property (`db.Task`, RxDB's shape), made at the
   open and by `addCollections()`. `removeCollection()` sets it `undefined` and unlisted instead of deleting it, and
   keeps the name free for `addCollections()`.
+- **What the naming waves leave** (the alexiskills review, E14–E15): a key of what is stored or crosses the wire (`k`,
+  `ts`, `v`, `vs`, `p`, `s`, `deleted`, `gone`, `scrubbed`, `withheld`…), a property or option a `.d.ts` names (`closed`,
+  `leader`, `readOnly`, `durable`…), SHA-256's `a`…`h` and the CRC table: names a format or the API owns.
+- **On purpose, against a skill:** the API's positional arguments (`swap(id, changes, prev)`, `move(key, from, to)`:
+  RxDB's shape); `browser` before `types` in `exports` (`.`, `./signing`, `./encryption`: a resolver with the browser
+  condition would never see the browser typings); `layered().close()` closes the layers it was handed (the composite
+  owns them, as layered.js documents); `new Function` in `src/contracts/contracts.js` (a contract of the node's own
+  chain alone, SECURITY.md); no `Symbol.asyncDispose` until the first release settles the API.
 - **`max-lines-per-function` warns 57 times in `src/`**: the sequential protocols (the open sequence, the write
   paths, the hosting procedures) stay long, as `js-conventions` allows; a new warning is a reason to look, not a
   failure.
