@@ -242,6 +242,7 @@ class SharedHub {
   #told = false;
   // The consumer: a loop per topic read, the cursors, their save, the ids passed lately and who waits for one.
   #running = false;
+  #stopping = null;
   #controller = null;
   #launching = null;
   #loops = [];
@@ -345,8 +346,14 @@ class SharedHub {
     if (!readOnly && this.#inbox !== false) this.#loops.push(this.#consume('inbox', this.#inbox));
   }
 
-  async stop() {
-    if (!this.#running) return;
+  stop() {
+    // A second stop while one runs waits for it (it once returned at once).
+    if (!this.#running) return this.#stopping ?? Promise.resolve();
+    this.#stopping = this.#stop();
+    return this.#stopping;
+  }
+
+  async #stop() {
     this.#running = false;
     if (this.#launching !== null) {
       clearImmediate(this.#launching);
@@ -370,7 +377,10 @@ class SharedHub {
     this.#loops = [];
     // An append the broker never answers does not hold the stop: what it carried is above the watermark, and the
     // next start appends it again — on a chain of its own, never behind the one that hung.
-    await Promise.race([this.#appending, sleep(this.#stopWait)]);
+    // The loser's timer goes with the race: a stop that the append beat left a timer behind once.
+    const waited = new AbortController();
+    await Promise.race([this.#appending, sleep(this.#stopWait, waited.signal)]);
+    waited.abort();
     this.#appending = Promise.resolve();
     await this.#saving;
   }

@@ -1,7 +1,7 @@
 // The `@alexify/syncom/engines` subpath: an engine served over a message port
 // and used from the other side, and a database copied between engines.
 
-import type { Engine, EngineCapabilities } from '../../index.js';
+import type { Engine, EngineCapabilities, Logger } from '../../index.js';
 
 export type { Engine, EngineCapabilities } from '../../index.js';
 
@@ -19,6 +19,8 @@ export interface EnginePort {
 export interface ServeEngineOptions {
   /** The paths this port may open and remove; without it a port opens any path and removes only what it opened. */
   allow?: string[];
+  /** Where a failure letting go of what a closed port held is said (`engines.serve.close.failed`); nowhere without one. */
+  logger?: Logger | null;
 }
 
 /**

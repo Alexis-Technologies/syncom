@@ -301,6 +301,8 @@ export interface SyncManager {
   listNodes(): Node[];
   start(): Promise<void>;
   stop(): Promise<void>;
+  /** `stop()`, and every feed this node hosts ends: what the database's `close()` calls. */
+  close(): Promise<void>;
   /** Pushes whatever the connected peers (or one) lack right now. */
   sync(url?: string): Promise<Array<{ url: string; pushed: number }>>;
   peers(): PeerView[];

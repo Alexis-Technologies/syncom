@@ -137,7 +137,18 @@ const CALL_ID_MAX = 128;
 const NOOP = () => {};
 const QUIET = { warn: NOOP, error: NOOP, info: NOOP, debug: NOOP };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A pause its signal cuts short, its timer and listener let go of either way.
+const sleep = (ms, signal = null) =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return void resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener?.('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener?.('abort', done, { once: true });
+  });
 
 // A forwarded call as the wire carries it: `{ id: '<token>:<n>', args, retry? }`, or null where it is none.
 const callOf = (payload) => {
@@ -431,6 +442,7 @@ class Shared extends Emitter {
   #db = null;
   #leader = false;
   #closed = false;
+  #closing = null;
   #promoting = false;
   #promotion = null;
   #attempts = 0;
@@ -501,7 +513,9 @@ class Shared extends Emitter {
           grant = resolve;
         });
         const off = this.#election.onLead(grant);
-        granted = await Promise.race([lead.then(() => true), sleep(this.#grace).then(() => false)]);
+        const waited = new AbortController();
+        granted = await Promise.race([lead.then(() => true), sleep(this.#grace, waited.signal).then(() => false)]);
+        waited.abort();
         off();
       }
       if (granted) await this.#promote(true);
@@ -1073,8 +1087,13 @@ class Shared extends Emitter {
    * flight waited for, the instance closed — and the election let go of LAST, so the next leader opens after this one's
    * lock is gone.
    */
-  async close() {
-    if (this.#closed) return;
+  close() {
+    // The same close when called again, while it runs or after: a second call once returned before the first was done.
+    this.#closing ??= this.#close();
+    return this.#closing;
+  }
+
+  async #close() {
     this.#closed = true;
     if (this.#retry !== null) {
       clearTimeout(this.#retry);

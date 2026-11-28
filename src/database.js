@@ -440,9 +440,10 @@ class Database extends Emitter {
       }
       await this.#open();
     } catch (error) {
+      // The open's error is the one thrown: a release or a close that fails after it is said, never put in its place.
       this.#unhear?.();
-      await this.#lock?.release();
-      await this.#db.close();
+      await this.#lock?.release().catch((cause) => this.#logger.warn({ event: 'open.release.failed', err: cause }));
+      await this.#db.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
       throw error;
     }
     return this;
@@ -3029,7 +3030,19 @@ class Database extends Emitter {
     // closing would be announced to nobody, after the final catalog save.
     // What was queued before this call still runs, ahead of the seal.
     this.#closed = true;
-    if (this.#sync !== null) await this.#sync.stop();
+    // Every step on its own: one that fails never keeps the lock held, the engine open or `close` unsaid. A close
+    // that stopped at its first failure left the directory locked for the life of the process — a reopen LOCKED
+    // for good, its own pid alive — and close() is the same close when called again: nothing tried it twice. What
+    // failed is thrown after, one as it is, several as ALX_ERR_CLOSE_FAILED.
+    const failures = [];
+    const step = async (run) => {
+      try {
+        await run();
+      } catch (error) {
+        failures.push(error);
+      }
+    };
+    if (this.#sync !== null) await step(() => this.#sync.close());
     const seal = async () => {
       // What is in flight lands first.
       await this.#drained();
@@ -3040,18 +3053,23 @@ class Database extends Emitter {
     };
     const done = this.#queue.then(seal, seal);
     this.#queue = done.catch(() => {});
-    await done;
+    await step(() => done);
     this.#unhear?.();
-    await this.#heard;
+    await step(() => this.#heard);
     this.#unleash?.();
     if (sweep) {
       // Swept while the lock is held: nothing opens the directory meanwhile. The lock went with the rest: its
       // release finds nothing to let go of.
-      await this.#engine.remove(this.#path);
+      await step(() => this.#engine.remove(this.#path));
       await this.#lock?.release().catch(NOOP);
-    } else await this.#lock?.release();
-    await this.#db.close();
+    } else await step(() => this.#lock?.release());
+    await step(() => this.#db.close());
     notify(this, this.#logger, 'close');
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) {
+      const message = `Closing the database at ${this.#path} failed ${failures.length} times`;
+      throw new SyncomError(message, { code: 'ALX_ERR_CLOSE_FAILED', errors: failures, cause: failures[0] });
+    }
   }
 }
 

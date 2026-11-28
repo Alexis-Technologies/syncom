@@ -63,6 +63,27 @@ describe('SyncManager edges', () => {
     assert.strictEqual(dialer.sync.peers().length, 0);
   });
 
+  it('should end the feeds a node hosts when it closes, never leave a dialer parked on a closed database', async (t2) => {
+    const host = await openTemp(t2);
+    const unit = host.sync.unit({ access: 'public' });
+    const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(unit) } });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await waitUntil(() => dialer.sync.peers()[0]?.subscribed && dialer.sync.peers()[0]?.caughtUp);
+    assert.strictEqual(host.sync.hosted().length, 1);
+    await host.close();
+    await waitUntil(() => host.sync.hosted().length === 0, { timeout: 3000 });
+    // stop() alone leaves the hosting as it is: only a close ends it.
+    const other = await openTemp(t2);
+    const served = other.sync.unit({ access: 'public' });
+    const again = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(served) } });
+    await again.sync.addNode({ url: 'mem://other' });
+    await again.sync.start();
+    await waitUntil(() => other.sync.hosted().length === 1);
+    await other.sync.stop();
+    assert.strictEqual(other.sync.hosted().length, 1);
+  });
+
   it('should keep replicating after the application takes its listeners off with a bare off() or clear()', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });

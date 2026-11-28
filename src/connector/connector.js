@@ -177,6 +177,7 @@ class Replication extends Emitter {
   #loaded = false;
   #active = false;
   #canceled = false;
+  #canceling = null;
   #initial = null;
   // The initial replication: the first pull run through and the first push drained — each on success alone.
   #initialPull = false;
@@ -430,8 +431,13 @@ class Replication extends Emitter {
   }
 
   /** Stops for good: the collection no longer followed, the backend's stream closed, what is in flight finished. */
-  async cancel() {
-    if (this.#canceled) return;
+  cancel() {
+    // The same cancel when called again, while it runs or after: a second call once returned before the first was done.
+    this.#canceling ??= this.#cancel();
+    return this.#canceling;
+  }
+
+  async #cancel() {
     this.#canceled = true;
     this.#active = false;
     if (this.#listener !== null) this.#db.off('transaction', this.#listener);

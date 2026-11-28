@@ -256,7 +256,7 @@ const logState = (log) => {
  * paths the port may open and remove; without it a port opens any path and
  * removes only what it opened.
  */
-const serveEngine = (engine, port, { allow = null } = {}) => {
+const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
   const inner = checkEngine(engine, 'serveEngine()');
   if (allow !== null && !Array.isArray(allow)) throw new ArgumentError('serveEngine(): allow is a list of paths');
   const allowed = allow === null ? null : new Set(allow);
@@ -440,24 +440,35 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
   };
   const stop = listen(onMessage);
   let unclose = null;
+  // Every resource let go of on its own: one release that failed once skipped the databases and the port, and
+  // `stopped` kept anything from trying again. The first failure is the close's; the rest go with it.
   const shutdown = async (closePort) => {
     if (stopped) return;
     stopped = true;
     stop();
     unclose?.();
-    for (const unsubscribe of subscriptions.values()) unsubscribe();
+    let failure = null;
+    const step = async (run) => {
+      try {
+        await run();
+      } catch (error) {
+        failure ??= error;
+      }
+    };
+    for (const unsubscribe of subscriptions.values()) await step(unsubscribe);
     subscriptions.clear();
-    for (const stopLease of leases.values()) stopLease();
+    for (const stopLease of leases.values()) await step(stopLease);
     leases.clear();
-    for (const held of locks.values()) await held.release();
+    for (const held of locks.values()) await step(() => held.release());
     locks.clear();
-    for (const db of handles.values()) await db.close();
+    for (const db of handles.values()) await step(() => db.close());
     handles.clear();
-    if (closePort) port.close?.();
+    if (closePort) await step(() => port.close?.());
+    if (failure !== null) throw failure;
   };
-  // The other side gone: what it held — leases, subscriptions, databases — goes with it.
+  // The other side gone: what it held — leases, subscriptions, databases — goes with it; what failed is said.
   unclose = onClose(() => {
-    shutdown(false).catch(() => {});
+    shutdown(false).catch((error) => logger?.warn?.({ event: 'engines.serve.close.failed', err: error }));
   });
   return {
     close: () => shutdown(true),

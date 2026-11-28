@@ -502,8 +502,9 @@ source with `moved.json` (`ALX_ERR_MOVED`). See [Encryption](../guide/encryption
 
 ## An engine over a port
 
-`serveEngine(engine, port, { allow })` from `@alexify/syncom/engines` answers the engine contract over a message
-port (a worker thread, a Web Worker, a SharedWorker); `connectEngine(port, { timeout })` is that
+`serveEngine(engine, port, { allow, logger })` from `@alexify/syncom/engines` answers the engine contract over a
+message port (a worker thread, a Web Worker, a SharedWorker; what a closed port held is let go of one by one, a
+failure said to `logger`); `connectEngine(port, { timeout })` is that
 engine on the other side, asked what it is first, and `remoteEngine(port, { name, capabilities, timeout })` the
 same without the question. Every call is one message and its answer, so the I/O runs off the database's thread;
 the database stays where it is opened (its seqs are minted there) and only bytes cross.

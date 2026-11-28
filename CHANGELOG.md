@@ -1856,6 +1856,24 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A close lets go of everything, and a second close waits for the first** (the alexiskills review, E6;
+  node-graceful-shutdown, node-websocket-realtime).
+  - `close()` stopped at its first failure — the sync stop, the seal, the lock's release — and left the directory
+    locked for the life of the process (a reopen `ALX_ERR_LOCKED` for good, its own pid alive), the engine open and
+    `close` unsaid; and `close()` is the same close when called again, so nothing tried twice. Every step runs now,
+    the lock released and `close` said, and what failed is thrown after (several as `ALX_ERR_CLOSE_FAILED`, `errors`).
+    An open that fails throws its own error, a release or a close that fails after it logged (`open.release.failed`,
+    `open.close.failed`); `copyEngine`'s cleanup, `serveEngine`'s (a `logger` option, `engines.serve.close.failed`)
+    and the sync manager's `stop()` run every step the same way.
+  - A host that closed left every feed it served parked on its database: a dialer stayed `connected` and
+    `caughtUp` and heard nothing more, and the closed database stayed in memory. The database's close calls the sync
+    manager's new `close()`, which wakes every hosted feed and ends it; `stop()` alone leaves the hosting as it is.
+  - The second `close()` of `/shared`, `cancel()` of a connector, `stop()` of a shared log's hub and `destroy()` of a
+    presence returned before the first was done (two presence destroys both announced the leave); each is the same
+    promise now. A shared feed lets go of its read (a tail's reader count, a change stream) however it ends, a race
+    against a pause lets go of the pause's timer, and MongoDB's lease ticker no longer overlaps itself while the
+    server stalls.
+
 - **Events never end the process and never take syncom's own listeners away** (the alexiskills review, E5;
   js-async-patterns, node-events, error-handling).
   - A presence `update` listener that threw (a closed socket's send) rejected `set()` after the state had changed

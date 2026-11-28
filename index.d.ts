@@ -638,6 +638,7 @@ export interface Refusal {
  */
 export type SyncomErrorCode =
   | 'ALX_ERR_CLOSED'
+  | 'ALX_ERR_CLOSE_FAILED'
   | 'ALX_ERR_IN_HOOK'
   | 'ALX_ERR_IN_TRANSACTION'
   | 'ALX_ERR_PIPELINE_FAILED'

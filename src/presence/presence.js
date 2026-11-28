@@ -100,6 +100,7 @@ class Presence extends Emitter {
   #renew = null;
   #sweep = null;
   #destroyed = false;
+  #destroying = null;
 
   constructor(storage, { scope, timeout }) {
     super();
@@ -342,8 +343,13 @@ class Presence extends Emitter {
   }
 
   /** Leaves and stops: the timers cleared, every state forgotten; a last `update` says this node is gone. */
-  async destroy() {
-    if (this.#destroyed) return;
+  destroy() {
+    // The same destroy when called again: two once both announced the leave.
+    this.#destroying ??= this.#destroy();
+    return this.#destroying;
+  }
+
+  async #destroy() {
     if (this.local !== null) await this.#announce(null);
     this.#destroyed = true;
     this.#stopRenewing();

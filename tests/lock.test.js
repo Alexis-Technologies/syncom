@@ -116,6 +116,23 @@ describe('Exclusive open (lockfile)', () => {
 describe('Exclusive open: the knobs, the race, the timeout', () => {
   const { memory } = require('../src/memory/memory.js');
 
+  it('should release the lock and close the engine when a step of close() fails, every failure thrown after', async () => {
+    const fsi = memory();
+    const db = await syncom.createDatabase({ path: 'closing', fsi, logger: false, defer: 0 });
+    await db.insert({ n: 1 });
+    db.sync.close = async () => {
+      throw new Error('the sync stop failed');
+    };
+    const heard = [];
+    db.on('close', () => heard.push('close'));
+    await assert.rejects(() => db.close(), /the sync stop failed/);
+    assert.deepStrictEqual(heard, ['close'], 'close was said all the same');
+    assert.strictEqual(await fsi.exists('closing', LOCK_FILE), false, 'the lock was released');
+    const again = await syncom.createDatabase({ path: 'closing', fsi, logger: false });
+    assert.strictEqual((await again.list()).length, 1, 'the log was sealed past the failure');
+    await again.close();
+  });
+
   it('should let exactly one of the openers racing for a free lock win, on a backend with create()', async () => {
     const fsi = memory();
     const results = await Promise.allSettled(

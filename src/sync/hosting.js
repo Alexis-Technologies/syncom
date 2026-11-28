@@ -87,6 +87,7 @@ const nextOrIdle = (pending, ms) =>
     );
   });
 
+const NOOP = () => {};
 const encoder = new TextEncoder();
 
 // Resolves on the next change (or abort). The manager keeps ONE listener on
@@ -493,9 +494,15 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
   let idle = false;
   for (;;) {
     if (signal?.aborted) return;
+    // The read is this feed's own: let go of with it however the feed leaves (a revoke's generation, its consumer's
+    // return) — its tail's reader count and change stream once stayed for good, a read in flight unheard.
+    const reading = new AbortController();
+    const readSignal = signal ? AbortSignal.any([signal, reading.signal]) : reading.signal;
+    let iterator = null;
+    let pending = null;
     try {
-      const iterator = shared.read(cursor, signal)[Symbol.asyncIterator]();
-      let pending = iterator.next();
+      iterator = shared.read(cursor, readSignal)[Symbol.asyncIterator]();
+      pending = iterator.next();
       for (;;) {
         // A lull in the log — nothing for IDLE_AFTER — is the peer's `caughtUp`: an empty page, labelled
         // with the cursor, says so once; the read goes on.
@@ -534,6 +541,10 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         return;
       }
       host.logger.warn({ event: 'shared.feed.failed', topic: shared.topic, node, err: error });
+    } finally {
+      reading.abort();
+      pending?.catch(NOOP);
+      if (iterator !== null) Promise.resolve(iterator.return?.()).catch(NOOP);
     }
     backoff = backoff === 0 ? FEED_BACKOFF : Math.min(backoff * 2, MAX_FEED_BACKOFF);
     await sleep(backoff, signal);
@@ -585,7 +596,8 @@ const changes = (host) =>
       for (;;) {
         // The feed ends when the socket does, or when scopes were taken back (`sync.revoke`): the peer opens a
         // feed again under the narrower grant, which is another generation of its session.
-        if (signal?.aborted || state.generation !== generation) return;
+        // And when the storage closes: woken, the feed ends rather than wait on a database that writes no more.
+        if (signal?.aborted || host.closing() || state.generation !== generation) return;
         const page = storage.log.read(cursor, { scopes, limit: pageSize });
         if (page === null) {
           // Cannot resume: another epoch, or compacted past the cursor.
@@ -718,6 +730,7 @@ const createUnit = (
     otel,
     wakers,
     feeds,
+    closing = () => false,
     drift,
     shared = null,
     sessions = new Map(),
@@ -773,6 +786,7 @@ const createUnit = (
     otel,
     wakers,
     feeds,
+    closing,
     drift,
     shared,
     sessions,

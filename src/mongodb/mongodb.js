@@ -160,7 +160,19 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   const leases = new Map();
   let ticker = null;
   let ticking = 0;
+  // One bulk renewal at a time: setInterval does not await its callback, and while the server stalled a bulk write
+  // was added every margin on top of the one in flight.
+  let isRenewing = false;
   const tick = async () => {
+    if (isRenewing) return;
+    isRenewing = true;
+    try {
+      await renewAll();
+    } finally {
+      isRenewing = false;
+    }
+  };
+  const renewAll = async () => {
     const ready = [];
     for (const lease of leases.values()) {
       if (lease.ready()) ready.push(lease);

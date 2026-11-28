@@ -33,6 +33,7 @@ expectError(sync.addNode({ url: 'ws://a', type: 'uplink' }));
 expectError(sync.addNode({ token: 't' }));
 expectType<Promise<void>>(sync.start());
 expectType<Promise<void>>(sync.stop());
+expectType<Promise<void>>(sync.close());
 expectType<Promise<SyncManager>>(new SyncManager(storage));
 
 expectType<boolean>(sync.started);

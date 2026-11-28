@@ -137,6 +137,8 @@ class SyncManager extends Emitter {
   #nodes = new Map();
   #peers = new Map();
   #wakers = new Set();
+  // The storage is closing (`close()`): what this node hosts ends with it.
+  #isClosing = false;
   #feeds = new Set();
   #onChange = null;
   #started = false;
@@ -476,17 +478,38 @@ class SyncManager extends Emitter {
     notify(this, this.#storage.logger, 'start');
   }
 
+  // The storage closing: every feed this node hosts is woken and ends — a dialer sees its subscription end and dials
+  // again elsewhere, never parked for good on a closed database it keeps alive — then the dialing stops as stop()
+  // stops it. What the storage's close calls; stop() alone leaves the hosting as it is.
+  async close() {
+    this.#isClosing = true;
+    const wakers = [...this.#wakers];
+    for (const wake of wakers) wake();
+    await this.stop();
+  }
+
   async stop() {
     this.#started = false;
     this.#rejectWaiters(new SyncomError('Replication stopped before the wait was met', { code: 'ALX_ERR_CLOSED' }));
     // A copy: a peer disconnected leaves the map as the loop goes.
     const urls = [...this.#peers.keys()];
     for (const url of urls) this.#disconnect(url);
-    if (this.#shared !== null) await this.#shared.stop();
-    await this.#registry.drain();
-    await this.#uploads.drain();
-    await this.#savingRevoked;
+    // Each step on its own: a shared log that fails to stop once kept the registry and the uploads unsaved. The
+    // first failure is thrown once every step ran and `stop` was said.
+    let failure = null;
+    const step = async (run) => {
+      try {
+        await run();
+      } catch (error) {
+        failure ??= error;
+      }
+    };
+    if (this.#shared !== null) await step(() => this.#shared.stop());
+    await step(() => this.#registry.drain());
+    await step(() => this.#uploads.drain());
+    await step(() => this.#savingRevoked);
     notify(this, this.#storage.logger, 'stop');
+    if (failure !== null) throw failure;
   }
 
   // The scopes taken back from each node, as the root kv holds them: `{ v: 1, nodes: { <node>: [scopes] } }`; a
@@ -1892,6 +1915,7 @@ class SyncManager extends Emitter {
       otel: this.#otel,
       wakers: this.#wakers,
       feeds: this.#feeds,
+      closing: () => this.#isClosing,
       drift: (schema, peer) => this.#drift(schema, peer),
       shared: this.#shared,
       sessions: this.#sessions,

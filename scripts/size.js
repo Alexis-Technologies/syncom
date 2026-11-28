@@ -231,7 +231,9 @@ const ENTRIES = [
   // 81.05 with events that never end the process: the presence and undo events contained, syncom's own listeners left
   // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (81.019 KB measured). 81.05,
   // raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.05 },
+  // 81.15 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
+  // close the first (the alexiskills review, E6; 2026-11-28) (81.139 KB measured). 81.15, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.15 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -281,7 +283,9 @@ const ENTRIES = [
     // alexiskills review, E1; 2026-11-28) (11.354 KB measured). 11.4, raised by measure.
     // 11.65 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner
     // id (the alexiskills review, E2; 2026-11-28) (11.620 KB measured). 11.65, raised by measure.
-    budget: 11.65,
+    // 11.8 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a
+    // second close the first (the alexiskills review, E6; 2026-11-28) (11.777 KB measured). 11.8, raised by measure.
+    budget: 11.8,
   },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
@@ -550,7 +554,9 @@ const ENTRIES = [
   // 188.85 with events that never end the process: the presence and undo events contained, syncom's own listeners left
   // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (188.844 KB measured).
   // 188.85, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 188.85 },
+  // 189.25 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a
+  // second close the first (the alexiskills review, E6; 2026-11-28) (189.241 KB measured). 189.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -659,7 +665,9 @@ const ENTRIES = [
     // bundles (review №7, E7.1/E7.3; 2026-11-07). 10.5, raised by name — E7.4's at-rest blobs as bytes land under it.
     // 10.6 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
     // (the alexiskills review, E2; 2026-11-28) (10.596 KB measured). 10.6, raised by measure.
-    budget: 10.6,
+    // 10.65 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a
+    // second close the first (the alexiskills review, E6; 2026-11-28) (10.643 KB measured). 10.65, raised by measure.
+    budget: 10.65,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -737,7 +745,9 @@ const ENTRIES = [
   // 35.55 with events that never end the process: the presence and undo events contained, syncom's own listeners left
   // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (35.512 KB measured). 35.55,
   // raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.55 },
+  // 35.75 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
+  // close the first (the alexiskills review, E6; 2026-11-28) (35.702 KB measured). 35.75, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.75 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -869,7 +879,9 @@ const ENTRIES = [
   // alexiskills review, E1; 2026-11-28) (7.409 KB measured). 7.45, raised by measure.
   // 7.7 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
   // (the alexiskills review, E2; 2026-11-28) (7.656 KB measured). 7.7, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.7 },
+  // 7.8 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
+  // close the first (the alexiskills review, E6; 2026-11-28) (7.756 KB measured). 7.8, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 7.8 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -969,7 +981,9 @@ const ENTRIES = [
     // 9 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
     // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (8.989 KB measured). 9,
     // raised by measure.
-    budget: 9,
+    // 9.1 with a close that lets go of everything: every step on its own, the hosted feeds ended at the close, a second
+    // close the first (the alexiskills review, E6; 2026-11-28) (9.058 KB measured). 9.1, raised by measure.
+    budget: 9.1,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.

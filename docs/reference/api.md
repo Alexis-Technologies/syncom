@@ -567,6 +567,7 @@ themselves.
 | Code | Raised by | Fields |
 | --- | --- | --- |
 | `ALX_ERR_CLOSED` | any write, `applyPatches()`, `tag()`/`untag()`, `repair()`, `applyRemote()`, `mergeSnapshot()` or `adoptVector()` after `close()`; a text handle's edit (`openText()`) once its `close()` was called | — |
+| `ALX_ERR_CLOSE_FAILED` | `close()`: more than one of its steps failed — the sync stop, the seal (the landings, the catalog, the log), the lock's release, the engine's close; every step ran all the same, the lock released and `close` said (one failure is thrown as it is) | `errors`, `cause` (the first) |
 | `ALX_ERR_IN_HOOK` | a write issued from inside a write or apply hook (the `cause` of the `HookError` the operation rejects with) | — |
 | `ALX_ERR_IN_TRANSACTION` | a write issued through the database from inside `transact()`'s or `modify()`'s function, which holds the mutation queue the write would wait for — write through `tx`, or return the record. Told by the function's async context (Node); in the browser such a write is not told from one made meanwhile and waits for the queue the function holds | — |
 | `ALX_ERR_EXISTS` | `insert()` (the database's, a collection's, `tx.insert()`, an encrypted one too) and `bulkInsert()` of a record whose data names the id of a live record — the entity's composite id, or the id field's value; decided inside the queue | `id`, `entity` |

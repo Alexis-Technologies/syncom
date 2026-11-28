@@ -182,6 +182,9 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
     await target.write(set);
   };
   let written = false;
+  let isCopied = false;
+  let answer = null;
+  let cleanup = null;
   try {
     held.push(await hold(source, path, onLost));
     const fence = await source.kv.get('', MOVED_FILE);
@@ -324,14 +327,28 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
     // Whole: the mark goes.
     await target.kv.remove('', COPY_FILE);
     written = false;
-    return counts;
+    isCopied = true;
+    answer = counts;
   } finally {
-    for (let i = held.length - 1; i >= 0; i--) await held[i].release();
-    await source.close();
-    await target.close();
+    // Each step on its own (a release that fails skipped the closes and the target's removal once, and put its error
+    // in the copy's place): the first failure of the cleanup is thrown where the copy itself did not throw.
+    let failure = null;
+    const step = async (run) => {
+      try {
+        await run();
+      } catch (error) {
+        failure ??= error;
+      }
+    };
+    for (let i = held.length - 1; i >= 0; i--) await step(() => held[i].release());
+    await step(() => source.close());
+    await step(() => target.close());
     // A copy that failed takes what it wrote away: the target was empty, and a retry finds it so.
-    if (written) await to.remove(targetPath);
+    if (written) await step(() => to.remove(targetPath));
+    if (isCopied) cleanup = failure;
   }
+  if (cleanup !== null) throw cleanup;
+  return answer;
 };
 
 module.exports = { copyEngine };
