@@ -66,7 +66,7 @@ main();
 
 ## Installation
 
-Requires **Node.js ≥ 22**, or a modern browser with OPFS and Web Crypto.
+Requires **Node.js ≥ 24**, or a modern browser with OPFS and Web Crypto.
 
 ```bash
 npm install @alexify/syncom
@@ -412,7 +412,7 @@ See [Browser](https://syncomjs.vercel.app/guide/browser-storage).
 0.0.1 — a pre-release, not published to npm, and there is no release until the package does what it is meant
 to; the API may still change. Everything on this page works today and is covered by the test suite, including
 replication over real wrpc WebSockets. Known limits — a counter straddling a concurrent reset, encrypted records
-staying local, no proof of key possession at `hello` — are on the
+staying local — are on the
 [Sync](https://syncomjs.vercel.app/reference/wire#guarantees-and-limits) page.
 
 ## Documentation

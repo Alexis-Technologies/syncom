@@ -94,6 +94,10 @@ describe('package consistency', () => {
     }
   });
 
+  it('should say a bundler may leave out a module it uses nothing of: sideEffects false, every module of src/ side-effect free', () => {
+    assert.strictEqual(pkg.sideEffects, false);
+  });
+
   it('should find every files entry on disk, and take the notes back out', () => {
     for (const entry of included) {
       assert.ok(existsSync(path.join(ROOT, entry)), `files entry ${entry} does not exist`);

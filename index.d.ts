@@ -16,7 +16,7 @@ export interface KeyPair {
  * The storage backend: five functions over "a directory and a file name".
  * `node:fs` and OPFS are the defaults; `@alexify/syncom/idb`, `@alexify/syncom/memory`
  * and `@alexify/syncom/layered` are more; anything with these functions fits
- * `open({ fsi })`.
+ * `createDatabase({ fsi })`.
  */
 export interface Fsi {
   read(dir: string, filename: string): Promise<string>;
@@ -39,7 +39,7 @@ export interface Fsi {
   remove(dir: string, filename: string): Promise<void>;
   /** File names, sorted; an absent directory is an empty listing. */
   list(dir: string): Promise<string[]>;
-  /** fsync, where the backend has one; what `open({ durable: true })` calls after every write. */
+  /** fsync, where the backend has one; what `createDatabase({ durable: true })` calls after every write. */
   sync?(dir: string, filename: string): Promise<void>;
   /**
    * Exclusive create — rejects with `code: 'EEXIST'` when the file is there; what the directory lock needs outside a
@@ -478,7 +478,7 @@ export interface SyncOp {
    * decides: `EntryMeta.v`).
    */
   v?: number;
-  /** Who made it — `open({ actor })` or the write's own; a claim the origin signed, not a proof of identity. Absent on `merge`/`advance`. */
+  /** Who made it — `createDatabase({ actor })` or the write's own; a claim the origin signed, not a proof of identity. Absent on `merge`/`advance`. */
   actor?: string;
   /** The origin's Ed25519 signature over the header and `digest` (base64url); absent under `sync.signatures: false`, without the signing plugin and on ops of older peers. */
   sig?: string;
@@ -1030,7 +1030,7 @@ export interface SyncomTelemetryOptions {
 
 /**
  * The writer the engine records through: what the telemetry plugin builds
- * from `SyncomTelemetryOptions`, and what `open({ telemetry })` takes as it
+ * from `SyncomTelemetryOptions`, and what `createDatabase({ telemetry })` takes as it
  * is without the plugin. `enabled` false is the frozen disabled writer, whose
  * `withSpan` still runs its callback.
  */
@@ -1149,7 +1149,7 @@ export type RecordData = Record<string, unknown>;
 
 /**
  * The record type of each entity, by name — `{ Post: Post; Author: Author }`.
- * `Schema<Shapes>` carries it for the types alone: `open()` reads it into the
+ * `Schema<Shapes>` carries it for the types alone: `createDatabase()` reads it into the
  * type of `storage.Post`; nothing reads it at run time.
  */
 export type Shapes = { readonly [entity: string]: object };
@@ -1183,7 +1183,7 @@ export type SchemaInput<T> = T extends {
 export interface EntityDefinition {
   /**
    * A Standard Schema (`~standard`: metaschema, zod, valibot, arktype), a
-   * compiled validator function (ajv), or an object `open({ validator })`
+   * compiled validator function (ajv), or an object `createDatabase({ validator })`
    * compiles. The record is validated under `idField`, without `$type`, and
    * what the validator returns is what is written and replicated.
    */
@@ -1231,7 +1231,7 @@ export interface EntityDefinition {
   fields?: { readonly [name: string]: unknown };
   /**
    * The fields `$text` searches (dotted paths; string values and the string
-   * elements of arrays, as the record reads). Needs `open({ search })`:
+   * elements of arrays, as the record reads). Needs `createDatabase({ search })`:
    * `createSearch()` from `@alexify/syncom/search`, or a `TextIndex` of your
    * own. Changing them rebuilds the catalog once.
    */
@@ -1239,7 +1239,7 @@ export interface EntityDefinition {
 }
 
 /**
- * What `open({ search })` hands back per searchable entity: the catalog puts
+ * What `createDatabase({ search })` hands back per searchable entity: the catalog puts
  * the joined text of a record's `search` fields on every write (and replays
  * every row at open), removes it when the record goes, and asks `query` for
  * every match, best first, when a cursor carries `$text`. Postings live in
@@ -1331,7 +1331,7 @@ export interface BootstrapContext {
 }
 
 /**
- * Hooks of the sync manager (`open({ sync: { hooks } })`). Same contract as
+ * Hooks of the sync manager (`createDatabase({ sync: { hooks } })`). Same contract as
  * StorageHooks: awaited inside the operation, a throw becomes a HookError —
  * reported through the manager's `error` event on the dialing side.
  */
@@ -1781,13 +1781,13 @@ export interface StorageStats {
    * is repaired).
    */
   tags: { count: number; corrupt: boolean } | null;
-  /** Records whose files lag the log: held after a write that failed (replayed at the next open), or deferred by `open({ defer })`. */
+  /** Records whose files lag the log: held after a write that failed (replayed at the next open), or deferred by `createDatabase({ defer })`. */
   held: number;
   deferred: number;
   /** Local writes appended but not yet on disk — the queue is free from the append, the caller waits for the landing. */
   inflight: number;
   /**
-   * The deferred window: `window` as `open({ defer })` gave it (ms), what
+   * The deferred window: `window` as `createDatabase({ defer })` gave it (ms), what
    * the last deferred landing took (`flushCost`: the next window is at least
    * that) and the log positions waiting for it.
    */
@@ -1873,7 +1873,7 @@ export interface StorageOptions<S extends Schema = Schema> {
    */
   defer?: number;
   /**
-   * One instance per directory: `'fail'` (default) rejects `open()` with
+   * One instance per directory: `'fail'` (default) rejects `createDatabase()` with
    * `code: 'ALX_ERR_LOCKED'` while another holds it, `'wait'` waits for it, `false`
    * leaves the coordination to the caller. Web Locks in the browser, a
    * `lock.json` with the pid otherwise (stale when its process is gone).
@@ -1937,7 +1937,7 @@ export interface StorageOptions<S extends Schema = Schema> {
 }
 
 // The collections a schema turns into properties on the storage object:
-// `open({ schema: { entities: { Post: {} } } })` yields `storage.Post`. The
+// `createDatabase({ schema: { entities: { Post: {} } } })` yields `storage.Post`. The
 // record type of each is the schema's `Shapes` entry when it carries one,
 // else what the entity's Standard Schema declares, else `RecordData`. A
 // `Map` of entities is opaque to the type system and adds nothing.
@@ -1963,7 +1963,7 @@ export type Collections<S extends Schema> = [EntityNames<S>] extends [never]
 
 export interface StorageDataOptions {
   encrypted?: boolean;
-  /** The actor of this write, over `open({ actor })`. */
+  /** The actor of this write, over `createDatabase({ actor })`. */
   actor?: string;
 }
 
@@ -2331,12 +2331,12 @@ export interface RecordEvents {
 // Plugins (src/plugin.js)
 
 /**
- * A plugin module, registered per storage with `open({ plugins })` — never
+ * A plugin module, registered per storage with `createDatabase({ plugins })` — never
  * process-wide. A kind module (`text` from `@alexify/syncom/text`, `tree`
  * from `/tree`) brings field kinds, how their ops apply and the storage
  * methods of its API; an API module brings methods and hooks over the core.
  * `Api` is the methods the plugin adds to the storage: a compile-time
- * shape, what `open()` intersects into its result.
+ * shape, what `createDatabase()` intersects into its result.
  */
 export interface Plugin<Api = {}> {
   readonly name: string;
@@ -2605,18 +2605,18 @@ export interface Database {
   /** The schema version and snapshot hash this node runs, with `previous` when `schema.json` differed; `null` without a schema. */
   readonly schemaInfo: SchemaStatus | null;
   readonly nodeId: string;
-  /** `open({ sync: { signatures } })`: `'verify'`, `'require'` or `false`. */
+  /** `createDatabase({ sync: { signatures } })`: `'verify'`, `'require'` or `false`. */
   readonly signatures: 'verify' | 'require' | false;
   readonly path: string;
   readonly log: OpLog;
   readonly vector: VersionVector;
   /** Whether every write is refused: opened with `readOnly: true` (a follower), or a writer whose lease was lost. */
   readonly readOnly: boolean;
-  /** The names of the plugins this storage was opened with (`open({ plugins })`), in registration order. */
+  /** The names of the plugins this storage was opened with (`createDatabase({ plugins })`), in registration order. */
   readonly plugins: readonly string[];
   /** The names of the kind plugins among them — what `hello` tells a peer this node can hold. */
   readonly kinds: string[];
-  /** The writer built from `open({ logger })`: every level a function, `false` silenced it. */
+  /** The writer built from `createDatabase({ logger })`: every level a function, `false` silenced it. */
   readonly logger: Logger;
   /**
    * The telemetry writer built from `options.telemetry`. Opaque on purpose:

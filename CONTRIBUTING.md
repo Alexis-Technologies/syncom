@@ -175,11 +175,15 @@ workflow, no publish automation.
 3. Bump `version` in `package.json`, and the matching nav label in
    `docs/.vitepress/config.mts` (the consistency test checks this).
 4. Refresh the bundle-size table in `README.md` from `pnpm size`.
-5. `pnpm publish --dry-run` — check the file list against `files`.
+5. `pnpm pack --dry-run` — check the file list against `files` (no CLAUDE.md,
+   nothing of `.claude/`, under `src/` only `.js` and `.d.ts`).
 6. `pnpm pack`, then smoke the tarball from a scratch consumer project (the one
    place `npm` and `npx` are used): `npm install` the tarball there, `require()`
-   it from a CJS file, and typecheck it with
-   `npx tsc --moduleResolution bundler --module esnext --noEmit`.
+   it from a CJS file and `import` every subpath of `exports` from an ESM one,
+   check that a deep import (`@alexify/syncom/src/database.js`) fails with
+   `ERR_PACKAGE_PATH_NOT_EXPORTED`, and typecheck it with
+   `npx tsc --moduleResolution bundler --module esnext --noEmit` and with
+   `--module nodenext` (what `tests/consumer` checks in the repository).
 7. Commit `chore(release): X.Y.Z`, then tag and push:
    `git tag vX.Y.Z && git push --tags`.
 8. `pnpm publish` (gated by `prepublishOnly`).

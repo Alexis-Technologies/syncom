@@ -15,6 +15,7 @@
     "./src/encryption/rsa.js": "./src/encryption/rsa.browser.js"
   },
   "types": "index.d.ts",
+  "sideEffects": false,
   "exports": {
     ".": {
       "browser": {
@@ -336,7 +337,7 @@
     }
   },
   "devDependencies": {
-    "@alexify/metaschema": "^3.4.0",
+    "@alexify/metaschema": "^4.0.0",
     "@alexify/metaskills": "^1.2.0",
     "@alexify/wrpc": "^2.2.0",
     "@codemirror/state": "^6.7.6",
@@ -346,7 +347,7 @@
     "@opentelemetry/core": "^2.11.0",
     "@opentelemetry/sdk-metrics": "^2.11.0",
     "@opentelemetry/sdk-trace-base": "^2.11.0",
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.19.4",
     "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.0.0",
     "c8": "^10.1.3",

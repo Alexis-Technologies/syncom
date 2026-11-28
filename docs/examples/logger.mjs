@@ -4,10 +4,14 @@ import assert from 'node:assert/strict';
 import { createDatabase } from '@alexify/syncom/all';
 
 // #region default
-const board = await createDatabase({ path: 'board', schema: { entities: { Task: {} } } }); // logger: console, the default
+const board = await createDatabase({ path: 'board', schema: { entities: { Task: {} } } }); // warn and error to the console
+// nothing printed: a brand-new log (log.epoch.new) and a catalog built from nothing (catalog.rebuild) are debug lines
+
+const loud = await createDatabase({ path: 'loud', logger: console, schema: { entities: { Task: {} } } });
 // { event: 'log.epoch.new', epoch: 'mwh…', reason: 'no index', entries: 0 }   a brand-new log, at debug
 // { event: 'catalog.rebuild', reason: 'no catalog' }                          nothing to read yet, at debug
 // #endregion default
+await loud.close();
 await board.close();
 
 // #region pino

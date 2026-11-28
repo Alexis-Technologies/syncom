@@ -772,7 +772,9 @@ const ENTRIES = [
   // close the first (the alexiskills review, E6; 2026-11-28) (35.702 KB measured). 35.75, raised by measure.
   // 35.8 with the ids drawn from crypto.getRandomValues, anonymize's salted SHA-256, a remote port's errors heard (the
   // alexiskills review, E7–E8; 2026-11-28) (35.754 KB measured). 35.8, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.8 },
+  // 35.85 with the default logger quiet below warn (the alexiskills review, E11; 2026-11-28) (35.806 KB measured).
+  // 35.85, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.85 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

@@ -1,7 +1,7 @@
-// The sync of ops as a plugin (@alexify/syncom/sync): `open({ plugins: [sync] })`
+// The sync of ops as a plugin (@alexify/syncom/sync): `createDatabase({ plugins: [sync] })`
 // gives the storage its `sync`, the SyncManager — the dialing side (nodes,
 // links, pushes, the feed) and `unit()`, the hosting side a wrpc server
-// mounts. The options (`open({ sync })`), the hooks, the link contract and
+// mounts. The options (`createDatabase({ sync })`), the hooks, the link contract and
 // the apply path are the core's (index.d.ts); the manager, its events and
 // what it reports are declared here. Without the plugin `storage.sync` is
 // `ALX_ERR_PLUGIN_MISSING`.

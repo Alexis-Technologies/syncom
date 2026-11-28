@@ -2905,6 +2905,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The package and its documents** (the alexiskills review, E11; node-modules-packages, npm-publish,
+  node-observability, js-contracts-schemas). `@alexify/metaschema` ^4.0.0 and `@types/node` ^24 (the floor `engines`
+  says) are the devDependencies the schema tests, the docs' examples and the types run on; `"sideEffects": false`
+  (no module of `src/` does work at load; the consistency test holds it); the README says Node.js 24 and no longer
+  lists the proof of key possession as a limit (`unit({ prove })`); no typing names the removed `open()` any more
+  (`tests/package/formats.test.js` refuses `open({` in a `.d.ts`); the release checklist packs with
+  `pnpm pack --dry-run` and smokes an ESM import of every subpath and a refused deep import. Without a `logger`, the
+  console hears `warn` and `error` alone: `debug` and `info` printed two lines at every open.
 - **Tests assert what failed, and CI runs on three desktops** (the alexiskills review, E10; node-tooling-testing).
   246 assertions that checked only `TypeError` — which a crash passes too — assert an `ArgumentError` with its code
   (`tests/utils/errors.js` `INVALID_ARGUMENT`); two of them were `ALX_ERR_TYPE_IMMUTABLE` all along. A deferred

@@ -73,13 +73,19 @@ describe('formats before the first release', () => {
     declarations(path.join(ROOT, 'src'), files);
     for (const name of ['index.d.ts', 'browser.d.ts', 'index.js', 'browser.js']) files.push(path.join(ROOT, name));
     const deprecated = [];
+    // `open()` was renamed `createDatabase()` before the first release: no typing names it (an engine's
+    // `open(path, options)` is the engine's, never with an object first).
+    const removed = [];
     for (const file of files) {
       const lines = readFileSync(file, 'utf8').split('\n');
       for (let i = 0; i < lines.length; i++) {
         if (lines[i].includes('@deprecated')) deprecated.push(`${path.relative(ROOT, file)}:${i + 1}`);
+        const namesOpen = file.endsWith('.d.ts') && /\bopen\(\{/.test(lines[i]);
+        if (namesOpen) removed.push(`${path.relative(ROOT, file)}:${i + 1}`);
       }
     }
     assert.deepStrictEqual(deprecated, []);
+    assert.deepStrictEqual(removed, [], 'a typing names the removed open({ … })');
   });
 
   // A connector adapter's position is a stored format too: it is kept in the connector's checkpoint text. Each of the
