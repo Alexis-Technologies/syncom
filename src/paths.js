@@ -47,7 +47,7 @@ const ancestorsOf = (path) => {
 };
 
 /** Whether `path` lies under `prefix`. */
-const under = (path, prefix) => path.length > prefix.length && path.startsWith(prefix) && path[prefix.length] === '/';
+const isUnder = (path, prefix) => path.length > prefix.length && path.startsWith(prefix) && path[prefix.length] === '/';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -63,4 +63,4 @@ const valueAt = (view, path) => {
   return at;
 };
 
-module.exports = { MAX_PATH_DEPTH, MAX_PATH, MAX_PATHS, isPath, ancestorsOf, under, valueAt };
+module.exports = { MAX_PATH_DEPTH, MAX_PATH, MAX_PATHS, isPath, ancestorsOf, isUnder, valueAt };

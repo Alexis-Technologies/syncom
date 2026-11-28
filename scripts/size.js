@@ -238,7 +238,9 @@ const ENTRIES = [
   // 81.45 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
   // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (81.404 KB measured). 81.45,
   // raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.45 },
+  // 81.5 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
+  // private fields, which a minifier keeps) (81.476 KB measured). 81.5, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.5 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -582,7 +584,9 @@ const ENTRIES = [
   // 189.55, raised by measure.
   // 189.6 with the modules in order: the functions above the classes, the exports in the order of the file (the
   // alexiskills review, E12; 2026-11-28) (189.596 KB measured). 189.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.6 },
+  // 189.65 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
+  // private fields, which a minifier keeps) (189.633 KB measured). 189.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -641,7 +645,9 @@ const ENTRIES = [
   // 6.8 with src/ in procedural loops (no array callbacks — a loop is longer than a callback; 2026-10-26).
   // 8.6 with the fold kept per block and moved one step a move (the undo–do–redo of an older one, the reading
   // path-copied, the change report from what the move changed; 2026-10-27). 9, raised by name.
-  { label: 'tree — browser (@alexify/syncom/tree)', entry: 'src/tree/tree.js', platform: 'browser', budget: 9 },
+  // 9.05 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
+  // private fields, which a minifier keeps) (9.001 KB measured). 9.05, raised by measure.
+  { label: 'tree — browser (@alexify/syncom/tree)', entry: 'src/tree/tree.js', platform: 'browser', budget: 9.05 },
   // The security blocks, each measured ALONE — with the shape checks, the
   // PEM pair, the backend contract and the errors it shares with the core,
   // which an app bundle holds once (4.2 / 2.0 / 3.6 measured; what each
@@ -809,7 +815,9 @@ const ENTRIES = [
     // 8.85 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix,
     // the claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (8.827 KB measured).
     // 8.85, raised by measure.
-    budget: 8.85,
+    // 8.9 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
+    // private fields, which a minifier keeps) (8.854 KB measured). 8.9, raised by measure.
+    budget: 8.9,
   },
   // The OpenTelemetry adapter: the tracer and meter resolved, the instruments, the gauges.
   // 4.1 with nine instruments more — the query cache, live changes, plans, bulk rows, pipeline turns and lag, cleanup, dumps, named inserts (review №6, E7; 2026-11-02). 4.5, raised by name.

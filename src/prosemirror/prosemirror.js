@@ -312,7 +312,7 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   // What the schema could not hold is dropped from the document — and goes
   // to every peer with the next edit: said, never silent (`onUnfit` hears
   // the delta from the field to the document; a warn once otherwise).
-  let warned = false;
+  let hasWarned = false;
   const tell = () => {
     const { unfit } = fit;
     if (unfit.length === 0) return;
@@ -322,8 +322,8 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
       } catch (error) {
         storage.logger?.warn?.({ event: 'listener.error', name: 'prosemirror', err: error });
       }
-    } else if (!warned) {
-      warned = true;
+    } else if (!hasWarned) {
+      hasWarned = true;
       storage.logger?.warn?.({ event: 'editor.unfit', id, field: path, ops: unfit.length });
     }
   };
@@ -339,14 +339,14 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
     // what the field lacked of the document before, held till now.
     appendTransaction(trs, before, after) {
       if (report === null) return null;
-      let edited = false;
+      let isEdited = false;
       for (let i = 0; i < trs.length; i++) {
         if (trs[i].docChanged && trs[i].getMeta(key) === undefined) {
-          edited = true;
+          isEdited = true;
           break;
         }
       }
-      if (!edited) return null;
+      if (!isEdited) return null;
       // Typing, a cut, inline content pasted inside one textblock: the delta
       // read from the steps, at the cost of where they are — the documents
       // read whole and diffed made a keystroke in 5 000 paragraphs 15 ms.
@@ -495,13 +495,13 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
       },
       props: { decorations: (state) => cursorKey.getState(state) },
       view: (editor) => {
-        let stopped = false;
+        let isStopped = false;
         let shown = 0;
         let published = null;
         const refresh = async () => {
           const mine = ++shown;
           const cursors = await presenceCursors(presence, storage, id, path, { key: field });
-          if (stopped || mine !== shown) return;
+          if (isStopped || mine !== shown) return;
           const { doc } = editor.state;
           const decorations = [];
           for (const cursor of cursors) {
@@ -519,14 +519,14 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
         const publish = async () => {
           if (text === null) return;
           await text.flush();
-          if (stopped) return;
+          if (isStopped) return;
           const { doc, selection } = editor.state;
           const tokens = await selectionToTokens(storage, id, path, {
             anchor: toField(indexOfPos(doc, selection.anchor)),
             head: toField(indexOfPos(doc, selection.head)),
           });
           const next = JSON.stringify(tokens);
-          if (stopped || tokens === null || next === published) return;
+          if (isStopped || tokens === null || next === published) return;
           published = next;
           await presence.set({ ...presence.local, [field]: tokens });
         };
@@ -542,7 +542,7 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
             if (!before.doc.eq(editor.state.doc)) changed();
           },
           destroy: () => {
-            stopped = true;
+            isStopped = true;
             presence.off('change', changed);
           },
         };

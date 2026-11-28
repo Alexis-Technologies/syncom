@@ -17,7 +17,7 @@
 // hooks.
 
 const { applyOp } = require('../ops.js');
-const { parseEventId, vectorHas } = require('../vector.js');
+const { parseEventId, hasInVector } = require('../vector.js');
 const { SyncomError, DataError } = require('../errors.js');
 
 // The ops that start a record over: what is stamped below them is gone from
@@ -76,7 +76,7 @@ const parseVersion = (at) => {
 const within = (version, entry) => {
   if (version.kind === 'event') return entry.seq <= version.seq;
   if (version.kind === 'stamp') return entry.op.ts <= version.ts;
-  return vectorHas(version.vector, entry.op);
+  return hasInVector(version.vector, entry.op);
 };
 
 // Where the fold of `entries` starts, and whether what it gives is what the

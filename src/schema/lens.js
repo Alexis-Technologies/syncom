@@ -25,7 +25,7 @@ const migrationOf = (step, entity) => {
 
 const createLens = ({ version, entities, migrations, lens }, logger) => {
   const chain = lens === 'validate' ? null : migrations;
-  const validates = lens !== 'migrations';
+  const shouldValidate = lens !== 'migrations';
   return async (id, data, from) => {
     const type = data.$type;
     const entity = typeof type === 'string' ? type : null;
@@ -45,7 +45,7 @@ const createLens = ({ version, entities, migrations, lens }, logger) => {
       }
     }
     const def = entity === null ? undefined : entities.get(entity);
-    if (validates && def?.standard && def.validator) {
+    if (shouldValidate && def?.standard && def.validator) {
       let output = null;
       try {
         output = await def.validator(project(def, id, out));

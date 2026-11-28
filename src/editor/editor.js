@@ -42,7 +42,7 @@ const { ArgumentError } = require('../argument-errors.js');
 const { push, chop } = D;
 
 // Two values alike as JSON (a marker, an attribute's value).
-const same = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const isSame = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const EMBED = '￼';
 // A failure — a flush not logged, an editor or a handle that refused — reloads
@@ -60,9 +60,9 @@ const isOp = (op) =>
     typeof op.insert === 'string' ||
     (op.insert !== null && typeof op.insert === 'object' && Object.hasOwn(op.insert, 'embed')));
 const checkDelta = (name, delta) => {
-  let ok = Array.isArray(delta);
-  for (let i = 0; ok && i < delta.length; i++) ok = isOp(delta[i]);
-  if (!ok) throw new ArgumentError(`${name}() takes a delta`);
+  let isOk = Array.isArray(delta);
+  for (let i = 0; isOk && i < delta.length; i++) isOk = isOp(delta[i]);
+  if (!isOk) throw new ArgumentError(`${name}() takes a delta`);
 };
 
 /** The delta that does `a` then `b`, as one; a document (inserts alone) composed with a delta is the document after it. */
@@ -213,7 +213,7 @@ const flatten = (spans) => {
 const attributesBetween = (a, b) => {
   const out = {};
   if (b !== undefined) {
-    for (const key of Object.keys(b)) if (!same(a?.[key], b[key])) out[key] = b[key];
+    for (const key of Object.keys(b)) if (!isSame(a?.[key], b[key])) out[key] = b[key];
   }
   if (a !== undefined) {
     for (const key of Object.keys(a)) if (b === undefined || b[key] === undefined) out[key] = null;
@@ -240,10 +240,10 @@ const diffSpans = (before, after) => {
     for (let i = 0; i < count; i++) {
       const attributes = attributesBetween(a.attrs[ai + i], b.attrs[bi + i]);
       const marker = a.markers[ai + i];
-      const changed = marker !== undefined && !same(marker, b.markers[bi + i]);
+      const hasChanged = marker !== undefined && !isSame(marker, b.markers[bi + i]);
       const op = { retain: 1 };
-      if (attributes !== undefined || changed) {
-        op.attributes = { ...attributes, ...(changed ? { embed: b.markers[bi + i] } : {}) };
+      if (attributes !== undefined || hasChanged) {
+        op.attributes = { ...attributes, ...(hasChanged ? { embed: b.markers[bi + i] } : {}) };
       }
       push(ops, op);
     }
@@ -361,7 +361,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   }
   const { source = Symbol('editor'), window, onError = null, onReset = null, onStop = null } = options;
   let handle = null;
-  let stopped = false;
+  let isStopped = false;
   let failures = 0;
   let stopObserve = NOOP;
   const fail = (error) => {
@@ -387,7 +387,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   // Every change the handle hears but the editor's own: a delta in the
   // editor's indices, or a reset — the field read again.
   const heard = (delta, event) => {
-    if (stopped || event.local) return;
+    if (isStopped || event.local) return;
     if (event.reset === true) return void reload();
     try {
       adapter.updateContents(delta);
@@ -398,7 +398,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   };
   const unsubscribe = adapter.onChange((delta) => {
     // Typed before the field was read: over contents the load replaces.
-    if (stopped || handle === null) return;
+    if (isStopped || handle === null) return;
     checkDelta('onChange', delta);
     try {
       handle.applyDelta(delta);
@@ -413,8 +413,8 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   // failure): nothing more is taken; what the editor typed is logged as the
   // handle closes.
   const halt = (reason = null) => {
-    if (stopped) return;
-    stopped = true;
+    if (isStopped) return;
+    isStopped = true;
     stopObserve();
     unsubscribe();
     if (handle !== null) void handle.close().catch(NOOP);
@@ -429,13 +429,13 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   // A first load that fails stops the binding: nothing would ever be taken from the editor.
   const ready = (async () => {
     const opened = await storage.openText(id, path, { source, window });
-    if (stopped) return void (await opened.close().catch(NOOP));
+    if (isStopped) return void (await opened.close().catch(NOOP));
     handle = opened;
     stopObserve = handle.observe(heard);
     // A flush not logged: the handle reads the field as announced and tells a reset (`heard`).
     handle.on('error', (error) => {
       // A stopped binding hears nothing more — the close's own flush included.
-      if (stopped) return;
+      if (isStopped) return;
       failures++;
       fail(error);
       if (failures >= MAX_FAILURES) halt(error);
@@ -461,14 +461,14 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     },
     /** Whether edits wait for the log. */
     get pending() {
-      return !stopped && handle !== null && handle.pending;
+      return !isStopped && handle !== null && handle.pending;
     },
     /** Whether the binding stopped — `stop()`, or failures in a row. */
     get stopped() {
-      return stopped;
+      return isStopped;
     },
     /** Settles once what the editor typed so far is logged (or could not be). */
-    flush: () => (stopped || handle === null ? Promise.resolve() : handle.flush().catch(NOOP)),
+    flush: () => (isStopped || handle === null ? Promise.resolve() : handle.flush().catch(NOOP)),
     stop: () => halt(),
   });
 };

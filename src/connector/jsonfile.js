@@ -22,7 +22,7 @@
 // drives share: the common headers on every request, an error with the status
 // for every answer that is not ok. Requires same.js and argument-errors.js only.
 
-const { same } = require('./same.js');
+const { isSame } = require('./same.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 const RETRIES = 3;
@@ -61,14 +61,14 @@ const jsonFile = (store, { poll = 0 } = {}) => {
     throw new ArgumentError('jsonFile(): store must have load() and save()');
   }
   if (!Number.isFinite(poll) || poll < 0) throw new ArgumentError('jsonFile(): poll must be a non-negative number');
-  const probes = typeof store.probe === 'function';
+  const canProbe = typeof store.probe === 'function';
   let etag = null;
   let file = empty();
-  let loaded = false;
+  let isLoaded = false;
 
   // The file as the store holds it now — not downloaded again where the ETag says it did not move.
   const refresh = async (force = false) => {
-    if (loaded && !force && probes && (await store.probe()) === etag) return;
+    if (isLoaded && !force && canProbe && (await store.probe()) === etag) return;
     const got = await store.load();
     if (got === null) {
       etag = null;
@@ -78,7 +78,7 @@ const jsonFile = (store, { poll = 0 } = {}) => {
       file = got.text === '' ? empty() : parse(got.text);
       etag = got.etag ?? null;
     }
-    loaded = true;
+    isLoaded = true;
   };
 
   return {
@@ -104,12 +104,12 @@ const jsonFile = (store, { poll = 0 } = {}) => {
         }
         return { documents, checkpoint: last };
       },
-      ...(poll > 0 && probes
+      ...(poll > 0 && canProbe
         ? {
             // A probe a timer asks (one at a time, the process not held open for it); a failure the next probe tells,
             // but a status that will not change (401, 403, 404) ends the stream: `END`, the connector's backoff after.
             stream(emit) {
-              let busy = false;
+              let isBusy = false;
               const probe = async () => {
                 try {
                   if ((await store.probe()) !== etag) emit('RESYNC');
@@ -122,11 +122,11 @@ const jsonFile = (store, { poll = 0 } = {}) => {
                     emit('END');
                   }
                 }
-                busy = false;
+                isBusy = false;
               };
               const timer = setInterval(() => {
-                if (busy) return;
-                busy = true;
+                if (isBusy) return;
+                isBusy = true;
                 void probe();
               }, poll);
               timer.unref?.();
@@ -137,24 +137,24 @@ const jsonFile = (store, { poll = 0 } = {}) => {
     },
     push: {
       async handler(rows) {
-        if (!loaded) await refresh();
+        if (!isLoaded) await refresh();
         for (let attempt = 0; ; attempt++) {
           const conflicts = [];
           const next = { seq: file.seq, docs: { ...file.docs } };
-          let changed = false;
+          let hasChanged = false;
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             const doc = file.docs[row.id];
             const current = doc === undefined || doc.deleted === true ? null : doc.data;
             // A probe is the document as the file holds it; a row that assumed another state the same, a conflict.
-            if (row.assumed === undefined || !same(current, row.assumed)) {
+            if (row.assumed === undefined || !isSame(current, row.assumed)) {
               conflicts.push(current === null ? { id: row.id, deleted: true } : { id: row.id, data: current });
               continue;
             }
             next.docs[row.id] = row.deleted ? { n: ++next.seq, deleted: true } : { n: ++next.seq, data: row.data };
-            changed = true;
+            hasChanged = true;
           }
-          if (!changed) return conflicts;
+          if (!hasChanged) return conflicts;
           try {
             const saved = await store.save(JSON.stringify(next), etag);
             etag = saved?.etag ?? null;

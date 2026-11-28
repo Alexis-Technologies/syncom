@@ -223,8 +223,9 @@ const compileField = (path, condition, depth = 0) => {
       }
       tests.push((value) => Array.isArray(value) && value.length === expected);
     } else if (op === '$mod') {
-      const ok = Array.isArray(expected) && expected.length === 2 && Number.isFinite(expected[0]) && expected[0] !== 0;
-      if (!ok || !Number.isFinite(expected[1])) throw new ArgumentError('select(): $mod takes [divisor, remainder]');
+      const isOk =
+        Array.isArray(expected) && expected.length === 2 && Number.isFinite(expected[0]) && expected[0] !== 0;
+      if (!isOk || !Number.isFinite(expected[1])) throw new ArgumentError('select(): $mod takes [divisor, remainder]');
       const divisor = expected[0];
       const remainder = expected[1];
       tests.push((value) => typeof value === 'number' && value % divisor === remainder);
@@ -501,8 +502,8 @@ class Cursor {
    * no edge to page by. `offset` does not apply from here.
    */
   after(next) {
-    const valid = isObject(next) && Array.isArray(next.keys) && typeof next.id === 'string';
-    if (!valid || next.keys.length !== this.#order.length) {
+    const isValid = isObject(next) && Array.isArray(next.keys) && typeof next.id === 'string';
+    if (!isValid || next.keys.length !== this.#order.length) {
       throw new ArgumentError('after() takes the next of a page()');
     }
     if (this.#ranked()) throw new ArgumentError('after(): a $text query without an order has no edge to page by');
@@ -659,9 +660,9 @@ class Cursor {
    * targets per field per page. A field that is no declared reference is a TypeError.
    */
   populate(fields) {
-    let valid = Array.isArray(fields) && fields.length > 0;
-    for (let i = 0; valid && i < fields.length; i++) valid = typeof fields[i] === 'string';
-    if (!valid) throw new ArgumentError('populate() takes an array of field names');
+    let isValid = Array.isArray(fields) && fields.length > 0;
+    for (let i = 0; isValid && i < fields.length; i++) isValid = typeof fields[i] === 'string';
+    if (!isValid) throw new ArgumentError('populate() takes an array of field names');
     const def = this.#source.definition?.(this.#entity) ?? null;
     for (let i = 0; i < fields.length; i++) {
       if (def === null || def.refs === null || !Object.hasOwn(def.refs, fields[i])) {
@@ -847,7 +848,7 @@ class Cursor {
     if (this.#source.ready !== undefined) await this.#source.ready();
     const { candidates, ids, row, load, scan } = this.#source;
     const made = this.#plan();
-    const ordered = needsRows && this.#order.length > 0;
+    const isOrdered = needsRows && this.#order.length > 0;
     const wanted = this.#offset + limit;
     // By the plan: an index scanned in its order, the posting lists, or every record of the collection.
     const scanned = made.scan === 'index' ? scan(this.#entity, made, made.sortedByIndex ? this.#after : null) : null;
@@ -860,13 +861,13 @@ class Cursor {
     const sealedSet = hasSealed ? new Set(sealed) : null;
     // Sorted by the index already (a key that holds arrays is not): enough rows is the window, read as
     // far as it and no further.
-    const byIndex = needsRows && scanned !== null && scanned.sorted && made.sortedByIndex;
-    const merged = byIndex && hasSealed;
-    const enough = needsRows && (!ordered || byIndex) ? wanted : Infinity;
-    const windowed = enough !== Infinity && !byIndex && !this.#ranked();
+    const isByIndex = needsRows && scanned !== null && scanned.sorted && made.sortedByIndex;
+    const merged = isByIndex && hasSealed;
+    const enough = needsRows && (!isOrdered || isByIndex) ? wanted : Infinity;
+    const isWindowed = enough !== Infinity && !isByIndex && !this.#ranked();
     let next = null;
-    let byId = false;
-    if (scanned !== null && !windowed && (!hasSealed || merged)) next = scanned.next;
+    let isById = false;
+    if (scanned !== null && !isWindowed && (!hasSealed || merged)) next = scanned.next;
     else {
       let found =
         scanned !== null ? drained(scanned.next) : (candidates(this.#entity, this.#query) ?? ids(this.#entity));
@@ -875,13 +876,13 @@ class Cursor {
       // order without keys — so what it stops at is the window a run of every candidate would give: a
       // scan's ids come in key order and a posting set in none, both are sorted by id first; the
       // collection's list is in id order already.
-      if (windowed && (scanned !== null || !Array.isArray(found) || hasSealed)) {
+      if (isWindowed && (scanned !== null || !Array.isArray(found) || hasSealed)) {
         found = [...found];
         found.sort();
       }
-      byId = windowed && !ordered;
+      isById = isWindowed && !isOrdered;
       // After a page's edge, by id: the first id above it.
-      const start = byId && this.#after !== null ? aboveId(found, this.#after.id) : 0;
+      const start = isById && this.#after !== null ? aboveId(found, this.#after.id) : 0;
       next = pullOf(found, start);
     }
     // The indexed equalities the index did not decide: their posting lists, tested before a record is read.
@@ -910,7 +911,8 @@ class Cursor {
     // The rows go into the sink given (`nearest()`'s), else a TopK where one page of an order no index serves is
     // wanted, else every row.
     const sink =
-      into ?? (ordered && !byIndex && wanted !== Infinity ? new TopK(compareFully(this.#order), wanted) : new Every());
+      into ??
+      (isOrdered && !isByIndex && wanted !== Infinity ? new TopK(compareFully(this.#order), wanted) : new Every());
     // From after the edge of the page before, where there is one (the scan or the id seek took it already where
     // the rows come in the result's order; the check stays for a TopK).
     const edge = this.#after === null ? null : this.#edge();
@@ -945,13 +947,13 @@ class Cursor {
       }
       sink.push(candidate);
     };
-    const inOrder = sink instanceof TopK || byIndex || byId;
+    const isInOrder = sink instanceof TopK || isByIndex || isById;
     // What a run answers: the sink's rows, the sealed rows not laid yet after them while the window has room.
     const answer = () => {
       if (sealedRows !== null) {
         while (laid < sealedRows.length && sink.size < enough) sink.push(sealedRows[laid++]);
       }
-      return { rows: sink.rows, sorted: inOrder };
+      return { rows: sink.rows, sorted: isInOrder };
     };
     if (this.#covered(needsRows)) {
       for (let id = next(); id !== null && sink.size < enough; id = next()) {
@@ -1047,8 +1049,8 @@ class Cursor {
   async count() {
     if (this.#source.ready !== undefined) await this.#source.ready();
     const made = this.#plan();
-    const decided = made.scan === 'index' && !made.residual && made.narrow.length === 0 && this.#filter === null;
-    if (decided && (made.prefix.length > 0 || made.range !== null)) {
+    const isDecided = made.scan === 'index' && !made.residual && made.narrow.length === 0 && this.#filter === null;
+    if (isDecided && (made.prefix.length > 0 || made.range !== null)) {
       const scanned = this.#source.scan(this.#entity, made, null);
       if (scanned.sorted) return scanned.estimate + (await this.#sealedMatches());
     }

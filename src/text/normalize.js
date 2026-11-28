@@ -154,8 +154,8 @@ const normalizeJson = (raw) => {
   const vals = normalizeRegister(raw.vals, isJson);
   if (vals) seq.vals = vals;
   if (kind === 't' && !normalizeMarks(raw, seq)) return null;
-  const empty = count.runs === 0 && !seq.cuts && !seq.ext && !seq.marks && !seq.pos && !seq.vals;
-  return empty ? null : seq;
+  const isEmpty = count.runs === 0 && !seq.cuts && !seq.ext && !seq.marks && !seq.pos && !seq.vals;
+  return isEmpty ? null : seq;
 };
 
 // The newest stamp a plain block holds — its runs, registers and marks.

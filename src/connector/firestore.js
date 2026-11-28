@@ -26,7 +26,7 @@
 // behind it by a writer that sets the stamp field itself is pulled after all
 // (lookback.js). Requires same.js, lookback.js only.
 
-const { same } = require('./same.js');
+const { isSame } = require('./same.js');
 const { checkLookback, lookbackPull } = require('./lookback.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -194,7 +194,7 @@ const firestore = ({
         const current = held(snaps[i]);
         const stands = current === null ? { id: row.id, deleted: true } : { id: row.id, data: current };
         // A probe is the document as it stands; a row that assumed another state the same, a conflict.
-        if (row.assumed === undefined || !same(current, row.assumed)) {
+        if (row.assumed === undefined || !isSame(current, row.assumed)) {
           answers.push(stands);
           continue;
         }
@@ -221,7 +221,7 @@ const firestore = ({
         ? {
             stream(emit) {
               const newest = sdk.query(collection, sdk.orderBy(stampField, 'desc'), sdk.limit(1));
-              let stopped = false;
+              let isStopped = false;
               const off = sdk.onSnapshot(
                 newest,
                 (snapshot) => {
@@ -229,11 +229,11 @@ const firestore = ({
                 },
                 // The listener erring is over: the connector follows again after a backoff.
                 () => {
-                  if (!stopped) emit('END');
+                  if (!isStopped) emit('END');
                 },
               );
               return () => {
-                stopped = true;
+                isStopped = true;
                 off();
               };
             },

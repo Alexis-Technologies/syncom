@@ -2905,7 +2905,7 @@
         },
         "malformed": {
           "mark": "✅",
-          "text": "`wellFormed` before anything is read; counted `malformed`, never logged or relayed",
+          "text": "`isWellFormed` before anything is read; counted `malformed`, never logged or relayed",
           "source": "src/shape.js:60-77; src/apply.js:159-172",
           "detail": "Checked by running: an origin with `@`, an id with `../` and a stamp three days ahead were all counted malformed; payloads are `applyOp`'s and taken as no-ops when garbage."
         },

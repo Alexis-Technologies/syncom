@@ -75,7 +75,7 @@ const same = (a, b) => a === b || deepEqual(a, b);
 
 // Whether `value` is what a field reading `held` could read as: a number where a counter was, a string a text,
 // an array a set, a list or a tree. A value of another type is laid as a register.
-const fits = (held, value) =>
+const isFit = (held, value) =>
   typeof value === typeof held &&
   Array.isArray(value) === Array.isArray(held) &&
   (typeof value !== 'number' || Number.isFinite(value));
@@ -129,20 +129,20 @@ const migrateRecord = async (core, id, entry, options, result = null) => {
     if (kind !== undefined && kind !== 'register' && !parents.has(name)) renamable.push([name, kind]);
   }
   const data = {};
-  let wrote = false;
+  let hasWritten = false;
   const laid = [];
   const keys = Object.keys(view);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     const value = view[key];
     if (value === undefined) continue;
-    const held = Object.hasOwn(raw, key);
-    if (held && same(raw[key], value)) continue;
+    const hasKey = Object.hasOwn(raw, key);
+    if (hasKey && same(raw[key], value)) continue;
     let kind = 'register';
     let from = null;
-    if (held) {
+    if (hasKey) {
       const was = core.kindOf(entry, key);
-      if (was !== undefined && was !== 'register' && !parents.has(key) && fits(raw[key], value)) kind = was;
+      if (was !== undefined && was !== 'register' && !parents.has(key) && isFit(raw[key], value)) kind = was;
     } else {
       // A new name that reads exactly as a removed one did is that field renamed: its kind comes along.
       for (let j = 0; j < renamable.length; j++) {
@@ -155,19 +155,19 @@ const migrateRecord = async (core, id, entry, options, result = null) => {
     }
     if (kind === 'register') {
       data[key] = value;
-      wrote = true;
+      hasWritten = true;
       continue;
     }
     // A set, a list, a text or a tree that reads empty is laid by no op: the field is left out, as one never
     // written (a register in its place would refuse the kind's next op on this record alone).
     const ops = layOf(plugins, kind, key, value, from);
-    if (held || ops.length > 0) unset.push(key);
+    if (hasKey || ops.length > 0) unset.push(key);
     for (let j = 0; j < ops.length; j++) laid.push(ops[j]);
     if (ops.length > 0 && result !== null) result[`${kind}s`] = (result[`${kind}s`] ?? 0) + 1;
   }
   const payload = {};
   if (unset.length > 0) payload.value = unset;
-  if (wrote) payload.data = data;
+  if (hasWritten) payload.data = data;
   await core.commit('version', id, payload, options);
   for (let i = 0; i < laid.length; i++) await core.commit(laid[i][0], id, laid[i][1], options);
 };

@@ -22,7 +22,7 @@
 // that far before its checkpoint — a document that became visible behind it
 // is pulled after all (lookback.js). Requires same.js, lookback.js only.
 
-const { same } = require('./same.js');
+const { isSame } = require('./same.js');
 const { checkLookback, lookbackPull } = require('./lookback.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -156,7 +156,7 @@ const appwrite = ({
           const doc = current.get(row.id);
           const data = doc === undefined || doc[deletedField] === true ? null : strip(doc);
           // A probe is the document as it stands; a row that assumed another state the same, a conflict.
-          if (row.assumed === undefined || !same(data, row.assumed)) {
+          if (row.assumed === undefined || !isSame(data, row.assumed)) {
             conflicts.push(doc === undefined ? { id: row.id, deleted: true } : documentOf(doc));
             continue;
           }

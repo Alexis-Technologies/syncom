@@ -47,8 +47,8 @@ const floorOf = (meta, field) => {
  * lacks reads as 0.
  */
 const compareVectors = (a = {}, b = {}) => {
-  let ahead = false;
-  let behind = false;
+  let isAhead = false;
+  let isBehind = false;
   // Every key of `a`, then the keys of `b` that `a` lacks.
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
@@ -57,12 +57,12 @@ const compareVectors = (a = {}, b = {}) => {
     if (i >= keysA.length && Object.hasOwn(a, key)) continue;
     const x = a[key] ?? 0;
     const y = b[key] ?? 0;
-    if (x > y) ahead = true;
-    else if (x < y) behind = true;
+    if (x > y) isAhead = true;
+    else if (x < y) isBehind = true;
   }
-  if (ahead && behind) return undefined;
-  if (ahead) return 1;
-  return behind ? -1 : 0;
+  if (isAhead && isBehind) return undefined;
+  if (isAhead) return 1;
+  return isBehind ? -1 : 0;
 };
 
 // A peer's vector is the peer's word: its own keys alone, a seq a safe
@@ -119,10 +119,10 @@ const keyScope = (key) => {
 const seqAt = (vector, key) => (Object.hasOwn(vector, key) ? vector[key] : 0);
 
 // Whether an op is news to a node holding `vector`.
-const vectorHas = (vector, op) => seqAt(vector, opKey(op)) >= op.seq;
+const hasInVector = (vector, op) => seqAt(vector, opKey(op)) >= op.seq;
 
 // The op is the next one expected from its origin in its scope.
-const vectorNext = (vector, op) => seqAt(vector, opKey(op)) + 1 === op.seq;
+const isNextInVector = (vector, op) => seqAt(vector, opKey(op)) + 1 === op.seq;
 
 // Mutates: records that `op` has been applied.
 const vectorAdvance = (vector, op) => {
@@ -171,8 +171,8 @@ module.exports = {
   isBootstrapOp,
   opKey,
   keyScope,
-  vectorHas,
-  vectorNext,
+  hasInVector,
+  isNextInVector,
   vectorAdvance,
   formatEventId,
   parseEventId,

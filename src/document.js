@@ -143,17 +143,17 @@ class Document extends Emitter {
     for (let i = 0; i < keys.length; i++) {
       if (keys[i].includes('/')) return false;
     }
-    let added = false;
+    let hasAdded = false;
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i];
       if (!Object.hasOwn(data, key)) {
         delete this.#data[key];
         continue;
       }
-      if (!Object.hasOwn(this.#data, key)) added = true;
+      if (!Object.hasOwn(this.#data, key)) hasAdded = true;
       this.#data[key] = this.#own(key, data[key]);
     }
-    if (added) this.#defineProperties();
+    if (hasAdded) this.#defineProperties();
     return true;
   }
 

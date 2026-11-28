@@ -29,7 +29,7 @@
 const { diffViews } = require('../patch.js');
 const { Emitter } = require('../emitter.js');
 const { PLUGINS, LISTEN } = require('../symbols.js');
-const { under } = require('../paths.js');
+const { isUnder } = require('../paths.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 const WHOLE = new Set(['write', 'delete', 'merge', 'purge']);
@@ -62,7 +62,7 @@ const typesAround = (conflicts, field) => {
   for (const entry of conflicts) {
     const other = entry[0];
     const types = entry[1];
-    if (other !== field && !under(other, field) && !under(field, other)) continue;
+    if (other !== field && !isUnder(other, field) && !isUnder(field, other)) continue;
     out ??= new Set();
     for (const type of types) out.add(type);
   }
@@ -138,7 +138,7 @@ const keepPatches = (patches, loose, conflicts, kept) => {
 // Whether a field is one of the tracked `paths`, or hangs under one.
 const tracked = (field, paths) => {
   for (let i = 0; i < paths.length; i++) {
-    if (field === paths[i] || under(field, paths[i])) return true;
+    if (field === paths[i] || isUnder(field, paths[i])) return true;
   }
   return false;
 };
@@ -179,7 +179,7 @@ const reaches = (changes, paths) => {
     if (field === undefined) continue;
     for (let j = 0; j < paths.length; j++) {
       const path = paths[j];
-      if (field === path || under(field, path) || under(path, field)) return true;
+      if (field === path || isUnder(field, path) || isUnder(path, field)) return true;
     }
   }
   return false;
@@ -308,7 +308,7 @@ class UndoManager extends Emitter {
   #unpin = null;
   // Takes the manager's two listeners off the storage: the closures that call its methods, made once at the start.
   #unlisten = null;
-  #stopped = false;
+  #isStopped = false;
 
   constructor(storage, options) {
     super();
@@ -363,7 +363,7 @@ class UndoManager extends Emitter {
   }
 
   #commit(event) {
-    if (this.#stopped) return;
+    if (this.#isStopped) return;
     const { op, seq } = event;
     // The manager's own ops: what an undo or a redo commits is the step
     // of the other stack.
@@ -383,7 +383,7 @@ class UndoManager extends Emitter {
     let step = top;
     // The oldest seq a step holds moves only when a step leaves: a commit
     // adds the newest seq there is — no walk of the stacks per keystroke.
-    let left = this.#redo.length > 0;
+    let hasRedo = this.#redo.length > 0;
     // The open group takes everything; a transaction's commits are one
     // step; else commits within the interval of the step's first join it.
     if (this.#grouping > 0 && this.#grouped !== null) step = this.#grouped;
@@ -396,13 +396,13 @@ class UndoManager extends Emitter {
       this.#undo.push(step);
       while (this.#undo.length > this.#options.limit) {
         this.#undo.shift();
-        left = true;
+        hasRedo = true;
       }
       if (this.#grouping > 0) this.#grouped = step;
     }
     this.#record(step, event);
     if (this.#redo.length > 0) this.#redo = [];
-    if (left || this.#oldestSeq === Infinity) this.#refreshOldest();
+    if (hasRedo || this.#oldestSeq === Infinity) this.#refreshOldest();
     if (this.listenerCount('push') > 0) {
       this.#tell('push', { direction: 'undo', records: step.records.size, step: stepView(step) });
     }
@@ -632,8 +632,8 @@ class UndoManager extends Emitter {
 
   /** Stops listening and lets the log compact; the stacks are dropped. */
   stop() {
-    if (this.#stopped) return;
-    this.#stopped = true;
+    if (this.#isStopped) return;
+    this.#isStopped = true;
     this.#unlisten();
     this.#unpin();
     this.#undo = [];

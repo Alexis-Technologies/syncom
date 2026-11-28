@@ -31,7 +31,7 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 // held to (src/apply.js).
 
 const { formatEventId, parseEventId, vectorAdvance, opKey } = require('./vector.js');
-const { GLOBAL_SCOPE, inScope } = require('./scope.js');
+const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
 const { scrubOp } = require('./header.js');
 const { fileOf, readFile, segmentOf, readSegment } = require('./files/journal.js');
@@ -53,7 +53,7 @@ const fpAt = (fps, byIndex, i, op) => {
   return byIndex ? fps[i] : fps.get(op);
 };
 
-const appliedHere = (entry, version) =>
+const isAppliedHere = (entry, version) =>
   !entry.skipped || (entry.held !== undefined && version !== null && entry.held <= version);
 
 class OpLog {
@@ -87,7 +87,7 @@ class OpLog {
   #droppedTs = 0;
   // Whether the open lost entries it could not read (the store says), and
   // the groups whose write failed since this open: what `stats().log` says.
-  #lost = false;
+  #isLost = false;
   #appendFailures = 0;
   // Entries compaction keeps whatever the retention says (see `retain`),
   // and whatever a reader pinned for the time being (see `pin`).
@@ -100,7 +100,7 @@ class OpLog {
   // its way to disk: appends that come while one is written join the next,
   // which goes as one file once the first is down — group commit.
   #group = null;
-  #flushing = false;
+  #isFlushing = false;
   // Open files whose records may not be written yet: first seq → { first,
   // last, left } with `left` the seqs not yet marked applied — kept in
   // first-seq order, so the oldest is the first value. Only under
@@ -118,7 +118,7 @@ class OpLog {
   #onRoll = null;
   #onFail = null;
   // Set by `readOnly()`: the medium refuses, close() writes nothing.
-  #frozen = false;
+  #isFrozen = false;
 
   constructor(basePath, options = {}) {
     this.#log = options.logger ?? null;
@@ -165,7 +165,7 @@ class OpLog {
       // Without an index everything the medium holds is retained from its first entry.
       this.#floor = loaded.floor;
     }
-    this.#lost = loaded.lost;
+    this.#isLost = loaded.lost;
     // The entries, sorted and unique (the store read them from segments and
     // open files alike): the vector, the clock, the index and the prints move
     // with each; the streams are made from the sorted entries, once.
@@ -182,7 +182,7 @@ class OpLog {
     // Entries this open could not read, or an incarnation that starts above
     // seq 1 without an index to say what it dropped: as good as compacted,
     // up to the newest stamp known.
-    if (this.#lost || (!index && this.#floor > 1)) this.#droppedTs = Math.max(this.#droppedTs, this.#latestTs);
+    if (this.#isLost || (!index && this.#floor > 1)) this.#droppedTs = Math.max(this.#droppedTs, this.#latestTs);
     if (!index) {
       // Every subscriber of this node will be told to bootstrap: worth a
       // line when there was a log here, a whisper for a brand-new one.
@@ -541,7 +541,7 @@ class OpLog {
     const group = (this.#group ??= this.#newGroup());
     // The fingerprints by op: an array beside `ops` (what `link` hands back),
     // or a map (a peer's page, of which some ops are taken).
-    const byIndex = Array.isArray(fps);
+    const isByIndex = Array.isArray(fps);
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i];
       const seq = this.#next++;
@@ -550,7 +550,7 @@ class OpLog {
       // Logged as a scrub leaves it (the caller took the payload): no rewrite to come.
       if (scrubbed?.has(op)) entry.scrubbed = true;
       if (held?.has(op)) entry.held = held.get(op);
-      const fp = fpAt(fps, byIndex, i, op);
+      const fp = fpAt(fps, isByIndex, i, op);
       entries.push(entry);
       group.entries.push(entry);
       // The header texts a writer made (`link`): the group's line takes them as they are.
@@ -639,13 +639,13 @@ class OpLog {
   // The groups go one after another, through the same lane as a scrub or a
   // roll, until none is left to write.
   #schedule() {
-    if (this.#flushing) return;
-    this.#flushing = true;
+    if (this.#isFlushing) return;
+    this.#isFlushing = true;
     const drain = async () => {
       try {
         while (this.#group !== null) await this.#flushGroup();
       } finally {
-        this.#flushing = false;
+        this.#isFlushing = false;
       }
     };
     // `#flushGroup` settles every group it takes; what could still throw
@@ -827,9 +827,9 @@ class OpLog {
       const oldest = segments[0];
       const overOps = ops ? this.#entries.length - oldest.count >= ops : false;
       const lastTs = this.#entryAt(oldest.to)?.op?.ts ?? Infinity;
-      const overAge = cutoff !== null && lastTs < cutoff;
+      const isOverAge = cutoff !== null && lastTs < cutoff;
       const tooMany = ops ? this.#entries.length > ops : false;
-      if (!(tooMany && overOps) && !overAge) break;
+      if (!(tooMany && overOps) && !isOverAge) break;
       if (this.#keeps(oldest.to)) break;
       for (const entry of this.#entries) {
         if (entry.seq > oldest.to) break;
@@ -978,17 +978,17 @@ class OpLog {
    */
   advance(vector) {
     return this.#serialize(async () => {
-      let moved = false;
+      let hasMoved = false;
       const keys = Object.keys(vector);
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
         const seq = vector[key];
         if (Number.isSafeInteger(seq) && (this.#vector[key] ?? 0) < seq) {
           this.#vector[key] = seq;
-          moved = true;
+          hasMoved = true;
         }
       }
-      if (moved) await this.#writeIndex();
+      if (hasMoved) await this.#writeIndex();
     });
   }
 
@@ -1044,18 +1044,18 @@ class OpLog {
       const id = ids[k];
       const seqs = this.#byId.get(id);
       if (seqs === undefined) continue;
-      const torn = this.#torn.has(id);
+      const isTorn = this.#torn.has(id);
       for (const seq of seqs) {
         const entry = this.#entryAt(seq);
         if (!entry) continue;
-        const skipping = skip && entry.skipped !== true;
-        if (skipping) entry.skipped = true;
+        const isSkipping = skip && entry.skipped !== true;
+        if (isSkipping) entry.skipped = true;
         if (!entry.scrubbed) {
           scrubOp(entry.op);
           entry.scrubbed = true;
           fresh++;
           taken.push(seq);
-        } else if (torn || skipping) taken.push(seq);
+        } else if (isTorn || isSkipping) taken.push(seq);
       }
     }
     if (taken.length === 0) return 0;
@@ -1109,7 +1109,7 @@ class OpLog {
       last = entry.seq;
       // An op without a scope (or scoped '*') is global and reaches every
       // subscriber; a scoped one only those who asked for that scope.
-      if (!inScope(entry.op.scope ?? GLOBAL_SCOPE, scopes)) continue;
+      if (!isInScope(entry.op.scope ?? GLOBAL_SCOPE, scopes)) continue;
       entries.push(entry);
     }
     return { entries, last };
@@ -1164,13 +1164,13 @@ class OpLog {
    */
   readOnly(store) {
     this.#store = store;
-    this.#frozen = true;
+    this.#isFrozen = true;
   }
 
   /** Seals what can be sealed and writes the index: a reopen after a clean close replays nothing it need not. */
   close() {
     return this.#serialize(async () => {
-      if (this.#frozen) return;
+      if (this.#isFrozen) return;
       await this.#roll();
       await this.#writeIndex();
     });
@@ -1182,7 +1182,7 @@ class OpLog {
 // repair and a version of the past read the log by.
 module.exports = {
   OpLog,
-  appliedHere,
+  isAppliedHere,
   // A log file's text, written and read, and a segment's (src/files/journal.js): for the tests that alter one.
   fileOf,
   readFile,

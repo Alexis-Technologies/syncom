@@ -291,7 +291,7 @@ const WHOLE = new Set(['write', 'delete', 'purge', 'merge']);
 // this node reads through the lens. Left so, the op would leave it of that version, and the lens — run over the
 // record and the op's fields at once — would read the op's fields over (`name: title` over the new `name`).
 // (A `version` op is the migration itself: `commitIn` never migrates for one, nor twice.)
-const stale = (core, type, current) =>
+const isStale = (core, type, current) =>
   core.upgrade !== null &&
   !WHOLE.has(type) &&
   current !== null &&
@@ -406,7 +406,7 @@ const validateLocal = async (core, op, current, visible, ctx, unchecked = false)
 
 // One reading of a record: the same object, or the same data and meta — the
 // cache holds an entry's data and meta in an object of its own (EntryStore.hold).
-const sameEntry = (a, b) =>
+const isSameEntry = (a, b) =>
   a === b || (a !== null && b !== null && !a.encrypted && !b.encrypted && a.data === b.data && a.meta === b.meta);
 
 // Whether a write of `type` to `entry` is checked beyond the op: a validator, unique keys.
@@ -748,16 +748,16 @@ const prepare = async (core, type, id, payload, options) => {
   // The hook context — what beforeWrite and afterWrite are handed — is made
   // only where one of them is set; null otherwise.
   const { beforeWrite, afterWrite } = core.hooks;
-  const hooked = beforeWrite !== null || afterWrite !== null;
-  const whole = type === 'write' || type === 'set' || type === 'version';
+  const isHooked = beforeWrite !== null || afterWrite !== null;
+  const isWhole = type === 'write' || type === 'set' || type === 'version';
   // The record as the application reads it — its paths composed — for the
   // hooks, a write's `$type` and a set's validator (a migration's registers
   // are folded as a set's); the op model keeps the paths apart.
-  const visible = visibleOf(core, current, hooked || whole);
+  const visible = visibleOf(core, current, isHooked || isWhole);
   // An actor function is awaited; a given actor, or none, is read at once.
   let who = core.actorOf(actor);
   if (who !== null && typeof who === 'object') who = await who;
-  const ctx = hooked
+  const ctx = isHooked
     ? { type, id, ...payload, current: visible, encrypted: sealed, source, via, from, v: core.version, actor: who }
     : null;
   if (beforeWrite !== null) payload = await replaced(core, type, payload, ctx);
@@ -935,7 +935,7 @@ const coalesced = (core, op, made, current) => {
 // (LOG-11, TXN-3); answers whether it did.
 const grown = (before, op, made, coalesce) => {
   const a = before.op;
-  if (!continues(a, op)) return false;
+  if (!isContinuation(a, op)) return false;
   const value = coalesce(a, op);
   if (value === null) return false;
   a.value = value;
@@ -946,7 +946,7 @@ const grown = (before, op, made, coalesce) => {
 
 // `op` is the next op of `a`'s stream on `a`'s record and field, made by
 // the same actor under the same version and message: what may be one op.
-const continues = (a, op) =>
+const isContinuation = (a, op) =>
   a.id === op.id &&
   a.key === op.key &&
   a.seq === op.seq - 1 &&
@@ -1208,7 +1208,7 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     // rewrote laid after it — unchecked, the op after them is what the validator sees — then this op over it.
     // The ops after it in the transaction find it of this version.
     if (type === 'version') versioned.add(id);
-    else if (!versioned.has(id) && stale(core, type, current)) {
+    else if (!versioned.has(id) && isStale(core, type, current)) {
       await core.upgrade(tx, id, current, { actor: given.actor, [UNCHECKED]: true });
     }
     const made = await tracedPrepare(tx, type, id, payload, given);
@@ -1260,7 +1260,7 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     // beforeWrite may refuse a keystroke as it would a call; it replaces no data here.
     if (core.hooks.beforeWrite !== null) await core.hook('beforeWrite', ctx);
     const applied =
-      made !== undefined && sameEntry(made.from, current) && !validates(core, made.entry, type)
+      made !== undefined && isSameEntry(made.from, current) && !validates(core, made.entry, type)
         ? made
         : await validateLocal(tx, op, current, null, ctx);
     if (applied === null) return null;
@@ -1332,11 +1332,11 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     let failed = null;
     for (let i = 0; i < count; i++) {
       const { op, entry, ctx, before, previous } = items[i];
-      const last = newestOf.get(op.id) === i;
+      const isLast = newestOf.get(op.id) === i;
       const committed = { seq: positions[i], before, previous, txn: positions[0] };
-      const delta = last ? deltas.get(op.id) : null;
+      const delta = isLast ? deltas.get(op.id) : null;
       try {
-        await announce(core, op, entry, delta, ctx, source, null, committed, items[i].changes, last);
+        await announce(core, op, entry, delta, ctx, source, null, committed, items[i].changes, isLast);
       } catch (error) {
         failed ??= error;
       }
@@ -1409,7 +1409,7 @@ const commitOne = (core, type, id, payload, options) => {
 // expectation no longer holds, an unset of nothing — throws the transaction away, the migration with it. (Inside
 // a transaction of the caller's, an op that makes nothing leaves the migration in it: a record of this version.)
 const upgrading = async (core, type, id, payload, options) => {
-  if (!stale(core, type, await core.current(id))) return commitOne(core, type, id, payload, options);
+  if (!isStale(core, type, await core.current(id))) return commitOne(core, type, id, payload, options);
   const { actor, source = null, message } = options;
   let made = null;
   try {

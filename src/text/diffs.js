@@ -218,10 +218,10 @@ const compact = (entry, field, kind) => {
 // slots ride on the runs, and its marks are laid after them.
 const migrate = (kind, key, value, from = null) => {
   if (value.length === 0) return [];
-  const moved = kind === 'text' && from !== null;
-  const context = moved ? { to: { embeds: { [key]: values(from.entry, from.field) ?? [] } } } : undefined;
+  const hasMoved = kind === 'text' && from !== null;
+  const context = hasMoved ? { to: { embeds: { [key]: values(from.entry, from.field) ?? [] } } } : undefined;
   const patches = recreate(key, kind, value, context);
-  if (moved) {
+  if (hasMoved) {
     const marks = compact(from.entry, from.field, kind);
     for (let i = 0; i < marks.length; i++) patches.push({ ...marks[i], field: key });
   }

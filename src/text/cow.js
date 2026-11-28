@@ -80,9 +80,9 @@ const removeAt = (list, at) => {
 };
 
 const setIn = (node, pair, depth, owner) => {
-  const mine = owner !== 0 && node.owner === owner;
+  const isMine = owner !== 0 && node.owner === owner;
   if (node instanceof Bucket) {
-    const pairs = mine ? node.pairs : node.pairs.slice();
+    const pairs = isMine ? node.pairs : node.pairs.slice();
     let i = 0;
     while (i < pairs.length && pairs[i].key < pair.key) i++;
     if (i < pairs.length && pairs[i].key === pair.key) pairs[i] = pair;
@@ -90,11 +90,11 @@ const setIn = (node, pair, depth, owner) => {
       insertAt(pairs, i, pair);
       grown = 1;
     }
-    return mine ? node : new Bucket(pairs, owner);
+    return isMine ? node : new Bucket(pairs, owner);
   }
   const bit = 1 << ((pair.hash >>> (depth * BITS)) & MASK);
   const index = popcount(node.bitmap & (bit - 1));
-  const slots = mine ? node.slots : node.slots.slice();
+  const slots = isMine ? node.slots : node.slots.slice();
   let { bitmap } = node;
   if ((bitmap & bit) === 0) {
     insertAt(slots, index, pair);
@@ -109,7 +109,7 @@ const setIn = (node, pair, depth, owner) => {
       grown = 1;
     }
   }
-  if (!mine) return new Branch(bitmap, slots, owner);
+  if (!isMine) return new Branch(bitmap, slots, owner);
   node.bitmap = bitmap;
   return node;
 };
@@ -126,16 +126,16 @@ const set = (map, key, value, owner) => {
 };
 
 const removeIn = (node, key, hash, depth, owner) => {
-  const mine = owner !== 0 && node.owner === owner;
+  const isMine = owner !== 0 && node.owner === owner;
   if (node instanceof Bucket) {
     let i = 0;
     while (i < node.pairs.length && node.pairs[i].key !== key) i++;
     if (i === node.pairs.length) return node;
     grown = -1;
     if (node.pairs.length === 1) return null;
-    const pairs = mine ? node.pairs : node.pairs.slice();
+    const pairs = isMine ? node.pairs : node.pairs.slice();
     removeAt(pairs, i);
-    return mine ? node : new Bucket(pairs, owner);
+    return isMine ? node : new Bucket(pairs, owner);
   }
   const bit = 1 << ((hash >>> (depth * BITS)) & MASK);
   if ((node.bitmap & bit) === 0) return node;
@@ -150,14 +150,14 @@ const removeIn = (node, key, hash, depth, owner) => {
     next = removeIn(slot, key, hash, depth + 1, owner);
     if (next === slot) return node;
   }
-  const slots = mine ? node.slots : node.slots.slice();
+  const slots = isMine ? node.slots : node.slots.slice();
   let { bitmap } = node;
   if (next === null) {
     removeAt(slots, index);
     bitmap &= ~bit;
     if (slots.length === 0 && depth > 0) return null;
   } else slots[index] = next;
-  if (!mine) return new Branch(bitmap, slots, owner);
+  if (!isMine) return new Branch(bitmap, slots, owner);
   node.bitmap = bitmap;
   return node;
 };

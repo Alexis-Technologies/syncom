@@ -30,7 +30,7 @@ class UploadQueue {
   // By node url: a Map digest → `{ id, name, waiting }`, in the order noted.
   #nodes = new Map();
   #saving = Promise.resolve();
-  #queued = false;
+  #isQueued = false;
 
   /** `kv` the database's; `frozen()` says whether nothing may be written (a database that turned read-only). */
   constructor(kv, logger, frozen) {
@@ -119,13 +119,13 @@ class UploadQueue {
   }
 
   #save() {
-    if (this.#queued || this.#frozen()) return;
-    this.#queued = true;
+    if (this.#isQueued || this.#frozen()) return;
+    this.#isQueued = true;
     this.#saving = this.#saving.then(() => this.#write());
   }
 
   async #write() {
-    this.#queued = false;
+    this.#isQueued = false;
     const nodes = Object.create(null);
     for (const pair of this.#nodes) {
       const url = pair[0];

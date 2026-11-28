@@ -205,13 +205,13 @@ const atRest = (target, options = {}) => {
  * writes in two places. Open the database at its new place with `atRest(…, to)`.
  */
 const rotateAtRest = async (target, { path, from, to, into, batch } = {}) => {
-  const overBackend = target !== null && typeof target === 'object' && !isEngine(target) && 'fsi' in target;
-  if (!overBackend && !isEngine(target)) {
+  const isOverBackend = target !== null && typeof target === 'object' && !isEngine(target) && 'fsi' in target;
+  if (!isOverBackend && !isEngine(target)) {
     throw new ArgumentError('rotateAtRest(): an engine, or { fsi, filesEngine } for a backend');
   }
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('rotateAtRest(): path');
-  const named = into !== null && typeof into === 'object';
-  if (!named || (into.engine === undefined && into.path === undefined && into.fsi === undefined)) {
+  const isNamed = into !== null && typeof into === 'object';
+  if (!isNamed || (into.engine === undefined && into.path === undefined && into.fsi === undefined)) {
     throw new ArgumentError(
       'rotateAtRest(): into names where the rotated database lands — { path }, { engine } or { fsi }',
     );
@@ -220,7 +220,7 @@ const rotateAtRest = async (target, { path, from, to, into, batch } = {}) => {
   let source = null;
   let destination = null;
   let engineName = '';
-  if (overBackend) {
+  if (isOverBackend) {
     const { fsi, filesEngine } = target;
     checkFsi(fsi, 'rotateAtRest({ fsi })');
     if (typeof filesEngine !== 'function') {

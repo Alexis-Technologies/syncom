@@ -71,7 +71,7 @@ class Tags {
   // tags.json could not be read: the storage runs without tags, the file is
   // kept aside, take() refuses, and the copy-on-write seam keeps every
   // changed record's file under tags/.pending for the tag a repair brings back.
-  #corrupt = false;
+  #isCorrupt = false;
   #pending = new Set();
 
   // `catalogOf(name)` builds a Catalog over the tag's own namespace
@@ -91,7 +91,7 @@ class Tags {
 
   /** Whether tags.json could not be read at open: no tags, `take()` refused until it is repaired. */
   get corrupt() {
-    return this.#corrupt;
+    return this.#isCorrupt;
   }
 
   /** The tags, oldest first — copies. */
@@ -234,7 +234,7 @@ class Tags {
   }
 
   async #unreadable(text, cause) {
-    this.#corrupt = true;
+    this.#isCorrupt = true;
     const event = { event: 'tags.unreadable', file: FILE, kept: CORRUPT_FILE };
     if (cause !== null) event.err = cause;
     this.#logger?.error?.(event);
@@ -287,7 +287,7 @@ class Tags {
    * lands between the rows and the position.
    */
   async take(name, { eventId, seq, ts, vector, rows }) {
-    if (this.#corrupt) {
+    if (this.#isCorrupt) {
       const message = `${FILE} is unreadable; repair or remove it (a copy is in ${CORRUPT_FILE}) before taking a tag`;
       throw new SyncomError(message, { code: 'ALX_ERR_CORRUPT', file: FILE });
     }
@@ -348,7 +348,7 @@ class Tags {
    * after the tag, or the copy would be here.
    */
   async copyBefore(id, file) {
-    if (this.#corrupt) return this.#keepAside(id, file);
+    if (this.#isCorrupt) return this.#keepAside(id, file);
     const tag = this.#tags[this.#tags.length - 1];
     if (tag === undefined) return null;
     // The newest tag is read at open, at take() and at the drop that made
@@ -418,7 +418,7 @@ class Tags {
         if (error.code !== 'ALX_ERR_TAG_NOT_FOUND') throw error;
         continue;
       }
-      let forgot = false;
+      let hasForgotten = false;
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
         if (copied.has(id)) {
@@ -427,10 +427,10 @@ class Tags {
         }
         if (catalog.row(id) !== null) {
           catalog.put(id, null);
-          forgot = true;
+          hasForgotten = true;
         }
       }
-      if (forgot) await catalog.save(tag.eventId);
+      if (hasForgotten) await catalog.save(tag.eventId);
     }
   }
 

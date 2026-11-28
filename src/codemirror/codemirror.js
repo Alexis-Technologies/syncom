@@ -232,15 +232,15 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
         return element;
       }
     }
-    let stopped = false;
+    let isStopped = false;
     let shown = 0;
     let published = null;
-    let publishing = false;
+    let isPublishing = false;
     const refresh = async () => {
       if (view === null) return;
       const mine = ++shown;
       const found = await presenceCursors(presence, storage, id, path, { key: field });
-      if (stopped || mine !== shown) return;
+      if (isStopped || mine !== shown) return;
       const length = view.state.doc.length;
       const ranges = [];
       for (const cursor of found) {
@@ -258,19 +258,19 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
       view.dispatch({ effects: set.of(Decoration.set(ranges, true)) });
     };
     const publish = async () => {
-      if (publishing || text === null) return;
-      publishing = true;
+      if (isPublishing || text === null) return;
+      isPublishing = true;
       try {
         await text.flush();
-        if (stopped) return;
+        if (isStopped) return;
         const { anchor, head } = view.state.selection.main;
         const tokens = await selectionToTokens(storage, id, path, { anchor: toField(anchor), head: toField(head) });
         const next = JSON.stringify(tokens);
-        if (stopped || tokens === null || next === published) return;
+        if (isStopped || tokens === null || next === published) return;
         published = next;
         await presence.set({ ...presence.local, [field]: tokens });
       } finally {
-        publishing = false;
+        isPublishing = false;
       }
     };
     const reportCursors = failed('editor.cursors', onError);
@@ -298,7 +298,7 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
     return {
       extension: decorations,
       stop: () => {
-        stopped = true;
+        isStopped = true;
         presence.off('change', changed);
       },
     };

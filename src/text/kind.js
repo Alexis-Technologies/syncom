@@ -237,21 +237,21 @@ const changeOf = (type, payload, stamp, held, block, base = null, cuts = null, f
   const end = S.indexOfCursor(block, payload.end);
   if (start === null || end === null || start >= end) return [];
   const markId = S.runKey(ts, origin);
-  const many = payload.many === true;
+  const isMany = payload.many === true;
   // Where a newer mark of the key holds the text, the reading is that one's:
   // a peer's older mark arriving late changes the rest of its range alone.
   const out = [];
   let at = start;
-  for (const entry of S.newerRanges(block, payload.key, stamp, many, base)) {
+  for (const entry of S.newerRanges(block, payload.key, stamp, isMany, base)) {
     const newerStart = entry[0];
     const newerEnd = entry[1];
     if (newerEnd <= at) continue;
     if (newerStart >= end) break;
-    if (newerStart > at) out.push(markPiece(payload, markId, many, at, newerStart));
+    if (newerStart > at) out.push(markPiece(payload, markId, isMany, at, newerStart));
     at = Math.max(at, newerEnd);
     if (at >= end) break;
   }
-  if (at < end) out.push(markPiece(payload, markId, many, at, end));
+  if (at < end) out.push(markPiece(payload, markId, isMany, at, end));
   return out;
 };
 

@@ -74,7 +74,7 @@ const setIn = (node, key, value, owner) => {
     else {
       insertAt(own.keys, i + 1, key);
       insertAt(own.kids, i + 1, value);
-      added = true;
+      hasAdded = true;
     }
     return own;
   }
@@ -92,14 +92,14 @@ const setIn = (node, key, value, owner) => {
 };
 
 const set = (root, key, value, owner) => {
-  added = false;
+  hasAdded = false;
   const own = setIn(root, key, value, owner);
   if (own.keys.length <= MAX) return own;
   const right = splitOff(own, owner);
   return new IdNode(false, [own.keys[0], right.keys[0]], [own, right], owner);
 };
 
-const wasAdded = () => added;
+const wasAdded = () => hasAdded;
 
 const removeIn = (node, key, owner) => {
   const i = floorAt(node.keys, key);
@@ -232,7 +232,7 @@ const EMPTY = new IdNode(true, [], [], 0);
 /** The value under `key`, or undefined. */
 /** The value under the greatest key at or below `key`, or undefined. */
 // Whether the last `set` added a key.
-let added = false;
+let hasAdded = false;
 
 // The upper half of an overflowing node, the lower half left in it.
 /**

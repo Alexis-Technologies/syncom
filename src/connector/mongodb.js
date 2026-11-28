@@ -48,12 +48,12 @@ const positionOf = (doc) => (typeof doc._updated === 'number' ? { at: doc._updat
 
 /** `{ pull, push }` for `replicate()`, over the driver's `collection`; `lookback` ms before the checkpoint (0: none). */
 const mongodb = ({ collection, changes = true, lookback = 0, now = Date.now } = {}) => {
-  const driver =
+  const isDriver =
     collection !== null &&
     typeof collection === 'object' &&
     typeof collection.replaceOne === 'function' &&
     typeof collection.findOne === 'function';
-  if (!driver) {
+  if (!isDriver) {
     throw new ArgumentError("mongodb(): collection must be the driver's collection (find, replaceOne, findOne)");
   }
   if (typeof changes !== 'boolean') throw new ArgumentError('mongodb(): changes must be a boolean');
@@ -116,10 +116,10 @@ const mongodb = ({ collection, changes = true, lookback = 0, now = Date.now } = 
         ? {
             stream(emit) {
               const stream = collection.watch();
-              let stopped = false;
+              let isStopped = false;
               const over = () => {
-                if (stopped) return;
-                stopped = true;
+                if (isStopped) return;
+                isStopped = true;
                 try {
                   stream.close()?.catch?.(() => {});
                 } catch {
@@ -129,7 +129,7 @@ const mongodb = ({ collection, changes = true, lookback = 0, now = Date.now } = 
               stream.on('change', () => emit('RESYNC'));
               // The stream erring or closing on its own is over: the connector follows again after a backoff.
               const ended = () => {
-                if (stopped) return;
+                if (isStopped) return;
                 over();
                 emit('END');
               };

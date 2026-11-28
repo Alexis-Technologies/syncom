@@ -110,8 +110,8 @@ class Blockchain {
       if (!known) return false;
       const block = await this.readBlock(currentHash);
       const expectedHash = await sha256(block);
-      const valid = currentHash === expectedHash;
-      if (!valid) return false;
+      const isValid = currentHash === expectedHash;
+      if (!isValid) return false;
       count++;
       if (last && count >= last) break;
       if (block.prev === '0') break;

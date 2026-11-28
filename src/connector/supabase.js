@@ -147,16 +147,16 @@ const supabase = ({
         ? {
             stream(emit) {
               const name = channel ?? `syncom:${table}`;
-              let stopped = false;
+              let isStopped = false;
               const subscription = client
                 .channel(name)
                 .on('postgres_changes', { event: '*', schema, table }, () => emit('RESYNC'))
                 // The channel erring, timing out or closing on its own is over: followed again after a backoff.
                 .subscribe((status) => {
-                  if (!stopped && OVER.has(status)) emit('END');
+                  if (!isStopped && OVER.has(status)) emit('END');
                 });
               return () => {
-                stopped = true;
+                isStopped = true;
                 if (typeof client.removeChannel === 'function') client.removeChannel(subscription);
                 else subscription.unsubscribe?.();
               };

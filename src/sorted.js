@@ -61,7 +61,7 @@ const compareEntries = (a, b) => {
 const empty = () => ({ ids: [], keys: [] });
 
 /** Whether position `a` lies before position `b`. */
-const beforePosition = (a, b) => a.chunk < b.chunk || (a.chunk === b.chunk && a.offset < b.offset);
+const isBeforePosition = (a, b) => a.chunk < b.chunk || (a.chunk === b.chunk && a.offset < b.offset);
 
 class SortedIndex {
   #k;
@@ -302,7 +302,7 @@ class SortedIndex {
     }
     const pending = [];
     let end = to;
-    let started = startAt === null;
+    let isStarted = startAt === null;
     const group = () => {
       // The group before `end`, within `from`: its ids forward.
       const last = this.#prev(end);
@@ -325,9 +325,9 @@ class SortedIndex {
     };
     return {
       next: () => {
-        if (!started) {
+        if (!isStarted) {
           // The rest of the edge's group from `startAt` on, then the groups below the group's start.
-          started = true;
+          isStarted = true;
           let cursor = startAt;
           while (this.#before(cursor, to) && this.sameKeys(cursor, startAt)) {
             pending.push(this.at(cursor));
@@ -348,4 +348,4 @@ class SortedIndex {
   }
 }
 
-module.exports = { CHUNK, rankOf, compare, compareEntries, beforePosition, SortedIndex };
+module.exports = { CHUNK, rankOf, compare, compareEntries, isBeforePosition, SortedIndex };

@@ -2905,6 +2905,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **Every boolean of `src/` says it is one** (the alexiskills review, E14; js-conventions, "Naming"). About 300 locals
+  and private fields and a dozen internal predicates took `is`, `has`, `can` or `should` (`isStopped`, `hasMoved`,
+  `#isClosed`, `isWellFormed`, `isInScope`, `isOpInScope`, `isUnder`, `hasInVector`, `isAppliedHere`…), renamed by
+  scope, no logic touched; what the API names (`closed`, `leader`, `readOnly`, `durable`, `sized`) and the keys of
+  what is stored or crosses the wire (`deleted`, `gone`, `scrubbed`, `withheld`, `skipped`) kept theirs.
+  `tests/package/naming.test.js` holds the rule over what a line declares: a `let`/`const` or a private field set
+  to `true`/`false`, and a `const` whose value is a comparison. The longer names a minifier keeps (the exported
+  predicates, the private fields) raised four budgets by measure: `browser.js` 81.5 KB, `/all` 189.65, `/tree` 9.05,
+  `/schema` 8.9.
 - **The modules of `src/` in the order js-conventions asks** (the alexiskills review, E12). The requires first, then
   the constants (three files had a constant among their requires), the functions (226 defined after a class in 20
   files moved above it, `src/text/*` most of them), the classes, and `module.exports` last with its names in the

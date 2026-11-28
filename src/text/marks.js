@@ -29,7 +29,7 @@ const {
 const {
   STATE,
   asBlock,
-  belowBase,
+  isBelowBase,
   draft,
   finish,
   pendingCount,
@@ -38,7 +38,7 @@ const {
   elemAt,
   lengthOf,
   positionOfSlot,
-  sameBase,
+  isSameBase,
 } = require('./state.js');
 
 const EXPANDS = { before: [true, false], after: [false, true], both: [true, true], none: [false, false] };
@@ -77,7 +77,7 @@ const applyMark = (given, stamp, payload, base = null, pendingMax = PENDING_MAX)
     const held = C.get(st.marks, payload.off);
     if (held !== undefined && (held[4] & OFF) !== 0) return unchanged(seq);
     if (held === undefined) {
-      if (belowBase(named.ts, named.origin, base)) return unchanged(seq);
+      if (isBelowBase(named.ts, named.origin, base)) return unchanged(seq);
       const n = pendingCount(seq);
       if (n >= pendingMax) return refused(seq, 'pending', n, pendingMax);
     }
@@ -128,7 +128,7 @@ const anchorEnd = (st, token, base, m, open, waits) => {
   if (token === HEAD) return new End(m, open, null, 0, true);
   if (token === END) return new End(m, open, null, 0, false);
   const { side, elem } = parseAnchor(token);
-  if (belowBase(elem.ts, elem.origin, base)) return new End(m, open, null, 0, true);
+  if (isBelowBase(elem.ts, elem.origin, base)) return new End(m, open, null, 0, true);
   const run = runOf(st, elem.run);
   if (run === undefined || !run.placed || elem.offset >= run.len) {
     if (waits !== null) waits.add(elem.run);
@@ -213,7 +213,7 @@ const insertAt = (list, at, item) => {
 };
 
 const withMark = (d, index, id, mark, base) => {
-  if (index === null || !sameBase(index.base, base)) return null;
+  if (index === null || !isSameBase(index.base, base)) return null;
   const m = markEntry(id, mark, index.next);
   const waits = new Set();
   const from = anchorEnd(d, m.from, base, m, true, waits);
@@ -253,7 +253,7 @@ const withoutMark = (index, id) => {
 };
 
 const marksIndexOf = (st, base) => {
-  if (st.marksIndex === null || !sameBase(st.marksIndex.base, base)) st.marksIndex = buildMarks(st, base);
+  if (st.marksIndex === null || !isSameBase(st.marksIndex.base, base)) st.marksIndex = buildMarks(st, base);
   return st.marksIndex;
 };
 
@@ -372,7 +372,7 @@ const walkMarks = (block, base) => {
     for (const token of [from, to]) {
       if (token === HEAD || token === END) continue;
       const { elem } = parseAnchor(token);
-      if (belowBase(elem.ts, elem.origin, base)) continue;
+      if (isBelowBase(elem.ts, elem.origin, base)) continue;
       wanted.set(`${elem.run}:${elem.offset}`, null);
     }
   }
@@ -396,7 +396,7 @@ const walkMarks = (block, base) => {
     if (token === HEAD) return 0;
     if (token === END) return ord;
     const { side, elem } = parseAnchor(token);
-    if (belowBase(elem.ts, elem.origin, base)) return 0;
+    if (isBelowBase(elem.ts, elem.origin, base)) return 0;
     const at = wanted.get(`${elem.run}:${elem.offset}`);
     if (at === null || at === undefined) return null;
     return at + (side === 'L' ? 0 : 1);
@@ -432,9 +432,9 @@ const marksIn = (block, seq = block, base = null) => {
     const start = below(lo);
     const end = below(hi);
     if (start >= end) continue;
-    const before = m.from === HEAD || m.from[0] === '>';
-    const after = m.to === END || m.to[0] === '<';
-    const expand = expandOf(before, after);
+    const isBefore = m.from === HEAD || m.from[0] === '>';
+    const isAfter = m.to === END || m.to[0] === '<';
+    const expand = expandOf(isBefore, isAfter);
     out.push({ ts: m.ts, origin: m.origin, start, end, key: m.key, value: m.value, expand, many: m.many });
   }
   out.sort((x, y) => compareClock([x.ts, x.origin], [y.ts, y.origin]));
@@ -467,16 +467,16 @@ const spans = (block, seq = block, base = null) => {
     if (!span.vis) continue;
     for (let k = 0; k < span.len; k++, i++) {
       const ordinal = ords[i];
-      let moved = false;
+      let hasMoved = false;
       while (e < events.length && events[e][0] <= ordinal) {
         const event = events[e++];
         const kind = event[1];
         const mark = event[2];
         if (kind === 1) active.add(mark);
         else active.delete(mark);
-        moved = true;
+        hasMoved = true;
       }
-      if (moved) {
+      if (hasMoved) {
         const nextStyle = styleOf(active);
         if (text.length > 0 && JSON.stringify(nextStyle) !== JSON.stringify(style)) {
           out.push({ text, marks: style ?? {} });

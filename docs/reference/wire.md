@@ -49,7 +49,7 @@ Every write is one op, a plain JSON object:
 `origin`, `seq`, `ts`, `type`, `scope`, `v`, `id` (or an `advance`'s
 `vector`), `sig`, `digest`, `nonce`, `msg` and `prev` are checked by shape, and every
 field by how deep it nests (80 levels, `MAX_WIRE_DEPTH`), before a peer's op
-is read at all — its signature included (`wellFormed` in `src/shape.js`); one
+is read at all — its signature included (`isWellFormed` in `src/shape.js`); one
 that fails is `malformed` — counted, not logged, not relayed, a gap in its
 stream. A stamp more than `sync.maxSkew` (24 hours) ahead of the receiver's
 clock — the op's `ts`, or any stamp a `merge`'s `meta` holds — is refused the

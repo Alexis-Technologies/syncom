@@ -131,11 +131,11 @@ const mongoSharedLog = ({
   // The topics retention trims: every one without a list.
   let trimmed = null;
   if (retention?.topics !== undefined && retention.topics !== null) {
-    let valid = Array.isArray(retention.topics);
-    for (let i = 0; valid && i < retention.topics.length; i++) {
-      valid = typeof retention.topics[i] === 'string' && retention.topics[i].length > 0;
+    let isValid = Array.isArray(retention.topics);
+    for (let i = 0; isValid && i < retention.topics.length; i++) {
+      isValid = typeof retention.topics[i] === 'string' && retention.topics[i].length > 0;
     }
-    if (!valid) throw new ArgumentError('mongoSharedLog: retention.topics must be an array of topic names');
+    if (!isValid) throw new ArgumentError('mongoSharedLog: retention.topics must be an array of topic names');
     trimmed = new Set(retention.topics);
   }
   const database = db ?? client.db(name);
@@ -150,7 +150,7 @@ const mongoSharedLog = ({
   // One tail per topic of this instance, shared by every reader of it: the
   // change stream (or the poll) wakes every waiter once.
   const tails = new Map();
-  let closed = false;
+  let isClosed = false;
 
   // The head of a topic, its `next` taken one up: the number of this append and the topic's epoch.
   const number = async (topic) => {
@@ -191,7 +191,7 @@ const mongoSharedLog = ({
 
   const append = async (topic, value, options = {}) => {
     requireTopic(topic, 'mongoSharedLog.append');
-    if (closed) throw coded('The shared log is closed', 503);
+    if (isClosed) throw coded('The shared log is closed', 503);
     const text = toText(value);
     const h = toHeaders(options.headers);
     await ensure();
@@ -315,13 +315,13 @@ const mongoSharedLog = ({
       // a hole.
       let waitedSince = 0;
       for (;;) {
-        if (signal?.aborted || closed) return;
+        if (signal?.aborted || isClosed) return;
         const query = { topic, n: { $gte: position } };
         // oxlint-disable-next-line no-restricted-properties -- the driver's find, not an array's
         const found = entries.find(query, { sort: { n: 1 }, limit: PAGE, projection: { _id: 0 } });
         const docs = await found.toArray();
         if (docs.length === 0) {
-          if (signal?.aborted || closed) return;
+          if (signal?.aborted || isClosed) return;
           await tail.wait(signal);
           continue;
         }
@@ -331,7 +331,7 @@ const mongoSharedLog = ({
         if (epoch === null) epoch = current.epoch;
         else if (current.epoch !== epoch) throw coded('Event id belongs to another log', 410);
         if (position < current.first) throw coded('Event history was trimmed past this reader', 410);
-        let yielded = false;
+        let hasYielded = false;
         for (let i = 0; i < docs.length; i++) {
           let doc = docs[i];
           if (doc.n > position) {
@@ -345,7 +345,7 @@ const mongoSharedLog = ({
               logger?.warn?.({ event: 'shared.hole', topic, n: position });
               const id = `${epoch}.${position}`;
               position++;
-              yielded = true;
+              hasYielded = true;
               yield { id, value: null, headers: { hole: '1' } };
               i--;
               continue;
@@ -357,14 +357,14 @@ const mongoSharedLog = ({
           position = doc.n + 1;
           // A tombstone: an append that failed, or moved to a fresh number — nothing to tell.
           if (doc.hole === true) continue;
-          yielded = true;
+          hasYielded = true;
           yield { id: `${epoch}.${doc.n}`, value: doc.v, headers: { ...doc.h } };
         }
-        if (!yielded) await sleep(Math.min(poll, 50), signal);
+        if (!hasYielded) await sleep(Math.min(poll, 50), signal);
       }
     };
     const iterate = async function* () {
-      if (closed) throw coded('The shared log is closed', 503);
+      if (isClosed) throw coded('The shared log is closed', 503);
       await ensure();
       const head = await heads.findOne({ _id: topic });
       // A topic never appended to has no epoch yet: the first head seen is its.
@@ -430,7 +430,7 @@ const mongoSharedLog = ({
     },
     /** Stops every tail; a read after it fails with 503. The client is the caller's. */
     async close() {
-      closed = true;
+      isClosed = true;
       for (const tail of tails.values()) tail.wake();
     },
   });

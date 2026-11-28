@@ -16,7 +16,7 @@ const { opKey } = require('./vector.js');
 const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
-const { GLOBAL_SCOPE, inScope } = require('./scope.js');
+const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { isPlainObject, asJson, isRecordId, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
 const { ArgumentError } = require('./argument-errors.js');
 
@@ -69,7 +69,7 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
         core.logger.warn({ event: 'snapshot.skipped', id, reason: 'scope', err: error });
         continue;
       }
-      if (!inScope(scope, scopes)) continue;
+      if (!isInScope(scope, scopes)) continue;
     }
     records.push({ id, data: entry.data, meta: entry.meta });
     if (records.length >= limit) return { records, cursor: last, eventId: log.lastEventId, vector: log.vector };
@@ -252,7 +252,7 @@ const mergeBatch = async (core, records, via, from) => {
 const MAX_ADOPTED = Number.MAX_SAFE_INTEGER - 2 ** 32;
 
 // Whether `key` is a stream of this node's own: `origin`, `origin@scope`.
-const ownKey = (core, key) => key === core.nodeId || key.startsWith(`${core.nodeId}@`);
+const isOwnKey = (core, key) => key === core.nodeId || key.startsWith(`${core.nodeId}@`);
 
 /**
  * Records that everything up to `vector` is reflected in this node's state
@@ -272,7 +272,7 @@ const adopt = async (core, vector, { via = null, from = null, own = false, proof
   // A peer's vector: own keys alone, read as values.
   for (const key of Object.keys(vector)) {
     const seq = vector[key];
-    if (key === '__proto__' || ownKey(core, key) !== own) continue;
+    if (key === '__proto__' || isOwnKey(core, key) !== own) continue;
     if (!Number.isSafeInteger(seq) || seq <= 0 || (own && seq > MAX_ADOPTED)) continue;
     if ((known[key] ?? 0) < seq) news[key] = seq;
   }

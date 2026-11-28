@@ -10,7 +10,7 @@
 const { refuseCall, peerOf, grant } = require('./rules.js');
 const { ATTACHMENTS_FIELD } = require('./protocol.js');
 const { safeRegex, boundRegex } = require('../query/safe-regex.js');
-const { inScope } = require('../scope.js');
+const { isInScope } = require('../scope.js');
 const { isPlainObject, own } = require('../shape.js');
 const { CURSOR, DB, SOURCE } = require('../symbols.js');
 const { toBase64 } = require('../crypto/pem.js');
@@ -133,12 +133,12 @@ const cursorOf = (host, args, procedure, state) => {
 // the state off the client when it is done (a persistent socket greeted by a read would otherwise push and
 // subscribe on a state no session knows of, which no revoke could reach).
 const greeted = async (host, context, args, procedure) => {
-  let ephemeral = false;
+  let isEphemeral = false;
   if (!context?.client?.data?.syncom && isPlainObject(args?.hello)) {
     await host.greet(context, args.hello, false);
-    ephemeral = true;
+    isEphemeral = true;
   }
-  return { state: peerOf(host, context, procedure), ephemeral };
+  return { state: peerOf(host, context, procedure), ephemeral: isEphemeral };
 };
 
 // What a read greeted for the call alone leaves: nothing.
@@ -168,7 +168,7 @@ const walkScoped = async (host, cursor, scopes, { limit, offset, budget }) => {
       host.logger.warn({ event: 'sync.query.scope', id: candidate.id, err: error });
       continue;
     }
-    if (!inScope(scope, scopes)) continue;
+    if (!isInScope(scope, scopes)) continue;
     if (skipped < offset) {
       skipped++;
       continue;
@@ -248,7 +248,7 @@ const blobNamed = async (host, state, digest, id, name) => {
   if (!isPlainObject(entry) || entry.digest !== digest) return false;
   if (state.scopes === null) return true;
   try {
-    return inScope(host.scopeOf(id, data), state.scopes);
+    return isInScope(host.scopeOf(id, data), state.scopes);
   } catch {
     return false;
   }

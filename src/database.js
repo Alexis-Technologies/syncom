@@ -11,7 +11,7 @@
 
 const { Emitter, generateUUID, createLogger, taskScope, estimateStorage, persistStorage } = require('./utils.js');
 const { sha256, hashText } = require('./crypto/digest.js');
-const { OpLog, appliedHere } = require('./log.js');
+const { OpLog, isAppliedHere } = require('./log.js');
 const { EntryStore } = require('./entries.js');
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
@@ -151,8 +151,8 @@ class Database extends Emitter {
   #lockKind = 'kv';
   #unleash = null;
   // A follower (`readOnly: true`), or a writer whose lease was lost: every write is ALX_ERR_READ_ONLY.
-  #readOnly = false;
-  #leaseLost = false;
+  #isReadOnly = false;
+  #isLeaseLost = false;
   // The engine's own blobs store, past the wrapper that refuses a follower's writes (the `[SOURCE]` seam's
   // `blobStore`); undefined where the engine keeps none.
   #rawBlobs;
@@ -161,7 +161,7 @@ class Database extends Emitter {
   // collections were up waits.
   #heard = Promise.resolve();
   #unhear = null;
-  #hearing = false;
+  #isHearing = false;
   #heardEarly = [];
   #schema = null;
   #entities = null;
@@ -242,7 +242,7 @@ class Database extends Emitter {
   #closing = null;
   // Whether a write may be made at once (#fastCommit): set at open, once the
   // plugins have set up — nothing asynchronous on the write path.
-  #fastIssue = false;
+  #canIssueFast = false;
   #signatures;
   #encrypted;
   #hooks;
@@ -253,7 +253,7 @@ class Database extends Emitter {
   #task = taskScope();
   #queued = 0;
   #queue = Promise.resolve();
-  #closed = false;
+  #isClosed = false;
 
   // The default id generator, exposed so it stays reachable and stubbable.
   // `generateUUID` never touches `this`, so the reference is safe to store
@@ -269,7 +269,7 @@ class Database extends Emitter {
     this.#settings = settings;
     this.#path = settings.path;
     this.#lockOptions = settings.lock;
-    this.#readOnly = settings.readOnly;
+    this.#isReadOnly = settings.readOnly;
     this.#cacheMax = settings.cacheMax;
     this.#verify = settings.verify;
     this.#flushEvery = settings.flushEvery;
@@ -407,7 +407,7 @@ class Database extends Emitter {
     // MongoDB) serves one. The files engine's journal and SQLite's connection
     // are one instance's: a second reader there would load a group the
     // writer is still writing.
-    if (this.#readOnly && this.#engine.capabilities.shared !== true) {
+    if (this.#isReadOnly && this.#engine.capabilities.shared !== true) {
       throw new ArgumentError(
         `createDatabase({ readOnly }): the ${this.#engine.name} engine is not shared — one instance per database`,
       );
@@ -418,25 +418,25 @@ class Database extends Emitter {
     this.#rawBlobs = db.blobs;
     // A follower reads through the engine and writes nothing — not even the
     // log's index — so it holds no lock: the writer does.
-    this.#db = this.#readOnly ? readOnlyDb(db, (what) => this.#refused(what)) : db;
+    this.#db = this.#isReadOnly ? readOnlyDb(db, (what) => this.#refused(what)) : db;
     // One instance per directory, first: a second one would mint the seqs
     // this one is about to. `lock: false` is for a caller that coordinates.
-    const lock = this.#readOnly ? null : this.#lockOptions;
+    const lock = this.#isReadOnly ? null : this.#lockOptions;
     try {
       // A follower hears what the writer lands from before it loads anything:
       // a record landed between the load and the subscription would be
       // missed for good. What comes while the open runs waits for the
       // collections (`#heardEarly`).
-      if (this.#readOnly && db.changes !== undefined) this.#subscribeChanges();
+      if (this.#isReadOnly && db.changes !== undefined) this.#subscribeChanges();
       if (lock !== null) {
         // Recorded once the writer is set up (a plugin's, after the lock).
         const startedMs = now();
         // The engine's own lease where it has one (MongoDB), the lock key of the root namespace otherwise.
-        const native = db.capabilities.lock === 'native' && typeof db.lock === 'function';
-        this.#lock = native
+        const isNative = db.capabilities.lock === 'native' && typeof db.lock === 'function';
+        this.#lock = isNative
           ? await db.lock({ ...lock, onLost: (error) => this.#lostLease(error) })
           : await acquireLock({ store: kvNamespace(db.kv, ''), path: this.#path, ...lock });
-        this.#lockKind = native ? 'native' : 'kv';
+        this.#lockKind = isNative ? 'native' : 'kv';
         // A lease that tells of its renewals (an engine's own; one served over a port does not): the `lease` events.
         this.#unleash = this.#lock.subscribe?.((event) => this.#leaseState(event)) ?? null;
         this.#lockWaitMs = now() - startedMs;
@@ -460,7 +460,7 @@ class Database extends Emitter {
     // the sealing of records (encryption), the chain — each handing back the
     // hooks the core takes; what the options ask for and no plugin provides
     // is refused here, naming the subpath. They reach the stores through `db`.
-    if (this.#readOnly && typeof this.#options.sync?.connect === 'function') {
+    if (this.#isReadOnly && typeof this.#options.sync?.connect === 'function') {
       throw new ArgumentError('createDatabase({ readOnly }): a read-only database does not dial — it reads and serves');
     }
     const ctx = {
@@ -483,7 +483,7 @@ class Database extends Emitter {
           logger: this.#logger,
         }),
     };
-    let adapted = false;
+    let isAdapted = false;
     for (const mod of this.#plugins.apis) {
       const hooks = (await mod.setup?.(ctx)) ?? {};
       if (hooks.identity) this.#identity = hooks.identity;
@@ -500,13 +500,13 @@ class Database extends Emitter {
       if (hooks.attachments) this.#attachments = hooks.attachments;
       if (Object.hasOwn(hooks, 'telemetry')) {
         this.#otel = writerOf(hooks.telemetry);
-        adapted = true;
+        isAdapted = true;
       }
     }
     // A writer given as it is (the contract: `enabled`, `withSpan`) the core
     // takes; an OpenTelemetry api or tracer needs the plugin to adapt it.
     const given = this.#options.telemetry;
-    if (!adapted && given && typeof given === 'object') {
+    if (!isAdapted && given && typeof given === 'object') {
       if (isWriter(given)) this.#otel = writerOf(given);
       else throw missing('createDatabase({ telemetry })', 'telemetry');
     }
@@ -561,7 +561,7 @@ class Database extends Emitter {
     await this.#loadCatalog();
     if (this.#tags !== null) await this.#tags.load();
     this.#core = this.#lend();
-    this.#fastIssue =
+    this.#canIssueFast =
       this.#hooks.beforeWrite === null &&
       this.#hooks.afterWrite === null &&
       this.#core.sign === null &&
@@ -569,7 +569,7 @@ class Database extends Emitter {
       this.#defer > 0 &&
       this.#lens === null;
     // The writer lands the log's tail; a follower reads what it landed.
-    if (!this.#readOnly) {
+    if (!this.#isReadOnly) {
       await this.#replayTail();
       await this.#replayHeld();
     }
@@ -584,7 +584,7 @@ class Database extends Emitter {
     // A follower's collections are up: what the change stream brought while
     // the open ran is read now, in order, and what comes next as it comes.
     if (this.#unhear !== null) {
-      this.#hearing = true;
+      this.#isHearing = true;
       const early = this.#heardEarly;
       this.#heardEarly = [];
       for (let i = 0; i < early.length; i++) this.#hearChange(early[i]);
@@ -779,8 +779,8 @@ class Database extends Emitter {
           await this.#entries.index(folded[i]);
           count++;
         }
-        if (orphans.length > 0 && !this.#readOnly) await this.#entries.dropMany(orphans, { keepRows: true });
-        if (!this.#readOnly) await this.#catalog.save(this.#log.lastEventId);
+        if (orphans.length > 0 && !this.#isReadOnly) await this.#entries.dropMany(orphans, { keepRows: true });
+        if (!this.#isReadOnly) await this.#catalog.save(this.#log.lastEventId);
         return count;
       };
       const otel = this.#otel;
@@ -793,7 +793,7 @@ class Database extends Emitter {
       if (typeof op.id === 'string') touched.add(op.id);
     }
     for (const id of touched) await this.#entries.index(id);
-    if (touched.size > 0 && !this.#readOnly) await this.#catalog.save(this.#log.lastEventId);
+    if (touched.size > 0 && !this.#isReadOnly) await this.#catalog.save(this.#log.lastEventId);
   }
 
   // The persisted catalog is written at close and, in between, off the
@@ -812,7 +812,7 @@ class Database extends Emitter {
   }
 
   #flushCatalog() {
-    if (this.#readOnly || this.#catalogSave !== null || this.#catalog.dirty < this.#flushThreshold()) return;
+    if (this.#isReadOnly || this.#catalogSave !== null || this.#catalog.dirty < this.#flushThreshold()) return;
     this.#catalogSave = this.#catalog
       .save(this.#log.lastEventId)
       .catch((error) => this.#logger.warn({ event: 'catalog.save', err: error }))
@@ -825,11 +825,11 @@ class Database extends Emitter {
   // writer's whose lease was lost (nothing of it is written any more: what
   // was logged but not landed is held as ALX_ERR_UNPERSISTED).
   #refused(what) {
-    const why = this.#leaseLost ? 'its lease was lost' : 'it was opened with readOnly: true';
+    const why = this.#isLeaseLost ? 'its lease was lost' : 'it was opened with readOnly: true';
     return new SyncomError(`Database at ${this.#path} is read-only (${why}): ${what} refused`, {
       code: 'ALX_ERR_READ_ONLY',
       path: this.#path,
-      lease: this.#leaseLost,
+      lease: this.#isLeaseLost,
     });
   }
 
@@ -837,9 +837,9 @@ class Database extends Emitter {
   // renewed in time, or taken): from here on every write is ALX_ERR_READ_ONLY, and
   // the application hears it once.
   #lostLease(cause) {
-    if (this.#closed || this.#leaseLost) return;
-    this.#leaseLost = true;
-    this.#readOnly = true;
+    if (this.#isClosed || this.#isLeaseLost) return;
+    this.#isLeaseLost = true;
+    this.#isReadOnly = true;
     // Nothing of this instance reaches the engine from here on: the stores
     // refuse as a follower's do, the log's medium with them (a group fails,
     // a seal, a drop and the index are nothing, close() seals nothing), and
@@ -862,7 +862,7 @@ class Database extends Emitter {
   // failed one of a run (`late`: retried until a third of `staleAfter` is
   // left, then lost) — the `lease` event, contained like every event.
   #leaseState({ state, error }) {
-    if (this.#closed || this.#leaseLost) return;
+    if (this.#isClosed || this.#isLeaseLost) return;
     if (state === 'late') this.#logger.warn({ event: 'storage.lease.late', path: this.#path, err: error });
     notify(this, this.#logger, 'lease', { state, path: this.#path });
   }
@@ -877,8 +877,8 @@ class Database extends Emitter {
   // order, one at a time; the log's news is the writer's to apply. The
   // stream's end (`{ error }`) is a loss: subscribed again, read again whole.
   #hearChange(message) {
-    if (this.#closed || message === null || typeof message !== 'object') return;
-    if (!this.#hearing) return void this.#heardEarly.push(message);
+    if (this.#isClosed || message === null || typeof message !== 'object') return;
+    if (!this.#isHearing) return void this.#heardEarly.push(message);
     if (message.error !== undefined) return void this.#followLost(message.error);
     if (!Array.isArray(message.records)) return;
     const ids = message.records;
@@ -895,7 +895,7 @@ class Database extends Emitter {
       this.#logger.warn({ event: 'follow.failed', id: null, err: error });
     }
     for (let i = 0; i < ids.length; i++) {
-      if (this.#closed) return;
+      if (this.#isClosed) return;
       await this.#reread(ids[i], found === null ? undefined : (found.get(ids[i]) ?? null));
     }
   }
@@ -907,8 +907,8 @@ class Database extends Emitter {
       this.#entries.forget(id);
       await this.#entries.index(id, stored);
       const entry = this.#entries.peek(id) ?? null;
-      const alive = entry !== null && isAlive(entry);
-      this.#emitUpdate(id, alive ? entry.data : null, alive ? { ...entry.data } : {}, null, entry);
+      const isLiveRecord = entry !== null && isAlive(entry);
+      this.#emitUpdate(id, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
     } catch (error) {
       this.#followStats.failed++;
       this.#logger.warn({ event: 'follow.failed', id, err: error });
@@ -920,7 +920,7 @@ class Database extends Emitter {
   // the stream is subscribed again FIRST (so nothing landed from here on is
   // missed), and every record is read again, after what was heard before.
   #followLost(cause) {
-    if (this.#closed) return;
+    if (this.#isClosed) return;
     this.#unhear?.();
     this.#unhear = null;
     this.#logger.warn({ event: 'follow.lost', path: this.#path, err: cause });
@@ -947,7 +947,7 @@ class Database extends Emitter {
     const seen = new Set();
     let after = null;
     for (;;) {
-      if (this.#closed) return;
+      if (this.#isClosed) return;
       let ids = null;
       let found = null;
       try {
@@ -1299,11 +1299,11 @@ class Database extends Emitter {
       // its writer reads, and a blob is content-addressed and outside every write set: no lock is held for it, no
       // op made. Undefined where the engine keeps none; null once this instance lost its lease — it writes
       // nothing more, a blob neither.
-      blobStore: () => (this.#leaseLost ? null : this.#rawBlobs),
+      blobStore: () => (this.#isLeaseLost ? null : this.#rawBlobs),
       // A plugin's own write (a local document) refused as the queue would refuse a write: closed, or read-only.
       guard: (what) => {
-        if (this.#closed) throw new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' });
-        if (this.#readOnly || this.#leaseLost) throw this.#refused(what);
+        if (this.#isClosed) throw new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' });
+        if (this.#isReadOnly || this.#isLeaseLost) throw this.#refused(what);
       },
       advise: (fn) => {
         this.#advisors.add(fn);
@@ -1576,7 +1576,7 @@ class Database extends Emitter {
 
   /** Whether every write is refused: opened with `readOnly: true` (a follower), or a writer whose lease was lost. */
   get readOnly() {
-    return this.#readOnly;
+    return this.#isReadOnly;
   }
 
   /**
@@ -1611,7 +1611,7 @@ class Database extends Emitter {
     const log = this.#log;
     const health = log.health;
     return {
-      closed: this.#closed,
+      closed: this.#isClosed,
       plugins: this.plugins,
       queue: this.#queued,
       cache: { size: this.#entries.size, max: this.#cacheMax, pinned },
@@ -1663,12 +1663,12 @@ class Database extends Emitter {
             kind: this.#lockKind,
             mode: this.#lockOptions.mode,
             expiresAt: this.#lock.expiresAt ?? null,
-            lost: this.#leaseLost,
+            lost: this.#isLeaseLost,
           }
         : null,
-      readOnly: this.#readOnly,
+      readOnly: this.#isReadOnly,
       // A follower's count of what it heard; null on a writer.
-      follow: this.#readOnly ? { ...this.#followStats } : null,
+      follow: this.#isReadOnly ? { ...this.#followStats } : null,
       // The engine and what its write sets cost so far.
       engine: {
         name: this.#engine.name,
@@ -1794,8 +1794,8 @@ class Database extends Emitter {
   // log's seq counter and a record's entry are all read-then-written, and two
   // interleaved writers would race all three.
   #run(task) {
-    if (this.#closed) return Promise.reject(new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' }));
-    if (this.#readOnly) return Promise.reject(this.#refused('a write'));
+    if (this.#isClosed) return Promise.reject(new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' }));
+    if (this.#isReadOnly) return Promise.reject(this.#refused('a write'));
     // A write or apply hook runs inside the queue; a write it issues would
     // wait for the hook that waits for it. Refused here, where the deadlock
     // would otherwise begin. Read hooks run outside the queue and are not
@@ -1848,23 +1848,23 @@ class Database extends Emitter {
   #emitUpdate(id, data, delta, source = null, entry = null) {
     const record = this.#live(id);
     if (!record) return;
-    const plain = entry !== null && !entry.encrypted;
-    const lensed = data !== null && plain && this.#lens !== null && (entry.meta.v ?? 1) < this.#version;
-    const hooked = this.#hooks.beforeRead !== null || this.#hooks.afterRead !== null;
+    const isPlain = entry !== null && !entry.encrypted;
+    const isLensed = data !== null && isPlain && this.#lens !== null && (entry.meta.v ?? 1) < this.#version;
+    const isHooked = this.#hooks.beforeRead !== null || this.#hooks.afterRead !== null;
     // The Record reads as get() does: the paths composed (`profile/city` under
     // `profile`, a list element's fields on it), never the fields apart.
     let shown = null;
-    if (data !== null) shown = plain ? (entry.composed ??= compose(entry, this.#plugins)) : composeData(data);
-    if (!lensed && !hooked && this.#refreshing === 0) {
+    if (data !== null) shown = isPlain ? (entry.composed ??= compose(entry, this.#plugins)) : composeData(data);
+    if (!isLensed && !isHooked && this.#refreshing === 0) {
       // The reading itself: the Record may lay the delta's fields over what it
       // holds rather than copy the whole record again.
-      return void record[REFRESH](shown, delta, source, plain);
+      return void record[REFRESH](shown, delta, source, isPlain);
     }
     this.#refreshing += 1;
     this.#refreshed = this.#refreshed.then(async () => {
       try {
-        let view = lensed ? await this.#view(id, entry) : shown;
-        if (view !== null && hooked) {
+        let view = isLensed ? await this.#view(id, entry) : shown;
+        if (view !== null && isHooked) {
           await runHook(this.#hooks, 'beforeRead', { id });
           const replaced = await runHook(this.#hooks, 'afterRead', { id }, view);
           if (replaced !== undefined) view = replaced;
@@ -1932,7 +1932,7 @@ class Database extends Emitter {
     try {
       // After a lost lease nothing of this instance is written: what was
       // logged stays in the log for the next holder's replay, held here.
-      if (this.#leaseLost) throw this.#refused('a landing');
+      if (this.#isLeaseLost) throw this.#refused('a landing');
       await this.#persistBatch(touched, fromSeq, toSeq);
     } catch (error) {
       await this.#unpersisted(touched, error);
@@ -2022,10 +2022,10 @@ class Database extends Emitter {
   // lands ahead of one; the record live and held here, of an entity with no
   // validator and no unique key; nothing encrypted, nothing expected.
   #fastCommit(type, id, payload, options, answer) {
-    if (!this.#fastIssue || this.#queued !== 0 || this.#inHook !== 0 || this.#slowSteps !== 0 || this.#closed) {
+    if (!this.#canIssueFast || this.#queued !== 0 || this.#inHook !== 0 || this.#slowSteps !== 0 || this.#isClosed) {
       return null;
     }
-    if (this.#readOnly) return null;
+    if (this.#isReadOnly) return null;
     if (options.encrypted === true || (options.expect !== undefined && options.expect !== null)) return null;
     const current = this.#currentNow(id);
     if (current === undefined || current === null || current.encrypted || !isAlive(current)) return null;
@@ -2231,11 +2231,11 @@ class Database extends Emitter {
 
   // The handles open on `id` flushed, or null where there is none.
   #flushEditsOf(id) {
-    let any = false;
+    let hasAny = false;
     for (const handle of this.#edits) {
-      if (handle.id === id) any = true;
+      if (handle.id === id) hasAny = true;
     }
-    return any ? this.#flushEdits(id) : null;
+    return hasAny ? this.#flushEdits(id) : null;
   }
 
   async tag(name) {
@@ -2401,7 +2401,7 @@ class Database extends Emitter {
    * what a database closed already drops through.
    */
   async drop() {
-    if (this.#readOnly || this.#leaseLost) throw this.#refused('drop()');
+    if (this.#isReadOnly || this.#isLeaseLost) throw this.#refused('drop()');
     this.#logger.info({ event: 'database.drop', path: this.#path });
     if (this.#closing !== null) {
       await this.#closing;
@@ -2459,14 +2459,14 @@ class Database extends Emitter {
   update(id, delta, options) {
     const ifMatch = options?.ifMatch ?? null;
     if (isRecordId(id) && isPlainObject(delta)) {
-      let operators = false;
+      let hasOperators = false;
       try {
-        operators = isOperators(delta);
+        hasOperators = isOperators(delta);
       } catch (error) {
         return Promise.reject(error);
       }
       // The operators and a condition are decided inside the queue, over the record as it is: a transaction.
-      if (ifMatch !== null || operators) {
+      if (ifMatch !== null || hasOperators) {
         return this.transact((tx) => tx.update(id, delta, options), { actor: options?.actor });
       }
       // A record held here and live is there: no file to ask.
@@ -2692,7 +2692,7 @@ class Database extends Emitter {
     let start = -1;
     for (let i = 0; i < retained.length; i++) {
       const held = retained[i];
-      if (!appliedHere(held, this.#version)) continue;
+      if (!isAppliedHere(held, this.#version)) continue;
       const { type } = held.op;
       if (start === -1 && (type === 'purge' || (!held.scrubbed && WHOLE.has(type)))) start = entries.length;
       entries.push(held);
@@ -2713,12 +2713,12 @@ class Database extends Emitter {
     await this.#landing(() => this.#persistBatch(new Map([[id, entry]]), from, to));
     this.#flushCatalog();
     const ops = entries.length - start;
-    const alive = isAlive(entry);
-    this.#logger.info({ event: 'record.repaired', id, ops, alive });
-    this.#emitUpdate(id, alive ? entry.data : null, alive ? { ...entry.data } : {}, null, entry);
+    const isLiveRecord = isAlive(entry);
+    this.#logger.info({ event: 'record.repaired', id, ops, alive: isLiveRecord });
+    this.#emitUpdate(id, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
     // The handles open on the record read it as it is now (src/text/handle.js).
     if (this.#following !== null) this.#followed({ ops: [], repaired: id, entry });
-    return { ops, alive };
+    return { ops, alive: isLiveRecord };
   }
 
   /**
@@ -2823,18 +2823,18 @@ class Database extends Emitter {
     };
     api.update = async (id, delta, options = {}) => {
       if (!isPlainObject(delta)) throw new ArgumentError('update() takes a plain object');
-      const operators = isOperators(delta);
+      const hasOperators = isOperators(delta);
       const ifMatch = options.ifMatch ?? null;
       // The condition compiled first: a malformed query is a TypeError before anything is read.
       const test = ifMatch === null ? null : this.#predicate(ifMatch);
       // Fields without a condition: the record's presence alone is read, never its view composed.
-      if (test === null && !operators) {
+      if (test === null && !hasOperators) {
         // `[CREATE]` (createState's first write): a record absent here is made by this set, which keeps the fields
         // another node made it with; a deleted one takes a whole-record write, the one op that revives (delete wins).
         if (options[CREATE] === true) {
           const entry = await current(id);
-          const dead = entry !== null && !entry.encrypted && !isAlive(entry);
-          await tx.commit(dead ? 'write' : 'set', id, { data: delta }, { actor: options.actor });
+          const isDead = entry !== null && !entry.encrypted && !isAlive(entry);
+          await tx.commit(isDead ? 'write' : 'set', id, { data: delta }, { actor: options.actor });
           return undefined;
         }
         if (!(await api.has(id))) throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id });
@@ -2846,7 +2846,7 @@ class Database extends Emitter {
       // The record's id laid last: a data field named `id` is not the record's.
       if (test !== null && !test({ ...view, id })) return false;
       // The operators decided over the view read once here.
-      if (operators) await operate(api, tx, id, delta, options, view);
+      if (hasOperators) await operate(api, tx, id, delta, options, view);
       else await tx.commit('set', id, { data: delta }, { actor: options.actor });
       return test === null ? undefined : true;
     };
@@ -2917,9 +2917,9 @@ class Database extends Emitter {
     if (target === null || target === undefined) return this.forget(id);
     const entry = await this.#entries.load(id);
     const plugins = this.#plugins;
-    const alive = entry !== null && !entry.encrypted && isAlive(entry);
-    const fromKinds = alive ? kindsOf(entry, plugins) : {};
-    const from = alive ? decompose(await this.#view(id, entry), entry, plugins) : null;
+    const isLiveRecord = entry !== null && !entry.encrypted && isAlive(entry);
+    const fromKinds = isLiveRecord ? kindsOf(entry, plugins) : {};
+    const from = isLiveRecord ? decompose(await this.#view(id, entry), entry, plugins) : null;
     // A field under a member that is not shown is unreachable (as `compact` reads it): not this revert's.
     if (from !== null) {
       for (const field of Object.keys(fromKinds)) {
@@ -2999,7 +2999,7 @@ class Database extends Emitter {
    * `tag()` do the same first.
    */
   async flush() {
-    if (this.#closed) return;
+    if (this.#isClosed) return;
     await this.#flushEdits();
     await this.#drained();
     await this.#run(() => this.#flushDeferred());
@@ -3017,7 +3017,7 @@ class Database extends Emitter {
 
   // The close; with `sweep`, the drop: every store removed under the lock before it is let go of.
   async #close(sweep) {
-    if (this.#closed) return;
+    if (this.#isClosed) return;
     // What an editor's handle holds goes to the log while writes are taken.
     try {
       await this.#flushEdits();
@@ -3027,7 +3027,7 @@ class Database extends Emitter {
     // Refused from here on: a write that landed while the links were
     // closing would be announced to nobody, after the final catalog save.
     // What was queued before this call still runs, ahead of the seal.
-    this.#closed = true;
+    this.#isClosed = true;
     // Every step on its own: one that fails never keeps the lock held, the engine open or `close` unsaid. A close
     // that stopped at its first failure left the directory locked for the life of the process — a reopen LOCKED
     // for good, its own pid alive — and close() is the same close when called again: nothing tried it twice. What
@@ -3046,7 +3046,7 @@ class Database extends Emitter {
       await this.#drained();
       await this.#flushDeferred();
       await this.#catalogSave;
-      if (!this.#readOnly) await this.#catalog.save(this.#log.lastEventId);
+      if (!this.#isReadOnly) await this.#catalog.save(this.#log.lastEventId);
       await this.#log.close();
     };
     const done = this.#queue.then(seal, seal);

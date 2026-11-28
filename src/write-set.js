@@ -63,13 +63,13 @@ const checkWriteSet = (batch, isId, label) => {
       const row = rows[i];
       if (row === null || typeof row !== 'object') fail('a record row is an object');
       if (!isId(row.id)) fail(`${JSON.stringify(row.id)} is not a record id`);
-      const asObject = row.stored !== undefined;
-      const asText = row.text !== undefined;
-      if (asObject === asText) fail(`record ${row.id}: stored or text, one of them`);
-      if (asObject && (row.stored === null || typeof row.stored !== 'object' || Array.isArray(row.stored))) {
+      const isObjectRow = row.stored !== undefined;
+      const isTextRow = row.text !== undefined;
+      if (isObjectRow === isTextRow) fail(`record ${row.id}: stored or text, one of them`);
+      if (isObjectRow && (row.stored === null || typeof row.stored !== 'object' || Array.isArray(row.stored))) {
         fail(`record ${row.id}: stored is an object`);
       }
-      if (asText && typeof row.text !== 'string') fail(`record ${row.id}: text is a text`);
+      if (isTextRow && typeof row.text !== 'string') fail(`record ${row.id}: text is a text`);
       if (row.pieces !== undefined) checkPieces(row, fail);
     }
   }

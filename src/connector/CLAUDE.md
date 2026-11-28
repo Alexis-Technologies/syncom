@@ -68,7 +68,7 @@ src/connector/onedrive.js @alexify/syncom/connector/onedrive — onedrive({ fetc
   lands after all (a landing that never happened); another text over a pending edit is a conflict (`#decide`: the
   backend wins or `resolve`; `#landResolution` in the page's transaction under the `:resolve` actor, the `conflict`
   event after it) — never a silent write over the edit; another text over a record with nothing pending lands
-  unless the record reads so already (`same`). Comparing the document with the record instead (as the first
+  unless the record reads so already (`isSame`). Comparing the document with the record instead (as the first
   version did) overwrote an unpushed edit with the backend's older state. `$type` never leaves (`plain`) and is
   laid back on what comes in. A pulled document that is no document (`documentOf`: an id, an object or `deleted`) is
   said (`connector.document.malformed`) and left out, never the page. A document is judged one by one, before
@@ -137,7 +137,7 @@ cause)` — the `refused` event, `connector.document.refused`,
   holds without writing, and `#answered` learns it where the digest names it (or, knowing nothing durably, where the
   backend holds nothing or the row itself) and keeps the id pending for the next round — the row then goes with that
   state assumed or says nothing — or lands a conflict. `#known` is bounded (KNOWN_MAX, the oldest not pending
-  forgotten, `#forget`): past it a push probes first. The save is coalesced (`#save`: `#dirty`, one `#saveLoop` in
+  forgotten, `#forget`): past it a push probes first. The save is coalesced (`#save`: `#isDirty`, one `#saveLoop` in
   flight, SAVE_GAP between writes, `#hurry`/`#flushSave` for at once — the end of a pull run, a push, a stream page,
   `cancel()`); a page's save is not awaited, so the pages of a run coalesce; a crash between a landing and its save
   lands the page again (at least once) and makes an offline edit of that record a conflict. Every document and row is counted through the seam's writer (`#count`:
@@ -194,15 +194,15 @@ cause)` — the `refused` event, `connector.document.refused`,
   hand-written handler does the same by hand (docs/guide/connectors.md): rewind its own cursor, answer `reread`, never
   a checkpoint behind the one it was handed.
 - **Live is the backend's stream or a timer, never a hook on the peers; one queue lands everything.** The live half
-  begins when the first pull run comes through (`#pullRun` → `#follow`, once: `#following`), never before.
+  begins when the first pull run comes through (`#pullRun` → `#follow`, once: `#isFollowing`), never before.
   `pull.stream(emit, { checkpoint })` hands pages, `'RESYNC'` or `'END'`: a page is `#enqueue`d on the pull side's
   one queue (`#queue`, `#queued`) behind the runs and pages before it and NEVER moves `checkpoint.pull` — a pull run
   does (`#pullPages`), so a page that fails to land (`#failed('pull')`, a run after the backoff) is pulled again,
-  never passed over; `RESYNC` is `#pullAll()`, which runs once more after the run in flight where one is (`#stale`,
+  never passed over; `RESYNC` is `#pullAll()`, which runs once more after the run in flight where one is (`#isStale`,
   checked in the loop and in the run's `finally` — a RESYNC between the last check and `#pulling = null` was lost
   once); `END` stops following and `#later('pull')` follows again from the checkpoint as it stands (a page stream
   re-reads from there: no gap) and pulls once. With a stream `#safety` pulls every `safetyTime` (0: none); without
-  one `#timer` pulls every `retryTime`. The initial replication is `#initialPull && #initialPush`, each set on success
+  one `#timer` pulls every `retryTime`. The initial replication is `#hasInitialPull && #hasInitialPush`, each set on success
   alone (a run through; a drain without failure). `cancel()` is for good (the stream stopped, the timers cleared,
   the listeners off — `transaction` and the database's `close`, which cancels the connector — the queue's tail and
   the push awaited, what is dirty saved, the waiters rejected); `reSync()` pulls and pushes again. Under `/shared`

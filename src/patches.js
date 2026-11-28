@@ -11,7 +11,7 @@
 const { transact, rehearse } = require('./commit.js');
 const { isAlive, kindsOf } = require('./ops.js');
 const { decompose } = require('./compose.js');
-const { ancestorsOf, under } = require('./paths.js');
+const { ancestorsOf, isUnder } = require('./paths.js');
 const { diffViews, realize } = require('./patch.js');
 const { traced } = require('./telemetry/writer.js');
 const { asJson, isRecordId, invalidId } = require('./shape.js');
@@ -60,19 +60,19 @@ const runOps = async (core, id, ops, { actor, source, message }) => {
     { actor, source, message },
   );
   if (done !== null) await done;
-  let purged = false;
-  let gone = false;
+  let isPurged = false;
+  let isGone = false;
   for (let i = 0; i < ops.length; i++) {
     const type = ops[i][0];
     if (type === 'purge') {
-      purged = true;
-      gone = true;
+      isPurged = true;
+      isGone = true;
       break;
     }
-    if (type === 'delete') gone = true;
+    if (type === 'delete') isGone = true;
   }
-  if (purged) await core.scrub(id);
-  if (gone) core.forget(id);
+  if (isPurged) await core.scrub(id);
+  if (isGone) core.forget(id);
   return count;
 };
 
@@ -140,11 +140,11 @@ const compact = async (core, id, { actor, source = null, message } = {}) => {
   const depthOf = (field) => {
     if (field === undefined) return 0;
     let depth = 0;
-    let member = false;
+    let isMember = false;
     for (const prefix of ancestorsOf(field)) {
-      if (member) member = false;
+      if (isMember) isMember = false;
       else if (nests(prefix)) {
-        member = true;
+        isMember = true;
         depth++;
       }
     }
@@ -161,7 +161,7 @@ const compact = async (core, id, { actor, source = null, message } = {}) => {
         const from = renames[i][0];
         const to = renames[i][1];
         if (field === from) return to;
-        if (under(field, from)) return `${to}${field.slice(from.length)}`;
+        if (isUnder(field, from)) return `${to}${field.slice(from.length)}`;
       }
       return field;
     };

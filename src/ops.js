@@ -118,7 +118,7 @@ const { deepEqual, OP_TYPES, asJson, isPlainObject, own, hasAny } = require('./s
 const { packOps, unpackOps } = require('./sync/wire.js');
 const { lazyField, putLazy, copyData } = require('./lazy.js');
 const { limitsOf, HOME, EMPTY: NO_PLUGINS } = require('./plugin.js');
-const { isPath, ancestorsOf, under, MAX_PATHS } = require('./paths.js');
+const { isPath, ancestorsOf, isUnder, MAX_PATHS } = require('./paths.js');
 
 const createEntry = () => ({
   data: {},
@@ -622,7 +622,7 @@ const fieldsUnder = (meta, prefix) => {
   const out = new Set();
   for (const map of [meta.clock, meta.counters, meta.sets, meta.blocks]) {
     for (const field of Object.keys(map)) {
-      if (under(field, prefix)) out.add(field);
+      if (isUnder(field, prefix)) out.add(field);
     }
   }
   return out;
@@ -651,23 +651,23 @@ const dropUnder = (entry, prefix, delta, plugins) => {
 
 // Whether the kind `kind` of `plugins` nests: a list's elements and a
 // tree's nodes carry fields of their own; a text, a counter, a set do not.
-const nests = (plugins, kind) => own(plugins.byName, kind)?.nests?.[kind] === true;
+const canNest = (plugins, kind) => own(plugins.byName, kind)?.nests?.[kind] === true;
 
 // The prefix of `field` a counter, a set or a block that does not nest
 // holds, and its kind — an op under it is refused — or null. Under a kind
 // that nests, the next segment names a member, no field.
 const holderAbove = (entry, field, plugins) => {
   if (!field.includes('/')) return null;
-  let member = false;
+  let isMember = false;
   for (const prefix of ancestorsOf(field)) {
-    if (member) {
-      member = false;
+    if (isMember) {
+      isMember = false;
       continue;
     }
     const kind = kindOf(entry, prefix, plugins);
     if (kind === undefined || kind === 'register') continue;
-    if (nests(plugins, kind)) {
-      member = true;
+    if (canNest(plugins, kind)) {
+      isMember = true;
       continue;
     }
     return { prefix, kind };
@@ -792,7 +792,7 @@ const applyFields = (entry, fields, stamp, delta, rejected, plugins, changes = n
 // left behind by a malformed payload would make two nodes' metas differ.
 const addElements = (meta, field, op, stamp) => {
   if (compareClock(stamp, floorOf(meta, field)) < 0) return false;
-  let moved = false;
+  let hasMoved = false;
   const { value } = op;
   for (let i = 0; i < value.length; i++) {
     const key = elementKey(value[i]);
@@ -803,13 +803,13 @@ const addElements = (meta, field, op, stamp) => {
     if (!slot) {
       slots[op.origin] = [op.ts, 0];
       FILLED.add(elements);
-      moved = true;
+      hasMoved = true;
     } else if (slot[0] < op.ts) {
       slot[0] = op.ts;
-      moved = true;
+      hasMoved = true;
     }
   }
-  return moved;
+  return hasMoved;
 };
 
 // A set's `remove`: for each element, the tags the remover observed — the
@@ -818,7 +818,7 @@ const addElements = (meta, field, op, stamp) => {
 // moot (the reset already dropped that add); a tag above the op's own stamp
 // is not one an honest remover could have observed.
 const removeElements = (meta, field, op) => {
-  let moved = false;
+  let hasMoved = false;
   const { value } = op;
   for (let i = 0; i < value.length; i++) {
     const item = value[i];
@@ -836,14 +836,14 @@ const removeElements = (meta, field, op) => {
       if (!slot) {
         slots[origin] = [0, ts];
         FILLED.add(elements);
-        moved = true;
+        hasMoved = true;
       } else if (slot[1] < ts) {
         slot[1] = ts;
-        moved = true;
+        hasMoved = true;
       }
     }
   }
-  return moved;
+  return hasMoved;
 };
 
 // A payload the engine does not admit: reported, so a local caller hears of
@@ -898,9 +898,9 @@ const applySet = (entry, op, stamp, delta, rejected, plugins, changes) => {
   const added = [];
   const removed = [];
   for (let i = 0; i < named.length; i++) {
-    const live = isLive(own(elements, named[i]));
-    if (live && !was[i]) added.push(named[i]);
-    else if (!live && was[i]) removed.push(named[i]);
+    const isLiveRow = isLive(own(elements, named[i]));
+    if (isLiveRow && !was[i]) added.push(named[i]);
+    else if (!isLiveRow && was[i]) removed.push(named[i]);
   }
   added.sort();
   removed.sort();
@@ -988,7 +988,7 @@ const applyBlock = (entry, op, stamp, delta, rejected, mod, limits, changes) => 
     delta[field] = entry.data[field];
   }
   // A block holds its prefix alone — unless its members carry fields.
-  if (!nests(limits.plugins, kind)) dropUnder(entry, field, delta, limits.plugins);
+  if (!canNest(limits.plugins, kind)) dropUnder(entry, field, delta, limits.plugins);
 };
 
 // Everything the entry held, gone: the purge, and a merge that meets one.
@@ -1054,11 +1054,11 @@ const landInc = (entry, op, delta, rejected, plugins, changes) => {
   const perStream = own(meta.counters, field) ?? (meta.counters[field] = {});
   const known = own(perStream, stream);
   const sum = (known ? known[1] : 0) + value;
-  const fresh = !known || known[0] < op.seq;
-  if (fresh && !(Math.abs(sum) <= MAX_COUNT)) {
+  const isFresh = !known || known[0] < op.seq;
+  if (isFresh && !(Math.abs(sum) <= MAX_COUNT)) {
     rejected.push({ field, reason: 'bound', detail: 'counter', count: sum, max: MAX_COUNT });
     if (Object.keys(perStream).length === 0) delete meta.counters[field];
-  } else if (fresh) {
+  } else if (isFresh) {
     perStream[stream] = [op.seq, sum, op.ts];
     entry.data[field] = counterValue(perStream);
     delta[field] = entry.data[field];
@@ -1121,14 +1121,14 @@ const applyOp = (previous, op, limits = null, lost = null) => {
   if (op.type === 'purge') {
     erase(entry, stamp, delta);
     const before = previous ? previous.meta.purged : undefined;
-    const changed = before === undefined || compareClock(meta.purged, before) > 0;
-    if (changed) {
+    const hasChanged = before === undefined || compareClock(meta.purged, before) > 0;
+    if (hasChanged) {
       // The collection the record was of rides with the purge (its catalog row goes with it): a reader that
       // follows a collection's turns hears of the purge.
       const type = previous && typeof previous.data?.$type === 'string' ? previous.data.$type : null;
       changes.push(type === null ? { action: 'purge' } : { action: 'purge', type });
     }
-    return outcome(changed, true);
+    return outcome(hasChanged, true);
   }
 
   if (op.type === 'set') {
@@ -1194,12 +1194,12 @@ const applyOp = (previous, op, limits = null, lost = null) => {
       if (!same) {
         joinedDelta(previous, joined, delta);
         const before = previous ? previous.meta : null;
-        const moved =
+        const hasMoved =
           joined.meta.base !== (before ? before.base : null) ||
           joined.meta.deleted !== (before ? before.deleted : null);
         revived(previous, joined, delta, changes.covered);
         const gone = isAlive(joined) ? changesOf(joined, delta, changes, plugins) : [{ action: 'delete' }];
-        return { entry: joined, changed: true, delta, rejected, moved, changes: gone };
+        return { entry: joined, changed: true, delta, rejected, moved: hasMoved, changes: gone };
       }
     }
     return outcome(false, true);
@@ -1223,12 +1223,12 @@ const applyOp = (previous, op, limits = null, lost = null) => {
 
   // The version's stamp moved: news to persist where the reading stays (a migration that changed no field).
   const before = previous ? previous.meta : null;
-  const changed =
+  const hasChanged =
     Object.keys(delta).length > 0 ||
     meta.base !== (before ? before.base : null) ||
     meta.deleted !== (before ? before.deleted : null) ||
     meta.vs !== (before ? before.vs : undefined);
-  return outcome(changed);
+  return outcome(hasChanged);
 };
 
 // A record alive again — a whole-record write above its tombstone, a joined
@@ -1409,7 +1409,7 @@ const mergeEntry = (a, b, limits = null) => {
     }
   }
   for (const field of Object.keys(meta.blocks)) {
-    if (!nests(plugins, kindOfBlock(plugins, meta.blocks[field]))) dropUnder(entry, field, {}, plugins);
+    if (!canNest(plugins, kindOfBlock(plugins, meta.blocks[field]))) dropUnder(entry, field, {}, plugins);
   }
   return entry;
 };
@@ -1428,14 +1428,14 @@ const observedTags = (meta, field, elements) => {
     const slots = own(known, key);
     if (!slots) continue;
     const observed = {};
-    let any = false;
+    let hasObserved = false;
     for (const origin of Object.keys(slots)) {
       if (slots[origin][0] > 0) {
         observed[origin] = slots[origin][0];
-        any = true;
+        hasObserved = true;
       }
     }
-    if (any) tags.push([elements[i], observed]);
+    if (hasObserved) tags.push([elements[i], observed]);
   }
   return tags;
 };

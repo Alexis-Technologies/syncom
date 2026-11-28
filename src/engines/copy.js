@@ -181,7 +181,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
     check();
     await target.write(set);
   };
-  let written = false;
+  let isWritten = false;
   let isCopied = false;
   let answer = null;
   let cleanup = null;
@@ -208,7 +208,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
       const blobCount = (await source.blobs.list()).length;
       if (blobCount > 0) throw noBlobs(to.name, blobCount);
     }
-    written = true;
+    isWritten = true;
     // The mark of a copy in flight, first of all.
     await target.kv.put('', COPY_FILE, JSON.stringify({ from: path, started: Date.now() }), { atomic: true });
     // The kv texts, namespace by namespace — the identity (node.json, the keys) last of all.
@@ -326,7 +326,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
     counts.kv += keys.length + identity.length;
     // Whole: the mark goes.
     await target.kv.remove('', COPY_FILE);
-    written = false;
+    isWritten = false;
     isCopied = true;
     answer = counts;
   } finally {
@@ -344,7 +344,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
     await step(() => source.close());
     await step(() => target.close());
     // A copy that failed takes what it wrote away: the target was empty, and a retry finds it so.
-    if (written) await step(() => to.remove(targetPath));
+    if (isWritten) await step(() => to.remove(targetPath));
     if (isCopied) cleanup = failure;
   }
   if (cleanup !== null) throw cleanup;

@@ -23,7 +23,7 @@ class DeferredWindow {
   #slots = new Map();
   #positions = 0;
   #timer = null;
-  #flushing = false;
+  #isFlushing = false;
   #cost = 0;
 
   /**
@@ -74,7 +74,7 @@ class DeferredWindow {
       for (let i = 0; i < positions.length; i++) slot.positions.push(positions[i]);
     }
     this.#positions += typeof positions === 'number' ? 1 : positions.length;
-    if (this.#flushing) return;
+    if (this.#isFlushing) return;
     if (this.#slots.size >= DEFER_RECORDS || this.#positions >= DEFER_POSITIONS) {
       void this.flush().catch(() => {});
       return;
@@ -88,7 +88,7 @@ class DeferredWindow {
       clearTimeout(this.#timer);
       this.#timer = null;
     }
-    this.#flushing = true;
+    this.#isFlushing = true;
     return this.#host.landing(() => this.#land());
   }
 
@@ -132,7 +132,7 @@ class DeferredWindow {
         this.#host.recordFlush(this.#cost, records);
       }
     } finally {
-      this.#flushing = false;
+      this.#isFlushing = false;
       if (this.#slots.size > 0) this.#arm();
     }
   }

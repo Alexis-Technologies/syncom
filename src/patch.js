@@ -201,8 +201,8 @@ const realize = (patch, plugins = EMPTY) => {
     if (typeof action === 'string' && own(HOME, action) !== undefined) throw missing(`a ${action} patch`, HOME[action]);
     throw new ArgumentError(`applyPatches(): unknown action ${action}`);
   }
-  const named = action !== 'write' && action !== 'delete' && action !== 'purge';
-  if (named && !isField(field)) throw new ArgumentError(`applyPatches(): ${action} needs a field`);
+  const isNamed = action !== 'write' && action !== 'delete' && action !== 'purge';
+  if (isNamed && !isField(field)) throw new ArgumentError(`applyPatches(): ${action} needs a field`);
   const method = 'applyPatches';
   if (mod !== undefined) return mod.realize(action, patch, method);
   switch (action) {

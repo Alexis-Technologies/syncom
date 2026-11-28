@@ -101,12 +101,12 @@ const idbEngine = ({
   if (!KeyRange || typeof KeyRange.bound !== 'function') {
     throw new ArgumentError('idbEngine: no IDBKeyRange — pass one');
   }
-  const broadcasts = typeof Channel === 'function';
+  const canBroadcast = typeof Channel === 'function';
   const capabilities = capabilitiesOf({
     atomicBatch: true,
     exclusiveCreate: true,
     indexes: true,
-    changeStream: broadcasts,
+    changeStream: canBroadcast,
     shared: true,
     blobs: true,
   });
@@ -175,7 +175,7 @@ const idbEngine = ({
   };
 
   const post = (message) => {
-    if (!broadcasts) return;
+    if (!canBroadcast) return;
     bus ??= new Channel(`syncom:${databaseName}`);
     // A BroadcastChannel's postMessage takes no target origin.
     // oxlint-disable-next-line unicorn/require-post-message-target-origin
@@ -517,7 +517,7 @@ const idbEngine = ({
 
     // What another instance over the same database wrote: `{ records: ids }`
     // or `{ log: [first, last] }`, this instance's own writes left out.
-    const changes = broadcasts
+    const changes = canBroadcast
       ? {
           subscribe(listener) {
             const listening = new Channel(`syncom:${databaseName}`);

@@ -716,7 +716,7 @@ class EntryStore {
       const gen = landed[3];
       this.#parted(id, kept, gen);
       const held = this.#held.has(id) ? this.#cache.get(id) : undefined;
-      const indexed = held !== undefined && held.data === entry.data && held.meta === entry.meta;
+      const isIndexed = held !== undefined && held.data === entry.data && held.meta === entry.meta;
       this.#held.delete(id);
       // The composed view rides along: it reads data and meta alone, and both are the same objects here.
       const cached = {
@@ -727,7 +727,7 @@ class EntryStore {
         composed: entry.composed,
       };
       this.remember(id, cached);
-      if (!indexed) this.#catalog.put(id, await this.row(id, cached));
+      if (!isIndexed) this.#catalog.put(id, await this.row(id, cached));
     }
   }
 

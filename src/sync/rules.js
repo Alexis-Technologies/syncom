@@ -92,8 +92,8 @@ const normalizeLimits = (limits) => {
 // one granted a list reads the intersection — naming `'*'` is naming its
 // list, naming only scopes none of which is granted is 403.
 const grant = (asked, granted) => {
-  const everything = granted.includes(GLOBAL_SCOPE);
-  const held = everything ? null : new Set(granted);
+  const hasEverything = granted.includes(GLOBAL_SCOPE);
+  const held = hasEverything ? null : new Set(granted);
   const scopes = [];
   let named = 0;
   const count = Array.isArray(asked) ? asked.length : 0;
@@ -107,7 +107,7 @@ const grant = (asked, granted) => {
   }
   if (named === 0) {
     if (Array.isArray(asked)) return [];
-    return everything ? null : granted;
+    return hasEverything ? null : granted;
   }
   if (held === null) return scopes;
   if (scopes.length === 0) throw coded('Scopes not granted', 403, 'SCOPES');
@@ -255,13 +255,13 @@ const prove = (host) => async (context, args) => {
     throw refuseCall(host, 'prove', 'Nothing to prove, or no signature', 400, 'BAD_PROOF', state.node);
   }
   const signer = host.storage[SIGNER];
-  let ok = false;
+  let isOk = false;
   try {
-    ok = await signer.verifyMessage(proveMessage(state.challenge, host.storage.nodeId, state.node), sig, state.node);
+    isOk = await signer.verifyMessage(proveMessage(state.challenge, host.storage.nodeId, state.node), sig, state.node);
   } catch {
-    ok = false;
+    isOk = false;
   }
-  if (ok !== true) {
+  if (isOk !== true) {
     throw refuseCall(host, 'prove', 'The signature does not prove the key', 403, 'BAD_PROOF', state.node);
   }
   state.proven = true;

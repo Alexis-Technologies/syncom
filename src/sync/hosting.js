@@ -20,7 +20,7 @@
 const { packOps, unpackOps } = require('./wire.js');
 const { opKey } = require('../vector.js');
 const { notify } = require('../hooks.js');
-const { GLOBAL_SCOPE, opInScope } = require('../scope.js');
+const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
 const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js');
 const { SIGNER, SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
@@ -271,7 +271,7 @@ const push = (host) => async (context, args) => {
   const granted = [];
   let outOfScope = 0;
   for (const op of ops) {
-    if (opInScope(op, scopes)) granted.push(op);
+    if (isOpInScope(op, scopes)) granted.push(op);
     else outOfScope++;
   }
   if (outOfScope > 0) refuseOps(host, node, 'scope', outOfScope);
@@ -385,9 +385,9 @@ const blobPut = (host) => async (context, args) => {
   try {
     // `bytesPerBlob` where it is under the cap; told by the size announced, or by the text's length before a byte
     // is decoded (four characters carry three bytes), then by the bytes.
-    const own = limits.bytesPerBlob < MAX_BLOB_BYTES;
-    const max = own ? limits.bytesPerBlob : MAX_BLOB_BYTES;
-    const past = () => no(`A blob past ${max} bytes`, 413, own ? 'BYTES_PER_BLOB' : 'BLOB_TOO_LARGE');
+    const isOwn = limits.bytesPerBlob < MAX_BLOB_BYTES;
+    const max = isOwn ? limits.bytesPerBlob : MAX_BLOB_BYTES;
+    const past = () => no(`A blob past ${max} bytes`, 413, isOwn ? 'BYTES_PER_BLOB' : 'BLOB_TOO_LARGE');
     if (isStreamed ? size > max : base64 !== undefined && base64.length > Math.ceil(max / 3) * 4) throw past();
     if (!(await blobNamed(host, state, digest, id, name))) {
       // No refusal: the course of an upload through a follower, neither logged nor counted as one.
@@ -474,13 +474,13 @@ const snapshot = (host) => async (context, args) => {
 // The ops of a shared entry this peer is sent, pushed to `ops`: in its scopes, neither its own nor relayed from it.
 // True where the peer's own op is among the entry's.
 const peerOps = (entryOps, node, scopes, ops) => {
-  let echoed = false;
+  let isEchoed = false;
   for (let i = 0; i < entryOps.length; i++) {
     const op = entryOps[i];
-    if (op.origin === node) echoed = true;
-    else if (opInScope(op, scopes) && op.from !== node) ops.push(op);
+    if (op.origin === node) isEchoed = true;
+    else if (isOpInScope(op, scopes) && op.from !== node) ops.push(op);
   }
-  return echoed;
+  return isEchoed;
 };
 
 // sharedChanges' read of the topic from the feed's cursor, read again after a failure, backed off.
@@ -491,7 +491,7 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
   let passed = 0;
   let backoff = 0;
   // Whether the last page told the peer it was caught up: told once per lull.
-  let idle = false;
+  let isIdle = false;
   for (;;) {
     if (signal?.aborted) return;
     // The read is this feed's own: let go of with it however the feed leaves (a revoke's generation, its consumer's
@@ -506,10 +506,10 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
       for (;;) {
         // A lull in the log — nothing for IDLE_AFTER — is the peer's `caughtUp`: an empty page, labelled
         // with the cursor, says so once; the read goes on.
-        const result = idle ? await pending : await nextOrIdle(pending, IDLE_AFTER);
+        const result = isIdle ? await pending : await nextOrIdle(pending, IDLE_AFTER);
         if (signal?.aborted || state.generation !== generation) return;
         if (result === IDLE) {
-          idle = true;
+          isIdle = true;
           yield host.track(cursor, { ops: [], eventId: cursor, idle: true });
           continue;
         }
@@ -521,13 +521,13 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         const ops = [];
         // The peer's own op, landed by a writer: no page for it, but the lull after it is told (an idle
         // page) — what the peer waits for of its own ops, an upload this hub said "not yet" to, is asked again.
-        if (parsed !== null && parsed !== undefined && peerOps(parsed.ops, node, scopes, ops)) idle = false;
+        if (parsed !== null && parsed !== undefined && peerOps(parsed.ops, node, scopes, ops)) isIdle = false;
         cursor = entry.id;
         // Nothing for this peer: the position moves without a page, labelled
         // every PASS_EVERY entries so a resume looks at few of these again.
         if (ops.length === 0 && ++passed < PASS_EVERY) continue;
         passed = 0;
-        idle = false;
+        isIdle = false;
         feed.cursor = cursor;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
@@ -593,7 +593,7 @@ const changes = (host) =>
     feeds.add(feed);
     try {
       // Whether the last page told the peer it was caught up: told once per lull.
-      let idle = false;
+      let isIdle = false;
       for (;;) {
         // The feed ends when the socket does, or when scopes were taken back (`sync.revoke`): the peer opens a
         // feed again under the narrower grant, which is another generation of its session.
@@ -620,8 +620,8 @@ const changes = (host) =>
           // Caught up: an empty page labelled with the cursor says so once
           // before the wait (the log's first position when nothing was read
           // yet — never `lastEventId`), so the peer knows it holds everything.
-          if (!idle) {
-            idle = true;
+          if (!isIdle) {
+            isIdle = true;
             const at = cursor ?? storage.log.formatId(0);
             yield host.track(at, { ops: [], eventId: at, idle: true });
           }
@@ -634,7 +634,7 @@ const changes = (host) =>
         }
         cursor = storage.log.formatId(entries[entries.length - 1].seq);
         feed.cursor = cursor;
-        idle = false;
+        isIdle = false;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
         // Labelled even when every op was the peer's own echo: the position

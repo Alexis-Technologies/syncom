@@ -135,7 +135,7 @@ generated (`pnpm docs:llms`) from the sidebar and the frontmatter — never edit
 Pages that describe a contract keep in step with its code: `docs/guide/replication.md`,
 `docs/guide/sync-protocol.md` and `docs/guide/replication-websocket.md` with `src/sync/manager.js` and
 `src/sync/hosting.js`; `docs/reference/wire.md` is the byte-level reference (slots, codes, payloads, the
-signed header, the log and record files, the procedures, the bounds): a change to `packOps`, `wellFormed`,
+signed header, the log and record files, the procedures, the bounds): a change to `packOps`, `isWellFormed`,
 `signedMessage`, a file format, a procedure or a bound lands with its row there — `docs/reference/events.md`
 and `docs/guide/hooks.md` with the hook and event surface of `src/commit.js`, `src/apply.js`,
 `src/bootstrap.js`, `src/database.js` and `src/sync/manager.js`, `docs/guide/schema.md` with `src/schema/`

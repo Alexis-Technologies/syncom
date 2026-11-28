@@ -80,10 +80,10 @@ const loadIdentity = async ({ store, keyId, kinds, getId, logger }) => {
       }
       count++;
     }
-    const same = count === kinds.length;
+    const isSame = count === kinds.length;
     if (keyId === null || id === keyId) {
       nodeId = id;
-      if (same) return nodeId;
+      if (isSame) return nodeId;
     } else if (isKeyId(id)) {
       const message = `${NODE_FILE} names node ${id}, but keys/sign-public.pem is ${keyId}`;
       throw new SyncomError(message, { code: 'ALX_ERR_IDENTITY_MISMATCH', id, key: keyId });

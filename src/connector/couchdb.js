@@ -124,9 +124,9 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
       const row = results[i];
       if (typeof row.id !== 'string') continue;
       const doc = row.doc;
-      const deleted = row.deleted === true || doc?._deleted === true;
+      const isDeleted = row.deleted === true || doc?._deleted === true;
       if (doc && typeof doc._rev === 'string') revs.set(row.id, doc._rev);
-      documents.push(deleted ? { id: row.id, deleted: true } : { id: row.id, data: doc ? strip(doc) : {} });
+      documents.push(isDeleted ? { id: row.id, deleted: true } : { id: row.id, data: doc ? strip(doc) : {} });
     }
     return { documents, checkpoint: body.last_seq ?? since ?? null };
   };
@@ -150,23 +150,23 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
       // Long polls from the checkpoint the connector hands over: every answer is a page for `emit`.
       stream(emit, { checkpoint = null } = {}) {
         let since = checkpoint;
-        let stopped = false;
+        let isStopped = false;
         const controller = new AbortController();
         let pause = 0;
         const loop = async () => {
           for (;;) {
-            if (stopped) return;
+            if (isStopped) return;
             try {
               const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(longpoll + LONGPOLL_GRACE)]);
               const page = await changes(since, 100, { feed: 'longpoll', signal });
-              if (stopped) return;
+              if (isStopped) return;
               pause = 0;
               since = page.checkpoint;
               if (page.documents.length > 0) emit(page);
             } catch (error) {
-              if (stopped) return;
+              if (isStopped) return;
               if (isFinal(error)) {
-                stopped = true;
+                isStopped = true;
                 return void emit('END');
               }
               pause = pause === 0 ? PAUSE : Math.min(pause * 2, MAX_PAUSE);
@@ -176,7 +176,7 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
         };
         void loop();
         return () => {
-          stopped = true;
+          isStopped = true;
           controller.abort();
         };
       },

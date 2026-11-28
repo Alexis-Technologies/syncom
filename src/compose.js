@@ -9,7 +9,7 @@
 // `nest`; a path under a member that is not shown is unreachable: kept,
 // not composed, not in a diff. Requires ./paths.js alone.
 
-const { ancestorsOf, under, valueAt } = require('./paths.js');
+const { ancestorsOf, isUnder, valueAt } = require('./paths.js');
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -62,13 +62,13 @@ const composeAt = (entry, plugins, prefix, data, paths, base) => {
         const tails = byMember.get(member);
         if (tails === undefined) return undefined;
         const here = `${full}/${member}`;
-        let holdsOwn = false;
+        let hasOwnHeld = false;
         const deeper = [];
         for (let i = 0; i < tails.length; i++) {
-          if (tails[i] === '') holdsOwn = true;
+          if (tails[i] === '') hasOwnHeld = true;
           else deeper.push(tails[i]);
         }
-        return composeAt(entry, plugins, here, data, deeper, holdsOwn ? data[here] : undefined);
+        return composeAt(entry, plugins, here, data, deeper, hasOwnHeld ? data[here] : undefined);
       };
       out[head] = mod.nest(entry, full, own ?? entry.data[full], childrenOf);
     } else out[head] = composeAt(entry, plugins, full, data, group.deeper, own);
@@ -132,11 +132,11 @@ const readAt = (entry, plugins, view, field) => {
 const decompose = (view, entry, plugins = null) => {
   if (!isObject(view)) return view;
   const fields = Object.keys(entry.data);
-  let any = false;
+  let hasAny = false;
   for (const field of fields) {
-    if (field.includes('/')) any = true;
+    if (field.includes('/')) hasAny = true;
   }
-  if (!any) return view;
+  if (!hasAny) return view;
   const out = {};
   const prefixes = new Set();
   for (const field of fields) {
@@ -158,7 +158,7 @@ const decompose = (view, entry, plugins = null) => {
     if (!isObject(out[prefix])) continue;
     const own = structuredClone(out[prefix]);
     for (const field of fields) {
-      if (!under(field, prefix)) continue;
+      if (!isUnder(field, prefix)) continue;
       const segments = field.slice(prefix.length + 1).split('/');
       const trail = [own];
       let at = own;

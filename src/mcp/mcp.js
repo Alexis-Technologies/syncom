@@ -39,8 +39,8 @@ const check = (schema, value, path) => {
   const kind = kindOf(value);
   if (schema.type !== undefined) {
     const expected = schema.type === 'integer' || schema.type === 'number' ? 'number' : schema.type;
-    const ok = kind === expected && (schema.type !== 'integer' || Number.isInteger(value));
-    if (!ok) throw new ArgumentError(`${path}: ${schema.type} expected, ${kind} given`);
+    const isOk = kind === expected && (schema.type !== 'integer' || Number.isInteger(value));
+    if (!isOk) throw new ArgumentError(`${path}: ${schema.type} expected, ${kind} given`);
   }
   if (schema.enum !== undefined && !schema.enum.includes(value)) {
     throw new ArgumentError(`${path}: one of ${schema.enum.join(', ')} expected`);

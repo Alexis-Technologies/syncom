@@ -125,14 +125,14 @@ const fromPresence = (presence, options) =>
 // A live Record: its data, a copy per change — the Record mutates its own.
 const fromRecord = (record, options) =>
   createStore((set, fail) => {
-    let updated = false;
+    let isUpdated = false;
     const update = (data) => {
-      updated = true;
+      isUpdated = true;
       set(data === null ? null : { ...data });
     };
     listen(record, 'update', update);
     record.data().then((data) => {
-      if (updated) return;
+      if (isUpdated) return;
       return void set(data === null ? null : { ...data });
     }, fail);
     return () => record.off('update', update);
@@ -214,17 +214,17 @@ const toObservable = (store) => {
   const observable = {
     subscribe(observer) {
       const next = nextOf(observer);
-      let closed = false;
+      let isClosed = false;
       const stop = store.subscribe((value) => {
-        if (!closed && next !== null) next(value);
+        if (!isClosed && next !== null) next(value);
       });
       return {
         get closed() {
-          return closed;
+          return isClosed;
         },
         unsubscribe() {
-          if (closed) return;
-          closed = true;
+          if (isClosed) return;
+          isClosed = true;
           stop();
         },
       };

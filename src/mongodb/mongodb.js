@@ -426,7 +426,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       let segments = [];
       // Documents that did not read at open: counted, left out — the log holds less than it held.
       let corrupt = 0;
-      let lost = false;
+      let isLost = false;
       // Seq → its group (`{ first, last }`, one object per group): what a scrub writes a document again with.
       const groupOf = new Map();
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
@@ -483,7 +483,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
               } catch (error) {
                 // A document that does not read: counted, said out loud, left out — the log holds less than it held.
                 corrupt++;
-                lost = true;
+                isLost = true;
                 logger?.warn?.({ event: 'log.row.unreadable', seq: group.docs[i].seq, err: error });
                 continue;
               }
@@ -521,7 +521,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           return corrupt;
         },
         get health() {
-          return { journaled: false, open: groups.length, torn: 0, lost };
+          return { journaled: false, open: groups.length, torn: 0, lost: isLost };
         },
         // One ordered bulk write: the wipe from `first`, then an upsert per
         // entry. A write that failed — midway, or after it landed with the
@@ -697,10 +697,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         { $project: { 'fullDocument.t': 0 } },
       ];
       const stream = c.records.watch(pipeline, { fullDocument: 'updateLookup' });
-      let stopped = false;
+      let isStopped = false;
       const over = () => {
-        if (stopped) return false;
-        stopped = true;
+        if (isStopped) return false;
+        isStopped = true;
         if (--listening === 0) deleted.clear();
         return true;
       };
@@ -793,10 +793,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const generation = held.gen;
       owner = mine;
       gen = generation;
-      let holding = true;
+      let isHolding = true;
       let retry = null;
-      let renewing = false;
-      let late = false;
+      let isRenewingLease = false;
+      let isLate = false;
       // When the last renewal landed, on this clock: what `expiresAt` and the retries count from.
       let lastRenewed = Date.now();
       // The third kept back: a renewal that keeps failing is given up while the lease is still live.
@@ -806,8 +806,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         for (const listener of listeners) listener(event);
       };
       const lost = (error) => {
-        if (!holding) return;
-        holding = false;
+        if (!isHolding) return;
+        isHolding = false;
         leases.delete(mine);
         arm();
         if (retry !== null) clearTimeout(retry);
@@ -815,12 +815,12 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       };
       const renewed = () => {
         lastRenewed = Date.now();
-        late = false;
+        isLate = false;
         tell({ state: 'renewed' });
       };
       const renew = async () => {
-        if (!holding || renewing) return;
-        renewing = true;
+        if (!isHolding || isRenewingLease) return;
+        isRenewingLease = true;
         try {
           const result = await locks.updateOne({ _id: p, owner: mine, gen: generation }, [
             { $set: { expires: { $add: ['$$NOW', staleAfter] } } },
@@ -832,14 +832,14 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           renewed();
         } catch (error) {
           if (Date.now() >= lastRenewed + staleAfter - margin) return void lost(error);
-          if (!late) {
-            late = true;
+          if (!isLate) {
+            isLate = true;
             tell({ state: 'late', error });
           }
           retry = setTimeout(renew, poll);
           retry.unref?.();
         } finally {
-          renewing = false;
+          isRenewingLease = false;
         }
       };
       leases.set(mine, {
@@ -848,7 +848,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         gen: generation,
         staleAfter,
         margin,
-        ready: () => holding && !renewing,
+        ready: () => isHolding && !isRenewingLease,
         renewed,
         renew,
       });
@@ -857,15 +857,15 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         gen: generation,
         /** When the lease lapses unless renewed, on this clock; null once it is let go or lost. */
         get expiresAt() {
-          return holding ? lastRenewed + staleAfter : null;
+          return isHolding ? lastRenewed + staleAfter : null;
         },
         subscribe(listener) {
           listeners.add(listener);
           return () => listeners.delete(listener);
         },
         async release() {
-          if (!holding) return;
-          holding = false;
+          if (!isHolding) return;
+          isHolding = false;
           leases.delete(mine);
           arm();
           if (retry !== null) clearTimeout(retry);

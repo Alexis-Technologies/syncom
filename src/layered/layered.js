@@ -59,7 +59,7 @@ const layered = (layers, options = {}) => {
   if (write !== 'through' && write !== 'back') throw new ArgumentError("layered(): write must be 'through' or 'back'");
   if (typeof fill !== 'boolean') throw new ArgumentError('layered(): fill must be a boolean');
   if (!Number.isInteger(queue) || queue < 1) throw new ArgumentError('layered(): queue must be a positive integer');
-  const back = write === 'back';
+  const isWriteBack = write === 'back';
   const top = stack[0];
   const lower = stack.slice(1);
 
@@ -103,7 +103,7 @@ const layered = (layers, options = {}) => {
   };
   // What the queue holds, done — a failure of it stays for `drain`.
   const settle = async () => {
-    if (back) await chain;
+    if (isWriteBack) await chain;
   };
   // Done, and the first failure since the last drain thrown.
   const drain = async () => {
@@ -120,7 +120,7 @@ const layered = (layers, options = {}) => {
   // The top first; the rest through, or from the queue.
   const spread = async (call) => {
     await call(top);
-    if (back) await enqueue(() => everyLower(call));
+    if (isWriteBack) await enqueue(() => everyLower(call));
     else await everyLower(call);
   };
   const fillUp = async (index, dir, name, content) => {
@@ -195,13 +195,13 @@ const layered = (layers, options = {}) => {
       }
     },
   };
-  let anySync = false;
-  let allAppend = true;
+  let hasAnySync = false;
+  let canAppendAll = true;
   for (let i = 0; i < stack.length; i++) {
-    if (typeof stack[i].sync === 'function') anySync = true;
-    if (typeof stack[i].append !== 'function') allAppend = false;
+    if (typeof stack[i].sync === 'function') hasAnySync = true;
+    if (typeof stack[i].append !== 'function') canAppendAll = false;
   }
-  if (anySync) {
+  if (hasAnySync) {
     wrapped.sync = async (dir, name) => {
       await drain();
       for (const layer of stack) {
@@ -209,7 +209,7 @@ const layered = (layers, options = {}) => {
       }
     };
   }
-  if (allAppend) {
+  if (canAppendAll) {
     wrapped.append = async (dir, name, content) => {
       // A file the top lacks may be below it: its head goes up first.
       if (!(await top.exists(dir, name))) {

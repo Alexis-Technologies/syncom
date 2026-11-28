@@ -36,12 +36,12 @@ const dropDatabase = async (path, options = {}) => {
     // A database's directory holds its identity (node.json): a directory without one that holds anything else is
     // not ours to empty, and a path that holds nothing is nothing to do.
     if (!(await db.kv.has('', 'node.json'))) {
-      const stray = (await db.kv.list('')).length > 0 || (await db.records.ids({ limit: 1 })).length > 0;
-      if (stray) throw new ArgumentError(`dropDatabase(): no database at ${path}`);
+      const hasStray = (await db.kv.list('')).length > 0 || (await db.records.ids({ limit: 1 })).length > 0;
+      if (hasStray) throw new ArgumentError(`dropDatabase(): no database at ${path}`);
       return;
     }
-    const native = db.capabilities.lock === 'native' && typeof db.lock === 'function';
-    lock = native
+    const isNative = db.capabilities.lock === 'native' && typeof db.lock === 'function';
+    lock = isNative
       ? await db.lock({ mode: 'fail', onLost: NOOP })
       : await acquireLock({ store: kvNamespace(db.kv, ''), path, mode: 'fail' });
     await engine.remove(path);

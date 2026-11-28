@@ -241,20 +241,20 @@ class SharedDocument extends Emitter {
   constructor(shared, id, logger) {
     super();
     this.#id = id;
-    let first = true;
+    let isFirst = true;
     this.#off = shared.live((db) => {
       const bound = db.document(id).then((doc) => {
         this.#doc = doc;
         this.#error = null;
         const listener = (data, delta) => notify(this, logger(), 'update', data, delta);
         doc[LISTEN]('update', listener);
-        if (!first) {
+        if (!isFirst) {
           doc
             .data()
             .then((data) => notify(this, logger(), 'update', data, null))
             .catch((error) => logger().warn({ event: 'tabs.rebind.failed', id, err: error }));
         }
-        first = false;
+        isFirst = false;
         return () => doc.off('update', listener);
       });
       this.#ready = bound.then(NOOP, (error) => {
@@ -442,10 +442,10 @@ class Shared extends Emitter {
   #offLead = NOOP;
   #offLost = NOOP;
   #db = null;
-  #leader = false;
-  #closed = false;
+  #isLeader = false;
+  #isClosed = false;
   #closing = null;
-  #promoting = false;
+  #isPromoting = false;
   #promotion = null;
   #attempts = 0;
   #retry = null;
@@ -530,7 +530,7 @@ class Shared extends Emitter {
       this.#offLost = this.#election.onLost(() => void this.#demote().catch(NOOP));
       return this;
     } catch (error) {
-      this.#closed = true;
+      this.#isClosed = true;
       this.#election.release();
       const db = this.#db;
       this.#db = null;
@@ -552,11 +552,11 @@ class Shared extends Emitter {
 
   /** The role, the generation, the election's mode and the counts: the calls forwarded, tried again, lost, answered from what the leader kept (a retry it saw), the dials, the changes of role. */
   stats() {
-    return { leader: this.#leader, generation: this.#generation, mode: this.#election.mode, ...this.#stats };
+    return { leader: this.#isLeader, generation: this.#generation, mode: this.#election.mode, ...this.#stats };
   }
 
   #check() {
-    if (this.#closed) throw closed(this.#path);
+    if (this.#isClosed) throw closed(this.#path);
   }
 
   // A follower: read-only over the same engine, nothing of `sync` (a follower neither dials nor hosts), no lock. A
@@ -570,7 +570,7 @@ class Shared extends Emitter {
     const deadline = Date.now() + this.#failover;
     let db = null;
     for (let attempt = 0; db === null; attempt++) {
-      if (this.#closed) return;
+      if (this.#isClosed) return;
       if (first && this.#election.leader) return;
       try {
         db = await this.#make(options);
@@ -587,9 +587,9 @@ class Shared extends Emitter {
         await sleep(Math.min(this.#grace, LOCKED_STEP) || LOCKED_STEP);
       }
     }
-    if (this.#closed) return void (await db.close().catch(NOOP));
+    if (this.#isClosed) return void (await db.close().catch(NOOP));
     this.#db = db;
-    this.#leader = false;
+    this.#isLeader = false;
     this.#relay(db);
     notify(this, this.#logger(), 'follower', { path: this.#path, generation: this.#generation });
   }
@@ -603,15 +603,15 @@ class Shared extends Emitter {
   // leader's for a moment: `ALX_ERR_LOCKED` is tried again, LOCKED_RETRIES times. An open that fails past the first is
   // ALX_ERR_PROMOTE_FAILED on `error`: the lock yielded (the next in line leads), asked for again after a backoff.
   async #promote(first) {
-    if (this.#closed || this.#leader || this.#promoting) return;
-    this.#promoting = true;
+    if (this.#isClosed || this.#isLeader || this.#isPromoting) return;
+    this.#isPromoting = true;
     const promoted = Promise.withResolvers();
     const done = promoted.resolve;
     this.#promotion = promoted.promise;
     try {
       let writer = null;
       for (let attempt = 0; writer === null; attempt++) {
-        if (this.#closed) return;
+        if (this.#isClosed) return;
         try {
           writer = await this.#make(this.#options);
         } catch (error) {
@@ -620,11 +620,11 @@ class Shared extends Emitter {
         }
       }
       // Closed, or the election lost while the writer opened (two heartbeat leaders settling): the writer goes.
-      if (this.#closed || !this.#election.leader) return void (await writer.close().catch(NOOP));
+      if (this.#isClosed || !this.#election.leader) return void (await writer.close().catch(NOOP));
       const old = this.#db;
       const channel = this.#channel;
       this.#db = writer;
-      this.#leader = true;
+      this.#isLeader = true;
       this.#channel = null;
       this.#attempts = 0;
       if (!first) {
@@ -656,18 +656,18 @@ class Shared extends Emitter {
       this.#otel()?.recordFailover('yielded');
       this.#election.yield();
       notify(this, this.#logger(), 'error', failed);
-      if (!this.#closed) {
+      if (!this.#isClosed) {
         this.#retry = setTimeout(
           () => {
             this.#retry = null;
-            if (!this.#closed) this.#election.request();
+            if (!this.#isClosed) this.#election.request();
           },
           // Jittered (±25 %): instances that failed to promote together ask again apart.
           Math.min(LOCKED_STEP * 2 ** attempt, MAX_BACKOFF) * (0.75 + Math.random() / 2),
         );
       }
     } finally {
-      this.#promoting = false;
+      this.#isPromoting = false;
       this.#promotion = null;
       done();
     }
@@ -678,14 +678,14 @@ class Shared extends Emitter {
   async #demote() {
     // A loss while a promotion is in flight: the promotion sees it (the writer goes) or the swap is undone here.
     if (this.#promotion !== null) await this.#promotion;
-    if (this.#closed || !this.#leader || this.#election.leader) return;
+    if (this.#isClosed || !this.#isLeader || this.#election.leader) return;
     const old = this.#db;
     try {
       await this.#follow(false);
     } catch (error) {
       return void notify(this, this.#logger(), 'error', error);
     }
-    if (this.#closed) return;
+    if (this.#isClosed) return;
     this.#generation++;
     this.#stats.demotions++;
     this.#otel()?.recordFailover('demoted');
@@ -715,10 +715,10 @@ class Shared extends Emitter {
   }
   /** Whether this instance leads now. */
   get leader() {
-    return this.#leader;
+    return this.#isLeader;
   }
   isLeader() {
-    return this.#leader;
+    return this.#isLeader;
   }
   get path() {
     return this.#path;
@@ -741,15 +741,15 @@ class Shared extends Emitter {
   /** Replication is the leader's: `ALX_ERR_NOT_LEADER` on a follower. */
   get sync() {
     this.#check();
-    if (!this.#leader) throw notLeader(this.#path, 'sync');
+    if (!this.#isLeader) throw notLeader(this.#path, 'sync');
     return this.#db.sync;
   }
 
   /** Resolves once this instance leads; rejects when it is closed first, or `signal` aborts. */
   waitForLeadership({ signal = null } = {}) {
     // A promise either way: after close() a rejection (ALX_ERR_CLOSED), never a throw.
-    if (this.#closed) return Promise.reject(closed(this.#path));
-    if (this.#leader) return Promise.resolve();
+    if (this.#isClosed) return Promise.reject(closed(this.#path));
+    if (this.#isLeader) return Promise.resolve();
     // The signal's own reason (a TimeoutError of AbortSignal.timeout, say), as every other wait answers.
     if (signal?.aborted) return Promise.reject(signal.reason);
     const { promise, resolve, reject } = Promise.withResolvers();
@@ -837,14 +837,14 @@ class Shared extends Emitter {
 
   async [WRITE](name, args) {
     this.#check();
-    if (this.#leader) return Reflect.apply(this.#db[name], this.#db, args);
+    if (this.#isLeader) return Reflect.apply(this.#db[name], this.#db, args);
     return this.#forward(name, args);
   }
 
   // A procedure beside the writers (`collection`, `local`, `fetchBlob`): run here where this instance leads, forwarded else.
   async [CALL](name, args) {
     this.#check();
-    if (this.#leader) return PROCEDURE[name](this.#db, args);
+    if (this.#isLeader) return PROCEDURE[name](this.#db, args);
     return this.#forward(name, args);
   }
 
@@ -885,11 +885,11 @@ class Shared extends Emitter {
     if (this.#dial === null) throw notLeader(this.#path, `${name}() without a channel to the leader`);
     const deadline = Date.now() + this.#failover;
     const id = `${this.#election.token}:${++this.#calls}`;
-    let sent = false;
+    let isSent = false;
     let cause = null;
     for (let attempt = 0; ; attempt++) {
       this.#check();
-      if (this.#leader) return Reflect.apply(this.#db[name], this.#db, args);
+      if (this.#isLeader) return Reflect.apply(this.#db[name], this.#db, args);
       if (attempt > 0) {
         this.#stats.retried++;
         this.#otel()?.recordForward('retried');
@@ -908,10 +908,10 @@ class Shared extends Emitter {
       let answer = null;
       if (channel !== null) {
         try {
-          answer = await channel.call(name, { id, args, retry: sent });
+          answer = await channel.call(name, { id, args, retry: isSent });
         } catch (error) {
           cause = error;
-          sent = sent || error?.sent !== false;
+          isSent = isSent || error?.sent !== false;
         }
       }
       if (answer !== null) {
@@ -954,7 +954,7 @@ class Shared extends Emitter {
           method: name,
           id,
           attempts: attempt + 1,
-          maybeApplied: sent,
+          maybeApplied: isSent,
           cause,
         });
       }
@@ -982,7 +982,7 @@ class Shared extends Emitter {
   async transact(fn, options = {}) {
     if (typeof fn !== 'function') throw new ArgumentError('transact() takes a function');
     this.#check();
-    if (this.#leader) return this.#db.transact(fn, options);
+    if (this.#isLeader) return this.#db.transact(fn, options);
     const ops = [];
     const tx = {
       get: (id) => this.#db.get(id),
@@ -1014,7 +1014,7 @@ class Shared extends Emitter {
    */
   serve({ access = 'session' } = {}) {
     this.#check();
-    if (!this.#leader) throw notLeader(this.#path, 'serve()');
+    if (!this.#isLeader) throw notLeader(this.#path, 'serve()');
     const answers = new Map();
     const keep = (token, id, answer) => {
       let kept = answers.get(token);
@@ -1037,7 +1037,7 @@ class Shared extends Emitter {
         this.#otel()?.recordForward('answered');
         return held;
       }
-      if (this.#closed || !this.#leader) {
+      if (this.#isClosed || !this.#isLeader) {
         return { ok: false, error: describe(notLeader(this.#path, 'a forwarded write')) };
       }
       if (call.retry) {
@@ -1096,7 +1096,7 @@ class Shared extends Emitter {
   }
 
   async #close() {
-    this.#closed = true;
+    this.#isClosed = true;
     if (this.#retry !== null) {
       clearTimeout(this.#retry);
       this.#retry = null;
@@ -1115,7 +1115,7 @@ class Shared extends Emitter {
     if (this.#promotion !== null) await this.#promotion;
     const db = this.#db;
     this.#db = null;
-    this.#leader = false;
+    this.#isLeader = false;
     try {
       if (db !== null) await db.close();
       if (this.#raw !== null) await Promise.resolve(this.#raw.close()).catch(NOOP);

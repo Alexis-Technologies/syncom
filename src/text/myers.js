@@ -44,8 +44,8 @@ const shortestEdit = (x, y, max) => {
     // The frontier as this round found it; the round then moves `v` on.
     trace.push(v.slice());
     for (let k = -d; k <= d; k += 2) {
-      const down = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
-      let i = down ? v[offset + k + 1] : v[offset + k - 1] + 1;
+      const isDown = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
+      let i = isDown ? v[offset + k + 1] : v[offset + k - 1] + 1;
       let j = i - k;
       while (i < n && j < m && x[i] === y[j]) {
         i++;
@@ -65,8 +65,8 @@ const backtrack = (trace, offset, n, m) => {
   for (let d = trace.length - 1; d > 0; d--) {
     const v = trace[d];
     const k = i - j;
-    const down = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
-    const prevK = down ? k + 1 : k - 1;
+    const isDown = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
+    const prevK = isDown ? k + 1 : k - 1;
     const prevI = v[offset + prevK];
     const prevJ = prevI - prevK;
     while (i > prevI && j > prevJ) {

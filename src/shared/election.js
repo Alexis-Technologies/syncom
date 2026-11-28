@@ -61,23 +61,23 @@ const elect = ({
   }
   if (!Number.isInteger(misses) || misses < 1) throw new ArgumentError('elect(): misses must be a positive integer');
   if (typeof follower !== 'boolean') throw new ArgumentError('elect(): follower must be a boolean');
-  let leader = false;
-  let released = false;
+  let isLeader = false;
+  let isReleased = false;
   const leads = new Set();
   const lost = new Set();
   const granted = () => {
-    leader = true;
+    isLeader = true;
     for (const listener of leads) listener();
   };
   const taken = () => {
-    leader = false;
+    isLeader = false;
     for (const listener of lost) listener();
   };
   const result = {
     token,
     mode: 'alone',
     get leader() {
-      return leader;
+      return isLeader;
     },
     onLead(listener) {
       leads.add(listener);
@@ -88,14 +88,14 @@ const elect = ({
       return () => lost.delete(listener);
     },
     yield() {
-      leader = false;
+      isLeader = false;
     },
     request() {
-      if (!released && !leader) granted();
+      if (!isReleased && !isLeader) granted();
     },
     release() {
-      released = true;
-      leader = false;
+      isReleased = true;
+      isLeader = false;
     },
   };
 
@@ -109,47 +109,47 @@ const elect = ({
     result.mode = 'locks';
     // `wanted`: whether a grant is to be kept when it comes; `pending`: a request in flight; `free` lets the held
     // grant go. A yield before the grant lets the lock go the moment it is granted.
-    let wanted = true;
-    let pending = false;
+    let isWanted = true;
+    let isPending = false;
     let free = null;
     const request = () => {
-      wanted = true;
-      if (released || pending || leader) return;
-      pending = true;
+      isWanted = true;
+      if (isReleased || isPending || isLeader) return;
+      isPending = true;
       const held = Promise.withResolvers();
       free = held.resolve;
       locks
         .request(name, { mode: 'exclusive' }, () => {
-          pending = false;
-          if (released || !wanted) return undefined;
+          isPending = false;
+          if (isReleased || !isWanted) return undefined;
           granted();
           return held.promise;
         })
         .catch(() => {
           // The request was aborted — the lock stolen from under a holder: a loss, said; before a grant, nothing.
-          pending = false;
-          if (leader) taken();
+          isPending = false;
+          if (isLeader) taken();
         });
     };
     result.yield = () => {
-      wanted = false;
-      if (leader) {
-        leader = false;
+      isWanted = false;
+      if (isLeader) {
+        isLeader = false;
         free?.();
       }
     };
     result.request = request;
     result.release = () => {
-      released = true;
-      wanted = false;
-      leader = false;
+      isReleased = true;
+      isWanted = false;
+      isLeader = false;
       free?.();
     };
     // The first request a microtask later: a free lock may be granted inside `request()` (Node's `navigator.locks`
     // does), and `onLead` attached right after `elect()` must hear that grant. A yield or a release in the same tick
     // stands: nothing is asked.
     queueMicrotask(() => {
-      if (wanted) request();
+      if (isWanted) request();
     });
     return result;
   }
@@ -157,8 +157,8 @@ const elect = ({
   if (channel !== null && typeof channel?.postMessage === 'function') {
     result.mode = 'heartbeat';
     let lastLead = 0;
-    let rival = false;
-    let suspended = false;
+    let hasRival = false;
+    let isSuspended = false;
     const say = (t) => {
       try {
         // A BroadcastChannel's postMessage takes no target origin.
@@ -174,47 +174,47 @@ const elect = ({
       if (message.t === 'lead') {
         lastLead = Date.now();
         // Two leaders — the smaller token stays; this one yields, and claims again once the other goes quiet.
-        if (leader && message.token < token) taken();
+        if (isLeader && message.token < token) taken();
       } else if (message.t === 'claim') {
-        if (leader) say('lead');
-        else if (message.token < token) rival = true;
+        if (isLeader) say('lead');
+        else if (message.token < token) hasRival = true;
       } else if (message.t === 'bye') {
         // The leader left: a claim round — every candidate says so, and the smallest token leads at the next beat.
         lastLead = 0;
-        if (!leader && !suspended) say('claim');
+        if (!isLeader && !isSuspended) say('claim');
       }
     };
     const unlisten = listen(channel, hear);
     const tick = () => {
-      if (released) return;
-      if (leader) return void say('lead');
-      if (!suspended && Date.now() - lastLead >= misses * heartbeat && !rival) {
+      if (isReleased) return;
+      if (isLeader) return void say('lead');
+      if (!isSuspended && Date.now() - lastLead >= misses * heartbeat && !hasRival) {
         say('lead');
         granted();
       }
-      rival = false;
+      hasRival = false;
     };
     say('claim');
     lastLead = Date.now() - (misses - 1) * heartbeat;
     const timer = setInterval(tick, heartbeat);
     result.yield = () => {
-      suspended = true;
-      if (leader) {
-        leader = false;
+      isSuspended = true;
+      if (isLeader) {
+        isLeader = false;
         say('bye');
       }
     };
     result.request = () => {
-      if (released || leader) return;
-      suspended = false;
+      if (isReleased || isLeader) return;
+      isSuspended = false;
       lastLead = Date.now();
       say('claim');
     };
     result.release = () => {
-      released = true;
+      isReleased = true;
       clearInterval(timer);
-      if (leader) say('bye');
-      leader = false;
+      if (isLeader) say('bye');
+      isLeader = false;
       unlisten();
     };
     return result;

@@ -698,14 +698,14 @@ const applyTreeMove = (tree, stamp, payload) => {
   s.count = count;
   s.was = new Map();
   s.wasKids = new Map();
-  const fresh = n === undefined;
-  if (fresh) {
+  const isFresh = n === undefined;
+  if (isFresh) {
     s.nodes.set(node, (n = nodeOf(node, moves)));
     // What waited under the name hangs under the node now.
     const waiting = kidsIn(s, node, false);
     for (let i = 0; i < waiting.length; i++) waiting[i].up = n;
   } else n.moves = moves;
-  land(s, entryOf(n, move), fresh);
+  land(s, entryOf(n, move), isFresh);
   const change = changesOf(s);
   s.was = s.wasKids = null;
   return { tree: next, changed: true, reason: null, change };

@@ -10,10 +10,10 @@ describe('vector module', () => {
     const held = {};
     for (const origin of ['constructor', 'toString', 'hasOwnProperty']) {
       const op = { origin, seq: 1 };
-      assert.strictEqual(vector.vectorHas(held, op), false, origin);
-      assert.strictEqual(vector.vectorNext(held, op), true, origin);
+      assert.strictEqual(vector.hasInVector(held, op), false, origin);
+      assert.strictEqual(vector.isNextInVector(held, op), true, origin);
       vector.vectorAdvance(held, op);
-      assert.strictEqual(vector.vectorNext(held, { origin, seq: 2 }), true, origin);
+      assert.strictEqual(vector.isNextInVector(held, { origin, seq: 2 }), true, origin);
     }
     assert.deepStrictEqual(held, { constructor: 1, toString: 1, hasOwnProperty: 1 });
     assert.strictEqual(isStreamName('__proto__'), false);
@@ -43,11 +43,11 @@ describe('vector module', () => {
     assert.deepStrictEqual(vector.maxClock(null, [1, 'b']), [1, 'b']);
   });
 
-  it('should join with vectorMax and test an op with vectorHas', () => {
+  it('should join with vectorMax and test an op with hasInVector', () => {
     assert.deepStrictEqual(vector.vectorMax({ a: 2, b: 1 }, { a: 1, c: 3 }), { a: 2, b: 1, c: 3 });
-    assert.strictEqual(vector.vectorHas({ a: 3 }, { origin: 'a', seq: 3 }), true);
-    assert.strictEqual(vector.vectorHas({ a: 3 }, { origin: 'a', seq: 4 }), false);
-    assert.strictEqual(vector.vectorHas({}, { origin: 'a', seq: 1 }), false);
+    assert.strictEqual(vector.hasInVector({ a: 3 }, { origin: 'a', seq: 3 }), true);
+    assert.strictEqual(vector.hasInVector({ a: 3 }, { origin: 'a', seq: 4 }), false);
+    assert.strictEqual(vector.hasInVector({}, { origin: 'a', seq: 1 }), false);
   });
 
   it('should round-trip event ids and reject garbage', () => {

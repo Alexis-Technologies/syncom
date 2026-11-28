@@ -8,7 +8,7 @@
 // throw, or a promise that rejects, is logged (`listener.error`), never the
 // storage's. Requires paths.js only.
 
-const { under } = require('./paths.js');
+const { isUnder } = require('./paths.js');
 
 // syncom's own listener on an emitter of syncom's (src/symbols.js LISTEN): left by the application's bare `off()`.
 const LISTEN = Symbol.for('syncom.listen');
@@ -16,7 +16,7 @@ const LISTEN = Symbol.for('syncom.listen');
 // Whether a change of a record concerns `path`: the field itself, what
 // hangs under it, a prefix of it (a reset above), or the whole record.
 const touches = (change, path) =>
-  change.field === undefined || change.field === path || under(change.field, path) || under(path, change.field);
+  change.field === undefined || change.field === path || isUnder(change.field, path) || isUnder(path, change.field);
 
 const touching = (list, path) => {
   const mine = [];

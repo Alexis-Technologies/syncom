@@ -100,7 +100,7 @@ const normalizeStorageOptions = (options) => {
   if (options.chain !== undefined && typeof options.chain !== 'boolean') {
     throw new ArgumentError('createDatabase({ chain }): chain must be a boolean');
   }
-  const chained = options.chain !== false;
+  const isChained = options.chain !== false;
   const every = options.catalog?.flushEvery;
   const flushEvery =
     every === undefined
@@ -173,8 +173,8 @@ const normalizeStorageOptions = (options) => {
     lock,
     readOnly: options.readOnly === true,
     cacheMax,
-    chained,
-    verify: chained && integrity === 'verify',
+    chained: isChained,
+    verify: isChained && integrity === 'verify',
     flushEvery,
     getId: options.getId ?? null,
     actor: options.actor ?? null,

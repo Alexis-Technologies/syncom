@@ -28,7 +28,7 @@ src/versions/api.js      the versions API — get(id, { at }), history, diff/res
   `droppedTs`.** The model is the header of `src/versions/history.js`; the glue is
   `src/versions/api.js` (`past`/`applied`/`present`), the versions plugin's,
   outside the queue:
-  `log.entriesOf(id)` filtered by `appliedHere` (skipped out, held in once
+  `log.entriesOf(id)` filtered by `isAppliedHere` (skipped out, held in once
   the node runs the version), folded with `applyOp`. With `droppedTs > 0` the
   fold of everything retained must `deepEqual` the present (`present`) — the
   counter straddle `repair()` also has — or it is `ALX_ERR_HISTORY_GONE compacted` /

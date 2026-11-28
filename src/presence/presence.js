@@ -111,7 +111,7 @@ class Presence extends Emitter {
   #states = new Map();
   #renew = null;
   #sweep = null;
-  #destroyed = false;
+  #isDestroyed = false;
   #destroying = null;
 
   constructor(storage, { scope, timeout }) {
@@ -180,7 +180,7 @@ class Presence extends Emitter {
    * `delete()` or `destroy()`. Resolves to the update sent.
    */
   async set(state) {
-    if (this.#destroyed) throw new ArgumentError('presence was destroyed');
+    if (this.#isDestroyed) throw new ArgumentError('presence was destroyed');
     const text = state === null ? null : boundedJson(state);
     if (state !== null && text === null) {
       throw new DataError(
@@ -228,7 +228,7 @@ class Presence extends Emitter {
 
   async #renewLocal() {
     const held = this.#states.get(this.#node);
-    if (held === undefined || held.state === null || this.#destroyed) return;
+    if (held === undefined || held.state === null || this.#isDestroyed) return;
     await this.#announce(held.state);
   }
 
@@ -296,7 +296,7 @@ class Presence extends Emitter {
    */
   async apply(update, { from = null } = {}) {
     const out = { applied: 0, stale: 0, forged: 0, unsigned: 0, refused: 0 };
-    if (this.#destroyed || !isUpdate(update) || update.scope !== this.#scope) return out;
+    if (this.#isDestroyed || !isUpdate(update) || update.scope !== this.#scope) return out;
     const added = [];
     const updated = [];
     const removed = [];
@@ -363,7 +363,7 @@ class Presence extends Emitter {
 
   async #destroy() {
     if (this.local !== null) await this.#announce(null);
-    this.#destroyed = true;
+    this.#isDestroyed = true;
     this.#stopRenewing();
     clearInterval(this.#sweep);
     const removed = this.nodes();

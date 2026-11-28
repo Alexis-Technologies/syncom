@@ -221,9 +221,9 @@ const portOf = (port) => {
   if (typeof port?.postMessage !== 'function') throw new ArgumentError('the port has no postMessage()');
   const send = (message, transfer) =>
     transfer === undefined ? port.postMessage(message) : port.postMessage(message, transfer);
-  const node = typeof port.on === 'function';
+  const isNodePort = typeof port.on === 'function';
   const listen = (fn) => {
-    if (node) {
+    if (isNodePort) {
       port.on('message', fn);
       return () => port.off?.('message', fn) ?? port.removeListener?.('message', fn);
     }
@@ -235,7 +235,7 @@ const portOf = (port) => {
   const onClose = (fn) => {
     const closed = () => fn('closed');
     const errored = () => fn('error');
-    if (node) {
+    if (isNodePort) {
       port.on('close', closed);
       port.on('exit', closed);
       port.on('error', errored);
@@ -282,7 +282,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
   const leases = new Map();
   const opened = new Set();
   let next = 1;
-  let stopped = false;
+  let isStopped = false;
 
   const permitted = (path, removing) => {
     pathOf(path);
@@ -429,7 +429,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
   };
 
   const onMessage = async (message) => {
-    if (stopped || message === null || typeof message !== 'object' || message.id === undefined) return;
+    if (isStopped || message === null || typeof message !== 'object' || message.id === undefined) return;
     let answer = null;
     try {
       const ok = await call(message);
@@ -466,8 +466,8 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
   // Every resource let go of on its own: one release that failed once skipped the databases and the port, and
   // `stopped` kept anything from trying again. The first failure is the close's; the rest go with it.
   const shutdown = async (closePort) => {
-    if (stopped) return;
-    stopped = true;
+    if (isStopped) return;
+    isStopped = true;
     stop();
     unclose?.();
     let failure = null;

@@ -31,6 +31,6 @@ const canonical = (input) => {
 };
 
 /** Two readings the same — `null` and `undefined` alike, the keys in any order. */
-const same = (a, b) => canonical(a ?? null) === canonical(b ?? null);
+const isSame = (a, b) => canonical(a ?? null) === canonical(b ?? null);
 
-module.exports = { canonical, same };
+module.exports = { canonical, isSame };

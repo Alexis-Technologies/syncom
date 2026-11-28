@@ -9,8 +9,8 @@ const assert = require('node:assert/strict');
 const { openLog } = require('./utils/log.js');
 const { memory } = require('../src/memory/memory.js');
 const { outbound } = require('../src/sync/outbound.js');
-const { opInScope } = require('../src/scope.js');
-const { vectorHas, opKey, isBootstrapOp } = require('../src/vector.js');
+const { isOpInScope } = require('../src/scope.js');
+const { hasInVector, opKey, isBootstrapOp } = require('../src/vector.js');
 const { prng } = require('./utils/mesh.js');
 
 // The walk outbound() was: every retained entry, in log order.
@@ -19,9 +19,9 @@ const walked = (log, { exclude, vector, scopes = null, own, allStreams = false }
   const first = {};
   for (const { op } of log.scan()) {
     if (op.origin === exclude || op.from === exclude) continue;
-    if (!opInScope(op, scopes)) continue;
+    if (!isOpInScope(op, scopes)) continue;
     if ((allStreams || op.origin === own) && !isBootstrapOp(op)) first[opKey(op)] ??= op.seq;
-    if (vectorHas(vector, op)) continue;
+    if (hasInVector(vector, op)) continue;
     ops.push(op);
   }
   return { ops, first };

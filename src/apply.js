@@ -15,9 +15,9 @@ const { keyScope, opKey } = require('./vector.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
 const { ENTRIES } = require('./symbols.js');
-const { inScope } = require('./scope.js');
+const { isInScope } = require('./scope.js');
 const { traced, now } = require('./telemetry/writer.js');
-const { isPlainObject, VALIDATED, wellFormed, VERDICT } = require('./shape.js');
+const { isPlainObject, VALIDATED, isWellFormed, VERDICT } = require('./shape.js');
 const { SyncomError } = require('./errors.js');
 
 const { OK, FORGED } = VERDICT;
@@ -132,7 +132,7 @@ const checkPage = async (batch, ops) => {
   const { signatures, core } = batch;
   // No signing plugin: nothing to check against — a peer's signature rides
   // along unread, the 'verify' semantics for an unsigned op.
-  const verifying = signatures !== false && core.verify !== null;
+  const isVerifying = signatures !== false && core.verify !== null;
   const verdicts = [];
   const fps = [];
   const headers = [];
@@ -144,13 +144,13 @@ const checkPage = async (batch, ops) => {
       verdicts.push(OK);
       fps.push(null);
       headers.push(null);
-      if (!wellFormed(op)) continue;
+      if (!isWellFormed(op)) continue;
       const header = headerOf(op);
       if (header === null) continue;
       // The fingerprint at once on both platforms (LOG-12); the header kept for the log line.
       headers[i] = header;
       fps[i] = hashText(header);
-      if (!verifying || (op.sig === undefined && signatures !== 'require')) continue;
+      if (!isVerifying || (op.sig === undefined && signatures !== 'require')) continue;
       pending.push(verdictOf(core, op, signatures).then((verdict) => void (verdicts[i] = verdict)));
     }
     if (pending.length > 0) await Promise.all(pending);
@@ -272,8 +272,8 @@ const adopt = (batch, op) => {
     const seq = op.vector[key];
     if (key === '__proto__' || key === core.nodeId || key.startsWith(own)) continue;
     const scope = keyScope(key);
-    const taken = scope === null || inScope(scope, batch.scopes);
-    if (taken && Number.isSafeInteger(seq) && seq > 0 && seqIn(batch, key) < seq) {
+    const isTaken = scope === null || isInScope(scope, batch.scopes);
+    if (isTaken && Number.isSafeInteger(seq) && seq > 0 && seqIn(batch, key) < seq) {
       vector[key] = seq;
       (batch.adopted ??= {})[key] = seq;
     }
@@ -417,8 +417,8 @@ const outOfBounds = (batch, op, current) => {
   const { core, bound } = batch;
   if (bound === null) return false;
   try {
-    if (current && !inScope(core.scopeOf(op.id, current.data), bound)) return true;
-    return !inScope(core.scopeOf(op.id, dataAfter(op, current)), bound);
+    if (current && !isInScope(core.scopeOf(op.id, current.data), bound)) return true;
+    return !isInScope(core.scopeOf(op.id, dataAfter(op, current)), bound);
   } catch (error) {
     core.logger.warn({ event: 'sync.op.scope', id: op.id, err: error });
     return true;
@@ -510,7 +510,7 @@ const applyOne = async (batch, op) => {
   // From a newer schema version than this node runs: applied as it is
   // (registers are forward-tolerant; the validator does not know the
   // shape), or held in the log until this node runs that version.
-  const ahead = core.version !== null && Number.isInteger(op.v) && op.v > core.version;
+  const isAhead = core.version !== null && Number.isInteger(op.v) && op.v > core.version;
   // Checked before anything else may log the op, a held one included.
   if (batch.bound !== null) {
     const current = await currentOf(batch, op);
@@ -520,7 +520,7 @@ const applyOne = async (batch, op) => {
       return void refuse(batch, op, 'scope');
     }
   }
-  if (ahead && core.ahead === 'hold') {
+  if (isAhead && core.ahead === 'hold') {
     skip(batch, op);
     (batch.held ??= new Map()).set(op, op.v);
     return void core.emit('schema', { kind: 'ahead', op, held: true });
@@ -585,13 +585,13 @@ const applyOne = async (batch, op) => {
   }
   // Invalid under this node's schema: skipped like a beforeApply `false` —
   // logged, relayed, replay-safe — and reported.
-  const invalid = changed && !ahead ? await core.invalid(op, entry) : null;
+  const invalid = changed && !isAhead ? await core.invalid(op, entry) : null;
   if (invalid) {
     const error = new SyncomError(`Invalid op on ${op.id}`, { code: 'ALX_ERR_OP_INVALID', op, ...invalid });
     report(batch, { event: 'sync.op.invalid', id: op.id, ...invalid }, 'validation', error);
     return void skip(batch, op);
   }
-  if (ahead) core.emit('schema', { kind: 'ahead', op, held: false });
+  if (isAhead) core.emit('schema', { kind: 'ahead', op, held: false });
   accept(batch, op);
   core.otel.recordLag(op.ts);
   // A purge, and anything that lands on a purged record, is scrubbed from
@@ -629,13 +629,13 @@ const persist = async (batch) => {
   const first = entries[0].seq;
   const last = entries[entries.length - 1].seq;
   if (batch.adopted) await core.log.advance(batch.adopted);
-  let landed = true;
+  let hasLanded = true;
   if (touched.size > 0) {
-    landed = await core.persist(touched, first, last);
+    hasLanded = await core.persist(touched, first, last);
     core.saveCatalog();
   }
   // Unapplied, a batch whose records did not land is replayed at the next open.
-  if (landed) core.log.applied(first, last);
+  if (hasLanded) core.log.applied(first, last);
   if (batch.purged) {
     // The purged ids together: every log file holding one of them rewritten once.
     const purged = [];

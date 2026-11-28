@@ -161,8 +161,8 @@ const acquireLock = async ({
   // Web Locks only where a lock outlives nothing but the tab: Node has a
   // `navigator.locks` too, scoped to one process, which is not what two
   // processes over one directory need.
-  const inBrowser = typeof globalThis.self !== 'undefined' || typeof globalThis.window !== 'undefined';
-  const locks = inBrowser ? globalThis.navigator?.locks : null;
+  const isInBrowser = typeof globalThis.self !== 'undefined' || typeof globalThis.window !== 'undefined';
+  const locks = isInBrowser ? globalThis.navigator?.locks : null;
   if (locks && typeof locks.request === 'function') {
     const lock = await webLock(locks, `syncom:${path}`, path, mode, timeout, signal);
     if (lock === null) throw locked(path);

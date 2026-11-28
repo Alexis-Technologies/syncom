@@ -96,7 +96,7 @@ const parsed = (id, text) => {
 };
 
 // A driver's row for "none": `undefined` (node:sqlite, better-sqlite3) or `null`.
-const none = (row) => row === undefined || row === null;
+const isMissingRow = (row) => row === undefined || row === null;
 
 const pragmas = (file, full) => {
   const lines = [`PRAGMA synchronous = ${full ? 'FULL' : 'NORMAL'}`, 'PRAGMA busy_timeout = 5000'];
@@ -228,16 +228,16 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     const kv = {
       get: async (ns, key) => {
         const row = await get(SQL.kvGet, [p, ns, key]);
-        return none(row) ? null : row.value;
+        return isMissingRow(row) ? null : row.value;
       },
-      has: async (ns, key) => !none(await get(SQL.kvGet, [p, ns, key])),
+      has: async (ns, key) => !isMissingRow(await get(SQL.kvGet, [p, ns, key])),
       list: async (ns) => sortedColumn(await all(SQL.kvList, [p, ns]), 'key'),
       put: (ns, key, value) => run(SQL.kvPut, [p, ns, key, `${value}`]),
       remove: (ns, key) => run(SQL.kvRemove, [p, ns, key]),
       // The exclusive create the lock needs: the key read and made in one transaction.
       create: (ns, key, value) =>
         transaction(async (tx) => {
-          if (!none(await tx.get(SQL.kvGet, [p, ns, key]))) throw eexist(`${ns}/${key}`);
+          if (!isMissingRow(await tx.get(SQL.kvGet, [p, ns, key]))) throw eexist(`${ns}/${key}`);
           await tx.run(SQL.kvInsert, [p, ns, key, `${value}`]);
         }),
     };
@@ -245,13 +245,13 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     const records = {
       get: async (id) => {
         const row = await get(SQL.recordGet, [p, id]);
-        return none(row) ? null : parsed(id, row.text);
+        return isMissingRow(row) ? null : parsed(id, row.text);
       },
       raw: async (id) => {
         const row = await get(SQL.recordGet, [p, id]);
-        return none(row) ? null : row.text;
+        return isMissingRow(row) ? null : row.text;
       },
-      has: async (id) => !none(await get(SQL.recordGet, [p, id])),
+      has: async (id) => !isMissingRow(await get(SQL.recordGet, [p, id])),
       // One statement over the ids (json_each), the result in the order asked.
       getMany: async (ids) => {
         const rows = await all(SQL.recordMany, [p, JSON.stringify(ids)]);
@@ -275,7 +275,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     const pieces = {
       get: async (id, name) => {
         const row = await get(SQL.pieceGet, [p, id, name]);
-        return none(row) ? null : row.text;
+        return isMissingRow(row) ? null : row.text;
       },
       // Every piece of the record in one statement over the key's prefix, the ones named kept.
       getMany: async (id, names) => {
@@ -293,9 +293,9 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     const copies = {
       get: async (tag, id) => {
         const row = await get(SQL.copyGet, [p, tag, id]);
-        return none(row) ? null : row.text;
+        return isMissingRow(row) ? null : row.text;
       },
-      has: async (tag, id) => !none(await get(SQL.copyGet, [p, tag, id])),
+      has: async (tag, id) => !isMissingRow(await get(SQL.copyGet, [p, tag, id])),
       ids: async (tag) => sortedColumn(await all(SQL.copyIds, [p, tag]), 'id'),
       put: (tag, id, text) => run(SQL.copyPut, [p, tag, id, text]),
       remove: (tag, id) => run(SQL.copyRemove, [p, tag, id]),
@@ -306,9 +306,9 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     const blobs = {
       get: async (digest) => {
         const row = await get(SQL.blobGet, [p, checkDigest(digest, 'blobs.get')]);
-        return none(row) ? null : new Uint8Array(row.bytes);
+        return isMissingRow(row) ? null : new Uint8Array(row.bytes);
       },
-      has: async (digest) => !none(await get(SQL.blobHas, [p, checkDigest(digest, 'blobs.has')])),
+      has: async (digest) => !isMissingRow(await get(SQL.blobHas, [p, checkDigest(digest, 'blobs.has')])),
       list: async () => sortedColumn(await all(SQL.blobList, [p]), 'digest'),
       put: async (digest, bytes) =>
         run(SQL.blobPut, [p, checkDigest(digest, 'blobs.put'), checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES)]),
@@ -317,7 +317,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
 
     const meta = async (tx, key) => {
       const row = await tx.get(SQL.metaGet, [p, key]);
-      if (none(row)) return null;
+      if (isMissingRow(row)) return null;
       try {
         return JSON.parse(row.value);
       } catch (error) {
@@ -334,7 +334,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       let segments = [];
       // Rows that did not read at open: counted, left out — the log holds less than it held.
       let corrupt = 0;
-      let lost = false;
+      let isLost = false;
       const firstOf = new Map();
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
       const saveSegments = (tx, list) => tx.run(SQL.metaPut, [p, 'segments', JSON.stringify(list)]);
@@ -356,7 +356,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
                 entry = JSON.parse(rows[i].entry);
               } catch (error) {
                 corrupt++;
-                lost = true;
+                isLost = true;
                 logger?.warn?.({ event: 'log.row.unreadable', seq, err: error });
                 continue;
               }
@@ -397,7 +397,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           return corrupt;
         },
         get health() {
-          return { journaled: false, open: groups.length, torn: 0, lost };
+          return { journaled: false, open: groups.length, torn: 0, lost: isLost };
         },
         async append(entries, _headers, { first, last, onFail }) {
           try {
@@ -548,7 +548,8 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     const estimate = async () => {
       const pages = await get(SQL.pageCount, []);
       const size = await get(SQL.pageSize, []);
-      const usage = none(pages) || none(size) ? null : Number(pages.page_count) * Number(size.page_size);
+      const usage =
+        isMissingRow(pages) || isMissingRow(size) ? null : Number(pages.page_count) * Number(size.page_size);
       let quota = null;
       if (file !== MEMORY && database === null) {
         try {

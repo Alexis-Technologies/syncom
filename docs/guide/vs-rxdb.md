@@ -721,7 +721,7 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 <tr><td>Who made a change</td><td>✅ every op names its origin key and an <code>actor</code>, kept in the log<sup>61</sup></td><td>❌ none; <code>crdt</code> ops carry the writer's storage token and a time</td></tr>
 <tr class="sc-matrix-group"><td colspan="3"><strong>Input hardening</strong></td></tr>
 <tr><td>Prototype pollution</td><td>✅ own keys only; <code>__proto__</code> is never a field</td><td>✅ mingo and dot-prop refuse <code>__proto__</code> paths</td></tr>
-<tr><td>Malformed data from a peer or backend</td><td>✅ <code>wellFormed</code> before anything is read; counted <code>malformed</code>, never logged or relayed</td><td>⚠️ only with a <code>validate-*</code> wrapper: the invalid document is dropped (<code>RC_PULL</code>)<sup>62</sup></td></tr>
+<tr><td>Malformed data from a peer or backend</td><td>✅ <code>isWellFormed</code> before anything is read; counted <code>malformed</code>, never logged or relayed</td><td>⚠️ only with a <code>validate-*</code> wrapper: the invalid document is dropped (<code>RC_PULL</code>)<sup>62</sup></td></tr>
 <tr><td>Clock-skew guard</td><td>✅ stamps over <code>sync.maxSkew</code> (24 h) ahead refused (<code>ALX_ERR_SKEW</code>), never observed</td><td>— no peer clocks: conflicts compare document states</td></tr>
 </tbody>
 </table>

@@ -58,23 +58,23 @@ const resolveTracerAndMeter = (telemetry) => {
 // detached.
 const startSpanWith = (tracer, name, options, handle, fn) => {
   if (hasMethod(tracer, 'startActiveSpan')) {
-    let invoked = false;
+    let isInvoked = false;
     let value = undefined;
     try {
       tracer.startActiveSpan(name, options, (span) => {
-        if (invoked) return value;
+        if (isInvoked) return value;
         handle.span = span ?? null;
-        invoked = true;
+        isInvoked = true;
         value = fn(handle);
         return value;
       });
     } catch (error) {
       // An error thrown by `fn` itself must propagate untouched; only a
       // tracer that broke BEFORE running the callback is swallowed.
-      if (invoked) throw error;
+      if (isInvoked) throw error;
       return fn(handle);
     }
-    return invoked ? value : fn(handle);
+    return isInvoked ? value : fn(handle);
   }
   try {
     handle.span = hasMethod(tracer, 'startSpan') ? tracer.startSpan(name, options) : null;
@@ -173,7 +173,7 @@ const createTelemetry = (telemetry) => {
   }
   if (!tracer && !meter) return DISABLED;
 
-  const includeIdentity = telemetry.includeIdentity !== false;
+  const shouldIncludeIdentity = telemetry.includeIdentity !== false;
 
   let commits = null;
   let writeDuration = null;
@@ -443,18 +443,18 @@ const createTelemetry = (telemetry) => {
     withSpan(name, attributes, fn) {
       const handle = { span: null, error: false };
       if (!tracer) return fn(handle);
-      if (!includeIdentity) {
+      if (!shouldIncludeIdentity) {
         for (const key of IDENTITY_KEYS) delete attributes[key];
       }
       return startSpanWith(tracer, name, { attributes }, handle, fn);
     },
 
     recordError(handle, error) {
-      recordSpanError(handle, error, includeIdentity);
+      recordSpanError(handle, error, shouldIncludeIdentity);
     },
 
     endSpan(handle, attributes) {
-      endSpanHandle(handle, attributes, includeIdentity);
+      endSpanHandle(handle, attributes, shouldIncludeIdentity);
     },
 
     // `path`: through the queue, or made at once (src/commit.js commitAtOnce — counted, never spanned); a

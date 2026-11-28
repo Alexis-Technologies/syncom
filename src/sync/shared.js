@@ -50,7 +50,7 @@ const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
 const { vectorAdvance, opKey, parseEventId } = require('../vector.js');
-const { isPlainObject, wellFormed } = require('../shape.js');
+const { isPlainObject, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { randomText } = require('../random.js');
@@ -233,24 +233,24 @@ class SharedHub {
   // a sorted array's insert and shift were O(n) each, O(n²) over a run held back by one position the peers' traffic
   // grows), and the recovery after a failed append.
   #buffer = [];
-  #flushQueued = false;
+  #isFlushQueued = false;
   #appending = Promise.resolve();
   #appendedSeq = 0;
   #covered = new Set();
-  #behind = false;
+  #isBehind = false;
   #backoff = 0;
   #recoverTimer = null;
-  #told = false;
+  #hasTold = false;
   // The consumer: a loop per topic read, the cursors, their save, the ids passed lately and who waits for one.
-  #running = false;
+  #isRunning = false;
   #stopping = null;
   #controller = null;
   #launching = null;
   #loops = [];
   #cursor = { topic: null, inbox: null };
-  #loaded = false;
+  #isLoaded = false;
   #saving = Promise.resolve();
-  #saveQueued = false;
+  #isSaveQueued = false;
   #recent = [];
   #recentSet = new Set();
   #waiters = new Set();
@@ -314,18 +314,18 @@ class SharedHub {
   }
 
   get running() {
-    return this.#running;
+    return this.#isRunning;
   }
 
   // Lifecycle
 
   async start() {
-    if (this.#running) return;
-    this.#running = true;
+    if (this.#isRunning) return;
+    this.#isRunning = true;
     this.#controller = new AbortController();
     this.#stuck = { topic: false, inbox: false };
     this.#retrying = { topic: false, inbox: false };
-    if (!this.#loaded) await this.#load();
+    if (!this.#isLoaded) await this.#load();
     // The loops begin on the next turn of the event loop: what the first read
     // says — a cursor gone, a broker down — reaches a listener attached right
     // after the open, not nobody.
@@ -334,12 +334,12 @@ class SharedHub {
 
   #launch() {
     this.#launching = null;
-    if (!this.#running) return;
+    if (!this.#isRunning) return;
     const readOnly = this.#storage.readOnly;
     // Every start recovers: what the log holds above the watermark goes to the topic — a hub joins the log with
     // its state, a hub stopped with ops waiting appends them, a hub whose last run ended behind catches up.
     if (!readOnly) {
-      this.#behind = true;
+      this.#isBehind = true;
       this.#recover();
     }
     this.#loops = [this.#consume('topic', this.#topic)];
@@ -348,13 +348,13 @@ class SharedHub {
 
   stop() {
     // A second stop while one runs waits for it (it once returned at once).
-    if (!this.#running) return this.#stopping ?? Promise.resolve();
+    if (!this.#isRunning) return this.#stopping ?? Promise.resolve();
     this.#stopping = this.#stop();
     return this.#stopping;
   }
 
   async #stop() {
-    this.#running = false;
+    this.#isRunning = false;
     if (this.#launching !== null) {
       clearImmediate(this.#launching);
       this.#launching = null;
@@ -390,11 +390,11 @@ class SharedHub {
     return {
       topic: this.#topic,
       inbox: this.#inbox,
-      running: this.#running,
+      running: this.#isRunning,
       cursor: { ...this.#cursor },
       appended: this.#watermark(),
       covered: this.#covered.size,
-      behind: this.#behind,
+      behind: this.#isBehind,
       stuck: { ...this.#stuck },
       retrying: { ...this.#retrying },
       shadow: this.#shadow !== null,
@@ -406,7 +406,7 @@ class SharedHub {
   // does not read is said and read as none. A read-only hub starts from the
   // oldest entry whatever is saved — the saved cursor is the writer's.
   async #load() {
-    this.#loaded = true;
+    this.#isLoaded = true;
     let parsed = null;
     try {
       const text = await this.#kv.get(SHARED, CURSOR);
@@ -428,13 +428,13 @@ class SharedHub {
   }
 
   #saveCursor() {
-    if (this.#storage.readOnly || this.#saveQueued) return;
-    this.#saveQueued = true;
+    if (this.#storage.readOnly || this.#isSaveQueued) return;
+    this.#isSaveQueued = true;
     this.#saving = this.#saving.then(() => this.#writeCursor());
   }
 
   async #writeCursor() {
-    this.#saveQueued = false;
+    this.#isSaveQueued = false;
     const text = JSON.stringify({
       topic: this.#cursor.topic,
       inbox: this.#cursor.inbox,
@@ -462,13 +462,13 @@ class SharedHub {
       return;
     }
     this.#buffer.push({ op, seq });
-    if (this.#flushQueued) return;
-    this.#flushQueued = true;
+    if (this.#isFlushQueued) return;
+    this.#isFlushQueued = true;
     queueMicrotask(() => this.#flush());
   }
 
   #flush() {
-    this.#flushQueued = false;
+    this.#isFlushQueued = false;
     const items = this.#buffer;
     this.#buffer = [];
     if (items.length === 0) return;
@@ -477,7 +477,7 @@ class SharedHub {
 
   async #append(items) {
     // Stopped, or behind: the ops are in the log above the watermark; the next start or the recovery carries them.
-    if (!this.#running || this.#behind) return;
+    if (!this.#isRunning || this.#isBehind) return;
     const ops = [];
     for (let i = 0; i < items.length; i++) {
       // At or below the watermark: a recovery carried it already.
@@ -503,10 +503,10 @@ class SharedHub {
 
   // A batch landed in the topic: its positions are covered; the watermark moves as far as the run from it is whole.
   #landed(items) {
-    if (!this.#running) return;
-    this.#behind = false;
+    if (!this.#isRunning) return;
+    this.#isBehind = false;
     this.#backoff = 0;
-    this.#told = false;
+    this.#hasTold = false;
     this.#stats.relayed += items.length;
     if (this.#otel.enabled) this.#otel.recordShared('relayed', items.length);
     for (let i = 0; i < items.length; i++) {
@@ -524,12 +524,12 @@ class SharedHub {
   }
 
   #advance() {
-    let moved = false;
+    let hasMoved = false;
     while (this.#covered.delete(this.#appendedSeq + 1)) {
       this.#appendedSeq++;
-      moved = true;
+      hasMoved = true;
     }
-    if (moved) this.#saveCursor();
+    if (hasMoved) this.#saveCursor();
   }
 
   // Everything the log holds above `seq` was appended: the watermark is there, what was covered above it is let go.
@@ -545,17 +545,17 @@ class SharedHub {
   // An append that failed: nothing more is appended until the recovery lands
   // what the log holds above the watermark — told once per run of failures.
   #fallBehind(error) {
-    this.#behind = true;
+    this.#isBehind = true;
     this.#stats.appendFailures++;
     this.#otel.recordSharedEntry('failed');
-    if (!this.#told) {
-      this.#told = true;
+    if (!this.#hasTold) {
+      this.#hasTold = true;
       this.#logger.warn({ event: 'shared.append.failed', topic: this.#topic, err: error });
       const message = `An append to the shared log ${this.#topic} failed; what landed since is appended again once it answers`;
       notify(this.#manager, this.#logger, 'error', failed('append', message, { topic: this.#topic, cause: error }));
     }
     this.#backoff = this.#backoff === 0 ? BACKOFF : Math.min(this.#backoff * 2, MAX_BACKOFF);
-    if (!this.#running) return;
+    if (!this.#isRunning) return;
     // Jittered (±25 %), so hubs that failed together do not append again in step.
     this.#recoverTimer = setTimeout(() => this.#recover(), this.#backoff * (0.75 + Math.random() / 2));
     this.#recoverTimer.unref?.();
@@ -570,12 +570,12 @@ class SharedHub {
   // of this one.
   #recover() {
     this.#recoverTimer = null;
-    if (!this.#running) return;
+    if (!this.#isRunning) return;
     this.#appending = this.#appending.then(() => this.#appendBehind()).catch(NOOP);
   }
 
   async #appendBehind() {
-    if (!this.#running || !this.#behind) return;
+    if (!this.#isRunning || !this.#isBehind) return;
     const { log } = this.#storage;
     let entries = log.since(this.#watermark());
     if (entries === null) {
@@ -594,10 +594,10 @@ class SharedHub {
     }
     try {
       await this.#appendPages(ops);
-      if (!this.#running) return;
-      this.#behind = false;
+      if (!this.#isRunning) return;
+      this.#isBehind = false;
       this.#backoff = 0;
-      this.#told = false;
+      this.#hasTold = false;
       this.#stats.relayed += ops.length;
       if (this.#otel.enabled) this.#otel.recordShared('relayed', ops.length);
       this.#reached(last);
@@ -610,31 +610,31 @@ class SharedHub {
 
   async #consume(name, topic) {
     let backoff = 0;
-    let told = false;
-    while (this.#running) {
+    let hasTold = false;
+    while (this.#isRunning) {
       const { signal } = this.#controller;
       const after = this.#cursor[name];
       try {
         const read = this.#log.read(topic, after === null ? { from: 'earliest', signal } : { after, signal });
         for await (const entry of read) {
-          if (!this.#running) return;
+          if (!this.#isRunning) return;
           backoff = 0;
-          told = false;
+          hasTold = false;
           if (!(await this.#take(name, topic, entry))) return;
         }
         // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
       } catch (error) {
-        if (!this.#running) return;
+        if (!this.#isRunning) return;
         if (error?.code === 410 || error?.code === 400) {
           this.#lostCursor(name, topic, error);
           continue;
         }
-        if (!told) {
-          told = true;
+        if (!hasTold) {
+          hasTold = true;
           this.#logger.warn({ event: 'shared.read.failed', topic, err: error });
         }
       }
-      if (!this.#running) return;
+      if (!this.#isRunning) return;
       backoff = backoff === 0 ? BACKOFF : Math.min(backoff * 2, MAX_BACKOFF);
       await sleep(backoff * (0.75 + Math.random() / 2), this.#controller.signal);
     }
@@ -674,8 +674,8 @@ class SharedHub {
       return true;
     }
     const headers = entry.headers;
-    const own = headers !== undefined && headers !== null && headers.by === this.#token;
-    if (!own) {
+    const isOwn = headers !== undefined && headers !== null && headers.by === this.#token;
+    if (!isOwn) {
       const parsed = parseEntry(entry.value);
       if (parsed === undefined) {
         this.#stats.malformed++;
@@ -723,11 +723,11 @@ class SharedHub {
     const via = { url: null, node: parsed.node };
     if (name === 'inbox') via.inbox = true;
     else via.shared = true;
-    const inbox = name === 'inbox';
-    const bound = inbox ? parsed.scopes : null;
+    const isInbox = name === 'inbox';
+    const bound = isInbox ? parsed.scopes : null;
     const options = { via, peer: via, bound };
     // The inbox is a client's push a follower could not land: the writer's rule rules it as it rules a push.
-    if (inbox && typeof this.#manager.authorizeWrite === 'function') options.authorize = this.#manager.authorizeWrite;
+    if (isInbox && typeof this.#manager.authorizeWrite === 'function') options.authorize = this.#manager.authorizeWrite;
     let backoff = 0;
     for (let attempt = 1; ; attempt++) {
       try {
@@ -738,10 +738,10 @@ class SharedHub {
           this.#otel.recordShared('applied', result.applied);
           this.#otel.recordSharedLag(Math.max(0, Date.now() - newestTs(parsed.ops)));
         }
-        if (inbox) await this.#judged(topic, entry, parsed, result);
+        if (isInbox) await this.#judged(topic, entry, parsed, result);
         return true;
       } catch (error) {
-        if (!this.#running) return false;
+        if (!this.#isRunning) return false;
         if (this.#storage.readOnly) {
           // The lease went while the entry was applied: from here on the topic is shadowed, the inbox left.
           if (name === 'inbox') return false;
@@ -755,8 +755,8 @@ class SharedHub {
         // A rule's refusal is the same at every try — a hook that throws, a bug (a TypeError): three times and the
         // topic is stuck, for someone to look at. The engine's is not — the medium down, a lease late, a group the
         // log refused: tried again, backed off, until it lands; told once per run.
-        const deterministic = error?.code === 'ALX_ERR_HOOK_FAILED' || error instanceof TypeError;
-        if (deterministic) {
+        const isDeterministic = error?.code === 'ALX_ERR_HOOK_FAILED' || error instanceof TypeError;
+        if (isDeterministic) {
           if (attempt >= MAX_APPLY_RETRIES) {
             this.#stuck[name] = true;
             this.#otel.recordSharedEntry('stuck');
@@ -890,10 +890,10 @@ class SharedHub {
     let cursor = after;
     for (;;) {
       if (signal?.aborted) return;
-      if (this.#running && this.#ringIndex(cursor) !== -1) {
+      if (this.#isRunning && this.#ringIndex(cursor) !== -1) {
         for (;;) {
           if (signal?.aborted) return;
-          if (!this.#running) break;
+          if (!this.#isRunning) break;
           const index = this.#ringIndex(cursor);
           if (index === -1) break;
           if (index + 1 < this.#ring.length) {
@@ -906,17 +906,17 @@ class SharedHub {
         }
         continue;
       }
-      let caught = false;
+      let isCaught = false;
       for await (const entry of this.#log.read(this.#topic, { after: cursor, signal })) {
         if (signal?.aborted) return;
         cursor = entry.id;
         yield entry;
-        if (this.#running && this.#ringIndex(entry.id) !== -1) {
-          caught = true;
+        if (this.#isRunning && this.#ringIndex(entry.id) !== -1) {
+          isCaught = true;
           break;
         }
       }
-      if (!caught) return;
+      if (!isCaught) return;
     }
   }
 
@@ -961,7 +961,7 @@ class SharedHub {
   mark() {
     this.#flush();
     const marked = this.#appending.then(() => {
-      if (this.#behind) {
+      if (this.#isBehind) {
         const message = `The relay of the shared log ${this.#topic} is behind: no snapshot can be positioned until it recovers`;
         throw failed('behind', message, { topic: this.#topic });
       }
@@ -1077,7 +1077,7 @@ class SharedHub {
     const seqs = {};
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i];
-      if (!wellFormed(op)) {
+      if (!isWellFormed(op)) {
         result.malformed++;
         continue;
       }

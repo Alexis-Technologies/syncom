@@ -50,7 +50,7 @@ const checkName = (name) => {
 };
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 // A register as a reader may believe it: `{ digest, type, length, encoding? }`, each field what it says.
-const validEntry = (entry) =>
+const isValidEntry = (entry) =>
   isPlainObject(entry) &&
   isDigest(entry.digest) &&
   typeof entry.type === 'string' &&
@@ -107,11 +107,11 @@ const markOf = (data, marked) => {
   const held = data[FIELD];
   if (isPlainObject(held)) {
     for (const name of Object.keys(held)) {
-      if (validEntry(held[name])) marked.add(held[name].digest);
+      if (isValidEntry(held[name])) marked.add(held[name].digest);
     }
   }
   for (const key of Object.keys(data)) {
-    if (key.startsWith(PREFIX) && validEntry(data[key])) marked.add(data[key].digest);
+    if (key.startsWith(PREFIX) && isValidEntry(data[key])) marked.add(data[key].digest);
   }
 };
 
@@ -180,7 +180,7 @@ class Attachments {
     if (!isPlainObject(held)) return null;
     const entry = held[checkName(name)];
     if (entry === undefined || entry === null) return null;
-    if (!validEntry(entry)) throw this.#invalid(id, name);
+    if (!isValidEntry(entry)) throw this.#invalid(id, name);
     return entry;
   }
 
@@ -363,7 +363,7 @@ class Attachments {
     names.sort();
     for (let i = 0; i < names.length; i++) {
       const entry = held[names[i]];
-      if (validEntry(entry)) out.push({ name: names[i], ...entry });
+      if (isValidEntry(entry)) out.push({ name: names[i], ...entry });
       else if (entry !== null && entry !== undefined) {
         const key = `${id}/${names[i]}`;
         if (!this.#warned.has(key)) {

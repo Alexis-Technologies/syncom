@@ -53,7 +53,7 @@ const { isPlainObject, isRecordId } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { Emitter } = require('../emitter.js');
-const { canonical, same } = require('./same.js');
+const { canonical, isSame } = require('./same.js');
 
 // The longest delay a timer takes (2^31 − 1 ms, about 24.8 days).
 const MAX_DELAY = 2 ** 31 - 1;
@@ -97,9 +97,9 @@ const plain = (data) => {
 // A pulled document, checked: `{ id, data, deleted }`, or null for one that is no document.
 const documentOf = (doc) => {
   if (!isPlainObject(doc) || !isRecordId(doc.id)) return null;
-  const deleted = doc.deleted === true;
-  if (!deleted && !isPlainObject(doc.data)) return null;
-  return { id: doc.id, data: deleted ? null : doc.data, deleted };
+  const isDeleted = doc.deleted === true;
+  if (!isDeleted && !isPlainObject(doc.data)) return null;
+  return { id: doc.id, data: isDeleted ? null : doc.data, deleted: isDeleted };
 };
 
 // JSON alone crosses: null, booleans, finite numbers, strings, arrays and plain objects of them. A Date, a Decimal, a
@@ -187,20 +187,20 @@ class Replication extends Emitter {
   #source;
   #actor;
   #checkpoint = { pull: null, pushed: null };
-  #loaded = false;
-  #active = false;
-  #canceled = false;
+  #isLoaded = false;
+  #isActive = false;
+  #isCanceled = false;
   #canceling = null;
   #initial = null;
   // The initial replication: the first pull run through and the first push drained — each on success alone.
-  #initialPull = false;
-  #initialPush = false;
+  #hasInitialPull = false;
+  #hasInitialPush = false;
   #listener = null;
   #closing = null;
   // The live half: the stream's stop, whether it is followed now, the pull timer without a stream, the safety pull
   // timer with one.
   #stream = null;
-  #following = false;
+  #isFollowing = false;
   #timer = null;
   #safety = null;
   // A retry timer per direction: a push that fails must not cancel the pull's try, nor the other way round; the
@@ -229,7 +229,7 @@ class Replication extends Emitter {
   // The push in flight; the pull run in flight, and whether a RESYNC came while it ran (it runs once more).
   #pushing = null;
   #pulling = null;
-  #stale = false;
+  #isStale = false;
   // One queue for everything the pull side lands — the pages of a run, the pages of the stream — in order; how many
   // wait or run on it.
   #queue = Promise.resolve();
@@ -263,8 +263,8 @@ class Replication extends Emitter {
   // The checkpoint text's save in flight, whether it is behind what is held, whether the next write is wanted at
   // once, and what wakes a gap early.
   #saving = null;
-  #dirty = false;
-  #hurried = false;
+  #isDirty = false;
+  #isHurried = false;
   #wake = null;
   #errors = [];
   #waiters = new Set();
@@ -351,11 +351,11 @@ class Replication extends Emitter {
 
   /** Whether the connector follows the collection and the backend now. */
   get active() {
-    return this.#active;
+    return this.#isActive;
   }
 
   get canceled() {
-    return this.#canceled;
+    return this.#isCanceled;
   }
 
   /** The backend's position pulled through and this node's log position pushed through. */
@@ -395,8 +395,8 @@ class Replication extends Emitter {
       ...this.#stats,
       pending: this.#pending.size,
       parked,
-      active: this.#active,
-      canceled: this.#canceled,
+      active: this.#isActive,
+      canceled: this.#isCanceled,
     };
   }
 
@@ -409,7 +409,7 @@ class Replication extends Emitter {
    */
   start() {
     // A promise either way: a canceled connector's start rejects, never throws.
-    if (this.#canceled) {
+    if (this.#isCanceled) {
       const error = new SyncomError(`Connector ${this.#name} was canceled`, {
         code: 'ALX_ERR_REPLICATION_FAILED',
         direction: null,
@@ -417,16 +417,16 @@ class Replication extends Emitter {
       });
       return Promise.reject(error);
     }
-    if (this.#active) return this.#initial;
-    this.#active = true;
+    if (this.#isActive) return this.#initial;
+    this.#isActive = true;
     notify(this, this.#logger, 'active', true);
     this.#initial = this.#begin();
     return this.#initial;
   }
 
   async #begin() {
-    if (!this.#loaded) await this.#load();
-    if (this.#canceled) return;
+    if (!this.#isLoaded) await this.#load();
+    if (this.#isCanceled) return;
     // Listened to before the log is read: a turn landing between the two is in `log.since` or is heard. The
     // database's close cancels the connector: no timer, no stream, no handler called after it.
     this.#listener = (event) => this.#heard(event);
@@ -434,8 +434,8 @@ class Replication extends Emitter {
     this.#closing = () => this.cancel().catch(NOOP);
     this.#db[LISTEN]('close', this.#closing);
     this.#last = this.#db.log.lastEventId;
-    if (this.#pull === null) this.#initialPull = true;
-    if (this.#push === null) this.#initialPush = true;
+    if (this.#pull === null) this.#hasInitialPull = true;
+    if (this.#push === null) this.#hasInitialPush = true;
     // What waits to go is known BEFORE the backend is pulled: a backend that moved under an offline edit is then a
     // conflict of the pull, not a silent landing over the edit. The backend first: what it holds is what a push
     // then assumes, and what the pull landed is the backend's already. The initial replication is done when both
@@ -453,8 +453,8 @@ class Replication extends Emitter {
   }
 
   async #cancel() {
-    this.#canceled = true;
-    this.#active = false;
+    this.#isCanceled = true;
+    this.#isActive = false;
     if (this.#listener !== null) this.#db.off('transaction', this.#listener);
     this.#listener = null;
     if (this.#closing !== null) this.#db.off('close', this.#closing);
@@ -479,7 +479,7 @@ class Replication extends Emitter {
    * the collection holds since `pushed` — a backend that lost a change.
    */
   async reSync() {
-    if (!this.#active) {
+    if (!this.#isActive) {
       throw new SyncomError(`Connector ${this.#name} is not active`, {
         code: 'ALX_ERR_REPLICATION_FAILED',
         direction: null,
@@ -493,7 +493,7 @@ class Replication extends Emitter {
     // The documents the database refused, asked for again — before the pull, so one refused again is told once.
     if (this.#push !== null && this.#unlanded.size > 0) await this.#reask();
     if (this.#pull !== null) await this.#pullAll();
-    if (this.#canceled) return;
+    if (this.#isCanceled) return;
     if (this.#push === null) return;
     // The parked rows (refused by name, or a resolution the database refused) are tried again, with what the log holds
     // since `pushed`.
@@ -504,15 +504,15 @@ class Replication extends Emitter {
 
   /** Resolves once the initial pull and push are done — what a reader waits for before it trusts the collection. */
   awaitInitialReplication({ signal = null } = {}) {
-    return this.#await(() => this.#initialPull && this.#initialPush, signal);
+    return this.#await(() => this.#hasInitialPull && this.#hasInitialPush, signal);
   }
 
   /** Resolves once nothing waits to go to the backend and nothing is in flight either way. */
   awaitInSync({ signal = null } = {}) {
     return this.#await(
       () =>
-        this.#initialPull &&
-        this.#initialPush &&
+        this.#hasInitialPull &&
+        this.#hasInitialPush &&
         this.#pending.size === 0 &&
         this.#pushing === null &&
         this.#queued === 0,
@@ -521,7 +521,7 @@ class Replication extends Emitter {
   }
 
   #await(check, signal) {
-    if (this.#canceled) return Promise.reject(failed(null, `Connector ${this.#name} was canceled`, null, this.#name));
+    if (this.#isCanceled) return Promise.reject(failed(null, `Connector ${this.#name} was canceled`, null, this.#name));
     if (check()) return Promise.resolve();
     if (signal?.aborted) return Promise.reject(signal.reason);
     // The abort listener goes with the wait however it ends: a long-lived signal handed to many waits held them all.
@@ -555,7 +555,7 @@ class Replication extends Emitter {
   // to land, and the rows parked with why — one whose id is a sealed record or another collection's by now forgotten
   // here. A text that does not read is said and read as none (a pull from the start, a push of every record).
   async #load() {
-    this.#loaded = true;
+    this.#isLoaded = true;
     let text = null;
     try {
       const read = await this.#store.get(this.#name);
@@ -591,7 +591,7 @@ class Replication extends Emitter {
   // `force` (the end of a pull run, a push, a stream page, cancel) writes at once instead. Answers when the text
   // written holds everything as it stood at this call.
   #save(force = false) {
-    this.#dirty = true;
+    this.#isDirty = true;
     if (force) this.#hurry();
     if (this.#saving === null) this.#saving = this.#saveLoop();
     return this.#saving;
@@ -604,18 +604,18 @@ class Replication extends Emitter {
   }
 
   #hurry() {
-    this.#hurried = true;
+    this.#isHurried = true;
     if (this.#wake !== null) this.#wake();
   }
 
   async #saveLoop() {
     try {
-      while (this.#dirty) {
-        this.#dirty = false;
-        this.#hurried = false;
+      while (this.#isDirty) {
+        this.#isDirty = false;
+        this.#isHurried = false;
         await this.#write();
-        if (!this.#dirty) break;
-        if (!this.#hurried) await this.#gap();
+        if (!this.#isDirty) break;
+        if (!this.#isHurried) await this.#gap();
       }
     } finally {
       this.#saving = null;
@@ -665,7 +665,7 @@ class Replication extends Emitter {
   #failed(direction, error, retry) {
     if (this.#errors.length >= MAX_ERRORS) this.#errors.shift();
     this.#errors.push(error);
-    const retryIn = !this.#canceled && retry !== null && direction !== null ? this.#later(direction, retry) : null;
+    const retryIn = !this.#isCanceled && retry !== null && direction !== null ? this.#later(direction, retry) : null;
     if (direction !== null) this.#count(direction, 'failed');
     this.#logger.warn({ event: 'connector.failed', name: this.#name, direction, retryIn, err: error });
     const message = `Connector ${this.#name}: the ${direction} failed (${error?.message ?? error})`;
@@ -679,7 +679,7 @@ class Replication extends Emitter {
     if (this.#retry[direction] !== null) clearTimeout(this.#retry[direction]);
     this.#retry[direction] = setTimeout(() => {
       this.#retry[direction] = null;
-      if (!this.#canceled) retry();
+      if (!this.#isCanceled) retry();
     }, retryIn);
     this.#retry[direction].unref?.();
     return retryIn;
@@ -704,31 +704,31 @@ class Replication extends Emitter {
   // for the next signal. Resolves when the run is over, failed or not (a failure is told and tried again).
   #pullAll() {
     if (this.#pulling !== null) {
-      this.#stale = true;
+      this.#isStale = true;
       return this.#pulling;
     }
     this.#pulling = this.#enqueue(() => this.#pullRun()).finally(() => {
       this.#pulling = null;
       // A RESYNC that came as the run was ending: a run of its own.
-      if (this.#stale && !this.#canceled) this.#pullAll().catch(NOOP);
+      if (this.#isStale && !this.#isCanceled) this.#pullAll().catch(NOOP);
     });
     return this.#pulling;
   }
 
   async #pullRun() {
     for (;;) {
-      this.#stale = false;
+      this.#isStale = false;
       const through = await this.#pullPages();
       // The run's end writes what its pages left dirty at once.
       await this.#flushSave();
-      if (!through || this.#canceled) return;
-      if (!this.#initialPull) {
+      if (!through || this.#isCanceled) return;
+      if (!this.#hasInitialPull) {
         // The first run through: the initial pull is done, and the live half begins.
-        this.#initialPull = true;
+        this.#hasInitialPull = true;
         this.#settle();
         this.#follow();
       }
-      if (!this.#stale) return;
+      if (!this.#isStale) return;
     }
   }
 
@@ -738,7 +738,7 @@ class Replication extends Emitter {
   async #pullPages() {
     let stalls = 0;
     for (;;) {
-      if (this.#canceled) return false;
+      if (this.#isCanceled) return false;
       let page = null;
       try {
         page = await this.#exclusive(() => this.#pullPage());
@@ -773,10 +773,10 @@ class Replication extends Emitter {
     ) {
       throw new ArgumentError('pull.handler must answer { documents, checkpoint, reread? }');
     }
-    const moved = !same(page.checkpoint ?? null, this.#checkpoint.pull);
+    const hasMoved = !isSame(page.checkpoint ?? null, this.#checkpoint.pull);
     await this.#judge(page.documents, reread);
     this.#checkpoint.pull = page.checkpoint ?? null;
-    return { length: page.documents.length, moved };
+    return { length: page.documents.length, moved: hasMoved };
   }
 
   // `task` run after the turn in flight, if any, and before the next.
@@ -811,14 +811,14 @@ class Replication extends Emitter {
     const docs = [];
     const refusals = [];
     let passed = 0;
-    let overtaken = false;
+    let isOvertaken = false;
     for (let i = 0; i < documents.length; i++) {
       const doc = documentOf(documents[i]);
-      const again = i < reread;
+      const isReread = i < reread;
       if (doc === null) {
         // No document at all — an id this node cannot carry: said, and where it is read again, said once.
         const id = documents[i]?.id;
-        if (again && typeof id === 'string' && this.#told.get(id) === 'malformed') {
+        if (isReread && typeof id === 'string' && this.#told.get(id) === 'malformed') {
           passed++;
           continue;
         }
@@ -844,11 +844,11 @@ class Replication extends Emitter {
         }
       }
       if (reason !== null) {
-        if (again && this.#told.get(id) === reason) passed++;
+        if (isReread && this.#told.get(id) === reason) passed++;
         else refusals.push([id, reason, cause]);
         continue;
       }
-      if (again && (this.#reread(id, doc.text) || this.#retold(id, doc.text))) {
+      if (isReread && (this.#reread(id, doc.text) || this.#retold(id, doc.text))) {
         passed++;
         continue;
       }
@@ -856,7 +856,7 @@ class Replication extends Emitter {
       // otherwise — the older word, or a newer one; which, nothing here can tell. Not judged: pulled.
       if (this.#touched.get(id) > since && !this.#assumedText(id, doc.text)) {
         passed++;
-        overtaken = true;
+        isOvertaken = true;
         continue;
       }
       // The application's shape, through the modifier, which must be JSON.
@@ -892,9 +892,9 @@ class Replication extends Emitter {
             const { id, deleted, data, text } = docs[i];
             try {
               const local = await tx.get(id);
-              const waiting = this.#pending.has(id) || this.#parked.has(id);
-              const pending = waiting || (this.#unlanded.has(id) && this.#quiet(id, local) === null);
-              const reads = deleted ? local === null : local !== null && same(plain(local), plain(data));
+              const isWaiting = this.#pending.has(id) || this.#parked.has(id);
+              const pending = isWaiting || (this.#unlanded.has(id) && this.#quiet(id, local) === null);
+              const reads = deleted ? local === null : local !== null && isSame(plain(local), plain(data));
               const echo = this.#assumedText(id, text);
               if (echo && (pending || reads)) {
                 // The backend holds what this node knows: a state refused before is gone from it.
@@ -948,7 +948,7 @@ class Replication extends Emitter {
     // Read in this turn, the documents are the newest word on their records: a stream page handed over before is
     // the older. What a turn overtook of a stream page is pulled instead.
     if (since === undefined) this.#touch(documents);
-    else if (overtaken) this.#pullAll().catch(NOOP);
+    else if (isOvertaken) this.#pullAll().catch(NOOP);
     if (docs.length === 0) return;
     this.#stats.applied += applied;
     this.#count('pull', 'applied', applied);
@@ -1028,7 +1028,7 @@ class Replication extends Emitter {
         for (const id of this.#unlanded) {
           if (!this.#pending.has(id) && !this.#parked.has(id)) ids.push(id);
         }
-        for (let at = 0; at < ids.length && !this.#canceled; at += this.#batchSize) {
+        for (let at = 0; at < ids.length && !this.#isCanceled; at += this.#batchSize) {
           const rows = [];
           for (let i = at; i < ids.length && i < at + this.#batchSize; i++) {
             const local = await this.#db.get(ids[i]);
@@ -1108,20 +1108,20 @@ class Replication extends Emitter {
       if (local !== null) await tx.delete(id, { actor });
       return;
     }
-    if (local !== null && same(plain(local), plain(data))) return;
+    if (local !== null && isSame(plain(local), plain(data))) return;
     await tx.set(id, { ...data, $type: this.#collection }, { actor });
   }
 
   // The live half of the pull: the backend's stream where it has one, a pull every `retryTime` otherwise.
   #follow() {
-    if (this.#canceled || !this.#live || this.#following || this.#pull === null) return;
-    this.#following = true;
+    if (this.#isCanceled || !this.#live || this.#isFollowing || this.#pull === null) return;
+    this.#isFollowing = true;
     if (typeof this.#pull.stream === 'function') {
       try {
         const stop = this.#pull.stream((signal) => this.#streamed(signal), { checkpoint: this.#checkpoint.pull });
         this.#stream = typeof stop === 'function' ? stop : NOOP;
       } catch (error) {
-        this.#following = false;
+        this.#isFollowing = false;
         return void this.#failed('pull', error, () => this.#follow());
       }
       // A stream may go quiet without a word: a pull from the checkpoint every `safetyTime` anyway.
@@ -1136,7 +1136,7 @@ class Replication extends Emitter {
   }
 
   #stopFollowing() {
-    this.#following = false;
+    this.#isFollowing = false;
     if (this.#stream !== null) {
       try {
         this.#stream();
@@ -1161,7 +1161,7 @@ class Replication extends Emitter {
   #streamed(signal) {
     // A stream stopped (canceled, or ended) may still speak: stale, ignored — an END after our own stop would follow
     // again without end.
-    if (this.#canceled || !this.#following) return;
+    if (this.#isCanceled || !this.#isFollowing) return;
     if (signal === 'RESYNC') return void this.#pullAll().catch(NOOP);
     if (signal === 'END') {
       this.#stopFollowing();
@@ -1182,7 +1182,7 @@ class Replication extends Emitter {
     this.#streaming++;
     this.#enqueue(async () => {
       try {
-        if (this.#canceled) return;
+        if (this.#isCanceled) return;
         await this.#land(signal.documents, since);
         await this.#save(true);
       } catch (error) {
@@ -1238,9 +1238,9 @@ class Replication extends Emitter {
   #heard(event) {
     const since = this.#last;
     if (typeof event.eventId === 'string') this.#last = event.eventId;
-    if (this.#canceled || this.#push === null || event.source === this.#source) return;
+    if (this.#isCanceled || this.#push === null || event.source === this.#source) return;
     const { changes } = event;
-    let any = false;
+    let hasAny = false;
     for (let i = 0; i < changes.length; i++) {
       const { id } = changes[i];
       const row = this.#seam.row(id);
@@ -1253,9 +1253,9 @@ class Replication extends Emitter {
       }
       this.#pending.set(id, since);
       this.#parked.delete(id);
-      any = true;
+      hasAny = true;
     }
-    if (any) this.#flush().catch(NOOP);
+    if (hasAny) this.#flush().catch(NOOP);
   }
 
   // What the log holds of the collection since the position pushed through, pending since that position — a record
@@ -1318,12 +1318,12 @@ class Replication extends Emitter {
   // checkpoint — until the backend takes it or refuses it again, so a retry cut short (a push that fails, a crash) is
   // not forgotten. One whose id is a sealed record or another collection's by now is forgotten.
   #retryParked() {
-    let dropped = false;
+    let isDropped = false;
     for (const id of this.#parked.keys()) {
-      if (!this.#parkable(id)) dropped = this.#parked.delete(id);
+      if (!this.#parkable(id)) isDropped = this.#parked.delete(id);
       else if (!this.#pending.has(id)) this.#pending.set(id, this.#last);
     }
-    if (dropped) this.#save().catch(NOOP);
+    if (isDropped) this.#save().catch(NOOP);
   }
 
   // One push at a time; what comes meanwhile goes in the next. Never rejects: a failure is told and tried again.
@@ -1332,7 +1332,7 @@ class Replication extends Emitter {
     this.#pushing = this.#pushPending().finally(() => {
       this.#pushing = null;
       this.#settle();
-      if (this.#pending.size > 0 && !this.#canceled && this.#retry.push === null) this.#flush().catch(NOOP);
+      if (this.#pending.size > 0 && !this.#isCanceled && this.#retry.push === null) this.#flush().catch(NOOP);
     });
     return this.#pushing;
   }
@@ -1343,7 +1343,7 @@ class Replication extends Emitter {
   // pending — a conflicted one stays, for the resolution to go back or to say nothing — and the checkpoint moves.
   // A failure anywhere after the rows were read keeps every row pending, is told and tried again.
   async #pushPending() {
-    while (this.#pending.size > 0 && !this.#canceled) {
+    while (this.#pending.size > 0 && !this.#isCanceled) {
       const ids = [];
       for (const id of this.#pending.keys()) {
         ids.push(id);
@@ -1375,10 +1375,10 @@ class Replication extends Emitter {
       this.#checkpoint.pushed = this.#frontier();
       await this.#save(true);
     }
-    if (this.#canceled) return;
+    if (this.#isCanceled) return;
     // Drained: the initial push is done; nothing pending (or nothing was), everything heard is covered.
-    if (!this.#initialPush) {
-      this.#initialPush = true;
+    if (!this.#hasInitialPush) {
+      this.#hasInitialPush = true;
       this.#settle();
     }
     if (this.#checkpoint.pushed === this.#frontier()) return;

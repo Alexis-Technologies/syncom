@@ -1,7 +1,7 @@
 'use strict';
 
 const { fsiNamespace } = require('./engine.js');
-const { SortedIndex, rankOf, compare, beforePosition } = require('./sorted.js');
+const { SortedIndex, rankOf, compare, isBeforePosition } = require('./sorted.js');
 
 // The record catalog: every live record's id, collection and indexed field
 // values, in memory, so `list()`, `hasRecord()` and a query by an indexed
@@ -197,24 +197,24 @@ const defOf = (def) => {
 const MAX_ENTRIES = 64;
 const keysOf = (fields, index) => {
   let tuples = [[]];
-  let multi = false;
-  let overflow = false;
+  let isMulti = false;
+  let hasOverflow = false;
   for (let i = 0; i < index.length; i++) {
     const value = valueOf(fields, index[i]);
-    const array = Array.isArray(value) && value.length > 0;
-    const elements = array && tuples.length * value.length <= MAX_ENTRIES ? value : null;
-    if (array && elements === null) overflow = true;
+    const isNonEmptyArray = Array.isArray(value) && value.length > 0;
+    const elements = isNonEmptyArray && tuples.length * value.length <= MAX_ENTRIES ? value : null;
+    if (isNonEmptyArray && elements === null) hasOverflow = true;
     const next = [];
     for (let t = 0; t < tuples.length; t++) {
       if (elements === null) next.push(tuples[t].concat([value]));
       else {
-        multi = true;
+        isMulti = true;
         for (let e = 0; e < elements.length; e++) next.push(tuples[t].concat([elements[e]]));
       }
     }
     tuples = next;
   }
-  return { tuples, multi, overflow };
+  return { tuples, multi: isMulti, overflow: hasOverflow };
 };
 
 // The entries of `id` taken out of a bulk build's queue (a row removed before the build).
@@ -225,7 +225,7 @@ const unqueue = (pending, id) => {
 };
 
 // Whether two indexed values are one: the same, or objects with one canonical text.
-const sameValue = (x, y) =>
+const isSameValue = (x, y) =>
   x === y || (typeof x === 'object' && typeof y === 'object' && x !== null && y !== null && keyOf(x) === keyOf(y));
 
 // Whether a key (a field list) names a field among `changed`.
@@ -277,13 +277,13 @@ class Catalog {
   // the cap (keyed whole), `pending` the entries a bulk build sorts once.
   #keyed = new Map();
   // A bulk build under way (a load, a definition, an adoption): the sorted indexes' entries wait for one sort.
-  #bulk = false;
+  #isBulk = false;
   #watchers = new Map();
   #dirty = 0;
   // The rows put since the last save, by id (null: removed), and whether the
   // rows store holds this catalog's rows already — what a row store writes.
   #changed = new Map();
-  #loaded = false;
+  #isLoaded = false;
   #sorted = null;
   #sortedIds = new Map();
   // A collection's sealed records by type — a Set, kept by every insert and remove of a sealed row — and the sorted
@@ -368,28 +368,28 @@ class Catalog {
       edges.upper === null
         ? sorted.seek(prefix, k, null, false)
         : sorted.seek(prefix.concat([edges.upper.value]), k + 1, null, !edges.upper.inclusive);
-    const exact = held.multi === 0 && held.overflow.size === 0;
+    const isExact = held.multi === 0 && held.overflow.size === 0;
     let startAt = null;
-    if (after !== null && exact) {
+    if (after !== null && isExact) {
       // The first entry past the edge. Forward, the scan begins there; backward, the rest of the edge's group
       // (the ids above the edge's) comes first, then the groups below it — or, the edge last of its group, the
       // groups below alone.
       const probe = prefix.concat(after.keys);
       const past = sorted.seek(probe, probe.length, after.id, false);
       if (!desc) {
-        if (beforePosition(from, past)) from = past;
-      } else if (beforePosition(past, to) && sorted.holds(past, probe, probe.length)) startAt = past;
+        if (isBeforePosition(from, past)) from = past;
+      } else if (isBeforePosition(past, to) && sorted.holds(past, probe, probe.length)) startAt = past;
       else {
         const group = sorted.seek(probe, probe.length, null, true);
-        if (beforePosition(group, to)) to = group;
+        if (isBeforePosition(group, to)) to = group;
       }
     }
     const estimate = Math.max(0, sorted.ordinal(to) - sorted.ordinal(from));
     const iterator = sorted.iterate(from, to, desc, startAt);
     // An array keyed per element lists a row once per element in range, and a row keyed whole may lie in the
     // range as well: each id once.
-    const seen = exact ? null : new Set();
-    const overflow = exact ? null : [...held.overflow];
+    const seen = isExact ? null : new Set();
+    const overflow = isExact ? null : [...held.overflow];
     let o = 0;
     const next = () => {
       for (;;) {
@@ -405,7 +405,7 @@ class Catalog {
         return id;
       }
     };
-    return { next, sorted: exact, estimate };
+    return { next, sorted: isExact, estimate };
   }
 
   // A `$in` on the field after the prefix: one sub-scan per value, in key order (the values descending for
@@ -428,8 +428,8 @@ class Catalog {
       estimate += part.estimate;
       parts.push(part);
     }
-    const exact = held.multi === 0 && held.overflow.size === 0;
-    const seen = exact ? null : new Set();
+    const isExact = held.multi === 0 && held.overflow.size === 0;
+    const seen = isExact ? null : new Set();
     let i = 0;
     const next = () => {
       for (;;) {
@@ -446,7 +446,7 @@ class Catalog {
         return id;
       }
     };
-    return { next, sorted: exact, estimate };
+    return { next, sorted: isExact, estimate };
   }
 
   /** How many entries a plan's scan would walk: a bound on the rows it yields, exact where it comes sorted. */
@@ -491,7 +491,7 @@ class Catalog {
       for (let i = 0; i < def.indexes.length; i++) {
         const key = def.indexes[i];
         const held = { fields: key, sorted: new SortedIndex(key.length), multi: 0, overflow: new Set(), pending: null };
-        if (this.#bulk) held.pending = [];
+        if (this.#isBulk) held.pending = [];
         byIndex.set(key.join(','), held);
       }
       this.#keyed.set(type, byIndex);
@@ -519,7 +519,7 @@ class Catalog {
 
   // A bulk build begun: every sorted index queues what comes until `#endBulk` sorts it once.
   #beginBulk() {
-    this.#bulk = true;
+    this.#isBulk = true;
     for (const byIndex of this.#keyed.values()) {
       for (const held of byIndex.values()) {
         if (held.pending === null) held.pending = [];
@@ -528,7 +528,7 @@ class Catalog {
   }
 
   #endBulk() {
-    this.#bulk = false;
+    this.#isBulk = false;
     for (const byIndex of this.#keyed.values()) {
       for (const held of byIndex.values()) {
         if (held.pending === null) continue;
@@ -730,10 +730,10 @@ class Catalog {
   put(id, view) {
     const was = this.#rows.get(id);
     const before = was && !was.gone ? was.type : null;
-    const gone = view !== null && view.gone === true;
+    const isGone = view !== null && view.gone === true;
     // A tombstone's view may name no collection (its data is empty): the row keeps the one it had — unless the
     // record was purged, which erases the collection with it.
-    const kept = gone && view.purged !== true && was !== undefined ? was.type : null;
+    const kept = isGone && view.purged !== true && was !== undefined ? was.type : null;
     let type = null;
     if (view !== null) type = typeof view.type === 'string' ? view.type : kept;
     // A result of the collection the record was of, or joins, is of before this put — a no-op put too: the record
@@ -743,11 +743,11 @@ class Catalog {
     let row = null;
     if (view !== null) {
       row = { type, v: view.v ?? null, encrypted: view.encrypted === true, fields: {} };
-      if (gone) {
+      if (isGone) {
         row.gone = true;
         if (Array.isArray(view.deleted)) row.deleted = view.deleted;
       }
-      const def = type === null || gone ? undefined : this.#defs.get(type);
+      const def = type === null || isGone ? undefined : this.#defs.get(type);
       if (def && !row.encrypted) {
         for (const field of def.fields) {
           const value = valueOf(view.data, field);
@@ -768,8 +768,8 @@ class Catalog {
     }
     // A live row of the collection it was of, changed: only what reads a changed field is kept up — the postings,
     // the unique keys and the sorted indexes of those fields; the sorted id lists stay (the id set did not move).
-    const live = was !== undefined && row !== null && !was.gone && !row.gone && !was.encrypted && !row.encrypted;
-    const same = live && type !== null && type === was.type ? this.#defs.get(type) : undefined;
+    const isLiveRow = was !== undefined && row !== null && !was.gone && !row.gone && !was.encrypted && !row.encrypted;
+    const same = isLiveRow && type !== null && type === was.type ? this.#defs.get(type) : undefined;
     if (same !== undefined) {
       this.#update(id, was, row, same);
       this.#dirty++;
@@ -781,8 +781,8 @@ class Catalog {
     this.#changed.set(id, row);
     // The collection the record was of hears an update, or its leaving (gone,
     // or of another collection now); the one it joins hears an insert.
-    if (before !== null) this.#wake(before, true, id, !gone && type === before ? 'update' : 'remove');
-    if (!gone && type !== null && type !== before) this.#wake(type, true, id, 'insert');
+    if (before !== null) this.#wake(before, true, id, !isGone && type === before ? 'update' : 'remove');
+    if (!isGone && type !== null && type !== before) this.#wake(type, true, id, 'insert');
     if (row !== null) this.#insert(id, row);
   }
 
@@ -793,7 +793,7 @@ class Catalog {
     this.#rows.set(id, row);
     const changed = new Set();
     for (const field of Object.keys(was.fields)) {
-      if (!sameValue(was.fields[field], row.fields[field])) changed.add(field);
+      if (!isSameValue(was.fields[field], row.fields[field])) changed.add(field);
     }
     for (const field of Object.keys(row.fields)) {
       if (!Object.hasOwn(was.fields, field)) changed.add(field);
@@ -969,18 +969,18 @@ class Catalog {
         // predicate skips it (src/query/cursor.js).
         if (!Array.isArray(condition) || condition.length === 0) continue;
         const union = new Set();
-        let whole = false;
+        let isWhole = false;
         for (let i = 0; i < condition.length; i++) {
           if (!(i in condition)) continue;
           const sub = condition[i];
           const found = isObject(sub) && !Array.isArray(sub) ? this.#narrow(eq, sub) : null;
           if (found === null) {
-            whole = true;
+            isWhole = true;
             break;
           }
           for (const id of found) union.add(id);
         }
-        if (!whole) result = meet(result, union);
+        if (!isWhole) result = meet(result, union);
       } else if (eq.has(key)) {
         let values = null;
         if (!isObject(condition) || Array.isArray(condition)) values = [condition];
@@ -1036,7 +1036,7 @@ class Catalog {
 
   /** Takes rows as `rows()` hands them out — a copy of another catalog, under the same definitions. */
   adopt(rows) {
-    this.#loaded = false;
+    this.#isLoaded = false;
     this.#floor = ++this.#generation;
     this.#beginBulk();
     for (const entry of rows) {
@@ -1063,13 +1063,13 @@ class Catalog {
     } catch {
       return null;
     }
-    const usable =
+    const isUsable =
       isObject(parsed) &&
       parsed.format === FORMAT &&
       (!strict || parsed.indexes === this.#indexKey) &&
       typeof parsed.stamp === 'string' &&
       Array.isArray(parsed.rows);
-    if (!usable) return null;
+    if (!isUsable) return null;
     this.#beginBulk();
     for (const row of parsed.rows) {
       if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
@@ -1121,7 +1121,7 @@ class Catalog {
     this.#endBulk();
     this.#dirty = 0;
     this.#changed.clear();
-    this.#loaded = true;
+    this.#isLoaded = true;
     return { stamp: saved.stamp };
   }
 
@@ -1131,7 +1131,7 @@ class Catalog {
       const changed = this.#changed;
       this.#changed = new Map();
       try {
-        await this.#rowStore.save(this.#indexKey, stamp, { all: () => this.rows(), changed, whole: !this.#loaded });
+        await this.#rowStore.save(this.#indexKey, stamp, { all: () => this.rows(), changed, whole: !this.#isLoaded });
       } catch (error) {
         // What this save carried is still to save: back under what changed since.
         for (const entry of changed) {
@@ -1141,7 +1141,7 @@ class Catalog {
         }
         throw error;
       }
-      this.#loaded = true;
+      this.#isLoaded = true;
       this.#dirty -= saved;
       return;
     }

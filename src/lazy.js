@@ -14,15 +14,15 @@
 const LAZY = new WeakMap();
 
 const lazyField = (data, field, render) => {
-  let made = false;
+  let isMade = false;
   let value = undefined;
   const descriptor = {
     configurable: true,
     enumerable: true,
     get() {
-      if (!made) {
+      if (!isMade) {
         value = render();
-        made = true;
+        isMade = true;
       }
       return value;
     },

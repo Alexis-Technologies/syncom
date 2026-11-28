@@ -55,8 +55,8 @@ const lookbackPull =
       if (millis(position) <= markMs) reread = documents.length;
       else next = position;
     }
-    const more = rows.length >= batchSize && last !== null;
-    return { documents, checkpoint: more ? { ...next, from: last } : next, reread };
+    const hasMore = rows.length >= batchSize && last !== null;
+    return { documents, checkpoint: hasMore ? { ...next, from: last } : next, reread };
   };
 
 module.exports = { checkLookback, lookbackPull };

@@ -37,7 +37,7 @@ const signOp = async (op, privateKey, later = false) => {
 // The verdict on a peer's op: OK, UNSIGNED (no signature, under 'require')
 // or FORGED — an origin that is no key, a payload its digest does not
 // match, a digest with no nonce behind it, a nonce with no payload, or a
-// signature that does not verify. A wellFormed op is the precondition: the
+// signature that does not verify. An isWellFormed op is the precondition: the
 // shapes of `sig`, `digest`, `nonce` and `prev` are checked there.
 // The base64url alphabet's values, for the key check below.
 const B64 = new Int8Array(128).fill(-1);

@@ -162,11 +162,11 @@ const isClaim = (value) => {
   const type = typeof value;
   if (type === 'string') return value.length <= MAX_ACTOR;
   if (type === 'number' || type === 'boolean') return true;
-  // How deep first: JSON.stringify recurses, and a claim 200 000 levels deep threw where wellFormed never throws.
+  // How deep first: JSON.stringify recurses, and a claim 200 000 levels deep threw where isWellFormed never throws.
   return type === 'object' && nestsWithin(value, MAX_WIRE_DEPTH) && JSON.stringify(value).length <= MAX_ACTOR;
 };
 
-const wellFormed = (op) =>
+const isWellFormed = (op) =>
   isPlainObject(op) &&
   isStreamName(op.origin) &&
   isClaim(op.actor) &&
@@ -211,12 +211,12 @@ const canonical = (value) => {
   const keys = Object.keys(value);
   keys.sort();
   let out = '{';
-  let first = true;
+  let isFirst = true;
   for (let i = 0; i < keys.length; i++) {
     const item = canonical(value[keys[i]]);
     if (item === undefined) continue;
-    if (!first) out += ',';
-    first = false;
+    if (!isFirst) out += ',';
+    isFirst = false;
     out += `${JSON.stringify(keys[i])}:${item}`;
   }
   return `${out}}`;
@@ -267,7 +267,7 @@ module.exports = {
   MAX_WIRE_DEPTH,
   nestsWithin,
   MAX_ACTOR,
-  wellFormed,
+  isWellFormed,
   canonical,
   deepEqual,
   VERDICT,

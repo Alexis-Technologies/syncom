@@ -33,8 +33,8 @@ const namedId = (def, data) => {
       const value = data[field];
       if (value === undefined || value === null) return { id: null, data, field, reason: 'missing' };
       const kind = typeof value;
-      const scalar = kind === 'string' || kind === 'number' || kind === 'boolean';
-      if (!scalar) return { id: null, data, field, reason: 'kind' };
+      const isScalar = kind === 'string' || kind === 'number' || kind === 'boolean';
+      if (!isScalar) return { id: null, data, field, reason: 'kind' };
       const text = kind === 'string' ? value : `${value}`;
       if (text.includes(composite.separator)) return { id: null, data, field, reason: 'separator' };
       parts.push(text);

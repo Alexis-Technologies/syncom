@@ -101,7 +101,7 @@ const runOf = (st, key) => {
 
 const rleOf = (st, run) => {
   if (!run.placed) return run.rle;
-  const text = isText(st.kind);
+  const isTextKind = isText(st.kind);
   const out = [];
   const { id } = run;
   const cursor = I.seek(st.ids, keyOf(id.n, 0));
@@ -111,8 +111,8 @@ const rleOf = (st, run) => {
       if (last >= 0 && typeof out[last] === 'number') out[last] += seg.len;
       else out.push(seg.len);
     } else if (last >= 0 && typeof out[last] !== 'number') {
-      out[last] = text ? out[last] + seg.body : out[last].concat(seg.body);
-    } else out.push(text ? seg.body : seg.body.slice());
+      out[last] = isTextKind ? out[last] + seg.body : out[last].concat(seg.body);
+    } else out.push(isTextKind ? seg.body : seg.body.slice());
   }
   return out;
 };
@@ -238,7 +238,7 @@ const pieceText = (st, at) => {
 
 const createSeq = (kind, base = null) => hydrate({ k: kind, ts: 0, runs: {} }, base);
 
-const belowBase = (ts, origin, base) => base !== null && compareClock([ts, origin], base) < 0;
+const isBelowBase = (ts, origin, base) => base !== null && compareClock([ts, origin], base) < 0;
 
 const showsAt = (kind, pos, id, elem, off) => {
   if (isText(kind)) return true;
@@ -308,8 +308,8 @@ const pushSeg = (id, off, len, vis, body, out, segs, owner) => {
 };
 
 const emitPieces = (kind, pos, id, elem, pieces, starts, from, to, out, segs, owner) => {
-  const text = isText(kind);
-  const perSlot = !text && pos.size > 0;
+  const isTextKind = isText(kind);
+  const isPerSlot = !isTextKind && pos.size > 0;
   for (let p = pieceAt(starts, from); p < pieces.length; p++) {
     const start = starts[p];
     if (start >= to) break;
@@ -319,10 +319,10 @@ const emitPieces = (kind, pos, id, elem, pieces, starts, from, to, out, segs, ow
     const b = Math.min(to, end);
     if (a >= b) continue;
     if (typeof piece === 'number') pushSeg(id, a, b - a, false, null, out, segs, owner);
-    else if (!perSlot) {
-      const whole = a === start && b === end && text;
-      const body = whole ? piece : piece.slice(a - start, b - start);
-      pushSeg(id, a, b - a, text || elem === null, body, out, segs, owner);
+    else if (!isPerSlot) {
+      const isWhole = a === start && b === end && isTextKind;
+      const body = isWhole ? piece : piece.slice(a - start, b - start);
+      pushSeg(id, a, b - a, isTextKind || elem === null, body, out, segs, owner);
     } else {
       for (let o = a; o < b; o++) {
         pushSeg(id, o, 1, showsAt(kind, pos, id, elem, o), [piece[o - start]], out, segs, owner);
@@ -393,19 +393,19 @@ const runAt = (w, id) => {
 
 const rightsOf = (r, off) => {
   const explicit = childrenAt(r.R, off);
-  const cont = off + 1 < r.len;
-  if (explicit === undefined) return cont ? ONLY_CONT : NONE;
-  if (!cont) return explicit;
+  const hasRest = off + 1 < r.len;
+  if (explicit === undefined) return hasRest ? ONLY_CONT : NONE;
+  if (!hasRest) return explicit;
   const rights = [];
-  let placed = false;
+  let isPlaced = false;
   for (let i = 0; i < explicit.length; i++) {
-    if (!placed && byOrigin(r.id, explicit[i]) < 0) {
+    if (!isPlaced && byOrigin(r.id, explicit[i]) < 0) {
       rights.push(CONT);
-      placed = true;
+      isPlaced = true;
     }
     rights.push(explicit[i]);
   }
-  if (!placed) rights.push(CONT);
+  if (!isPlaced) rights.push(CONT);
   return rights;
 };
 
@@ -518,7 +518,7 @@ const hydrate = (seq, base) => {
       continue;
     }
     const e = run.aId;
-    if (belowBase(e.ts, e.origin, base)) {
+    if (isBelowBase(e.ts, e.origin, base)) {
       // A root under this base: its anchor fell already, and falls no further — not an anchor a later
       // base could take, so `prune` stays O(1) under this one.
       roots.push(run);
@@ -677,19 +677,19 @@ const asBlock = (seq, base = null) => {
   const st = STATE.get(seq);
   if (st === undefined) {
     const hit = HYDRATED.get(seq);
-    if (hit !== undefined && sameBase(hit.base, base)) return hit.block;
+    if (hit !== undefined && isSameBase(hit.base, base)) return hit.block;
     const block = hydrateJson(seq, base);
     if (seq !== null && typeof seq === 'object') HYDRATED.set(seq, { base, block });
     return block;
   }
-  if (st.base !== base && (base !== null || st.base !== null) && !sameBase(st.base, base)) {
+  if (st.base !== base && (base !== null || st.base !== null) && !isSameBase(st.base, base)) {
     counters.rebuilds++;
     return hydrate(plainOf(seq), base);
   }
   return seq;
 };
 
-const sameBase = (a, b) => a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
+const isSameBase = (a, b) => a === b || (a !== null && b !== null && a[0] === b[0] && a[1] === b[1]);
 
 const buildIndex = (seq, base = null) => asBlock(seq, base);
 
@@ -764,9 +764,9 @@ const setSpans = (d, id, removed, added, quiet = false) => {
   for (let i = 0; i < added.length; i++) d.ids = I.set(d.ids, keyOf(id.n, added[i].off), added[i], owner);
   for (let i = 0; i < removed.length; i++) {
     const { off } = removed[i];
-    let kept = false;
-    for (let k = 0; k < added.length && !kept; k++) kept = added[k].off === off;
-    if (!kept) d.ids = I.remove(d.ids, keyOf(id.n, off), owner);
+    let isKept = false;
+    for (let k = 0; k < added.length && !isKept; k++) isKept = added[k].off === off;
+    if (!isKept) d.ids = I.remove(d.ids, keyOf(id.n, off), owner);
   }
   writableRun(d, id, quiet);
 };
@@ -812,15 +812,15 @@ const valueAt = (block, i) => {
 
 const valuesAt = (block, i, count) => {
   const st = STATE.get(block);
-  const text = isText(st.kind);
-  let out = text ? '' : [];
+  const isTextKind = isText(st.kind);
+  let out = isTextKind ? '' : [];
   const cursor = count > 0 ? R.locate(st.root, true, i) : null;
   if (cursor === null) return out;
   let k = i - cursor.v;
   for (let span = cursor.span; span !== null && out.length < count; span = R.next(cursor), k = 0) {
     if (!span.vis) continue;
     const n = Math.min(span.len - k, count - out.length);
-    if (text) out += span.body.slice(k, k + n);
+    if (isTextKind) out += span.body.slice(k, k + n);
     else {
       for (let j = k; j < k + n; j++) out.push(valueOf(st, span, j));
     }
@@ -1069,7 +1069,7 @@ const anchorOrdinal = (block, token, base = null) => {
   if (token === HEAD) return 0;
   if (token === END) return STATE.get(block).root.s;
   const { side, elem } = parseAnchor(token);
-  if (belowBase(elem.ts, elem.origin, base)) return 0;
+  if (isBelowBase(elem.ts, elem.origin, base)) return 0;
   const st = STATE.get(block);
   const run = runOf(st, elem.run);
   if (run === undefined || !run.placed || elem.offset >= run.len) return null;
@@ -1424,7 +1424,7 @@ module.exports = {
   runOf,
   piecesOf,
   createSeq,
-  belowBase,
+  isBelowBase,
   seal,
   segmentsOf,
   childrenAt,
@@ -1432,7 +1432,7 @@ module.exports = {
   hydrate,
   stampOfKey,
   asBlock,
-  sameBase,
+  isSameBase,
   buildIndex,
   draft,
   finish,

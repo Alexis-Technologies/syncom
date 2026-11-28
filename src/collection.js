@@ -50,7 +50,7 @@ const ROW_CODES = new Set([
   'ALX_ERR_INVALID_ID',
   'ALX_ERR_TYPE_IMMUTABLE',
 ]);
-const ownVerdict = (error) => error instanceof TypeError || ROW_CODES.has(error?.code);
+const isOwnVerdict = (error) => error instanceof TypeError || ROW_CODES.has(error?.code);
 
 class Collection extends Emitter {
   #storage;
@@ -250,7 +250,7 @@ class Collection extends Emitter {
             try {
               id = await write(tx, rows[i]);
             } catch (cause) {
-              if (!ownVerdict(cause)) throw cause;
+              if (!isOwnVerdict(cause)) throw cause;
               error.push({ index: i, id: cause.id ?? id ?? idOf(rows[i]), data: rows[i], error: cause });
               continue;
             }
@@ -434,8 +434,9 @@ class Collection extends Emitter {
   }
 
   async update(id, delta, options = {}) {
-    const names = isPlainObject(delta) && (Object.hasOwn(delta, '$type') || Object.hasOwn(delta.$set ?? {}, '$type'));
-    if (names) throw new ArgumentError('$type is immutable; update() may not name it');
+    const isNamingType =
+      isPlainObject(delta) && (Object.hasOwn(delta, '$type') || Object.hasOwn(delta.$set ?? {}, '$type'));
+    if (isNamingType) throw new ArgumentError('$type is immutable; update() may not name it');
     this.#mine(id);
     return this.#storage.update(id, delta, options);
   }

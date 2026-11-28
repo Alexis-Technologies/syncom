@@ -130,7 +130,7 @@ class TextHandle extends Emitter {
   #waiting = null;
   #observers = new Set();
   #off;
-  #closed = false;
+  #isClosed = false;
 
   constructor(core, id, field, base, { window, actor, source }) {
     super();
@@ -355,9 +355,9 @@ class TextHandle extends Emitter {
 
   /** Logs what waits, then stops following the field. */
   async close() {
-    if (this.#closed) return;
+    if (this.#isClosed) return;
     // Refused from here on: an edit made while the flush is out would be logged with nothing reserved.
-    this.#closed = true;
+    this.#isClosed = true;
     try {
       await this.flush();
     } finally {
@@ -365,11 +365,11 @@ class TextHandle extends Emitter {
       const { editing } = this.#core;
       editing.handles.delete(this);
       // The field's last handle gone: nothing to reserve its runs against; the last handle of all: nothing at all.
-      let others = false;
+      let hasOthers = false;
       for (const handle of editing.handles) {
-        if (handle.id === this.id && handle.field === this.field) others = true;
+        if (handle.id === this.id && handle.field === this.field) hasOthers = true;
       }
-      if (!others) editing.extents.delete(extentKey(this.id, this.field));
+      if (!hasOthers) editing.extents.delete(extentKey(this.id, this.field));
       if (editing.handles.size === 0) editing.extents.clear();
       this.#observers.clear();
     }
@@ -380,7 +380,7 @@ class TextHandle extends Emitter {
   // changed — and kept to log, grown into the one before where the two are
   // one; the observers told.
   #edit(type, payload) {
-    if (this.#closed) {
+    if (this.#isClosed) {
       throw new SyncomError(`The handle on ${this.field} of ${this.id} is closed`, { code: 'ALX_ERR_CLOSED' });
     }
     const { editing } = this.#core;
@@ -536,17 +536,17 @@ class TextHandle extends Emitter {
       }
       return;
     }
-    let touched = false;
+    let hasTouched = false;
     for (const op of event.ops) {
-      if (op.id === this.id) touched = true;
+      if (op.id === this.id) hasTouched = true;
     }
-    if (!touched) return;
+    if (!hasTouched) return;
     this.#heardTurns++;
     // Nothing of the handle's on top: the overlay is the base, the storage's reading taken as it is, and
     // the changes are the turn's own (tagged by record), in the storage's indices — the handle's too.
-    const idle = this.#overlay === this.#base;
+    const isIdle = this.#overlay === this.#base;
     const changes = [];
-    if (idle && left !== undefined) {
+    if (isIdle && left !== undefined) {
       this.#base = left;
       this.#overlay = left;
       for (const change of event.changes) {

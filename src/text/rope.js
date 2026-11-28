@@ -294,9 +294,9 @@ const positionOf = (holder, span) => {
   let v = 0;
   for (let k = 0; k < levels; k++) {
     const { kids } = PATH[k];
-    const leaf = k === 0;
+    const isLeaf = k === 0;
     for (let i = 0; i < AT[k]; i++) {
-      if (leaf) {
+      if (isLeaf) {
         s += kids[i].len;
         v += visibleOf(kids[i]);
       } else {

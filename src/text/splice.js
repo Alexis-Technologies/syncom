@@ -39,7 +39,7 @@ const {
   arrived,
   arrivedSlots,
   asBlock,
-  belowBase,
+  isBelowBase,
   childrenAt,
   draft,
   finish,
@@ -137,7 +137,7 @@ const placeRun = (d, run) => {
   const w = new Walk(d, run, d.kind, d.pos, new Map(), false, d.owner);
   walkSubtree(w, run.id);
   const { items, copies } = w;
-  if (run.aId === null || belowBase(run.aId.ts, run.aId.origin, d.base)) {
+  if (run.aId === null || isBelowBase(run.aId.ts, run.aId.origin, d.base)) {
     // A root: among the roots, by origin.
     const roots = rootsOf(d);
     const j = rankAmong(roots, run.id);
@@ -161,24 +161,24 @@ const placeRun = (d, run) => {
       if (siblings[j] !== run.id) parent.L = withChild(parent.L, off, run.id);
     } else {
       const held = childrenAt(parent.R, off) ?? NONE;
-      const cont = off + 1 < parent.len;
+      const hasRest = off + 1 < parent.len;
       // The virtual siblings: the explicit ones (the run itself left out) with the continuation among
       // them by origin — before the first that sorts after the parent.
       let pred = null;
       let succ = null;
-      let contPlaced = false;
-      const afterCont = cont && byOrigin(parent.id, run.id) < 0;
+      let isRestPlaced = false;
+      const isAfterRest = hasRest && byOrigin(parent.id, run.id) < 0;
       for (let i = 0; i < held.length; i++) {
         const c = held[i];
         if (c === run.id) continue;
-        const contHere = cont && !contPlaced && byOrigin(parent.id, c) < 0;
-        if (contHere && !afterCont) {
-          contPlaced = true;
+        const isRestHere = hasRest && !isRestPlaced && byOrigin(parent.id, c) < 0;
+        if (isRestHere && !isAfterRest) {
+          isRestPlaced = true;
           succ = CONT;
           break;
         }
-        if (contHere) {
-          contPlaced = true;
+        if (isRestHere) {
+          isRestPlaced = true;
           pred = CONT;
         }
         if (byOrigin(c, run.id) < 0) pred = c;
@@ -187,8 +187,8 @@ const placeRun = (d, run) => {
           break;
         }
       }
-      if (cont && !contPlaced && succ === null) {
-        if (afterCont) pred = CONT;
+      if (hasRest && !isRestPlaced && succ === null) {
+        if (isAfterRest) pred = CONT;
         else succ = CONT;
       }
       if (pred === null) {
@@ -205,7 +205,7 @@ const placeRun = (d, run) => {
         R.insertBefore(d, tail === null ? parent.close : tail.open, items);
       }
       if (held.indexOf(run.id) === -1) {
-        if (afterCont) parent.tails++;
+        if (isAfterRest) parent.tails++;
         parent.R = withChild(parent.R, off, run.id);
       }
     }
@@ -287,9 +287,9 @@ const extendRun = (d, id, content) => {
   if (pred === null) {
     const last = lastSegOf(d, run);
     const first = items[0];
-    const follows =
+    const isFollowing =
       last.vis === first.vis && (last.body === null) === (first.body === null) && last.off + last.len === from;
-    if (follows && last.body !== null && last.len + first.len > SEG_MAX) {
+    if (isFollowing && last.body !== null && last.len + first.len > SEG_MAX) {
       // The last span is full: the keystroke starts the next — a text's full one sealed, and joined to
       // the sealed one before it.
       if (isText(d.kind)) sealText(d, run, last, items);
@@ -297,7 +297,7 @@ const extendRun = (d, id, content) => {
         R.insertAfter(d, last, items);
         setSpans(d, id, NONE, items);
       }
-    } else if (follows) {
+    } else if (isFollowing) {
       // The common keystroke: the last span grows.
       const body = last.body === null ? null : joinedBody(d.kind, last.body, first.body);
       const grown = new Span(id, last.off, last.len + first.len, last.vis, body, 0, d.owner);
@@ -328,13 +328,13 @@ const sealText = (d, run, last, items) => {
   const { id } = run;
   const before = last.off > 0 ? I.floor(d.ids, keyOf(id.n, last.off - 1)) : undefined;
   const prev = before instanceof Span && before.run === id ? before : null;
-  const joins =
+  const isJoining =
     prev !== null &&
     prev.body !== null &&
     prev.vis === last.vis &&
     prev.off + prev.len === last.off &&
     R.before(d, last) === prev;
-  if (!joins) {
+  if (!isJoining) {
     seal(last.body);
     R.insertAfter(d, last, items);
     return void setSpans(d, id, NONE, items);
@@ -521,7 +521,7 @@ const layCuts = (d, kind, cut, base) => {
     const offset = range[1];
     const length = range[2];
     const made = nameOf(d.doc, key);
-    if (belowBase(made.ts, made.origin, base)) continue;
+    if (isBelowBase(made.ts, made.origin, base)) continue;
     const target = runOf(d, key);
     if (target === undefined || offset >= target.len) {
       if (!hasRange(d.cuts, key, offset, length)) addRange(d, key, offset, length);
@@ -553,7 +553,7 @@ const planCuts = (seq, st, cut, base, pendingMax, count) => {
     const offset = range[1];
     const length = range[2];
     const made = nameOf(st.doc, key);
-    if (belowBase(made.ts, made.origin, base)) continue;
+    if (isBelowBase(made.ts, made.origin, base)) continue;
     const target = runOf(st, key);
     if (target === undefined || offset >= target.len) {
       if (hasRange(seq.cuts, key, offset, length) || planned(plan.ranges, key, offset, length)) continue;
@@ -630,7 +630,7 @@ const freshVals = (st, vals, key, start) => {
 };
 
 const placeOf = (st, aId, aOff, base) => {
-  if (aId === null || belowBase(aId.ts, aId.origin, base)) return ROOTED;
+  if (aId === null || isBelowBase(aId.ts, aId.origin, base)) return ROOTED;
   const parent = runById(st, aId);
   if (parent === undefined || aOff >= parent.len) return WAITING;
   return parent.placed ? PLACED : ATTACHED;
@@ -656,7 +656,7 @@ const layRun = (d, record, where) => {
 
 const waitingRunRefused = (seq, st, anchor, base, count, waits, vals, key, pendingMax) => {
   const e = anchor.elem;
-  if (e === null || belowBase(e.ts, e.origin, base)) return null;
+  if (e === null || isBelowBase(e.ts, e.origin, base)) return null;
   const parent = runOf(st, e.run);
   if (parent !== undefined && e.offset < parent.len) return null;
   const n = count() + waits + freshVals(st, vals, key, 0);
@@ -686,13 +686,13 @@ const applySplice = (given, stamp, payload, base = null, pendingMax = PENDING_MA
     }
   }
   if (content === undefined || !present(seq.k, content)) return malformed(seq);
-  const inserting = content.length > 0;
+  const isInserting = content.length > 0;
   if (cut !== undefined && !Array.isArray(cut)) return malformed(seq);
   // The ranges bounded before one of them is read: a peer's cut costs what its length says.
   if (cut !== undefined && cut.length > MAX_CUTS) return refused(seq, 'cuts', cut.length, MAX_CUTS);
-  if (!inserting && (cut === undefined || cut.length === 0)) return malformed(seq);
-  if (!inserting && (at !== undefined || run !== undefined)) return malformed(seq);
-  if (inserting && (at === undefined) === (run === undefined)) return malformed(seq);
+  if (!isInserting && (cut === undefined || cut.length === 0)) return malformed(seq);
+  if (!isInserting && (at !== undefined || run !== undefined)) return malformed(seq);
+  if (isInserting && (at === undefined) === (run === undefined)) return malformed(seq);
   const anchor = at === undefined ? null : parseAnchor(at);
   if (at !== undefined && (anchor === null || at === END || (anchor.elem !== null && anchor.elem.ts >= ts))) {
     return malformed(seq);
@@ -723,7 +723,7 @@ const applySplice = (given, stamp, payload, base = null, pendingMax = PENDING_MA
   let key = null;
   let target = null;
   let where = ROOTED;
-  if (inserting) {
+  if (isInserting) {
     if (content.length > MAX_RUN) return refused(seq, 'run', content.length, MAX_RUN);
     // The field's slots, what waits in `ext` among them: a parked extension costs what a landed one does.
     const slots = st.slots + st.extSlots + content.length;
@@ -751,7 +751,7 @@ const applySplice = (given, stamp, payload, base = null, pendingMax = PENDING_MA
         insert = 2;
         changed = true;
       } else if (target !== undefined && from > len) {
-        if (belowBase(target.id.ts, target.id.origin, base)) return unchanged(seq);
+        if (isBelowBase(target.id.ts, target.id.origin, base)) return unchanged(seq);
         // The extension waits, and its markers with it: registers of slots not here.
         const n = count() + waits + freshVals(st, vals, run, from);
         if (n >= pendingMax) return refused(seq, 'pending', n, pendingMax);
@@ -773,7 +773,7 @@ const applySplice = (given, stamp, payload, base = null, pendingMax = PENDING_MA
     d.ts = Math.max(d.ts, ts);
     d.oldest = minStamp(d.oldest, [ts, origin]);
     // An anchor below the base is a root's: it falls no further, so it is no anchor the next base takes.
-    if (anchor.elem !== null && !belowBase(anchor.elem.ts, anchor.elem.origin, base)) {
+    if (anchor.elem !== null && !isBelowBase(anchor.elem.ts, anchor.elem.origin, base)) {
       d.oldestAnchor = minStamp(d.oldestAnchor, [anchor.elem.ts, anchor.elem.origin]);
     }
     layRun(d, record, where);
@@ -846,9 +846,9 @@ const applyMove = (given, stamp, payload, base = null, pendingMax = PENDING_MAX)
   const { elem, cut, at, value } = payload;
   const anchor = parseAnchor(at);
   const named = Array.isArray(cut) && cut.length === 3 ? nameOf(STATE.get(seq).doc, cut[0]) : null;
-  const cutOk = named !== null && named.ts < ts;
-  const anchorOk = anchor !== null && at !== END && (anchor.elem === null || anchor.elem.ts < ts);
-  if (!isElemKey(elem) || !cutOk || !Number.isInteger(cut[1]) || cut[1] < 0 || cut[2] !== 1 || !anchorOk) {
+  const isCutOk = named !== null && named.ts < ts;
+  const isAnchorOk = anchor !== null && at !== END && (anchor.elem === null || anchor.elem.ts < ts);
+  if (!isElemKey(elem) || !isCutOk || !Number.isInteger(cut[1]) || cut[1] < 0 || cut[2] !== 1 || !isAnchorOk) {
     return malformed(seq);
   }
   if (!isJson(value) || value === undefined) return malformed(seq);
@@ -865,15 +865,15 @@ const applyMove = (given, stamp, payload, base = null, pendingMax = PENDING_MAX)
   const cuts = planCuts(seq, st, ranges, base, pendingMax, count);
   if (cuts.stop !== null) return cuts.stop;
   let changed = cuts.changed;
-  const fresh = runOf(st, key) === undefined;
-  if (fresh) {
+  const isFresh = runOf(st, key) === undefined;
+  if (isFresh) {
     // The position run is one slot more of the field.
     const slots = st.slots + st.extSlots + 1;
     if (slots > MAX_FIELD) return refused(seq, 'field', slots, MAX_FIELD);
     const e = anchor.elem;
     const parent = e === null ? undefined : runOf(st, e.run);
-    const rooted = e === null || belowBase(e.ts, e.origin, base);
-    if (!rooted && !(parent !== undefined && e.offset < parent.len)) {
+    const isRooted = e === null || isBelowBase(e.ts, e.origin, base);
+    if (!isRooted && !(parent !== undefined && e.offset < parent.len)) {
       const n = count() + cuts.ranges.length;
       if (n >= pendingMax) return refused(seq, 'pending', n, pendingMax);
     }
@@ -882,14 +882,14 @@ const applyMove = (given, stamp, payload, base = null, pendingMax = PENDING_MAX)
   if (!changed) return unchanged(seq);
   const d = draft(seq);
   layCuts(d, seq.k, ranges, base);
-  if (fresh) {
+  if (isFresh) {
     const record = recordOf(d.doc, key, [at, [[value]], elem], d.owner, anchor);
     const where = placeOf(d, record.aId, record.aOff, base);
     d.slots += 1;
     d.ts = Math.max(d.ts, ts);
     d.oldest = minStamp(d.oldest, [ts, origin]);
     // An anchor below the base is a root's: it falls no further, so it is no anchor the next base takes.
-    if (anchor.elem !== null && !belowBase(anchor.elem.ts, anchor.elem.origin, base)) {
+    if (anchor.elem !== null && !isBelowBase(anchor.elem.ts, anchor.elem.origin, base)) {
       d.oldestAnchor = minStamp(d.oldestAnchor, [anchor.elem.ts, anchor.elem.origin]);
     }
     // The register first, so the new run's slot shows or hides as it should.

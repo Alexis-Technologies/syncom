@@ -44,15 +44,15 @@ src/crypto/sha256.js      sha256Now — SHA-256 in JavaScript, at once: the brow
 src/crypto/keys.js        loadKeyPair — the on-disk key pairs (RSA for sealing, Ed25519 for signing), generator injected by each crypto half; the signing and encryption subpaths share it; KEY_FILE_MODE — requires errors.js only
 src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and
                           the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
-src/scope.js              GLOBAL_SCOPE, inScope, opInScope — the one definition of "in scope" — no requires
+src/scope.js              GLOBAL_SCOPE, isInScope, isOpInScope — the one definition of "in scope" — no requires
 src/random.js             randomText — base 36 of crypto.getRandomValues: the ids an instance draws (an epoch, a token, a lock's owner) — no requires
 src/blame.js              lastEditorOf, editorsOf — who wrote what, from a record's meta (registers' clocks, counters' sums, sets' slots, the plugins' `editors` hook); never the log
 src/crc32.js              CRC-32 of a string's UTF-8, 8 hex digits — the checksum every log file carries; zlib's in Node.js, the table of src/crc32.browser.js where it is absent and in the browser (package.json#browser)
 src/header.js             what names an op, the core's: the header (v1, `prev` last), payloadOf, the salted digest every node mints
                           (`digest`), the fingerprint (SHA-256 of the header) — requires digest.js and shape.js only (the signing subpath
                           ships it); `link` in src/commit.js sets an op's `prev` from the op before it in its stream
-src/shape.js              isPlainObject, own, asJson, isRecordId, isStreamName, wellFormed — what enters is checked here
-src/paths.js              field paths: isPath, ancestorsOf, under, valueAt, MAX_PATHS — no requires
+src/shape.js              isPlainObject, own, asJson, isRecordId, isStreamName, isWellFormed — what enters is checked here
+src/paths.js              field paths: isPath, ancestorsOf, isUnder, valueAt, MAX_PATHS — no requires
 src/compose.js            compose (the paths nested for a reader), decompose (a reading back to the fields) — requires paths.js
 src/args.js               spliceArgs, treeArgs, markArgs, setElements, jsonValue, isNodeId — the write API’s argument checks, shared by Database and realize() in patch.js — requires paths.js and argument-errors.js only
 src/order/order.js        the @alexify/syncom/order subpath — fractional indexes over a 62-letter alphabet (Loro's rule, MIT), as
@@ -72,7 +72,7 @@ src/identity.js           loadIdentity — which node a directory is (the signin
 src/observe.js            Observers — `observe()`'s registry over the `transaction` event — requires paths.js only
 src/operators.js          the update operators ($set/$unset/$inc/$addToSet/$pull/$push/$pop/$min/$max/$rename) as a pure expansion onto the write API by the kind of each field (isOperators, expand; Database runs it inside the queue, `operate`) — requires args.js, shape.js, paths.js and argument-errors.js only
 src/fields.js             the API of the core's kinds beyond registers — inc/add/remove — over the lent core; a plugin's methods come with it; Database keeps a delegate per method
-src/patches.js           reading, applyPatches, compact — the present and its patches, the core's (the undo subpath stands on applyPatches); appliedHere lives in log.js
+src/patches.js           reading, applyPatches, compact — the present and its patches, the core's (the undo subpath stands on applyPatches); isAppliedHere lives in log.js
 src/entries.js            EntryStore — record files under data/ (a large block's runs in pieces beside them: `<id>~<n>.json`), the bounded cache, the catalog row each change leaves, the folded tombstones in the tombstones kv namespace
 src/document.js           Reference, Document — what the application holds of one record; public API + the symbols only
 src/collection.js         Collection — an entity's records, `db.<Entity>`; public API + SOURCE/CURSOR only
@@ -141,12 +141,12 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   `admit` in `src/apply.js` (the malformed check) and `mergeOne` in `src/bootstrap.js`; `EntryStore.load` answers
   `null` for anything else. An id is a file name on three platforms — do not widen the class, and do not add a writer
   that reaches `EntryStore.write` without passing one of those.
-- **A peer's op is `wellFormed` or it is nothing.** `admit` (`src/apply.js`) checks
+- **A peer's op is `isWellFormed` or it is nothing.** `admit` (`src/apply.js`) checks
   `origin`/`scope` (no `@`, no control characters), `seq`/`ts` (positive safe
   integers), `type`, `v` and the id before reading anything else (`actor`
   and `from` are claims, carried as they are), and how deep every field
   nests (`MAX_WIRE_DEPTH`, `nestsWithin` — iterative: the readers after it
-  recurse; `checkPage` runs after `wellFormed` and never throws, a throwing
+  recurse; `checkPage` runs after `isWellFormed` and never throws, a throwing
   check is that op's FORGED); a stamp beyond `sync.maxSkew` ahead of
   `Date.now()` — the op's `ts` or any stamp a `merge`'s meta holds
   (`latestClock`) — is refused the same way (`ALX_ERR_SKEW`), never observed into
@@ -356,7 +356,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   `storage[COMMIT]` awaits `done`. A write is made AT ONCE, outside the queue
   (`Database#fastCommit` → `commitAtOnce` in src/commit.js, LOG-9), where a turn of the queue
   of its own would change nothing: the storage set up with nothing asynchronous on the write
-  path (`#fastIssue`: no beforeWrite/afterWrite hook, no signing, no telemetry, no actor
+  path (`#canIssueFast`: no beforeWrite/afterWrite hook, no signing, no telemetry, no actor
   function, no lens, `defer > 0`), the queue idle, no hook
   running, no landing step pending (`#slowSteps`), the record live and held here (in flight or
   cached — `#currentNow`), its entity without a validator or unique keys, nothing encrypted or
@@ -447,7 +447,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   reads the names NEWEST FIRST and `adopt` keeps the first copy of a seq —
   that is what shadows the line of a group whose append failed after it
   landed (its seqs went to a newer journal); a torn LAST line is left out
-  (`log.open.torn`), a line inside that does not read is `#lost`; a later
+  (`log.open.torn`), a line inside that does not read is `#isLost`; a later
   open never appends to an older journal. `scrub` rewrites a segment or a journal whole — from the file's
   own entries with the scrubbed ones swapped where the log answers less (a proxy; src/files/CLAUDE.md) — never short. A wrapper that cannot append a file in place
   (`atRest`: one ciphertext per file) must not pass `append` through.

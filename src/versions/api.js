@@ -16,7 +16,7 @@ const { isAlive, deepEqual, kindsOf } = require('../ops.js');
 const { decompose } = require('../compose.js');
 const { parseVersion, within, exactStart, fold, gone } = require('./history.js');
 const { opKey } = require('../vector.js');
-const { appliedHere } = require('../log.js');
+const { isAppliedHere } = require('../log.js');
 const { diffViews } = require('../patch.js');
 const { runHook } = require('../hooks.js');
 const { traced } = require('../telemetry/writer.js');
@@ -61,7 +61,7 @@ const applied = async (core, id) => {
   let purge = null;
   for (let i = 0; i < logged.length; i++) {
     const entry = logged[i];
-    if (!appliedHere(entry, core.version)) continue;
+    if (!isAppliedHere(entry, core.version)) continue;
     entries.push(entry);
     if (purge === null && entry.op.type === 'purge') purge = entry;
   }
@@ -97,22 +97,22 @@ const past = async (core, id, version) => {
   }
   const { entries, purged, current } = await applied(core, id);
   const inside = [];
-  let purgeInside = false;
-  let mergeAfter = false;
+  let isPurgeInside = false;
+  let isMergeAfter = false;
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     if (within(version, entry)) {
       inside.push(entry);
-      if (entry.seq === purged) purgeInside = true;
+      if (entry.seq === purged) isPurgeInside = true;
     }
-    if (version.kind === 'stamp' && entry.op.type === 'merge' && entry.op.ts > version.ts) mergeAfter = true;
+    if (version.kind === 'stamp' && entry.op.type === 'merge' && entry.op.ts > version.ts) isMergeAfter = true;
   }
   if (purged !== null) {
     // After the purge, nothing; before it, nothing readable.
-    if (purged === 0 || purgeInside) return null;
+    if (purged === 0 || isPurgeInside) return null;
     throw gone(id, 'scrubbed');
   }
-  if (mergeAfter) throw gone(id, 'merge');
+  if (isMergeAfter) throw gone(id, 'merge');
   const droppedTs = log.droppedTs;
   if (inside.length === 0) {
     if (droppedTs === 0 || core.catalog.row(id) === null) return null;
@@ -236,9 +236,9 @@ const diff = async (core, id, from, to) => {
   const readings = await Promise.all([live(was), live(now)]);
   const before = readings[0];
   const after = readings[1];
-  const purged = now?.meta.purged !== undefined && now.meta.purged !== null;
+  const isPurged = now?.meta.purged !== undefined && now.meta.purged !== null;
   const context = { from: { entry: was }, to: { entry: now } };
-  const options = { purged, plugins: core.plugins, context };
+  const options = { purged: isPurged, plugins: core.plugins, context };
   return asJson(diffViews(before.flat, before.kinds, after.flat, after.kinds, options));
 };
 

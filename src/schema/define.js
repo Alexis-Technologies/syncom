@@ -142,8 +142,8 @@ const fromFunction = (fn, entity) => async (data) => {
 const normalizeValidator = (schema, entity, validator) => {
   if (isStandard(schema)) {
     const standard = schema['~standard'];
-    const usable = isObject(standard) && typeof standard.validate === 'function';
-    if (!usable) throw fail(entity, '~standard has no validate()');
+    const isUsable = isObject(standard) && typeof standard.validate === 'function';
+    if (!isUsable) throw fail(entity, '~standard has no validate()');
     return fromStandard(standard, entity);
   }
   if (typeof schema === 'function') return fromFunction(schema, entity);
@@ -322,11 +322,11 @@ const explicitRefs = (value, entity) => {
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i];
     const spec = value[field];
-    const many = Array.isArray(spec);
+    const isMany = Array.isArray(spec);
     let target = spec;
-    if (many) target = spec.length === 1 ? spec[0] : null;
+    if (isMany) target = spec.length === 1 ? spec[0] : null;
     if (!isField(field) || !isField(target)) throw fail(entity, `refs.${field} must name an entity, or [entity]`);
-    refs[field] = { entity: target, many };
+    refs[field] = { entity: target, many: isMany };
   }
   return fields.length === 0 ? null : refs;
 };
@@ -358,16 +358,16 @@ const relationsOf = (schema, names) => {
     const field = fields[i];
     const spec = map[field];
     let target = null;
-    let many = false;
+    let isMany = false;
     if (typeof spec === 'string') target = spec;
     else if (isObject(spec)) {
       if (typeof spec.many === 'string') {
         target = spec.many;
-        many = true;
+        isMany = true;
       } else if (typeof spec.type === 'string') target = spec.type;
     }
     if (target === null || !names.has(target)) continue;
-    refs[field] = { entity: target, many };
+    refs[field] = { entity: target, many: isMany };
     found++;
   }
   return found === 0 ? null : refs;
@@ -394,12 +394,12 @@ const normalizeEntity = (name, def, validator) => {
   const derived = def.index === undefined || def.unique === undefined ? derivedIndexes(schema) : null;
   const { index, indexes } = def.index === undefined ? derived : explicitIndex(def.index, name);
   const unique = dedupe(def.unique === undefined ? derived.unique : explicitUnique(def.unique, name));
-  const validates = schema !== undefined && validate !== false;
+  const shouldValidate = schema !== undefined && validate !== false;
   return {
     name,
     schema,
     standard: isStandard(schema),
-    validator: validates ? normalizeValidator(schema, name, validator) : null,
+    validator: shouldValidate ? normalizeValidator(schema, name, validator) : null,
     idField,
     id,
     index,

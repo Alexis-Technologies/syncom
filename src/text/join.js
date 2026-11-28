@@ -12,7 +12,7 @@ const {
   asBlock,
   counters,
   pendingCount,
-  sameBase,
+  isSameBase,
   hydrate,
   normalizeJson,
   plainOf,
@@ -45,11 +45,11 @@ const prune = (given, base) => {
   if (base === null) return given;
   const seq = asBlock(given, STATE.has(given) ? STATE.get(given).base : base);
   const st = STATE.get(seq);
-  const untouched =
+  const isUntouched =
     (st.oldest === null || compareClock(st.oldest, base) >= 0) &&
     (st.oldestAnchor === null || compareClock(st.oldestAnchor, base) >= 0);
-  if (untouched) {
-    if (sameBase(st.base, base)) return seq;
+  if (isUntouched) {
+    if (isSameBase(st.base, base)) return seq;
     // The floor moved and takes nothing: a version of its own under it, every node shared (O(1)) — never
     // the base written on a version another holder still reads under its own floor (it would rebuild).
     const d = draft(seq);
@@ -79,8 +79,8 @@ const prune = (given, base) => {
       if (compareClock([register[0], register[1]], base) >= 0) (out[map] ??= {})[keys[i]] = register;
     }
   }
-  const empty = runs === 0 && !out.cuts && !out.ext && !out.marks && !out.pos && !out.vals;
-  if (empty) return null;
+  const isEmpty = runs === 0 && !out.cuts && !out.ext && !out.marks && !out.pos && !out.vals;
+  if (isEmpty) return null;
   out.ts = stampsMax(out);
   return hydrate(out, base);
 };
@@ -95,7 +95,7 @@ const lesser = (x, y) => {
   if (y === undefined) return x;
   return x <= y ? x : y;
 };
-const lesserJson = (x, y) => JSON.stringify(x) < JSON.stringify(y);
+const isLesserJson = (x, y) => JSON.stringify(x) < JSON.stringify(y);
 // A picture as canonical plain JSON: a block of this engine serialized, plain JSON (a snapshot's)
 // normalized — never hydrated into a rope only to be serialized again.
 const plainOfAny = (given) => {
@@ -167,7 +167,7 @@ const join = (givenA, givenB) => {
         if (at === undefined) {
           froms.set(items[i][0], list.length);
           list.push(items[i]);
-        } else if (lesserJson(items[i][1], list[at][1])) list[at] = items[i];
+        } else if (isLesserJson(items[i][1], list[at][1])) list[at] = items[i];
       }
     }
     for (const map of ['pos', 'vals']) {
@@ -178,8 +178,8 @@ const join = (givenA, givenB) => {
         const mine = out[map] && own(out[map], key);
         // By stamp; two values at one stamp (forged): the lesser.
         const order = mine === undefined ? 1 : compareClock([theirs[0], theirs[1]], [mine[0], mine[1]]);
-        const fresher = order > 0 || (order === 0 && lesserJson(theirs[2], mine[2]));
-        if (fresher) (out[map] ??= {})[key] = theirs;
+        const isFresher = order > 0 || (order === 0 && isLesserJson(theirs[2], mine[2]));
+        if (isFresher) (out[map] ??= {})[key] = theirs;
       }
     }
     const markKeys = keysOf(side.marks);
@@ -192,9 +192,9 @@ const join = (givenA, givenB) => {
         continue;
       }
       // A placeholder yields to the mark it stands for; two marks under one key (forged): the lesser.
-      const minePlaceholder = isPlaceholder(mine);
-      let filled = minePlaceholder ? theirs : mine;
-      if (!minePlaceholder && !isPlaceholder(theirs) && lesserJson(theirs.slice(0, 4), mine.slice(0, 4))) {
+      const isMinePlaceholder = isPlaceholder(mine);
+      let filled = isMinePlaceholder ? theirs : mine;
+      if (!isMinePlaceholder && !isPlaceholder(theirs) && isLesserJson(theirs.slice(0, 4), mine.slice(0, 4))) {
         filled = theirs;
       }
       const flags = mine[4] | theirs[4];
