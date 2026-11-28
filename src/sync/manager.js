@@ -36,7 +36,7 @@ const { SharedHub, normalizeShared } = require('./shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { wellFormed, VERDICT, isPlainObject } = require('../shape.js');
 const { withholdOp } = require('../header.js');
-const { SIGNER, REWIND, DB, SOURCE } = require('../symbols.js');
+const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../crypto/pem.js');
 const { sendAll, collect } = require('./chunks.js');
@@ -205,7 +205,7 @@ class SyncManager extends Emitter {
     // One listener for both halves: the dialing side's fan-out to its
     // links, and the hosting side's wake-up of every live `changes` feed.
     this.#onChange = (op, via, detail) => this.#fanOut(op, via, detail);
-    this.#storage.on('change', this.#onChange);
+    this.#storage[LISTEN]('change', this.#onChange);
     const { connect, autoStart = typeof connect === 'function' } = this.#options;
     // A node that dials keeps its own ops until every node it syncs with has
     // them: nobody else can hand a host what this node wrote offline, so
@@ -350,26 +350,36 @@ class SyncManager extends Emitter {
     for (const waiter of waiters) {
       if (!waiter.check()) continue;
       this.#waiters.delete(waiter);
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
       waiter.resolve();
     }
   }
 
-  // A promise that resolves once `check()` holds — now, or at a later settle; `signal` cuts it short.
+  // Every wait cut short with `error` (a stop, the storage's close): none hangs on peers that will say nothing more.
+  #rejectWaiters(error) {
+    const waiters = [...this.#waiters];
+    this.#waiters.clear();
+    for (const waiter of waiters) {
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
+      waiter.reject(error);
+    }
+  }
+
+  // A promise that resolves once `check()` holds — now, or at a later settle; `signal` cuts it short. The abort
+  // listener goes with the wait however it ends: one long-lived signal handed to many waits held them all.
   #await(check, signal) {
     if (check()) return Promise.resolve();
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
-    return new Promise((resolve, reject) => {
-      const waiter = { check, resolve };
-      this.#waiters.add(waiter);
-      signal?.addEventListener?.(
-        'abort',
-        () => {
-          if (!this.#waiters.delete(waiter)) return;
-          reject(signal.reason ?? new Error('aborted'));
-        },
-        { once: true },
-      );
-    });
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const waiter = { check, resolve, reject, signal: signal ?? null, onAbort: null };
+    if (signal) {
+      waiter.onAbort = () => {
+        if (this.#waiters.delete(waiter)) reject(signal.reason);
+      };
+      signal.addEventListener?.('abort', waiter.onAbort, { once: true });
+    }
+    this.#waiters.add(waiter);
+    return promise;
   }
 
   // The dialed peer of an enabled node, or null where there is none to wait for: the dial failed (the next
@@ -468,6 +478,7 @@ class SyncManager extends Emitter {
 
   async stop() {
     this.#started = false;
+    this.#rejectWaiters(new SyncomError('Replication stopped before the wait was met', { code: 'ALX_ERR_CLOSED' }));
     // A copy: a peer disconnected leaves the map as the loop goes.
     const urls = [...this.#peers.keys()];
     for (const url of urls) this.#disconnect(url);
@@ -783,7 +794,21 @@ class SyncManager extends Emitter {
     // What failed may be any thrown value, a symbol too: String() names it where a template would throw.
     peer.lastError = { code: error?.code ?? null, message: error?.message ?? String(error), at: Date.now() };
     this.#storage.logger.warn({ event: 'sync.error', url: peer.node.url, err: error });
-    notify(this, this.#storage.logger, 'error', Object.assign(error, { url: peer.node.url }));
+    notify(this, this.#storage.logger, 'error', this.#told(error, peer.node.url));
+  }
+
+  // What the `error` event hands on, with the peer's url (docs/reference/events.md): an error as the link or the
+  // application's `connect()` delivered it, its `code` a host's numeric one, takes `url` as a field — the one place
+  // a field is laid on an error after it was made, on purpose (CLAUDE.md). A value that is no Error, or one that
+  // takes no field (frozen), is wrapped with it as the cause: `Object.assign` threw on it once, inside a catch nobody
+  // heard.
+  #told(error, url) {
+    if (error instanceof Error && Object.isExtensible(error)) {
+      if (error.url === undefined) error.url = url;
+      return error;
+    }
+    const message = `The sync with ${url} failed: ${error?.message ?? String(error)}`;
+    return new SyncomError(message, { code: 'ALX_ERR_SYNC_FAILED', url, cause: error });
   }
 
   // The same schema version with another snapshot hash on the far side: not
@@ -1786,7 +1811,7 @@ class SyncManager extends Emitter {
       throw new ArgumentError('presence() takes a presence instance');
     }
     const onUpdate = (update) => this.#announcePresence(update);
-    instance.on('update', onUpdate);
+    instance[LISTEN]('update', onUpdate);
     this.#presences.add(instance);
     for (const peer of this.#peers.values()) {
       if (peer.remote) this.#sendPresence(peer, instance);

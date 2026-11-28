@@ -642,6 +642,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_IN_TRANSACTION'
   | 'ALX_ERR_PIPELINE_FAILED'
   | 'ALX_ERR_REPLICATION_FAILED'
+  | 'ALX_ERR_SYNC_FAILED'
   | 'ALX_ERR_NOT_FOUND'
   | 'ALX_ERR_EXISTS'
   | 'ALX_ERR_FIELD_KIND'
@@ -2625,9 +2626,15 @@ export interface Database {
   listenerCount(event: keyof StorageEvents): number;
   listeners<E extends keyof StorageEvents>(event: E): StorageEvents[E][];
   eventNames(): (keyof StorageEvents)[];
-  /** Resolves with the next emission's first argument. */
-  toPromise<E extends keyof StorageEvents>(event: E): Promise<Parameters<StorageEvents[E]>[0]>;
-  /** Drops every listener of `event`, or of every event. */
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof StorageEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<StorageEvents[E]>[0]>;
+  /** The application's listeners of `event`, or of every event, dropped; syncom's own (replication…) stay. */
   clear(event?: keyof StorageEvents): void;
 
   saveData(id: string, data: unknown, options?: StorageDataOptions): Promise<void>;
@@ -3074,7 +3081,14 @@ export interface SyncomDocumentApi<R = RecordData> {
   listenerCount(event: keyof RecordEvents): number;
   listeners<E extends keyof RecordEvents>(event: E): RecordEvents[E][];
   eventNames(): (keyof RecordEvents)[];
-  toPromise<E extends keyof RecordEvents>(event: E): Promise<Parameters<RecordEvents[E]>[0]>;
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof RecordEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<RecordEvents[E]>[0]>;
   clear(event?: keyof RecordEvents): void;
   data(): Promise<R | null>;
   delta(): Partial<R>;
@@ -3319,7 +3333,14 @@ export interface SyncomCollection<R = RecordData, I = R> {
   once<E extends keyof CollectionEvents>(event: E, listener: CollectionEvents[E]): void;
   off<E extends keyof CollectionEvents>(event: E, listener?: CollectionEvents[E]): void;
   listenerCount(event: keyof CollectionEvents): number;
-  toPromise<E extends keyof CollectionEvents>(event: E): Promise<Parameters<CollectionEvents[E]>[0]>;
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof CollectionEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<CollectionEvents[E]>[0]>;
   clear(event?: keyof CollectionEvents): void;
   /**
    * Writes a new record: under the id its data names (the entity's composite id, or its id

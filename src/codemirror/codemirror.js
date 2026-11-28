@@ -33,6 +33,12 @@ const {
 } = require('../editor/editor.js');
 const { ArgumentError } = require('../argument-errors.js');
 
+// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
+// of syncom's; `on` on any other.
+const LISTEN = Symbol.for('syncom.listen');
+const listen = (target, name, listener) =>
+  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
+
 /** A ChangeSet as a delta over the document before it. */
 const deltaOfChanges = (changes) => {
   const ops = [];
@@ -271,7 +277,7 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
     const changed = () => void refresh().catch(reportCursors);
     const share = () => void publish().catch(reportCursors);
     started.push(() => {
-      presence.on('change', changed);
+      listen(presence, 'change', changed);
       changed();
       share();
     });

@@ -867,6 +867,8 @@ expectType<syncom.SyncomCollectionConstructor>(syncom.Database.Collection);
 expectType<number>(storage.listenerCount('change'));
 expectType<(keyof syncom.StorageEvents)[]>(storage.eventNames());
 expectType<Promise<syncom.SyncOp>>(storage.toPromise('change'));
+expectType<Promise<syncom.SyncOp>>(storage.toPromise('change', { signal: AbortSignal.timeout(1000) }));
+expectError(storage.toPromise('change', { signal: 'soon' }));
 storage.clear('change');
 
 // E7a: lock knobs, the listener cap, exclusive create

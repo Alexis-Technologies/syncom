@@ -32,5 +32,9 @@ const DB = Symbol('syncom.db');
 // whole-record write, the one op that revives; never ALX_ERR_NOT_FOUND. The registry's symbol, so /shared — which
 // requires nothing of the core — carries it across a follower's recorded transaction by name.
 const CREATE = Symbol.for('syncom.create');
+// A listener of syncom's own on an emitter it hands out (src/emitter.js): a bare `off(name)` or `clear()` of the
+// application's leaves it, and it counts against no cap. The registry's symbol, so a module that requires nothing
+// of the core (src/observe.js, /shared, /store, the editor adapters) names it too.
+const LISTEN = Symbol.for('syncom.listen');
 
-module.exports = { COMMIT, REFRESH, SOURCE, CURSOR, PLUGINS, SIGNER, REWIND, ENTRIES, DB, CREATE };
+module.exports = { COMMIT, REFRESH, SOURCE, CURSOR, PLUGINS, SIGNER, REWIND, ENTRIES, DB, CREATE, LISTEN };

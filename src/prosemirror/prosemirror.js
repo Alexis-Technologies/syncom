@@ -49,6 +49,12 @@ const {
 } = require('../editor/editor.js');
 const { ArgumentError } = require('../argument-errors.js');
 
+// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
+// of syncom's; `on` on any other.
+const LISTEN = Symbol.for('syncom.listen');
+const listen = (target, name, listener) =>
+  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
+
 const marksOf = (marks) => {
   const out = {};
   for (const mark of marks) out[mark.type.name] = Object.keys(mark.attrs).length > 0 ? { ...mark.attrs } : true;
@@ -526,7 +532,7 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
         };
         const reportCursors = failed('editor.cursors', onError);
         const changed = () => void refresh().catch(reportCursors);
-        presence.on('change', changed);
+        listen(presence, 'change', changed);
         changed();
         return {
           update: (_editor, before) => {

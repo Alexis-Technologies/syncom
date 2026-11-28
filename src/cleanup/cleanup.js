@@ -24,7 +24,7 @@
 // leads, armed again on the instance a failover makes the leader. Requires
 // symbols.js, vector.js and telemetry/writer.js only.
 
-const { SOURCE } = require('../symbols.js');
+const { SOURCE, LISTEN } = require('../symbols.js');
 const { opKey } = require('../vector.js');
 const { traced } = require('../telemetry/writer.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -214,7 +214,7 @@ const cleanup = (
         return;
       }
       stopping = arm(db);
-      db.on('close', handle.stop);
+      db[LISTEN]('close', handle.stop);
     },
     stop() {
       if (stopping === null) return;

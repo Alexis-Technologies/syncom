@@ -81,6 +81,26 @@ describe('presence', () => {
     );
   });
 
+  it('should contain an update listener that throws: set() resolves and the renewal timer leaves no unhandled rejection', async (t) => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    t.after(() => process.off('unhandledRejection', onUnhandled));
+    const warned = [];
+    const logger = { warn: (entry) => warned.push(entry), info() {}, debug() {}, error() {} };
+    const storage = await createDatabase(t, 'throws', { logger, sync: { autoStart: false } });
+    // 150 ms: renewed every 50 ms, the floor.
+    const presence = createPresence(storage, { timeout: 150 });
+    t.after(() => presence.destroy());
+    presence.on('update', () => {
+      throw new Error('the socket is closed');
+    });
+    const update = await presence.set({ name: 'ann' });
+    assert.strictEqual(update.s[0][3].name, 'ann', 'set() resolved with the update');
+    await waitUntil(() => warned.filter((entry) => entry.event === 'listener.error').length >= 3, { timeout: 3000 });
+    assert.deepStrictEqual(unhandled, [], 'the renewals threw nowhere');
+  });
+
   it('should set, renew, expire and leave a presence state; the newest by clock wins; a forged or unsigned state is refused; nothing is logged', async (t2) => {
     const a = await createDatabase(t2, 'a');
     const b = await createDatabase(t2, 'b');

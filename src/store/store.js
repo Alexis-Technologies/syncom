@@ -13,6 +13,12 @@
 
 const { ArgumentError } = require('../argument-errors.js');
 
+// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
+// of syncom's; `on` on any other.
+const LISTEN = Symbol.for('syncom.listen');
+const listen = (target, name, listener) =>
+  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
+
 const createStore = (start, { initial, onError = null } = {}) => {
   let value = initial;
   let error = null;
@@ -111,7 +117,7 @@ const fromObserved = (source, key, options) =>
 const fromPresence = (presence, options) =>
   createStore((set) => {
     const changed = () => set(presence.states());
-    presence.on('change', changed);
+    listen(presence, 'change', changed);
     set(presence.states());
     return () => presence.off('change', changed);
   }, options);
@@ -124,7 +130,7 @@ const fromRecord = (record, options) =>
       updated = true;
       set(data === null ? null : { ...data });
     };
-    record.on('update', update);
+    listen(record, 'update', update);
     record.data().then((data) => {
       if (updated) return;
       return void set(data === null ? null : { ...data });

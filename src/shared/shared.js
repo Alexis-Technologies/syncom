@@ -31,6 +31,8 @@ const { notify } = require('../hooks.js');
 const { elect } = require('./election.js');
 const { isChannel, answerOf, unwrap, describe, revive } = require('./channel.js');
 
+// syncom's own listener on an emitter of syncom's (src/symbols.js LISTEN): left by the application's bare `off()`.
+const LISTEN = Symbol.for('syncom.listen');
 const START = Symbol('start');
 const WRITE = Symbol('write');
 const READ = Symbol('read');
@@ -222,7 +224,7 @@ class SharedDocument extends Emitter {
         this.#doc = doc;
         this.#error = null;
         const listener = (data, delta) => notify(this, logger(), 'update', data, delta);
-        doc.on('update', listener);
+        doc[LISTEN]('update', listener);
         if (!first) {
           doc
             .data()
@@ -577,7 +579,7 @@ class Shared extends Emitter {
   }
 
   #relay(db) {
-    db.on('error', (error) => notify(this, this.#logger(), 'error', error));
+    db[LISTEN]('error', (error) => notify(this, this.#logger(), 'error', error));
   }
 
   // Granted the lock: the database opened as the leader beside the follower (which holds no lock), the facade
@@ -621,7 +623,10 @@ class Shared extends Emitter {
       notify(this, this.#logger(), 'leader', { path: this.#path, generation: this.#generation });
       const waiters = this.#waiters;
       this.#waiters = [];
-      for (let i = 0; i < waiters.length; i++) waiters[i].resolve();
+      for (let i = 0; i < waiters.length; i++) {
+        waiters[i].signal?.removeEventListener?.('abort', waiters[i].onAbort);
+        waiters[i].resolve();
+      }
       if (old !== null) await old.close().catch(NOOP);
       if (channel !== null) await Promise.resolve(channel.close?.()).catch(NOOP);
     } catch (error) {
@@ -726,25 +731,26 @@ class Shared extends Emitter {
 
   /** Resolves once this instance leads; rejects when it is closed first, or `signal` aborts. */
   waitForLeadership({ signal = null } = {}) {
-    this.#check();
+    // A promise either way: after close() a rejection (ALX_ERR_CLOSED), never a throw.
+    if (this.#closed) return Promise.reject(closed(this.#path));
     if (this.#leader) return Promise.resolve();
-    if (signal?.aborted) return Promise.reject(aborted());
-    return new Promise((resolve, reject) => {
-      const waiter = { resolve, reject };
-      this.#waiters.push(waiter);
-      signal?.addEventListener?.(
-        'abort',
-        () => {
-          const kept = [];
-          for (let i = 0; i < this.#waiters.length; i++) {
-            if (this.#waiters[i] !== waiter) kept.push(this.#waiters[i]);
-          }
-          this.#waiters = kept;
-          reject(aborted());
-        },
-        { once: true },
-      );
-    });
+    // The signal's own reason (a TimeoutError of AbortSignal.timeout, say), as every other wait answers.
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const waiter = { resolve, reject, signal, onAbort: null };
+    if (signal) {
+      waiter.onAbort = () => {
+        const kept = [];
+        for (let i = 0; i < this.#waiters.length; i++) {
+          if (this.#waiters[i] !== waiter) kept.push(this.#waiters[i]);
+        }
+        this.#waiters = kept;
+        reject(signal.reason);
+      };
+      signal.addEventListener?.('abort', waiter.onAbort, { once: true });
+    }
+    this.#waiters.push(waiter);
+    return promise;
   }
   onLeader(listener) {
     this.on('leader', listener);
@@ -1080,7 +1086,10 @@ class Shared extends Emitter {
     this.#lives.clear();
     const waiters = this.#waiters;
     this.#waiters = [];
-    for (let i = 0; i < waiters.length; i++) waiters[i].reject(closed(this.#path));
+    for (let i = 0; i < waiters.length; i++) {
+      waiters[i].signal?.removeEventListener?.('abort', waiters[i].onAbort);
+      waiters[i].reject(closed(this.#path));
+    }
     await this.#dropChannel();
     if (this.#promotion !== null) await this.#promotion;
     const db = this.#db;
@@ -1109,8 +1118,6 @@ class Shared extends Emitter {
     }
   }
 }
-
-const aborted = () => Object.assign(new Error('waitForLeadership() aborted'), { name: 'AbortError' });
 
 /** Opens the database as one of several instances: `await openShared({ createDatabase, path, engine, …, channel, election })`. */
 const openShared = (options) => new Shared(options)[START]();

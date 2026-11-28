@@ -28,7 +28,7 @@
 
 const { diffViews } = require('../patch.js');
 const { Emitter } = require('../emitter.js');
-const { PLUGINS } = require('../symbols.js');
+const { PLUGINS, LISTEN } = require('../symbols.js');
 const { under } = require('../paths.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -275,8 +275,8 @@ class UndoManager extends Emitter {
     this.#options = options;
     const onCommit = (event) => this.#commit(event);
     const onClose = () => this.stop();
-    storage.on('commit', onCommit);
-    storage.on('close', onClose);
+    storage[LISTEN]('commit', onCommit);
+    storage[LISTEN]('close', onClose);
     this.#unlisten = () => {
       storage.off('commit', onCommit);
       storage.off('close', onClose);
@@ -285,6 +285,15 @@ class UndoManager extends Emitter {
     if (options.onPop) this.on('pop', options.onPop);
     // What a step's conflicts are read from must stay in the log.
     this.#unpin = storage.log.pin((entry) => entry.seq >= this.#oldestSeq);
+  }
+
+  // An event of the manager's, contained: a listener that throws (a UI render) is logged, never a rejection left
+  // unheard — some of these are told from inside the storage's own `commit` listener.
+  #tell(name, payload) {
+    if (this.listenerCount(name) === 0) return;
+    this.dispatch(name, payload === undefined ? [] : [payload], (error) => {
+      this.#storage.logger?.warn?.({ event: 'listener.error', name: `undo.${name}`, err: error });
+    });
   }
 
   // After the stacks changed: the oldest seq they hold, and the own seqs
@@ -354,9 +363,9 @@ class UndoManager extends Emitter {
     if (this.#redo.length > 0) this.#redo = [];
     if (left || this.#oldestSeq === Infinity) this.#refreshOldest();
     if (this.listenerCount('push') > 0) {
-      this.emit('push', { direction: 'undo', records: step.records.size, step: stepView(step) });
+      this.#tell('push', { direction: 'undo', records: step.records.size, step: stepView(step) });
     }
-    this.emit('change');
+    this.#tell('change');
   }
 
   #newStep(at, event = null) {
@@ -403,7 +412,7 @@ class UndoManager extends Emitter {
       stack.length = kept;
     }
     this.#refreshOldest();
-    this.emit('change');
+    this.#tell('change');
   }
 
   // Per field of `id`, the types of the ops other than the step's own that
@@ -504,15 +513,15 @@ class UndoManager extends Emitter {
       if (left.size > 0) from.push({ ...step, records: left });
       if (collected.records.size > 0) to.push(collected);
       this.#refreshOldest();
-      this.emit('change');
+      this.#tell('change');
       throw error;
     } finally {
       this.#collecting = null;
     }
     if (collected.records.size > 0) to.push(collected);
     this.#refreshOldest();
-    if (this.listenerCount('pop') > 0) this.emit('pop', { direction, ...result, step: stepView(step) });
-    this.emit('change');
+    if (this.listenerCount('pop') > 0) this.#tell('pop', { direction, ...result, step: stepView(step) });
+    this.#tell('change');
     return result;
   }
 
@@ -577,7 +586,7 @@ class UndoManager extends Emitter {
     this.#redo = [];
     this.#own.clear();
     this.#refreshOldest();
-    this.emit('change');
+    this.#tell('change');
   }
 
   /** Stops listening and lets the log compact; the stacks are dropped. */

@@ -571,8 +571,13 @@ class OpLog {
       this.#observe(op);
     }
     // What the ops still wait for before they can be written (a signature
-    // being made): the group's file waits for it.
-    if (ready !== null) group.ready.push(ready);
+    // being made): the group's file waits for it. A signature that fails
+    // while the group before is being written is not unhandled meanwhile:
+    // the group's write awaits it, and fails with it.
+    if (ready !== null) {
+      ready.catch(() => {});
+      group.ready.push(ready);
+    }
     // What runs once the group is durable, before its callers hear it: in
     // append order, the roll the group triggered done.
     if (onDurable !== null) (group.durable ??= []).push(onDurable);

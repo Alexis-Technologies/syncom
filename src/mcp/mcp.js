@@ -13,7 +13,7 @@
 // through as they are: SyncomErrors with a code the server reports. `changes` answers at most `limit` records and
 // `more` while the log holds more.
 
-const { SOURCE } = require('../symbols.js');
+const { SOURCE, LISTEN } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 const MAX_LIMIT = 1000;
@@ -167,16 +167,31 @@ const toolsOf = (db, name, collection, { verbs, limit: maxLimit, sealed, regex }
   };
   // What `changes` answers, once there is something to answer or `timeout` ms passed: the collection's `change`
   // event is listened to before the log is read, so nothing lands between the two unheard.
+  // One way out, settled once: a read that throws (the database closed) rejects the wait — from the timer it once
+  // threw uncaught, from the event it left the wait pending for good.
   const waitChanges = (since, limit, timeout) =>
-    new Promise((resolve) => {
+    new Promise((resolve, reject) => {
       let timer = null;
+      let isSettled = false;
       const done = () => {
+        if (isSettled) return;
+        isSettled = true;
         collection.off('change', done);
         if (timer !== null) clearTimeout(timer);
-        resolve(changesSince(since, limit));
+        try {
+          resolve(changesSince(since, limit));
+        } catch (error) {
+          reject(error);
+        }
       };
-      collection.on('change', done);
-      const now = changesSince(since, limit);
+      collection[LISTEN]('change', done);
+      let now = null;
+      try {
+        now = changesSince(since, limit);
+      } catch (error) {
+        collection.off('change', done);
+        return void reject(error);
+      }
       if (now.changes === null || now.changes.length > 0) return done();
       timer = setTimeout(done, timeout);
     });

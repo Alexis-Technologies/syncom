@@ -47,7 +47,7 @@
 // and `retryIn`) and tried again after a backoff; nothing is skipped. Requires
 // symbols.js, engine.js, shape.js, errors.js, hooks.js, emitter.js, same.js only.
 
-const { SOURCE, DB } = require('../symbols.js');
+const { SOURCE, DB, LISTEN } = require('../symbols.js');
 const { kvNamespace } = require('../engine.js');
 const { isPlainObject, isRecordId } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -414,9 +414,9 @@ class Replication extends Emitter {
     // Listened to before the log is read: a turn landing between the two is in `log.since` or is heard. The
     // database's close cancels the connector: no timer, no stream, no handler called after it.
     this.#listener = (event) => this.#heard(event);
-    this.#db.on('transaction', this.#listener);
+    this.#db[LISTEN]('transaction', this.#listener);
     this.#closing = () => this.cancel().catch(NOOP);
-    this.#db.on('close', this.#closing);
+    this.#db[LISTEN]('close', this.#closing);
     this.#last = this.#db.log.lastEventId;
     if (this.#pull === null) this.#initialPull = true;
     if (this.#push === null) this.#initialPush = true;
@@ -446,6 +446,7 @@ class Replication extends Emitter {
     await Promise.allSettled([this.#pushing, this.#queue]);
     await this.#flushSave();
     for (const waiter of this.#waiters) {
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
       waiter.reject(failed(null, `Connector ${this.#name} was canceled`, null, this.#name));
     }
     this.#waiters.clear();
@@ -501,18 +502,18 @@ class Replication extends Emitter {
   #await(check, signal) {
     if (this.#canceled) return Promise.reject(failed(null, `Connector ${this.#name} was canceled`, null, this.#name));
     if (check()) return Promise.resolve();
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
-    return new Promise((resolve, reject) => {
-      const waiter = { check, resolve, reject };
-      this.#waiters.add(waiter);
-      signal?.addEventListener?.(
-        'abort',
-        () => {
-          if (this.#waiters.delete(waiter)) reject(signal.reason ?? new Error('aborted'));
-        },
-        { once: true },
-      );
-    });
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    // The abort listener goes with the wait however it ends: a long-lived signal handed to many waits held them all.
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const waiter = { check, resolve, reject, signal: signal ?? null, onAbort: null };
+    if (signal) {
+      waiter.onAbort = () => {
+        if (this.#waiters.delete(waiter)) reject(signal.reason);
+      };
+      signal.addEventListener?.('abort', waiter.onAbort, { once: true });
+    }
+    this.#waiters.add(waiter);
+    return promise;
   }
 
   #settle() {
@@ -522,6 +523,7 @@ class Replication extends Emitter {
     for (const waiter of waiters) {
       if (!waiter.check()) continue;
       this.#waiters.delete(waiter);
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
       waiter.resolve();
     }
   }

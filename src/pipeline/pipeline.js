@@ -27,7 +27,7 @@
 // the one that loses the lead. Requires symbols.js, engine.js, errors.js and
 // hooks.js only.
 
-const { SOURCE, DB } = require('../symbols.js');
+const { SOURCE, DB, LISTEN } = require('../symbols.js');
 const { kvNamespace } = require('../engine.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
@@ -253,7 +253,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
       if (batch.ids.length === 0) return;
       push(binding, { ...batch, replay: false, rebuilt: false, eventId: event.eventId, ts: event.ts ?? null });
     };
-    binding.db.on('transaction', binding.listener);
+    binding.db[LISTEN]('transaction', binding.listener);
     replay(binding);
   };
 

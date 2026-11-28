@@ -14,7 +14,7 @@ const { inScope } = require('../scope.js');
 const { isPlainObject, own } = require('../shape.js');
 const { CURSOR, DB, SOURCE } = require('../symbols.js');
 const { toBase64 } = require('../crypto/pem.js');
-const { streams, sendAll } = require('./chunks.js');
+const { streams, sendLater } = require('./chunks.js');
 const { isDigest } = require('../blobs.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -209,7 +209,7 @@ const query = (host) => async (context, args) => {
 };
 
 // An attachment's bytes (`syncom/blob { digest, id, name }`): a wrpc stream of the bytes where the transport carries
-// one — written in pieces (`sendAll`, src/sync/chunks.js), each as the transport takes it: one message of the whole
+// one — written in pieces (`sendLater`, src/sync/chunks.js), each as the transport takes it: one message of the whole
 // was what a transport's message limit refused — the bytes as base64 otherwise. Under `allow.blob` 'named' (the
 // default) the call names the record and the attachment: served only where a live record in the peer's scopes names the digest under that name — a record
 // forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing
@@ -273,7 +273,7 @@ const blob = (host) => async (context, args) => {
   if (streams(client)) {
     const stream = client.createStream('syncom/blob', bytes.length);
     // The opening packet is out; a piece written in this tick would race the caller's chance to attach a consumer.
-    queueMicrotask(() => void sendAll(stream, bytes));
+    sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
     return { id: stream.id, size: bytes.length, digest };
   }
   return { digest, size: bytes.length, base64: toBase64(bytes) };

@@ -208,7 +208,14 @@ export interface Replication {
   once<E extends keyof ConnectorEvents>(event: E, listener: ConnectorEvents[E]): void;
   off<E extends keyof ConnectorEvents>(event: E, listener?: ConnectorEvents[E]): void;
   listenerCount(event: keyof ConnectorEvents): number;
-  toPromise<E extends keyof ConnectorEvents>(event: E): Promise<Parameters<ConnectorEvents[E]>[0]>;
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof ConnectorEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<ConnectorEvents[E]>[0]>;
 }
 
 /** A connector over `db`: the collection kept in step with the backend the handlers speak to. */

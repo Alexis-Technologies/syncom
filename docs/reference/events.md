@@ -164,10 +164,15 @@ forgotten (`forget(id)`: gone here, no op).
 
 Every listener is contained: it is invoked at once, never awaited, and if it throws the failure is logged
 at `warn` (`{ event: 'listener.error', name }`) and the operation carries on. `error` with nobody listening
-is silent rather than a throw. A function is one listener per event — `on()` with it twice throws — and an
-event takes at most `createDatabase({ maxListeners })` of them (100 by default) on the database and on its
-sync manager; one more throws. The events whose payload is costly to build (`commit`, `transaction`) are
-built only while something listens.
+is silent rather than a throw. A function is one listener per event — `on()` with it twice throws an
+`ArgumentError` — and an event takes at most `createDatabase({ maxListeners })` of yours (100 by default) on
+the database and on its sync manager; one more throws an `ArgumentError`. syncom's own listeners (the
+replication relay, `observe()`, a text handle, a connector, a pipeline, undo, cleanup) count against no cap,
+and `off(event)` without a listener or `clear()` takes yours alone: replication goes on. `toPromise(event,
+{ signal })` resolves with the next emission's first argument and rejects with `signal.reason` where the
+signal aborts first. The events whose payload is costly to build (`commit`, `transaction`) are built only
+while something listens. The presence `update`, `change` and `refused` events and the undo manager's `change`,
+`push` and `pop` are contained the same way: a listener that throws is logged, never the caller's failure.
 
 ## Database events
 
@@ -258,7 +263,7 @@ scale. A listener that throws is contained like an event listener.
 | `peer` | `({ url, connected, node?, reconnected?, schema? })` | Hello answered (with the host's `node` id and `schema`), the link closed, or it came back |
 | `sync` | `({ url, pushed })` / `({ url, received, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations })` | A push went out / a page came in |
 | `bootstrap` | `({ url, records })` | A host's whole state was joined |
-| `error` | `(error)` with `error.url` | A failure on the way to a peer — a refused link, a failed push, a hook that threw, a page that failed (`ALX_ERR_PAGE_FAILED` with `cursor` and `attempt`, `ALX_ERR_STUCK` the third in a row), five fresh hellos answered 428 (`ALX_ERR_HANDSHAKE_LOOP`), a host that holds more of this node's ops than its log (`ALX_ERR_REWOUND`) or lacks ones its log no longer holds (`ALX_ERR_UNDELIVERABLE`), scopes taken back (`ALX_ERR_REVOKED`); a refusal the host answered with comes as the link delivered it, a numeric `code` |
+| `error` | `(error)` with `error.url` | A failure on the way to a peer — a refused link, a failed push, a hook that threw, a page that failed (`ALX_ERR_PAGE_FAILED` with `cursor` and `attempt`, `ALX_ERR_STUCK` the third in a row), five fresh hellos answered 428 (`ALX_ERR_HANDSHAKE_LOOP`), a host that holds more of this node's ops than its log (`ALX_ERR_REWOUND`) or lacks ones its log no longer holds (`ALX_ERR_UNDELIVERABLE`), scopes taken back (`ALX_ERR_REVOKED`); a refusal the host answered with comes as the link delivered it, a numeric `code`; a failure that is no `Error` (a `connect()` rejecting with a string) or takes no field (frozen) comes wrapped as `ALX_ERR_SYNC_FAILED`, the value its `cause` |
 | `hello` | `({ node, scopes, schema })` | Hosting side: a peer greeted this node and was authorized |
 | `refused` | `({ node, reason, count, via? })` | Hosting side: what a peer sent was refused — ops `'scope'` (outside the peer's scopes), `'forged'`, `'unsigned'`, `'equivocation'`, `'rule'` (`authorizeWrite` said no); a presence update `'PRESENCE_RATE'`, `'PRESENCE_MALFORMED'`, `'PRESENCE_SCOPE'`, `'PRESENCE_FORGED'`, `'PRESENCE_UNSIGNED'`, `'PRESENCE_UNPROVEN'`, or one before hello (`'HELLO'`, `node` null); `via: 'inbox'` where the ops came through a follower's forward over the shared log, judged by the writer |
 | `revoke` | `({ node, scopes, via? })` | Hosting side: `sync.revoke(node, scopes)` took scopes back from a peer; `via: 'shared'` where the revocation came from another hub over the shared log |

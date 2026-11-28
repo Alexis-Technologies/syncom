@@ -1856,6 +1856,31 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Events never end the process and never take syncom's own listeners away** (the alexiskills review, E5;
+  js-async-patterns, node-events, error-handling).
+  - A presence `update` listener that threw (a closed socket's send) rejected `set()` after the state had changed
+    and, from the renewal's `setInterval`, was an unhandled rejection that ended Node. `update` is contained like
+    `change` (logged, `listener.error`), and a renewal that fails is said (`presence.renew.failed`).
+  - The undo manager's `change`, `push` and `pop`, a signature that fails while the group before is written, a
+    snapshot page's or a blob's bytes sent over a stream (`sync.snapshot.stream.failed`, `sync.blob.stream.failed`)
+    and an editor binding's `ready` leave no unhandled rejection; a text handle's flush nobody awaited that failed
+    after its append is logged (`handle.flush.failed`); MCP's `wait_changes` settles once and rejects where the read
+    throws.
+  - `db.off('change')` without a listener and `db.clear()` took syncom's own listeners too — the replication relay,
+    `observe()`, a text handle's, a connector's, a pipeline's, undo's, cleanup's — and replication stopped in
+    silence. Those are syncom's (`src/symbols.js` `LISTEN`), left by a bare `off()`/`clear()` and counted against no
+    cap: an application may hold its hundred.
+  - The Emitter throws an `ArgumentError` for a duplicate listener, a cap passed, an event name missing or a listener
+    that is no function (bare `Error`s before), throws an unheard `error` as itself (it threw `Unhandled error` and
+    lost it), takes an event with no listener left out of `eventNames()`, and `toPromise(event, { signal })` rejects
+    with the signal's reason and lets its listener go.
+  - The sync manager's `error` event laid `url` on whatever a peer failed with: a frozen error, a string or
+    `undefined` threw inside its catch. Those are wrapped (`ALX_ERR_SYNC_FAILED`, the value as `cause`).
+  - A wait's abort listener goes with the wait however it ends (`awaitInSync`, a connector's waits,
+    `waitForLeadership`), and `stop()` rejects the sync manager's pending waits with `ALX_ERR_CLOSED`;
+    `waitForLeadership` rejects with the signal's reason (a `TimeoutError` too) and, after `close()`, rejects
+    instead of throwing.
+
 - **Connectors** (the alexiskills review, E4; node-data-access, error-handling).
   - The MongoDB adapter laid a record's data over its own fields, so a record holding `_rev`, `_updated` or `_deleted`
     wrote them as given — every connector's checkpoint pushed into the future, a live document made a tombstone every

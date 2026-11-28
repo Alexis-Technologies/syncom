@@ -668,9 +668,12 @@ describe('Storage: records, integrity and options', () => {
     t.after(() => cleanupTemp(tempDir));
     const storage = await syncom.createDatabase({ defer: 0, path: tempDir, logger: false });
     t.after(() => storage.close());
-    // The sync manager holds one `change` listener of its own.
-    for (let i = 0; i < 99; i++) storage.on('change', () => i);
-    assert.throws(() => storage.on('change', () => 100), /MaxListenersExceededWarning/);
+    // The sync manager's own `change` listener counts against no cap: the application's hundred are its own.
+    for (let i = 0; i < 100; i++) storage.on('change', () => i);
+    assert.throws(() => storage.on('change', () => 101), {
+      name: 'ArgumentError',
+      message: /MaxListenersExceededWarning/,
+    });
     const tight = await syncom.createDatabase({
       defer: 0,
       path: `${tempDir}-tight`,
@@ -681,7 +684,8 @@ describe('Storage: records, integrity and options', () => {
     t.after(() => tight.close());
     t.after(() => cleanupTemp(`${tempDir}-tight`));
     tight.on('change', () => 1);
-    assert.throws(() => tight.on('change', () => 2), /MaxListenersExceededWarning/);
+    tight.on('change', () => 2);
+    assert.throws(() => tight.on('change', () => 3), /MaxListenersExceededWarning/);
     tight.sync.on('peer', () => 1);
     tight.sync.on('peer', () => 2);
     assert.throws(() => tight.sync.on('peer', () => 3), /MaxListenersExceededWarning/);

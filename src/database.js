@@ -47,7 +47,7 @@ const { diffViews } = require('./patch.js');
 
 // The ids a `storage.unpersisted` line names; past them it says how many.
 const UNPERSISTED_NAMED = 32;
-const { COMMIT, REFRESH, SOURCE, PLUGINS, CURSOR, SIGNER, REWIND, DB, CREATE } = require('./symbols.js');
+const { COMMIT, REFRESH, SOURCE, PLUGINS, CURSOR, SIGNER, REWIND, DB, CREATE, LISTEN } = require('./symbols.js');
 const { missing, HOME } = require('./plugin.js');
 const { SyncomError, isQuotaError, ArgumentError, DataError } = require('./errors.js');
 const { loadIdentity } = require('./identity.js');
@@ -2273,7 +2273,7 @@ class Database extends Emitter {
     listeners.add(listener);
     if (this.#following === null) {
       this.#following = (event) => this.#followed(event);
-      this.on('transaction', this.#following);
+      this[LISTEN]('transaction', this.#following);
     }
     return () => {
       const current = this.#followers.get(id);

@@ -450,6 +450,9 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     halt(error);
     throw error;
   });
+  // Reported and the binding stopped already: a caller that never awaits `ready` (neither adapter does) leaves no
+  // unhandled rejection; one that does still hears it.
+  ready.catch(NOOP);
 
   return Object.freeze({
     id,

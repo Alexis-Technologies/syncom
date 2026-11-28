@@ -228,7 +228,10 @@ const ENTRIES = [
   // alexiskills review, E1; 2026-11-28) (80.490 KB measured). 80.5, raised by measure.
   // 80.8 with the directory lock exclusive or refused: the takeover guard, the Web Locks timeout, the random owner id
   // (the alexiskills review, E2; 2026-11-28) (80.771 KB measured). 80.8, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 80.8 },
+  // 81.05 with events that never end the process: the presence and undo events contained, syncom's own listeners left
+  // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (81.019 KB measured). 81.05,
+  // raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.05 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -544,7 +547,10 @@ const ENTRIES = [
   // 188.25 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix,
   // the claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (188.207 KB measured).
   // 188.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 188.25 },
+  // 188.85 with events that never end the process: the presence and undo events contained, syncom's own listeners left
+  // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (188.844 KB measured).
+  // 188.85, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 188.85 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -588,7 +594,10 @@ const ENTRIES = [
   // 44.8 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix, the
   // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (44.752 KB measured). 44.8,
   // raised by measure.
-  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 44.8 },
+  // 45.05 with events that never end the process: the presence and undo events contained, syncom's own listeners left
+  // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (45.022 KB measured). 45.05,
+  // raised by measure.
+  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.05 },
   // The tree kind alone, with the fractional indexes a place is made of and
   // the argument checks it shares with the core (5.1 measured).
   // 5.5 with the field-name check unset shares with it (src/args.js).
@@ -725,7 +734,10 @@ const ENTRIES = [
   // 35 with a peer's query, op and hello bounded before they are read: safeRegex's rules and the matched prefix, the
   // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (34.969 KB measured). 35,
   // raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35 },
+  // 35.55 with events that never end the process: the presence and undo events contained, syncom's own listeners left
+  // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (35.512 KB measured). 35.55,
+  // raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.55 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -888,7 +900,10 @@ const ENTRIES = [
     // 10.9 with the connectors' fixes: a record's data never over the MongoDB adapter's fields, a conflict whose record
     // cannot be read parked, CouchDB's long poll backed off and ended at a final status (the alexiskills review, E4;
     // 2026-11-28) (10.862 KB measured). 10.9, raised by measure.
-    budget: 10.9,
+    // 11.1 with events that never end the process: the presence and undo events contained, syncom's own listeners left
+    // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (11.069 KB measured).
+    // 11.1, raised by measure.
+    budget: 11.1,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -951,7 +966,10 @@ const ENTRIES = [
     label: 'shared — browser (@alexify/syncom/shared)',
     entry: 'src/shared/shared.js',
     platform: 'browser',
-    budget: 8.85,
+    // 9 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
+    // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (8.989 KB measured). 9,
+    // raised by measure.
+    budget: 9,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
@@ -962,14 +980,20 @@ const ENTRIES = [
   // (2026-11-16). 7.7, raised by name.
   // 7.85 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (7.792 KB measured). 7.85, raised by name.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 7.85 },
+  // 8.05 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
+  // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (8.003 KB measured). 8.05,
+  // raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 8.05 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.
   // 2.8 with every call counted through the seam's writer (review №7, E9.2; 2026-11-07). 3, raised by name.
   // 3.05 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (3.010 KB measured). 3.05, raised by name.
-  { label: 'mcp — browser', entry: 'src/mcp/mcp.js', platform: 'browser', budget: 3.05 },
+  // 3.1 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
+  // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (3.079 KB measured). 3.1,
+  // raised by measure.
+  { label: 'mcp — browser', entry: 'src/mcp/mcp.js', platform: 'browser', budget: 3.1 },
   // Pipelines: a handler over a collection's turns, checkpointed in the `pipeline` kv namespace (collections plan, C4.7).
   // 3.0 with a replay and a rebuild paged, live turns joined while one is handled (review №6, E5.4; 2026-11-02). 3.25,
   // raised by name.
@@ -986,7 +1010,10 @@ const ENTRIES = [
     // 3.5, raised by name.
     // 3.71 with `leader`: the pipeline on the leading instance of openShared(), bound again at every change of instance
     // (docs found-bugs, infra; 2026-11-15). 3.8, raised by name.
-    budget: 3.95,
+    // 4 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
+    // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (3.952 KB measured). 4,
+    // raised by measure.
+    budget: 4,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.
@@ -998,7 +1025,10 @@ const ENTRIES = [
     label: 'cleanup — browser (@alexify/syncom/cleanup)',
     entry: 'src/cleanup/cleanup.js',
     platform: 'browser',
-    budget: 3.5,
+    // 3.55 with events that never end the process: the presence and undo events contained, syncom's own listeners left
+    // by a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (3.510 KB measured). 3.55,
+    // raised by measure.
+    budget: 3.55,
   },
 ];
 

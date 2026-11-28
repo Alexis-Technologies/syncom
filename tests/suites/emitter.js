@@ -57,9 +57,23 @@ const runEmitterTests = (assert, Emitter) => {
     assert.strictEqual(await emitter.emit('nobody'), undefined);
   });
 
-  it('should throw on emit of an unhandled error', () => {
+  it('should throw on emit of an unhandled error: the error itself, anything else wrapped', () => {
     const emitter = new Emitter();
-    assert.throws(() => emitter.emit('error', new Error('boom')), /Unhandled error/);
+    const boom = new Error('boom');
+    assert.throws(
+      () => emitter.emit('error', boom),
+      (error) => error === boom,
+    );
+    assert.throws(() => emitter.emit('error', 'text'), { name: 'ArgumentError', cause: 'text' });
+    // An error listener taken off leaves no event: unheard again.
+    const listener = () => {};
+    emitter.on('error', listener);
+    emitter.off('error', listener);
+    assert.deepStrictEqual(emitter.eventNames(), []);
+    assert.throws(
+      () => emitter.emit('error', boom),
+      (error) => error === boom,
+    );
   });
 
   it('should fire once a single time and sweep it', async () => {
@@ -96,6 +110,35 @@ const runEmitterTests = (assert, Emitter) => {
     emitter.off('missing');
   });
 
+  it('should leave syncom’s own listeners to a bare off() and clear(), counting them against no cap', async () => {
+    const { LISTEN } = require('../../src/emitter.js');
+    const emitter = new Emitter({ maxListeners: 1 });
+    const heard = [];
+    emitter[LISTEN]('change', () => void heard.push('core'));
+    emitter[LISTEN]('change', () => void heard.push('core 2'));
+    emitter.on('change', () => void heard.push('app'));
+    emitter.off('change');
+    emitter.on('change', () => void heard.push('app again'));
+    emitter.clear();
+    await emitter.emit('change');
+    assert.deepStrictEqual(heard, ['core', 'core 2']);
+    assert.strictEqual(emitter.listenerCount('change'), 2);
+  });
+
+  it('should take toPromise’s listener off when its signal aborts, rejecting with the reason', async () => {
+    const emitter = new Emitter();
+    const controller = new AbortController();
+    const waiting = emitter.toPromise('ready', { signal: controller.signal });
+    assert.strictEqual(emitter.listenerCount('ready'), 1);
+    controller.abort(new Error('gave up'));
+    await assert.rejects(waiting, /gave up/);
+    assert.strictEqual(emitter.listenerCount('ready'), 0);
+    await assert.rejects(emitter.toPromise('ready', { signal: controller.signal }), /gave up/);
+    const later = emitter.toPromise('ready', { signal: new AbortController().signal });
+    await emitter.emit('ready', 7);
+    assert.strictEqual(await later, 7);
+  });
+
   it('should drop with clear one event or all of them', () => {
     const emitter = new Emitter();
     emitter.on('a', () => {});
@@ -110,7 +153,8 @@ const runEmitterTests = (assert, Emitter) => {
     const emitter = new Emitter();
     const listener = () => {};
     emitter.on('a', listener);
-    assert.throws(() => emitter.on('a', listener), /Duplicate listeners/);
+    assert.throws(() => emitter.on('a', listener), { name: 'ArgumentError', message: /Duplicate listeners/ });
+    assert.throws(() => emitter.on('a', 'no function'), { name: 'ArgumentError' });
   });
 
   it('should enforce maxListeners', () => {
@@ -118,7 +162,7 @@ const runEmitterTests = (assert, Emitter) => {
     emitter.on('a', () => {});
     emitter.on('a', () => {});
     const third = () => {};
-    assert.throws(() => emitter.on('a', third), /MaxListenersExceededWarning/);
+    assert.throws(() => emitter.on('a', third), { name: 'ArgumentError', message: /MaxListenersExceededWarning/ });
     assert.strictEqual(emitter.listenerCount('a'), 2, 'the refused listener is not kept');
     emitter.off('a', [...emitter.listeners('a')][0]);
     emitter.on('a', third);
@@ -127,8 +171,8 @@ const runEmitterTests = (assert, Emitter) => {
 
   it('should require an event name in listeners and listenerCount', () => {
     const emitter = new Emitter();
-    assert.throws(() => emitter.listeners(), /Expected eventName/);
-    assert.throws(() => emitter.listenerCount(), /Expected eventName/);
+    assert.throws(() => emitter.listeners(), { name: 'ArgumentError', message: /takes an event name/ });
+    assert.throws(() => emitter.listenerCount(), { name: 'ArgumentError', message: /takes an event name/ });
     assert.strictEqual(emitter.listenerCount('nothing'), 0);
   });
 

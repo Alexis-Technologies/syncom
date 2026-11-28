@@ -26,6 +26,18 @@ const sendAll = async (stream, bytes) => {
   return all;
 };
 
+// The bytes sent on the next microtask — the opening packet is out, and the caller attaches its consumer in this
+// tick — and a send that fails (the transport closed, an input it refuses) lets go of the stream and is handed to
+// `onError`: never a rejection left unheard on a host.
+const sendLater = (stream, bytes, onError) => {
+  queueMicrotask(() => {
+    sendAll(stream, bytes).catch((error) => {
+      stream.terminate?.();
+      onError(error);
+    });
+  });
+};
+
 /**
  * The chunks of a readable as one Uint8Array of `size` bytes, read no further than that: a sender that sends more
  * than it announced is stopped there, never held in memory. Fewer bytes than `size` — the stream ended or was cut —
@@ -51,4 +63,4 @@ const collect = async (chunks, size) => {
   return out;
 };
 
-module.exports = { streams, sendAll, collect };
+module.exports = { streams, sendAll, sendLater, collect };

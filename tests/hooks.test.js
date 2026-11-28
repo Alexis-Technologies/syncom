@@ -84,7 +84,7 @@ describe('notify', () => {
   it('should emit nothing with no listener — not even error, which the Emitter would throw on', () => {
     const emitter = new Emitter();
     const logger = stubLogger();
-    assert.throws(() => emitter.emit('error', new Error('unheard')), /Unhandled error/);
+    assert.throws(() => emitter.emit('error', new Error('unheard')), /unheard/);
     assert.doesNotThrow(() => notify(emitter, logger, 'error', new Error('unheard')));
     assert.strictEqual(notify(emitter, logger, 'change', 1), undefined);
     assert.strictEqual(logger.entries.length, 0);

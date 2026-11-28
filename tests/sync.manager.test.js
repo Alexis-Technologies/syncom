@@ -63,6 +63,48 @@ describe('SyncManager edges', () => {
     assert.strictEqual(dialer.sync.peers().length, 0);
   });
 
+  it('should keep replicating after the application takes its listeners off with a bare off() or clear()', async (t2) => {
+    const host = await openTemp(t2);
+    const unit = host.sync.unit({ access: 'public' });
+    const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(unit) } });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await waitUntil(() => dialer.sync.peers()[0]?.subscribed);
+    dialer.on('change', () => {});
+    dialer.off('change');
+    dialer.clear();
+    host.clear('change');
+    const id = await dialer.insert({ after: 'off' });
+    await settle([host, dialer]);
+    assert.deepStrictEqual(await host.get(id), { after: 'off' }, 'the relay was syncom’s own, left by off()');
+    const back = await host.insert({ from: 'host' });
+    await settle([host, dialer]);
+    assert.deepStrictEqual(await dialer.get(back), { from: 'host' });
+  });
+
+  it('should report a connect() that rejects with no Error as SYNC_FAILED, the value its cause, never a throw in the catch', async (t2) => {
+    const errors = [];
+    const frozen = Object.freeze(new Error('frozen'));
+    const reasons = ['a string', undefined, frozen];
+    let n = 0;
+    const dialer = await openTemp(t2, {
+      sync: { autoStart: false, connect: async () => Promise.reject(reasons[n++ % reasons.length]) },
+    });
+    dialer.sync.on('error', (error) => errors.push(error));
+    await dialer.sync.addNode({ url: 'mem://a' });
+    await dialer.sync.addNode({ url: 'mem://b' });
+    await dialer.sync.addNode({ url: 'mem://c' });
+    await dialer.sync.start();
+    await waitUntil(() => errors.length >= 3);
+    for (const error of errors) {
+      assert.strictEqual(error.code, 'ALX_ERR_SYNC_FAILED');
+      assert.ok(['mem://a', 'mem://b', 'mem://c'].includes(error.url));
+    }
+    const causes = new Set(errors.map((error) => error.cause));
+    assert.ok(causes.has('a string') && causes.has(undefined) && causes.has(frozen));
+    assert.strictEqual(Object.hasOwn(frozen, 'url'), false, 'a frozen error is never touched');
+  });
+
   it('should report a connect() that does not yield a link, not throw', async (t2) => {
     const errors = [];
     const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => ({ call() {} }) } });

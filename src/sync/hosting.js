@@ -25,7 +25,7 @@ const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js')
 const { SIGNER, SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64 } = require('../crypto/pem.js');
-const { streams, sendAll, collect } = require('./chunks.js');
+const { streams, sendLater, collect } = require('./chunks.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../blobs.js');
 const { ArgumentError } = require('../argument-errors.js');
 const {
@@ -108,7 +108,7 @@ const waitFor = (wakers, signal) =>
 // stream declares its size up front; a page is bounded, so that buffer is
 // too. The page itself when the client cannot read streams or the page is
 // over `pageBytes`.
-const streamed = (client, page, pageBytes) => {
+const streamed = (host, client, page, pageBytes) => {
   if (!streams(client) || page.records.length === 0) return page;
   let text = '';
   for (const record of page.records) text += `${JSON.stringify(record)}\n`;
@@ -117,7 +117,7 @@ const streamed = (client, page, pageBytes) => {
   const stream = client.createStream('syncom/snapshot', bytes.length);
   // The opening packet is already out; writing in this tick would race the
   // caller's chance to attach a consumer. In pieces, as a blob goes.
-  queueMicrotask(() => void sendAll(stream, bytes));
+  sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.snapshot.stream.failed', err: error }));
   return { id: stream.id, size: bytes.length, cursor: page.cursor, eventId: page.eventId, vector: page.vector };
 };
 
@@ -467,7 +467,7 @@ const snapshot = (host) => async (context, args) => {
   // The vector rides on the first page only: the dialer adopts it as of
   // the start, and a hub's is too large to repeat.
   if (cursor !== null) page.vector = undefined;
-  return streamed(context?.client, page, host.pageBytes);
+  return streamed(host, context?.client, page, host.pageBytes);
 };
 
 // The ops of a shared entry this peer is sent, pushed to `ops`: in its scopes, neither its own nor relayed from it.

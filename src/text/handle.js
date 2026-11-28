@@ -352,7 +352,7 @@ class TextHandle extends Emitter {
       this.#made.push({ from, entry: applied.entry, delta: applied.delta, changes: applied.changes.slice(), heard });
     }
     this.#tell(applied.changes, true);
-    if (this.#pending.length >= PENDING_MAX) void this.flush().catch(() => {});
+    if (this.#pending.length >= PENDING_MAX) void this.flush().catch((error) => this.#flushFailed(error));
     else this.#arm();
   }
 
@@ -433,13 +433,13 @@ class TextHandle extends Emitter {
       this.#timer = true;
       return void queueMicrotask(() => {
         this.#timer = null;
-        void this.flush().catch(() => {});
+        void this.flush().catch((error) => this.#flushFailed(error));
       });
     }
     // Not unref'd: what waits for `flushed` must see it, the window is short.
     this.#timer = setTimeout(() => {
       this.#timer = null;
-      void this.flush().catch(() => {});
+      void this.flush().catch((error) => this.#flushFailed(error));
     }, this.#window);
   }
 
@@ -530,6 +530,14 @@ class TextHandle extends Emitter {
     } catch (error) {
       this.#core.logger.warn({ event: 'listener.error', name: 'handle', err: error });
     }
+  }
+
+  // A flush nobody awaits (the window's, the pending bound's) that failed: one that logged nothing is said already
+  // (`#unlogged`, `ALX_ERR_UNLOGGED`); one that failed after the append — an afterWrite hook — kept its edits and was
+  // said nowhere: logged here. Never `error`: an editor binding hears that as the field lost and reloads.
+  #flushFailed(error) {
+    if (error?.code === 'ALX_ERR_UNLOGGED') return;
+    this.#core.logger.warn({ event: 'handle.flush.failed', id: this.id, field: this.field, err: error });
   }
 
   // A flush that logged nothing: what was not logged is gone — its batch,

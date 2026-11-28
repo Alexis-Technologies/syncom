@@ -179,7 +179,9 @@ class Presence extends Emitter {
     const update = await this.#announce(copy);
     if (copy === null) this.#stopRenewing();
     else if (this.#renew === null) {
-      this.#renew = setInterval(() => this.#renewLocal(), Math.max(50, Math.floor(this.#timeout / 3)));
+      // A renewal that fails (the signer, say) is said, never a rejection left unheard in a timer: that ended Node.
+      const every = Math.max(50, Math.floor(this.#timeout / 3));
+      this.#renew = setInterval(() => void this.#renewLocal().catch((error) => this.#renewFailed(error)), every);
       if (typeof this.#renew.unref === 'function') this.#renew.unref();
     }
     return update;
@@ -205,7 +207,9 @@ class Presence extends Emitter {
       was !== null && state !== null ? [this.#node] : [],
       was !== null && state === null ? [this.#node] : [],
     );
-    await this.emit('update', update);
+    // Contained like `change`: a listener that throws (a closed socket's send) is logged, never this call's failure
+    // — nor, from the renewal's timer, an unhandled rejection.
+    this.#notify('update', update);
     return update;
   }
 
@@ -223,6 +227,10 @@ class Presence extends Emitter {
   #changed(added, updated, removed) {
     if (added.length + updated.length + removed.length === 0) return;
     this.#notify('change', { added, updated, removed });
+  }
+
+  #renewFailed(error) {
+    this.#logger?.warn?.({ event: 'presence.renew.failed', err: error });
   }
 
   // A listener that throws is the listener's: logged, never a rejection left unheard.

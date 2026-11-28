@@ -285,9 +285,15 @@ export interface SyncManager {
   listenerCount(event: keyof SyncEvents): number;
   listeners<E extends keyof SyncEvents>(event: E): SyncEvents[E][];
   eventNames(): (keyof SyncEvents)[];
-  /** Resolves with the next emission's first argument. */
-  toPromise<E extends keyof SyncEvents>(event: E): Promise<Parameters<SyncEvents[E]>[0]>;
-  /** Drops every listener of `event`, or of every event. */
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof SyncEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<SyncEvents[E]>[0]>;
+  /** The application's listeners of `event`, or of every event, dropped; syncom's own (replication…) stay. */
   clear(event?: keyof SyncEvents): void;
   addNode(nodeData: NodeData): Promise<void>;
   removeNode(url: string): Promise<void>;

@@ -10,6 +10,9 @@
 
 const { under } = require('./paths.js');
 
+// syncom's own listener on an emitter of syncom's (src/symbols.js LISTEN): left by the application's bare `off()`.
+const LISTEN = Symbol.for('syncom.listen');
+
 // Whether a change of a record concerns `path`: the field itself, what
 // hangs under it, a prefix of it (a reset above), or the whole record.
 const touches = (change, path) =>
@@ -50,7 +53,7 @@ class Observers {
     set.add(watch);
     if (this.#feeding === null) {
       this.#feeding = (event) => this.#feed(event);
-      this.#emitter.on('transaction', this.#feeding);
+      this.#emitter[LISTEN]('transaction', this.#feeding);
     }
     return () => {
       set.delete(watch);
