@@ -7,6 +7,7 @@
 const { it } = require('node:test');
 const { memory } = require('../../src/memory/memory.js');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const counting = (fsi) => {
   let reads = 0;
@@ -749,8 +750,8 @@ const runQueryTests = (assert, createStorage) => {
       [...whole].sort().slice(10),
     );
     assert.strictEqual(rest.next, null);
-    assert.throws(() => cursor.after({ keys: [], id: 'x' }), TypeError);
-    assert.throws(() => cursor.after('x'), TypeError);
+    assert.throws(() => cursor.after({ keys: [], id: 'x' }), INVALID_ARGUMENT);
+    assert.throws(() => cursor.after('x'), INVALID_ARGUMENT);
   });
 
   it('should group the matches by a field through distinct() and countBy(), in the sort order, and rank by distance through nearest()', async (t2) => {
@@ -792,7 +793,7 @@ const runQueryTests = (assert, createStorage) => {
     ]);
     // An array field groups by the whole array.
     assert.strictEqual((await storage.Project.distinct('v')).length, 13, 'twelve arrays, and null');
-    await assert.rejects(storage.Project.select().distinct(''), TypeError);
+    await assert.rejects(storage.Project.select().distinct(''), INVALID_ARGUMENT);
     // Nearest by cosine, by euclidean, by a function; k best, nearest first; a row without a vector is skipped.
     await assert.rejects(storage.Project.select().nearest('v', [1, 11], 1001), /k of at most 1000/);
     await assert.rejects(storage.Project.select().nearest('v', new Array(4097).fill(1), 1), /1 to 4096/);
@@ -818,9 +819,9 @@ const runQueryTests = (assert, createStorage) => {
       id: (await storage.Project.select({ name: 'n0' }).one()).id,
       name: 'n0',
     });
-    await assert.rejects(storage.Project.select().nearest('v', [1, 'x'], 1), TypeError);
-    await assert.rejects(storage.Project.select().nearest('v', [1], 1, { distance: 'nope' }), TypeError);
-    await assert.rejects(storage.Project.select().nearest('v', [1], -1), TypeError);
+    await assert.rejects(storage.Project.select().nearest('v', [1, 'x'], 1), INVALID_ARGUMENT);
+    await assert.rejects(storage.Project.select().nearest('v', [1], 1, { distance: 'nope' }), INVALID_ARGUMENT);
+    await assert.rejects(storage.Project.select().nearest('v', [1], -1), INVALID_ARGUMENT);
   });
 
   it('should read offset + limit records and no more through an ordered, limited cursor over an index; explain() names the index', async (t2) => {
@@ -1225,7 +1226,7 @@ const runQueryTests = (assert, createStorage) => {
     );
     assert.strictEqual(base.matches({ orgId: 'o', n: 99 }), true);
     assert.strictEqual(base.matches({ orgId: 'x' }), false);
-    assert.throws(() => base.matches('x'), TypeError);
+    assert.throws(() => base.matches('x'), INVALID_ARGUMENT);
   });
 
   it('should match through $type, $size, $mod, $all, $elemMatch and $nor what a reference filter does', async (t2) => {

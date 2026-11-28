@@ -22,6 +22,7 @@ const load = () => {
 const cm = load();
 const skip = cm === null ? '@codemirror/* is not installed' : false;
 const CM = require('../src/codemirror/codemirror.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 // What an EditorView is to the adapter: its state, and a dispatch that applies at once.
 const viewOf = (extensions) => ({
@@ -125,9 +126,9 @@ describe('CodeMirror', { skip }, () => {
     await waitUntil(() => va.state.doc.toString().startsWith('xyz'));
     assert.strictEqual(va.state.selection.main.head, 7);
     assert.throws(() => a.attach(va), TypeError, 'once');
-    assert.throws(() => CM.createCodeMirror(sa, id, 'body', {}), TypeError);
+    assert.throws(() => CM.createCodeMirror(sa, id, 'body', {}), INVALID_ARGUMENT);
     const c = CM.createCodeMirror(sa, id, 'body', cm);
-    assert.throws(() => c.attach({}), TypeError);
+    assert.throws(() => c.attach({}), INVALID_ARGUMENT);
     assert.throws(() => c.attach(viewOf([])), TypeError, 'a state without the extension');
   });
 
@@ -250,7 +251,10 @@ describe('CodeMirror', { skip }, () => {
       [0, 5],
       [5, 5],
     ]);
-    assert.throws(() => cmb.commands({}), TypeError);
-    assert.throws(() => CM.createCodeMirror(storage, id, 'body', { state: cm.state }).cursors(presence), TypeError);
+    assert.throws(() => cmb.commands({}), INVALID_ARGUMENT);
+    assert.throws(
+      () => CM.createCodeMirror(storage, id, 'body', { state: cm.state }).cursors(presence),
+      INVALID_ARGUMENT,
+    );
   });
 });

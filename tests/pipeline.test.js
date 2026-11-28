@@ -13,6 +13,7 @@ const { openShared } = require('../src/shared/shared.js');
 const { memoryEngine } = require('../src/memory/engine.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -134,8 +135,8 @@ describe('pipelines', () => {
     assert.deepStrictEqual(rebuilt, [[await db.Order.count(), true]]);
     third.stop();
     await db.close();
-    assert.throws(() => createPipeline(db, { name: 'x', source: 'Order' }), TypeError);
-    assert.throws(() => createPipeline(db, { name: 'bad name', source: 'Order', handler }), TypeError);
+    assert.throws(() => createPipeline(db, { name: 'x', source: 'Order' }), INVALID_ARGUMENT);
+    assert.throws(() => createPipeline(db, { name: 'bad name', source: 'Order', handler }), INVALID_ARGUMENT);
   });
 
   it('should hand a rebuild and a replay over 500 records at a time with the checkpoint after the last page, and join the turns that come while one is handled as one batch', async () => {
@@ -405,8 +406,8 @@ describe('pipelines', () => {
     await pipeline.awaitIdle();
     assert.strictEqual(seen.length, 3);
     const handler = () => {};
-    assert.throws(() => createPipeline(db, { name: 'x', source: 'Order', handler, leader: true }), TypeError);
-    assert.throws(() => createPipeline(db, { name: 'x', source: 'Order', handler, leader: {} }), TypeError);
+    assert.throws(() => createPipeline(db, { name: 'x', source: 'Order', handler, leader: true }), INVALID_ARGUMENT);
+    assert.throws(() => createPipeline(db, { name: 'x', source: 'Order', handler, leader: {} }), INVALID_ARGUMENT);
     const other = { ...handle, db: {} };
     assert.throws(() => createPipeline(db, { name: 'x', source: 'Order', handler, leader: other }), {
       name: 'ArgumentError',

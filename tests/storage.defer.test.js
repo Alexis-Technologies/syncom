@@ -11,6 +11,7 @@ const path = require('node:path');
 const syncom = require('../src/all/all.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -135,8 +136,18 @@ describe('open({ defer }): record files lag the log by the window, never the rea
       await storage.push(id, 'body', ch);
       await sleep(8);
     }
-    await sleep(200);
+    // Waited for, never timed: a slow runner lands the last window later. A record file is written in place, so a
+    // read may meet one half written: not landed yet.
+    const landed = async () => {
+      try {
+        return (await file(dir, id))?.body === 'hello';
+      } catch {
+        return false;
+      }
+    };
+    await waitUntil(landed, { timeout: 5000 });
     assert.deepStrictEqual(await file(dir, id), { title: 'doc', body: 'hello' }, 'every keystroke on disk');
+    await waitUntil(() => storage.stats().deferred + storage.stats().held + storage.stats().inflight === 0);
     assert.deepStrictEqual([storage.stats().deferred, storage.stats().held, storage.stats().inflight], [0, 0, 0]);
   });
 
@@ -200,8 +211,8 @@ describe('open({ defer }): record files lag the log by the window, never the rea
   it('should take the option as a non-negative integer of milliseconds', async (t2) => {
     const dir = await createTemp();
     t2.after(() => cleanupTemp(dir));
-    assert.throws(() => syncom.createDatabase({ path: dir, logger: false, defer: -1 }), TypeError);
-    assert.throws(() => syncom.createDatabase({ path: dir, logger: false, defer: '50' }), TypeError);
+    assert.throws(() => syncom.createDatabase({ path: dir, logger: false, defer: -1 }), INVALID_ARGUMENT);
+    assert.throws(() => syncom.createDatabase({ path: dir, logger: false, defer: '50' }), INVALID_ARGUMENT);
   });
 
   it('should take a slot a peer’s page settles out of the count of waiting positions, the overflow flush reading what waits', async (t) => {

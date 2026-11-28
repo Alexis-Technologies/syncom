@@ -9,6 +9,7 @@
 const { it } = require('node:test');
 const { createMesh, settle } = require('../utils/mesh.js');
 const { createUndo } = require('../../src/undo/undo.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
@@ -158,7 +159,7 @@ const runUndoTests = (assert, createStorage) => {
     undo.groupEnd();
     undo.groupEnd();
     assert.strictEqual(undo.size.undo, 7, 'a mark inside a group splits it');
-    await assert.rejects(() => undo.group('x'), TypeError);
+    await assert.rejects(() => undo.group('x'), INVALID_ARGUMENT);
     // The meta: put on push, found on pop, carried to the redo step and back.
     const step = undo.steps.undo[6];
     step.meta.selection = [3, 5];
@@ -220,11 +221,11 @@ const runUndoTests = (assert, createStorage) => {
     assert.deepStrictEqual(await scoped.undo(), { applied: 0, skipped: 1 }, 'the prefix was written since');
     assert.deepStrictEqual((await storage.get(nested)).profile, { city: 'Odesa', zip: 1 });
     // Options are checked.
-    assert.throws(() => createUndo(storage, { paths: 'body' }), TypeError);
-    assert.throws(() => createUndo(storage, { paths: [] }), TypeError);
-    assert.throws(() => createUndo(storage, { records: 7 }), TypeError);
-    assert.throws(() => createUndo(storage, { trackedSources: 7 }), TypeError);
-    assert.throws(() => createUndo(storage, { onPush: 'x' }), TypeError);
+    assert.throws(() => createUndo(storage, { paths: 'body' }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo(storage, { paths: [] }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo(storage, { records: 7 }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo(storage, { trackedSources: 7 }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo(storage, { onPush: 'x' }), INVALID_ARGUMENT);
     undo.stop();
     scoped.stop();
   });
@@ -362,11 +363,11 @@ const runUndoTests = (assert, createStorage) => {
     undo.clear();
     assert.deepStrictEqual(undo.size, { undo: 0, redo: 0 });
     // Options are checked.
-    assert.throws(() => createUndo(storage, { mergeInterval: -1 }), TypeError);
-    assert.throws(() => createUndo(storage, { limit: 0 }), TypeError);
-    assert.throws(() => createUndo(storage, { exclude: 'x' }), TypeError);
-    assert.throws(() => createUndo(storage, { scope: 5 }), TypeError);
-    assert.throws(() => createUndo({}), TypeError);
+    assert.throws(() => createUndo(storage, { mergeInterval: -1 }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo(storage, { limit: 0 }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo(storage, { exclude: 'x' }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo(storage, { scope: 5 }), INVALID_ARGUMENT);
+    assert.throws(() => createUndo({}), INVALID_ARGUMENT);
     undo.stop();
     undo.stop();
   });

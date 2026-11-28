@@ -20,6 +20,7 @@ const { atRest } = require('../src/encryption/encryption.js');
 const { createIdbFsi } = require('../src/idb/idb.js');
 const { runEngineTests } = require('./suites/engine.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const KEY = new Uint8Array(32).fill(7);
 let n = 0;
@@ -145,16 +146,16 @@ describe('files engine: names that become files', () => {
 
   it('should refuse a name that would leave the directory before it reaches the backend', async () => {
     const db = await filesEngine(memory()).open('/names', { logger: null });
-    await assert.rejects(() => db.kv.get('..', 'x'), TypeError);
-    await assert.rejects(() => db.kv.put('', '../x', 'v'), TypeError);
-    await assert.rejects(() => db.kv.put('', 'a/b', 'v'), TypeError);
-    await assert.rejects(() => db.kv.list('a\\b'), TypeError);
-    await assert.rejects(() => db.kv.has('', ''), TypeError);
-    await assert.rejects(() => db.pieces.get('id', '../x'), TypeError);
-    await assert.rejects(() => db.copies.get('../t', 'id'), TypeError);
-    await assert.rejects(() => db.write({ kv: { put: [['', 'a/b', 'v', undefined]] } }), TypeError);
-    await assert.rejects(() => db.write({ records: [{ id: '../x', text: '{}' }] }), TypeError);
-    await assert.rejects(() => db.write({ copies: { put: [['..', 'r', '{}']] } }), TypeError);
+    await assert.rejects(() => db.kv.get('..', 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => db.kv.put('', '../x', 'v'), INVALID_ARGUMENT);
+    await assert.rejects(() => db.kv.put('', 'a/b', 'v'), INVALID_ARGUMENT);
+    await assert.rejects(() => db.kv.list('a\\b'), INVALID_ARGUMENT);
+    await assert.rejects(() => db.kv.has('', ''), INVALID_ARGUMENT);
+    await assert.rejects(() => db.pieces.get('id', '../x'), INVALID_ARGUMENT);
+    await assert.rejects(() => db.copies.get('../t', 'id'), INVALID_ARGUMENT);
+    await assert.rejects(() => db.write({ kv: { put: [['', 'a/b', 'v', undefined]] } }), INVALID_ARGUMENT);
+    await assert.rejects(() => db.write({ records: [{ id: '../x', text: '{}' }] }), INVALID_ARGUMENT);
+    await assert.rejects(() => db.write({ copies: { put: [['..', 'r', '{}']] } }), INVALID_ARGUMENT);
     await db.kv.put('tags/v1/index', 'catalog.json', '{}');
     assert.strictEqual(await db.kv.get('tags/v1/index', 'catalog.json'), '{}', 'a namespace is a path of keys');
     await db.close();

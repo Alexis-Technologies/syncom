@@ -11,6 +11,7 @@ const { memory } = require('../src/memory/memory.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { toStore, fromEvents, toObservable } = require('../src/store/store.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const createDatabase = async (t, options = {}) => {
   const storage = await syncom.createDatabase({
@@ -85,8 +86,8 @@ describe('stores', () => {
     );
     off();
     off(); // twice is nothing
-    assert.throws(() => store.subscribe('x'), TypeError);
-    assert.throws(() => toStore({}), TypeError);
+    assert.throws(() => store.subscribe('x'), INVALID_ARGUMENT);
+    assert.throws(() => toStore({}), INVALID_ARGUMENT);
     assert.throws(() => toStore(storage), TypeError, 'a storage needs a record id');
   });
 
@@ -120,7 +121,7 @@ describe('stores', () => {
     stopRecord();
     stopWhole();
     stopCity();
-    assert.throws(() => toStore(storage, id, { path: 5 }), TypeError);
+    assert.throws(() => toStore(storage, id, { path: 5 }), INVALID_ARGUMENT);
     // A presence room: its states by node.
     const presence = createPresence(storage, { timeout: 1000 });
     t2.after(() => presence.destroy());
@@ -140,8 +141,8 @@ describe('stores', () => {
     await waitUntil(() => counts.at(-1) === 1);
     assert.strictEqual(counts[0], -1, 'the initial value at once');
     stopPeers();
-    assert.throws(() => fromEvents({}, [], () => 1), TypeError);
-    assert.throws(() => fromEvents(storage, 'change', () => 1), TypeError);
+    assert.throws(() => fromEvents({}, [], () => 1), INVALID_ARGUMENT);
+    assert.throws(() => fromEvents(storage, 'change', () => 1), INVALID_ARGUMENT);
   });
 
   it('should keep the last value of a failing source, report the error and clear it with the next value', async (t2) => {

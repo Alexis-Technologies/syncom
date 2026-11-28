@@ -7,6 +7,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { SortedIndex, CHUNK, compare, compareEntries } = require('../src/sorted.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 let seed = 7;
 const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -48,7 +49,7 @@ describe('the sorted index', () => {
     assert.ok(index.chunks >= Math.ceil(3000 / CHUNK), `split into chunks (${index.chunks})`);
     assert.deepStrictEqual(walk(index.iterate(index.start, index.end, false)), ids(sorted(entries)));
     assert.strictEqual(index.k, 2);
-    assert.throws(() => new SortedIndex(0), TypeError);
+    assert.throws(() => new SortedIndex(0), INVALID_ARGUMENT);
   });
 
   it('should remove by keys and id: a miss is false, an empty chunk goes, two small neighbours merge', () => {

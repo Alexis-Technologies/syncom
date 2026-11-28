@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { IDBFactory } = require('fake-indexeddb');
 const { createIdbFsi } = require('../src/idb/idb.js');
 const { runFsiTests } = require('./suites/fsi.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 describe('createIdbFsi', () => {
   const fsi = createIdbFsi({ indexedDB: new IDBFactory() });
@@ -82,7 +83,7 @@ describe('createIdbFsi', () => {
 
   it('should throw a TypeError at creation without indexedDB, and reject every call when the open fails', async () => {
     assert.throws(() => createIdbFsi({ indexedDB: null }), { name: 'ArgumentError', message: /no indexedDB/ });
-    assert.throws(() => createIdbFsi({ indexedDB: {} }), TypeError);
+    assert.throws(() => createIdbFsi({ indexedDB: {} }), INVALID_ARGUMENT);
     const failing = createIdbFsi({
       indexedDB: {
         open: () => {

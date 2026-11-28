@@ -12,6 +12,7 @@ const { packOps } = require('../src/ops.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -141,8 +142,8 @@ describe('a failed push and the recovery at the next sign of life', () => {
     const dropped = warnings.find((entry) => entry.event === 'sync.outbox.dropped');
     assert.ok(dropped, 'reported');
     assert.strictEqual(dropped.url, 'mem://host');
-    await assert.rejects(() => openTemp(t2, { sync: { maxOutbox: 'lots' } }), TypeError);
-    await assert.rejects(() => openTemp(t2, { sync: { maxOutbox: 0 } }), TypeError);
+    await assert.rejects(() => openTemp(t2, { sync: { maxOutbox: 'lots' } }), INVALID_ARGUMENT);
+    await assert.rejects(() => openTemp(t2, { sync: { maxOutbox: 0 } }), INVALID_ARGUMENT);
   });
 });
 

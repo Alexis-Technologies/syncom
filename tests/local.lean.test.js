@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const core = require('../index.js');
 const { memory } = require('../src/memory/memory.js');
 const { local } = require('../src/local/local.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -34,7 +35,7 @@ describe('local documents (lean core, plugins by hand)', () => {
     assert.strictEqual(seen.length, 2, 'the change and the deletion');
     assert.strictEqual(await db.local.get('n'), null);
     assert.deepStrictEqual(events, ['layout', 'n', 'n', 'n']);
-    await assert.rejects(db.local.set('bad/key', 1), TypeError);
+    await assert.rejects(db.local.set('bad/key', 1), INVALID_ARGUMENT);
     // A collection's store is the same under its prefix — the lean core has no collections here, so `scoped()`.
     const scoped = db.local.scoped('Post');
     await scoped.set('filter', { open: true });

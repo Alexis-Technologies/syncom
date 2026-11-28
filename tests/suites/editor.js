@@ -12,6 +12,7 @@ const { it } = require('node:test');
 const { createMesh, settle, waitUntil, prng } = require('../utils/mesh.js');
 const { createPresence } = require('../../src/presence/presence.js');
 const E = require('../../src/editor/editor.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
@@ -112,9 +113,9 @@ const runEditorTests = (assert, createStorage) => {
     assert.strictEqual((await storage.get(id)).body, `ello, ${E.EMBED}world`);
     assert.strictEqual(editor.text(), `zzzHello, ${E.EMBED}world`);
     // Arguments.
-    assert.throws(() => E.createTextBinding(storage, id, 'body', {}), TypeError);
-    assert.throws(() => E.createTextBinding({}, id, 'body', editor), TypeError);
-    assert.throws(() => E.createTextBinding(storage, 5, 'body', editor), TypeError);
+    assert.throws(() => E.createTextBinding(storage, id, 'body', {}), INVALID_ARGUMENT);
+    assert.throws(() => E.createTextBinding({}, id, 'body', editor), INVALID_ARGUMENT);
+    assert.throws(() => E.createTextBinding(storage, 5, 'body', editor), INVALID_ARGUMENT);
   });
 
   it('should converge two editors on one storage: each edits its own reading at once, both reach the field, nothing lost', async (t2) => {
@@ -404,7 +405,7 @@ const runEditorTests = (assert, createStorage) => {
       attrs: {},
       spans: [{ type: 'text', text: 'ab', marks: {} }],
     });
-    assert.throws(() => E.deltaToSpans([{ retain: 1 }]), TypeError);
+    assert.throws(() => E.deltaToSpans([{ retain: 1 }]), INVALID_ARGUMENT);
     // A new reading: the heading's level, a word, the image gone, a mark off, a paragraph under a quote.
     const after = E.spansToBlocks(before);
     after[0].attrs = { level: 2 };
@@ -457,9 +458,9 @@ const runEditorTests = (assert, createStorage) => {
       E.applyToText('abc', [{ retain: 1 }, { insert: { embed: null } }, { delete: 1 }]),
       `a${E.EMBED}c`,
     );
-    assert.throws(() => E.transform([{ retain: 0 }], []), TypeError);
-    assert.throws(() => E.transformIndex(-1, []), TypeError);
-    assert.throws(() => E.applyToText(5, []), TypeError);
+    assert.throws(() => E.transform([{ retain: 0 }], []), INVALID_ARGUMENT);
+    assert.throws(() => E.transformIndex(-1, []), INVALID_ARGUMENT);
+    assert.throws(() => E.applyToText(5, []), INVALID_ARGUMENT);
   });
 
   it('should carry a selection as tokens that survive the edits around it, and resolve a presence room’s cursors to indices', async (t2) => {
@@ -519,9 +520,9 @@ const runEditorTests = (assert, createStorage) => {
       'this node’s caret; the other’s place is gone, the third is on another record, the broken tokens left out',
     );
     assert.strictEqual(cursors[0].state.name, 'ada');
-    await assert.rejects(() => E.tokensToSelection(storage, { id }), TypeError);
-    await assert.rejects(() => E.selectionToTokens(storage, id, 'body', {}), TypeError);
-    await assert.rejects(() => E.presenceCursors({}, storage, id, 'body'), TypeError);
+    await assert.rejects(() => E.tokensToSelection(storage, { id }), INVALID_ARGUMENT);
+    await assert.rejects(() => E.selectionToTokens(storage, id, 'body', {}), INVALID_ARGUMENT);
+    await assert.rejects(() => E.presenceCursors({}, storage, id, 'body'), INVALID_ARGUMENT);
   });
 
   it('should keep the laws of the delta algebra over random deltas; one style in any key order is one op', () => {
@@ -574,7 +575,7 @@ const runEditorTests = (assert, createStorage) => {
     const plain = (text) => [{ type: 'text', text, marks: {} }];
     let shown = 'ab\r\ncd';
     const fit = E.createFit(() => plain(shown), E.diffSpans);
-    assert.throws(() => E.createFit(null, E.diffSpans), TypeError);
+    assert.throws(() => E.createFit(null, E.diffSpans), INVALID_ARGUMENT);
     assert.strictEqual(fit.toDoc(3), 3, 'nothing held: an index is the same on both sides');
     assert.strictEqual(fit.toField(3), 3);
     // The field reads `ab\ncd`; the document shows a `\r` more before the break.

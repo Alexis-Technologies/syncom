@@ -10,6 +10,7 @@ const syncom = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { toStore } = require('../src/store/store.js');
 const { createMesh, settle } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -99,15 +100,15 @@ describe('local documents', () => {
     assert.strictEqual(await fresh.local.get('layout'), null);
     await fresh.close();
     // The arguments: a kv key, a JSON value.
-    await assert.rejects(b.local.set('a/b', 1), TypeError);
-    await assert.rejects(b.local.set('k', undefined), TypeError);
+    await assert.rejects(b.local.set('a/b', 1), INVALID_ARGUMENT);
+    await assert.rejects(b.local.set('k', undefined), INVALID_ARGUMENT);
     await assert.rejects(
       b.local.set('k', () => null),
       TypeError,
     );
     assert.strictEqual(await b.local.set('k', () => 1), 1);
-    assert.throws(() => b.local.observe('k', 'nope'), TypeError);
-    assert.throws(() => b.local.scoped('a/b'), TypeError);
+    assert.throws(() => b.local.observe('k', 'nope'), INVALID_ARGUMENT);
+    assert.throws(() => b.local.scoped('a/b'), INVALID_ARGUMENT);
   });
 
   it('should refuse a local write after close() with CLOSED, as a write through the queue is', async () => {

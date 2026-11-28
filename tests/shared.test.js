@@ -108,7 +108,8 @@ describe('Shared database', () => {
     const d = elect({ name, channel: new Channel(name), heartbeat: 10, misses: 2, token: 'd' });
     const e = elect({ name, channel: new Channel(name), heartbeat: 10, misses: 2, token: 'e' });
     await Promise.race([led(d), led(e)]);
-    await sleep(60);
+    // Two that claimed together settle within a beat or two: waited for, never timed.
+    await waitUntil(() => d.leader !== e.leader, { timeout: 3000 });
     assert.strictEqual(d.leader && e.leader, false, 'one leader');
     assert.strictEqual(d.leader || e.leader, true);
     d.release();

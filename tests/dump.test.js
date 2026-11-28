@@ -12,6 +12,7 @@ const syncom = require('../src/all/all.js');
 const { memory, memoryEngine } = require('../src/memory/memory.js');
 const { exportJSON, exportPages, importJSON, migrateStorage } = require('../src/dump/dump.js');
 const { SOURCE } = require('../src/symbols.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const schema = { entities: { Post: { index: ['kind'] }, Tag: {} } };
 const openAt = async (t, path, options = {}) => {
@@ -127,10 +128,10 @@ describe('dumps', () => {
     const foreign = { ...dump, schema: { version: 2, hash: 'other' } };
     await assert.rejects(importJSON(target, foreign), { code: 'ALX_ERR_SCHEMA_MISMATCH', given: 'other' });
     await importJSON(target, foreign, { force: true });
-    await assert.rejects(importJSON(target, { records: [{ id: 'y', data: {} }] }), TypeError);
-    await assert.rejects(importJSON(target, { records: [{ id: 'bad id', data: {} }] }), TypeError);
-    await assert.rejects(importJSON(target, dump, { mode: 'nope' }), TypeError);
-    await assert.rejects(exportJSON({}), TypeError);
+    await assert.rejects(importJSON(target, { records: [{ id: 'y', data: {} }] }), INVALID_ARGUMENT);
+    await assert.rejects(importJSON(target, { records: [{ id: 'bad id', data: {} }] }), INVALID_ARGUMENT);
+    await assert.rejects(importJSON(target, dump, { mode: 'nope' }), INVALID_ARGUMENT);
+    await assert.rejects(exportJSON({}), INVALID_ARGUMENT);
   });
 
   it('should copy a database with migrateStorage as the same node (its id and vector) or merge it into a new one', async (t2) => {
@@ -162,7 +163,7 @@ describe('dumps', () => {
     assert.deepStrictEqual(await fresh.get(ids[1]), await db.get(ids[1]));
     assert.strictEqual(await fresh.get(ids[0]), null);
     await db.close();
-    await assert.rejects(migrateStorage({ from: db, to: fresh, mode: 'nope' }), TypeError);
-    await assert.rejects(migrateStorage({ from: {}, to: fresh, mode: 'merge' }), TypeError);
+    await assert.rejects(migrateStorage({ from: db, to: fresh, mode: 'nope' }), INVALID_ARGUMENT);
+    await assert.rejects(migrateStorage({ from: {}, to: fresh, mode: 'merge' }), INVALID_ARGUMENT);
   });
 });

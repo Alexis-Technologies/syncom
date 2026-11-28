@@ -16,6 +16,7 @@ const {
 } = require('../src/schema/define.js');
 const { createLens } = require('../src/schema/lens.js');
 const { project, unproject, foldSet } = require('../src/schema/entity.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const standard = (validate) => ({ '~standard': { version: 1, vendor: 'test', validate } });
 const typeError = (message) => ({ name: 'ArgumentError', message });
@@ -499,7 +500,7 @@ describe('project, unproject, foldSet', () => {
       $type: 'Post',
     });
     assert.throws(() => unproject(def, 'text', 'Post'), /entity Post: the validator must return an object/);
-    assert.throws(() => unproject(def, null, 'Post'), TypeError);
+    assert.throws(() => unproject(def, null, 'Post'), INVALID_ARGUMENT);
   });
 
   it('should keep in a set the delta’s keys as validated plus the keys the record lacked', () => {

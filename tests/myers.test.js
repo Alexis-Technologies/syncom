@@ -7,6 +7,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { diff, patch } = require('../src/text/myers.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 describe('myers diff', () => {
   it('should give the hunks as splices in the before string, last first', () => {
@@ -75,6 +76,6 @@ describe('myers diff', () => {
     assert.deepStrictEqual(hunks, [[5, 3000, 'y'.repeat(3000)]]);
     assert.strictEqual(patch(a, hunks), b);
     assert.deepStrictEqual(diff('abc', 'xyz', { max: 1 }), [[0, 3, 'xyz']]);
-    assert.throws(() => diff('a', 1), TypeError);
+    assert.throws(() => diff('a', 1), INVALID_ARGUMENT);
   });
 });

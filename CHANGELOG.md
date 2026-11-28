@@ -2905,6 +2905,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **Tests assert what failed, and CI runs on three desktops** (the alexiskills review, E10; node-tooling-testing).
+  246 assertions that checked only `TypeError` — which a crash passes too — assert an `ArgumentError` with its code
+  (`tests/utils/errors.js` `INVALID_ARGUMENT`); two of them were `ALX_ERR_TYPE_IMMUTABLE` all along. A deferred
+  landing and a two-leader election are waited for (`waitUntil`), never timed with a fixed sleep. CI runs the suite
+  on macOS and Windows beside the Linux matrix (record ids are file names there, the lock is stale by pid), and
+  `pnpm test:types` compiles `tests/consumer/consumer.mts`, which imports every subpath by the package's name under
+  `nodenext` (`tests/package/consumer.test.js` holds it to `exports`).
 - **The skills are alexiskills 1.2.0** (`@alexify/metaskills` ^1.2.0, a devDependency), linked into `.claude/skills`
   by the `prepare` script in place of the six metarhia 1.0.5 skills the repository kept; what they said of syncom
   alone is in CLAUDE.md ("Conventions", "Release process"). 1.1.2 allows `for...of` and `for...in` in library `src/`:

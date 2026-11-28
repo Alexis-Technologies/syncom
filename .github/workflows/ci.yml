@@ -64,6 +64,26 @@ jobs:
           MONGODB_URL: mongodb://localhost:27017/?replicaSet=rs0
       - run: pnpm test:types
 
+  # The suite on the other desktops: record ids are file names on three platforms (macOS and Windows fold case by
+  # default), the lock is stale by pid, and the Electron guide targets both — what the Linux matrix cannot show.
+  # No coverage and no MongoDB service here: the matrix above holds those.
+  test-os:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
   # Node 24 only: the docs build exercises VitePress, not the package runtime,
   # so repeating it across the test matrix would just repeat the same work.
   docs:
@@ -119,7 +139,7 @@ jobs:
   ci-success:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [lint, test, docs, smoke-deno, smoke-bun]
+    needs: [lint, test, test-os, docs, smoke-deno, smoke-bun]
     if: always()
     steps:
       - name: Fail when a needed job failed, was cancelled or was skipped

@@ -10,6 +10,7 @@
 const { it } = require('node:test');
 const { memory } = require('../../src/memory/memory.js');
 const { createMesh, settle } = require('../utils/mesh.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const code = async (promise) => {
   try {
@@ -149,8 +150,8 @@ const runCollectionTests = (assert, createStorage) => {
     assert.strictEqual(await db.Post.count(), 1);
     assert.strictEqual(await db.Post.count({ slug: 'x' }), 0);
     // Not an array, not plain objects: the caller's mistake.
-    await assert.rejects(db.Post.bulkInsert({}), TypeError);
-    await assert.rejects(db.Post.bulkRemove('p1'), TypeError);
+    await assert.rejects(db.Post.bulkInsert({}), INVALID_ARGUMENT);
+    await assert.rejects(db.Post.bulkRemove('p1'), INVALID_ARGUMENT);
   });
 
   it('should name a record by its data: insert() takes the id field as the id, EXISTS for a live one, upsert() and insertIfAbsent() write by it', async (t2) => {
@@ -218,8 +219,8 @@ const runCollectionTests = (assert, createStorage) => {
       ['ALX_ERR_INVALID_ID', 'ALX_ERR_EXISTS'],
     );
     // The definition is checked: a separator outside the class, no fields.
-    await assert.rejects(db.addCollections({ Bad: { id: { fields: ['a'], separator: '|' } } }), TypeError);
-    await assert.rejects(db.addCollections({ Bad: { id: { fields: [] } } }), TypeError);
+    await assert.rejects(db.addCollections({ Bad: { id: { fields: ['a'], separator: '|' } } }), INVALID_ARGUMENT);
+    await assert.rejects(db.addCollections({ Bad: { id: { fields: [] } } }), INVALID_ARGUMENT);
   });
 
   it('should run fn over the record inside the queue in modify(fn) and write the difference: two in parallel compose, a counter field is FIELD_KIND, null deletes', async (t2) => {
@@ -402,11 +403,11 @@ const runCollectionTests = (assert, createStorage) => {
     assert.deepStrictEqual(rechecked, { matched: 4, written: 3 }, 'the moved one left out');
     assert.deepStrictEqual(await db.Post.select({ org: 'a' }).delete(), { matched: 3, written: 3 });
     assert.deepStrictEqual(await db.Post.select({ org: 'a' }).update({ x: 1 }), { matched: 0, written: 0 });
-    await assert.rejects(db.Post.select().modify('nope'), TypeError);
+    await assert.rejects(db.Post.select().modify('nope'), INVALID_ARGUMENT);
     // A view at a tag reads alone (the versions plugin's; the lean suite runs without it).
     if (db.plugins.includes('versions')) {
       await db.tag('t');
-      await assert.rejects(db.at('t').collection('Post').select().update({ a: 1 }), TypeError);
+      await assert.rejects(db.at('t').collection('Post').select().update({ a: 1 }), INVALID_ARGUMENT);
     }
   });
 
@@ -541,7 +542,7 @@ const runCollectionTests = (assert, createStorage) => {
     await settle([a, b]);
     assert.deepStrictEqual(await a.get(id), { title: 'back' });
     assert.deepStrictEqual(await b.get(id), await a.get(id));
-    await assert.rejects(a.delete(id, { data: 5 }), TypeError);
+    await assert.rejects(a.delete(id, { data: 5 }), INVALID_ARGUMENT);
     // Without data: as before.
     await a.delete(id);
     await settle([a, b]);
@@ -585,7 +586,7 @@ const runCollectionTests = (assert, createStorage) => {
       (await post.populate('tags')).map((doc) => doc && doc.n),
       ['t1', 't2', null],
     );
-    await assert.rejects(post.populate('plain'), TypeError);
+    await assert.rejects(post.populate('plain'), INVALID_ARGUMENT);
     assert.strictEqual(await post.tags[2].document(), null, 'never there');
     // A write through the Document keeps the field a Reference.
     const t3 = await db.Tag.insert({ n: 't3' });
@@ -605,8 +606,8 @@ const runCollectionTests = (assert, createStorage) => {
     assert.deepStrictEqual(rows[0].tags, [{ id: t3.id, n: 't3', $type: 'Tag' }]);
     assert.strictEqual(rows[0].author, null);
     assert.strictEqual(rows[0].plain, author.id);
-    assert.throws(() => db.Post.select().populate(['plain']), TypeError);
-    assert.throws(() => db.Post.select().populate([]), TypeError);
+    assert.throws(() => db.Post.select().populate(['plain']), INVALID_ARGUMENT);
+    assert.throws(() => db.Post.select().populate([]), INVALID_ARGUMENT);
     // Derived from the schema's relations.
     const memo = await db.Memo.insert({ author: t1.id, tags: [t1.id], title: 'm' });
     assert.strictEqual(memo.author.id, t1.id);
@@ -659,10 +660,10 @@ const runCollectionTests = (assert, createStorage) => {
     const other = await db.document(await db.insert({ title: 'x' }));
     assert.strictEqual(other.shout, undefined);
     // A name a Document or a Collection answers to already is refused where the definition is taken.
-    await assert.rejects(db.addCollections({ Bad: { methods: { save() {} } } }), TypeError);
-    await assert.rejects(db.addCollections({ Bad: { methods: { id() {} } } }), TypeError);
-    await assert.rejects(db.addCollections({ Bad: { statics: { on() {} } } }), TypeError);
-    await assert.rejects(db.addCollections({ Bad: { methods: { x: 1 } } }), TypeError);
+    await assert.rejects(db.addCollections({ Bad: { methods: { save() {} } } }), INVALID_ARGUMENT);
+    await assert.rejects(db.addCollections({ Bad: { methods: { id() {} } } }), INVALID_ARGUMENT);
+    await assert.rejects(db.addCollections({ Bad: { statics: { on() {} } } }), INVALID_ARGUMENT);
+    await assert.rejects(db.addCollections({ Bad: { methods: { x: 1 } } }), INVALID_ARGUMENT);
     await assert.rejects(
       createStorage(t2, 'B', { fsi: memory(), schema: { entities: { P: { statics: { select() {} } } } } }),
       TypeError,
@@ -853,7 +854,7 @@ const runCollectionTests = (assert, createStorage) => {
     const inserted = await db.Post.bulkInsert(rows);
     await db.log.flush();
     await assert.rejects(db.Post.remove({ status: 'old' }), /takes \{ purge, actor \} and nothing else/);
-    await assert.rejects(db.Post.remove(5), TypeError);
+    await assert.rejects(db.Post.remove(5), INVALID_ARGUMENT);
     assert.strictEqual(await db.Post.count(), 600, 'nothing removed by a refused call');
     logWrites.length = 0;
     assert.deepStrictEqual(await db.Post.remove({ purge: true }), { removed: 600 });
@@ -876,15 +877,15 @@ const runCollectionTests = (assert, createStorage) => {
       return out;
     };
     await assert.rejects(db.Post.bulkInsert(rows(10_001)), /at most 10000 rows in one transaction/);
-    await assert.rejects(db.Post.bulkUpsert(rows(10_001)), TypeError);
-    await assert.rejects(db.Post.bulkRemove(new Array(10_001).fill('x')), TypeError);
+    await assert.rejects(db.Post.bulkUpsert(rows(10_001)), INVALID_ARGUMENT);
+    await assert.rejects(db.Post.bulkRemove(new Array(10_001).fill('x')), INVALID_ARGUMENT);
     assert.strictEqual(await db.Post.count(), 0, 'nothing landed');
     // Two batches within the bound: 10 002 records; a write by query over them all is refused, a limited one is not.
     await db.Post.bulkInsert(rows(5001));
     await db.Post.bulkInsert(rows(5001));
     assert.strictEqual(await db.Post.count(), 10_002);
     await assert.rejects(db.Post.select().update({ seen: true }), /10002 matches, at most 10000/);
-    await assert.rejects(db.Post.select().delete(), TypeError);
+    await assert.rejects(db.Post.select().delete(), INVALID_ARGUMENT);
     assert.strictEqual(await db.Post.select({ seen: true }).count(), 0, 'nothing landed');
     assert.deepStrictEqual(await db.Post.select({ i: 7 }).update({ seen: true }), { matched: 2, written: 2 });
     assert.deepStrictEqual(await db.Post.select().limit(10_000).delete(), { matched: 10_000, written: 10_000 });
@@ -921,8 +922,8 @@ const runCollectionTests = (assert, createStorage) => {
     assert.strictEqual(await fsi.exists('/stray', 'thesis.docx'), true, 'left as it was');
     await fsi.write('/loose/data', 'x.json', '{}');
     await assert.rejects(dropDatabase('/loose', { fsi }), /no database at/);
-    await assert.rejects(dropDatabase('', { fsi }), TypeError);
-    await assert.rejects(dropDatabase(path, { fsi, engine: db.engine }), TypeError);
+    await assert.rejects(dropDatabase('', { fsi }), INVALID_ARGUMENT);
+    await assert.rejects(dropDatabase(path, { fsi, engine: db.engine }), INVALID_ARGUMENT);
   });
 
   it('should read many records in one call with findByIds(): live ones of the collection, by id', async (t2) => {
@@ -954,7 +955,7 @@ const runCollectionTests = (assert, createStorage) => {
     assert.deepStrictEqual(found.get(ids[2]), { i: 2, $type: 'Post' });
     assert.ok(reads <= 4, `one read of the engine for the ones not cached (${reads})`);
     assert.deepStrictEqual(await db.Post.findByIds([]), new Map());
-    await assert.rejects(db.Post.findByIds('x'), TypeError);
+    await assert.rejects(db.Post.findByIds('x'), INVALID_ARGUMENT);
     // A copy: editing it changes nothing.
     found.get(ids[0]).i = 99;
     assert.deepStrictEqual(await db.Post.get(ids[0]), { i: 0, $type: 'Post' });
@@ -1082,7 +1083,7 @@ const runCollectionTests = (assert, createStorage) => {
     assert.ok(Object.isFrozen(db.collections));
     assert.deepStrictEqual(Object.keys(before), ['Post'], 'the object handed out before is as it was');
     assert.deepStrictEqual(await db.get(id), { kind: 'k', title: 'x', $type: 'Post' });
-    assert.throws(() => db.removeCollection('Post'), TypeError);
+    assert.throws(() => db.removeCollection('Post'), INVALID_ARGUMENT);
     // Defined again: indexed again, from the records.
     await db.addCollections({ Post: { index: ['kind'] } });
     assert.strictEqual(await db.Post.count({ kind: 'k' }), 1);

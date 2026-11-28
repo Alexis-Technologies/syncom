@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const { createDatabase } = require('../src/index.js');
 const { text } = require('../src/text/text.js');
 const { memory } = require('../src/memory/memory.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openMemory = async (t, options = {}) => {
   const storage = await createDatabase({
@@ -51,9 +52,9 @@ describe('a write made at once', () => {
     const outOfRange = storage.splice(id, 'body', 99, 0, 'y');
     assert.ok(outOfRange instanceof Promise);
     await assert.rejects(outOfRange, { code: 'ALX_ERR_OUT_OF_RANGE' });
-    await assert.rejects(storage.splice(id, 'body', 0, 0, 42), TypeError);
+    await assert.rejects(storage.splice(id, 'body', 0, 0, 42), INVALID_ARGUMENT);
     await assert.rejects(storage.inc(id, 'title', 1), { code: 'ALX_ERR_FIELD_KIND' });
-    await assert.rejects(storage.setAt(id, 'body', -1, 'z'), TypeError);
+    await assert.rejects(storage.setAt(id, 'body', -1, 'z'), INVALID_ARGUMENT);
     assert.strictEqual(storage.log.next, next + 1, 'nothing appended for any of them');
     assert.deepStrictEqual(heard, ['splice']);
   });

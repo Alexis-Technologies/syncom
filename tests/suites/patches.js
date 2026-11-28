@@ -7,6 +7,7 @@
 
 const { it } = require('node:test');
 const { createMesh, settle } = require('../utils/mesh.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
@@ -158,7 +159,7 @@ const runPatchTests = (assert, createStorage) => {
     assert.ok(ops > 0);
     assert.deepStrictEqual(await a.get(id), { title: 'a', n: 1 });
     assert.ok((await a.history(id, { limit: Infinity })).versions.length > before);
-    await assert.rejects(() => a.restore(id), TypeError);
+    await assert.rejects(() => a.restore(id), INVALID_ARGUMENT);
     await assert.rejects(() => a.restore(id, { tag: 'nope' }), { code: 'ALX_ERR_TAG_NOT_FOUND' });
     assert.strictEqual(await a.restore(id, a.log.lastEventId), 0, 'nothing to do');
   });

@@ -13,6 +13,7 @@ const { sync } = require('../src/sync/sync.js');
 const { memory } = require('../src/memory/memory.js');
 const { createMesh, settle, prng } = require('./utils/mesh.js');
 const { PREPEND_MAX } = require('../src/text/kind.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openMemory = (path, fsi = memory(), options = {}) =>
   createDatabase({ path, fsi, logger: false, lock: false, plugins: [text, sync], ...options });
@@ -38,7 +39,7 @@ describe('text handle', () => {
     // Refused at once: nothing changed, nothing to log.
     assert.throws(() => handle.insert(99, 'x'), { code: 'ALX_ERR_OUT_OF_RANGE' });
     assert.throws(() => handle.delete(0, 99), { code: 'ALX_ERR_OUT_OF_RANGE' });
-    assert.throws(() => handle.insert(0, 42), TypeError);
+    assert.throws(() => handle.insert(0, 42), INVALID_ARGUMENT);
     await assert.rejects(
       storage.transact((tx) => tx.openText(id, 'body')),
       TypeError,
@@ -169,7 +170,7 @@ describe('text handle', () => {
     );
     await handle.flush();
     assert.deepStrictEqual(await storage.spans(b, 'body'), expected, 'and is logged so');
-    assert.throws(() => handle.applyDelta([{ insert: 7 }]), TypeError);
+    assert.throws(() => handle.applyDelta([{ insert: 7 }]), INVALID_ARGUMENT);
     await handle.close();
     await storage.close();
   });
@@ -260,7 +261,7 @@ describe('text handle', () => {
     const logger = { warn: (entry) => warnings.push(entry.event), error: () => {}, info: () => {}, debug: () => {} };
     const storage = await openMemory('/window', memory(), { defer: 5, logger });
     const id = await storage.insert({ title: 'doc' });
-    await assert.rejects(storage.openText(id, 'body', { window: -1 }), TypeError);
+    await assert.rejects(storage.openText(id, 'body', { window: -1 }), INVALID_ARGUMENT);
     const handle = await storage.openText(id, 'body');
     handle.observe(() => {
       throw new Error('an observer that throws');
@@ -596,8 +597,8 @@ describe('text handle', () => {
     const handle = await storage.openText(id, 'body', { window: 60_000 });
     handle.insert(0, 'abc');
     assert.throws(() => handle.applyDelta([{ insert: 'X' }, { retain: 99 }]), { code: 'ALX_ERR_OUT_OF_RANGE' });
-    assert.throws(() => handle.applyDelta([{ insert: 'X' }, { retain: 0 }]), TypeError);
-    assert.throws(() => handle.applyDelta([{ insert: 'X' }, { insert: { embed: { type: 7 } } }]), TypeError);
+    assert.throws(() => handle.applyDelta([{ insert: 'X' }, { retain: 0 }]), INVALID_ARGUMENT);
+    assert.throws(() => handle.applyDelta([{ insert: 'X' }, { insert: { embed: { type: 7 } } }]), INVALID_ARGUMENT);
     assert.strictEqual(handle.toString(), 'abc', 'nothing of a refused delta');
     handle.applyDelta([{ retain: 3 }, { insert: 'd', attributes: { bold: true } }]);
     assert.strictEqual(handle.toString(), 'abcd');

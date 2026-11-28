@@ -6,6 +6,7 @@
 // evidence, and a tag survives a reopen.
 
 const { it } = require('node:test');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const SECRET = 'SSN-123-45-6789';
 
@@ -91,12 +92,12 @@ const runTagTests = (assert, createStorage) => {
     assert.deepStrictEqual(await upgraded.Post.get(post.id, { at: { tag: 'before' } }), { name: 'x', $type: 'Post' });
     // Names and codes.
     await assert.rejects(() => storage.tag('v1'), { name: 'SyncomError', code: 'ALX_ERR_TAG_EXISTS', tag: 'v1' });
-    await assert.rejects(() => storage.tag('bad name!'), TypeError);
-    await assert.rejects(() => storage.tag(''), TypeError);
+    await assert.rejects(() => storage.tag('bad name!'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.tag(''), INVALID_ARGUMENT);
     assert.throws(() => storage.at('nope'), { name: 'SyncomError', code: 'ALX_ERR_TAG_NOT_FOUND', tag: 'nope' });
-    assert.throws(() => storage.at(5), TypeError);
+    assert.throws(() => storage.at(5), INVALID_ARGUMENT);
     await assert.rejects(() => storage.untag('nope'), { code: 'ALX_ERR_TAG_NOT_FOUND' });
-    await assert.rejects(() => storage.untag(5), TypeError);
+    await assert.rejects(() => storage.untag(5), INVALID_ARGUMENT);
     await assert.rejects(() => storage.get(kept, { at: { tag: 'nope' } }), { code: 'ALX_ERR_TAG_NOT_FOUND' });
     await assert.rejects(() => storage.get(kept, { at: { tag: 5 } }), { code: 'ALX_ERR_INVALID_VERSION' });
   });
@@ -406,7 +407,7 @@ const runTagTests = (assert, createStorage) => {
     assert.strictEqual(await posts.get(note.id), null, 'another collection');
     assert.strictEqual(await posts.get('nope'), null);
     assert.deepStrictEqual(await view.collection('Note').get(note.id), { text: 'x', $type: 'Note' });
-    assert.throws(() => view.collection('Nope'), TypeError);
+    assert.throws(() => view.collection('Nope'), INVALID_ARGUMENT);
     assert.throws(() => posts.select().watch(() => {}), /does not change/);
     assert.throws(() => posts.select({ $text: 'x' }), {
       name: 'ArgumentError',

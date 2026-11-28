@@ -9,6 +9,7 @@ const syncom = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { createPresence, MAX_KEYS } = require('../src/presence/presence.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -165,8 +166,7 @@ describe('presence', () => {
     await assert.rejects(() => pa.set('x'), { code: 'ALX_ERR_PRESENCE_SIZE' });
     // Expiry: a state not renewed goes; this node's renews itself. Nothing reached the log.
     // A sweep runs every timeout / 2: a state goes within 1.5 timeouts of its stamp — waited for, not timed.
-    await wait(450);
-    await waitUntil(() => pb.nodes().length === 0);
+    await waitUntil(() => pb.nodes().length === 0 && updates.length > 2, { timeout: 5000 });
     assert.deepStrictEqual(pb.nodes(), [], 'expired on b');
     assert.deepStrictEqual(pa.local, { name: 'ada', cursor: 4 }, 'renewed on a');
     assert.ok(updates.length > 2, 'renewals announced');
@@ -190,13 +190,13 @@ describe('presence', () => {
     assert.deepStrictEqual(pb.encode([b.nodeId]).s, []);
     await pb.destroy();
     assert.deepStrictEqual(pb.nodes(), []);
-    await assert.rejects(() => pb.set({ x: 1 }), TypeError);
+    await assert.rejects(() => pb.set({ x: 1 }), INVALID_ARGUMENT);
     assert.deepStrictEqual(await pb.apply(fourth), { applied: 0, stale: 0, forged: 0, unsigned: 0, refused: 0 });
     // Options.
-    assert.throws(() => createPresence(a, { timeout: 0 }), TypeError);
-    assert.throws(() => createPresence(a, { scope: 7 }), TypeError);
-    assert.throws(() => createPresence({}), TypeError);
-    assert.throws(() => a.sync.presence({}), TypeError);
+    assert.throws(() => createPresence(a, { timeout: 0 }), INVALID_ARGUMENT);
+    assert.throws(() => createPresence(a, { scope: 7 }), INVALID_ARGUMENT);
+    assert.throws(() => createPresence({}), INVALID_ARGUMENT);
+    assert.throws(() => a.sync.presence({}), INVALID_ARGUMENT);
   });
 
   it('should carry presence over a hub: fan-out to the room but the sender, a newcomer handed the room, a leave reaching everyone, forgery and another scope refused', async (t2) => {

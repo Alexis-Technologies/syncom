@@ -8,6 +8,7 @@
 const { it } = require('node:test');
 const { settle, waitUntil } = require('../utils/mesh.js');
 const { createSigner, forge, tamper } = require('../utils/signed.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const nothing = {
   applied: 0,
@@ -164,8 +165,8 @@ const runSignatureTests = (assert, createStorage) => {
       name: 'ArgumentError',
       message: new RegExp(`nests deeper than ${MAX_JSON_DEPTH} levels`),
     });
-    await assert.rejects(() => verifying.update('r1', { d: deep(MAX_JSON_DEPTH) }), TypeError);
-    await assert.rejects(() => verifying.add('r1', 'tags', [deep(MAX_JSON_DEPTH)]), TypeError);
+    await assert.rejects(() => verifying.update('r1', { d: deep(MAX_JSON_DEPTH) }), INVALID_ARGUMENT);
+    await assert.rejects(() => verifying.add('r1', 'tags', [deep(MAX_JSON_DEPTH)]), INVALID_ARGUMENT);
     const id = await verifying.insert({ d: deep(MAX_JSON_DEPTH - 1) });
     await verifying.add(id, 'tags', [deep(MAX_JSON_DEPTH - 1)]);
     assert.strictEqual(changes.length, 2);
@@ -196,7 +197,7 @@ const runSignatureTests = (assert, createStorage) => {
       name: 'ArgumentError',
       message: "createDatabase({ sync }): signatures must be 'verify', 'require' or false",
     });
-    await assert.rejects(() => createStorage(t2, 'bad2', { sync: { signatures: true } }), TypeError);
+    await assert.rejects(() => createStorage(t2, 'bad2', { sync: { signatures: true } }), INVALID_ARGUMENT);
   });
 
   it('should announce a hosted push with refused signatures; a require host refuses a keyless hello', async (t2) => {

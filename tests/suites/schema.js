@@ -7,6 +7,7 @@
 const { it } = require('node:test');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
 const { MemoryLink } = require('../utils/memory-link.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
 const standard = (validate) => ({ '~standard': { version: 1, vendor: 'test', validate } });
@@ -303,7 +304,7 @@ const runSchemaTests = (assert, createStorage) => {
     await assert.rejects(() => storage.check('Post', {}), invalid('Post'));
     assert.deepStrictEqual(await storage.check('Bare', { x: 1 }), { x: 1 });
     await assert.rejects(() => storage.check('Nope', {}), { name: 'ArgumentError', message: 'Unknown entity Nope' });
-    await assert.rejects(() => storage.check('Post', 'text'), TypeError);
+    await assert.rejects(() => storage.check('Post', 'text'), INVALID_ARGUMENT);
     assert.deepStrictEqual(await storage.list(), []);
   });
 
@@ -319,13 +320,19 @@ const runSchemaTests = (assert, createStorage) => {
       code: 'ALX_ERR_TYPE_IMMUTABLE',
       message: `Record ${post.id} is a Post; $type is immutable`,
     });
-    await assert.rejects(() => storage.update(post.id, { $type: 'Tag' }), TypeError);
-    await assert.rejects(() => storage.Tag.set(post.id, { name: 'x' }), TypeError);
+    await assert.rejects(() => storage.update(post.id, { $type: 'Tag' }), {
+      name: 'DataError',
+      code: 'ALX_ERR_TYPE_IMMUTABLE',
+    });
+    await assert.rejects(() => storage.Tag.set(post.id, { name: 'x' }), {
+      name: 'DataError',
+      code: 'ALX_ERR_TYPE_IMMUTABLE',
+    });
     await assert.rejects(() => storage.Post.update(post.id, { $type: 'Post' }), {
       name: 'ArgumentError',
       message: '$type is immutable; update() may not name it',
     });
-    await assert.rejects(() => storage.Post.set(post.id, 'text'), TypeError);
+    await assert.rejects(() => storage.Post.set(post.id, 'text'), INVALID_ARGUMENT);
     assert.deepStrictEqual(await storage.get(post.id), { title: 'b', n: 1, $type: 'Post' });
     // A record outside any collection may join one; a deleted one may be reborn in another.
     const loose = await storage.insert({ n: 1 });
@@ -1428,8 +1435,8 @@ const runSchemaTests = (assert, createStorage) => {
     );
     const kept = await createStorage(t2, 'G10', { schema: { ahead: 'hold' }, sync: { retention: { ops: 0 } } });
     assert.strictEqual(kept.schemaInfo.held, null, "retention.ops 0 keeps everything, so 'hold' is fine");
-    await assert.rejects(() => e.migrate({ entities: 'Post' }), TypeError);
-    await assert.rejects(() => e.migrate({ batch: 0 }), TypeError);
+    await assert.rejects(() => e.migrate({ entities: 'Post' }), INVALID_ARGUMENT);
+    await assert.rejects(() => e.migrate({ batch: 0 }), INVALID_ARGUMENT);
     assert.deepStrictEqual(
       await a.migrate(),
       { migrated: 0, counters: 0, sets: 0, lists: 0, texts: 0, trees: 0 },

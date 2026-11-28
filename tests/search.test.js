@@ -6,6 +6,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createSearch, normalize, trigrams } = require('../src/search/search.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const ids = (hits) => hits.map((hit) => hit.id);
 
@@ -104,9 +105,9 @@ describe('search: the index', () => {
       name: 'ArgumentError',
       message: 'createSearch({ minOverlap }): minOverlap must be a number between 0 and 1',
     });
-    assert.throws(() => createSearch({ minOverlap: 2 }), TypeError);
-    assert.throws(() => createSearch({ minOverlap: -0.1 }), TypeError);
-    assert.throws(() => createSearch({ minOverlap: NaN }), TypeError);
+    assert.throws(() => createSearch({ minOverlap: 2 }), INVALID_ARGUMENT);
+    assert.throws(() => createSearch({ minOverlap: -0.1 }), INVALID_ARGUMENT);
+    assert.throws(() => createSearch({ minOverlap: NaN }), INVALID_ARGUMENT);
   });
 });
 

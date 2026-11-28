@@ -9,6 +9,7 @@ const path = require('node:path');
 const { directoryExists } = require('../src/utils.js');
 const syncom = require('../src/all/all.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const mockSchema = {
   entities: {
@@ -587,8 +588,8 @@ describe('Storage: records, integrity and options', () => {
       code: 'ALX_ERR_NOT_FOUND',
       message: /not found/,
     });
-    await assert.rejects(() => storage.swap(id, 'x', { a: 0 }), TypeError);
-    await assert.rejects(() => storage.swap(id, { a: 1 }, null), TypeError);
+    await assert.rejects(() => storage.swap(id, 'x', { a: 0 }), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.swap(id, { a: 1 }, null), INVALID_ARGUMENT);
     assert.strictEqual(storage.log.length, 2, 'the losing swaps wrote nothing');
   });
 
@@ -622,7 +623,7 @@ describe('Storage: records, integrity and options', () => {
       TypeError,
     );
     assert.throws(() => syncom.createDatabase(`${tempDir}-bad`), TypeError, 'a path alone is not options');
-    assert.throws(() => syncom.createDatabase(null), TypeError);
+    assert.throws(() => syncom.createDatabase(null), INVALID_ARGUMENT);
   });
 
   it(

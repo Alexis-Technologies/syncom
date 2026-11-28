@@ -6,6 +6,7 @@
 
 const { it } = require('node:test');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 
@@ -100,7 +101,7 @@ const runHistoryTests = (assert, createStorage) => {
     assert.deepStrictEqual([two.complete, two.exact], [false, true]);
     assert.strictEqual((await storage.history(id, { limit: Infinity })).versions.length, 13);
     // Arguments and codes.
-    await assert.rejects(() => storage.history(id, { limit: 0 }), TypeError);
+    await assert.rejects(() => storage.history(id, { limit: 0 }), INVALID_ARGUMENT);
     await assert.rejects(() => storage.get(id, { at: true }), { name: 'DataError', code: 'ALX_ERR_INVALID_VERSION' });
     await assert.rejects(() => storage.get(id, { at: 'no-dot' }), { code: 'ALX_ERR_INVALID_VERSION' });
     await assert.rejects(() => storage.get(id, { at: -1 }), { code: 'ALX_ERR_INVALID_VERSION' });
@@ -447,8 +448,8 @@ const runHistoryTests = (assert, createStorage) => {
     );
     const first = page.versions[page.versions.length - 1].eventId;
     assert.deepStrictEqual((await storage.history(id, { limit: 10, before: first })).versions, []);
-    await assert.rejects(() => storage.history(id, { before: 7 }), TypeError);
-    await assert.rejects(() => storage.history(id, { before: { vector: {} } }), TypeError);
+    await assert.rejects(() => storage.history(id, { before: 7 }), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.history(id, { before: { vector: {} } }), INVALID_ARGUMENT);
   });
 };
 

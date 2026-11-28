@@ -12,6 +12,7 @@ const { isSharedLog } = require('../src/sync/shared-log.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -121,7 +122,7 @@ describe('Hosting limits', () => {
       name: 'ArgumentError',
       message: 'unit({ meta }): meta must be an object',
     });
-    assert.throws(() => host.sync.unit({ meta: [] }), TypeError);
+    assert.throws(() => host.sync.unit({ meta: [] }), INVALID_ARGUMENT);
     const meta = { rateLimit: { limit: 5 } };
     const unit = host.sync.unit({ access: 'public', meta, limits: { opsPerPush: undefined } });
     for (const name of ['hello', 'push', 'snapshot', 'changes']) {

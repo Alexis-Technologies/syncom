@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { inspect, anonymize } = require('../src/inspect/inspect.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 describe('inspect', () => {
   it('should lay a record out by field and kind with its log in inspect(), and keep the shape and hash every string in anonymize()', async (t) => {
@@ -96,7 +97,7 @@ describe('inspect', () => {
     const hidden = await inspect(storage, sealed);
     assert.deepStrictEqual([hidden.encrypted, hidden.alive, hidden.data, hidden.log], [true, true, { secret: 1 }, []]);
     await assert.rejects(() => inspect(storage, 'bad id!'), { code: 'ALX_ERR_INVALID_ID' });
-    await assert.rejects(() => inspect({}, id), TypeError);
+    await assert.rejects(() => inspect({}, id), INVALID_ARGUMENT);
     // anonymize: the shape stays, every string and every key is a stable hash, nothing else touched.
     const page = await storage.snapshot();
     const copy = anonymize(page, { salt: 'bug-42', keys: false });
@@ -119,8 +120,8 @@ describe('inspect', () => {
     assert.strictEqual(JSON.stringify(keyed).includes('example.com'), false);
     // No salt given: a fresh one each call, so two copies cannot be lined up.
     assert.notStrictEqual(anonymize('ada'), anonymize('ada'));
-    assert.throws(() => anonymize({ f: () => 1 }), TypeError);
-    assert.throws(() => anonymize('x', { salt: 7 }), TypeError);
+    assert.throws(() => anonymize({ f: () => 1 }), INVALID_ARGUMENT);
+    assert.throws(() => anonymize('x', { salt: 7 }), INVALID_ARGUMENT);
   });
 
   it('should suggest through indexAdvisor() the indexes the queries asked for and no index served', async (t) => {
@@ -154,7 +155,7 @@ describe('inspect', () => {
     advisor.stop();
     await storage.Task.select({ done: false }).fetch();
     assert.strictEqual(advisor.suggest().length, 2);
-    assert.throws(() => indexAdvisor({}), TypeError);
+    assert.throws(() => indexAdvisor({}), INVALID_ARGUMENT);
     // Defined as suggested, the plan is served.
     await storage.addCollections({ Note: { index: [['boardId', 'rank']] } });
     assert.strictEqual(storage.Note.select({ boardId: 'b0' }).order('rank').explain().sortedByIndex, true);

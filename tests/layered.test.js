@@ -13,6 +13,7 @@ const { memory } = require('../src/memory/memory.js');
 const { layered } = require('../src/layered/layered.js');
 const { runFsiTests } = require('./suites/fsi.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 // The five functions over a memory backend, with what the test adds.
 const over = (inner, extra = {}) => ({
@@ -188,7 +189,7 @@ describe('layered backends', () => {
     await fsi.write('d', 'c.json', '3');
     await fsi.flush();
     assert.strictEqual(await bottom.read('d', 'c.json'), '3');
-    assert.throws(() => layered([memory()], { onError: 1 }), TypeError);
+    assert.throws(() => layered([memory()], { onError: 1 }), INVALID_ARGUMENT);
   });
 
   it('should land an append on every layer, copy a file only below up first, and have no append unless every layer has it', async () => {

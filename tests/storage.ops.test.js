@@ -12,6 +12,7 @@ const path = require('node:path');
 const syncom = require('../src/all/all.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { openGroups } = require('./utils/groups.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -129,8 +130,8 @@ describe('Storage replication model', () => {
 
     await assert.rejects(() => storage.update(id, { hits: 1 }), /counter; use inc\(\)/);
     await assert.rejects(() => storage.inc(id, 'name', 1), /register; use update\(\)/);
-    await assert.rejects(() => storage.inc(id, 'hits', 'x'), TypeError);
-    await assert.rejects(() => storage.inc(id, 7), TypeError);
+    await assert.rejects(() => storage.inc(id, 'hits', 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.inc(id, 7), INVALID_ARGUMENT);
 
     const record = await storage.document(id);
     await record.inc('hits', -1);
@@ -170,11 +171,11 @@ describe('Storage replication model', () => {
     await storage.inc(id, 'hits');
     await assert.rejects(() => storage.remove(id, 'hits', ['x']), /counter; use inc\(\)/);
     // Arguments.
-    await assert.rejects(() => storage.add(id, 7, ['x']), TypeError);
-    await assert.rejects(() => storage.add(id, 'tags', 'x'), TypeError);
-    await assert.rejects(() => storage.add(id, 'tags', []), TypeError);
-    await assert.rejects(() => storage.add(id, 'tags', [undefined]), TypeError);
-    await assert.rejects(() => storage.remove(id, 'tags', [() => 1]), TypeError);
+    await assert.rejects(() => storage.add(id, 7, ['x']), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.add(id, 'tags', 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.add(id, 'tags', []), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.add(id, 'tags', [undefined]), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.remove(id, 'tags', [() => 1]), INVALID_ARGUMENT);
     // Through a live Record, which follows along.
     const record = await storage.document(id);
     await record.add('tags', ['docs']);
@@ -261,14 +262,14 @@ describe('Storage replication model', () => {
     await storage.add(id, 'tags', ['t']);
     await assert.rejects(() => storage.splice(id, 'tags', 0, 0, ['x']), /set; use add\(\) or remove\(\)/);
     // Arguments.
-    await assert.rejects(() => storage.splice(id, 7, 0, 0, 'x'), TypeError);
-    await assert.rejects(() => storage.splice(id, 'body', -1, 0, 'x'), TypeError);
-    await assert.rejects(() => storage.splice(id, 'body', 0, -1, 'x'), TypeError);
-    await assert.rejects(() => storage.splice(id, 'body', 0, 0, 5), TypeError);
-    await assert.rejects(() => storage.splice(id, 'body', 0, 0), TypeError);
-    await assert.rejects(() => storage.splice(id, 'body', 0, 0, ''), TypeError);
-    await assert.rejects(() => storage.push(id, 'items', [undefined]), TypeError);
-    await assert.rejects(() => storage.push(id, 'items', [() => 1]), TypeError);
+    await assert.rejects(() => storage.splice(id, 7, 0, 0, 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.splice(id, 'body', -1, 0, 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.splice(id, 'body', 0, -1, 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.splice(id, 'body', 0, 0, 5), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.splice(id, 'body', 0, 0), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.splice(id, 'body', 0, 0, ''), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.push(id, 'items', [undefined]), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.push(id, 'items', [() => 1]), INVALID_ARGUMENT);
     // Through a live Record, which follows along.
     const record = await storage.document(id);
     await record.splice('body', 0, 1, 'H');
@@ -313,8 +314,8 @@ describe('Storage replication model', () => {
     await assert.rejects(() => storage.updateText(id, 'title', 'x'), /register; use update\(\)/);
     await storage.push(id, 'items', [1]);
     await assert.rejects(() => storage.updateText(id, 'items', 'x'), /list; use splice\(\), push/);
-    await assert.rejects(() => storage.updateText(id, 7, 'x'), TypeError);
-    await assert.rejects(() => storage.updateText(id, 'body', 5), TypeError);
+    await assert.rejects(() => storage.updateText(id, 7, 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.updateText(id, 'body', 5), INVALID_ARGUMENT);
     await assert.rejects(() => storage.updateText('bad id!', 'body', 'x'), { code: 'ALX_ERR_INVALID_ID' });
     // Through a live Record; a reset frees the field as for any kind.
     const record = await storage.document(id);
@@ -379,12 +380,12 @@ describe('Storage replication model', () => {
       index: 0,
       count: 99,
     });
-    await assert.rejects(() => storage.mark(id, 'body', 3, 2, 'bold', true), TypeError);
-    await assert.rejects(() => storage.mark(id, 'body', 0, 1, 'bold', true, { expand: 'sideways' }), TypeError);
-    await assert.rejects(() => storage.mark(id, 'body', 0, 1, '', true), TypeError);
-    await assert.rejects(() => storage.mark(id, 'body', 0, 1, 'bold', undefined), TypeError);
-    await assert.rejects(() => storage.unmarkById(id, 'body', 'not a mark id'), TypeError);
-    await assert.rejects(() => storage.unmark(id, 'body', 'not a range'), TypeError);
+    await assert.rejects(() => storage.mark(id, 'body', 3, 2, 'bold', true), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.mark(id, 'body', 0, 1, 'bold', true, { expand: 'sideways' }), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.mark(id, 'body', 0, 1, '', true), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.mark(id, 'body', 0, 1, 'bold', undefined), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.unmarkById(id, 'body', 'not a mark id'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.unmark(id, 'body', 'not a range'), INVALID_ARGUMENT);
     await storage.push(id, 'items', [1]);
     await assert.rejects(() => storage.mark(id, 'items', 0, 1, 'bold', true), /list; use splice\(\), push/);
     await storage.update(id, { title: 'plain' });
@@ -529,8 +530,8 @@ describe('Storage replication model', () => {
     await assert.rejects(() => storage.insertEmbed(id, 'title', 0, { type: 'p' }), { code: 'ALX_ERR_FIELD_KIND' });
     // A slot enters with its marker alone: not through splice, push or updateText — which keeps the ones it keeps.
     await assert.rejects(() => storage.splice(id, 'body', 0, 0, E), /insertEmbed\(\) or splitBlock\(\)/);
-    await assert.rejects(() => storage.push(id, 'body', `x${E}`), TypeError);
-    await assert.rejects(() => storage.updateText(id, 'body', `${E}${E}hello`), TypeError);
+    await assert.rejects(() => storage.push(id, 'body', `x${E}`), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.updateText(id, 'body', `${E}${E}hello`), INVALID_ARGUMENT);
     const body = (await storage.get(id)).body;
     await storage.updateText(id, 'body', body.replace('world', 'there'));
     assert.strictEqual((await storage.get(id)).body, `${E}he${E}llo there`);
@@ -548,9 +549,9 @@ describe('Storage replication model', () => {
     ]) {
       await assert.rejects(() => storage.splitBlock(id, 'body', 0, bad), TypeError, JSON.stringify(bad));
     }
-    await assert.rejects(() => storage.joinBlock(id, 'body', -1), TypeError);
-    await assert.rejects(() => storage.updateBlock(id, 7, 0, { type: 'p' }), TypeError);
-    await assert.rejects(() => storage.block(id, 'body', 1.5), TypeError);
+    await assert.rejects(() => storage.joinBlock(id, 'body', -1), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.updateBlock(id, 7, 0, { type: 'p' }), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.block(id, 'body', 1.5), INVALID_ARGUMENT);
     // Compacted and restored, the markers stay with the slots; a hand-made slot without a marker reads as an embed of none.
     await storage.splitBlock(id, 'body', 6, { type: 'paragraph' });
     const spans = await storage.spans(id, 'body');
@@ -615,8 +616,8 @@ describe('Storage replication model', () => {
     assert.strictEqual(await storage.index(id, 'body', before), null);
     assert.strictEqual(await storage.cursor(id, 'body', 0), null);
     assert.strictEqual(await storage.cursor(id, 'n', 0), null);
-    await assert.rejects(() => storage.index(id, 'body', 'nope'), TypeError);
-    await assert.rejects(() => storage.cursor(id, 'body', 0, { side: 'left' }), TypeError);
+    await assert.rejects(() => storage.index(id, 'body', 'nope'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.cursor(id, 'body', 0, { side: 'left' }), INVALID_ARGUMENT);
     const record = await storage.document(id);
     await record.updateText('body', 'ab');
     const c = await record.cursor('body', 1);
@@ -710,16 +711,19 @@ describe('Storage replication model', () => {
     await storage.inc(id, 'hits');
     await assert.rejects(() => storage.treeRemove(id, 'hits', 'n'), /counter; use inc\(\)/);
     // Arguments.
-    await assert.rejects(() => storage.treeMove(id, 7, 'n'), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', ''), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', '$trash'), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', 'x'.repeat(129)), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', 5), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', 'n'), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', null, { after: 'a', before: 'b' }), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', null, { after: 'n' }), TypeError);
-    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', null, { before: 5 }), TypeError);
-    await assert.rejects(() => storage.treeRemove(id, 'outline', 'bad\u0001'), TypeError);
+    await assert.rejects(() => storage.treeMove(id, 7, 'n'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.treeMove(id, 'outline', ''), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.treeMove(id, 'outline', '$trash'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.treeMove(id, 'outline', 'x'.repeat(129)), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', 5), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', 'n'), INVALID_ARGUMENT);
+    await assert.rejects(
+      () => storage.treeMove(id, 'outline', 'n', null, { after: 'a', before: 'b' }),
+      INVALID_ARGUMENT,
+    );
+    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', null, { after: 'n' }), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.treeMove(id, 'outline', 'n', null, { before: 5 }), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.treeRemove(id, 'outline', 'bad\u0001'), INVALID_ARGUMENT);
     // Through a live Record.
     const record = await storage.document(id);
     await record.treeMove('outline', 'd', 'root', { before: 'b' });
@@ -793,10 +797,10 @@ describe('Storage replication model', () => {
     await assert.rejects(() => storage.move(id, 'name', 0, 1), /register; use update\(\)/);
     await assert.rejects(() => storage.setAt(id, 'name', 0, 'x'), /register; use update\(\)/);
     await assert.rejects(() => storage.setAt(id, 'nope', 0, 'x'), { code: 'ALX_ERR_OUT_OF_RANGE', length: 0 });
-    await assert.rejects(() => storage.setAt(id, 7, 0, 'x'), TypeError);
-    await assert.rejects(() => storage.setAt(id, 'items', -1, 'x'), TypeError);
-    await assert.rejects(() => storage.setAt(id, 'items', 0, undefined), TypeError);
-    await assert.rejects(() => storage.move(id, 'items', 'a', 0), TypeError);
+    await assert.rejects(() => storage.setAt(id, 7, 0, 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.setAt(id, 'items', -1, 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.setAt(id, 'items', 0, undefined), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.move(id, 'items', 'a', 0), INVALID_ARGUMENT);
     // Through a live Record.
     const record = await storage.document(id);
     await record.move('items', 2, 0);
@@ -1415,8 +1419,8 @@ describe("Storage: what a peer's op must look like", () => {
       (await loose.applyRemote([remoteOp('peer', 1, 'write', 'r', { data: {}, ts: far })])).applied,
       1,
     );
-    await assert.rejects(() => openTemp(t2, { sync: { maxSkew: '1h' } }), TypeError);
-    await assert.rejects(() => openTemp(t2, { sync: { maxSkew: 0 } }), TypeError);
+    await assert.rejects(() => openTemp(t2, { sync: { maxSkew: '1h' } }), INVALID_ARGUMENT);
+    await assert.rejects(() => openTemp(t2, { sync: { maxSkew: 0 } }), INVALID_ARGUMENT);
   });
 
   it('should never observe into the clock a stamp a record holds beyond maxSkew', async (t2) => {
@@ -1616,8 +1620,8 @@ describe('Storage: the bounds of the sequence and tree engines', () => {
     assert.strictEqual((await storage.get(id)).body, 'ab');
     const bad = (pendingMax) =>
       syncom.createDatabase({ defer: 0, path: `${storage.path}-bad`, logger: false, sync: { pendingMax } });
-    assert.throws(() => bad(0), TypeError);
-    assert.throws(() => bad('many'), TypeError);
+    assert.throws(() => bad(0), INVALID_ARGUMENT);
+    assert.throws(() => bad('many'), INVALID_ARGUMENT);
   });
 
   it('should refuse in treeMove a node that would read below MAX_DEPTH levels, and a place with no room between its neighbours', async (t2) => {
@@ -1774,9 +1778,9 @@ describe('unset() over fields of any kind', () => {
       2,
     );
     assert.deepStrictEqual(await storage.get(id), { $type: 'Post' });
-    await assert.rejects(() => storage.unset(id, []), TypeError);
-    await assert.rejects(() => storage.unset(id, ['__proto__']), TypeError);
-    await assert.rejects(() => storage.applyPatches(id, [{ action: 'unset', field: '' }]), TypeError);
+    await assert.rejects(() => storage.unset(id, []), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.unset(id, ['__proto__']), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.applyPatches(id, [{ action: 'unset', field: '' }]), INVALID_ARGUMENT);
   });
 });
 
@@ -1842,9 +1846,9 @@ describe('paths: a field as a path of stable segments, read composed', () => {
       prefix: 'hits',
     });
     await assert.rejects(() => storage.push(id, 'hits/log', 'x'), { code: 'ALX_ERR_FIELD_KIND', prefix: 'hits' });
-    await assert.rejects(() => storage.update(id, { 'a//b': 1 }), TypeError);
-    await assert.rejects(() => storage.inc(id, '__proto__/x', 1), TypeError);
-    await assert.rejects(() => storage.applyPatches(id, [{ action: 'put', field: 'a/', value: 1 }]), TypeError);
+    await assert.rejects(() => storage.update(id, { 'a//b': 1 }), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.inc(id, '__proto__/x', 1), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.applyPatches(id, [{ action: 'put', field: 'a/', value: 1 }]), INVALID_ARGUMENT);
   });
 
   it('should show a validator the paths composed, and keep the siblings on a set under a path', async (t2) => {
@@ -1992,7 +1996,7 @@ describe("a peer's actor and from", () => {
     assert.strictEqual(result.malformed, 2, 'one past it, as actor or as from, is malformed');
     assert.strictEqual(storage.log.next, next + 1, 'the malformed ones were not logged');
     assert.deepStrictEqual(await storage.get('r1'), { a: 1 });
-    await assert.rejects(storage.set('local', { n: 1 }, { actor: long }), TypeError);
+    await assert.rejects(storage.set('local', { n: 1 }, { actor: long }), INVALID_ARGUMENT);
     await storage.set('local', { n: 1 }, { actor: 'a'.repeat(MAX_ACTOR) });
     assert.deepStrictEqual(await storage.get('local'), { n: 1 });
   });

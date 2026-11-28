@@ -14,6 +14,7 @@ const { memoryEngine } = require('../src/memory/engine.js');
 const { openShared } = require('../src/shared/shared.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -94,9 +95,9 @@ describe('tombstone cleanup', () => {
     dropping.start();
     dropping.start();
     dropping.stop();
-    assert.throws(() => cleanup({}), TypeError);
-    assert.throws(() => cleanup(again, { minimumDeletedTime: -1 }), TypeError);
-    assert.throws(() => cleanup(again, { runEach: 0 }), TypeError);
+    assert.throws(() => cleanup({}), INVALID_ARGUMENT);
+    assert.throws(() => cleanup(again, { minimumDeletedTime: -1 }), INVALID_ARGUMENT);
+    assert.throws(() => cleanup(again, { runEach: 0 }), INVALID_ARGUMENT);
     // A timer takes 2^31 − 1 ms at most: 31 days would fire every millisecond.
     assert.throws(() => cleanup(again, { runEach: 31 * 24 * 60 * 60 * 1000 }), {
       name: 'ArgumentError',
@@ -289,7 +290,7 @@ describe('tombstone cleanup', () => {
     const runs = onB.stats.runs;
     await sleep(40);
     assert.strictEqual(onB.stats.runs, runs, 'stopped: no sweep after');
-    assert.throws(() => cleanup(b.db, { leader: true }), TypeError);
+    assert.throws(() => cleanup(b.db, { leader: true }), INVALID_ARGUMENT);
     const other = { db: aDb, isLeader: () => true, live: () => () => {} };
     assert.throws(() => cleanup(b.db, { leader: other }), { name: 'ArgumentError', message: /leader\.db/ });
   });

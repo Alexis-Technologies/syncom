@@ -5,6 +5,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { between, spread, compare, isKey } = require('../src/order/order.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const sorted = (keys) => keys.every((key, i) => i === 0 || keys[i - 1] < key);
 
@@ -21,9 +22,9 @@ describe('order', () => {
     assert.strictEqual(compare(after, first), 1);
     assert.throws(() => between(after, first), RangeError);
     assert.throws(() => between(first, first), RangeError);
-    assert.throws(() => between('nope'), TypeError);
-    assert.throws(() => between('', first), TypeError);
-    assert.throws(() => between(first, undefined, { jitter: -1 }), TypeError);
+    assert.throws(() => between('nope'), INVALID_ARGUMENT);
+    assert.throws(() => between('', first), INVALID_ARGUMENT);
+    assert.throws(() => between(first, undefined, { jitter: -1 }), INVALID_ARGUMENT);
     assert.strictEqual(isKey(first), true);
     assert.strictEqual(isKey('V1'), false, 'must end in the terminator');
     assert.strictEqual(isKey(''), false);
@@ -69,7 +70,7 @@ describe('order', () => {
     const inner = spread(ten[2], ten[3], 5);
     assert.ok(sorted([ten[2], ...inner, ten[3]]));
     assert.deepStrictEqual(spread(null, null, 0), []);
-    assert.throws(() => spread(null, null, -1), TypeError);
+    assert.throws(() => spread(null, null, -1), INVALID_ARGUMENT);
     const a = between();
     const b = between(a);
     const jittered = Array.from({ length: 50 }, () => between(a, b, { jitter: 3 }));

@@ -9,6 +9,7 @@ const { it } = require('node:test');
 const { createMesh, settle } = require('../utils/mesh.js');
 const { branch, merge, branchInfo, drop } = require('../../src/branch/branch.js');
 const { prng } = require('../utils/mesh.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const dump = async (storage) => {
   const out = {};
@@ -67,12 +68,12 @@ const runBranchTests = (assert, createStorage, branchPath) => {
     assert.ok((await child.history(post.id)).versions.length > 0);
     await child.tag('on-branch');
     assert.strictEqual(await child.at('on-branch').has(post.id), true);
-    await assert.rejects(() => merge(parent, { into: parent }), TypeError);
-    await assert.rejects(() => merge(parent, {}), TypeError);
-    await assert.rejects(() => branch(parent, {}), TypeError);
-    await assert.rejects(() => branch(parent, { path: 'x', from: 'v1' }), TypeError);
-    await assert.rejects(() => branch({}, { path: 'x' }), TypeError);
-    await assert.rejects(() => branchInfo({}), TypeError);
+    await assert.rejects(() => merge(parent, { into: parent }), INVALID_ARGUMENT);
+    await assert.rejects(() => merge(parent, {}), INVALID_ARGUMENT);
+    await assert.rejects(() => branch(parent, {}), INVALID_ARGUMENT);
+    await assert.rejects(() => branch(parent, { path: 'x', from: 'v1' }), INVALID_ARGUMENT);
+    await assert.rejects(() => branch({}, { path: 'x' }), INVALID_ARGUMENT);
+    await assert.rejects(() => branchInfo({}), INVALID_ARGUMENT);
   });
 
   it('should fork from a tag at the tag, and deliver to the parent’s peers what the branch merges back', async (t2) => {
@@ -178,7 +179,7 @@ const runBranchTests = (assert, createStorage, branchPath) => {
     });
     t2.after(() => byStamp.close().catch(() => {}));
     assert.deepStrictEqual(await byStamp.get(id), await parent.get(id));
-    await assert.rejects(() => branch(parent, { path: branchPath(t2, 'bad'), from: { nope: 1 } }), TypeError);
+    await assert.rejects(() => branch(parent, { path: branchPath(t2, 'bad'), from: { nope: 1 } }), INVALID_ARGUMENT);
     await assert.rejects(() => branch(parent, { path: branchPath(t2, 'bad2'), from: { at: 'not an id' } }), {
       code: 'ALX_ERR_INVALID_VERSION',
     });
@@ -246,7 +247,7 @@ const runBranchTests = (assert, createStorage, branchPath) => {
       assert.deepStrictEqual(names, [], dir || 'root');
     }
     await assert.rejects(() => child.insert({ x: 1 }), { code: 'ALX_ERR_CLOSED' });
-    await assert.rejects(() => drop({}), TypeError);
+    await assert.rejects(() => drop({}), INVALID_ARGUMENT);
   });
 
   it('should take a branch alone in drop(): a storage with no branch.json is refused and keeps its files', async (t2) => {

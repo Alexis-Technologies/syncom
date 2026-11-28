@@ -8,6 +8,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createWrpcLink, isSyncLink, SYNC_INTROSPECTION } = require('../src/wrpc/wrpc.js');
 const { Emitter } = require('../src/utils.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 class FakeWrpcClient extends Emitter {
   calls = [];
@@ -66,7 +67,7 @@ class FakeWrpcClient extends Emitter {
 describe('createWrpcLink', () => {
   it('should refuse anything not shaped like a WrpcClient', () => {
     assert.throws(() => createWrpcLink({}), /expected a WrpcClient/);
-    assert.throws(() => createWrpcLink(null), TypeError);
+    assert.throws(() => createWrpcLink(null), INVALID_ARGUMENT);
     assert.strictEqual(isSyncLink(createWrpcLink(new FakeWrpcClient())), true);
     assert.strictEqual(isSyncLink({ call() {} }), false);
   });

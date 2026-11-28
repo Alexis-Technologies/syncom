@@ -10,6 +10,7 @@ const { memory } = require('../src/memory/memory.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { compose, spansToDelta } = require('../src/editor/editor.js');
 const { openGroups } = require('./utils/groups.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const createDatabase = async (t, options = {}) => {
   const storage = await syncom.createDatabase({ path: '/o', fsi: memory(), logger: false, ...options });
@@ -101,9 +102,9 @@ describe('observe and deltas', () => {
     assert.deepStrictEqual(await storage.get(other), { n: 4 });
     // Arguments.
     assert.throws(() => storage.observe('bad id!', () => {}), { code: 'ALX_ERR_INVALID_ID' });
-    assert.throws(() => storage.observe(other, 'n', 'x'), TypeError);
-    assert.throws(() => storage.observe(other, 7, () => {}), TypeError);
-    assert.throws(() => storage.observe(other), TypeError);
+    assert.throws(() => storage.observe(other, 'n', 'x'), INVALID_ARGUMENT);
+    assert.throws(() => storage.observe(other, 7, () => {}), INVALID_ARGUMENT);
+    assert.throws(() => storage.observe(other), INVALID_ARGUMENT);
   });
 
   it('should read a cut of a run that a peer inserted inside as one splice per stretch, and give the reading after in its delta', async (t2) => {
@@ -182,7 +183,7 @@ describe('observe and deltas', () => {
       storage.toDelta([{ action: 'splice', field: 'items', index: 0, count: 0, content: [1] }], 'items'),
       null,
     );
-    assert.throws(() => storage.toDelta('x'), TypeError);
+    assert.throws(() => storage.toDelta('x'), INVALID_ARGUMENT);
     // One retain over two slots sets the marker of each, as a delta composes two alike.
     const doc = await storage.insert({});
     await storage.splitBlock(doc, 'body', 0, { type: 'paragraph' });
@@ -312,15 +313,18 @@ describe('observe and deltas', () => {
     const again = await storage.applyDelta(other, 'body', [{ insert: 'b' }], { expect: `a${shown}`, revision: at });
     assert.strictEqual(again.ops, 1, 'a stale revision over the right text lands');
     assert.strictEqual(await storage.revision(other, 'nothing'), 0, 'no such field');
-    await assert.rejects(() => storage.applyDelta(other, 'body', [{ insert: 'c' }], { revision: -1 }), TypeError);
+    await assert.rejects(
+      () => storage.applyDelta(other, 'body', [{ insert: 'c' }], { revision: -1 }),
+      INVALID_ARGUMENT,
+    );
     const logged = storage.log.length;
     await assert.rejects(() => storage.applyDelta(other, 'body', [{ retain: 99 }, { delete: 1 }]), {
       code: 'ALX_ERR_OUT_OF_RANGE',
     });
-    await assert.rejects(() => storage.applyDelta(other, 'body', [{ insert: '￼' }]), TypeError);
-    await assert.rejects(() => storage.applyDelta(other, 'body', [{ nope: 1 }]), TypeError);
-    await assert.rejects(() => storage.applyDelta(other, 'body', 'x'), TypeError);
-    await assert.rejects(() => storage.applyDelta(other, 7, []), TypeError);
+    await assert.rejects(() => storage.applyDelta(other, 'body', [{ insert: '￼' }]), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.applyDelta(other, 'body', [{ nope: 1 }]), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.applyDelta(other, 'body', 'x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.applyDelta(other, 7, []), INVALID_ARGUMENT);
     assert.strictEqual(storage.log.length, logged, 'nothing written');
     // Positions: a cursor's index and side, several at once.
     const after = await storage.cursor(other, 'body', 2, { side: 'after' });
@@ -339,8 +343,8 @@ describe('observe and deltas', () => {
     await storage.set(other, { title: 'reset' });
     assert.strictEqual(await storage.position(other, 'body', after), null);
     assert.deepStrictEqual(await storage.positions(other, 'body', [after]), [null]);
-    await assert.rejects(() => storage.position(other, 'body', 'nope'), TypeError);
-    await assert.rejects(() => storage.positions(other, 'body', 'nope'), TypeError);
+    await assert.rejects(() => storage.position(other, 'body', 'nope'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.positions(other, 'body', 'nope'), INVALID_ARGUMENT);
   });
 
   it('should read the same through observe() on disk', async (t2) => {

@@ -12,6 +12,7 @@ const syncom = require('../src/all/all.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil, settle } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -282,7 +283,7 @@ describe('SyncManager edges', () => {
       }
     }
     assert.strictEqual(await reasons(Endless, { maxPageBytes: 64 * 1024 }), 'bytes');
-    await assert.rejects(() => openTemp(t2, { sync: { autoStart: false, maxPageBytes: 0 } }), TypeError);
+    await assert.rejects(() => openTemp(t2, { sync: { autoStart: false, maxPageBytes: 0 } }), INVALID_ARGUMENT);
   });
 
   it('should report a push that fails mid-flight and recompute it from the vector', async (t2) => {

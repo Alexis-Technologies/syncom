@@ -11,6 +11,7 @@ const { memory } = require('../src/memory/memory.js');
 const { createState } = require('../src/state/state.js');
 const { toStore } = require('../src/store/store.js');
 const { createMesh, settle } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -66,15 +67,15 @@ describe('app state', () => {
     assert.deepStrictEqual(await a.get(), {});
     assert.deepStrictEqual(await mesh.get('A').get('state.ui'), {}, 'the record written empty, no tombstone');
     // The arguments.
-    await assert.rejects(a.set('x', undefined), TypeError);
+    await assert.rejects(a.set('x', undefined), INVALID_ARGUMENT);
     await assert.rejects(
       a.set('x', () => undefined),
       TypeError,
     );
-    await assert.rejects(a.set(5), TypeError);
-    await assert.rejects(a.get('__proto__/x'), TypeError);
-    assert.throws(() => createState(mesh.get('A'), 'bad name'), TypeError);
-    assert.throws(() => createState({}, 'x'), TypeError);
+    await assert.rejects(a.set(5), INVALID_ARGUMENT);
+    await assert.rejects(a.get('__proto__/x'), INVALID_ARGUMENT);
+    assert.throws(() => createState(mesh.get('A'), 'bad name'), INVALID_ARGUMENT);
+    assert.throws(() => createState({}, 'x'), INVALID_ARGUMENT);
   });
 
   it('should keep the whole object this node’s alone over a local document', async (t2) => {

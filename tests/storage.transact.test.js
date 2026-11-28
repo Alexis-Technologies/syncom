@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { openGroups } = require('./utils/groups.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const createDatabase = async (t, options = {}) => {
   const storage = await syncom.createDatabase({ path: '/t', fsi: memory(), logger: false, ...options });
@@ -151,12 +152,12 @@ describe('transactions', () => {
     assert.strictEqual(record.n, 10);
     assert.strictEqual(await storage.has(other), false);
     // Arguments and refusals: not a function, a message too long, purge, an encrypted write.
-    await assert.rejects(() => storage.transact('x'), TypeError);
-    await assert.rejects(() => storage.transact(() => {}, { message: 'x'.repeat(1025) }), TypeError);
+    await assert.rejects(() => storage.transact('x'), INVALID_ARGUMENT);
+    await assert.rejects(() => storage.transact(() => {}, { message: 'x'.repeat(1025) }), INVALID_ARGUMENT);
     await assert.rejects(() => storage.transact((tx) => tx.purge(id)), /not transactional/);
     await assert.rejects(() => storage.transact((tx) => tx.get('bad id!')), { code: 'ALX_ERR_INVALID_ID' });
     await assert.rejects(() => storage.transact((tx) => tx.update('absent', { n: 1 })), { code: 'ALX_ERR_NOT_FOUND' });
-    await assert.rejects(() => storage.transact((tx) => tx.set(id, 'no')), TypeError);
+    await assert.rejects(() => storage.transact((tx) => tx.set(id, 'no')), INVALID_ARGUMENT);
     const sealed = await storage.insert({ secret: 1 }, { encrypted: true });
     await assert.rejects(() => storage.transact((tx) => tx.update(sealed, { secret: 2 })), {
       code: 'ALX_ERR_ENCRYPTED',

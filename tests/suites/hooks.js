@@ -8,6 +8,7 @@ const { it } = require('node:test');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
 const { MemoryLink } = require('../utils/memory-link.js');
 const { packOps } = require('../../src/ops.js');
+const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
 
@@ -19,8 +20,8 @@ const runHooksTests = (assert, createStorage) => {
       name: 'ArgumentError',
       message: "Storage: unknown hook 'beforeWrtie'",
     });
-    await assert.rejects(() => createStorage(t2, 'bad-fn', { hooks: { afterWrite: 'nope' } }), TypeError);
-    await assert.rejects(() => createStorage(t2, 'bad-shape', { hooks: 'nope' }), TypeError);
+    await assert.rejects(() => createStorage(t2, 'bad-fn', { hooks: { afterWrite: 'nope' } }), INVALID_ARGUMENT);
+    await assert.rejects(() => createStorage(t2, 'bad-shape', { hooks: 'nope' }), INVALID_ARGUMENT);
   });
 
   it('should show beforeWrite the write and the record it lands on', async (t2) => {

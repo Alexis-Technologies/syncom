@@ -9,6 +9,7 @@ const { openLog } = require('./utils/log.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { openGroups, withoutAppend } = require('./utils/groups.js');
 const nodeFsi = require('../src/fsi.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const op = (origin, seq, extra = {}) => ({
   type: 'set',
@@ -561,8 +562,8 @@ it('should keep in droppedTs the newest stamp compaction dropped, and hold a seg
     await log.append([op('A', 12, { ts: 12 })]);
     assert.ok(log.floor > 8, `released (floor ${log.floor})`);
     assert.strictEqual(log.droppedTs, 10, 'the newest stamp among what went');
-    assert.throws(() => log.pin(null), TypeError);
-    assert.throws(() => log.pin('x'), TypeError);
+    assert.throws(() => log.pin(null), INVALID_ARGUMENT);
+    assert.throws(() => log.pin('x'), INVALID_ARGUMENT);
     await log.close();
     // Reopen: droppedTs rides in the index.
     const reopened = await openLog(dir, { rollAfter: 1, retention: { ops: 2 } });

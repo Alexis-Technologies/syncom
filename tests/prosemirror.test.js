@@ -29,6 +29,7 @@ const load = () => {
 const pm = load();
 const skip = pm === null ? 'prosemirror-* is not installed' : false;
 const PM = require('../src/prosemirror/prosemirror.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const schemaOf = () =>
   new pm.model.Schema({
@@ -235,9 +236,9 @@ describe('ProseMirror', { skip }, () => {
     assert.strictEqual(a.indexOf(va.state.selection.head), index + 3);
     assert.strictEqual(a.posOf(index + 3), va.state.selection.head);
     assert.throws(() => a.attach(va), TypeError, 'once');
-    assert.throws(() => PM.createProseMirror(sa, id, 'body', {}), TypeError);
+    assert.throws(() => PM.createProseMirror(sa, id, 'body', {}), INVALID_ARGUMENT);
     const c = PM.createProseMirror(sa, id, 'body', pm);
-    assert.throws(() => c.attach({}), TypeError);
+    assert.throws(() => c.attach({}), INVALID_ARGUMENT);
     assert.throws(() => c.attach(viewOf(schema, [])), TypeError, 'a state without the plugin');
   });
 
@@ -378,7 +379,7 @@ describe('ProseMirror', { skip }, () => {
       [first.from, second.to].sort((x, y) => x - y),
       [1, 6],
     );
-    assert.throws(() => pmb.commands({}), TypeError);
+    assert.throws(() => pmb.commands({}), INVALID_ARGUMENT);
     assert.throws(
       () => PM.createProseMirror(storage, id, 'body', { ...pm, view: undefined }).cursorPlugin(presence),
       TypeError,
