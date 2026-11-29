@@ -4,23 +4,33 @@
 // text's embed markers, the diff of two readings as splice patches, a patch
 // realized as an op, a field laid again (migrate, compact), and who wrote it.
 
-const S = require('./sequence.js');
+const sequence = require('./sequence.js');
 const { MAX_RUN } = require('./rle.js');
 const { diff: myers } = require('./myers.js');
 const { spliceArgs, markArgs, jsonValue, EMBED } = require('../args.js');
 const { deepEqual } = require('../shape.js');
 const { floorOf } = require('../vector.js');
 const { blockOf, markerAt, valsArgs } = require('./kind.js');
+const { ArgumentError } = require('../argument-errors.js');
 
-// ---------------------------------------------------------------------------
 // Patches (src/patch.js diffViews / realize): a text's or a list's edits as
 // splices (Myers), laid in runs of at most MAX_RUN elements — one splice is
 // one run, and a run holds no more (src/text/rle.js).
 
+// The markers of a run's slots, at its own offsets: the run starts at `at` of the patch.
+const valsIn = (vals, at) => {
+  const part = [];
+  for (let i = 0; i < vals.length; i++) {
+    const offset = vals[i][0];
+    if (offset >= at && offset < at + MAX_RUN) part.push([offset - at, vals[i][1]]);
+  }
+  return part;
+};
+
 const inRuns = (patches) => {
   const out = [];
-  for (let p = 0; p < patches.length; p++) {
-    const patch = patches[p];
+  for (let i = 0; i < patches.length; i++) {
+    const patch = patches[i];
     const { action, count, content, vals } = patch;
     if (action !== 'splice' || count !== 0 || content === undefined || content.length <= MAX_RUN) {
       out.push(patch);
@@ -29,12 +39,7 @@ const inRuns = (patches) => {
     for (let at = 0; at < content.length; at += MAX_RUN) {
       const run = { ...patch, index: patch.index + at, content: content.slice(at, at + MAX_RUN) };
       if (vals !== undefined) {
-        // The markers of this run's slots, at its own offsets.
-        const part = [];
-        for (let i = 0; i < vals.length; i++) {
-          const [offset, marker] = vals[i];
-          if (offset >= at && offset < at + MAX_RUN) part.push([offset - at, marker]);
-        }
+        const part = valsIn(vals, at);
         if (part.length > 0) run.vals = part;
         else delete run.vals;
       }
@@ -48,17 +53,18 @@ const inRuns = (patches) => {
 // else a Map of the markers of the `embeds` list a commit event carries, by
 // index (the first one listed at an index); null when it has neither.
 const markersOf = (side, field) => {
-  if (side == null) return null;
-  if (side.entry != null) {
+  if (side === undefined || side === null) return null;
+  if (side.entry !== undefined && side.entry !== null) {
     const held = blockOf(side.entry, field);
-    return held === undefined || held.k !== 't' ? null : S.indexOf(side.entry, field);
+    return held === undefined || held.k !== 't' ? null : sequence.indexOf(side.entry, field);
   }
   const list = side.embeds?.[field];
   if (!Array.isArray(list)) return null;
   const byIndex = new Map();
   for (let i = 0; i < list.length; i++) {
-    const [at, marker] = list[i];
-    if (!byIndex.has(at)) byIndex.set(at, marker);
+    const embed = list[i];
+    const at = embed[0];
+    if (!byIndex.has(at)) byIndex.set(at, embed[1]);
   }
   return byIndex;
 };
@@ -77,7 +83,10 @@ const markerIn = (side, index) => {
 const embedPatches = (field, hunks, a, b, context) => {
   const patches = [];
   for (let i = 0; i < hunks.length; i++) {
-    const [index, count, content] = hunks[i];
+    const hunk = hunks[i];
+    const index = hunk[0];
+    const count = hunk[1];
+    const content = hunk[2];
     patches.push({ action: 'splice', field, index, count, content });
   }
   if (!a.includes(EMBED) && !b.includes(EMBED)) return patches;
@@ -94,8 +103,8 @@ const embedPatches = (field, hunks, a, b, context) => {
     }
   };
   // The hunks come last first: walked backwards, in the order of the text.
-  for (let h = patches.length - 1; h >= 0; h--) {
-    const patch = patches[h];
+  for (let i = patches.length - 1; i >= 0; i--) {
+    const patch = patches[i];
     kept(patch.index);
     const vals = [];
     for (let offset = 0; offset < patch.content.length; offset++) {
@@ -137,8 +146,11 @@ const spliceList = (field, from, to) => {
   if (b === null) return [{ action: 'splice', field, index: 0, count: from.length, content: to }];
   const hunks = myers(a, b);
   const out = [];
-  for (let h = 0; h < hunks.length; h++) {
-    const [index, count, text] = hunks[h];
+  for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex++) {
+    const hunk = hunks[hunkIndex];
+    const index = hunk[0];
+    const count = hunk[1];
+    const text = hunk[2];
     // One private-use unit per element: no surrogate pairs to keep together.
     const content = [];
     for (let i = 0; i < text.length; i++) content.push(items[text.charCodeAt(i) - PRIVATE]);
@@ -171,8 +183,10 @@ const realize = (action, patch, method) => {
   }
   if (action === 'setAt') {
     const { index, value } = patch;
-    if (typeof field !== 'string') throw new TypeError(`${method}() takes a field name`);
-    if (!Number.isInteger(index) || index < 0) throw new TypeError(`${method}() takes a non-negative integer index`);
+    if (typeof field !== 'string') throw new ArgumentError(`${method}() takes a field name`);
+    if (!Number.isInteger(index) || index < 0) {
+      throw new ArgumentError(`${method}() takes a non-negative integer index`);
+    }
     return ['assign', { key: field, index, value: jsonValue(method, value) }];
   }
   const { start, end, name, value = null, expand = 'after' } = patch;
@@ -188,10 +202,10 @@ const compact = (entry, field, kind) => {
   if (kind !== 'text') return [];
   const patches = [];
   const block = entry.meta.blocks[field];
-  for (const m of S.marksIn(S.indexOf(entry, field), block, floorOf(entry.meta, field))) {
-    const patch = { action: 'mark', field, start: m.start, end: m.end, name: m.key, value: m.value };
-    patch.expand = m.expand;
-    if (m.many) patch.many = true;
+  for (const mark of sequence.marksIn(sequence.indexOf(entry, field), block, floorOf(entry.meta, field))) {
+    const patch = { action: 'mark', field, start: mark.start, end: mark.end, name: mark.key, value: mark.value };
+    patch.expand = mark.expand;
+    if (mark.many) patch.many = true;
     patches.push(patch);
   }
   return patches;
@@ -204,10 +218,10 @@ const compact = (entry, field, kind) => {
 // slots ride on the runs, and its marks are laid after them.
 const migrate = (kind, key, value, from = null) => {
   if (value.length === 0) return [];
-  const moved = kind === 'text' && from !== null;
-  const context = moved ? { to: { embeds: { [key]: values(from.entry, from.field) ?? [] } } } : undefined;
+  const hasMoved = kind === 'text' && from !== null;
+  const context = hasMoved ? { to: { embeds: { [key]: values(from.entry, from.field) ?? [] } } } : undefined;
   const patches = recreate(key, kind, value, context);
-  if (moved) {
+  if (hasMoved) {
     const marks = compact(from.entry, from.field, kind);
     for (let i = 0; i < marks.length; i++) patches.push({ ...marks[i], field: key });
   }
@@ -228,11 +242,11 @@ const editors = (entry, field) => {
   };
   if (block === undefined) return { last, all: [] };
   for (const key of Object.keys(block.runs)) {
-    const run = S.parseRun(key);
+    const run = sequence.parseRun(key);
     if (run !== null) seen(run.ts, run.origin);
   }
   for (const key of Object.keys(block.marks ?? {})) {
-    const mark = S.parseRun(key);
+    const mark = sequence.parseRun(key);
     if (mark !== null) seen(mark.ts, mark.origin);
   }
   for (const map of [block.vals, block.pos]) {
@@ -248,18 +262,12 @@ const values = (entry, field) => {
   const held = blockOf(entry, field);
   const text = entry.data[field];
   if (held === undefined || held.k !== 't' || typeof text !== 'string' || !text.includes(EMBED)) return null;
-  const idx = S.indexOf(entry, field);
+  const block = sequence.indexOf(entry, field);
   const out = [];
-  for (let i = 0; i < text.length; i++) if (text[i] === EMBED) out.push([i, markerAt(idx, i)]);
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === EMBED) out.push([i, markerAt(block, i)]);
+  }
   return out;
 };
 
-module.exports = {
-  diff,
-  recreate,
-  realize,
-  migrate,
-  compact,
-  editors,
-  values,
-};
+module.exports = { diff, recreate, realize, compact, migrate, editors, values };

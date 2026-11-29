@@ -21,6 +21,9 @@ const compareClock = (a, b) => {
 
 const maxClock = (a, b) => (compareClock(a, b) >= 0 ? a : b);
 
+// The clock a map of the meta holds at a key, by its own keys alone; null for none.
+const held = (map, key) => (map && Object.hasOwn(map, key) ? map[key] : null);
+
 // The floor under a field of a record: the record's reset watermark
 // (`meta.base`), the field's own (`meta.gone[field]`, an `unset`), and —
 // for a path — the floor of every prefix above it: its unset, or the write
@@ -29,7 +32,6 @@ const maxClock = (a, b) => (compareClock(a, b) >= 0 ? a : b);
 // above to count, and what the field's state is pruned under.
 const floorOf = (meta, field) => {
   const { gone, clock } = meta;
-  const held = (map, key) => (map && Object.hasOwn(map, key) ? map[key] : null);
   let floor = maxClock(meta.base ?? null, held(gone, field));
   for (let at = field.indexOf('/'); at !== -1; at = field.indexOf('/', at + 1)) {
     const prefix = field.slice(0, at);
@@ -45,8 +47,8 @@ const floorOf = (meta, field) => {
  * lacks reads as 0.
  */
 const compareVectors = (a = {}, b = {}) => {
-  let ahead = false;
-  let behind = false;
+  let isAhead = false;
+  let isBehind = false;
   // Every key of `a`, then the keys of `b` that `a` lacks.
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
@@ -55,11 +57,12 @@ const compareVectors = (a = {}, b = {}) => {
     if (i >= keysA.length && Object.hasOwn(a, key)) continue;
     const x = a[key] ?? 0;
     const y = b[key] ?? 0;
-    if (x > y) ahead = true;
-    else if (x < y) behind = true;
+    if (x > y) isAhead = true;
+    else if (x < y) isBehind = true;
   }
-  if (ahead && behind) return undefined;
-  return ahead ? 1 : behind ? -1 : 0;
+  if (isAhead && isBehind) return undefined;
+  if (isAhead) return 1;
+  return isBehind ? -1 : 0;
 };
 
 // A peer's vector is the peer's word: its own keys alone, a seq a safe
@@ -111,16 +114,20 @@ const keyScope = (key) => {
   return scope === BOOT_SCOPE ? null : scope;
 };
 
+// The seq a vector holds for a stream, by its own keys alone: a peer's origin `constructor` or `toString` once read
+// the prototype's function there, and that stream never applied.
+const seqAt = (vector, key) => (Object.hasOwn(vector, key) ? vector[key] : 0);
+
 // Whether an op is news to a node holding `vector`.
-const vectorHas = (vector, op) => (vector[opKey(op)] ?? 0) >= op.seq;
+const hasInVector = (vector, op) => seqAt(vector, opKey(op)) >= op.seq;
 
 // The op is the next one expected from its origin in its scope.
-const vectorNext = (vector, op) => (vector[opKey(op)] ?? 0) + 1 === op.seq;
+const isNextInVector = (vector, op) => seqAt(vector, opKey(op)) + 1 === op.seq;
 
 // Mutates: records that `op` has been applied.
 const vectorAdvance = (vector, op) => {
   const key = opKey(op);
-  if ((vector[key] ?? 0) < op.seq) vector[key] = op.seq;
+  if (seqAt(vector, key) < op.seq) vector[key] = op.seq;
   return vector;
 };
 
@@ -161,11 +168,11 @@ module.exports = {
   vectorMax,
   vectorMerge,
   vectorKey,
+  isBootstrapOp,
   opKey,
   keyScope,
-  isBootstrapOp,
-  vectorHas,
-  vectorNext,
+  hasInVector,
+  isNextInVector,
   vectorAdvance,
   formatEventId,
   parseEventId,

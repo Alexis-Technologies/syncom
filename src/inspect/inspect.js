@@ -15,7 +15,8 @@
 const { compose, decompose } = require('../compose.js');
 const { asJson, isRecordId, invalidId, isPlainObject, own } = require('../shape.js');
 const { SOURCE, PLUGINS } = require('../symbols.js');
-const { checksum } = require('../hash.js');
+const { sha256Now } = require('../crypto/sha256.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const count = (object) => (object ? Object.keys(object).length : 0);
 
@@ -62,7 +63,9 @@ const detail = (meta, field, kind) => {
     for (const node of Object.keys(block.moves)) moves += block.moves[node].length;
     out.moves = moves;
   }
-  for (const map of ['cuts', 'ext', 'pos', 'vals', 'marks']) if (block[map] !== undefined) out[map] = count(block[map]);
+  for (const map of ['cuts', 'ext', 'pos', 'vals', 'marks']) {
+    if (block[map] !== undefined) out[map] = count(block[map]);
+  }
   return out;
 };
 
@@ -79,7 +82,7 @@ const isStorage = (value) =>
  * the hooks; nothing is written.
  */
 const inspect = async (storage, id) => {
-  if (!isStorage(storage)) throw new TypeError('inspect() takes a storage');
+  if (!isStorage(storage)) throw new ArgumentError('inspect() takes a storage');
   if (!isRecordId(id)) throw invalidId(id);
   const { log } = storage;
   const logged = log.entriesOf(id);
@@ -120,7 +123,7 @@ const inspect = async (storage, id) => {
   }
   const { meta } = entry;
   const plugins = storage[PLUGINS];
-  out.alive = meta.deleted === null && meta.purged == null;
+  out.alive = meta.deleted === null && (meta.purged === undefined || meta.purged === null);
   out.data = asJson(entry.data);
   out.reading = out.alive ? asJson(compose(entry, plugins)) : null;
   out.base = meta.base;
@@ -134,7 +137,10 @@ const inspect = async (storage, id) => {
     const keys = Object.keys(maps[i]);
     for (let j = 0; j < keys.length; j++) names.add(keys[j]);
   }
-  for (const field of [...names].sort()) {
+  const sortedNames = [...names];
+  sortedNames.sort();
+  for (let i = 0; i < sortedNames.length; i++) {
+    const field = sortedNames[i];
     const kind = kindOf(meta, field, plugins);
     out.fields.push({ field, kind, reachable: Object.hasOwn(shown, field), ...detail(meta, field, kind) });
   }
@@ -142,10 +148,19 @@ const inspect = async (storage, id) => {
 };
 
 // A string's stand-in: stable for one salt, so the same id or word reads
-// the same everywhere in the copy. Two xxHash32 under the salt — 64 bits, so
-// the stand-ins of a large dump do not collide; not a cryptographic hash: a
-// short word is found again by anyone who has the salt and guesses it.
-const hashed = (text, salt) => `~${checksum(`${salt}\n${text}`)}${checksum(`${salt}\r${text}`)}`;
+// the same everywhere in the copy — the first 64 bits of the SHA-256 of the
+// salt and the text, so the stand-ins of a large dump do not collide. A short
+// word is found again by whoever holds the salt and guesses it, and by no one
+// else: under xxHash32 a string of 14 bytes or fewer let the 128-bit salt
+// shrink to one 32-bit state, and short values (names, cities, phone numbers)
+// were found again without the salt. Cut to 64 bits, no length extension
+// reaches past it. At once on both halves (src/crypto/sha256.js).
+const hashed = (text, salt) => {
+  const digest = sha256Now(`${salt}\n${text}`);
+  let out = '~';
+  for (let i = 0; i < 8; i++) out += (digest[i] < 16 ? '0' : '') + digest[i].toString(16);
+  return out;
+};
 
 // A salt no one else has, for a copy that needs no stable hashes across calls.
 const freshSalt = () => {
@@ -169,7 +184,7 @@ const freshSalt = () => {
  */
 const anonymize = (value, { salt, keys = true } = {}) => {
   if (salt === undefined) salt = freshSalt();
-  else if (typeof salt !== 'string') throw new TypeError('anonymize(): salt is a string');
+  else if (typeof salt !== 'string') throw new ArgumentError('anonymize(): salt is a string');
   const walk = (item) => {
     if (typeof item === 'string') return hashed(item, salt);
     if (item === null || typeof item === 'number' || typeof item === 'boolean') return item;
@@ -183,7 +198,7 @@ const anonymize = (value, { salt, keys = true } = {}) => {
       for (const key of Object.keys(item)) out[keys ? hashed(key, salt) : key] = walk(item[key]);
       return out;
     }
-    throw new TypeError(`anonymize() takes a JSON value; got ${typeof item}`);
+    throw new ArgumentError(`anonymize() takes a JSON value; got ${typeof item}`);
   };
   return walk(value);
 };
@@ -210,6 +225,13 @@ const wanted = (made) => {
   return fields.length === 0 ? null : fields;
 };
 
+const compareText = (a, b) => {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+};
+
+const byAsked = (a, b) => b.queries - a.queries || compareText(a.entity, b.entity);
+
 /**
  * Watches every plan the database's cursors make from here on and suggests
  * the indexes that would serve the queries no index served (or sorted):
@@ -218,7 +240,7 @@ const wanted = (made) => {
  * takes the watch off. A plan well served asks for nothing.
  */
 const indexAdvisor = (storage) => {
-  if (!isStorage(storage)) throw new TypeError('indexAdvisor() takes a database');
+  if (!isStorage(storage)) throw new ArgumentError('indexAdvisor() takes a database');
   const asked = new Map();
   const stop = storage[SOURCE].advise((entity, made) => {
     const fields = wanted(made);
@@ -234,7 +256,7 @@ const indexAdvisor = (storage) => {
       for (const held of asked.values()) {
         out.push({ entity: held.entity, index: held.index.slice(), queries: held.queries });
       }
-      out.sort((a, b) => b.queries - a.queries || (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0));
+      out.sort(byAsked);
       return out;
     },
     stop,

@@ -11,7 +11,7 @@
 // the host another way; a branch merge has no other way, so it asks for
 // every stream (`allStreams`) and joins as state when one is out of reach.
 
-const { opInScope } = require('../scope.js');
+const { isOpInScope } = require('../scope.js');
 const { isBootstrapOp } = require('../vector.js');
 
 /**
@@ -25,13 +25,16 @@ const outbound = (log, { exclude, vector, scopes = null, own, allStreams = false
   // By stream, not over the whole log: a binary search for what the
   // receiver holds of each, the rest taken — what it lacks, not what the
   // log retains (a handshake with a log of a million ops read them all).
-  for (const [key, list, from] of log.streams()) {
+  for (const entry of log.streams()) {
+    const key = entry[0];
+    const list = entry[1];
+    const from = entry[2];
     const lead = list[from].op;
     if (lead.origin === exclude) continue;
     // A stream other than the bootstrap one is of one scope: its first op's.
-    const boot = isBootstrapOp(lead);
-    if (!boot && !opInScope(lead, scopes)) continue;
-    if (!boot && (allStreams || lead.origin === own)) {
+    const isBoot = isBootstrapOp(lead);
+    if (!isBoot && !isOpInScope(lead, scopes)) continue;
+    if (!isBoot && (allStreams || lead.origin === own)) {
       for (let i = from; i < list.length; i++) {
         if (list[i].op.from === exclude) continue;
         first[key] = list[i].op.seq;
@@ -48,7 +51,7 @@ const outbound = (log, { exclude, vector, scopes = null, own, allStreams = false
     }
     for (let i = low; i < list.length; i++) {
       const { op } = list[i];
-      if (op.from === exclude || (boot && !opInScope(op, scopes))) continue;
+      if (op.from === exclude || (isBoot && !isOpInScope(op, scopes))) continue;
       picked.push(list[i]);
     }
   }

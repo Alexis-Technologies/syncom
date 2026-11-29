@@ -20,6 +20,8 @@ expectType<number>(copied.blobs);
 expectType<CopyEngineResult>(copied);
 expectType<number>(copied.records);
 const guarded = serveEngine(memoryEngine(), port, { allow: ['app'] });
+serveEngine(memoryEngine(), port, { logger: { warn() {}, info() {}, debug() {}, error() {} } });
+serveEngine(memoryEngine(), port, { logger: null });
 expectType<Promise<void>>(guarded.close());
 const timed = remoteEngine(port, { name: 'memory', capabilities: memoryEngine().capabilities, timeout: 5000 });
 expectType<RemoteEngineStats>(timed.stats());

@@ -1,6 +1,6 @@
 ---
 title: localStorage
-description: Why syncom ships no localStorage storage, what to use in the browser instead, and a backend of five functions over Web Storage if you need one.
+description: Why syncom ships no localStorage storage, what to use in the browser instead, and a backend of six functions over Web Storage if you need one.
 ---
 
 # localStorage
@@ -23,14 +23,16 @@ needs no setup either, and [IndexedDB](./storage-indexeddb).
 
 Open a database with no storage option: in a browser it lands in OPFS. If you need localStorage all the same
 (a tiny prototype, an embedded web view without OPFS or IndexedDB), a backend is five functions over a
-directory and a file name, and this one passes the backend contract's tests:
+directory and a file name, and this one passes the backend contract's tests. Its sixth, `create`, is an exclusive
+create: where there are no Web Locks (Node.js, an old web view) the directory lock needs one, and opens without it
+only under `lock: false`.
 
 <<< @/examples/storage-localstorage.mjs#fsi
 
 <<< @/examples/storage-localstorage.mjs#open
 
 It works with `sessionStorage` or any object with the same calls. Once the quota runs out, a write rejects when
-the log cannot take it, or resolves and is held in memory as `UNPERSISTED` when only its record could not be
+the log cannot take it, or resolves and is held in memory as `ALX_ERR_UNPERSISTED` when only its record could not be
 stored.
 
 ## Coming from RxDB

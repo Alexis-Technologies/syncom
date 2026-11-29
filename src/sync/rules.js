@@ -11,6 +11,7 @@ const { notify } = require('../hooks.js');
 const { proveMessage } = require('./protocol.js');
 const { GLOBAL_SCOPE } = require('../scope.js');
 const { SIGNER } = require('../symbols.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 // `unit({ allow })`: which procedures this unit serves; a peer asking for one it does not is refused by code
 // (403): `push` as READ_ONLY — the host takes nothing — `snapshot`, `changes` and `blob` as NOT_SERVED. `blob` is
@@ -23,18 +24,18 @@ const BLOB_MODES = new Set([false, 'named', 'any']);
 const normalizeAllow = (allow) => {
   const normalized = { push: true, changes: true, snapshot: true, blob: 'named' };
   if (allow === undefined || allow === null) return normalized;
-  if (typeof allow !== 'object') throw new TypeError('unit({ allow }): allow must be an object');
+  if (typeof allow !== 'object') throw new ArgumentError('unit({ allow }): allow must be an object');
   for (const key of Object.keys(allow)) {
-    if (!ALLOW_KEYS.has(key)) throw new TypeError(`unit({ allow }): unknown procedure '${key}'`);
+    if (!ALLOW_KEYS.has(key)) throw new ArgumentError(`unit({ allow }): unknown procedure '${key}'`);
     const value = allow[key];
     if (value === undefined) continue;
     if (key === 'blob') {
       const mode = value === true ? 'named' : value;
-      if (!BLOB_MODES.has(mode)) throw new TypeError("unit({ allow }): blob is false, true ('named') or 'any'");
+      if (!BLOB_MODES.has(mode)) throw new ArgumentError("unit({ allow }): blob is false, true ('named') or 'any'");
       normalized.blob = mode;
       continue;
     }
-    if (typeof value !== 'boolean') throw new TypeError(`unit({ allow }): ${key} must be a boolean`);
+    if (typeof value !== 'boolean') throw new ArgumentError(`unit({ allow }): ${key} must be a boolean`);
     normalized[key] = value;
   }
   return normalized;
@@ -70,13 +71,13 @@ const DEFAULT_OPS_PER_PUSH = 10_000;
 const normalizeLimits = (limits) => {
   const normalized = { opsPerPush: DEFAULT_OPS_PER_PUSH, rowsPerQuery: DEFAULT_ROWS_PER_QUERY };
   if (limits === undefined || limits === null) return normalized;
-  if (typeof limits !== 'object') throw new TypeError('unit({ limits }): limits must be an object');
+  if (typeof limits !== 'object') throw new ArgumentError('unit({ limits }): limits must be an object');
   for (const key of Object.keys(limits)) {
-    if (!LIMIT_KEYS.has(key)) throw new TypeError(`unit({ limits }): unknown limit '${key}'`);
+    if (!LIMIT_KEYS.has(key)) throw new ArgumentError(`unit({ limits }): unknown limit '${key}'`);
     const value = limits[key];
     if (value === undefined) continue;
     if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
-      throw new TypeError(`unit({ limits }): ${key} must be a positive number`);
+      throw new ArgumentError(`unit({ limits }): ${key} must be a positive number`);
     }
     normalized[key] = value;
   }
@@ -91,8 +92,8 @@ const normalizeLimits = (limits) => {
 // one granted a list reads the intersection — naming `'*'` is naming its
 // list, naming only scopes none of which is granted is 403.
 const grant = (asked, granted) => {
-  const everything = granted.includes(GLOBAL_SCOPE);
-  const held = everything ? null : new Set(granted);
+  const hasEverything = granted.includes(GLOBAL_SCOPE);
+  const held = hasEverything ? null : new Set(granted);
   const scopes = [];
   let named = 0;
   const count = Array.isArray(asked) ? asked.length : 0;
@@ -104,7 +105,10 @@ const grant = (asked, granted) => {
     else if (scope === GLOBAL_SCOPE) return granted;
     else if (held.has(scope)) scopes.push(scope);
   }
-  if (named === 0) return Array.isArray(asked) ? [] : everything ? null : granted;
+  if (named === 0) {
+    if (Array.isArray(asked)) return [];
+    return hasEverything ? null : granted;
+  }
   if (held === null) return scopes;
   if (scopes.length === 0) throw coded('Scopes not granted', 403, 'SCOPES');
   return scopes;
@@ -117,14 +121,22 @@ const grant = (asked, granted) => {
 // reports them, marks the host behind and pushes again from the vector at
 // the next sign of life on the link (`#recover` in src/sync/manager.js).
 const encoder = new TextEncoder();
-const limit = (otel, state, args, ops, limits) => {
+const limit = (otel, state, args, limits) => {
   const { opsPerPush, bytesPerPush, opsPerSecond } = limits;
-  if (opsPerPush !== undefined && ops.length > opsPerPush) {
+  // A row a packed op: counted before one is unpacked (a push that is no list unpacks to none).
+  const count = Array.isArray(args?.ops) ? args.ops.length : 0;
+  if (opsPerPush !== undefined && count > opsPerPush) {
     otel.recordLimited('ops');
-    throw coded(`Push of ${ops.length} ops exceeds opsPerPush ${opsPerPush}`, 413, 'OPS_PER_PUSH');
+    throw coded(`Push of ${count} ops exceeds opsPerPush ${opsPerPush}`, 413, 'OPS_PER_PUSH');
   }
   if (bytesPerPush !== undefined) {
-    const bytes = encoder.encode(JSON.stringify(args?.ops ?? null)).length;
+    // Too deep to measure (JSON.stringify recurses) is past any bound.
+    let bytes = Infinity;
+    try {
+      bytes = encoder.encode(JSON.stringify(args?.ops ?? null)).length;
+    } catch {
+      // A value nested past the stack: past bytesPerPush, refused below.
+    }
     if (bytes > bytesPerPush) {
       otel.recordLimited('bytes');
       throw coded(`Push of ${bytes} bytes exceeds bytesPerPush ${bytesPerPush}`, 413, 'BYTES_PER_PUSH');
@@ -135,11 +147,11 @@ const limit = (otel, state, args, ops, limits) => {
     const bucket = (state.bucket ??= { tokens: opsPerSecond, at });
     bucket.tokens = Math.min(opsPerSecond, bucket.tokens + ((at - bucket.at) / 1000) * opsPerSecond);
     bucket.at = at;
-    if (ops.length > bucket.tokens) {
+    if (count > bucket.tokens) {
       otel.recordLimited('rate');
-      throw coded(`Rate limited: ${ops.length} ops over opsPerSecond ${opsPerSecond}`, 429, 'OPS_PER_SECOND');
+      throw coded(`Rate limited: ${count} ops over opsPerSecond ${opsPerSecond}`, 429, 'OPS_PER_SECOND');
     }
-    bucket.tokens -= ops.length;
+    bucket.tokens -= count;
   }
 };
 
@@ -206,13 +218,17 @@ const remember = (host, context, state) => {
   const { client, server } = context;
   let sessions = host.sessions.get(state.node);
   if (sessions === undefined) host.sessions.set(state.node, (sessions = new Set()));
-  for (const session of sessions) if (session.client === client) sessions.delete(session);
+  for (const session of sessions) {
+    if (session.client === client) sessions.delete(session);
+  }
   const session = {
     client,
     revoke(scopes) {
       const taken = new Set(scopes);
       const kept = [];
-      for (let i = 0; i < state.scopes.length; i++) if (!taken.has(state.scopes[i])) kept.push(state.scopes[i]);
+      for (let i = 0; i < state.scopes.length; i++) {
+        if (!taken.has(state.scopes[i])) kept.push(state.scopes[i]);
+      }
       state.scopes = kept;
       state.generation++;
       if (server && typeof server.sendTo === 'function' && client?.id !== undefined) {
@@ -239,13 +255,13 @@ const prove = (host) => async (context, args) => {
     throw refuseCall(host, 'prove', 'Nothing to prove, or no signature', 400, 'BAD_PROOF', state.node);
   }
   const signer = host.storage[SIGNER];
-  let ok = false;
+  let isOk = false;
   try {
-    ok = await signer.verifyMessage(proveMessage(state.challenge, host.storage.nodeId, state.node), sig, state.node);
+    isOk = await signer.verifyMessage(proveMessage(state.challenge, host.storage.nodeId, state.node), sig, state.node);
   } catch {
-    ok = false;
+    isOk = false;
   }
-  if (ok !== true) {
+  if (isOk !== true) {
     throw refuseCall(host, 'prove', 'The signature does not prove the key', 403, 'BAD_PROOF', state.node);
   }
   state.proven = true;
@@ -273,27 +289,29 @@ const handPresence = (host, context, scopes) => {
     seen.add(scope);
     const room = rooms.get(scope);
     if (room === undefined) continue;
-    const s = [];
-    for (const entry of room.values()) if (entry[2] >= floor && entry[0] !== self) s.push(entry);
-    if (s.length > 0) server.sendTo(client.id, 'syncom/presence', { p: 1, scope, s });
+    const states = [];
+    for (const entry of room.values()) {
+      if (entry[2] >= floor && entry[0] !== self) states.push(entry);
+    }
+    if (states.length > 0) server.sendTo(client.id, 'syncom/presence', { p: 1, scope, s: states });
   }
 };
 
 module.exports = {
+  proveMessage,
+  normalizeAllow,
   coded,
+  normalizeLimits,
+  grant,
+  limit,
   refuse,
+  challengeOf,
   refuseCall,
   peerOf,
   announceRefused,
   refuseOps,
-  normalizeAllow,
-  normalizeLimits,
-  limit,
-  grant,
-  challengeOf,
-  proveMessage,
-  prove,
   joinRooms,
   remember,
+  prove,
   handPresence,
 };

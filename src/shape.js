@@ -1,6 +1,6 @@
 'use strict';
 
-const { typed } = require('./errors.js');
+const { DataError } = require('./argument-errors.js');
 // The shapes checked where something enters a storage — a caller's object, a
 // record id, an origin or a scope, a peer's op — and the JSON copy taken at
 // that boundary. No requires beyond ./errors.js: this file ships to the browser as it is.
@@ -8,7 +8,8 @@ const { typed } = require('./errors.js');
 const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 // A key's value when the object holds it as its own, else undefined: never
 // what the prototype answers for `constructor` or `toString`.
-const own = (object, key) => (object != null && Object.hasOwn(object, key) ? object[key] : undefined);
+const own = (object, key) =>
+  object !== undefined && object !== null && Object.hasOwn(object, key) ? object[key] : undefined;
 
 // Data crosses the boundary as JSON — what the disk, the log and the peers
 // hold. A copy on the way in (a caller mutating its object after `set()`)
@@ -16,9 +17,10 @@ const own = (object, key) => (object != null && Object.hasOwn(object, key) ? obj
 // cache, the log entries and the next op's base to themselves.
 const asJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
-// A record id is a file name on three platforms, a key in every peer's
-// catalog and a line in every peer's log: letters, digits, `.`, `_`, `-`,
-// `@`, not starting with a dot, 128 characters at most. Checked where an id
+// A record id is a file name on three platforms (the files engine marks its
+// capitals, src/files/files.js `fileName`: macOS and Windows fold case), a
+// key in every peer's catalog and a line in every peer's log: letters,
+// digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at most. Checked where an id
 // enters — the local write path, a peer's op, a snapshot record — so
 // nothing below has to.
 const RECORD_ID = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
@@ -27,20 +29,27 @@ const RECORD_ID = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 const isRecordId = (id) => typeof id === 'string' && id.length <= 128 && RECORD_ID.test(id);
 const invalidId = (id) => {
   const shown = typeof id === 'string' ? JSON.stringify(id) : typeof id;
-  return typed(
-    'INVALID_ID',
-    `Invalid record id ${shown}: letters, digits, . _ - @, not starting with a dot, 128 at most`,
-  );
+  return new DataError(`Invalid record id ${shown}: letters, digits, . _ - @, not starting with a dot, 128 at most`, {
+    code: 'ALX_ERR_INVALID_ID',
+  });
 };
 
 // An origin or a scope ends up a vector key (`origin@scope`) and a room
 // name: a non-empty string without `@` or control characters.
 const hasControl = (value) => {
-  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) < 32) return true;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) < 32) return true;
+  }
   return false;
 };
+// Never `__proto__`: a stream's name is a key of every vector, and that one would set the vector's prototype.
 const isStreamName = (value) =>
-  typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('@') && !hasControl(value);
+  typeof value === 'string' &&
+  value.length > 0 &&
+  value.length <= 128 &&
+  value !== '__proto__' &&
+  !value.includes('@') &&
+  !hasControl(value);
 
 // A node id is its Ed25519 public key: 32 bytes as 43 base64url characters.
 // The last character carries two bits of key and four of padding, so only
@@ -153,10 +162,11 @@ const isClaim = (value) => {
   const type = typeof value;
   if (type === 'string') return value.length <= MAX_ACTOR;
   if (type === 'number' || type === 'boolean') return true;
-  return type === 'object' && JSON.stringify(value).length <= MAX_ACTOR;
+  // How deep first: JSON.stringify recurses, and a claim 200 000 levels deep threw where isWellFormed never throws.
+  return type === 'object' && nestsWithin(value, MAX_WIRE_DEPTH) && JSON.stringify(value).length <= MAX_ACTOR;
 };
 
-const wellFormed = (op) =>
+const isWellFormed = (op) =>
   isPlainObject(op) &&
   isStreamName(op.origin) &&
   isClaim(op.actor) &&
@@ -198,14 +208,15 @@ const canonical = (value) => {
     }
     return `${out}]`;
   }
-  const keys = Object.keys(value).sort();
+  const keys = Object.keys(value);
+  keys.sort();
   let out = '{';
-  let first = true;
+  let isFirst = true;
   for (let i = 0; i < keys.length; i++) {
     const item = canonical(value[keys[i]]);
     if (item === undefined) continue;
-    if (!first) out += ',';
-    first = false;
+    if (!isFirst) out += ',';
+    isFirst = false;
     out += `${JSON.stringify(keys[i])}:${item}`;
   }
   return `${out}}`;
@@ -229,14 +240,18 @@ const deepEqual = (a, b) => {
 // apply path reads): OK, UNSIGNED under 'require', FORGED.
 const VERDICT = Object.freeze({ OK: 'ok', UNSIGNED: 'unsigned', FORGED: 'forged' });
 
+// Whether an object holds an own key: `Object.keys(x).length > 0` built the array of every key to answer — the whole
+// of a set of 20 000 elements per op, for a kind check. The walk stops at the first own key; an inherited one is
+// skipped; nothing there (undefined, null) holds none. The op model's and the sequence engine's one copy.
+const hasAny = (object) => {
+  if (object === undefined || object === null) return false;
+  for (const key in object) {
+    if (Object.hasOwn(object, key)) return true;
+  }
+  return false;
+};
+
 module.exports = {
-  VERDICT,
-  MAX_MESSAGE,
-  MAX_BATCH,
-  MAX_ACTOR,
-  MAX_JSON_DEPTH,
-  MAX_WIRE_DEPTH,
-  nestsWithin,
   isPlainObject,
   own,
   asJson,
@@ -246,7 +261,15 @@ module.exports = {
   isKeyId,
   OP_TYPES,
   VALIDATED,
-  wellFormed,
-  deepEqual,
+  MAX_MESSAGE,
+  MAX_BATCH,
+  MAX_JSON_DEPTH,
+  MAX_WIRE_DEPTH,
+  nestsWithin,
+  MAX_ACTOR,
+  isWellFormed,
   canonical,
+  deepEqual,
+  VERDICT,
+  hasAny,
 };

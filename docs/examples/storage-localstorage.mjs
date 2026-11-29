@@ -34,6 +34,12 @@ const webStorage = (storage, prefix = 'syncom:') => {
     async remove(dir, name) {
       storage.removeItem(keyOf(dir, name));
     },
+    // Exclusive: the directory lock's, where there are no Web Locks. A tab reads and sets in one step.
+    async create(dir, name, content) {
+      const key = keyOf(dir, name);
+      if (storage.getItem(key) !== null) throw Object.assign(new Error(`EEXIST: ${dir}/${name}`), { code: 'EEXIST' });
+      storage.setItem(key, content);
+    },
     async list(dir) {
       const start = `${prefix}${dir}/`;
       const names = [];

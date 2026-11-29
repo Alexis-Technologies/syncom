@@ -64,7 +64,7 @@ const MAX_DEPTH = 512;
 const MAX_FI = 1024;
 // The ancestors the cycle check walks: a parent the tree reads (MAX_DEPTH
 // levels) is never past it, and a local move under one deeper is refused
-// anyway (OUT_OF_RANGE), so only a peer's move under a node no reading
+// anyway (ALX_ERR_OUT_OF_RANGE), so only a peer's move under a node no reading
 // shows is moot by it. Unbounded, a chain of n nodes cost the fold n²/2
 // steps — 10 000 nodes, one snapshot block of 330 KB, four seconds of the
 // mutation queue on every later op of the field.
@@ -82,7 +82,9 @@ const HIDDEN = MAX_DEPTH + 1;
 const NONE = Object.freeze([]);
 
 const hasControl = (value) => {
-  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) < 32) return true;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) < 32) return true;
+  }
   return false;
 };
 const isParent = (value) => value === null || value === TRASH || isNodeId(value);
@@ -98,7 +100,9 @@ const createTree = () => ({ k: 'tree', ts: 0, moves: {} });
 
 const stampsMax = (tree) => {
   let ts = 0;
-  for (const node of Object.keys(tree.moves)) for (const move of tree.moves[node]) ts = Math.max(ts, move[0]);
+  for (const node of Object.keys(tree.moves)) {
+    for (const move of tree.moves[node]) ts = Math.max(ts, move[0]);
+  }
   return ts;
 };
 
@@ -118,9 +122,12 @@ const normalizeTree = (raw) => {
     const list = [];
     for (const move of raw.moves[node]) {
       if (!Array.isArray(move) || move.length !== 4) continue;
-      const [ts, origin, parent, fi] = move;
-      if (!isStamp(ts) || !isOrigin(origin) || !isParent(parent) || !isFi(fi)) continue;
-      list.push([ts, origin, parent, fi]);
+      const ts = move[0];
+      const origin = move[1];
+      const parent = move[2];
+      const fractionalIndex = move[3];
+      if (!isStamp(ts) || !isOrigin(origin) || !isParent(parent) || !isFi(fractionalIndex)) continue;
+      list.push([ts, origin, parent, fractionalIndex]);
     }
     list.sort(byStamp);
     // A stamp seen twice is one move: the list compacted in place.
@@ -147,8 +154,8 @@ const firstFrom = (moves, ts, origin) => {
   let hi = moves.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const m = moves[mid];
-    if (m[0] < ts || (m[0] === ts && m[1] < origin)) lo = mid + 1;
+    const move = moves[mid];
+    if (move[0] < ts || (move[0] === ts && move[1] < origin)) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -177,11 +184,14 @@ const pruneTree = (tree, base) => {
 // repeats) by node id, so the order is a function of the moves alone.
 const oldest = (tree) => {
   const all = [];
-  for (const node of Object.keys(tree.moves)) for (const move of tree.moves[node]) all.push([node, move]);
+  for (const node of Object.keys(tree.moves)) {
+    for (const move of tree.moves[node]) all.push([node, move]);
+  }
   all.sort((x, y) => byStamp(x[1], y[1]) || (x[0] < y[0] ? -1 : 1));
   const out = createTree();
   for (let i = 0; i < MAX_MOVES; i++) {
-    const [node, move] = all[i];
+    const node = all[i][0];
+    const move = all[i][1];
     (own(out.moves, node) ?? (out.moves[node] = [])).push(move);
   }
   return out;
@@ -206,7 +216,7 @@ const joinTrees = (a, b) => {
     let i = 0;
     let j = 0;
     while (i < mine.length || j < theirs.length) {
-      let move;
+      let move = null;
       if (j >= theirs.length) move = mine[i++];
       else if (i >= mine.length) move = theirs[j++];
       else {
@@ -223,7 +233,7 @@ const joinTrees = (a, b) => {
   return out;
 };
 
-// ---- the fold ---------------------------------------------------------------
+// The fold.
 
 // A block's state: the head of its lineage (the block an op hands it to),
 // the nodes by id in the order the block's JSON lists them, every parent's
@@ -252,8 +262,8 @@ const nodeOf = (id, moves) => ({
   h: 0,
   r: null,
 });
-const entryOf = (n, m) => ({ n, m, w: null });
-const stateNow = (n) => [n.parent, n.place, n.first];
+const entryOf = (node, move) => ({ n: node, m: move, w: null });
+const stateNow = (node) => [node.parent, node.place, node.first];
 
 // Whether node `a` reads before node `b` among their siblings: by place,
 // then by stamp, then — ties only a forged stamp makes — by the first move
@@ -264,17 +274,17 @@ const sooner = (a, b) => {
   if (x[3] !== y[3]) return x[3] < y[3];
   if (x[0] !== y[0]) return x[0] < y[0];
   if (x[1] !== y[1]) return x[1] < y[1];
-  const f = a.first;
-  const g = b.first;
-  if (f[0] !== g[0]) return f[0] < g[0];
-  return f[1] !== g[1] ? f[1] < g[1] : a.id < b.id;
+  const firstA = a.first;
+  const firstB = b.first;
+  if (firstA[0] !== firstB[0]) return firstA[0] < firstB[0];
+  return firstA[1] !== firstB[1] ? firstA[1] < firstB[1] : a.id < b.id;
 };
-// Whether move `e` of the log comes after `f` in the fold's order.
-const later = (e, f) => {
-  const a = e.m;
-  const b = f.m;
+// Whether move `entry` of the log comes after `other` in the fold's order.
+const later = (entry, other) => {
+  const a = entry.m;
+  const b = other.m;
   if (a[0] !== b[0]) return a[0] > b[0];
-  return a[1] !== b[1] ? a[1] > b[1] : e.n.id > f.n.id;
+  return a[1] !== b[1] ? a[1] > b[1] : entry.n.id > other.n.id;
 };
 // The first index of a sorted list whose item `after` says comes after.
 const bisect = (list, after) => {
@@ -291,29 +301,31 @@ const bisect = (list, after) => {
 // A list about to change, as it was before the op; a height known above it
 // is no longer — up from its parent to the first node not known, whose
 // ancestors are not either.
-const listOf = (s, key) => {
-  let list = s.kids.get(key);
-  if (list === undefined) s.kids.set(key, (list = []));
-  if (s.wasKids !== null && !s.wasKids.has(key)) s.wasKids.set(key, list.slice());
-  for (let at = s.nodes.get(key); at !== undefined && at.h !== 0; at = at.up) at.h = 0;
+const listOf = (state, key) => {
+  let list = state.kids.get(key);
+  if (list === undefined) state.kids.set(key, (list = []));
+  if (state.wasKids !== null && !state.wasKids.has(key)) state.wasKids.set(key, list.slice());
+  for (let at = state.nodes.get(key); at !== undefined && at.h !== 0; at = at.up) at.h = 0;
   return list;
 };
-// The node out of its siblings, at what `w` says (as it was before the
+// The node out of its siblings, at what `position` says (as it was before the
 // op, the first time), and among its new siblings.
-const put = (s, n, w) => {
-  if (s.was !== null && !s.was.has(n)) s.was.set(n, stateNow(n));
-  if (n.parent !== undefined) {
-    const list = listOf(s, n.parent);
-    list.splice(list.indexOf(n), 1);
+const put = (state, node, position) => {
+  if (state.was !== null && !state.was.has(node)) state.was.set(node, stateNow(node));
+  if (node.parent !== undefined) {
+    const list = listOf(state, node.parent);
+    list.splice(list.indexOf(node), 1);
   }
-  [n.parent, n.place, n.first] = w;
-  n.up = s.nodes.get(n.parent);
-  if (n.parent !== undefined) {
-    const list = listOf(s, n.parent);
+  node.parent = position[0];
+  node.place = position[1];
+  node.first = position[2];
+  node.up = state.nodes.get(node.parent);
+  if (node.parent !== undefined) {
+    const list = listOf(state, node.parent);
     list.splice(
-      bisect(list, (m) => sooner(n, m)),
+      bisect(list, (sibling) => sooner(node, sibling)),
       0,
-      n,
+      node,
     );
   }
 };
@@ -326,172 +338,187 @@ const put = (s, n, w) => {
 // up from the new one ended without meeting the node, so no move closes a
 // loop, and every walk ends. `live` keeps the lists and what the op changed;
 // a fold from scratch sorts the lists once at the end.
-const step = (s, e, live) => {
-  const n = e.n;
-  const m = e.m;
-  let at = s.nodes.get(m[2]);
+const step = (state, entry, live) => {
+  const node = entry.n;
+  const move = entry.m;
+  let at = state.nodes.get(move[2]);
   let last = null;
   let walked = 0;
-  while (at !== undefined && at !== n && walked < MAX_WALK) {
+  while (at !== undefined && at !== node && walked < MAX_WALK) {
     walked++;
     last = at;
     at = at.up;
   }
   walks.steps += walked;
-  e.w = null;
+  entry.w = null;
   if (at !== undefined) return;
   // A walk that took all its steps and ended on a name no move places: a
   // move that places the name makes it one step longer — past MAX_WALK.
-  if (walked === MAX_WALK && typeof last.parent === 'string') s.frag.add(last.parent);
-  e.w = stateNow(n);
-  const w = [m[2], m, n.first ?? m];
-  if (live) put(s, n, w);
+  if (walked === MAX_WALK && typeof last.parent === 'string') state.frag.add(last.parent);
+  entry.w = stateNow(node);
+  const position = [move[2], move, node.first ?? move];
+  if (live) put(state, node, position);
   else {
-    [n.parent, n.place, n.first] = w;
-    n.up = s.nodes.get(n.parent);
+    node.parent = position[0];
+    node.place = position[1];
+    node.first = position[2];
+    node.up = state.nodes.get(node.parent);
   }
 };
 
 // The fold from scratch, over the log as it is ordered.
-const fold = (s) => {
+const fold = (state) => {
   walks.folds++;
-  for (const n of s.nodes.values()) {
-    n.parent = n.up = undefined;
-    n.place = n.first = null;
-    n.h = 0;
+  for (const node of state.nodes.values()) {
+    node.parent = node.up = undefined;
+    node.place = node.first = null;
+    node.h = 0;
   }
-  s.frag = new Set();
-  s.kids = new Map();
-  const log = s.log;
-  for (let i = 0; i < log.length; i++) step(s, log[i], false);
-  for (const n of s.nodes.values()) {
-    if (n.parent === undefined) continue;
-    const list = s.kids.get(n.parent);
-    if (list === undefined) s.kids.set(n.parent, [n]);
-    else list.push(n);
+  state.frag = new Set();
+  state.kids = new Map();
+  const log = state.log;
+  for (let i = 0; i < log.length; i++) step(state, log[i], false);
+  for (const node of state.nodes.values()) {
+    if (node.parent === undefined) continue;
+    const list = state.kids.get(node.parent);
+    if (list === undefined) state.kids.set(node.parent, [node]);
+    else list.push(node);
   }
-  for (const list of s.kids.values()) list.sort((a, b) => (sooner(a, b) ? -1 : 1));
+  for (const list of state.kids.values()) list.sort((a, b) => (sooner(a, b) ? -1 : 1));
 };
 
 // A block's JSON folded into a state the block heads.
 const hydrate = (block) => {
   const moves = block.moves;
-  const s = { head: block, nodes: new Map(), kids: null, log: [], count: 0, frag: null, reading: null, was: null };
-  s.wasKids = null;
+  const state = { head: block, nodes: new Map(), kids: null, log: [], count: 0, frag: null, reading: null, was: null };
+  state.wasKids = null;
   for (const id of Object.keys(moves)) {
-    const n = nodeOf(id, moves[id]);
-    s.nodes.set(id, n);
-    for (let i = 0; i < n.moves.length; i++) s.log.push(entryOf(n, n.moves[i]));
+    const node = nodeOf(id, moves[id]);
+    state.nodes.set(id, node);
+    for (let i = 0; i < node.moves.length; i++) state.log.push(entryOf(node, node.moves[i]));
   }
-  s.count = s.log.length;
-  s.log.sort((e, f) => (later(e, f) ? 1 : -1));
-  fold(s);
-  STATE.set(block, { s, json: moves, next: null, id: null, list: undefined });
-  return s;
+  state.count = state.log.length;
+  state.log.sort((a, b) => (later(a, b) ? 1 : -1));
+  fold(state);
+  STATE.set(block, { s: state, json: moves, next: null, id: null, list: undefined });
+  return state;
 };
 
 /** The fold of a block, its head: kept while the block is the newest of its lineage, made again from its JSON otherwise. */
 const stateOf = (block) => {
-  const rec = STATE.get(block);
-  return rec !== undefined && rec.s.head === block ? rec.s : hydrate(block);
+  const kept = STATE.get(block);
+  return kept !== undefined && kept.s.head === block ? kept.s : hydrate(block);
 };
 
 // A block's JSON: the head's made from its nodes; an older block's from the
 // next block's JSON with the node the op moved set back — the chain walked
 // to a block whose JSON is made, the JSON copied once — and kept.
 const movesOf = (block) => {
-  const rec = STATE.get(block);
+  const kept = STATE.get(block);
   const chain = [];
-  let r = rec;
-  for (let at = block; r.json === null && r.s.head !== at; r = STATE.get(at)) {
-    chain.push(r);
-    at = r.next;
+  let keptAt = kept;
+  for (let at = block; keptAt.json === null && keptAt.s.head !== at; keptAt = STATE.get(at)) {
+    chain.push(keptAt);
+    at = keptAt.next;
   }
-  if (r.json === null) {
-    r.json = {};
-    for (const n of r.s.nodes.values()) r.json[n.id] = n.moves;
+  if (keptAt.json === null) {
+    keptAt.json = {};
+    for (const node of keptAt.s.nodes.values()) keptAt.json[node.id] = node.moves;
   }
   if (chain.length > 0) {
-    const out = { ...r.json };
+    const out = { ...keptAt.json };
     for (let i = chain.length - 1; i >= 0; i--) {
       if (chain[i].list === undefined) delete out[chain[i].id];
       else out[chain[i].id] = chain[i].list;
     }
-    rec.json = out;
-    rec.next = null;
+    kept.json = out;
+    kept.next = null;
   }
-  return rec.json;
+  return kept.json;
 };
 
 // A move into the log at its place in the fold's order: one step when it is
 // the newest, else the moves after it undone, newest first, and done again
 // — or, past half the log or when its node's first move lengthens a walk,
 // the fold from scratch (then the reading is made again whole).
-const land = (s, e, fresh) => {
-  const log = s.log;
-  const i = log.length > 0 && later(e, log[log.length - 1]) ? log.length : bisect(log, (f) => later(f, e));
-  if ((fresh && s.frag.has(e.n.id)) || (log.length - i) * 2 > log.length) {
-    for (const n of s.nodes.values()) s.was.set(n, stateNow(n));
-    for (const [key, list] of s.kids) s.wasKids.set(key, list);
-    log.splice(i, 0, e);
-    fold(s);
-    for (const key of s.kids.keys()) if (!s.wasKids.has(key)) s.wasKids.set(key, NONE);
-    s.reading = null;
+const land = (state, incoming, fresh) => {
+  const log = state.log;
+  const i =
+    log.length > 0 && later(incoming, log[log.length - 1])
+      ? log.length
+      : bisect(log, (other) => later(other, incoming));
+  if ((fresh && state.frag.has(incoming.n.id)) || (log.length - i) * 2 > log.length) {
+    for (const node of state.nodes.values()) state.was.set(node, stateNow(node));
+    for (const entry of state.kids) {
+      const key = entry[0];
+      const list = entry[1];
+      state.wasKids.set(key, list);
+    }
+    log.splice(i, 0, incoming);
+    fold(state);
+    for (const key of state.kids.keys()) {
+      if (!state.wasKids.has(key)) state.wasKids.set(key, NONE);
+    }
+    state.reading = null;
     return;
   }
-  for (let j = log.length - 1; j >= i; j--) if (log[j].w !== null) put(s, log[j].n, log[j].w);
+  for (let j = log.length - 1; j >= i; j--) {
+    if (log[j].w !== null) put(state, log[j].n, log[j].w);
+  }
   walks.undone += log.length - i;
-  log.splice(i, 0, e);
-  for (let j = i; j < log.length; j++) step(s, log[j], true);
+  log.splice(i, 0, incoming);
+  for (let j = i; j < log.length; j++) step(state, log[j], true);
 };
 
-// ---- what a reading shows ----------------------------------------------------
+// What a reading shows.
 
 // A node's parent now, or (`before`) before the op.
-const parentIn = (s, n, before) => (before && s.was.has(n) ? s.was.get(n)[0] : n.parent);
+const parentIn = (state, node, before) => (before && state.was.has(node) ? state.was.get(node)[0] : node.parent);
 // A parent's children now, or before the op.
-const kidsIn = (s, key, before) => (before ? s.wasKids.get(key) : undefined) ?? s.kids.get(key) ?? NONE;
+const kidsIn = (state, key, before) => (before ? state.wasKids.get(key) : undefined) ?? state.kids.get(key) ?? NONE;
 
-// The level `n` reads at — a root is 1 — or HIDDEN: under the trash, a name
+// The level `node` reads at — a root is 1 — or HIDDEN: under the trash, a name
 // no move places, a node not placed, or deeper than MAX_DEPTH.
-const levelOf = (s, n, before = false) => {
+const levelOf = (state, node, before = false) => {
   let level = 0;
-  for (let at = n; at !== undefined && level < MAX_DEPTH;) {
-    const p = parentIn(s, at, before);
-    if (p === undefined) break;
+  for (let at = node; at !== undefined && level < MAX_DEPTH;) {
+    const parent = parentIn(state, at, before);
+    if (parent === undefined) break;
     level++;
-    if (p === null) return level;
-    at = s.nodes.get(p);
+    if (parent === null) return level;
+    at = state.nodes.get(parent);
   }
   return HIDDEN;
 };
 
-// The objects of the reading for `n` at `level` and what hangs under it.
-const build = (s, n, level) => {
-  n.r = { id: n.id, children: [] };
-  const stack = [[n, level]];
+// The objects of the reading for `top` at `level` and what hangs under it.
+const build = (state, top, level) => {
+  top.r = { id: top.id, children: [] };
+  const stack = [[top, level]];
   while (stack.length > 0) {
-    const [node, at] = stack.pop();
-    const list = at < MAX_DEPTH ? (s.kids.get(node.id) ?? NONE) : NONE;
+    const item = stack.pop();
+    const node = item[0];
+    const at = item[1];
+    const list = at < MAX_DEPTH ? (state.kids.get(node.id) ?? NONE) : NONE;
     for (let i = 0; i < list.length; i++) {
       list[i].r = { id: list[i].id, children: [] };
       node.r.children.push(list[i].r);
       stack.push([list[i], at + 1]);
     }
   }
-  return n.r;
+  return top.r;
 };
 // A changed list's parent made anew, and every node above it: the path
 // from the list to the roots, the rest of the reading shared.
-const refresh = (s, key) => {
+const refresh = (state, key) => {
   for (let at = key; ;) {
-    const list = kidsIn(s, at, false);
+    const list = kidsIn(state, at, false);
     const children = [];
     for (let i = 0; i < list.length; i++) children.push(list[i].r);
-    if (at === null) return void (s.reading = children);
-    const n = s.nodes.get(at);
-    n.r = { id: at, children };
-    at = n.parent;
+    if (at === null) return void (state.reading = children);
+    const node = state.nodes.get(at);
+    node.r = { id: at, children };
+    at = node.parent;
   }
 };
 
@@ -502,16 +529,16 @@ const refresh = (s, key) => {
  * the next reading shares what an op did not touch.
  */
 const renderTree = (tree) => {
-  const s = stateOf(tree);
-  if (s.reading === null) {
-    const roots = kidsIn(s, null, false);
-    s.reading = [];
-    for (let i = 0; i < roots.length; i++) s.reading.push(build(s, roots[i], 1));
+  const state = stateOf(tree);
+  if (state.reading === null) {
+    const roots = kidsIn(state, null, false);
+    state.reading = [];
+    for (let i = 0; i < roots.length; i++) state.reading.push(build(state, roots[i], 1));
   }
-  return s.reading;
+  return state.reading;
 };
 
-// ---- what an op changed -------------------------------------------------------
+// What an op changed.
 
 // Two changes in a reading's order, by their keys — a node's index and its
 // ancestors', the root's first: the roots, then the children of the last
@@ -520,10 +547,12 @@ const renderTree = (tree) => {
 const byKey = (x, y) => {
   const a = x[0];
   const b = y[0];
-  const m = a.length - 1;
-  const n = b.length - 1;
-  for (let t = 0; t < m && t < n; t++) if (a[t] !== b[t]) return b[t] - a[t];
-  return m !== n ? m - n : a[m] - b[n];
+  const lastA = a.length - 1;
+  const lastB = b.length - 1;
+  for (let i = 0; i < lastA && i < lastB; i++) {
+    if (a[i] !== b[i]) return b[i] - a[i];
+  }
+  return lastA !== lastB ? lastA - lastB : a[lastA] - b[lastB];
 };
 
 // What the reading shows of the op, as the two readings diffed would say
@@ -535,65 +564,84 @@ const byKey = (x, y) => {
 // after a moved one, before the op and after it); a node shows or goes when
 // the level of a moved node above it changes — the levels between the two
 // cuts, read down from it, past nothing else that moved.
-const changesOf = (s) => {
+const changesOf = (state) => {
   const moved = new Set();
-  for (const [n, w] of s.was) if (w[0] !== n.parent || w[1] !== n.place || w[2] !== n.first) moved.add(n);
+  for (const entry of state.was) {
+    const node = entry[0];
+    const previous = entry[1];
+    if (previous[0] !== node.parent || previous[1] !== node.place || previous[2] !== node.first) moved.add(node);
+  }
   if (moved.size === 0) return [];
   // A node's siblings in a view and its index among them: found by halves
   // in a list as it is (sorted by `sooner`), by a scan in one as it was.
-  const spot = (n, before) => {
-    const list = kidsIn(s, parentIn(s, n, before), before);
-    return [list, before ? list.indexOf(n) : bisect(list, (m) => m === n || sooner(n, m))];
+  const spot = (node, before) => {
+    const list = kidsIn(state, parentIn(state, node, before), before);
+    return [list, before ? list.indexOf(node) : bisect(list, (sibling) => sibling === node || sooner(node, sibling))];
   };
   const candidates = new Set();
   const whole = [];
-  for (const n of moved) {
-    candidates.add(n);
-    const [was, i] = spot(n, true);
+  for (const node of moved) {
+    candidates.add(node);
+    const placeBefore = spot(node, true);
+    const was = placeBefore[0];
+    const i = placeBefore[1];
     if (i >= 0 && i + 1 < was.length) candidates.add(was[i + 1]);
-    const [is, j] = spot(n, false);
+    const placeAfter = spot(node, false);
+    const is = placeAfter[0];
+    const j = placeAfter[1];
     if (j + 1 < is.length) candidates.add(is[j + 1]);
-    const from = levelOf(s, n, true);
-    const to = levelOf(s, n);
+    const from = levelOf(state, node, true);
+    const to = levelOf(state, node);
     if (to === HIDDEN || from === to) continue;
     // Shown from nowhere: all of it; lifted: what was below the cut; lowered: the level now below it.
     const lo = from === HIDDEN ? 1 : MAX_DEPTH - Math.max(from, to) + 1;
     const hi = to < from ? MAX_DEPTH - to : lo;
-    if (from !== HIDDEN && heightOf(s, n.id) <= lo) continue;
-    whole.push([n, to]);
-    const stack = [[n, 0]];
+    if (from !== HIDDEN && heightOf(state, node.id) <= lo) continue;
+    whole.push([node, to]);
+    const stack = [[node, 0]];
     while (stack.length > 0) {
-      const [at, rel] = stack.pop();
-      if (rel >= lo) candidates.add(at);
-      const list = rel < hi ? kidsIn(s, at.id, false) : NONE;
-      for (let i = 0; i < list.length; i++) if (!moved.has(list[i])) stack.push([list[i], rel + 1]);
+      const item = stack.pop();
+      const at = item[0];
+      const depth = item[1];
+      if (depth >= lo) candidates.add(at);
+      const list = depth < hi ? kidsIn(state, at.id, false) : NONE;
+      for (let k = 0; k < list.length; k++) {
+        if (!moved.has(list[k])) stack.push([list[k], depth + 1]);
+      }
     }
   }
   // A node's key in a reading's order (`byKey`).
-  const keyOf = (n, before) => {
+  const keyOf = (node, before) => {
     const key = [];
-    for (let at = n; at !== undefined; at = s.nodes.get(parentIn(s, at, before))) key.push(spot(at, before)[1]);
-    return key.reverse();
+    for (let at = node; at !== undefined; at = state.nodes.get(parentIn(state, at, before))) {
+      key.push(spot(at, before)[1]);
+    }
+    key.reverse();
+    return key;
   };
   const shown = [];
   const gone = [];
-  for (const n of candidates) {
-    const from = levelOf(s, n, true);
-    if (levelOf(s, n) !== HIDDEN) {
-      const [list, i] = spot(n, false);
-      const is = [parentIn(s, n, false), i === 0 ? null : list[i - 1].id];
+  for (const node of candidates) {
+    const from = levelOf(state, node, true);
+    if (levelOf(state, node) !== HIDDEN) {
+      const placeAfter = spot(node, false);
+      const list = placeAfter[0];
+      const i = placeAfter[1];
+      const is = [parentIn(state, node, false), i === 0 ? null : list[i - 1].id];
       let was = null;
       if (from !== HIDDEN) {
-        const [old, j] = spot(n, true);
-        was = [parentIn(s, n, true), j === 0 ? null : old[j - 1].id];
+        const placeBefore = spot(node, true);
+        const old = placeBefore[0];
+        const j = placeBefore[1];
+        was = [parentIn(state, node, true), j === 0 ? null : old[j - 1].id];
       }
       if (was === null || was[0] !== is[0] || was[1] !== is[1]) {
-        shown.push([keyOf(n, false), { action: 'treeMove', node: n.id, parent: is[0], after: is[1] }]);
+        shown.push([keyOf(node, false), { action: 'treeMove', node: node.id, parent: is[0], after: is[1] }]);
       }
     } else if (from !== HIDDEN) {
-      const p = parentIn(s, n, true);
-      if (p === null || levelOf(s, s.nodes.get(p)) !== HIDDEN) {
-        gone.push([keyOf(n, true), { action: 'treeRemove', node: n.id }]);
+      const parent = parentIn(state, node, true);
+      if (parent === null || levelOf(state, state.nodes.get(parent)) !== HIDDEN) {
+        gone.push([keyOf(node, true), { action: 'treeRemove', node: node.id }]);
       }
     }
   }
@@ -604,11 +652,11 @@ const changesOf = (s) => {
   for (let i = 0; i < gone.length; i++) out.push(gone[i][1]);
   // The reading: what came into it or crossed a cut made whole, then every
   // changed list that shows, up to the roots.
-  if (s.reading !== null) {
-    for (let i = 0; i < whole.length; i++) build(s, whole[i][0], whole[i][1]);
-    for (const key of s.wasKids.keys()) {
-      const n = s.nodes.get(key);
-      if (key === null || (n !== undefined && levelOf(s, n) < MAX_DEPTH)) refresh(s, key);
+  if (state.reading !== null) {
+    for (let i = 0; i < whole.length; i++) build(state, whole[i][0], whole[i][1]);
+    for (const key of state.wasKids.keys()) {
+      const node = state.nodes.get(key);
+      if (key === null || (node !== undefined && levelOf(state, node) < MAX_DEPTH)) refresh(state, key);
     }
   }
   return out;
@@ -623,17 +671,17 @@ const changesOf = (s) => {
  */
 const applyTreeMove = (tree, stamp, payload) => {
   if (!payload || typeof payload !== 'object') return { tree, changed: false, reason: 'malformed' };
-  const { node, parent, fi } = payload;
-  if (!isNodeId(node) || !isParent(parent) || !isFi(fi) || parent === node) {
+  const { node, parent, fi: fractionalIndex } = payload;
+  if (!isNodeId(node) || !isParent(parent) || !isFi(fractionalIndex) || parent === node) {
     return { tree, changed: false, reason: 'malformed' };
   }
-  const s = stateOf(tree);
-  const move = [stamp[0], stamp[1], parent, fi];
-  let n = s.nodes.get(node);
-  const moves = n === undefined ? [] : n.moves.slice();
+  const state = stateOf(tree);
+  const move = [stamp[0], stamp[1], parent, fractionalIndex];
+  let target = state.nodes.get(node);
+  const moves = target === undefined ? [] : target.moves.slice();
   const at = firstFrom(moves, move[0], move[1]);
   if (at < moves.length && byStamp(moves[at], move) === 0) return { tree, changed: false, reason: null };
-  const count = s.count + 1;
+  const count = state.count + 1;
   if (count > MAX_MOVES) return { tree, changed: false, reason: 'bound', detail: 'moves', count, max: MAX_MOVES };
   moves.splice(at, 0, move);
   const next = {
@@ -643,99 +691,101 @@ const applyTreeMove = (tree, stamp, payload) => {
       return movesOf(this);
     },
   };
-  STATE.set(next, { s, json: null, next: null, id: null, list: undefined });
+  STATE.set(next, { s: state, json: null, next: null, id: null, list: undefined });
   // The block given keeps what makes its JSON again from the next one's.
-  const rec = STATE.get(tree);
-  if (rec.json === null) {
-    rec.next = next;
-    rec.id = node;
-    rec.list = n?.moves;
+  const kept = STATE.get(tree);
+  if (kept.json === null) {
+    kept.next = next;
+    kept.id = node;
+    kept.list = target?.moves;
   }
-  s.head = next;
-  s.count = count;
-  s.was = new Map();
-  s.wasKids = new Map();
-  const fresh = n === undefined;
-  if (fresh) {
-    s.nodes.set(node, (n = nodeOf(node, moves)));
+  state.head = next;
+  state.count = count;
+  state.was = new Map();
+  state.wasKids = new Map();
+  const isFresh = target === undefined;
+  if (isFresh) {
+    state.nodes.set(node, (target = nodeOf(node, moves)));
     // What waited under the name hangs under the node now.
-    const waiting = kidsIn(s, node, false);
-    for (let i = 0; i < waiting.length; i++) waiting[i].up = n;
-  } else n.moves = moves;
-  land(s, entryOf(n, move), fresh);
-  const change = changesOf(s);
-  s.was = s.wasKids = null;
+    const waiting = kidsIn(state, node, false);
+    for (let i = 0; i < waiting.length; i++) waiting[i].up = target;
+  } else target.moves = moves;
+  land(state, entryOf(target, move), isFresh);
+  const change = changesOf(state);
+  state.was = state.wasKids = null;
   return { tree: next, changed: true, reason: null, change };
 };
 
 // The readers below take the fold (`stateOf`) the block keeps.
 
 // Whether `name` is `node` or hangs under it — what a move of `node` may not target.
-const under = (s, node, name) => {
+const under = (state, node, name) => {
   for (let at = name; typeof at === 'string';) {
     if (at === node) return true;
-    const n = s.nodes.get(at);
-    if (n === undefined || n.parent === undefined) return false;
-    at = n.parent;
+    const current = state.nodes.get(at);
+    if (current === undefined || current.parent === undefined) return false;
+    at = current.parent;
   }
   return false;
 };
 
 // The children of `parent` in order — nodes, each with its `id` and its
 // place (`place[3]` the fractional index). Never change them.
-const kidsOf = (s, parent) => s.kids.get(parent) ?? NONE;
+const kidsOf = (state, parent) => state.kids.get(parent) ?? NONE;
 
 // Whether node `id` shows in the reading.
 const shows = (tree, id) => {
-  const s = stateOf(tree);
-  const n = s.nodes.get(id);
-  return n !== undefined && levelOf(s, n) !== HIDDEN;
+  const state = stateOf(tree);
+  const node = state.nodes.get(id);
+  return node !== undefined && levelOf(state, node) !== HIDDEN;
 };
 
 // The level `name` sits at in the fold — a root is 1, a node under a parent
 // the fold does not know counts up to it — and how tall the subtree under
 // `name` is, itself included (1 for a node not in the tree yet), kept per
 // node until something under it changes.
-const depthOf = (s, name) => {
+const depthOf = (state, name) => {
   let depth = 0;
-  for (let at = s.nodes.get(name); at !== undefined && at.parent !== undefined; at = at.up) depth++;
+  for (let at = state.nodes.get(name); at !== undefined && at.parent !== undefined; at = at.up) depth++;
   return depth;
 };
-const heightOf = (s, name) => {
-  const top = s.nodes.get(name);
+const heightOf = (state, name) => {
+  const top = state.nodes.get(name);
   if (top !== undefined && top.h > 0) return top.h;
   // A walk down to what is known, then back up: every node after what hangs under it.
   const order = [name];
   for (let i = 0; i < order.length; i++) {
-    const list = kidsIn(s, order[i], false);
-    for (let j = 0; j < list.length; j++) if (list[j].h === 0) order.push(list[j].id);
+    const list = kidsIn(state, order[i], false);
+    for (let j = 0; j < list.length; j++) {
+      if (list[j].h === 0) order.push(list[j].id);
+    }
   }
   let height = 1;
   for (let i = order.length - 1; i >= 0; i--) {
-    const list = kidsIn(s, order[i], false);
+    const list = kidsIn(state, order[i], false);
     height = 1;
     for (let j = 0; j < list.length; j++) height = Math.max(height, list[j].h + 1);
-    const n = s.nodes.get(order[i]);
-    if (n !== undefined) n.h = height;
+    const node = state.nodes.get(order[i]);
+    if (node !== undefined) node.h = height;
   }
   return height;
 };
 
 module.exports = {
+  isNodeId,
   TRASH,
   MAX_DEPTH,
   MAX_FI,
   MAX_WALK,
   MAX_MOVES,
-  walks,
-  isNodeId,
   createTree,
+  walks,
   normalizeTree,
-  applyTreeMove,
   pruneTree,
   joinTrees,
   stateOf,
   renderTree,
+  applyTreeMove,
   under,
   kidsOf,
   shows,

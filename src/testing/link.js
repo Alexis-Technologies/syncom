@@ -34,16 +34,16 @@ const closedError = () => Object.assign(new Error('Connection closed'), { code: 
 const pipe = (id, tooBig) => {
   const queue = [];
   let wake = null;
-  let ended = false;
-  let cut = false;
-  let full = false;
+  let isEnded = false;
+  let isCut = false;
+  let isFull = false;
   const wakeUp = () => {
     const resolve = wake;
     wake = null;
     resolve?.();
   };
   const drained = () => {
-    full = false;
+    isFull = false;
     void writable.emit('drain');
   };
   const writable = Object.assign(new Emitter(), {
@@ -51,28 +51,28 @@ const pipe = (id, tooBig) => {
     closed: false,
     error: null,
     write(chunk) {
-      if (writable.closed || ended || tooBig(chunk.length)) return false;
+      if (writable.closed || isEnded || tooBig(chunk.length)) return false;
       queue.push(new Uint8Array(chunk));
       wakeUp();
-      full = queue.length >= HIGH;
-      return !full;
+      isFull = queue.length >= HIGH;
+      return !isFull;
     },
     // wrpc's: every byte in pieces, each when the writable takes it; false once it closed or was ended under it.
     async writeAll(bytes, size = CHUNK) {
       for (let at = 0; at < bytes.length; at += size) {
         if (writable.write(bytes.subarray(at, at + size))) continue;
-        if (writable.closed || ended) return false;
+        if (writable.closed || isEnded) return false;
         await new Promise((resolve) => writable.once('drain', resolve));
         if (writable.closed) return false;
       }
       return true;
     },
     end() {
-      ended = true;
+      isEnded = true;
       wakeUp();
     },
     terminate() {
-      ended = true;
+      isEnded = true;
       queue.length = 0;
       wakeUp();
     },
@@ -88,7 +88,7 @@ const pipe = (id, tooBig) => {
     // Its reader let go (wrpc's cancel): the writer stops as for a lost connection, `error` saying why — unless it
     // had sent everything already.
     cancel() {
-      if (writable.closed || ended) return;
+      if (writable.closed || isEnded) return;
       writable.error = Object.assign(new Error(`Stream ${id} is no longer read`), { code: 499 });
       writable.close();
     },
@@ -96,19 +96,19 @@ const pipe = (id, tooBig) => {
   const readable = {
     id,
     terminate() {
-      cut = true;
+      isCut = true;
       queue.length = 0;
       wakeUp();
       writable.cancel();
     },
     async *[Symbol.asyncIterator]() {
       for (;;) {
-        if (cut) return;
+        if (isCut) return;
         if (queue.length > 0) {
           const chunk = queue.shift();
-          if (full && queue.length < HIGH) drained();
+          if (isFull && queue.length < HIGH) drained();
           yield chunk;
-        } else if (ended || writable.closed) return;
+        } else if (isEnded || writable.closed) return;
         else await new Promise((resolve) => void (wake = resolve));
       }
     },
@@ -119,7 +119,7 @@ const pipe = (id, tooBig) => {
 class MemoryLink extends Emitter {
   #unit;
   #subscriptions = new Set();
-  #down = false;
+  #isDown = false;
   #options;
   // The streams announced and not read yet, by id: the link's (read by the host) and the host's (read by the link).
   #up = new Map();
@@ -159,7 +159,7 @@ class MemoryLink extends Emitter {
 
   // A stream announced on one end: its writable handed back, its readable kept for the other end by id.
   #announce(readers) {
-    if (this.#down) throw closedError();
+    if (this.#isDown) throw closedError();
     const { writable, readable } = pipe(`s${this.#nextStream++}`, (length) => this.#tooBig(length));
     this.#pipes.add(writable);
     readers.set(writable.id, readable);
@@ -191,12 +191,12 @@ class MemoryLink extends Emitter {
 
   /** Whether the socket is down. */
   get down() {
-    return this.#down;
+    return this.#isDown;
   }
 
   /** A fire-and-forget event to the host: the unit's `on` handler, as wrpc would call it. */
   send(event, data) {
-    if (this.#down) throw closedError();
+    if (this.#isDown) throw closedError();
     const name = event.split('/')[1];
     const handler = this.#unit.on?.[name]?.handler;
     if (!handler) throw Object.assign(new Error(`Unknown event ${event}`), { code: 404 });
@@ -209,12 +209,12 @@ class MemoryLink extends Emitter {
 
   /** The host's event to this client — what wrpc's `client.api.syncom.on` hears. */
   deliver(event, data) {
-    if (this.#down) return;
+    if (this.#isDown) return;
     void this.emit(event, clone(data));
   }
 
   async call(method, args) {
-    if (this.#down) throw closedError();
+    if (this.#isDown) throw closedError();
     const name = method.split('/')[1];
     const procedure = this.#unit[name];
     if (!procedure) throw Object.assign(new Error(`Unknown method ${method}`), { code: 404 });
@@ -222,14 +222,14 @@ class MemoryLink extends Emitter {
     const { maxMessage } = this.#options;
     if (maxMessage !== undefined && this.#tooBig(JSON.stringify(args ?? null).length)) throw closedError();
     if (this.#options.latency) await sleep(this.#options.latency);
-    let answer;
+    let answer = undefined;
     try {
       answer = clone(await procedure.handler(this.context, clone(args)));
     } catch (error) {
       // The socket went while the host worked: its refusal has nowhere to go, as its answer has not.
-      throw this.#down ? closedError() : error;
+      throw this.#isDown ? closedError() : error;
     }
-    if (this.#down) throw closedError();
+    if (this.#isDown) throw closedError();
     return answer;
   }
 
@@ -284,11 +284,11 @@ class MemoryLink extends Emitter {
     });
   }
 
-  // --- the hazards -------------------------------------------------------
+  // The hazards.
 
   /** The socket died: live feeds stop, calls fail, `close` is announced — the host's client hears it too. */
   disconnect() {
-    this.#down = true;
+    this.#isDown = true;
     this.#cut();
     for (const record of this.#subscriptions) record.controller?.abort();
     void this.client.emit('close');
@@ -300,7 +300,7 @@ class MemoryLink extends Emitter {
    * subscription re-opened from the last event id it delivered, then `reconnect` announced.
    */
   async reconnect({ freshClient = true } = {}) {
-    this.#down = false;
+    this.#isDown = false;
     if (freshClient) this.client.data = {};
     const records = [];
     for (const record of this.#subscriptions) records.push(record);
@@ -310,7 +310,7 @@ class MemoryLink extends Emitter {
   }
 
   close() {
-    this.#down = true;
+    this.#isDown = true;
     this.#cut();
     for (const record of this.#subscriptions) record.controller?.abort();
     this.#subscriptions.clear();

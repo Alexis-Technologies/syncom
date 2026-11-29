@@ -11,7 +11,7 @@
 //   editor → field   the adapter reports a local edit as a delta; the
 //                    binding applies it to the handle at once — resolved
 //                    and stamped over the handle's reading, which is the
-//                    editor's, so nothing is ever STALE — and the handle
+//                    editor's, so nothing is ever ALX_ERR_STALE — and the handle
 //                    logs the edits a window later as one transaction,
 //                    keystrokes that continue each other as one op.
 //   field → editor   every other writer's change reaches the handle once, as
@@ -20,7 +20,7 @@
 //                    without reporting it back.
 //
 // A change no delta can say (a reset, an unset, the record gone) and a flush
-// that could not be logged (UNLOGGED: what was not logged is dropped) reload
+// that could not be logged (ALX_ERR_UNLOGGED: what was not logged is dropped) reload
 // the editor from the handle's reading (`onReset`); an editor that throws on
 // a change, or a delta the handle refuses, the same. Failures in a row stop
 // the binding at MAX_FAILURES.
@@ -37,11 +37,12 @@
 // THIRD_PARTY_NOTICES.md); what is exported here checks what it is handed.
 
 const { diff: myers } = require('../text/myers.js');
-const D = require('../text/quill.js');
-const { push, chop } = D;
+const quill = require('../text/quill.js');
+const { ArgumentError } = require('../argument-errors.js');
+const { push, chop } = quill;
 
 // Two values alike as JSON (a marker, an attribute's value).
-const same = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const isSame = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const EMBED = '￼';
 // A failure — a flush not logged, an editor or a handle that refused — reloads
@@ -49,7 +50,6 @@ const EMBED = '￼';
 const MAX_FAILURES = 5;
 const NOOP = () => {};
 
-// ---------------------------------------------------------------------------
 // Deltas
 
 const isOp = (op) =>
@@ -60,16 +60,16 @@ const isOp = (op) =>
     typeof op.insert === 'string' ||
     (op.insert !== null && typeof op.insert === 'object' && Object.hasOwn(op.insert, 'embed')));
 const checkDelta = (name, delta) => {
-  let ok = Array.isArray(delta);
-  for (let i = 0; ok && i < delta.length; i++) ok = isOp(delta[i]);
-  if (!ok) throw new TypeError(`${name}() takes a delta`);
+  let isOk = Array.isArray(delta);
+  for (let i = 0; isOk && i < delta.length; i++) isOk = isOp(delta[i]);
+  if (!isOk) throw new ArgumentError(`${name}() takes a delta`);
 };
 
 /** The delta that does `a` then `b`, as one; a document (inserts alone) composed with a delta is the document after it. */
 const compose = (a, b) => {
   checkDelta('compose', a);
   checkDelta('compose', b);
-  return D.compose(a, b);
+  return quill.compose(a, b);
 };
 
 /**
@@ -80,19 +80,21 @@ const compose = (a, b) => {
 const transform = (a, b, priority = false) => {
   checkDelta('transform', a);
   checkDelta('transform', b);
-  return D.transform(a, b, priority);
+  return quill.transform(a, b, priority);
 };
 
 /** Where `index` is once `delta` has applied; with `priority`, an insert at the index itself stays behind it. */
 const transformIndex = (index, delta, priority = false) => {
-  if (!Number.isInteger(index) || index < 0) throw new TypeError('transformIndex() takes a non-negative integer index');
+  if (!Number.isInteger(index) || index < 0) {
+    throw new ArgumentError('transformIndex() takes a non-negative integer index');
+  }
   checkDelta('transformIndex', delta);
-  return D.transformIndex(index, delta, priority);
+  return quill.transformIndex(index, delta, priority);
 };
 
 /** `text` once `delta` has applied, an embed slot as U+FFFC. */
 const applyToText = (text, delta) => {
-  if (typeof text !== 'string') throw new TypeError('applyToText() takes a string');
+  if (typeof text !== 'string') throw new ArgumentError('applyToText() takes a string');
   checkDelta('applyToText', delta);
   // One pass: `at` is where the delta stands in `text`, `out` what it made before there.
   let at = 0;
@@ -110,14 +112,13 @@ const applyToText = (text, delta) => {
   return out + text.slice(at);
 };
 
-// ---------------------------------------------------------------------------
 // Spans and blocks
 
 const marksOf = (span) => (span.marks !== undefined && Object.keys(span.marks).length > 0 ? span.marks : undefined);
 
 /** A reading's typed spans as a document delta: text with its marks as attributes, a slot as `{ insert: { embed } }`. */
 const spansToDelta = (spans) => {
-  if (!Array.isArray(spans)) throw new TypeError('spansToDelta() takes spans');
+  if (!Array.isArray(spans)) throw new ArgumentError('spansToDelta() takes spans');
   const ops = [];
   for (const span of spans) {
     const op = span.type === 'text' ? { insert: span.text } : { insert: { embed: span.value } };
@@ -133,7 +134,7 @@ const deltaToSpans = (ops) => {
   checkDelta('deltaToSpans', ops);
   const spans = [];
   for (const op of ops) {
-    if (op.insert === undefined) throw new TypeError('deltaToSpans() takes a document: inserts alone');
+    if (op.insert === undefined) throw new ArgumentError('deltaToSpans() takes a document: inserts alone');
     const marks = op.attributes ?? {};
     if (typeof op.insert === 'string') spans.push({ type: 'text', text: op.insert, marks });
     else if (op.insert.embed !== null && op.insert.embed.isEmbed === false) {
@@ -145,7 +146,7 @@ const deltaToSpans = (ops) => {
 
 /** Typed spans cut at the block markers: `{ index, type, parents, attrs, spans }` per block, a leading block of type `null` for text before the first marker. */
 const spansToBlocks = (spans) => {
-  if (!Array.isArray(spans)) throw new TypeError('spansToBlocks() takes spans');
+  if (!Array.isArray(spans)) throw new ArgumentError('spansToBlocks() takes spans');
   const blocks = [];
   let block = null;
   let index = 0;
@@ -169,14 +170,14 @@ const spansToBlocks = (spans) => {
 
 /** Blocks back to typed spans: a marker per block of a type, then its spans. */
 const blocksToSpans = (blocks) => {
-  if (!Array.isArray(blocks)) throw new TypeError('blocksToSpans() takes blocks');
+  if (!Array.isArray(blocks)) throw new ArgumentError('blocksToSpans() takes blocks');
   const spans = [];
   for (const block of blocks) {
     if (block.type !== null) {
       const value = {
         type: block.type,
         parents: [...(block.parents ?? [])],
-        attrs: { ...(block.attrs ?? {}) },
+        attrs: { ...block.attrs },
         isEmbed: false,
       };
       spans.push({ type: 'block', value });
@@ -211,8 +212,12 @@ const flatten = (spans) => {
 // The attributes that take `a`'s marks to `b`'s: a value changed or added, null for one gone.
 const attributesBetween = (a, b) => {
   const out = {};
-  if (b !== undefined) for (const key of Object.keys(b)) if (!same(a?.[key], b[key])) out[key] = b[key];
-  if (a !== undefined) for (const key of Object.keys(a)) if (b === undefined || b[key] === undefined) out[key] = null;
+  if (b !== undefined) {
+    for (const key of Object.keys(b)) if (!isSame(a?.[key], b[key])) out[key] = b[key];
+  }
+  if (a !== undefined) {
+    for (const key of Object.keys(a)) if (b === undefined || b[key] === undefined) out[key] = null;
+  }
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
@@ -223,7 +228,7 @@ const attributesBetween = (a, b) => {
  * stays as attributes.
  */
 const diffSpans = (before, after) => {
-  if (!Array.isArray(before) || !Array.isArray(after)) throw new TypeError('diffSpans() takes two readings');
+  if (!Array.isArray(before) || !Array.isArray(after)) throw new ArgumentError('diffSpans() takes two readings');
   const a = flatten(before);
   const b = flatten(after);
   // Myers hands its hunks back last first: read from the end, they come in order.
@@ -235,18 +240,21 @@ const diffSpans = (before, after) => {
     for (let i = 0; i < count; i++) {
       const attributes = attributesBetween(a.attrs[ai + i], b.attrs[bi + i]);
       const marker = a.markers[ai + i];
-      const changed = marker !== undefined && !same(marker, b.markers[bi + i]);
+      const hasChanged = marker !== undefined && !isSame(marker, b.markers[bi + i]);
       const op = { retain: 1 };
-      if (attributes !== undefined || changed) {
-        op.attributes = { ...(attributes ?? {}), ...(changed ? { embed: b.markers[bi + i] } : {}) };
+      if (attributes !== undefined || hasChanged) {
+        op.attributes = { ...attributes, ...(hasChanged ? { embed: b.markers[bi + i] } : {}) };
       }
       push(ops, op);
     }
     ai += count;
     bi += count;
   };
-  for (let h = hunks.length - 1; h >= 0; h--) {
-    const [index, count, text] = hunks[h];
+  for (let i = hunks.length - 1; i >= 0; i--) {
+    const hunk = hunks[i];
+    const index = hunk[0];
+    const count = hunk[1];
+    const text = hunk[2];
     retain(index - ai);
     if (count > 0) {
       push(ops, { delete: count });
@@ -267,12 +275,11 @@ const diffSpans = (before, after) => {
 /** `diffSpans` over two block lists (what `blocks()` reads, or `spansToBlocks` makes). */
 const diffBlocks = (before, after) => diffSpans(blocksToSpans(before), blocksToSpans(after));
 
-// ---------------------------------------------------------------------------
 // Selections and presence
 
 const checkStorage = (name, storage) => {
   if (!storage || typeof storage.cursor !== 'function' || typeof storage.positions !== 'function') {
-    throw new TypeError(`${name}() takes a storage with the text plugin`);
+    throw new ArgumentError(`${name}() takes a storage with the text plugin`);
   }
 };
 
@@ -280,31 +287,35 @@ const checkStorage = (name, storage) => {
 const selectionToTokens = async (storage, id, path, selection) => {
   checkStorage('selectionToTokens', storage);
   if (!selection || !Number.isInteger(selection.anchor)) {
-    throw new TypeError('selectionToTokens() takes { anchor, head? }');
+    throw new ArgumentError('selectionToTokens() takes { anchor, head? }');
   }
   const { anchor, head = anchor } = selection;
-  const a = await storage.cursor(id, path, anchor);
-  if (a === null) return null;
-  const h = head === anchor ? a : await storage.cursor(id, path, head);
-  return h === null ? null : { id, field: path, anchor: a, head: h };
+  const anchorToken = await storage.cursor(id, path, anchor);
+  if (anchorToken === null) return null;
+  const headToken = head === anchor ? anchorToken : await storage.cursor(id, path, head);
+  return headToken === null ? null : { id, field: path, anchor: anchorToken, head: headToken };
 };
 
 /** The indices the tokens stand at now, or null once either place is gone. */
 const tokensToSelection = async (storage, tokens) => {
   checkStorage('tokensToSelection', storage);
   if (!tokens || typeof tokens.anchor !== 'string') {
-    throw new TypeError('tokensToSelection() takes { id, field, anchor, head }');
+    throw new ArgumentError('tokensToSelection() takes { id, field, anchor, head }');
   }
   const head = tokens.head ?? tokens.anchor;
-  const [a, h] = await storage.positions(tokens.id, tokens.field, [tokens.anchor, head]);
-  return a === null || h === null ? null : { anchor: a.index, head: h.index };
+  const places = await storage.positions(tokens.id, tokens.field, [tokens.anchor, head]);
+  const anchorPlace = places[0];
+  const headPlace = places[1];
+  return anchorPlace === null || headPlace === null ? null : { anchor: anchorPlace.index, head: headPlace.index };
 };
 
 /** The cursors a presence room holds on `path` of `id` — each state's `key` (`cursor`) as tokens — resolved to indices now. */
 const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } = {}) => {
-  if (!presence || typeof presence.states !== 'function') throw new TypeError('presenceCursors() takes a presence');
+  if (!presence || typeof presence.states !== 'function') throw new ArgumentError('presenceCursors() takes a presence');
   const out = [];
-  for (const [node, state] of presence.states()) {
+  for (const entry of presence.states()) {
+    const node = entry[0];
+    const state = entry[1];
     const tokens = state?.[key];
     if (!tokens || tokens.id !== id || tokens.field !== path || typeof tokens.anchor !== 'string') continue;
     if (tokens.head !== undefined && typeof tokens.head !== 'string') continue;
@@ -321,7 +332,6 @@ const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } =
   return out;
 };
 
-// ---------------------------------------------------------------------------
 // The binding
 
 /**
@@ -336,10 +346,10 @@ const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } =
  */
 const createTextBinding = (storage, id, path, adapter, options = {}) => {
   if (!storage || typeof storage.openText !== 'function') {
-    throw new TypeError('createTextBinding() takes a storage with the text plugin');
+    throw new ArgumentError('createTextBinding() takes a storage with the text plugin');
   }
   if (typeof id !== 'string' || typeof path !== 'string') {
-    throw new TypeError('createTextBinding() takes an id and a field');
+    throw new ArgumentError('createTextBinding() takes an id and a field');
   }
   if (
     !adapter ||
@@ -347,11 +357,11 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     typeof adapter.updateContents !== 'function' ||
     typeof adapter.onChange !== 'function'
   ) {
-    throw new TypeError('createTextBinding() takes an adapter: setContents, updateContents, onChange');
+    throw new ArgumentError('createTextBinding() takes an adapter: setContents, updateContents, onChange');
   }
   const { source = Symbol('editor'), window, onError = null, onReset = null, onStop = null } = options;
   let handle = null;
-  let stopped = false;
+  let isStopped = false;
   let failures = 0;
   let stopObserve = NOOP;
   const fail = (error) => {
@@ -377,7 +387,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   // Every change the handle hears but the editor's own: a delta in the
   // editor's indices, or a reset — the field read again.
   const heard = (delta, event) => {
-    if (stopped || event.local) return;
+    if (isStopped || event.local) return;
     if (event.reset === true) return void reload();
     try {
       adapter.updateContents(delta);
@@ -388,7 +398,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   };
   const unsubscribe = adapter.onChange((delta) => {
     // Typed before the field was read: over contents the load replaces.
-    if (stopped || handle === null) return;
+    if (isStopped || handle === null) return;
     checkDelta('onChange', delta);
     try {
       handle.applyDelta(delta);
@@ -403,8 +413,8 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   // failure): nothing more is taken; what the editor typed is logged as the
   // handle closes.
   const halt = (reason = null) => {
-    if (stopped) return;
-    stopped = true;
+    if (isStopped) return;
+    isStopped = true;
     stopObserve();
     unsubscribe();
     if (handle !== null) void handle.close().catch(NOOP);
@@ -419,13 +429,13 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   // A first load that fails stops the binding: nothing would ever be taken from the editor.
   const ready = (async () => {
     const opened = await storage.openText(id, path, { source, window });
-    if (stopped) return void (await opened.close().catch(NOOP));
+    if (isStopped) return void (await opened.close().catch(NOOP));
     handle = opened;
     stopObserve = handle.observe(heard);
     // A flush not logged: the handle reads the field as announced and tells a reset (`heard`).
     handle.on('error', (error) => {
       // A stopped binding hears nothing more — the close's own flush included.
-      if (stopped) return;
+      if (isStopped) return;
       failures++;
       fail(error);
       if (failures >= MAX_FAILURES) halt(error);
@@ -436,6 +446,9 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     halt(error);
     throw error;
   });
+  // Reported and the binding stopped already: a caller that never awaits `ready` (neither adapter does) leaves no
+  // unhandled rejection; one that does still hears it.
+  ready.catch(NOOP);
 
   return Object.freeze({
     id,
@@ -448,19 +461,18 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     },
     /** Whether edits wait for the log. */
     get pending() {
-      return !stopped && handle !== null && handle.pending;
+      return !isStopped && handle !== null && handle.pending;
     },
     /** Whether the binding stopped — `stop()`, or failures in a row. */
     get stopped() {
-      return stopped;
+      return isStopped;
     },
     /** Settles once what the editor typed so far is logged (or could not be). */
-    flush: () => (stopped || handle === null ? Promise.resolve() : handle.flush().catch(NOOP)),
+    flush: () => (isStopped || handle === null ? Promise.resolve() : handle.flush().catch(NOOP)),
     stop: () => halt(),
   });
 };
 
-// ---------------------------------------------------------------------------
 // For adapters
 
 // What an adapter's document differs from the field by, for an editor whose
@@ -470,6 +482,34 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
 // itself, so a peer's change is never answered with an edit — and composed
 // in front of the editor's next edit (`send`). `toDoc`/`toField` map an
 // index across it; the way back is `diff(read(), base)`, made when asked.
+const createFit = (read, diff) => {
+  if (typeof read !== 'function' || typeof diff !== 'function') {
+    throw new ArgumentError('createFit() takes read and diff');
+  }
+  return new Fit(read, diff);
+};
+
+const undoSteps = (manager, binding, report) => {
+  if (!manager || typeof manager.undo !== 'function' || typeof manager.redo !== 'function') {
+    throw new ArgumentError('commands() takes an undo manager: createUndo() from @alexify/syncom/undo');
+  }
+  const step = (name, can) => (run) => {
+    if (!manager[can]) return false;
+    if (run) {
+      const text = binding();
+      const settled = text === null ? Promise.resolve() : text.flush();
+      void settled.then(() => manager[name]()).catch(report);
+    }
+    return true;
+  };
+  return { undo: step('undo', 'canUndo'), redo: step('redo', 'canRedo') };
+};
+
+const failureReporter = (storage, id, path) => (event, onError) => (error) => {
+  if (typeof onError === 'function') onError(error);
+  else storage.logger?.warn?.({ event, id, field: path, err: error });
+};
+
 class Fit {
   #read;
   #diff;
@@ -510,11 +550,6 @@ class Fit {
 }
 
 /** A fit over the document `read()` reads, `diff(from, to)` the delta between two of its readings. */
-const createFit = (read, diff) => {
-  if (typeof read !== 'function' || typeof diff !== 'function') throw new TypeError('createFit() takes read and diff');
-  return new Fit(read, diff);
-};
-
 /**
  * Undo and redo over an undo manager of the storage's (`createUndo()` of
  * @alexify/syncom/undo) for an adapter's commands: `undo(run)`/`redo(run)`
@@ -522,28 +557,7 @@ const createFit = (read, diff) => {
  * every edit the binding (`binding()`, null before it is made) sent has
  * landed; a failure goes to `report`.
  */
-const undoSteps = (manager, binding, report) => {
-  if (!manager || typeof manager.undo !== 'function' || typeof manager.redo !== 'function') {
-    throw new TypeError('commands() takes an undo manager: createUndo() from @alexify/syncom/undo');
-  }
-  const step = (name, can) => (run) => {
-    if (!manager[can]) return false;
-    if (run) {
-      const text = binding();
-      const settled = text === null ? Promise.resolve() : text.flush();
-      void settled.then(() => manager[name]()).catch(report);
-    }
-    return true;
-  };
-  return { undo: step('undo', 'canUndo'), redo: step('redo', 'canRedo') };
-};
-
 /** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
-const failureReporter = (storage, id, path) => (event, onError) => (error) => {
-  if (typeof onError === 'function') onError(error);
-  else storage.logger?.warn?.({ event, id, field: path, err: error });
-};
-
 module.exports = {
   EMBED,
   compose,

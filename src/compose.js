@@ -9,7 +9,7 @@
 // `nest`; a path under a member that is not shown is unreachable: kept,
 // not composed, not in a diff. Requires ./paths.js alone.
 
-const { ancestorsOf, under, valueAt } = require('./paths.js');
+const { ancestorsOf, isUnder, valueAt } = require('./paths.js');
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -37,7 +37,9 @@ const composeAt = (entry, plugins, prefix, data, paths, base) => {
     if (rest === '') group.own = path;
     else group.deeper.push(rest);
   }
-  for (const [head, group] of byHead) {
+  for (const pair of byHead) {
+    const head = pair[0];
+    const group = pair[1];
     const full = prefix === '' ? head : `${prefix}/${head}`;
     const own = group.own === undefined ? out[head] : data[prefix === '' ? group.own : `${prefix}/${group.own}`];
     if (group.deeper.length === 0) {
@@ -60,13 +62,13 @@ const composeAt = (entry, plugins, prefix, data, paths, base) => {
         const tails = byMember.get(member);
         if (tails === undefined) return undefined;
         const here = `${full}/${member}`;
-        let holdsOwn = false;
+        let hasOwnHeld = false;
         const deeper = [];
         for (let i = 0; i < tails.length; i++) {
-          if (tails[i] === '') holdsOwn = true;
+          if (tails[i] === '') hasOwnHeld = true;
           else deeper.push(tails[i]);
         }
-        return composeAt(entry, plugins, here, data, deeper, holdsOwn ? data[here] : undefined);
+        return composeAt(entry, plugins, here, data, deeper, hasOwnHeld ? data[here] : undefined);
       };
       out[head] = mod.nest(entry, full, own ?? entry.data[full], childrenOf);
     } else out[head] = composeAt(entry, plugins, full, data, group.deeper, own);
@@ -86,10 +88,14 @@ const compose = (entry, plugins = null) => {
   const { data } = entry;
   const keys = Object.keys(data);
   let paths = null;
-  for (let i = 0; i < keys.length; i++) if (keys[i].includes('/')) (paths ??= []).push(keys[i]);
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].includes('/')) (paths ??= []).push(keys[i]);
+  }
   if (paths === null) return data;
   const plain = {};
-  for (let i = 0; i < keys.length; i++) if (!keys[i].includes('/')) plain[keys[i]] = data[keys[i]];
+  for (let i = 0; i < keys.length; i++) {
+    if (!keys[i].includes('/')) plain[keys[i]] = data[keys[i]];
+  }
   return composeAt(entry, plugins, '', data, paths, plain);
 };
 
@@ -126,9 +132,11 @@ const readAt = (entry, plugins, view, field) => {
 const decompose = (view, entry, plugins = null) => {
   if (!isObject(view)) return view;
   const fields = Object.keys(entry.data);
-  let any = false;
-  for (const field of fields) if (field.includes('/')) any = true;
-  if (!any) return view;
+  let hasAny = false;
+  for (const field of fields) {
+    if (field.includes('/')) hasAny = true;
+  }
+  if (!hasAny) return view;
   const out = {};
   const prefixes = new Set();
   for (const field of fields) {
@@ -137,7 +145,9 @@ const decompose = (view, entry, plugins = null) => {
     for (const prefix of ancestorsOf(field)) prefixes.add(prefix);
   }
   // Keys of the view the fields do not name — a lens may have added them.
-  for (const key of Object.keys(view)) if (!Object.hasOwn(out, key) && !prefixes.has(key)) out[key] = view[key];
+  for (const key of Object.keys(view)) {
+    if (!Object.hasOwn(out, key) && !prefixes.has(key)) out[key] = view[key];
+  }
   for (const prefix of prefixes) {
     if (!Object.hasOwn(out, prefix)) continue;
     // A list or a tree reads as the entry renders it, its children apart.
@@ -148,7 +158,7 @@ const decompose = (view, entry, plugins = null) => {
     if (!isObject(out[prefix])) continue;
     const own = structuredClone(out[prefix]);
     for (const field of fields) {
-      if (!under(field, prefix)) continue;
+      if (!isUnder(field, prefix)) continue;
       const segments = field.slice(prefix.length + 1).split('/');
       const trail = [own];
       let at = own;
@@ -169,4 +179,4 @@ const decompose = (view, entry, plugins = null) => {
   return out;
 };
 
-module.exports = { compose, composeData, decompose, readAt, valueAt };
+module.exports = { valueAt, compose, composeData, readAt, decompose };

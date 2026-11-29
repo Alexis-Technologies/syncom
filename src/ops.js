@@ -113,12 +113,12 @@
 // hold one meta.
 
 const { compareClock, maxClock, floorOf, opKey } = require('./vector.js');
-const { deepEqual, OP_TYPES, asJson, isPlainObject, own } = require('./shape.js');
+const { deepEqual, OP_TYPES, asJson, isPlainObject, own, hasAny } = require('./shape.js');
 // The wire's packing is src/sync/wire.js's; re-exported for the readers of this module.
 const { packOps, unpackOps } = require('./sync/wire.js');
 const { lazyField, putLazy, copyData } = require('./lazy.js');
 const { limitsOf, HOME, EMPTY: NO_PLUGINS } = require('./plugin.js');
-const { isPath, ancestorsOf, under, MAX_PATHS } = require('./paths.js');
+const { isPath, ancestorsOf, isUnder, MAX_PATHS } = require('./paths.js');
 
 const createEntry = () => ({
   data: {},
@@ -131,16 +131,6 @@ const EMPTY = Object.freeze({});
 const setsOf = (meta) => meta.sets ?? EMPTY;
 const blocksOf = (meta) => meta.blocks ?? EMPTY;
 const goneOf = (meta) => meta.gone ?? EMPTY;
-
-// Whether an object holds an own key: `Object.keys(x).length > 0` built
-// the array of every key to answer — the whole of a set of 20 000 elements
-// per op, for a kind check. The walk stops at the first own key; an
-// inherited one (there is none on the trusted shapes) is skipped.
-const hasAny = (object) => {
-  // oxlint-disable-next-line guard-for-in -- every key is checked to be own
-  for (const key in object) if (Object.hasOwn(object, key)) return true;
-  return false;
-};
 
 // A set field's elements, copied whole: the map, every slot map and slot.
 const cloneElements = (from) => {
@@ -216,7 +206,9 @@ const MAX_COUNT = Number.MAX_SAFE_INTEGER;
 // order they are added in, and the order of arrival differs between nodes.
 const counterValue = (perStream) => {
   let sum = 0;
-  for (const stream of Object.keys(perStream).sort()) sum += perStream[stream][1];
+  const streams = Object.keys(perStream);
+  streams.sort();
+  for (let i = 0; i < streams.length; i++) sum += perStream[streams[i]][1];
   return sum;
 };
 
@@ -289,7 +281,9 @@ const liveElements = (elements) => {
 // Whether an element's slots hold a live add.
 const isLive = (slots) => {
   if (slots === undefined) return false;
-  for (const origin of Object.keys(slots)) if (slots[origin][0] > slots[origin][1]) return true;
+  for (const origin of Object.keys(slots)) {
+    if (slots[origin][0] > slots[origin][1]) return true;
+  }
   return false;
 };
 
@@ -336,6 +330,16 @@ const isSlot = (value) =>
   value[1] >= 0 &&
   value[0] + value[1] > 0;
 
+// A set element's slots as a peer sent them: by own keys, each a well-formed `[added, removed]`, copied.
+const trustedSlots = (slotsFrom) => {
+  const slots = {};
+  for (const origin of Object.keys(slotsFrom)) {
+    const slot = slotsFrom[origin];
+    if (isKey(origin) && isSlot(slot)) slots[origin] = [slot[0], slot[1]];
+  }
+  return slots;
+};
+
 // A peer-supplied meta, rebuilt into the shape the rest of this module
 // trusts: own keys only, stamps as `[ts, origin]`, counters as `[seq, sum,
 // ts]` per stream, set slots as `[added, removed]` per element and origin
@@ -361,12 +365,16 @@ const normalizeMeta = (meta, limits = null, dropped = null) => {
   if (!SETTLED.has(meta)) return normalizeOnce(meta, bounds, dropped);
   const memo = NORMALIZED.get(meta);
   if (memo !== undefined && memo.pendingMax === bounds.pendingMax && memo.plugins === bounds.plugins) {
-    if (dropped !== null) for (let i = 0; i < memo.dropped.length; i++) dropped.push(memo.dropped[i]);
+    if (dropped !== null) {
+      for (let i = 0; i < memo.dropped.length; i++) dropped.push(memo.dropped[i]);
+    }
     return memo.normalized;
   }
   const told = [];
   const normalized = normalizeOnce(meta, bounds, told);
-  if (dropped !== null) for (let i = 0; i < told.length; i++) dropped.push(told[i]);
+  if (dropped !== null) {
+    for (let i = 0; i < told.length; i++) dropped.push(told[i]);
+  }
   NORMALIZED.set(meta, { pendingMax: bounds.pendingMax, plugins: bounds.plugins, normalized, dropped: told });
   return normalized;
 };
@@ -401,11 +409,7 @@ const normalizeOnce = (meta, bounds, dropped) => {
       for (const key of Object.keys(source)) {
         const slotsFrom = source[key];
         if (!isKey(key) || !isPlainObject(slotsFrom) || !isElementKey(key)) continue;
-        const slots = {};
-        for (const origin of Object.keys(slotsFrom)) {
-          const slot = slotsFrom[origin];
-          if (isKey(origin) && isSlot(slot)) slots[origin] = [slot[0], slot[1]];
-        }
+        const slots = trustedSlots(slotsFrom);
         if (Object.keys(slots).length > 0) elements[key] = slots;
       }
       if (Object.keys(elements).length > 0) sets[field] = elements;
@@ -451,7 +455,9 @@ const normalizeOnce = (meta, bounds, dropped) => {
     kept.sort();
     const allowed = new Set(kept.length > MAX_PATHS ? kept.slice(0, MAX_PATHS) : kept);
     for (const map of [clock, counters, sets, blocks, gone]) {
-      for (const field of Object.keys(map)) if (!allowed.has(field)) delete map[field];
+      for (const field of Object.keys(map)) {
+        if (!allowed.has(field)) delete map[field];
+      }
     }
   }
   // The version and the stamp that decided it, both or neither: a version no stamp backs would win nowhere.
@@ -615,7 +621,9 @@ const applyBase = (entry, delta, plugins) => {
 const fieldsUnder = (meta, prefix) => {
   const out = new Set();
   for (const map of [meta.clock, meta.counters, meta.sets, meta.blocks]) {
-    for (const field of Object.keys(map)) if (under(field, prefix)) out.add(field);
+    for (const field of Object.keys(map)) {
+      if (isUnder(field, prefix)) out.add(field);
+    }
   }
   return out;
 };
@@ -643,23 +651,23 @@ const dropUnder = (entry, prefix, delta, plugins) => {
 
 // Whether the kind `kind` of `plugins` nests: a list's elements and a
 // tree's nodes carry fields of their own; a text, a counter, a set do not.
-const nests = (plugins, kind) => own(plugins.byName, kind)?.nests?.[kind] === true;
+const canNest = (plugins, kind) => own(plugins.byName, kind)?.nests?.[kind] === true;
 
 // The prefix of `field` a counter, a set or a block that does not nest
 // holds, and its kind — an op under it is refused — or null. Under a kind
 // that nests, the next segment names a member, no field.
 const holderAbove = (entry, field, plugins) => {
   if (!field.includes('/')) return null;
-  let member = false;
+  let isMember = false;
   for (const prefix of ancestorsOf(field)) {
-    if (member) {
-      member = false;
+    if (isMember) {
+      isMember = false;
       continue;
     }
     const kind = kindOf(entry, prefix, plugins);
     if (kind === undefined || kind === 'register') continue;
-    if (nests(plugins, kind)) {
-      member = true;
+    if (canNest(plugins, kind)) {
+      isMember = true;
       continue;
     }
     return { prefix, kind };
@@ -672,9 +680,13 @@ const holderAbove = (entry, field, plugins) => {
 const pathsFull = (entry, field, rejected) => {
   const { meta } = entry;
   const maps = [meta.clock, meta.counters, meta.sets, meta.blocks];
-  for (const map of maps) if (own(map, field) !== undefined) return false;
+  for (const map of maps) {
+    if (own(map, field) !== undefined) return false;
+  }
   const fields = new Set();
-  for (const map of maps) for (const key of Object.keys(map)) fields.add(key);
+  for (const map of maps) {
+    for (const key of Object.keys(map)) fields.add(key);
+  }
   if (fields.size < MAX_PATHS) return false;
   rejected.push({ field, reason: 'bound', detail: 'paths', count: fields.size + 1, max: MAX_PATHS });
   return true;
@@ -780,7 +792,7 @@ const applyFields = (entry, fields, stamp, delta, rejected, plugins, changes = n
 // left behind by a malformed payload would make two nodes' metas differ.
 const addElements = (meta, field, op, stamp) => {
   if (compareClock(stamp, floorOf(meta, field)) < 0) return false;
-  let moved = false;
+  let hasMoved = false;
   const { value } = op;
   for (let i = 0; i < value.length; i++) {
     const key = elementKey(value[i]);
@@ -791,13 +803,13 @@ const addElements = (meta, field, op, stamp) => {
     if (!slot) {
       slots[op.origin] = [op.ts, 0];
       FILLED.add(elements);
-      moved = true;
+      hasMoved = true;
     } else if (slot[0] < op.ts) {
       slot[0] = op.ts;
-      moved = true;
+      hasMoved = true;
     }
   }
-  return moved;
+  return hasMoved;
 };
 
 // A set's `remove`: for each element, the tags the remover observed — the
@@ -806,7 +818,7 @@ const addElements = (meta, field, op, stamp) => {
 // moot (the reset already dropped that add); a tag above the op's own stamp
 // is not one an honest remover could have observed.
 const removeElements = (meta, field, op) => {
-  let moved = false;
+  let hasMoved = false;
   const { value } = op;
   for (let i = 0; i < value.length; i++) {
     const item = value[i];
@@ -824,14 +836,14 @@ const removeElements = (meta, field, op) => {
       if (!slot) {
         slots[origin] = [0, ts];
         FILLED.add(elements);
-        moved = true;
+        hasMoved = true;
       } else if (slot[1] < ts) {
         slot[1] = ts;
-        moved = true;
+        hasMoved = true;
       }
     }
   }
-  return moved;
+  return hasMoved;
 };
 
 // A payload the engine does not admit: reported, so a local caller hears of
@@ -886,13 +898,13 @@ const applySet = (entry, op, stamp, delta, rejected, plugins, changes) => {
   const added = [];
   const removed = [];
   for (let i = 0; i < named.length; i++) {
-    const live = isLive(own(elements, named[i]));
-    if (live && !was[i]) added.push(named[i]);
-    else if (!live && was[i]) removed.push(named[i]);
+    const isLiveRow = isLive(own(elements, named[i]));
+    if (isLiveRow && !was[i]) added.push(named[i]);
+    else if (!isLiveRow && was[i]) removed.push(named[i]);
   }
   added.sort();
   removed.sort();
-  let now;
+  let now = null;
   if (before === null || added.length + removed.length > SET_STEPS) {
     now = liveElements(elements);
   } else if (added.length + removed.length === 0) {
@@ -976,7 +988,7 @@ const applyBlock = (entry, op, stamp, delta, rejected, mod, limits, changes) => 
     delta[field] = entry.data[field];
   }
   // A block holds its prefix alone — unless its members carry fields.
-  if (!nests(limits.plugins, kind)) dropUnder(entry, field, delta, limits.plugins);
+  if (!canNest(limits.plugins, kind)) dropUnder(entry, field, delta, limits.plugins);
 };
 
 // Everything the entry held, gone: the purge, and a merge that meets one.
@@ -1009,6 +1021,52 @@ const moveVersion = (meta, op, stamp) => {
   if (!Number.isInteger(op.v) || compareClock(stamp, meta.vs) <= 0) return;
   meta.v = op.v;
   meta.vs = stamp;
+};
+
+// What the tombstone carries: the fields the delete's data applied — never the payload as sent, nor a
+// field op stamped above the tombstone that the meta holds unseen. Null for none.
+const carriedBy = (entry, data, stamp) => {
+  let carried = null;
+  for (const field of Object.keys(data)) {
+    if (compareClock(own(entry.meta.clock, field), stamp) === 0) (carried ??= {})[field] = entry.data[field];
+  }
+  return carried;
+};
+
+// The fields a joined entry changed, into `delta`: each it holds otherwise than `previous` did, each it holds no
+// more (undefined).
+const joinedDelta = (previous, joined, delta) => {
+  for (const field of Object.keys(joined.data)) {
+    if (!previous || previous.data[field] !== joined.data[field]) delta[field] = joined.data[field];
+  }
+  if (!previous) return;
+  for (const field of Object.keys(previous.data)) {
+    if (!Object.hasOwn(joined.data, field)) delta[field] = undefined;
+  }
+};
+
+// An `inc` stamped above its field's floor, into the slot of the op's stream: its seq is only ever compared with
+// the seqs of that stream. A sum past MAX_COUNT is refused, and leaves no empty counter behind.
+const landInc = (entry, op, delta, rejected, plugins, changes) => {
+  const { meta } = entry;
+  const { key: field, value } = op;
+  const stream = opKey(op);
+  const perStream = own(meta.counters, field) ?? (meta.counters[field] = {});
+  const known = own(perStream, stream);
+  const sum = (known ? known[1] : 0) + value;
+  const isFresh = !known || known[0] < op.seq;
+  if (isFresh && !(Math.abs(sum) <= MAX_COUNT)) {
+    rejected.push({ field, reason: 'bound', detail: 'counter', count: sum, max: MAX_COUNT });
+    if (Object.keys(perStream).length === 0) delete meta.counters[field];
+  } else if (isFresh) {
+    perStream[stream] = [op.seq, sum, op.ts];
+    entry.data[field] = counterValue(perStream);
+    delta[field] = entry.data[field];
+    changes.push({ action: 'inc', field, value });
+    changes.covered.add(field);
+    // A counter holds its prefix alone.
+    dropUnder(entry, field, delta, plugins);
+  }
 };
 
 /**
@@ -1063,14 +1121,14 @@ const applyOp = (previous, op, limits = null, lost = null) => {
   if (op.type === 'purge') {
     erase(entry, stamp, delta);
     const before = previous ? previous.meta.purged : undefined;
-    const changed = before === undefined || compareClock(meta.purged, before) > 0;
-    if (changed) {
+    const hasChanged = before === undefined || compareClock(meta.purged, before) > 0;
+    if (hasChanged) {
       // The collection the record was of rides with the purge (its catalog row goes with it): a reader that
       // follows a collection's turns hears of the purge.
       const type = previous && typeof previous.data?.$type === 'string' ? previous.data.$type : null;
       changes.push(type === null ? { action: 'purge' } : { action: 'purge', type });
     }
-    return outcome(changed, true);
+    return outcome(hasChanged, true);
   }
 
   if (op.type === 'set') {
@@ -1117,11 +1175,7 @@ const applyOp = (previous, op, limits = null, lost = null) => {
       let carried = null;
       if (isPlainObject(op.data)) {
         applyFields(entry, op.data, stamp, delta, rejected, plugins, null);
-        // What the tombstone carries: the fields the delete's data applied — never the payload as sent, nor a
-        // field op stamped above the tombstone that the meta holds unseen.
-        for (const field of Object.keys(op.data)) {
-          if (compareClock(own(meta.clock, field), stamp) === 0) (carried ??= {})[field] = entry.data[field];
-        }
+        carried = carriedBy(entry, op.data, stamp);
       }
       // Delete wins: whatever a field op stamped above the tombstone left in the meta, the record is gone (EVT-5).
       changes.push(carried === null ? { action: 'delete' } : { action: 'delete', data: asJson(carried) });
@@ -1138,21 +1192,14 @@ const applyOp = (previous, op, limits = null, lost = null) => {
       // block hash and the encrypted flag.
       const same = previous && deepEqual(joined.data, previous.data) && deepEqual(joined.meta, previous.meta);
       if (!same) {
-        for (const field of Object.keys(joined.data)) {
-          if (!previous || previous.data[field] !== joined.data[field]) delta[field] = joined.data[field];
-        }
-        if (previous) {
-          for (const field of Object.keys(previous.data)) {
-            if (!Object.hasOwn(joined.data, field)) delta[field] = undefined;
-          }
-        }
+        joinedDelta(previous, joined, delta);
         const before = previous ? previous.meta : null;
-        const moved =
+        const hasMoved =
           joined.meta.base !== (before ? before.base : null) ||
           joined.meta.deleted !== (before ? before.deleted : null);
         revived(previous, joined, delta, changes.covered);
         const gone = isAlive(joined) ? changesOf(joined, delta, changes, plugins) : [{ action: 'delete' }];
-        return { entry: joined, changed: true, delta, rejected, moved, changes: gone };
+        return { entry: joined, changed: true, delta, rejected, moved: hasMoved, changes: gone };
       }
     }
     return outcome(false, true);
@@ -1161,27 +1208,7 @@ const applyOp = (previous, op, limits = null, lost = null) => {
     if (!isPath(field) || !isKey(op.origin) || !Number.isFinite(value)) {
       malformed(field, rejected);
     } else if (roomFor(entry, field, 'counter', stamp, delta, rejected, plugins) === null) {
-      if (compareClock(stamp, floorOf(meta, field)) >= 0) {
-        // The slot of the op's stream: its seq is only ever compared with
-        // the seqs of that stream.
-        const stream = opKey(op);
-        const perStream = own(meta.counters, field) ?? (meta.counters[field] = {});
-        const known = own(perStream, stream);
-        const sum = (known ? known[1] : 0) + value;
-        const fresh = !known || known[0] < op.seq;
-        if (fresh && !(Math.abs(sum) <= MAX_COUNT)) {
-          rejected.push({ field, reason: 'bound', detail: 'counter', count: sum, max: MAX_COUNT });
-          if (Object.keys(perStream).length === 0) delete meta.counters[field];
-        } else if (fresh) {
-          perStream[stream] = [op.seq, sum, op.ts];
-          entry.data[field] = counterValue(perStream);
-          delta[field] = entry.data[field];
-          changes.push({ action: 'inc', field, value });
-          changes.covered.add(field);
-          // A counter holds its prefix alone.
-          dropUnder(entry, field, delta, plugins);
-        }
-      }
+      if (compareClock(stamp, floorOf(meta, field)) >= 0) landInc(entry, op, delta, rejected, plugins, changes);
     }
   } else if (op.type === 'add' || op.type === 'remove') {
     applySet(entry, op, stamp, delta, rejected, plugins, changes);
@@ -1196,12 +1223,12 @@ const applyOp = (previous, op, limits = null, lost = null) => {
 
   // The version's stamp moved: news to persist where the reading stays (a migration that changed no field).
   const before = previous ? previous.meta : null;
-  const changed =
+  const hasChanged =
     Object.keys(delta).length > 0 ||
     meta.base !== (before ? before.base : null) ||
     meta.deleted !== (before ? before.deleted : null) ||
     meta.vs !== (before ? before.vs : undefined);
-  return outcome(changed);
+  return outcome(hasChanged);
 };
 
 // A record alive again — a whole-record write above its tombstone, a joined
@@ -1241,6 +1268,20 @@ const isAlive = (entry) => {
   if (!entry) return false;
   const { meta } = entry;
   return !meta.purged && !meta.deleted;
+};
+
+// The other side's slots of one set element joined into `slots`: per origin, the higher of each count.
+const joinSlots = (slots, theirs) => {
+  for (const origin of Object.keys(theirs)) {
+    if (!isKey(origin)) continue;
+    const slot = own(slots, origin);
+    if (!slot) {
+      slots[origin] = [theirs[origin][0], theirs[origin][1]];
+      continue;
+    }
+    if (slot[0] < theirs[origin][0]) slot[0] = theirs[origin][0];
+    if (slot[1] < theirs[origin][1]) slot[1] = theirs[origin][1];
+  }
 };
 
 /**
@@ -1307,17 +1348,7 @@ const mergeEntry = (a, b, limits = null) => {
       for (const key of Object.keys(from)) {
         if (!isKey(key)) continue;
         const slots = own(elements, key) ?? (elements[key] = {});
-        const theirs = from[key];
-        for (const origin of Object.keys(theirs)) {
-          if (!isKey(origin)) continue;
-          const slot = own(slots, origin);
-          if (!slot) {
-            slots[origin] = [theirs[origin][0], theirs[origin][1]];
-            continue;
-          }
-          if (slot[0] < theirs[origin][0]) slot[0] = theirs[origin][0];
-          if (slot[1] < theirs[origin][1]) slot[1] = theirs[origin][1];
-        }
+        joinSlots(slots, from[key]);
       }
     }
     // Two blocks of one kind join by the plugin's rule; of two kinds, the
@@ -1373,10 +1404,12 @@ const mergeEntry = (a, b, limits = null) => {
   // A counter, a set or a block that does not nest holds its prefix alone:
   // what the other side hung under it goes, as it would have on the op path.
   for (const map of [meta.counters, meta.sets]) {
-    for (const field of Object.keys(map)) if (own(map, field) !== undefined) dropUnder(entry, field, {}, plugins);
+    for (const field of Object.keys(map)) {
+      if (own(map, field) !== undefined) dropUnder(entry, field, {}, plugins);
+    }
   }
   for (const field of Object.keys(meta.blocks)) {
-    if (!nests(plugins, kindOfBlock(plugins, meta.blocks[field]))) dropUnder(entry, field, {}, plugins);
+    if (!canNest(plugins, kindOfBlock(plugins, meta.blocks[field]))) dropUnder(entry, field, {}, plugins);
   }
   return entry;
 };
@@ -1395,14 +1428,14 @@ const observedTags = (meta, field, elements) => {
     const slots = own(known, key);
     if (!slots) continue;
     const observed = {};
-    let any = false;
+    let hasObserved = false;
     for (const origin of Object.keys(slots)) {
       if (slots[origin][0] > 0) {
         observed[origin] = slots[origin][0];
-        any = true;
+        hasObserved = true;
       }
     }
-    if (any) tags.push([elements[i], observed]);
+    if (hasObserved) tags.push([elements[i], observed]);
   }
   return tags;
 };
@@ -1434,25 +1467,25 @@ const kindsOf = (entry, plugins = null) => {
 };
 
 module.exports = {
-  MAX_COUNT,
-  MAX_PATHS,
-  createEntry,
-  cloneEntry,
-  applyOp,
-  mergeEntry,
-  isAlive,
-  isCounter,
-  streamOrigin,
-  isSet,
-  isBlock,
-  kindOf,
-  kindsOf,
-  observedTags,
-  latestClock,
-  latestHeld,
-  settleMeta,
-  normalizeMeta,
   deepEqual,
   packOps,
   unpackOps,
+  MAX_PATHS,
+  createEntry,
+  cloneEntry,
+  MAX_COUNT,
+  streamOrigin,
+  isCounter,
+  isSet,
+  isBlock,
+  settleMeta,
+  normalizeMeta,
+  latestClock,
+  latestHeld,
+  applyOp,
+  isAlive,
+  mergeEntry,
+  observedTags,
+  kindOf,
+  kindsOf,
 };

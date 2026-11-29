@@ -16,26 +16,40 @@ export interface KeyPair {
  * The storage backend: five functions over "a directory and a file name".
  * `node:fs` and OPFS are the defaults; `@alexify/syncom/idb`, `@alexify/syncom/memory`
  * and `@alexify/syncom/layered` are more; anything with these functions fits
- * `open({ fsi })`.
+ * `createDatabase({ fsi })`.
  */
 export interface Fsi {
   read(dir: string, filename: string): Promise<string>;
   /**
    * Creates the directory. `options.mode` is a hint for a backend with file
    * permissions (the private key asks for owner-only); the others ignore it.
+   * `options.atomic` asks for the file whole or not at all (a temporary file
+   * renamed into place on node:fs); `options.durable` beside it, which
+   * `durable: true` adds, syncs the temporary file before the rename and the
+   * directory after it.
    */
-  write(dir: string, filename: string, content: string, options?: { mode?: number }): Promise<void>;
+  write(
+    dir: string,
+    filename: string,
+    content: string,
+    options?: { mode?: number; atomic?: boolean; durable?: boolean },
+  ): Promise<void>;
   exists(dir: string, filename: string): Promise<boolean>;
   /** A no-op when the file is absent. */
   remove(dir: string, filename: string): Promise<void>;
   /** File names, sorted; an absent directory is an empty listing. */
   list(dir: string): Promise<string[]>;
-  /** fsync, where the backend has one; what `open({ durable: true })` calls after every write. */
+  /** fsync, where the backend has one; what `createDatabase({ durable: true })` calls after every write. */
   sync?(dir: string, filename: string): Promise<void>;
-  /** Exclusive create — rejects with `code: 'EEXIST'` when the file is there; what the directory lock uses when present. */
+  /**
+   * Exclusive create — rejects with `code: 'EEXIST'` when the file is there; what the directory lock needs outside a
+   * browser (a backend without it opens only under `lock: false`).
+   */
   create?(dir: string, filename: string, content: string): Promise<void>;
   /** At the end of the file, made when absent; what the op log's journal writes with when present (a file per group without it). */
   append?(dir: string, filename: string, content: string): Promise<void>;
+  /** What the process holds for `dir` and below let go of (descriptors held for appends); what a closing database calls. */
+  forget?(dir: string): Promise<void>;
 }
 
 /** Whether `value` has the five functions of the backend contract. */
@@ -120,9 +134,9 @@ export interface EngineDb {
   readonly capabilities: EngineCapabilities;
   /**
    * The engine's own lease on the database, where `capabilities.lock` is `'native'`: held while renewed on the
-   * server's clock, `LOCKED` while another instance holds it; `onLost` hears once when it goes to another
+   * server's clock, `ALX_ERR_LOCKED` while another instance holds it; `onLost` hears once when it goes to another
    * instance. A write set, a log group, a seal, the index or a kv put of a lease another instance took since
-   * rejects with `LEASE_LOST`.
+   * rejects with `ALX_ERR_LEASE_LOST`.
    */
   lock?(options: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineLease>;
   /**
@@ -142,7 +156,7 @@ export interface EngineDb {
    * What another instance wrote over the same database, where `capabilities.changeStream` — `{ records: ids }`
    * per message (IndexedDB: `{ log: [first, last] }` for a log group too), never this instance's own; what a
    * follower (`readOnly`) hears. `{ error }` once when the stream ends — an error, a close — and the subscription
-   * with it: the follower subscribes again and reads every record again (`FOLLOW_LOST`).
+   * with it: the follower subscribes again and reads every record again (`ALX_ERR_FOLLOW_LOST`).
    */
   readonly changes?: {
     subscribe(
@@ -163,7 +177,7 @@ export interface EngineDb {
     create?(ns: string, key: string, value: string): Promise<void>;
   };
   readonly records: {
-    /** The stored record, or null; one that does not parse rejects with `INTEGRITY` (`reason: 'unreadable'`). */
+    /** The stored record, or null; one that does not parse rejects with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`). */
     get(id: string): Promise<StoredRecord | null>;
     /** The record's text as the medium holds it, or null. */
     raw(id: string): Promise<string | null>;
@@ -231,11 +245,11 @@ export function exists(dir: string, filename: string): Promise<boolean>;
 export function remove(dir: string, filename: string): Promise<void>;
 export function list(dir: string): Promise<string[]>;
 /**
- * The platform's own backend whole — node:fs here, with the three an adapter may add: `sync` (what `durable` calls),
- * `create` (the lock's exclusive create), `append` (the journal's). What a backend built by hand starts from
- * (`{ ...defaultFsi, sync: spy }`, `layered([defaultFsi, …])`, `atRest(defaultFsi, …)`), frozen.
+ * The platform's own backend whole — node:fs here, with the four an adapter may add: `sync` (what `durable` calls),
+ * `create` (the lock's exclusive create), `append` (the journal's), `forget` (a close's). What a backend built by
+ * hand starts from (`{ ...defaultFsi, sync: spy }`, `layered([defaultFsi, …])`, `atRest(defaultFsi, …)`), frozen.
  */
-export const defaultFsi: Readonly<Fsi & Required<Pick<Fsi, 'sync' | 'create' | 'append'>>>;
+export const defaultFsi: Readonly<Fsi & Required<Pick<Fsi, 'sync' | 'create' | 'append' | 'forget'>>>;
 
 // ---------------------------------------------------------------------------
 // Replication model (src/ops.js, src/vector.js, src/log.js)
@@ -464,7 +478,7 @@ export interface SyncOp {
    * decides: `EntryMeta.v`).
    */
   v?: number;
-  /** Who made it — `open({ actor })` or the write's own; a claim the origin signed, not a proof of identity. Absent on `merge`/`advance`. */
+  /** Who made it — `createDatabase({ actor })` or the write's own; a claim the origin signed, not a proof of identity. Absent on `merge`/`advance`. */
   actor?: string;
   /** The origin's Ed25519 signature over the header and `digest` (base64url); absent under `sync.signatures: false`, without the signing plugin and on ops of older peers. */
   sig?: string;
@@ -623,106 +637,174 @@ export interface Refusal {
  * wrong at run time, documented under each operation in the API reference.
  */
 export type SyncomErrorCode =
-  | 'CLOSED'
-  | 'IN_HOOK'
-  | 'IN_TRANSACTION'
-  | 'PIPELINE_FAILED'
-  | 'REPLICATION_FAILED'
-  | 'NOT_FOUND'
-  | 'EXISTS'
-  | 'FIELD_KIND'
-  | 'OUT_OF_RANGE'
-  | 'CYCLE'
-  | 'SURROGATE'
-  | 'STALE'
-  | 'HISTORY_GONE'
-  | 'TAG_EXISTS'
-  | 'TAG_NOT_FOUND'
-  | 'BRANCH_EXISTS'
-  | 'ENCRYPTED'
-  | 'INTEGRITY'
-  | 'CORRUPT'
-  | 'DOWNGRADE'
-  | 'LOCKED'
-  | 'READ_ONLY'
-  | 'LEASE_LOST'
-  | 'NOT_LEADER'
-  | 'LEADER_LOST'
-  | 'CALL_UNKNOWN'
-  | 'PROMOTE_FAILED'
-  | 'BLOB_NOT_FOUND'
-  | 'BLOB_UPLOAD_FAILED'
-  | 'BLOB_MISMATCH'
-  | 'ATTACHMENT_INVALID'
-  | 'FOLLOW_LOST'
-  | 'SHARED_LOG_FAILED'
-  | 'REVOKED'
-  | 'UNPROVEN'
-  | 'WRITE_REFUSED'
-  | 'TARGET_NOT_EMPTY'
-  | 'BLOBS_UNSUPPORTED'
-  | 'MOVED'
-  | 'SCHEMA_MISMATCH'
-  | 'ENGINE_UNREACHABLE'
-  | 'KEYS_INCOMPLETE'
-  | 'DECRYPT_FAILED'
-  | 'IDENTITY_MISMATCH'
-  | 'KINDS_MISMATCH'
-  | 'BAD_SIGNATURE'
-  | 'UNSIGNED'
-  | 'EQUIVOCATION'
-  | 'BAD_ENVELOPE'
-  | 'BLOCK_NOT_FOUND'
-  | 'NOT_CONTRACT'
-  | 'NODE_EXISTS'
-  | 'NODE_NOT_FOUND'
-  | 'BAD_HELLO'
-  | 'BAD_PAGE'
-  | 'HANDSHAKE_LOOP'
-  | 'PAGE_FAILED'
-  | 'STUCK'
-  | 'STREAMS_UNSUPPORTED'
-  | 'UNRECOVERABLE'
-  | 'UNPERSISTED'
-  | 'QUOTA'
-  | 'REWOUND'
-  | 'UNDELIVERABLE'
-  | 'UNLOGGED'
-  | 'SKEW'
-  | 'OP_UNREADABLE'
-  | 'OP_REFUSED'
-  | 'OP_INVALID'
-  | 'HOOK_FAILED'
-  | 'VALIDATION_FAILED';
+  | 'ALX_ERR_CLOSED'
+  | 'ALX_ERR_CLOSE_FAILED'
+  | 'ALX_ERR_ABORTED'
+  | 'ALX_ERR_REPAIRED'
+  | 'ALX_ERR_IN_HOOK'
+  | 'ALX_ERR_IN_TRANSACTION'
+  | 'ALX_ERR_PIPELINE_FAILED'
+  | 'ALX_ERR_REPLICATION_FAILED'
+  | 'ALX_ERR_SYNC_FAILED'
+  | 'ALX_ERR_NOT_FOUND'
+  | 'ALX_ERR_EXISTS'
+  | 'ALX_ERR_FIELD_KIND'
+  | 'ALX_ERR_OUT_OF_RANGE'
+  | 'ALX_ERR_CYCLE'
+  | 'ALX_ERR_SURROGATE'
+  | 'ALX_ERR_STALE'
+  | 'ALX_ERR_HISTORY_GONE'
+  | 'ALX_ERR_TAG_EXISTS'
+  | 'ALX_ERR_TAG_NOT_FOUND'
+  | 'ALX_ERR_BRANCH_EXISTS'
+  | 'ALX_ERR_ENCRYPTED'
+  | 'ALX_ERR_INTEGRITY'
+  | 'ALX_ERR_CORRUPT'
+  | 'ALX_ERR_DOWNGRADE'
+  | 'ALX_ERR_LOCKED'
+  | 'ALX_ERR_READ_ONLY'
+  | 'ALX_ERR_LEASE_LOST'
+  | 'ALX_ERR_NOT_LEADER'
+  | 'ALX_ERR_LEADER_LOST'
+  | 'ALX_ERR_CALL_UNKNOWN'
+  | 'ALX_ERR_PROMOTE_FAILED'
+  | 'ALX_ERR_BLOB_NOT_FOUND'
+  | 'ALX_ERR_BLOB_UPLOAD_FAILED'
+  | 'ALX_ERR_BLOB_MISMATCH'
+  | 'ALX_ERR_ATTACHMENT_INVALID'
+  | 'ALX_ERR_FOLLOW_LOST'
+  | 'ALX_ERR_SHARED_LOG_FAILED'
+  | 'ALX_ERR_REVOKED'
+  | 'ALX_ERR_UNPROVEN'
+  | 'ALX_ERR_WRITE_REFUSED'
+  | 'ALX_ERR_TARGET_NOT_EMPTY'
+  | 'ALX_ERR_BLOBS_UNSUPPORTED'
+  | 'ALX_ERR_MOVED'
+  | 'ALX_ERR_SCHEMA_MISMATCH'
+  | 'ALX_ERR_ENGINE_UNREACHABLE'
+  | 'ALX_ERR_KEYS_INCOMPLETE'
+  | 'ALX_ERR_DECRYPT_FAILED'
+  | 'ALX_ERR_IDENTITY_MISMATCH'
+  | 'ALX_ERR_KINDS_MISMATCH'
+  | 'ALX_ERR_BAD_SIGNATURE'
+  | 'ALX_ERR_UNSIGNED'
+  | 'ALX_ERR_EQUIVOCATION'
+  | 'ALX_ERR_BAD_ENVELOPE'
+  | 'ALX_ERR_BLOCK_NOT_FOUND'
+  | 'ALX_ERR_NOT_CONTRACT'
+  | 'ALX_ERR_NODE_EXISTS'
+  | 'ALX_ERR_NODE_NOT_FOUND'
+  | 'ALX_ERR_BAD_HELLO'
+  | 'ALX_ERR_BAD_PAGE'
+  | 'ALX_ERR_HANDSHAKE_LOOP'
+  | 'ALX_ERR_PAGE_FAILED'
+  | 'ALX_ERR_STUCK'
+  | 'ALX_ERR_STREAMS_UNSUPPORTED'
+  | 'ALX_ERR_UNRECOVERABLE'
+  | 'ALX_ERR_UNPERSISTED'
+  | 'ALX_ERR_QUOTA'
+  | 'ALX_ERR_REWOUND'
+  | 'ALX_ERR_UNDELIVERABLE'
+  | 'ALX_ERR_UNLOGGED'
+  | 'ALX_ERR_SKEW'
+  | 'ALX_ERR_OP_UNREADABLE'
+  | 'ALX_ERR_OP_REFUSED'
+  | 'ALX_ERR_OP_INVALID'
+  | 'ALX_ERR_HOOK_FAILED'
+  | 'ALX_ERR_VALIDATION_FAILED';
 
 /**
- * The codes a `TypeError` carries where the value it refuses is data or
- * configuration rather than the calling code's mistake (`typed()`): an id,
- * a `$type`, a version, the chain or a plugin missing, a presence state past
- * its bounds. Never on a `SyncomError`.
+ * The codes a `DataError` carries: a value it refuses that is data or
+ * configuration rather than the calling code's mistake — an id, a `$type`, a
+ * version, the chain or a plugin missing, a blob or a presence state past its
+ * bounds. Never on a `SyncomError`.
  */
-export type TypedErrorCode =
-  | 'INVALID_ID'
-  | 'TYPE_IMMUTABLE'
-  | 'ID_IMMUTABLE'
-  | 'INVALID_VERSION'
-  | 'NO_CHAIN'
-  | 'PLUGIN_MISSING'
-  | 'BLOB_TOO_LARGE'
-  | 'PRESENCE_SIZE';
+export type DataErrorCode =
+  | 'ALX_ERR_INVALID_ID'
+  | 'ALX_ERR_TYPE_IMMUTABLE'
+  | 'ALX_ERR_ID_IMMUTABLE'
+  | 'ALX_ERR_INVALID_VERSION'
+  | 'ALX_ERR_NO_CHAIN'
+  | 'ALX_ERR_PLUGIN_MISSING'
+  | 'ALX_ERR_LOCK_UNSUPPORTED'
+  | 'ALX_ERR_BLOB_TOO_LARGE'
+  | 'ALX_ERR_PRESENCE_SIZE';
+
+/** Every code an error of syncom carries: a `SyncomError`'s, a `DataError`'s and an `ArgumentError`'s. */
+export type ErrorCode = SyncomErrorCode | DataErrorCode | 'ALX_ERR_INVALID_ARGUMENT';
+
+/**
+ * A wrong argument, option, definition or hook result: a bug in the calling
+ * code, never a state of the data. A `TypeError`, so `instanceof TypeError`
+ * holds; its code is always `ALX_ERR_INVALID_ARGUMENT`.
+ */
+export class ArgumentError extends TypeError {
+  constructor(message: string, options?: { cause?: unknown });
+  readonly name: 'ArgumentError';
+  readonly code: 'ALX_ERR_INVALID_ARGUMENT';
+}
+
+/**
+ * An argument past the range it may take where a `RangeError` is what the
+ * API has always thrown (`@alexify/syncom/order`'s keys and bounds). A
+ * `RangeError`; its code is `ALX_ERR_INVALID_ARGUMENT`.
+ */
+export class ArgumentRangeError extends RangeError {
+  constructor(message: string, options?: { cause?: unknown });
+  readonly name: 'ArgumentRangeError';
+  readonly code: 'ALX_ERR_INVALID_ARGUMENT';
+}
+
+/** What a `DataError` documents beside its code: the collection and field of an id it refused, the length and cap of a blob. */
+export interface DataErrorDetails {
+  entity?: string;
+  field?: string | null;
+  length?: number;
+  max?: number;
+}
+
+/** What a `DataError` is made with: its code, what the code documents (null by default) and the standard `cause`. */
+export interface DataErrorOptions {
+  code: DataErrorCode;
+  details?: DataErrorDetails | null;
+  cause?: unknown;
+}
+
+/**
+ * A value syncom refuses that came from data or configuration rather than
+ * from the code that called (a `DataErrorCode`). A `TypeError`; one shape for
+ * every code, `details` null where the code documents nothing.
+ */
+export class DataError extends TypeError {
+  constructor(message: string, options: DataErrorOptions);
+  readonly name: 'DataError';
+  readonly code: DataErrorCode;
+  readonly details: DataErrorDetails | null;
+}
+
+/**
+ * What a `SyncomError` is made with: its code, the standard `cause` (set only
+ * when it is not `undefined`) and the fields the code documents, each laid on
+ * the error under its own name — never `name`, `message`, `stack` or
+ * `__proto__`.
+ */
+export interface SyncomErrorOptions {
+  code: SyncomErrorCode;
+  cause?: unknown;
+  [field: string]: unknown;
+}
 
 /**
  * What syncom rejects with when an operation cannot be done — as opposed to
- * a `TypeError`, which is a wrong argument, option or hook result and carries
- * no code (except a `TypedErrorCode`: `INVALID_ID`, `TYPE_IMMUTABLE`, `ID_IMMUTABLE`,
- * `INVALID_VERSION`, `NO_CHAIN`, `PLUGIN_MISSING`, `BLOB_TOO_LARGE`, `PRESENCE_SIZE`, whose
- * value is data or configuration). `code` is one constant; the fields the code
- * documents (`op`, `cursor`, `rejected`…) ride on the error, `cause` is the
- * underlying one. A host's wire refusal is not one of these: it is a plain
- * `Error` with the numeric `code` the transport carries and a `reason`.
+ * an `ArgumentError` (a wrong argument, option or hook result) or a
+ * `DataError` (a value of data or configuration it refuses). `code` is one
+ * constant; the fields the code documents (`op`, `cursor`, `rejected`…) ride
+ * on the error, `cause` is the underlying one. A host's wire refusal is not
+ * one of these: it is a plain `Error` with the numeric `code` the transport
+ * carries and a `reason`, the protocol's constant.
  */
 export class SyncomError extends Error {
-  constructor(code: SyncomErrorCode, message: string, fields?: { cause?: unknown; [field: string]: unknown });
+  constructor(message: string, options: SyncomErrorOptions);
   readonly name: string;
   readonly code: SyncomErrorCode;
   cause?: unknown;
@@ -735,9 +817,9 @@ export class SyncomError extends Error {
  * `after*` hook fails the call while what it observed stays committed.
  */
 export class HookError extends SyncomError {
-  constructor(hook: string, cause: unknown);
+  constructor(message: string, options?: { hook?: string; cause?: unknown; [field: string]: unknown });
   readonly name: 'HookError';
-  readonly code: 'HOOK_FAILED';
+  readonly code: 'ALX_ERR_HOOK_FAILED';
   readonly hook: string;
   readonly cause: unknown;
 }
@@ -847,7 +929,7 @@ export interface OpLog {
   fingerprintOf(key: string, seq: number): string | undefined;
   /** `[seq, fingerprint]` of the newest op of the stream `key` this log held — compacted or not, kept in the index — or undefined. */
   headOf(key: string): [number, string] | undefined;
-  /** Heads of streams whose ops this log does not hold (a REWOUND proof's), `{ key: [seq, fingerprint] }`; an older one than held is left. */
+  /** Heads of streams whose ops this log does not hold (a ALX_ERR_REWOUND proof's), `{ key: [seq, fingerprint] }`; an older one than held is left. */
   adoptHeads(heads: Record<string, readonly [number, string]>): void;
   /** How many ops the log keeps at least (`retention.ops`); `Infinity` when no count bounds it. */
   readonly retainedOps: number;
@@ -948,7 +1030,7 @@ export interface SyncomTelemetryOptions {
 
 /**
  * The writer the engine records through: what the telemetry plugin builds
- * from `SyncomTelemetryOptions`, and what `open({ telemetry })` takes as it
+ * from `SyncomTelemetryOptions`, and what `createDatabase({ telemetry })` takes as it
  * is without the plugin. `enabled` false is the frozen disabled writer, whose
  * `withSpan` still runs its callback.
  */
@@ -1040,9 +1122,12 @@ export interface ValidationIssue {
  * something of its own.
  */
 export class ValidationError extends SyncomError {
-  constructor(entity: string | null, issues: ValidationIssue[]);
+  constructor(
+    message: string,
+    options?: { entity?: string | null; issues?: ValidationIssue[]; cause?: unknown; [field: string]: unknown },
+  );
   readonly name: 'ValidationError';
-  readonly code: 'VALIDATION_FAILED';
+  readonly code: 'ALX_ERR_VALIDATION_FAILED';
   readonly entity: string | null;
   readonly issues: ValidationIssue[];
   cause?: unknown;
@@ -1064,7 +1149,7 @@ export type RecordData = Record<string, unknown>;
 
 /**
  * The record type of each entity, by name — `{ Post: Post; Author: Author }`.
- * `Schema<Shapes>` carries it for the types alone: `open()` reads it into the
+ * `Schema<Shapes>` carries it for the types alone: `createDatabase()` reads it into the
  * type of `storage.Post`; nothing reads it at run time.
  */
 export type Shapes = { readonly [entity: string]: object };
@@ -1098,7 +1183,7 @@ export type SchemaInput<T> = T extends {
 export interface EntityDefinition {
   /**
    * A Standard Schema (`~standard`: metaschema, zod, valibot, arktype), a
-   * compiled validator function (ajv), or an object `open({ validator })`
+   * compiled validator function (ajv), or an object `createDatabase({ validator })`
    * compiles. The record is validated under `idField`, without `$type`, and
    * what the validator returns is what is written and replicated.
    */
@@ -1146,7 +1231,7 @@ export interface EntityDefinition {
   fields?: { readonly [name: string]: unknown };
   /**
    * The fields `$text` searches (dotted paths; string values and the string
-   * elements of arrays, as the record reads). Needs `open({ search })`:
+   * elements of arrays, as the record reads). Needs `createDatabase({ search })`:
    * `createSearch()` from `@alexify/syncom/search`, or a `TextIndex` of your
    * own. Changing them rebuilds the catalog once.
    */
@@ -1154,7 +1239,7 @@ export interface EntityDefinition {
 }
 
 /**
- * What `open({ search })` hands back per searchable entity: the catalog puts
+ * What `createDatabase({ search })` hands back per searchable entity: the catalog puts
  * the joined text of a record's `search` fields on every write (and replays
  * every row at open), removes it when the record goes, and asks `query` for
  * every match, best first, when a cursor carries `$text`. Postings live in
@@ -1246,7 +1331,7 @@ export interface BootstrapContext {
 }
 
 /**
- * Hooks of the sync manager (`open({ sync: { hooks } })`). Same contract as
+ * Hooks of the sync manager (`createDatabase({ sync: { hooks } })`). Same contract as
  * StorageHooks: awaited inside the operation, a throw becomes a HookError —
  * reported through the manager's `error` event on the dialing side.
  */
@@ -1272,7 +1357,7 @@ export interface SyncHooks {
    */
   beforeSend?: (context: { op: SyncOp; peer: PeerRef }) => void | boolean | Promise<void | boolean>;
   /**
-   * A host took scopes back from this node (`REVOKED`): the registry entry is narrower already, the feed is opened
+   * A host took scopes back from this node (`ALX_ERR_REVOKED`): the registry entry is narrower already, the feed is opened
    * again under the new grant after this. Without the hook every record of those scopes is forgotten here
    * (`forget(id)`: no op — the host would refuse one).
    */
@@ -1302,7 +1387,7 @@ export interface SyncOptions {
    * How much pending work a list or text field takes from ops that ran
    * ahead of what they depend on — runs waiting for their anchor, cuts and
    * extensions for their run, registers and switched-off marks for elements
-   * not here — before an op is refused (`OP_REFUSED`, reason `'bound'`) and
+   * not here — before an op is refused (`ALX_ERR_OP_REFUSED`, reason `'bound'`) and
    * a snapshot block is dropped. 4096 by default; a refusal is final on this
    * node, so a mesh with several hosts raises it rather than lowers it.
    * `Infinity` disables the bound.
@@ -1319,7 +1404,7 @@ export interface SyncOptions {
   signatures?: 'verify' | 'require' | false;
   /**
    * A host that says at hello it holds more of this node's own streams than
-   * its log does (`REWOUND`: a directory restored from an older copy, a
+   * its log does (`ALX_ERR_REWOUND`: a directory restored from an older copy, a
    * second instance — or a host that lies). `'report'` (the default): a
    * stream moves past the host's only on proof — the host hands the op it
    * holds at that seq, and it is this node's own, signed by its key (the
@@ -1336,7 +1421,7 @@ export interface SyncOptions {
   /**
    * The bytes one streamed snapshot page may carry (default 256 MiB,
    * `Infinity` for no bound); past it — or a page without its records, or a
-   * cursor that does not move on — the bootstrap stops with `BAD_PAGE`.
+   * cursor that does not move on — the bootstrap stops with `ALX_ERR_BAD_PAGE`.
    */
   maxPageBytes?: number;
   /** Lifecycle hooks — see SyncHooks. */
@@ -1558,7 +1643,7 @@ export interface TagCollection<R = RecordData> {
 /**
  * The storage as it was at a tag. The tag's catalog is read at the view's
  * first read (an open reads the newest tag's alone); a reader of a tag whose
- * catalog is gone is told `TAG_NOT_FOUND` then.
+ * catalog is gone is told `ALX_ERR_TAG_NOT_FOUND` then.
  */
 /** Who wrote a field or an element: the node, and the stamp of its write. */
 export interface Editor {
@@ -1569,7 +1654,7 @@ export interface Editor {
 /**
  * The storage at a version that is no tag — an event id, a stamp, a vector
  * — read out of the log: what `branch(parent, { from: { at } })` pages.
- * Exact only while the log retains what the version needs (`HISTORY_GONE`
+ * Exact only while the log retains what the version needs (`ALX_ERR_HISTORY_GONE`
  * otherwise; never under `retention: 'all'`).
  */
 export interface VersionView {
@@ -1629,15 +1714,17 @@ export interface PeerRef {
   inbox?: true;
 }
 
-/** The lockfile's knobs: `open({ lock: { mode, staleAfter, poll, timeout } })`. */
+/** The lock's knobs: `createDatabase({ lock: { mode, staleAfter, poll, timeout, signal } })`. */
 export interface LockOptions {
   mode?: 'fail' | 'wait';
   /** A lockfile whose process cannot be checked is stale after this many ms (default 30 minutes); an engine's lease (MongoDB) lapses after it unless renewed (default 30 s). */
   staleAfter?: number;
   /** How often `'wait'` looks again, in ms (default 100); how often a failed renewal of an engine's lease is tried again. */
   poll?: number;
-  /** How long `'wait'` waits before `LOCKED`, in ms (default forever). */
+  /** How long `'wait'` waits before `ALX_ERR_LOCKED`, in ms (default 60 000; `Infinity` for good). */
   timeout?: number;
+  /** Cuts a `'wait'` short: the open rejects with `signal.reason`. */
+  signal?: AbortSignal;
 }
 
 /** What `storage.stats()` answers — every number from memory, no I/O. */
@@ -1694,13 +1781,13 @@ export interface StorageStats {
    * is repaired).
    */
   tags: { count: number; corrupt: boolean } | null;
-  /** Records whose files lag the log: held after a write that failed (replayed at the next open), or deferred by `open({ defer })`. */
+  /** Records whose files lag the log: held after a write that failed (replayed at the next open), or deferred by `createDatabase({ defer })`. */
   held: number;
   deferred: number;
   /** Local writes appended but not yet on disk — the queue is free from the append, the caller waits for the landing. */
   inflight: number;
   /**
-   * The deferred window: `window` as `open({ defer })` gave it (ms), what
+   * The deferred window: `window` as `createDatabase({ defer })` gave it (ms), what
    * the last deferred landing took (`flushCost`: the next window is at least
    * that) and the log positions waiting for it.
    */
@@ -1786,18 +1873,18 @@ export interface StorageOptions<S extends Schema = Schema> {
    */
   defer?: number;
   /**
-   * One instance per directory: `'fail'` (default) rejects `open()` with
-   * `code: 'LOCKED'` while another holds it, `'wait'` waits for it, `false`
+   * One instance per directory: `'fail'` (default) rejects `createDatabase()` with
+   * `code: 'ALX_ERR_LOCKED'` while another holds it, `'wait'` waits for it, `false`
    * leaves the coordination to the caller. Web Locks in the browser, a
    * `lock.json` with the pid otherwise (stale when its process is gone).
    */
   lock?: 'fail' | 'wait' | false | LockOptions;
   /**
    * A follower: reads what another instance writes through the same engine and writes nothing — no lock, no
-   * replay, no catalog save; every write rejects with `READ_ONLY`. Only an engine several instances may open at
+   * replay, no catalog save; every write rejects with `ALX_ERR_READ_ONLY`. Only an engine several instances may open at
    * once takes one (`capabilities.shared`: memory, IndexedDB, MongoDB) — the files engine and SQLite refuse it
    * with a `TypeError`. Its log and vector are as of its open: it neither dials (`sync.connect` is a `TypeError`)
-   * nor hosts (`sync.unit()` is `READ_ONLY`, `reason: 'hosting'`) until the shared log lands. Where the engine has
+   * nor hosts (`sync.unit()` is `ALX_ERR_READ_ONLY`, `reason: 'hosting'`) until the shared log lands. Where the engine has
    * a change stream (IndexedDB, MongoDB) a record the writer lands is read again, its live `Document` refreshed
    * and its watchers woken.
    */
@@ -1811,7 +1898,7 @@ export interface StorageOptions<S extends Schema = Schema> {
   /**
    * `false` keeps no hash-linked chain of what this node applied (a hub that
    * only replicates has nothing to audit): two file writes less per record,
-   * reads lazy, and `validate()` rejects with `code: 'NO_CHAIN'`.
+   * reads lazy, and `validate()` rejects with `code: 'ALX_ERR_NO_CHAIN'`.
    */
   chain?: boolean;
   /**
@@ -1830,7 +1917,7 @@ export interface StorageOptions<S extends Schema = Schema> {
   /**
    * Mints record ids. An id is a file name on every platform: letters,
    * digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at
-   * most — anything else is refused with `code: 'INVALID_ID'`.
+   * most — anything else is refused with `code: 'ALX_ERR_INVALID_ID'`.
    */
   getId?: () => string | Promise<string>;
   logger?: Logger | false;
@@ -1844,13 +1931,13 @@ export interface StorageOptions<S extends Schema = Schema> {
   /**
    * The plugins this storage runs with — `text` from `@alexify/syncom/text`,
    * `tree` from `/tree`… Registered per storage, never process-wide; a method
-   * of a plugin not given here throws `PLUGIN_MISSING` naming the subpath.
+   * of a plugin not given here throws `ALX_ERR_PLUGIN_MISSING` naming the subpath.
    */
   plugins?: readonly Plugin<any>[];
 }
 
 // The collections a schema turns into properties on the storage object:
-// `open({ schema: { entities: { Post: {} } } })` yields `storage.Post`. The
+// `createDatabase({ schema: { entities: { Post: {} } } })` yields `storage.Post`. The
 // record type of each is the schema's `Shapes` entry when it carries one,
 // else what the entity's Standard Schema declares, else `RecordData`. A
 // `Map` of entities is opaque to the type system and adds nothing.
@@ -1876,7 +1963,7 @@ export type Collections<S extends Schema> = [EntityNames<S>] extends [never]
 
 export interface StorageDataOptions {
   encrypted?: boolean;
-  /** The actor of this write, over `open({ actor })`. */
+  /** The actor of this write, over `createDatabase({ actor })`. */
   actor?: string;
 }
 
@@ -1924,7 +2011,7 @@ export interface TransactOptions extends WriteOptions {
 export interface Transaction extends TextMethods, TreeMethods {
   get<R = RecordData>(id: string): Promise<R | null>;
   has(id: string): Promise<boolean>;
-  /** A new record under the id its data names (`EXISTS` for a live one there), else a minted one. */
+  /** A new record under the id its data names (`ALX_ERR_EXISTS` for a live one there), else a minted one. */
   insert(data: object, options?: WriteOptions): Promise<string>;
   set(id: string, data: object, options?: WriteOptions): Promise<void>;
   /** The fields set, or the operators run — over what the transaction left; with `ifMatch`, whether it wrote. */
@@ -2125,7 +2212,7 @@ export interface ApplyRemoteResult {
    */
   outOfScope: number;
   /**
-   * Refused as equivocation (`EQUIVOCATION`): another op than the one this
+   * Refused as equivocation (`ALX_ERR_EQUIVOCATION`): another op than the one this
    * node holds at its seq of its stream, or one whose `prev` is not the
    * fingerprint of the op this node holds at the seq before it; neither
    * logged nor relayed.
@@ -2149,16 +2236,16 @@ export interface StorageEvents {
   log: (event: { kind: 'roll'; sealed: number; dropped: number; floor: number; segments: number }) => void;
   /**
    * The engine's lease on the database (MongoDB): renewed; a renewal failed and is being retried (`late`, once
-   * per run of failures); gone to another instance or given up (`lost` — with the `error` event `LEASE_LOST`).
+   * per run of failures); gone to another instance or given up (`lost` — with the `error` event `ALX_ERR_LEASE_LOST`).
    */
   lease: (event: { state: 'renewed' | 'late' | 'lost'; path: string }) => void;
   /**
-   * A peer's op refused by the field-kind rule (`OP_REFUSED`,
+   * A peer's op refused by the field-kind rule (`ALX_ERR_OP_REFUSED`,
    * `rejected`), skipped because the record would not pass its entity's
-   * validator (`OP_INVALID`, `entity`, `issues`), refused for a stamp
-   * beyond `sync.maxSkew` (`SKEW`), or refused for its signature — once per
-   * page, `op` the first refused and `count` how many (`BAD_SIGNATURE`,
-   * `UNSIGNED`). `EQUIVOCATION`: a writer made two ops at one seq of one
+   * validator (`ALX_ERR_OP_INVALID`, `entity`, `issues`), refused for a stamp
+   * beyond `sync.maxSkew` (`ALX_ERR_SKEW`), or refused for its signature — once per
+   * page, `op` the first refused and `count` how many (`ALX_ERR_BAD_SIGNATURE`,
+   * `ALX_ERR_UNSIGNED`). `ALX_ERR_EQUIVOCATION`: a writer made two ops at one seq of one
    * stream — once per page, with the fingerprint held here and the one
    * received (`reason: 'seq'`), or the one held at the seq before and the
    * `prev` the op names (`'chain'`).
@@ -2166,7 +2253,7 @@ export interface StorageEvents {
   error: (
     error:
       | (SyncomError & {
-          code: 'OP_REFUSED' | 'OP_INVALID' | 'OP_UNREADABLE' | 'SKEW' | 'BAD_SIGNATURE' | 'UNSIGNED';
+          code: 'ALX_ERR_OP_REFUSED' | 'ALX_ERR_OP_INVALID' | 'ALX_ERR_OP_UNREADABLE' | 'ALX_ERR_SKEW' | 'ALX_ERR_BAD_SIGNATURE' | 'ALX_ERR_UNSIGNED';
           op: SyncOp;
           count?: number;
           rejected?: Refusal[];
@@ -2174,7 +2261,7 @@ export interface StorageEvents {
           issues?: ValidationIssue[];
         })
       | (SyncomError & {
-          code: 'EQUIVOCATION';
+          code: 'ALX_ERR_EQUIVOCATION';
           op: SyncOp;
           reason: 'seq' | 'chain';
           origin: string;
@@ -2185,11 +2272,11 @@ export interface StorageEvents {
           count: number;
         })
       /** Records logged but not written — held in memory until they land (see Health). */
-      | (SyncomError & { code: 'UNPERSISTED'; ids: string[]; quota?: true })
+      | (SyncomError & { code: 'ALX_ERR_UNPERSISTED'; ids: string[]; quota?: true })
       /** The engine's lease went to another instance: read-only from here on. */
-      | (SyncomError & { code: 'LEASE_LOST'; path: string; cause?: unknown })
+      | (SyncomError & { code: 'ALX_ERR_LEASE_LOST'; path: string; cause?: unknown })
       /** A follower's change stream ended: subscribed again, every record read again. */
-      | (SyncomError & { code: 'FOLLOW_LOST'; path: string; cause?: unknown }),
+      | (SyncomError & { code: 'ALX_ERR_FOLLOW_LOST'; path: string; cause?: unknown }),
   ) => void;
   /** A peer's batch is durable. */
   apply: (batch: ApplyBatchContext) => void;
@@ -2244,12 +2331,12 @@ export interface RecordEvents {
 // Plugins (src/plugin.js)
 
 /**
- * A plugin module, registered per storage with `open({ plugins })` — never
+ * A plugin module, registered per storage with `createDatabase({ plugins })` — never
  * process-wide. A kind module (`text` from `@alexify/syncom/text`, `tree`
  * from `/tree`) brings field kinds, how their ops apply and the storage
  * methods of its API; an API module brings methods and hooks over the core.
  * `Api` is the methods the plugin adds to the storage: a compile-time
- * shape, what `open()` intersects into its result.
+ * shape, what `createDatabase()` intersects into its result.
  */
 export interface Plugin<Api = {}> {
   readonly name: string;
@@ -2309,7 +2396,7 @@ export interface TextHandle {
   spans(): TextSpan[];
   /** Edits wait for the log: made and not flushed, or in a flush not settled yet. */
   readonly pending: boolean;
-  /** Settles once every edit made so far is logged and landed; rejects with `UNLOGGED` when it could not be. */
+  /** Settles once every edit made so far is logged and landed; rejects with `ALX_ERR_UNLOGGED` when it could not be. */
   readonly flushed: Promise<void>;
   /** Inserts `text` at `index`, styled with `attributes` (a name to a value; null takes a style off). */
   insert(index: number, text: string, attributes?: Record<string, unknown>): void;
@@ -2335,7 +2422,7 @@ export interface TextHandle {
   flush(): Promise<void>;
   /** Logs what waits, then stops following the field. */
   close(): Promise<void>;
-  /** `error`: a flush that could not be logged (`UNLOGGED`). */
+  /** `error`: a flush that could not be logged (`ALX_ERR_UNLOGGED`). */
   on(event: 'error', listener: (error: SyncomError) => void): void;
   off(event: 'error', listener: (error: SyncomError) => void): void;
 }
@@ -2353,7 +2440,7 @@ export interface TextMethods {
    * and inserts `content` — an array for a list, a string for a text — in
    * their place. The first write decides the kind; elements merge by
    * position (Fugue), each writer's run whole. Creates the field, and the
-   * record, when absent; rejects with `OUT_OF_RANGE` past the length.
+   * record, when absent; rejects with `ALX_ERR_OUT_OF_RANGE` past the length.
    */
   splice(
     id: string,
@@ -2421,9 +2508,9 @@ export interface TextMethods {
     block: { type: string; parents?: readonly string[]; attrs?: { [name: string]: unknown } },
     options?: WriteOptions,
   ): Promise<void>;
-  /** Removes the block marker at `index`, joining its content to the block before; rejects with `NOT_FOUND` when the slot is no marker. */
+  /** Removes the block marker at `index`, joining its content to the block before; rejects with `ALX_ERR_NOT_FOUND` when the slot is no marker. */
   joinBlock(id: string, key: string, index: number, options?: WriteOptions): Promise<void>;
-  /** Replaces the marker at `index` (last writer wins); rejects with `NOT_FOUND` when the slot is no marker. */
+  /** Replaces the marker at `index` (last writer wins); rejects with `ALX_ERR_NOT_FOUND` when the slot is no marker. */
   updateBlock(
     id: string,
     key: string,
@@ -2468,7 +2555,7 @@ export interface TextMethods {
     key: string,
     delta: readonly DeltaOp[],
     options?: TransactOptions & {
-      /** The field's text the delta was made over: a field that reads otherwise inside the queue rejects with `STALE` before any op. */
+      /** The field's text the delta was made over: a field that reads otherwise inside the queue rejects with `ALX_ERR_STALE` before any op. */
       expect?: string;
       /** The revision handed back with that text (`applyDelta`, `revision()`): while the field is at it, the text is not compared. */
       revision?: number;
@@ -2494,8 +2581,8 @@ export interface TreeMethods {
    * after sibling `after`, before sibling `before`, or last. Creates the
    * node, the field and the record when absent. Two nodes moving
    * concurrently so that each would hang under the other: the newer move
-   * loses, on every node. Rejects with `CYCLE` for a parent under the node
-   * and `NOT_FOUND` for a sibling not under `parent`; no op when the node
+   * loses, on every node. Rejects with `ALX_ERR_CYCLE` for a parent under the node
+   * and `ALX_ERR_NOT_FOUND` for a sibling not under `parent`; no op when the node
    * is already there.
    */
   treeMove(
@@ -2518,18 +2605,18 @@ export interface Database {
   /** The schema version and snapshot hash this node runs, with `previous` when `schema.json` differed; `null` without a schema. */
   readonly schemaInfo: SchemaStatus | null;
   readonly nodeId: string;
-  /** `open({ sync: { signatures } })`: `'verify'`, `'require'` or `false`. */
+  /** `createDatabase({ sync: { signatures } })`: `'verify'`, `'require'` or `false`. */
   readonly signatures: 'verify' | 'require' | false;
   readonly path: string;
   readonly log: OpLog;
   readonly vector: VersionVector;
   /** Whether every write is refused: opened with `readOnly: true` (a follower), or a writer whose lease was lost. */
   readonly readOnly: boolean;
-  /** The names of the plugins this storage was opened with (`open({ plugins })`), in registration order. */
+  /** The names of the plugins this storage was opened with (`createDatabase({ plugins })`), in registration order. */
   readonly plugins: readonly string[];
   /** The names of the kind plugins among them — what `hello` tells a peer this node can hold. */
   readonly kinds: string[];
-  /** The writer built from `open({ logger })`: every level a function, `false` silenced it. */
+  /** The writer built from `createDatabase({ logger })`: every level a function, `false` silenced it. */
   readonly logger: Logger;
   /**
    * The telemetry writer built from `options.telemetry`. Opaque on purpose:
@@ -2544,9 +2631,15 @@ export interface Database {
   listenerCount(event: keyof StorageEvents): number;
   listeners<E extends keyof StorageEvents>(event: E): StorageEvents[E][];
   eventNames(): (keyof StorageEvents)[];
-  /** Resolves with the next emission's first argument. */
-  toPromise<E extends keyof StorageEvents>(event: E): Promise<Parameters<StorageEvents[E]>[0]>;
-  /** Drops every listener of `event`, or of every event. */
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof StorageEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<StorageEvents[E]>[0]>;
+  /** The application's listeners of `event`, or of every event, dropped; syncom's own (replication…) stay. */
   clear(event?: keyof StorageEvents): void;
 
   saveData(id: string, data: unknown, options?: StorageDataOptions): Promise<void>;
@@ -2555,16 +2648,16 @@ export interface Database {
   validate(id: string, data: unknown, blockHash: string): Promise<boolean>;
   /**
    * Writes a new record: under the id its data names — its entity's composite id, or the id field's
-   * value (a live record there is `EXISTS`, decided inside the queue) — else under a minted one.
+   * value (a live record there is `ALX_ERR_EXISTS`, decided inside the queue) — else under a minted one.
    */
   insert(data: object, options?: StorageDataOptions): Promise<string>;
   has(id: string): Promise<boolean>;
   /**
    * The record as it reads (the lens applied, the read hooks run), as a
    * copy: editing it changes nothing. With `at`, the record at that version
-   * — folded from the log, or a tag's copy: rejects with `HISTORY_GONE`
-   * when the log cannot give it exactly, `INVALID_VERSION` for a malformed
-   * `at` or a seq this log has not reached, `TAG_NOT_FOUND`, `ENCRYPTED`
+   * — folded from the log, or a tag's copy: rejects with `ALX_ERR_HISTORY_GONE`
+   * when the log cannot give it exactly, `ALX_ERR_INVALID_VERSION` for a malformed
+   * `at` or a seq this log has not reached, `ALX_ERR_TAG_NOT_FOUND`, `ALX_ERR_ENCRYPTED`
    * for an encrypted record's history. `R` types the result —
    * `get<Post>(id)`; a collection's `get` knows its record type.
    */
@@ -2578,14 +2671,14 @@ export interface Database {
    * Names the storage as it is now. A tag is kept on this node — the
    * catalog of the moment plus a copy of each record's file taken before
    * its first change after the tag — and read through `at(name)` or
-   * `get(id, { at: { tag: name } })`. Rejects with `TAG_EXISTS`.
+   * `get(id, { at: { tag: name } })`. Rejects with `ALX_ERR_TAG_EXISTS`.
    */
   tag(name: string): Promise<Tag>;
-  /** Drops a tag; what the next older tag needs of its copies moves there. Rejects with `TAG_NOT_FOUND`. */
+  /** Drops a tag; what the next older tag needs of its copies moves there. Rejects with `ALX_ERR_TAG_NOT_FOUND`. */
   untag(name: string): Promise<void>;
   /** The tags, oldest first. */
   tags(): Tag[];
-  /** The storage as it was at tag `name`; throws `TAG_NOT_FOUND`. */
+  /** The storage as it was at tag `name`; throws `ALX_ERR_TAG_NOT_FOUND`. */
   at(name: string): TagView;
   /** The storage at any version the log can still give exactly — an event id, a stamp, `{ vector }` or `{ tag }` (then a `TagView`); the `versions` plugin's. */
   atVersion(at: Version): VersionView | TagView;
@@ -2689,7 +2782,7 @@ export interface Database {
    * Rebuilds the record from what the log holds of it — a file that fails
    * its integrity check, or is torn: the retained entries replayed from the
    * first whole-record op (`write`, `merge`, `delete`, `purge`), written with
-   * a chain block of its own. Rejects with `UNRECOVERABLE` when the log holds
+   * a chain block of its own. Rejects with `ALX_ERR_UNRECOVERABLE` when the log holds
    * no such op (compacted away, never written here, encrypted). `ops` is how
    * many entries went in.
    */
@@ -2698,16 +2791,16 @@ export interface Database {
   list(): Promise<string[]>;
   /** The collections by name, frozen — the same objects as `db.<Name>`; made again by `addCollections()` and `removeCollection()`. */
   readonly collections: { readonly [name: string]: SyncomCollection };
-  /** The local documents of this database — the `local` plugin's (`PLUGIN_MISSING` without it). */
+  /** The local documents of this database — the `local` plugin's (`ALX_ERR_PLUGIN_MISSING` without it). */
   readonly local: LocalStore;
-  /** The attachments of this database — the `attachments` plugin's (`PLUGIN_MISSING` without it). */
+  /** The attachments of this database — the `attachments` plugin's (`ALX_ERR_PLUGIN_MISSING` without it). */
   readonly attachments: AttachmentStore;
   /**
    * Defines collections after the open — each as an entity of `createDatabase({ schema })`
    * would be, in force from here over the records of its type; nothing is persisted
    * (add them after every open; the schema's hash in hello does not move). A name
    * defined already or taken by the database, or a malformed definition, is a
-   * TypeError and nothing is taken. The `schema` plugin's (`PLUGIN_MISSING` without it).
+   * TypeError and nothing is taken. The `schema` plugin's (`ALX_ERR_PLUGIN_MISSING` without it).
    */
   addCollections(
     definitions: { readonly [name: string]: EntityDefinition } | ReadonlyMap<string, EntityDefinition>,
@@ -2993,7 +3086,14 @@ export interface SyncomDocumentApi<R = RecordData> {
   listenerCount(event: keyof RecordEvents): number;
   listeners<E extends keyof RecordEvents>(event: E): RecordEvents[E][];
   eventNames(): (keyof RecordEvents)[];
-  toPromise<E extends keyof RecordEvents>(event: E): Promise<Parameters<RecordEvents[E]>[0]>;
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof RecordEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<RecordEvents[E]>[0]>;
   clear(event?: keyof RecordEvents): void;
   data(): Promise<R | null>;
   delta(): Partial<R>;
@@ -3154,14 +3254,14 @@ export interface Attachment extends AttachmentEntry {
 
 /** `db.attachments` — the `attachments` plugin's. */
 export interface AttachmentStore {
-  /** The bytes kept under the record as `name` (the engine's blobs store, by digest) and named on it. Rejects `NOT_FOUND` for a record that is not there. */
+  /** The bytes kept under the record as `name` (the engine's blobs store, by digest) and named on it. Rejects `ALX_ERR_NOT_FOUND` for a record that is not there. */
   put(
     id: string,
     name: string,
     bytes: Uint8Array | ArrayBuffer | string,
     options?: { type?: string },
   ): Promise<AttachmentEntry>;
-  /** The attachment named, or null; bytes this node lacks are asked of the peers it dials unless `fetch: false` — none has them, `BLOB_NOT_FOUND`. */
+  /** The attachment named, or null; bytes this node lacks are asked of the peers it dials unless `fetch: false` — none has them, `ALX_ERR_BLOB_NOT_FOUND`. */
   get(id: string, name: string, options?: { fetch?: boolean }): Promise<Attachment | null>;
   /** Whether this node holds the bytes of the attachment named. */
   has(id: string, name: string): Promise<boolean>;
@@ -3177,7 +3277,7 @@ export interface AttachmentStore {
   field(name: string): string;
   /**
    * Mark-and-sweep over the blobs store: every digest a live record, a tag's copy (`tags`, on by default) or a put in
-   * flight names is kept, every other blob removed (`dryRun` counts alone). `READ_ONLY` on a follower.
+   * flight names is kept, every other blob removed (`dryRun` counts alone). `ALX_ERR_READ_ONLY` on a follower.
    */
   sweep(options?: { dryRun?: boolean; tags?: boolean }): Promise<AttachmentSweep>;
   /** The counts: puts, gets (the bytes read whole), the gets that fetched from a peer, the mismatches, the misses, the sweeps, the puts in flight. */
@@ -3238,11 +3338,18 @@ export interface SyncomCollection<R = RecordData, I = R> {
   once<E extends keyof CollectionEvents>(event: E, listener: CollectionEvents[E]): void;
   off<E extends keyof CollectionEvents>(event: E, listener?: CollectionEvents[E]): void;
   listenerCount(event: keyof CollectionEvents): number;
-  toPromise<E extends keyof CollectionEvents>(event: E): Promise<Parameters<CollectionEvents[E]>[0]>;
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof CollectionEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<CollectionEvents[E]>[0]>;
   clear(event?: keyof CollectionEvents): void;
   /**
    * Writes a new record: under the id its data names (the entity's composite id, or its id
-   * field — a live record there is `EXISTS`, decided inside the queue), else under a minted one.
+   * field — a live record there is `ALX_ERR_EXISTS`, decided inside the queue), else under a minted one.
    */
   insert(data: I, options?: StorageDataOptions): Promise<SyncomDocument<R>>;
   /** Writes the record its data names whole, new or not (`set()` by the named id; a TypeError without one). */
@@ -3253,9 +3360,9 @@ export interface SyncomCollection<R = RecordData, I = R> {
   bulkInsert(rows: readonly I[], options?: TransactOptions): Promise<BulkResult<I>>;
   /** Every row as `upsert()` would write it, as ONE transaction with a verdict per row. */
   bulkUpsert(rows: readonly I[], options?: TransactOptions): Promise<BulkResult<I>>;
-  /** Every id deleted, as ONE transaction with a verdict per row: an absent or foreign one is `NOT_FOUND`. */
+  /** Every id deleted, as ONE transaction with a verdict per row: an absent or foreign one is `ALX_ERR_NOT_FOUND`. */
   bulkRemove(ids: readonly string[], options?: TransactOptions): Promise<BulkResult<string>>;
-  /** Changes the record by a function inside the queue — the database's `modify()`; `NOT_FOUND` for a record of another collection. */
+  /** Changes the record by a function inside the queue — the database's `modify()`; `ALX_ERR_NOT_FOUND` for a record of another collection. */
   modify(id: string, fn: ModifyFn<R>, options?: TransactOptions): Promise<R | null>;
   /**
    * Deletes every record of the collection — tombstones that replicate, or with `purge` purges
@@ -3290,7 +3397,7 @@ export interface SyncomCollection<R = RecordData, I = R> {
   ): Promise<boolean>;
   update(id: string, delta: (Partial<I> & PathFields) | UpdateOperators, options?: WriteOptions): Promise<void>;
   unset(id: string, fields: string | readonly string[], options?: WriteOptions): Promise<void>;
-  /** The live Document of `id` — of this collection, or `NOT_FOUND`. */
+  /** The live Document of `id` — of this collection, or `ALX_ERR_NOT_FOUND`. */
   document(id: string): Promise<SyncomDocument<R>>;
 }
 /** `Collection<R, I>`: a collection, by its RxDB-style name. */
@@ -3341,6 +3448,6 @@ export function createDatabase<S extends Schema = Schema, const P extends readon
 /**
  * Drops a closed database: every store of it removed from the engine — the one given, or the files
  * engine over `fsi` (the platform's by default). Held while it is taken: another instance's open
- * database is `LOCKED`, never emptied under it; a path that holds nothing is nothing to do.
+ * database is `ALX_ERR_LOCKED`, never emptied under it; a path that holds nothing is nothing to do.
  */
 export function dropDatabase(path: string, options?: { engine?: Engine; fsi?: Fsi }): Promise<void>;

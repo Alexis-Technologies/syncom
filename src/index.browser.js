@@ -18,8 +18,6 @@
 // or `append`.
 const fsi = require('./fsi.browser.js');
 
-const { read, write, exists, remove, list } = fsi;
-const defaultFsi = Object.freeze({ ...fsi });
 const { isFsi } = require('./backend.js');
 const { isEngine } = require('./engine.js');
 const { filesEngine } = require('./files/files.js');
@@ -30,8 +28,11 @@ const { isSyncLink } = require('./sync/link.js');
 const { OpLog } = require('./log.js');
 const { outbound } = require('./sync/outbound.js');
 const { compareVectors } = require('./vector.js');
-const { SyncomError, ValidationError } = require('./errors.js');
+const { SyncomError, ArgumentError, ArgumentRangeError, DataError, ValidationError } = require('./errors.js');
 const { createPlugins } = require('./plugin.js');
+
+const { read, write, exists, remove, list } = fsi;
+const defaultFsi = Object.freeze({ ...fsi });
 
 module.exports = {
   ...require('./crdt.js'),
@@ -56,5 +57,8 @@ module.exports = {
   outbound,
   compareVectors,
   SyncomError,
+  ArgumentError,
+  ArgumentRangeError,
+  DataError,
   createPlugins,
 };

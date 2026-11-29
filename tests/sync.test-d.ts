@@ -18,7 +18,7 @@ expectType<boolean>(isSyncLink({}));
 const storage = await createDatabase({ plugins: [syncPlugin] });
 expectType<SyncManager>(storage.sync);
 expectType<SyncUnitOptions['authorizeWrite'] | null>(storage.sync.authorizeWrite);
-// What a REWOUND host may move of this node's own streams: on proof, or on its word.
+// What a ALX_ERR_REWOUND host may move of this node's own streams: on proof, or on its word.
 expectType<SyncManager>((await createDatabase({ plugins: [syncPlugin], sync: { rewind: 'adopt' } })).sync);
 expectError(createDatabase({ plugins: [syncPlugin], sync: { rewind: 'trust' } }));
 // The core alone has no sync property in its type.
@@ -33,6 +33,7 @@ expectError(sync.addNode({ url: 'ws://a', type: 'uplink' }));
 expectError(sync.addNode({ token: 't' }));
 expectType<Promise<void>>(sync.start());
 expectType<Promise<void>>(sync.stop());
+expectType<Promise<void>>(sync.close());
 expectType<Promise<SyncManager>>(new SyncManager(storage));
 
 expectType<boolean>(sync.started);
@@ -40,6 +41,7 @@ expectType<Promise<void>>(sync.enableNode('ws://a', false));
 expectType<Promise<Array<{ url: string; pushed: number }>>>(sync.sync());
 expectType<number>(sync.peers()[0].pending);
 expectType<boolean>(sync.peers()[0].caughtUp);
+expectType<boolean>(sync.peers()[0].bootstrapping);
 expectType<'both' | 'pull' | 'push'>(sync.peers()[0].direction);
 expectType<Promise<void>>(sync.addNode({ url: 'ws://a', direction: 'pull' }));
 expectError(sync.addNode({ url: 'ws://a', direction: 'sideways' }));

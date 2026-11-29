@@ -15,8 +15,10 @@
 // is `{ chunk, offset }`, the end `{ chunk: last, offset: its length }`.
 // `compare`/`rankOf` are the one order of values the catalog, the cursor and
 // the planner share: nothing, then booleans, numbers, strings, then
-// everything else (equal among themselves, left where it was). No requires:
+// everything else (equal among themselves, left where it was). Requires argument-errors.js only:
 // it ships to the browser.
+
+const { ArgumentError } = require('./argument-errors.js');
 
 const CHUNK = 512;
 
@@ -33,12 +35,18 @@ const rankOf = (value) => {
   return 4;
 };
 
+// Two values of one ordered kind (or two ids), three ways.
+const threeWay = (a, b) => {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+};
+
 const compare = (a, b) => {
   const rank = rankOf(a);
   const other = rankOf(b);
   if (rank !== other) return rank - other;
   if (rank === 0 || rank === 4) return 0;
-  return a < b ? -1 : a > b ? 1 : 0;
+  return threeWay(a, b);
 };
 
 // Two entries `{ keys, id }`: by each key, then by id.
@@ -47,13 +55,13 @@ const compareEntries = (a, b) => {
     const order = compare(a.keys[i], b.keys[i]);
     if (order !== 0) return order;
   }
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return threeWay(a.id, b.id);
 };
 
 const empty = () => ({ ids: [], keys: [] });
 
 /** Whether position `a` lies before position `b`. */
-const beforePosition = (a, b) => a.chunk < b.chunk || (a.chunk === b.chunk && a.offset < b.offset);
+const isBeforePosition = (a, b) => a.chunk < b.chunk || (a.chunk === b.chunk && a.offset < b.offset);
 
 class SortedIndex {
   #k;
@@ -61,7 +69,7 @@ class SortedIndex {
   #size = 0;
 
   constructor(k) {
-    if (!Number.isInteger(k) || k < 1) throw new TypeError('SortedIndex takes the number of keys an entry holds');
+    if (!Number.isInteger(k) || k < 1) throw new ArgumentError('SortedIndex takes the number of keys an entry holds');
     this.#k = k;
   }
 
@@ -100,7 +108,7 @@ class SortedIndex {
     }
     if (id === null) return 0;
     const own = chunk.ids[offset];
-    return own < id ? -1 : own > id ? 1 : 0;
+    return threeWay(own, id);
   }
 
   /**
@@ -169,15 +177,17 @@ class SortedIndex {
     const other = this.#chunks[b.chunk];
     const baseA = a.offset * this.#k;
     const baseB = b.offset * this.#k;
-    for (let i = 0; i < this.#k; i++) if (compare(one.keys[baseA + i], other.keys[baseB + i]) !== 0) return false;
+    for (let i = 0; i < this.#k; i++) {
+      if (compare(one.keys[baseA + i], other.keys[baseB + i]) !== 0) return false;
+    }
     return true;
   }
 
   /** Puts an entry in its place. */
   insert(keys, id) {
-    const { chunk: c, offset } = this.seek(keys, this.#k, id, true);
+    const { chunk: chunkIndex, offset } = this.seek(keys, this.#k, id, true);
     const chunks = this.#chunks;
-    const chunk = c < chunks.length ? chunks[c] : chunks[chunks.length - 1];
+    const chunk = chunkIndex < chunks.length ? chunks[chunkIndex] : chunks[chunks.length - 1];
     const k = this.#k;
     chunk.ids.splice(offset, 0, id);
     // The keys laid in one by one, last first, so each lands at the entry's base (a loop: no data array spread).
@@ -186,16 +196,16 @@ class SortedIndex {
     if (chunk.ids.length > CHUNK) {
       const half = chunk.ids.length >>> 1;
       const next = { ids: chunk.ids.splice(half), keys: chunk.keys.splice(half * k) };
-      chunks.splice(c + 1, 0, next);
+      chunks.splice(chunkIndex + 1, 0, next);
     }
   }
 
   /** Takes an entry out, by its keys and id; answers whether it was there. */
   remove(keys, id) {
-    const { chunk: c, offset } = this.seek(keys, this.#k, id, true);
+    const { chunk: chunkIndex, offset } = this.seek(keys, this.#k, id, true);
     const chunks = this.#chunks;
-    if (c >= chunks.length) return false;
-    const chunk = chunks[c];
+    if (chunkIndex >= chunks.length) return false;
+    const chunk = chunks[chunkIndex];
     if (offset >= chunk.ids.length || chunk.ids[offset] !== id) return false;
     if (this.#compareAt(chunk, offset, keys, this.#k, null) !== 0) return false;
     const k = this.#k;
@@ -203,15 +213,15 @@ class SortedIndex {
     chunk.keys.splice(offset * k, k);
     this.#size--;
     if (chunk.ids.length === 0) {
-      if (chunks.length > 1) chunks.splice(c, 1);
+      if (chunks.length > 1) chunks.splice(chunkIndex, 1);
       return true;
     }
     // Two small neighbours become one: the chunk pushed into the one before it.
-    if (c > 0 && chunks[c - 1].ids.length + chunk.ids.length <= CHUNK >>> 1) {
-      const left = chunks[c - 1];
+    if (chunkIndex > 0 && chunks[chunkIndex - 1].ids.length + chunk.ids.length <= CHUNK >>> 1) {
+      const left = chunks[chunkIndex - 1];
       for (let i = 0; i < chunk.ids.length; i++) left.ids.push(chunk.ids[i]);
       for (let i = 0; i < chunk.keys.length; i++) left.keys.push(chunk.keys[i]);
-      chunks.splice(c, 1);
+      chunks.splice(chunkIndex, 1);
     }
     return true;
   }
@@ -224,8 +234,8 @@ class SortedIndex {
   build(entries) {
     const all = [];
     const k = this.#k;
-    for (let c = 0; c < this.#chunks.length; c++) {
-      const chunk = this.#chunks[c];
+    for (let chunkIndex = 0; chunkIndex < this.#chunks.length; chunkIndex++) {
+      const chunk = this.#chunks[chunkIndex];
       for (let i = 0; i < chunk.ids.length; i++) {
         const keys = [];
         for (let j = 0; j < k; j++) keys.push(chunk.keys[i * k + j]);
@@ -259,10 +269,10 @@ class SortedIndex {
   // The position before `position`, or null before the first.
   #prev(position) {
     if (position.offset > 0) return { chunk: position.chunk, offset: position.offset - 1 };
-    let c = position.chunk - 1;
-    while (c >= 0 && this.#chunks[c].ids.length === 0) c--;
-    if (c < 0) return null;
-    return { chunk: c, offset: this.#chunks[c].ids.length - 1 };
+    let chunkIndex = position.chunk - 1;
+    while (chunkIndex >= 0 && this.#chunks[chunkIndex].ids.length === 0) chunkIndex--;
+    if (chunkIndex < 0) return null;
+    return { chunk: chunkIndex, offset: this.#chunks[chunkIndex].ids.length - 1 };
   }
 
   // Whether `a` lies before `b`.
@@ -272,14 +282,14 @@ class SortedIndex {
 
   /**
    * The ids from `from` up to `to` (exclusive): `{ next() }` — an id, or null
-   * past the last. Forward in key order then id; backward (`desc`) by GROUP
+   * past the last. Forward in key order then id; backward (`isDescending`) by GROUP
    * of equal keys — the groups from the last down, the ids of each forward —
    * the result's one order. `startAt`, a position inside a group, begins the
    * backward walk with the rest of that group from there on, then the groups
    * below it: a page's edge.
    */
-  iterate(from, to, desc, startAt = null) {
-    if (!desc) {
+  iterate(from, to, isDescending, startAt = null) {
+    if (!isDescending) {
       let cursor = from;
       return {
         next: () => {
@@ -292,7 +302,7 @@ class SortedIndex {
     }
     const pending = [];
     let end = to;
-    let started = startAt === null;
+    let isStarted = startAt === null;
     const group = () => {
       // The group before `end`, within `from`: its ids forward.
       const last = this.#prev(end);
@@ -315,9 +325,9 @@ class SortedIndex {
     };
     return {
       next: () => {
-        if (!started) {
+        if (!isStarted) {
           // The rest of the edge's group from `startAt` on, then the groups below the group's start.
-          started = true;
+          isStarted = true;
           let cursor = startAt;
           while (this.#before(cursor, to) && this.sameKeys(cursor, startAt)) {
             pending.push(this.at(cursor));
@@ -338,4 +348,4 @@ class SortedIndex {
   }
 }
 
-module.exports = { SortedIndex, CHUNK, rankOf, compare, compareEntries, beforePosition };
+module.exports = { CHUNK, rankOf, compare, compareEntries, isBeforePosition, SortedIndex };

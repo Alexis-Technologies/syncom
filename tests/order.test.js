@@ -2,14 +2,15 @@
 
 // Fractional indexes: strings that sort with `<`, with room between any two.
 
-const test = require('node:test');
-const assert = require('node:assert');
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
 const { between, spread, compare, isKey } = require('../src/order/order.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const sorted = (keys) => keys.every((key, i) => i === 0 || keys[i - 1] < key);
 
-test('order', async (t) => {
-  await t.test('between gives a key between its bounds, either side open', () => {
+describe('order', () => {
+  it('should give a key between its bounds with between, either side open', () => {
     const first = between();
     assert.strictEqual(first, 'V', 'the terminator alone, the middle digit');
     const after = between(first);
@@ -21,16 +22,16 @@ test('order', async (t) => {
     assert.strictEqual(compare(after, first), 1);
     assert.throws(() => between(after, first), RangeError);
     assert.throws(() => between(first, first), RangeError);
-    assert.throws(() => between('nope'), TypeError);
-    assert.throws(() => between('', first), TypeError);
-    assert.throws(() => between(first, undefined, { jitter: -1 }), TypeError);
+    assert.throws(() => between('nope'), INVALID_ARGUMENT);
+    assert.throws(() => between('', first), INVALID_ARGUMENT);
+    assert.throws(() => between(first, undefined, { jitter: -1 }), INVALID_ARGUMENT);
     assert.strictEqual(isKey(first), true);
     assert.strictEqual(isKey('V1'), false, 'must end in the terminator');
     assert.strictEqual(isKey(''), false);
     assert.strictEqual(isKey(7), false);
   });
 
-  await t.test('keys never run out: appending, prepending and bisecting stay ordered and short', () => {
+  it('should never run out of keys: appending, prepending and bisecting stay ordered and short', () => {
     const tail = [between()];
     for (let i = 0; i < 500; i++) tail.push(between(tail[tail.length - 1]));
     assert.ok(sorted(tail));
@@ -62,14 +63,14 @@ test('order', async (t) => {
     assert.strictEqual(new Set(keys).size, keys.length, 'all distinct');
   });
 
-  await t.test('spread gives n keys evenly; jitter keeps the order', () => {
+  it('should give n keys evenly with spread, jitter keeping the order', () => {
     const ten = spread(null, null, 10);
     assert.strictEqual(ten.length, 10);
     assert.ok(sorted(ten));
     const inner = spread(ten[2], ten[3], 5);
     assert.ok(sorted([ten[2], ...inner, ten[3]]));
     assert.deepStrictEqual(spread(null, null, 0), []);
-    assert.throws(() => spread(null, null, -1), TypeError);
+    assert.throws(() => spread(null, null, -1), INVALID_ARGUMENT);
     const a = between();
     const b = between(a);
     const jittered = Array.from({ length: 50 }, () => between(a, b, { jitter: 3 }));

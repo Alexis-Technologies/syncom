@@ -1,36 +1,55 @@
 'use strict';
 
-// Exclusive open in the browser: the Web Locks API where there is one, the
-// lockfile in OPFS otherwise — without a pid, so staleness is by age.
+// Exclusive open in the browser: the Web Locks API. OPFS has no exclusive
+// create, so without Web Locks a lock file cannot be held there: refused.
 
-const test = require('node:test');
-const assert = require('node:assert');
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
 const { installBrowserGlobals, requireBrowserAll, installMockLocks, prime } = require('./utils/browser-env.js');
 // Before the suite and everything it loads: the shared modules resolve to the browser halves.
 prime();
 
-test('Exclusive open (browser halves)', async (t) => {
-  const env = installBrowserGlobals();
-  t.after(() => env.uninstall());
-  const browser = requireBrowserAll();
+describe('Exclusive open (browser halves)', () => {
+  let env = null;
+  let browser = null;
+  before(() => {
+    env = installBrowserGlobals({ locks: false });
+    browser = requireBrowserAll();
+  });
+  after(() => env.uninstall());
 
-  await t.test('without Web Locks: a lockfile in OPFS, held while the storage is open', async () => {
-    const first = await browser.createDatabase({ path: 'locked', logger: false });
-    assert.strictEqual(await browser.exists('locked', 'lock.json'), true);
-    await assert.rejects(() => browser.createDatabase({ path: 'locked', logger: false }), { code: 'LOCKED' });
-    await first.close();
-    assert.strictEqual(await browser.exists('locked', 'lock.json'), false);
-    const second = await browser.createDatabase({ path: 'locked', logger: false });
-    await second.close();
+  it('should refuse a lock over OPFS without Web Locks, OPFS having no exclusive create, and open with lock: false', async () => {
+    await assert.rejects(() => browser.createDatabase({ path: 'locked', logger: false }), {
+      name: 'DataError',
+      code: 'ALX_ERR_LOCK_UNSUPPORTED',
+      details: { path: 'locked' },
+    });
+    assert.strictEqual(await browser.exists('locked', 'lock.json'), false, 'no lock file written');
+    const unlocked = await browser.createDatabase({ path: 'locked', logger: false, lock: false });
+    await unlocked.close();
   });
 
-  await t.test("with Web Locks: 'fail' is refused at once, 'wait' waits, close() releases", async (t2) => {
+  it("should give up 'wait' after its timeout under Web Locks, with LOCKED", async (t2) => {
+    const locks = installMockLocks();
+    t2.after(() => locks.uninstall());
+    const first = await browser.createDatabase({ path: 'timed', logger: false });
+    const started = Date.now();
+    await assert.rejects(
+      () => browser.createDatabase({ path: 'timed', logger: false, lock: { mode: 'wait', timeout: 40 } }),
+      { code: 'ALX_ERR_LOCKED', message: /still locked after 40 ms/ },
+    );
+    assert.ok(Date.now() - started >= 30);
+    await first.close();
+    assert.deepStrictEqual(globalThis.navigator.locks.held(), []);
+  });
+
+  it("should refuse 'fail' at once, make 'wait' wait and release on close(), with Web Locks", async (t2) => {
     const locks = installMockLocks();
     t2.after(() => locks.uninstall());
     const first = await browser.createDatabase({ path: 'web', logger: false });
     assert.deepStrictEqual(globalThis.navigator.locks.held(), ['syncom:web']);
     assert.strictEqual(await browser.exists('web', 'lock.json'), false, 'no lockfile with Web Locks');
-    await assert.rejects(() => browser.createDatabase({ path: 'web', logger: false }), { code: 'LOCKED' });
+    await assert.rejects(() => browser.createDatabase({ path: 'web', logger: false }), { code: 'ALX_ERR_LOCKED' });
     let resolved = false;
     const waiting = browser.createDatabase({ path: 'web', logger: false, lock: 'wait' }).then((s) => {
       resolved = true;

@@ -47,6 +47,13 @@ const {
   undoSteps,
   failureReporter,
 } = require('../editor/editor.js');
+const { ArgumentError } = require('../argument-errors.js');
+
+// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
+// of syncom's; `on` on any other.
+const LISTEN = Symbol.for('syncom.listen');
+const listen = (target, name, listener) =>
+  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
 
 const marksOf = (marks) => {
   const out = {};
@@ -97,7 +104,7 @@ const build = (record) => {
 const textblocks = new WeakMap();
 const firstTextblockOf = (schema) => {
   if (textblocks.has(schema)) return textblocks.get(schema);
-  let found;
+  let found = null;
   const names = Object.keys(schema.nodes);
   for (let i = 0; i < names.length; i++) {
     const type = schema.nodes[names[i]];
@@ -110,6 +117,8 @@ const firstTextblockOf = (schema) => {
   return found;
 };
 
+const isContainer = (type) => type !== undefined && !type.isTextblock && !type.isLeaf && !type.isInline;
+
 /** Typed spans as a document of `schema`, the markers' parents opened as containers; what the schema cannot hold is left out. */
 const spansToDoc = (spans, schema) => {
   const firstTextblock = firstTextblockOf(schema);
@@ -120,7 +129,6 @@ const spansToDoc = (spans, schema) => {
   const root = { type: schema.topNodeType, attrs: null, children: [] };
   const stack = [{ name: null, record: root }];
   const top = () => stack[stack.length - 1].record;
-  const container = (type) => type !== undefined && !type.isTextblock && !type.isLeaf && !type.isInline;
   // Keeps the open containers the parents name, opens the ones they name that are not.
   const align = (parents) => {
     let depth = 0;
@@ -128,7 +136,7 @@ const spansToDoc = (spans, schema) => {
     stack.length = depth + 1;
     for (let i = depth; i < parents.length; i++) {
       const type = schema.nodes[parents[i]];
-      if (!container(type)) continue;
+      if (!isContainer(type)) continue;
       const record = { type, attrs: null, children: [] };
       top().children.push(record);
       stack.push({ name: parents[i], record });
@@ -169,7 +177,7 @@ const spansToDoc = (spans, schema) => {
       const record = { type, attrs, children: [] };
       top().children.push(record);
       block = type.isTextblock ? record : null;
-      if (container(type)) stack.push({ name, record });
+      if (isContainer(type)) stack.push({ name, record });
       continue;
     }
     if (span.type === 'text') {
@@ -268,8 +276,15 @@ const checkModules = (pm) => {
     typeof pm.state?.TextSelection !== 'function' ||
     typeof pm.transform?.ReplaceStep !== 'function'
   ) {
-    throw new TypeError('createProseMirror() takes { model, state, transform, view? }: the prosemirror-* modules');
+    throw new ArgumentError('createProseMirror() takes { model, state, transform, view? }: the prosemirror-* modules');
   }
+};
+
+const caret = (cursor) => {
+  const element = document.createElement('span');
+  element.className = 'syncom-caret';
+  element.dataset.node = cursor.node;
+  return element;
 };
 
 /**
@@ -297,7 +312,7 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   // What the schema could not hold is dropped from the document — and goes
   // to every peer with the next edit: said, never silent (`onUnfit` hears
   // the delta from the field to the document; a warn once otherwise).
-  let warned = false;
+  let hasWarned = false;
   const tell = () => {
     const { unfit } = fit;
     if (unfit.length === 0) return;
@@ -307,8 +322,8 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
       } catch (error) {
         storage.logger?.warn?.({ event: 'listener.error', name: 'prosemirror', err: error });
       }
-    } else if (!warned) {
-      warned = true;
+    } else if (!hasWarned) {
+      hasWarned = true;
       storage.logger?.warn?.({ event: 'editor.unfit', id, field: path, ops: unfit.length });
     }
   };
@@ -324,14 +339,14 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
     // what the field lacked of the document before, held till now.
     appendTransaction(trs, before, after) {
       if (report === null) return null;
-      let edited = false;
+      let isEdited = false;
       for (let i = 0; i < trs.length; i++) {
         if (trs[i].docChanged && trs[i].getMeta(key) === undefined) {
-          edited = true;
+          isEdited = true;
           break;
         }
       }
-      if (!edited) return null;
+      if (!isEdited) return null;
       // Typing, a cut, inline content pasted inside one textblock: the delta
       // read from the steps, at the cost of where they are — the documents
       // read whole and diffed made a keystroke in 5 000 paragraphs 15 ms.
@@ -352,8 +367,8 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   // textblock each, inline content alone — or null for any other.
   const deltaOfSteps = (trs) => {
     let delta = null;
-    for (let t = 0; t < trs.length; t++) {
-      const tr = trs[t];
+    for (let index = 0; index < trs.length; index++) {
+      const tr = trs[index];
       if (!tr.docChanged) continue;
       if (tr.getMeta(key) !== undefined) return null;
       for (let i = 0; i < tr.steps.length; i++) {
@@ -451,10 +466,10 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
 
   const attach = (target) => {
     if (!target || typeof target.dispatch !== 'function' || !target.state) {
-      throw new TypeError('attach() takes an EditorView (state and dispatch)');
+      throw new ArgumentError('attach() takes an EditorView (state and dispatch)');
     }
-    if (text !== null) throw new TypeError('attach(): this binding is attached already');
-    if (key.get(target.state) === undefined) throw new TypeError('attach(): the view’s state has not the plugin');
+    if (text !== null) throw new ArgumentError('attach(): this binding is attached already');
+    if (key.get(target.state) === undefined) throw new ArgumentError('attach(): the view’s state has not the plugin');
     view = target;
     text = createTextBinding(storage, id, path, adapter, { ...options, source });
     return text;
@@ -467,16 +482,10 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
     { field = 'cursor', render = null, className = 'syncom-selection', onError } = {},
   ) => {
     if (typeof pm.view?.Decoration?.widget !== 'function') {
-      throw new TypeError('cursorPlugin() needs pm.view: the prosemirror-view module');
+      throw new ArgumentError('cursorPlugin() needs pm.view: the prosemirror-view module');
     }
     const { Decoration, DecorationSet } = pm.view;
     const cursorKey = new PluginKey('syncom-cursors');
-    const caret = (cursor) => {
-      const element = document.createElement('span');
-      element.className = 'syncom-caret';
-      element.dataset.node = cursor.node;
-      return element;
-    };
     return new Plugin({
       key: cursorKey,
       state: {
@@ -486,13 +495,13 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
       },
       props: { decorations: (state) => cursorKey.getState(state) },
       view: (editor) => {
-        let stopped = false;
+        let isStopped = false;
         let shown = 0;
         let published = null;
         const refresh = async () => {
           const mine = ++shown;
           const cursors = await presenceCursors(presence, storage, id, path, { key: field });
-          if (stopped || mine !== shown) return;
+          if (isStopped || mine !== shown) return;
           const { doc } = editor.state;
           const decorations = [];
           for (const cursor of cursors) {
@@ -510,30 +519,30 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
         const publish = async () => {
           if (text === null) return;
           await text.flush();
-          if (stopped) return;
+          if (isStopped) return;
           const { doc, selection } = editor.state;
           const tokens = await selectionToTokens(storage, id, path, {
             anchor: toField(indexOfPos(doc, selection.anchor)),
             head: toField(indexOfPos(doc, selection.head)),
           });
           const next = JSON.stringify(tokens);
-          if (stopped || tokens === null || next === published) return;
+          if (isStopped || tokens === null || next === published) return;
           published = next;
-          await presence.set({ ...(presence.local ?? {}), [field]: tokens });
+          await presence.set({ ...presence.local, [field]: tokens });
         };
-        const report = failed('editor.cursors', onError);
-        const changed = () => void refresh().catch(report);
-        presence.on('change', changed);
+        const reportCursors = failed('editor.cursors', onError);
+        const changed = () => void refresh().catch(reportCursors);
+        listen(presence, 'change', changed);
         changed();
         return {
           update: (_editor, before) => {
             if (!before.selection.eq(editor.state.selection) || !before.doc.eq(editor.state.doc)) {
-              void publish().catch(report);
+              void publish().catch(reportCursors);
             }
             if (!before.doc.eq(editor.state.doc)) changed();
           },
           destroy: () => {
-            stopped = true;
+            isStopped = true;
             presence.off('change', changed);
           },
         };
@@ -552,7 +561,7 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   };
 
   const attached = (name) => {
-    if (view === null) throw new TypeError(`${name}(): attach() first`);
+    if (view === null) throw new ArgumentError(`${name}(): attach() first`);
   };
 
   return Object.freeze({
@@ -582,4 +591,4 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   });
 };
 
-module.exports = { createProseMirror, docToSpans, spansToDoc, indexOfPos, posOfIndex };
+module.exports = { docToSpans, spansToDoc, indexOfPos, posOfIndex, createProseMirror };

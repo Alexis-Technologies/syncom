@@ -7,6 +7,14 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { Emitter } = require('./emitter.js');
 const { createLogger } = require('./logger.js');
 
+const runInFrame = async (fn, frame) => {
+  try {
+    return await fn();
+  } finally {
+    frame.active = false;
+  }
+};
+
 // A task's async context: `run(fn)` runs `fn` inside it, `inside()` says
 // whether the caller is — what tells a write made from inside a transaction's
 // function (which would wait for the queue the function holds) from one
@@ -16,17 +24,10 @@ const { createLogger } = require('./logger.js');
 // Node's AsyncLocalStorage; the browser half has none and answers false.
 const taskScope = () => {
   const store = new AsyncLocalStorage();
-  const run = async (fn, frame) => {
-    try {
-      return await fn();
-    } finally {
-      frame.active = false;
-    }
-  };
   return {
     run: (fn) => {
       const frame = { active: true };
-      return store.run(frame, () => run(fn, frame));
+      return store.run(frame, () => runInFrame(fn, frame));
     },
     inside: () => store.getStore()?.active === true,
   };
@@ -34,16 +35,26 @@ const taskScope = () => {
 
 const generateUUID = crypto.randomUUID;
 
+// ENOENT and ENOTDIR are "not there"; anything else (EACCES, EIO, ESTALE) is a medium that failed, never an absent
+// file: a stat that failed for no reason once read as "no index", and the log wrote a fresh one over the real.
+const isMissing = (error) => error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
+const statOrNull = async (path) => {
+  try {
+    return await fsp.stat(path);
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+};
+
 const fileExists = async (path) => {
-  const stats = await fsp.stat(path).catch(() => null);
-  if (!stats) return false;
-  return !stats.isDirectory();
+  const stats = await statOrNull(path);
+  return stats !== null && !stats.isDirectory();
 };
 
 const directoryExists = async (path) => {
-  const stats = await fsp.stat(path).catch(() => null);
-  if (!stats) return false;
-  return stats.isDirectory();
+  const stats = await statOrNull(path);
+  return stats !== null && stats.isDirectory();
 };
 
 // How much room the medium under `path` has: Node asks the file system (`statfs`; the directory, else the
@@ -65,8 +76,9 @@ const persistStorage = async () => true;
 module.exports = {
   Emitter,
   createLogger,
-  generateUUID,
   taskScope,
+  generateUUID,
+  isMissing,
   fileExists,
   directoryExists,
   estimateStorage,

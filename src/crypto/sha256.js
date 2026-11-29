@@ -14,9 +14,9 @@
 const K = new Int32Array(64);
 const IV = new Int32Array(8);
 for (let n = 2, found = 0; found < 64; n++) {
-  let prime = true;
-  for (let d = 2; d * d <= n && prime; d++) prime = n % d !== 0;
-  if (!prime) continue;
+  let isPrime = true;
+  for (let d = 2; d * d <= n && isPrime; d++) isPrime = n % d !== 0;
+  if (!isPrime) continue;
   if (found < 8) IV[found] = (Math.sqrt(n) % 1) * 2 ** 32;
   K[found++] = (Math.cbrt(n) % 1) * 2 ** 32;
 }

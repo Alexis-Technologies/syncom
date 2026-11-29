@@ -21,7 +21,7 @@
 const { Emitter } = require('../emitter.js');
 const { isPlainObject, isStreamName, isKeyId, canonical } = require('../shape.js');
 const { SIGNER } = require('../symbols.js');
-const { typed } = require('../errors.js');
+const { ArgumentError, DataError } = require('../argument-errors.js');
 const { GLOBAL_SCOPE } = require('../scope.js');
 
 const FORMAT = 1;
@@ -87,10 +87,22 @@ const isEntry = (entry) =>
   (entry[3] === null || isPlainObject(entry[3])) &&
   (entry.length === 4 || (typeof entry[4] === 'string' && SIGNATURE.test(entry[4])));
 
+const createPresence = (storage, { scope = GLOBAL_SCOPE, timeout = DEFAULT_TIMEOUT } = {}) => {
+  if (!storage || typeof storage.nodeId !== 'string') throw new ArgumentError('createPresence() takes a storage');
+  if (typeof scope !== 'string' || !isStreamName(scope)) {
+    throw new ArgumentError('createPresence(): scope is a stream name');
+  }
+  // Its sweep runs every half of it: a timer takes 2^31 − 1 ms at most, past it Node fires after 1 ms.
+  if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 2 ** 32 - 2) {
+    throw new ArgumentError('createPresence(): timeout is ms > 0, 2^32 − 2 at most');
+  }
+  return new Presence(storage, { scope, timeout });
+};
+
 class Presence extends Emitter {
   #node;
   #scope;
-  #timeout;
+  #timeoutMs;
   #signer;
   #require;
   #logger;
@@ -99,13 +111,14 @@ class Presence extends Emitter {
   #states = new Map();
   #renew = null;
   #sweep = null;
-  #destroyed = false;
+  #isDestroyed = false;
+  #destroying = null;
 
   constructor(storage, { scope, timeout }) {
     super();
     this.#node = storage.nodeId;
     this.#scope = scope;
-    this.#timeout = timeout;
+    this.#timeoutMs = timeout;
     this.#signer = storage[SIGNER] ?? null;
     this.#require = storage.signatures === 'require';
     this.#logger = storage.logger ?? null;
@@ -125,7 +138,7 @@ class Presence extends Emitter {
 
   /** How long a state lives without a renewal, in ms. */
   get timeout() {
-    return this.#timeout;
+    return this.#timeoutMs;
   }
 
   /** This node's state, or null. */
@@ -141,14 +154,22 @@ class Presence extends Emitter {
   /** Every state by node, this node's included. */
   states() {
     const out = new Map();
-    for (const [node, held] of this.#states) if (held.state !== null) out.set(node, held.state);
+    for (const pair of this.#states) {
+      const node = pair[0];
+      const held = pair[1];
+      if (held.state !== null) out.set(node, held.state);
+    }
     return out;
   }
 
   /** The nodes with a state, this one included. */
   nodes() {
     const out = [];
-    for (const [node, held] of this.#states) if (held.state !== null) out.push(node);
+    for (const pair of this.#states) {
+      const node = pair[0];
+      const held = pair[1];
+      if (held.state !== null) out.push(node);
+    }
     return out;
   }
 
@@ -159,19 +180,21 @@ class Presence extends Emitter {
    * `delete()` or `destroy()`. Resolves to the update sent.
    */
   async set(state) {
-    if (this.#destroyed) throw new TypeError('presence was destroyed');
+    if (this.#isDestroyed) throw new ArgumentError('presence was destroyed');
     const text = state === null ? null : boundedJson(state);
     if (state !== null && text === null) {
-      throw typed(
-        'PRESENCE_SIZE',
+      throw new DataError(
         `A presence state is a JSON object of at most ${MAX_KEYS} keys, ${MAX_DEPTH} deep, ${MAX_STATE_BYTES} bytes`,
+        { code: 'ALX_ERR_PRESENCE_SIZE' },
       );
     }
     const copy = text === null ? null : JSON.parse(text);
     const update = await this.#announce(copy);
     if (copy === null) this.#stopRenewing();
     else if (this.#renew === null) {
-      this.#renew = setInterval(() => this.#renewLocal(), Math.max(50, Math.floor(this.#timeout / 3)));
+      // A renewal that fails (the signer, say) is said, never a rejection left unheard in a timer: that ended Node.
+      const every = Math.max(50, Math.floor(this.#timeoutMs / 3));
+      this.#renew = setInterval(() => void this.#renewLocal().catch((error) => this.#renewFailed(error)), every);
       if (typeof this.#renew.unref === 'function') this.#renew.unref();
     }
     return update;
@@ -197,13 +220,15 @@ class Presence extends Emitter {
       was !== null && state !== null ? [this.#node] : [],
       was !== null && state === null ? [this.#node] : [],
     );
-    await this.emit('update', update);
+    // Contained like `change`: a listener that throws (a closed socket's send) is logged, never this call's failure
+    // — nor, from the renewal's timer, an unhandled rejection.
+    this.#notify('update', update);
     return update;
   }
 
   async #renewLocal() {
     const held = this.#states.get(this.#node);
-    if (held === undefined || held.state === null || this.#destroyed) return;
+    if (held === undefined || held.state === null || this.#isDestroyed) return;
     await this.#announce(held.state);
   }
 
@@ -217,6 +242,10 @@ class Presence extends Emitter {
     this.#notify('change', { added, updated, removed });
   }
 
+  #renewFailed(error) {
+    this.#logger?.warn?.({ event: 'presence.renew.failed', err: error });
+  }
+
   // A listener that throws is the listener's: logged, never a rejection left unheard.
   #notify(name, event) {
     this.emit(name, event).catch((error) => {
@@ -227,9 +256,11 @@ class Presence extends Emitter {
   // A state not renewed within the timeout is gone — not this node's,
   // which renews itself.
   #expire() {
-    const floor = Date.now() - this.#timeout;
+    const floor = Date.now() - this.#timeoutMs;
     const removed = [];
-    for (const [node, held] of this.#states) {
+    for (const pair of this.#states) {
+      const node = pair[0];
+      const held = pair[1];
       if (held.ts >= floor || (node === this.#node && held.state !== null)) continue;
       this.#states.delete(node);
       if (held.state !== null) removed.push(node);
@@ -243,14 +274,16 @@ class Presence extends Emitter {
    */
   encode(nodes = null) {
     const wanted = nodes === null ? null : new Set(nodes);
-    const s = [];
-    for (const [node, held] of this.#states) {
+    const states = [];
+    for (const pair of this.#states) {
+      const node = pair[0];
+      const held = pair[1];
       if (held.state === null || (wanted !== null && !wanted.has(node))) continue;
       const entry = [node, held.clock, held.ts, held.state];
       if (held.sig !== undefined) entry.push(held.sig);
-      s.push(entry);
+      states.push(entry);
     }
-    return { p: FORMAT, scope: this.#scope, s };
+    return { p: FORMAT, scope: this.#scope, s: states };
   }
 
   /**
@@ -263,17 +296,21 @@ class Presence extends Emitter {
    */
   async apply(update, { from = null } = {}) {
     const out = { applied: 0, stale: 0, forged: 0, unsigned: 0, refused: 0 };
-    if (this.#destroyed || !isUpdate(update) || update.scope !== this.#scope) return out;
+    if (this.#isDestroyed || !isUpdate(update) || update.scope !== this.#scope) return out;
     const added = [];
     const updated = [];
     const removed = [];
-    const floor = Date.now() - this.#timeout;
+    const floor = Date.now() - this.#timeoutMs;
     for (const entry of update.s) {
       if (!isEntry(entry) || !sized(entry[3]) || (from !== null && entry[0] !== from)) {
         out.refused++;
         continue;
       }
-      const [node, clock, ts, state, sig] = entry;
+      const node = entry[0];
+      const clock = entry[1];
+      const ts = entry[2];
+      const state = entry[3];
+      const sig = entry[4];
       if (node === this.#node) continue;
       if (sig === undefined) {
         if (this.#require) {
@@ -318,10 +355,15 @@ class Presence extends Emitter {
   }
 
   /** Leaves and stops: the timers cleared, every state forgotten; a last `update` says this node is gone. */
-  async destroy() {
-    if (this.#destroyed) return;
+  destroy() {
+    // The same destroy when called again: two once both announced the leave.
+    this.#destroying ??= this.#destroy();
+    return this.#destroying;
+  }
+
+  async #destroy() {
     if (this.local !== null) await this.#announce(null);
-    this.#destroyed = true;
+    this.#isDestroyed = true;
     this.#stopRenewing();
     clearInterval(this.#sweep);
     const removed = this.nodes();
@@ -336,24 +378,15 @@ class Presence extends Emitter {
  * of that scope — and `timeout` (30 000 ms) how long a state lives without
  * a renewal.
  */
-const createPresence = (storage, { scope = GLOBAL_SCOPE, timeout = DEFAULT_TIMEOUT } = {}) => {
-  if (!storage || typeof storage.nodeId !== 'string') throw new TypeError('createPresence() takes a storage');
-  if (typeof scope !== 'string' || !isStreamName(scope)) {
-    throw new TypeError('createPresence(): scope is a stream name');
-  }
-  if (!Number.isFinite(timeout) || timeout <= 0) throw new TypeError('createPresence(): timeout is ms > 0');
-  return new Presence(storage, { scope, timeout });
-};
-
 module.exports = {
-  createPresence,
-  Presence,
-  isUpdate,
-  isEntry,
-  sized,
   MAX_STATE_BYTES,
   MAX_KEYS,
   MAX_DEPTH,
   MAX_STATES,
   MAX_AHEAD,
+  sized,
+  isUpdate,
+  isEntry,
+  createPresence,
+  Presence,
 };

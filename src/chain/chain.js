@@ -38,12 +38,12 @@ class Blockchain {
       this.tailHash = await this.writeBlock(block);
       await this.writeChain();
     } else {
-      let chain;
+      let chain = null;
       try {
         chain = JSON.parse(raw);
       } catch (error) {
         const message = `${BLOCKCHAIN} is unreadable (${error.message}); restore it or remove the directory`;
-        throw new SyncomError('CORRUPT', message, { cause: error });
+        throw new SyncomError(message, { code: 'ALX_ERR_CORRUPT', cause: error });
       }
       this.tailHash = chain.tailHash;
     }
@@ -95,7 +95,7 @@ class Blockchain {
 
   async readBlock(hash) {
     const raw = await this.#store.get(`${hash}.json`);
-    if (raw === null) throw new SyncomError('BLOCK_NOT_FOUND', `Block not found: ${hash}`, { hash });
+    if (raw === null) throw new SyncomError(`Block not found: ${hash}`, { code: 'ALX_ERR_BLOCK_NOT_FOUND', hash });
     return JSON.parse(raw);
   }
 
@@ -110,8 +110,8 @@ class Blockchain {
       if (!known) return false;
       const block = await this.readBlock(currentHash);
       const expectedHash = await sha256(block);
-      const valid = currentHash === expectedHash;
-      if (!valid) return false;
+      const isValid = currentHash === expectedHash;
+      if (!isValid) return false;
       count++;
       if (last && count >= last) break;
       if (block.prev === '0') break;
@@ -130,4 +130,4 @@ const chain = Object.freeze({
   },
 });
 
-module.exports = { chain, Blockchain };
+module.exports = { Blockchain, chain };

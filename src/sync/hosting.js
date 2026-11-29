@@ -20,13 +20,14 @@
 const { packOps, unpackOps } = require('./wire.js');
 const { opKey } = require('../vector.js');
 const { notify } = require('../hooks.js');
-const { GLOBAL_SCOPE, opInScope } = require('../scope.js');
+const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
 const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js');
 const { SIGNER, SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64 } = require('../crypto/pem.js');
-const { streams, sendAll, collect } = require('./chunks.js');
+const { streams, sendLater, collect } = require('./chunks.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../blobs.js');
+const { ArgumentError } = require('../argument-errors.js');
 const {
   coded,
   refuse,
@@ -45,12 +46,12 @@ const {
   handPresence,
 } = require('./rules.js');
 const { normalizeQuery, query, count, blob, blobNamed, namedBlobs } = require('./reads.js');
-
-// The scopes a hello may ask for: every op of a feed is matched against them.
-const MAX_SCOPES = 256;
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
 const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf } = require('./protocol.js');
 const { parseEntry, sleep } = require('./shared.js');
+
+// The scopes a hello may ask for: every op of a feed is matched against them.
+const MAX_SCOPES = 256;
 
 const DEFAULT_PAGE_BYTES = 4 << 20;
 
@@ -77,7 +78,7 @@ const nextOrIdle = (pending, ms) =>
     pending.then(
       (result) => {
         clearTimeout(timer);
-        resolve(result);
+        return void resolve(result);
       },
       (error) => {
         clearTimeout(timer);
@@ -86,6 +87,7 @@ const nextOrIdle = (pending, ms) =>
     );
   });
 
+const NOOP = () => {};
 const encoder = new TextEncoder();
 
 // Resolves on the next change (or abort). The manager keeps ONE listener on
@@ -107,7 +109,7 @@ const waitFor = (wakers, signal) =>
 // stream declares its size up front; a page is bounded, so that buffer is
 // too. The page itself when the client cannot read streams or the page is
 // over `pageBytes`.
-const streamed = (client, page, pageBytes) => {
+const streamed = (host, client, page, pageBytes) => {
   if (!streams(client) || page.records.length === 0) return page;
   let text = '';
   for (const record of page.records) text += `${JSON.stringify(record)}\n`;
@@ -116,12 +118,12 @@ const streamed = (client, page, pageBytes) => {
   const stream = client.createStream('syncom/snapshot', bytes.length);
   // The opening packet is already out; writing in this tick would race the
   // caller's chance to attach a consumer. In pieces, as a blob goes.
-  queueMicrotask(() => void sendAll(stream, bytes));
+  sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.snapshot.stream.failed', err: error }));
   return { id: stream.id, size: bytes.length, cursor: page.cursor, eventId: page.eventId, vector: page.vector };
 };
 
 // What a dialer that lost part of its log needs to move its streams past
-// what this host holds of them (REWOUND, src/sync/manager.js `#rewind`): for
+// what this host holds of them (ALX_ERR_REWOUND, src/sync/manager.js `#rewind`): for
 // each of its own streams this host is ahead on, the newest op of it held
 // here — signed by the dialer's own key, so the claim carries its proof. For
 // a dialer whose id is a key (one that signs), only when its hello says it
@@ -137,7 +139,9 @@ const proofOf = (storage, node, claimed, held) => {
   }
   if (wanted.size === 0) return null;
   const ops = [];
-  for (const [key, seq] of wanted) {
+  for (const pair of wanted) {
+    const key = pair[0];
+    const seq = pair[1];
     const entry = storage.log.entryOf(key, seq);
     if (entry !== undefined) ops.push(entry.op);
   }
@@ -151,7 +155,9 @@ const hello = (host) => (context, args) => greet(host, context, args, true);
 
 const greet = async (host, context, args, keep) => {
   const { storage } = host;
-  if (!args || typeof args.node !== 'string') throw refuse(host, 'hello needs a node id', 400, 'BAD_HELLO');
+  // A node id is a stream name (no `@`, no control character, 128 characters at most): it goes into the session,
+  // the events, the logs and every op's `via` — a peer's text of any size and shape once went there as it came.
+  if (!args || !isStreamName(args.node)) throw refuse(host, 'hello needs a node id', 400, 'BAD_HELLO');
   if (args.version !== undefined && args.version !== PROTOCOL) {
     throw refuse(host, `Unsupported protocol ${args.version}`, 400, 'PROTOCOL', args.node);
   }
@@ -236,7 +242,7 @@ const greet = async (host, context, args, keep) => {
     version: PROTOCOL,
     schema: schemaOf(storage.schemaInfo),
     // The kinds this host can hold: a dialer that holds more does not
-    // bootstrap from here (KINDS_MISMATCH), since a snapshot of this host
+    // bootstrap from here (ALX_ERR_KINDS_MISMATCH), since a snapshot of this host
     // would lack those fields.
     kinds: storage.kinds,
   };
@@ -252,8 +258,9 @@ const push = (host) => async (context, args) => {
   const state = peerOf(host, context, 'push');
   const { node, scopes } = state;
   if (!host.allow.push) throw refuseCall(host, 'push', 'This host takes no pushes', 403, 'READ_ONLY', node);
+  // The bounds before a row is read: an oversized push is refused at its length, never unpacked first.
+  limit(host.otel, state, args, limits);
   const ops = unpackOps(args?.ops);
-  limit(host.otel, state, args, ops, limits);
   // The scopes hello granted bound what a peer writes here, not only what
   // it reads: an op outside them is refused before anything sees it. No
   // stream is harmed — seqs run per scope, and a dialer that honours its
@@ -264,7 +271,7 @@ const push = (host) => async (context, args) => {
   const granted = [];
   let outOfScope = 0;
   for (const op of ops) {
-    if (opInScope(op, scopes)) granted.push(op);
+    if (isOpInScope(op, scopes)) granted.push(op);
     else outOfScope++;
   }
   if (outOfScope > 0) refuseOps(host, node, 'scope', outOfScope);
@@ -362,13 +369,13 @@ const blobPut = (host) => async (context, args) => {
   const { digest, id, name, base64, stream, size } = args ?? {};
   if (!isDigest(digest)) throw no('blobPut needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST');
   const client = context?.client;
-  const streamed = stream !== undefined;
-  const shaped = streamed
+  const isStreamed = stream !== undefined;
+  const shaped = isStreamed
     ? base64 === undefined && typeof stream === 'string' && Number.isSafeInteger(size) && size >= 0 && streams(client)
     : base64 === undefined || typeof base64 === 'string';
   if (!shaped) throw no('blobPut takes the bytes as a stream of its size, or as base64', 400, 'BAD_BLOB');
   let readable = null;
-  if (streamed) {
+  if (isStreamed) {
     try {
       readable = client.getStream(stream);
     } catch {
@@ -378,10 +385,10 @@ const blobPut = (host) => async (context, args) => {
   try {
     // `bytesPerBlob` where it is under the cap; told by the size announced, or by the text's length before a byte
     // is decoded (four characters carry three bytes), then by the bytes.
-    const own = limits.bytesPerBlob < MAX_BLOB_BYTES;
-    const max = own ? limits.bytesPerBlob : MAX_BLOB_BYTES;
-    const past = () => no(`A blob past ${max} bytes`, 413, own ? 'BYTES_PER_BLOB' : 'BLOB_TOO_LARGE');
-    if (streamed ? size > max : base64 !== undefined && base64.length > Math.ceil(max / 3) * 4) throw past();
+    const isOwn = limits.bytesPerBlob < MAX_BLOB_BYTES;
+    const max = isOwn ? limits.bytesPerBlob : MAX_BLOB_BYTES;
+    const past = () => no(`A blob past ${max} bytes`, 413, isOwn ? 'BYTES_PER_BLOB' : 'BLOB_TOO_LARGE');
+    if (isStreamed ? size > max : base64 !== undefined && base64.length > Math.ceil(max / 3) * 4) throw past();
     if (!(await blobNamed(host, state, digest, id, name))) {
       // No refusal: the course of an upload through a follower, neither logged nor counted as one.
       if (storage.readOnly && host.shared !== null && host.shared.expects(state.node, `${digest}/${id}/${name}`)) {
@@ -390,9 +397,9 @@ const blobPut = (host) => async (context, args) => {
       throw no('No record of yours names it', 404, 'NOT_NAMED');
     }
     if (await store.has(digest)) return { digest, have: true };
-    if (!streamed && base64 === undefined) return { digest, have: false, stream: streams(client) };
-    const bytes = streamed ? await collect(readable, size) : fromBase64(base64);
-    if (bytes === null || (streamed && bytes.length !== size)) {
+    if (!isStreamed && base64 === undefined) return { digest, have: false, stream: streams(client) };
+    const bytes = isStreamed ? await collect(readable, size) : fromBase64(base64);
+    if (bytes === null || (isStreamed && bytes.length !== size)) {
       throw no('The stream is not the size it announced', 400, 'BAD_BLOB');
     }
     if (bytes.length > max) throw past();
@@ -461,7 +468,88 @@ const snapshot = (host) => async (context, args) => {
   // The vector rides on the first page only: the dialer adopts it as of
   // the start, and a hub's is too large to repeat.
   if (cursor !== null) page.vector = undefined;
-  return streamed(context?.client, page, host.pageBytes);
+  return streamed(host, context?.client, page, host.pageBytes);
+};
+
+// The ops of a shared entry this peer is sent, pushed to `ops`: in its scopes, neither its own nor relayed from it.
+// True where the peer's own op is among the entry's.
+const peerOps = (entryOps, node, scopes, ops) => {
+  let isEchoed = false;
+  for (let i = 0; i < entryOps.length; i++) {
+    const op = entryOps[i];
+    if (op.origin === node) isEchoed = true;
+    else if (isOpInScope(op, scopes) && op.from !== node) ops.push(op);
+  }
+  return isEchoed;
+};
+
+// sharedChanges' read of the topic from the feed's cursor, read again after a failure, backed off.
+const sharedFeed = async function* (host, state, generation, feed, signal) {
+  const { shared } = host;
+  const { node, scopes } = feed;
+  let cursor = feed.cursor;
+  let passed = 0;
+  let backoff = 0;
+  // Whether the last page told the peer it was caught up: told once per lull.
+  let isIdle = false;
+  for (;;) {
+    if (signal?.aborted) return;
+    // The read is this feed's own: let go of with it however the feed leaves (a revoke's generation, its consumer's
+    // return) — its tail's reader count and change stream once stayed for good, a read in flight unheard.
+    const reading = new AbortController();
+    const readSignal = signal ? AbortSignal.any([signal, reading.signal]) : reading.signal;
+    let iterator = null;
+    let pending = null;
+    try {
+      iterator = shared.read(cursor, readSignal)[Symbol.asyncIterator]();
+      pending = iterator.next();
+      for (;;) {
+        // A lull in the log — nothing for IDLE_AFTER — is the peer's `caughtUp`: an empty page, labelled
+        // with the cursor, says so once; the read goes on.
+        const result = isIdle ? await pending : await nextOrIdle(pending, IDLE_AFTER);
+        if (signal?.aborted || state.generation !== generation) return;
+        if (result === IDLE) {
+          isIdle = true;
+          yield host.track(cursor, { ops: [], eventId: cursor, idle: true });
+          continue;
+        }
+        if (result.done) break;
+        const entry = result.value;
+        pending = iterator.next();
+        backoff = 0;
+        const parsed = parseEntry(entry.value);
+        const ops = [];
+        // The peer's own op, landed by a writer: no page for it, but the lull after it is told (an idle
+        // page) — what the peer waits for of its own ops, an upload this hub said "not yet" to, is asked again.
+        if (parsed !== null && parsed !== undefined && peerOps(parsed.ops, node, scopes, ops)) isIdle = false;
+        cursor = entry.id;
+        // Nothing for this peer: the position moves without a page, labelled
+        // every PASS_EVERY entries so a resume looks at few of these again.
+        if (ops.length === 0 && ++passed < PASS_EVERY) continue;
+        passed = 0;
+        isIdle = false;
+        feed.cursor = cursor;
+        // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
+        const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
+        yield host.track(cursor, { ops: packOps(sent), eventId: cursor });
+      }
+      // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
+    } catch (error) {
+      if (signal?.aborted) return;
+      if (error?.code === 410 || error?.code === 400) {
+        yield { bootstrap: true };
+        return;
+      }
+      host.logger.warn({ event: 'shared.feed.failed', topic: shared.topic, node, err: error });
+    } finally {
+      reading.abort();
+      pending?.catch(NOOP);
+      if (iterator !== null) Promise.resolve(iterator.return?.()).catch(NOOP);
+    }
+    backoff = backoff === 0 ? FEED_BACKOFF : Math.min(backoff * 2, MAX_FEED_BACKOFF);
+    // Jittered (±25 %), so feeds that failed together do not read again in step.
+    await sleep(backoff * (0.75 + Math.random() / 2), signal);
+  }
 };
 
 // The feed over a shared log: the topic from the client's cursor on, every
@@ -472,7 +560,7 @@ const snapshot = (host) => async (context, args) => {
 // page is what positions a client in the log. A read that fails is read again
 // from the cursor, backed off.
 const sharedChanges = async function* (host, context, args, subscription) {
-  const { shared, feeds } = host;
+  const { feeds } = host;
   const state = peerOf(host, context);
   const { node, scopes: granted, generation } = state;
   const { lastEventId, signal } = subscription;
@@ -481,68 +569,10 @@ const sharedChanges = async function* (host, context, args, subscription) {
     yield { bootstrap: true };
     return;
   }
-  let cursor = lastEventId;
-  const feed = { node, scopes, since: Date.now(), cursor };
+  const feed = { node, scopes, since: Date.now(), cursor: lastEventId };
   feeds.add(feed);
   try {
-    let passed = 0;
-    let backoff = 0;
-    // Whether the last page told the peer it was caught up: told once per lull.
-    let idle = false;
-    for (;;) {
-      if (signal?.aborted) return;
-      try {
-        const iterator = shared.read(cursor, signal)[Symbol.asyncIterator]();
-        let pending = iterator.next();
-        for (;;) {
-          // A lull in the log — nothing for IDLE_AFTER — is the peer's `caughtUp`: an empty page, labelled
-          // with the cursor, says so once; the read goes on.
-          const result = idle ? await pending : await nextOrIdle(pending, IDLE_AFTER);
-          if (signal?.aborted || state.generation !== generation) return;
-          if (result === IDLE) {
-            idle = true;
-            yield host.track(cursor, { ops: [], eventId: cursor, idle: true });
-            continue;
-          }
-          if (result.done) break;
-          const entry = result.value;
-          pending = iterator.next();
-          backoff = 0;
-          const parsed = parseEntry(entry.value);
-          const ops = [];
-          if (parsed !== null && parsed !== undefined) {
-            for (let i = 0; i < parsed.ops.length; i++) {
-              const op = parsed.ops[i];
-              if (op.origin === node) {
-                // The peer's own op, landed by a writer: no page for it, but the lull after it is told (an idle
-                // page) — what the peer waits for of its own ops, an upload this hub said "not yet" to, is asked again.
-                idle = false;
-              } else if (opInScope(op, scopes) && op.from !== node) ops.push(op);
-            }
-          }
-          cursor = entry.id;
-          // Nothing for this peer: the position moves without a page, labelled
-          // every PASS_EVERY entries so a resume looks at few of these again.
-          if (ops.length === 0 && ++passed < PASS_EVERY) continue;
-          passed = 0;
-          idle = false;
-          feed.cursor = cursor;
-          // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
-          const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
-          yield host.track(cursor, { ops: packOps(sent), eventId: cursor });
-        }
-        // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
-      } catch (error) {
-        if (signal?.aborted) return;
-        if (error?.code === 410 || error?.code === 400) {
-          yield { bootstrap: true };
-          return;
-        }
-        host.logger.warn({ event: 'shared.feed.failed', topic: shared.topic, node, err: error });
-      }
-      backoff = backoff === 0 ? FEED_BACKOFF : Math.min(backoff * 2, MAX_FEED_BACKOFF);
-      await sleep(backoff, signal);
-    }
+    yield* sharedFeed(host, state, generation, feed, signal);
   } finally {
     feeds.delete(feed);
   }
@@ -563,11 +593,12 @@ const changes = (host) =>
     feeds.add(feed);
     try {
       // Whether the last page told the peer it was caught up: told once per lull.
-      let idle = false;
+      let isIdle = false;
       for (;;) {
         // The feed ends when the socket does, or when scopes were taken back (`sync.revoke`): the peer opens a
         // feed again under the narrower grant, which is another generation of its session.
-        if (signal?.aborted || state.generation !== generation) return;
+        // And when the storage closes: woken, the feed ends rather than wait on a database that writes no more.
+        if (signal?.aborted || host.closing() || state.generation !== generation) return;
         const page = storage.log.read(cursor, { scopes, limit: pageSize });
         if (page === null) {
           // Cannot resume: another epoch, or compacted past the cursor.
@@ -589,8 +620,8 @@ const changes = (host) =>
           // Caught up: an empty page labelled with the cursor says so once
           // before the wait (the log's first position when nothing was read
           // yet — never `lastEventId`), so the peer knows it holds everything.
-          if (!idle) {
-            idle = true;
+          if (!isIdle) {
+            isIdle = true;
             const at = cursor ?? storage.log.formatId(0);
             yield host.track(at, { ops: [], eventId: at, idle: true });
           }
@@ -598,10 +629,12 @@ const changes = (host) =>
           continue;
         }
         const ops = [];
-        for (const { op } of entries) if (op.origin !== node && op.from !== node) ops.push(op);
+        for (const { op } of entries) {
+          if (op.origin !== node && op.from !== node) ops.push(op);
+        }
         cursor = storage.log.formatId(entries[entries.length - 1].seq);
         feed.cursor = cursor;
-        idle = false;
+        isIdle = false;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
         // Labelled even when every op was the peer's own echo: the position
@@ -668,7 +701,9 @@ const presence = (host) => async (context, update) => {
   let room = host.presence.rooms.get(update.scope);
   if (room === undefined) host.presence.rooms.set(update.scope, (room = new Map()));
   const floor = now - timeout;
-  for (const [other, held] of room) {
+  for (const pair of room) {
+    const other = pair[0];
+    const held = pair[1];
     if (held[2] >= floor) break;
     room.delete(other);
   }
@@ -696,6 +731,7 @@ const createUnit = (
     otel,
     wakers,
     feeds,
+    closing = () => false,
     drift,
     shared = null,
     sessions = new Map(),
@@ -717,30 +753,32 @@ const createUnit = (
   } = options;
   const serveQuery = normalizeQuery(options.query);
   if (authorizeWrite !== null && typeof authorizeWrite !== 'function') {
-    throw new TypeError('unit({ authorizeWrite }): authorizeWrite must be a function');
+    throw new ArgumentError('unit({ authorizeWrite }): authorizeWrite must be a function');
   }
-  if (typeof proving !== 'boolean') throw new TypeError('unit({ prove }): prove must be a boolean');
+  if (typeof proving !== 'boolean') throw new ArgumentError('unit({ prove }): prove must be a boolean');
   if (proving && storage[SIGNER] === null) {
-    throw new TypeError('unit({ prove }): a proof of key needs the signing plugin (@alexify/syncom/signing)');
+    throw new ArgumentError('unit({ prove }): a proof of key needs the signing plugin (@alexify/syncom/signing)');
   }
   const presenceOptions = options.presence ?? {};
   if (typeof presenceOptions !== 'object' || presenceOptions === null) {
-    throw new TypeError('unit({ presence }): presence must be an object');
+    throw new ArgumentError('unit({ presence }): presence must be an object');
   }
   const { timeout: presenceTimeout = 30_000, rate: presenceRate = 20, max: presenceMax = 1024 } = presenceOptions;
-  for (const [name, value] of [
+  for (const entry of [
     ['timeout', presenceTimeout],
     ['rate', presenceRate],
     ['max', presenceMax],
   ]) {
+    const name = entry[0];
+    const value = entry[1];
     if (!Number.isFinite(value) || value <= 0) {
-      throw new TypeError(`unit({ presence: { ${name} } }): a positive number`);
+      throw new ArgumentError(`unit({ presence: { ${name} } }): a positive number`);
     }
   }
   const limits = normalizeLimits(options.limits);
   const allow = normalizeAllow(options.allow);
   if (meta !== undefined && (typeof meta !== 'object' || meta === null || Array.isArray(meta))) {
-    throw new TypeError('unit({ meta }): meta must be an object');
+    throw new ArgumentError('unit({ meta }): meta must be an object');
   }
   // What every procedure reaches of the host.
   const host = {
@@ -749,6 +787,7 @@ const createUnit = (
     otel,
     wakers,
     feeds,
+    closing,
     drift,
     shared,
     sessions,
@@ -765,7 +804,7 @@ const createUnit = (
     pageSize,
     pageBytes,
     logger: storage.logger,
-    track: tracked ?? ((id, data) => ({ [TRACKED]: true, id: String(id), data })),
+    track: tracked ?? ((id, data) => ({ [TRACKED]: true, id: `${id}`, data })),
     // What a read that carries its hello greets through (src/sync/reads.js `greeted`).
     greet: (context, args, keep) => greet(host, context, args, keep),
     presence: { timeout: presenceTimeout, rate: presenceRate, max: presenceMax, rooms: new Map() },

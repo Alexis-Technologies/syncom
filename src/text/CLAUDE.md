@@ -58,7 +58,7 @@ attrs, isEmbed }` an entry of the block's `vals` (as a list element's
   refuses U+FFFC in plain content unless `{ embeds: true }` — only
   `insertEmbed`/`splitBlock` and a patch with `vals` pass it — and
   `updateText` refuses a hunk that inserts one. The engine knows no marker:
-  `S.valueAt` hands back what the slot holds, `markerOf` in
+  `sequence.valueAt` hands back what the slot holds, `markerOf` in
   src/text/kind.js normalizes it (another shape reads as none), `spans()`
   types every span (`text`/`embed`/`block`). A diff needs what the reading
   leaves out: `diffViews(..., { context: { from, to } })` hands the plugin
@@ -109,7 +109,7 @@ field)` — for every extension while a handle is open, and a writer whose readi
   number), an element as `ts:offset`, an anchor `<ts:offset`/`>ts:offset` — and `fullRefs` lays
   `op.origin` back in `apply`, before the engine, copying only what it changes; a short name is never
   another origin's (LIST-7). `coalesce` compares both forms. A new reader of an op's payload goes through
-  `fullRefs`, never `S.parseRun` on the raw value.
+  `fullRefs`, never `sequence.parseRun` on the raw value.
 - **A block IS the index, and a version handed out never changes.** A block of
   `src/text/sequence.js` is a plain object — `k`, `ts`, `cuts`, `ext`, and `runs`, the registers and
   the marks made when read (`runs` in walk order, once per version) — whose engine state is a private
@@ -133,7 +133,7 @@ field)` — for every extension while a handle is open, and a writer whose readi
   with its copies — are right for the version written last: a climb checks each step, a head sets
   them again once when they fail (`stats().rehints`), a frozen version reads its places from one
   walk of its own (`stats().walks`) and writes none; a top-down reading never reads a hint. A
-  text's reading is the rope's cache per node (`R.text`): after one op it costs the path the op
+  text's reading is the rope's cache per node (`rope.text`): after one op it costs the path the op
   copied, never the text. A run is placed whole with what hangs under it (`walkSubtree`,
   `placeRun`; a run under a parent not here yet is attached to it, `attachChild`, and walked when
   the parent lands); a stretch of a run with no child at it is emitted piece by piece
@@ -164,8 +164,8 @@ field)` — for every extension while a handle is open, and a writer whose readi
   splice's change report says what was cut: the ranges of one run merged, a duplicate once
   (`cutSpansOf`), never one change per range named.
 - **Nothing on an op's path reads the whole text or walks the whole cache.** A change report,
-  a check or a resolve reads the rope: `S.spansOf`/`S.spanOf` for a run's stretches, `S.styleAt`
-  for the marks at one index, `S.heldAt` for a unit — never `S.render(...)` sliced or `S.spans`
+  a check or a resolve reads the rope: `sequence.spansOf`/`sequence.spanOf` for a run's stretches, `sequence.styleAt`
+  for the marks at one index, `sequence.heldAt` for a unit — never `sequence.render(...)` sliced or `sequence.spans`
   (a fresh reading is a V8 rope, and a slice or a `charCodeAt` flattens it), and the rope's
   leaves concatenate their bodies, never `join` (src/text/rope.js `textOf`). `EntryStore.remember`
   looks at `EVICT_SCAN` of the oldest entries at most, and the deferred window lands by count as
@@ -173,3 +173,6 @@ field)` — for every extension while a handle is open, and a writer whose readi
   a timer fire. Each of these was once O(n) per op and took a typing rate from tens of thousands
   to a few thousand; `bench/compare` (fresh process, thousands of awaited ops) is what shows it —
   a short microbenchmark inside one deferred window does not.
+- **A flush nobody awaits that fails after its append is logged, never told as `error`.** The window's and the pending
+  bound's flushes (`#flushFailed` in src/text/handle.js): one that logged nothing is `#unlogged`'s already; one an
+  `afterWrite` hook failed kept its edits, and an editor binding hears `error` as the field lost and reloads.

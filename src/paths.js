@@ -17,7 +17,9 @@ const MAX_PATH = 512;
 const MAX_PATHS = 4096;
 
 const hasControl = (value) => {
-  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) < 32) return true;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) < 32) return true;
+  }
   return false;
 };
 
@@ -31,7 +33,9 @@ const isPath = (key) => {
   if (!key.includes('/')) return isSegment(key);
   const segments = key.split('/');
   if (segments.length > MAX_PATH_DEPTH) return false;
-  for (const segment of segments) if (!isSegment(segment)) return false;
+  for (const segment of segments) {
+    if (!isSegment(segment)) return false;
+  }
   return true;
 };
 
@@ -43,7 +47,7 @@ const ancestorsOf = (path) => {
 };
 
 /** Whether `path` lies under `prefix`. */
-const under = (path, prefix) => path.length > prefix.length && path.startsWith(prefix) && path[prefix.length] === '/';
+const isUnder = (path, prefix) => path.length > prefix.length && path.startsWith(prefix) && path[prefix.length] === '/';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -59,4 +63,4 @@ const valueAt = (view, path) => {
   return at;
 };
 
-module.exports = { MAX_PATH_DEPTH, MAX_PATH, MAX_PATHS, isPath, ancestorsOf, under, valueAt };
+module.exports = { MAX_PATH_DEPTH, MAX_PATH, MAX_PATHS, isPath, ancestorsOf, isUnder, valueAt };

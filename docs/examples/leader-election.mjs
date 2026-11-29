@@ -1,5 +1,7 @@
+// docs-examples: web-locks (the tabs elect through navigator.locks)
 // The Leader election page (docs/guide/leader-election.md) shows the regions of this file. Node.js has Web Locks
-// (`navigator.locks`) and BroadcastChannel, so the "tabs" here are elections and databases in one process.
+// (`navigator.locks`; 24.0.0 does not yet) and BroadcastChannel, so the "tabs" here are elections and databases in
+// one process.
 // tests/package/docs-examples.test.js runs it from an empty temporary directory.
 import assert from 'node:assert/strict';
 import { waitUntil } from '@alexify/syncom/testing';
@@ -90,8 +92,8 @@ const id = await first.insert({ $type: 'Task', title: 'Write the docs', done: fa
 await waitUntil(() => third.hasRecord(id), { timeout: 3000 });
 assert.deepEqual(await third.get(id), { $type: 'Task', title: 'Write the docs', done: false });
 assert.deepEqual(log, ['true false false']);
-await assert.rejects(second.insert({ $type: 'Task', title: 'x' }), { code: 'NOT_LEADER' });
-assert.throws(() => second.sync, { code: 'NOT_LEADER' });
+await assert.rejects(second.insert({ $type: 'Task', title: 'x' }), { code: 'ALX_ERR_NOT_LEADER' });
+assert.throws(() => second.sync, { code: 'ALX_ERR_NOT_LEADER' });
 
 // #region failover
 second.onLeader(({ generation }) => console.log('the second tab leads, generation', generation));

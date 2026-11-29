@@ -36,7 +36,7 @@
 // crc32.js, header.js and errors.js only.
 
 const { crc32 } = require('../crc32.js');
-const { SyncomError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
 const { payloadOf, headerText, restOf, opOf } = require('../header.js');
 
 const OPEN = 'open';
@@ -44,7 +44,7 @@ const CORRUPT = 'corrupt';
 const JOURNAL = '.jsonl';
 const INDEX = 'index.json';
 
-const pad = (n) => String(n).padStart(10, '0');
+const pad = (seq) => `${seq}`.padStart(10, '0');
 const segmentName = (from) => `seg-${pad(from)}.json`;
 
 const parseJson = (text) => {
@@ -120,7 +120,11 @@ const readOrNull = async (fsi, dir, name) => {
     return await fsi.read(dir, name);
   } catch (error) {
     if (isAbsent(error)) return null;
-    throw new SyncomError('CORRUPT', `The log file ${dir}/${name} cannot be read`, { cause: error, file: name });
+    throw new SyncomError(`The log file ${dir}/${name} cannot be read`, {
+      code: 'ALX_ERR_CORRUPT',
+      cause: error,
+      file: name,
+    });
   }
 };
 
@@ -192,8 +196,8 @@ const readSegment = (text) => {
   if (text.length - cut - 1 > TRAILER_MAX) return ALTERED;
   const trailer = parseJson(text.slice(cut + 1));
   if (trailer === null) return MALFORMED;
-  const { lines: count, to, c } = trailer;
-  if (!Number.isSafeInteger(count) || !Number.isSafeInteger(to) || typeof c !== 'string') return ALTERED;
+  const { lines: count, to, c: checksum } = trailer;
+  if (!Number.isSafeInteger(count) || !Number.isSafeInteger(to) || typeof checksum !== 'string') return ALTERED;
   const lines = text.slice(0, cut).split('\n');
   if (lines.length !== count) return ALTERED;
   let sums = '';
@@ -204,7 +208,7 @@ const readSegment = (text) => {
     sums += checksumOf(lines[i]);
     for (let k = 0; k < read.entries.length; k++) entries.push(read.entries[k]);
   }
-  if (crc32(sums) !== c || entries.length === 0 || entries[entries.length - 1].seq !== to) return ALTERED;
+  if (crc32(sums) !== checksum || entries.length === 0 || entries[entries.length - 1].seq !== to) return ALTERED;
   return { entries, reason: null };
 };
 
@@ -224,6 +228,43 @@ const anyWithin = (seqs, from, to) => {
 const ATOMIC = Object.freeze({ atomic: true });
 
 const byFirst = (a, b) => a.first - b.first;
+// File names newest first: a journal's name begins with its first seq.
+const byNameDescending = (a, b) => {
+  if (a < b) return 1;
+  if (a > b) return -1;
+  return 0;
+};
+
+// The entries at `seqs` as they are now — a scrub took their payloads — by
+// seq: what a store is handed for certain. The log answers a whole range
+// where it holds one; a proxy (src/engines/remote.js) sends the scrubbed
+// entries alone, so a file is never rebuilt from less than it held.
+const replacementsOf = (seqs, entriesBetween) => {
+  const bySeq = new Map();
+  for (let i = 0; i < seqs.length; i++) {
+    const held = entriesBetween(seqs[i], seqs[i]);
+    if (held.length === 1) bySeq.set(seqs[i], held[0]);
+  }
+  return bySeq;
+};
+
+// What a load gathers: the entries merged in, deduplicated by seq (a crash
+// mid-roll leaves the same batch both sealed and open; a group whose
+// append failed may have left its line, shadowed by the group that took
+// its seqs), the floor as the index or the first entry says, the seq
+// sealed up to.
+const gathering = (indexed, floor) => {
+  const state = { indexed, floor, sealed: 0, entries: [], seen: new Set(), adopt: null };
+  state.adopt = (read) => {
+    for (let i = 0; i < read.length; i++) {
+      const entry = read[i];
+      if (!entry || !Number.isInteger(entry.seq) || state.seen.has(entry.seq)) continue;
+      state.seen.add(entry.seq);
+      state.entries.push(entry);
+    }
+  };
+  return state;
+};
 
 /**
  * The log's medium over an fsi, rooted at `path` (`<db>/log`). One per
@@ -232,7 +273,7 @@ const byFirst = (a, b) => a.first - b.first;
 const createJournalStore = (fsi, path, { logger = null } = {}) => {
   const openPath = `${path}/${OPEN}`;
   const corruptPath = `${path}/${CORRUPT}`;
-  const journaled = typeof fsi.append === 'function';
+  const isJournaled = typeof fsi.append === 'function';
   // Where the backend can append, the groups go as lines of a journal: the
   // one being written, this open's token for its names, how many it began.
   let journal = null;
@@ -245,7 +286,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
   const segments = [];
   // Files whose checksum did not match at open: altered or torn on disk.
   let corrupt = 0;
-  let lost = false;
+  let isLost = false;
   // Journal lines left out at open as torn (their append never answered).
   let tornLines = 0;
 
@@ -256,18 +297,6 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
   // many journals it has begun — never a name a failed group's line is in.
   const journalName = (first) => `${pad(first)}-${session}${(++journals).toString(36).padStart(4, '0')}${JOURNAL}`;
 
-  // The entries at `seqs` as they are now — a scrub took their payloads — by
-  // seq: what a store is handed for certain. The log answers a whole range
-  // where it holds one; a proxy (src/engines/remote.js) sends the scrubbed
-  // entries alone, so a file is never rebuilt from less than it held.
-  const replacementsOf = (seqs, entriesBetween) => {
-    const bySeq = new Map();
-    for (let i = 0; i < seqs.length; i++) {
-      const held = entriesBetween(seqs[i], seqs[i]);
-      if (held.length === 1) bySeq.set(seqs[i], held[0]);
-    }
-    return bySeq;
-  };
   const NOTHING = new Map();
 
   // A group's line written again — what a scrub or a rewritten journal
@@ -290,16 +319,16 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
     const read = readFile(group.line);
     if (read.entries === null) return null;
     const kept = [];
-    let touched = false;
+    let hasTouched = false;
     for (let i = 0; i < read.entries.length; i++) {
       const entry = read.entries[i];
       if (entry.seq < from) continue;
       const next = replacements.get(entry.seq);
-      if (next !== undefined) touched = true;
+      if (next !== undefined) hasTouched = true;
       kept.push(next ?? entry);
     }
     if (kept.length !== expected) return null;
-    const line = !touched && from === group.first ? group.line : fileOf(kept);
+    const line = !hasTouched && from === group.first ? group.line : fileOf(kept);
     group.line = from === group.first ? line : null;
     return line;
   };
@@ -309,7 +338,9 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
   // whose line cannot be made whole keeps the journal as it is, said out loud.
   const rewriteJournal = async (file, sealed, entriesBetween, replacements = NOTHING) => {
     const held = [];
-    for (let i = 0; i < groups.length; i++) if (groups[i].file === file) held.push(groups[i]);
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].file === file) held.push(groups[i]);
+    }
     if (held.length > 0) {
       let content = '';
       for (let i = 0; i < held.length; i++) {
@@ -347,25 +378,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
     return covered === entries.length ? lines : [fileOf(entries)];
   };
 
-  // ---- the open: segments, then the open files, newest first -----------
-
-  // What a load gathers: the entries merged in, deduplicated by seq (a crash
-  // mid-roll leaves the same batch both sealed and open; a group whose
-  // append failed may have left its line, shadowed by the group that took
-  // its seqs), the floor as the index or the first entry says, the seq
-  // sealed up to.
-  const gathering = (indexed, floor) => {
-    const state = { indexed, floor, sealed: 0, entries: [], seen: new Set(), adopt: null };
-    state.adopt = (read) => {
-      for (let i = 0; i < read.length; i++) {
-        const entry = read[i];
-        if (!entry || !Number.isInteger(entry.seq) || state.seen.has(entry.seq)) continue;
-        state.seen.add(entry.seq);
-        state.entries.push(entry);
-      }
-    };
-    return state;
-  };
+  // The open: segments, then the open files, newest first.
 
   // The sealed segments are what the directory lists (`seg-<from>.json`),
   // each read whole: the index names none of them. A segment's start not
@@ -392,7 +405,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
       if (read.entries === null) {
         // Not read whole, whichever way — a checksum that did not match, a file cut short: counted as corrupt.
         logger?.error?.({ event: 'log.segment.unreadable', segment: segment.name, reason: read.reason });
-        lost = true;
+        isLost = true;
         corrupt++;
         segments.push(segment);
         next = null;
@@ -408,7 +421,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
       }
       if (next !== null && segment.from > next) {
         logger?.error?.({ event: 'log.segment.missing', from: next, to: segment.from - 1 });
-        lost = true;
+        isLost = true;
       }
       next = segment.to + 1;
       adopt(read.entries);
@@ -440,8 +453,8 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
       if (first === Infinity) return;
       // Its line, for the segment that seals it — where the line is the group's
       // and none of it is sealed already (a roll a crash cut short).
-      const whole = first > state.sealed && last - first + 1 === read.length;
-      groups.push({ first, last, file, line: whole ? line : null, unsealed });
+      const isWhole = first > state.sealed && last - first + 1 === read.length;
+      groups.push({ first, last, file, line: isWhole ? line : null, unsealed });
     };
     // Whether a group read from a journal has a seq past the segments that a
     // newer journal gave already (a seq a segment holds is a roll cut short,
@@ -462,12 +475,12 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
       const lines = text.split('\n');
       let end = lines.length;
       while (end > 0 && lines[end - 1] === '') end--;
-      let stale = false;
+      let isStale = false;
       for (let i = 0; i < end; i++) {
         if (lines[i] === '') continue;
         const read = readFile(lines[i]);
         if (read.entries !== null) {
-          if (shadowed(read.entries)) stale = true;
+          if (shadowed(read.entries)) isStale = true;
           else opened(name, read.entries, lines[i]);
           continue;
         }
@@ -478,15 +491,15 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
           tornLines++;
         } else {
           logger?.error?.({ event: 'log.open.unreadable', file: name, reason: read.reason });
-          lost = true;
+          isLost = true;
           corrupt++;
         }
       }
-      return stale;
+      return isStale;
     };
 
     const open = await fsi.list(openPath);
-    open.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    open.sort(byNameDescending);
     const stale = new Set();
     for (let i = 0; i < open.length; i++) {
       const name = open[i];
@@ -509,7 +522,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
             kept: `${CORRUPT}/${name}`,
           });
           corrupt++;
-          lost = true;
+          isLost = true;
           await fsi.write(corruptPath, name, text);
         } else {
           // Torn on the way down: its write never finished, so its batch was
@@ -543,16 +556,19 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
   };
 
   const load = async () => {
-    const hasIndex = await fsi.exists(path, INDEX);
-    const index = hasIndex ? indexOf(parseJson(await fsi.read(path, INDEX))) : null;
-    const indexed = index !== null;
-    const state = gathering(indexed, indexed ? index.floor : 1);
+    // One read, never an exists and a read: a stat that failed read as "no index" once, and a fresh index was
+    // written over the real one.
+    const text = await readOrNull(fsi, path, INDEX);
+    const hasIndex = text !== null;
+    const index = hasIndex ? indexOf(parseJson(text)) : null;
+    const isIndexed = index !== null;
+    const state = gathering(isIndexed, isIndexed ? index.floor : 1);
     await loadSegments(state);
     // The floor is durable in the index; without one that reads (none, or
     // one that is not this log's) everything on disk is retained from its
     // first entry.
     state.entries.sort((a, b) => a.seq - b.seq);
-    if (!indexed && state.entries.length > 0) state.floor = state.entries[0].seq;
+    if (!isIndexed && state.entries.length > 0) state.floor = state.entries[0].seq;
     state.sealed = sealedTo() ?? state.floor - 1;
     const stale = await loadOpen(state);
     // The groups in seq order, like the appends that made them; the entries too.
@@ -563,11 +579,11 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
     for (let i = 0; i < groups.length; i++) {
       held.push({ first: groups[i].first, last: groups[i].last, unsealed: groups[i].unsealed });
     }
-    return { index, hasIndex, entries: state.entries, groups: held, floor: state.floor, lost };
+    return { index, hasIndex, entries: state.entries, groups: held, floor: state.floor, lost: isLost };
   };
 
   return Object.freeze({
-    journaled,
+    journaled: isJournaled,
     load,
     /** The newest seq a segment holds, or null when none does. */
     get sealedTo() {
@@ -586,7 +602,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
     },
     /** What the open files are: whether the backend appends, how many groups are open, the lines left out as torn, whether an open lost entries. */
     get health() {
-      return { journaled, open: groups.length, torn: tornLines, lost };
+      return { journaled: isJournaled, open: groups.length, torn: tornLines, lost: isLost };
     },
     /**
      * One group, durable: a line of the journal where the backend appends, a
@@ -599,11 +615,11 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
      * later group's line shadows it.
      */
     async append(entries, headers, { first, last, sealedTo: sealed, onFail, entriesBetween }) {
-      let file;
-      let line;
+      let file = '';
+      let line = '';
       try {
         line = fileOf(entries, headers);
-        if (journaled) {
+        if (isJournaled) {
           file = journal ??= journalName(first);
           await fsi.append(openPath, file, `${line}\n`);
         } else {
@@ -614,7 +630,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
         // Its seqs go to the next group, which begins a new journal that a reopen reads first.
         journal = null;
         onFail(error);
-        if (journaled && file !== undefined) {
+        if (isJournaled && file !== '') {
           try {
             await rewriteJournal(file, sealed, entriesBetween);
           } catch (thrown) {
@@ -654,11 +670,13 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
       }
       groups = kept;
       journal = null;
-      for (const file of done) if (!keptFiles.has(file)) await fsi.remove(openPath, file);
+      for (const file of done) {
+        if (!keptFiles.has(file)) await fsi.remove(openPath, file);
+      }
     },
     /** The oldest segment — the first of `segments` — removed, compacted away. */
     async drop(segment) {
-      if (segments[0] !== segment) throw new TypeError('drop(segment): the oldest segment goes first');
+      if (segments[0] !== segment) throw new ArgumentError('drop(segment): the oldest segment goes first');
       segments.shift();
       await fsi.remove(path, segment.name);
     },
@@ -698,10 +716,12 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
         if (held === undefined) byFile.set(group.file, (held = []));
         held.push(group);
       }
-      for (const [file, held] of byFile) {
-        let touched = false;
-        for (let i = 0; !touched && i < held.length; i++) touched = anyWithin(seqs, held[i].first, held[i].last);
-        if (!touched) continue;
+      for (const pair of byFile) {
+        const file = pair[0];
+        const held = pair[1];
+        let hasTouched = false;
+        for (let i = 0; !hasTouched && i < held.length; i++) hasTouched = anyWithin(seqs, held[i].first, held[i].last);
+        if (!hasTouched) continue;
         if (file.endsWith(JOURNAL)) {
           await rewriteJournal(file, sealed, entriesBetween, replacements);
           continue;
@@ -727,7 +747,9 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
           const text = await readOrNull(fsi, corruptPath, name);
           if (typeof text !== 'string') continue;
           let named = null;
-          for (let k = 0; named === null && k < needles.length; k++) if (text.includes(needles[k])) named = ids[k];
+          for (let k = 0; named === null && k < needles.length; k++) {
+            if (text.includes(needles[k])) named = ids[k];
+          }
           if (named === null) continue;
           await fsi.remove(corruptPath, name);
           logger?.info?.({ event: 'log.corrupt.scrubbed', file: name, id: named });
@@ -737,4 +759,4 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
   });
 };
 
-module.exports = { createJournalStore, fileOf, readFile, segmentOf, readSegment, indexOf, pad, isAbsent };
+module.exports = { pad, fileOf, isAbsent, indexOf, readFile, segmentOf, readSegment, createJournalStore };

@@ -9,13 +9,14 @@
 
 const { refuseCall, peerOf, grant } = require('./rules.js');
 const { ATTACHMENTS_FIELD } = require('./protocol.js');
-const { safeRegex } = require('../query/safe-regex.js');
-const { inScope } = require('../scope.js');
+const { safeRegex, boundRegex } = require('../query/safe-regex.js');
+const { isInScope } = require('../scope.js');
 const { isPlainObject, own } = require('../shape.js');
 const { CURSOR, DB, SOURCE } = require('../symbols.js');
 const { toBase64 } = require('../crypto/pem.js');
-const { streams, sendAll } = require('./chunks.js');
+const { streams, sendLater } = require('./chunks.js');
 const { isDigest } = require('../blobs.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 // `unit({ query })`: false (the default: no `query`, no `count` mounted), true, or `{ regex }` — whether a `$regex`
 // is taken from the wire: false (the default under true: refused, 400 REGEX), 'safe' (one `safeRegex` passes), or
@@ -26,13 +27,13 @@ const normalizeQuery = (query) => {
   if (query === undefined || query === false) return false;
   if (query === true) return { regex: false };
   if (!isPlainObject(query)) {
-    throw new TypeError("unit({ query }): query must be a boolean or { regex: false | true | 'safe' }");
+    throw new ArgumentError("unit({ query }): query must be a boolean or { regex: false | true | 'safe' }");
   }
   for (const key of Object.keys(query)) {
-    if (key !== 'regex') throw new TypeError(`unit({ query }): unknown key '${key}'`);
+    if (key !== 'regex') throw new ArgumentError(`unit({ query }): unknown key '${key}'`);
   }
   const { regex = false } = query;
-  if (!REGEX_MODES.has(regex)) throw new TypeError("unit({ query }): regex must be false, true or 'safe'");
+  if (!REGEX_MODES.has(regex)) throw new ArgumentError("unit({ query }): regex must be false, true or 'safe'");
   return { regex };
 };
 
@@ -69,6 +70,27 @@ const regexRefusal = (query, mode) => {
   return null;
 };
 
+// A query whose every `$regex` (a string, with its `$options`) is compiled under the bound of src/query/safe-regex.js:
+// matched over a value's first characters alone. A copy, the peer's query left as it is; called once
+// `regexRefusal` has bounded its size (a recursion at most MAX_QUERY_NODES deep). A malformed `$options` is left for
+// the cursor to refuse.
+const boundRegexes = (value) => {
+  if (Array.isArray(value)) {
+    const out = [];
+    for (let i = 0; i < value.length; i++) out.push(boundRegexes(value[i]));
+    return out;
+  }
+  if (!isPlainObject(value)) return value;
+  const options = value.$options;
+  const isPattern = typeof value.$regex === 'string' && (options === undefined || typeof options === 'string');
+  const out = {};
+  for (const key of Object.keys(value)) {
+    if (isPattern && key === '$options') continue;
+    out[key] = isPattern && key === '$regex' ? boundRegex(value.$regex, options ?? '') : boundRegexes(value[key]);
+  }
+  return out;
+};
+
 // `query` and `count` (`unit({ query: true })`): a thin client's read of this host's records through the query
 // plugin — `{ entity, query, order, limit, offset }` — the rows narrowed to the peer's scopes (as the host scopes a
 // record, the scope function reading the row; one it throws on is left out) and capped by `limits.rowsPerQuery`.
@@ -84,17 +106,19 @@ const cursorOf = (host, args, procedure, state) => {
   // A pattern from the wire runs on this host's event loop: refused unless the unit takes them (REGEX).
   const refused = regexRefusal(query, host.query.regex);
   if (refused !== null) throw refuseCall(host, procedure, refused, 400, 'REGEX', state.node);
-  let cursor;
+  let cursor = null;
   try {
+    // A safe pattern is at worst quadratic in what it reads: it reads a value's first characters alone.
+    const asked = host.query.regex === 'safe' ? boundRegexes(query) : query;
     // Through the seam as it is: the collection's sealed records are the key holder's and never a peer's.
-    cursor = host.storage[CURSOR](args.entity, query);
+    cursor = host.storage[CURSOR](args.entity, asked);
     if (Array.isArray(args.order)) {
       for (let i = 0; i < args.order.length; i++) {
         const key = args.order[i];
         if (typeof key === 'string') cursor = cursor.order(key);
         else if (isPlainObject(key) && typeof key.field === 'string') {
           cursor = key.desc === true ? cursor.desc(key.field) : cursor.order(key.field);
-        } else throw new TypeError('order: a field name or { field, desc }');
+        } else throw new ArgumentError('order: a field name or { field, desc }');
       }
     }
   } catch (error) {
@@ -109,12 +133,12 @@ const cursorOf = (host, args, procedure, state) => {
 // the state off the client when it is done (a persistent socket greeted by a read would otherwise push and
 // subscribe on a state no session knows of, which no revoke could reach).
 const greeted = async (host, context, args, procedure) => {
-  let ephemeral = false;
+  let isEphemeral = false;
   if (!context?.client?.data?.syncom && isPlainObject(args?.hello)) {
     await host.greet(context, args.hello, false);
-    ephemeral = true;
+    isEphemeral = true;
   }
-  return { state: peerOf(host, context, procedure), ephemeral };
+  return { state: peerOf(host, context, procedure), ephemeral: isEphemeral };
 };
 
 // What a read greeted for the call alone leaves: nothing.
@@ -137,14 +161,14 @@ const walkScoped = async (host, cursor, scopes, { limit, offset, budget }) => {
   for await (const candidate of bounded.stream({ batch: SCOPED_BATCH })) {
     read++;
     if (row(candidate.id)?.encrypted === true) continue;
-    let scope;
+    let scope = undefined;
     try {
       scope = host.scopeOf(candidate.id, candidate);
     } catch (error) {
       host.logger.warn({ event: 'sync.query.scope', id: candidate.id, err: error });
       continue;
     }
-    if (!inScope(scope, scopes)) continue;
+    if (!isInScope(scope, scopes)) continue;
     if (skipped < offset) {
       skipped++;
       continue;
@@ -185,7 +209,7 @@ const query = (host) => async (context, args) => {
 };
 
 // An attachment's bytes (`syncom/blob { digest, id, name }`): a wrpc stream of the bytes where the transport carries
-// one — written in pieces (`sendAll`, src/sync/chunks.js), each as the transport takes it: one message of the whole
+// one — written in pieces (`sendLater`, src/sync/chunks.js), each as the transport takes it: one message of the whole
 // was what a transport's message limit refused — the bytes as base64 otherwise. Under `allow.blob` 'named' (the
 // default) the call names the record and the attachment: served only where a live record in the peer's scopes names the digest under that name — a record
 // forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing
@@ -212,7 +236,7 @@ const blobNamed = async (host, state, digest, id, name) => {
   const { row, load } = host.storage[SOURCE];
   const held = row(id);
   if (held === null || held.gone === true || held.encrypted === true) return false;
-  let data;
+  let data = null;
   try {
     data = await load(id);
   } catch {
@@ -224,7 +248,7 @@ const blobNamed = async (host, state, digest, id, name) => {
   if (!isPlainObject(entry) || entry.digest !== digest) return false;
   if (state.scopes === null) return true;
   try {
-    return inScope(host.scopeOf(id, data), state.scopes);
+    return isInScope(host.scopeOf(id, data), state.scopes);
   } catch {
     return false;
   }
@@ -249,7 +273,7 @@ const blob = (host) => async (context, args) => {
   if (streams(client)) {
     const stream = client.createStream('syncom/blob', bytes.length);
     // The opening packet is out; a piece written in this tick would race the caller's chance to attach a consumer.
-    queueMicrotask(() => void sendAll(stream, bytes));
+    sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
     return { id: stream.id, size: bytes.length, digest };
   }
   return { digest, size: bytes.length, base64: toBase64(bytes) };
@@ -287,4 +311,4 @@ const count = (host) => async (context, args) => {
  * a schema that disagrees with this node's.
  */
 
-module.exports = { normalizeQuery, query, count, blob, blobNamed, namedBlobs };
+module.exports = { normalizeQuery, query, namedBlobs, blobNamed, blob, count };

@@ -36,8 +36,9 @@
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
-const { SyncomError, typed } = require('../errors.js');
-const { mongoSharedLog } = require('./shared-log.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
+const { randomText } = require('../random.js');
 
 const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs'];
 // A lease per database path: `{ _id: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.
@@ -58,14 +59,14 @@ const DUPLICATE = 11000;
 const isDuplicate = (error) => error?.code === DUPLICATE || error?.writeErrors?.[0]?.code === DUPLICATE;
 
 const locked = (path, why = 'is leased by another instance') =>
-  new SyncomError('LOCKED', `Database at ${path} ${why}`, { path });
+  new SyncomError(`Database at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const unreadable = (id, cause = null) => unreadableRecord(SyncomError, id, cause);
 
-// A record's text read back: the object it parses to, or INTEGRITY.
+// A record's text read back: the object it parses to, or ALX_ERR_INTEGRITY.
 const parsed = (id, text) => {
-  let value;
+  let value = null;
   try {
     value = JSON.parse(text);
   } catch {
@@ -94,10 +95,25 @@ const partsOf = (_id) => {
 const sorted = (docs, field) => {
   const out = [];
   for (let i = 0; i < docs.length; i++) out.push(docs[i][field]);
-  return out.sort();
+  out.sort();
+  return out;
 };
 
-const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const bulk = async (collection, ops, session) => {
+  if (ops.length === 0) return;
+  await collection.bulkWrite(ops, session === undefined ? { ordered: true } : { ordered: true, session });
+};
+
+// Attachments' bytes by digest: a Binary (the driver's) or the bytes themselves (a fake's), answered as a Uint8Array.
+const bytesOf = (value) => {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Uint8Array) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value?.buffer)) return new Uint8Array(value.buffer);
+  if (typeof value?.value === 'function') return new Uint8Array(value.value(true));
+  return null;
+};
+
+const token = () => `${Date.now().toString(36)}${randomText(6)}`;
 
 /**
  * `mongoEngine({ client, db, name, transactions, changes })` — the engine over
@@ -110,13 +126,15 @@ const token = () => `${Date.now().toString(36)}${Math.random().toString(36).slic
  */
 const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions = false, changes = true } = {}) => {
   if (db === null && (client === null || typeof client?.db !== 'function')) {
-    throw new TypeError('mongoEngine: pass the driver’s client ({ client }) or a database ({ db })');
+    throw new ArgumentError('mongoEngine: pass the driver’s client ({ client }) or a database ({ db })');
   }
   if (transactions && typeof client?.startSession !== 'function') {
-    throw new TypeError('mongoEngine: transactions need the client ({ client }), whose sessions they run in');
+    throw new ArgumentError('mongoEngine: transactions need the client ({ client }), whose sessions they run in');
   }
   const database = db ?? client.db(name);
-  if (typeof database?.collection !== 'function') throw new TypeError('mongoEngine: the database has no collection()');
+  if (typeof database?.collection !== 'function') {
+    throw new ArgumentError('mongoEngine: the database has no collection()');
+  }
   const capabilities = capabilitiesOf({
     atomicBatch: transactions,
     exclusiveCreate: true,
@@ -126,8 +144,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     shared: true,
     blobs: true,
   });
-  const c = {};
-  for (let i = 0; i < COLLECTIONS.length; i++) c[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
+  const collections = {};
+  for (let i = 0; i < COLLECTIONS.length; i++) collections[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
   const locks = database.collection(LOCKS);
   let indexed = null;
 
@@ -143,16 +161,33 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   const leases = new Map();
   let ticker = null;
   let ticking = 0;
+  // One bulk renewal at a time: setInterval does not await its callback, and while the server stalled a bulk write
+  // was added every margin on top of the one in flight.
+  let isRenewing = false;
   const tick = async () => {
+    if (isRenewing) return;
+    isRenewing = true;
+    try {
+      await renewAll();
+    } finally {
+      isRenewing = false;
+    }
+  };
+  const renewAll = async () => {
     const ready = [];
-    for (const lease of leases.values()) if (lease.ready()) ready.push(lease);
+    for (const lease of leases.values()) {
+      if (lease.ready()) ready.push(lease);
+    }
     if (ready.length === 0) return;
     if (ready.length === 1) return void ready[0].renew();
     const ops = [];
     for (let i = 0; i < ready.length; i++) {
-      const { p, owner, gen, staleAfter } = ready[i];
+      const { p: path, owner, gen, staleAfter } = ready[i];
       ops.push({
-        updateOne: { filter: { _id: p, owner, gen }, update: [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }] },
+        updateOne: {
+          filter: { _id: path, owner, gen },
+          update: [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }],
+        },
       });
     }
     try {
@@ -168,7 +203,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   };
   const arm = () => {
     let least = Infinity;
-    for (const lease of leases.values()) if (lease.margin < least) least = lease.margin;
+    for (const lease of leases.values()) {
+      if (lease.margin < least) least = lease.margin;
+    }
     const interval = leases.size === 0 ? 0 : Math.max(10, least);
     if (interval === ticking) return;
     if (ticker !== null) clearInterval(ticker);
@@ -183,7 +220,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   const ensure = () => {
     indexed ??= (async () => {
       for (let i = 0; i < COLLECTIONS.length; i++) {
-        const collection = c[COLLECTIONS[i]];
+        const collection = collections[COLLECTIONS[i]];
         if (typeof collection.createIndex === 'function') await collection.createIndex(INDEXES[COLLECTIONS[i]]);
       }
     })().catch((error) => {
@@ -204,10 +241,6 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       await session.endSession();
     }
   };
-  const bulk = async (collection, ops, session) => {
-    if (ops.length === 0) return;
-    await collection.bulkWrite(ops, session === undefined ? { ordered: true } : { ordered: true, session });
-  };
   const one = async (collection, _id, projection) => {
     await ensure();
     return collection.findOne({ _id }, { projection });
@@ -218,7 +251,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     return collection.find(filter, options).toArray();
   };
 
-  const openDb = async (p, logger) => {
+  const openDb = async (path, logger) => {
     await ensure();
     // The fence: every document this handle writes carries `gen`, the
     // generation of the lease — the one `lock()` takes, until then the one
@@ -227,9 +260,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     // and no put or removal of this handle's matches a document of a newer
     // one: the upsert then tries an insert, the `_id` collides, and the
     // statement — the ordered bulk, the write set, the log's group — fails
-    // as LEASE_LOST. Under transactions the lease is checked first, inside
+    // as ALX_ERR_LEASE_LOST. Under transactions the lease is checked first, inside
     // the transaction, where the handle holds one.
-    let gen = (await locks.findOne({ _id: p }, { projection: { _id: 0, gen: 1 } }))?.gen ?? 0;
+    let gen = (await locks.findOne({ _id: path }, { projection: { _id: 0, gen: 1 } }))?.gen ?? 0;
     let owner = null;
     // The writer's token on every record and log document — one per handle, so two handles of one engine tell each other apart.
     const writer = token();
@@ -237,10 +270,11 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     const put = (_id, doc) => ({
       updateOne: { filter: { _id, ...fence() }, update: { $set: { ...doc, gen } }, upsert: true },
     });
-    const del = (_id) => ({ deleteOne: { filter: { _id, ...fence() } } });
+    const deleteOf = (_id) => ({ deleteOne: { filter: { _id, ...fence() } } });
     const leaseLost = (cause) =>
-      new SyncomError('LEASE_LOST', `Database at ${p}: a newer lease holds the document, the write was refused`, {
-        path: p,
+      new SyncomError(`Database at ${path}: a newer lease holds the document, the write was refused`, {
+        code: 'ALX_ERR_LEASE_LOST',
+        path,
         cause,
       });
     // Every statement of this handle: under the fence, in a transaction where asked.
@@ -248,7 +282,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       try {
         return await within(async (session) => {
           if (session !== undefined && owner !== null) {
-            const held = await locks.findOne({ _id: p, owner, gen }, { session, projection: { _id: 1 } });
+            const held = await locks.findOne({ _id: path, owner, gen }, { session, projection: { _id: 1 } });
             if (held === null) throw leaseLost(null);
           }
           return fn(session);
@@ -259,18 +293,21 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
 
     const kv = {
-      get: async (ns, key) => (await one(c.kv, keyOf([p, ns, key]), { _id: 0, v: 1 }))?.v ?? null,
-      has: async (ns, key) => (await one(c.kv, keyOf([p, ns, key]), { _id: 1 })) !== null,
-      list: async (ns) => sorted(await many(c.kv, { p, ns }, { projection: { _id: 0, key: 1 } }), 'key'),
+      get: async (ns, key) => (await one(collections.kv, keyOf([path, ns, key]), { _id: 0, v: 1 }))?.v ?? null,
+      has: async (ns, key) => (await one(collections.kv, keyOf([path, ns, key]), { _id: 1 })) !== null,
+      list: async (ns) =>
+        sorted(await many(collections.kv, { p: path, ns }, { projection: { _id: 0, key: 1 } }), 'key'),
       put: (ns, key, value) =>
-        fenced((session) => bulk(c.kv, [put(keyOf([p, ns, key]), { p, ns, key, v: String(value) })], session)),
-      remove: (ns, key) => fenced((session) => bulk(c.kv, [del(keyOf([p, ns, key]))], session)),
-      // The exclusive create the lock prefers: an insert, refused on the key's unique `_id`.
+        fenced((session) =>
+          bulk(collections.kv, [put(keyOf([path, ns, key]), { p: path, ns, key, v: `${value}` })], session),
+        ),
+      remove: (ns, key) => fenced((session) => bulk(collections.kv, [deleteOf(keyOf([path, ns, key]))], session)),
+      // The exclusive create the lock needs: an insert, refused on the key's unique `_id`.
       create: async (ns, key, value) => {
         await ensure();
-        const _id = keyOf([p, ns, key]);
+        const _id = keyOf([path, ns, key]);
         try {
-          await c.kv.insertOne({ _id, p, ns, key, v: String(value), gen });
+          await collections.kv.insertOne({ _id, p: path, ns, key, v: `${value}`, gen });
         } catch (error) {
           throw isDuplicate(error) ? eexist(`${ns}/${key}`) : error;
         }
@@ -279,16 +316,16 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
 
     const records = {
       get: async (id) => {
-        const doc = await one(c.records, keyOf([p, id]), { _id: 0, t: 1 });
+        const doc = await one(collections.records, keyOf([path, id]), { _id: 0, t: 1 });
         return doc === null ? null : parsed(id, doc.t);
       },
-      raw: async (id) => (await one(c.records, keyOf([p, id]), { _id: 0, t: 1 }))?.t ?? null,
-      has: async (id) => (await one(c.records, keyOf([p, id]), { _id: 1 })) !== null,
+      raw: async (id) => (await one(collections.records, keyOf([path, id]), { _id: 0, t: 1 }))?.t ?? null,
+      has: async (id) => (await one(collections.records, keyOf([path, id]), { _id: 1 })) !== null,
       // One query over the keys (`$in`), the result in the order asked.
       getMany: async (ids) => {
         const keys = [];
-        for (let i = 0; i < ids.length; i++) keys.push(keyOf([p, ids[i]]));
-        const docs = await many(c.records, { _id: { $in: keys } }, { projection: { _id: 0, id: 1, t: 1 } });
+        for (let i = 0; i < ids.length; i++) keys.push(keyOf([path, ids[i]]));
+        const docs = await many(collections.records, { _id: { $in: keys } }, { projection: { _id: 0, id: 1, t: 1 } });
         const texts = new Map();
         for (let i = 0; i < docs.length; i++) texts.set(docs[i].id, docs[i].t);
         const found = new Map();
@@ -299,10 +336,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         return found;
       },
       ids: async ({ after = null, limit = Infinity } = {}) => {
-        const filter = after === null ? { p } : { p, id: { $gt: after } };
+        const filter = after === null ? { p: path } : { p: path, id: { $gt: after } };
         const options = { projection: { _id: 0, id: 1 }, sort: { id: 1 } };
         if (limit !== Infinity) options.limit = limit;
-        const docs = await many(c.records, filter, options);
+        const docs = await many(collections.records, filter, options);
         const ids = [];
         for (let i = 0; i < docs.length; i++) ids.push(docs[i].id);
         return ids;
@@ -310,44 +347,45 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
 
     const pieces = {
-      get: async (id, name) => (await one(c.pieces, keyOf([p, id, name]), { _id: 0, t: 1 }))?.t ?? null,
+      get: async (id, piece) => (await one(collections.pieces, keyOf([path, id, piece]), { _id: 0, t: 1 }))?.t ?? null,
       // Every piece of the record in one query over `{ p, id }`, the ones named kept.
       getMany: async (id, names) => {
-        const docs = await many(c.pieces, { p, id }, { projection: { _id: 0, name: 1, t: 1 } });
+        const docs = await many(collections.pieces, { p: path, id }, { projection: { _id: 0, name: 1, t: 1 } });
         const wanted = new Set(names);
         const found = new Map();
-        for (let i = 0; i < docs.length; i++) if (wanted.has(docs[i].name)) found.set(docs[i].name, docs[i].t);
+        for (let i = 0; i < docs.length; i++) {
+          if (wanted.has(docs[i].name)) found.set(docs[i].name, docs[i].t);
+        }
         return found;
       },
-      remove: (id, name) => fenced((session) => bulk(c.pieces, [del(keyOf([p, id, name]))], session)),
+      remove: (id, piece) =>
+        fenced((session) => bulk(collections.pieces, [deleteOf(keyOf([path, id, piece]))], session)),
     };
 
     const copies = {
-      get: async (tag, id) => (await one(c.copies, keyOf([p, tag, id]), { _id: 0, t: 1 }))?.t ?? null,
-      has: async (tag, id) => (await one(c.copies, keyOf([p, tag, id]), { _id: 1 })) !== null,
-      ids: async (tag) => sorted(await many(c.copies, { p, tag }, { projection: { _id: 0, id: 1 } }), 'id'),
+      get: async (tag, id) => (await one(collections.copies, keyOf([path, tag, id]), { _id: 0, t: 1 }))?.t ?? null,
+      has: async (tag, id) => (await one(collections.copies, keyOf([path, tag, id]), { _id: 1 })) !== null,
+      ids: async (tag) =>
+        sorted(await many(collections.copies, { p: path, tag }, { projection: { _id: 0, id: 1 } }), 'id'),
       put: (tag, id, text) =>
-        fenced((session) => bulk(c.copies, [put(keyOf([p, tag, id]), { p, tag, id, t: text })], session)),
-      remove: (tag, id) => fenced((session) => bulk(c.copies, [del(keyOf([p, tag, id]))], session)),
-      drop: (tag) => fenced((session) => bulk(c.copies, [{ deleteMany: { filter: { p, tag, ...fence() } } }], session)),
+        fenced((session) =>
+          bulk(collections.copies, [put(keyOf([path, tag, id]), { p: path, tag, id, t: text })], session),
+        ),
+      remove: (tag, id) => fenced((session) => bulk(collections.copies, [deleteOf(keyOf([path, tag, id]))], session)),
+      drop: (tag) =>
+        fenced((session) =>
+          bulk(collections.copies, [{ deleteMany: { filter: { p: path, tag, ...fence() } } }], session),
+        ),
     };
 
-    // Attachments' bytes by digest: a Binary (the driver's) or the bytes themselves (a fake's), answered as a Uint8Array.
-    const bytesOf = (value) => {
-      if (value === null || value === undefined) return null;
-      if (value instanceof Uint8Array) return new Uint8Array(value);
-      if (ArrayBuffer.isView(value?.buffer)) return new Uint8Array(value.buffer);
-      if (typeof value?.value === 'function') return new Uint8Array(value.value(true));
-      return null;
-    };
     const blobs = {
       get: async (digest) => {
         checkDigest(digest, 'blobs.get');
-        const head = await one(c.blobs, keyOf([p, digest, 0]), { _id: 0, parts: 1, length: 1 });
+        const head = await one(collections.blobs, keyOf([path, digest, 0]), { _id: 0, parts: 1, length: 1 });
         if (head === null) return null;
         const docs = await many(
-          c.blobs,
-          { p, digest, n: { $gte: 1 } },
+          collections.blobs,
+          { p: path, digest, n: { $gte: 1 } },
           { sort: { n: 1 }, projection: { _id: 0, n: 1, b: 1 } },
         );
         const out = new Uint8Array(head.length);
@@ -361,28 +399,34 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // Fewer parts than the head names: a blob removed under the read — none.
         return docs.length === head.parts && at === head.length ? out : null;
       },
-      has: async (digest) => (await one(c.blobs, keyOf([p, checkDigest(digest, 'blobs.has'), 0]), { _id: 1 })) !== null,
-      list: async () => sorted(await many(c.blobs, { p, n: 0 }, { projection: { _id: 0, digest: 1 } }), 'digest'),
+      has: async (digest) =>
+        (await one(collections.blobs, keyOf([path, checkDigest(digest, 'blobs.has'), 0]), { _id: 1 })) !== null,
+      list: async () =>
+        sorted(await many(collections.blobs, { p: path, n: 0 }, { projection: { _id: 0, digest: 1 } }), 'digest'),
       put: async (digest, bytes) => {
         checkDigest(digest, 'blobs.put');
-        const whole = checkBlobBytes(typed, bytes, 'blobs.put', MAX_STORED_BYTES);
+        const whole = checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES);
         const ops = [];
-        let n = 0;
+        let part = 0;
         for (let from = 0; from < whole.length; from += BLOB_CHUNK) {
-          n++;
-          ops.push(put(keyOf([p, digest, n]), { p, digest, n, b: whole.slice(from, from + BLOB_CHUNK) }));
+          part++;
+          ops.push(
+            put(keyOf([path, digest, part]), { p: path, digest, n: part, b: whole.slice(from, from + BLOB_CHUNK) }),
+          );
         }
-        ops.push(put(keyOf([p, digest, 0]), { p, digest, n: 0, parts: n, length: whole.length }));
-        return fenced((session) => bulk(c.blobs, ops, session));
+        ops.push(put(keyOf([path, digest, 0]), { p: path, digest, n: 0, parts: part, length: whole.length }));
+        return fenced((session) => bulk(collections.blobs, ops, session));
       },
       remove: async (digest) => {
         checkDigest(digest, 'blobs.remove');
-        return fenced((session) => bulk(c.blobs, [{ deleteMany: { filter: { p, digest, ...fence() } } }], session));
+        return fenced((session) =>
+          bulk(collections.blobs, [{ deleteMany: { filter: { p: path, digest, ...fence() } } }], session),
+        );
       },
     };
 
     const meta = async (key) => {
-      const doc = await one(c.meta, keyOf([p, key]), { _id: 0, v: 1 });
+      const doc = await one(collections.meta, keyOf([path, key]), { _id: 0, v: 1 });
       if (doc === null) return null;
       try {
         return JSON.parse(doc.v);
@@ -392,7 +436,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         return null;
       }
     };
-    const metaPut = (key, value) => put(keyOf([p, key]), { p, key, v: JSON.stringify(value) });
+    const metaPut = (key, value) => put(keyOf([path, key]), { p: path, key, v: JSON.stringify(value) });
 
     // The op log's medium: a document per entry with the first and last seq
     // of its group, the index and the sealed segments in the meta collection.
@@ -401,13 +445,13 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       let segments = [];
       // Documents that did not read at open: counted, left out — the log holds less than it held.
       let corrupt = 0;
-      let lost = false;
+      let isLost = false;
       // Seq → its group (`{ first, last }`, one object per group): what a scrub writes a document again with.
       const groupOf = new Map();
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
       const row = (entry, group) =>
-        put(keyOf([p, entry.seq]), {
-          p,
+        put(keyOf([path, entry.seq]), {
+          p: path,
           seq: entry.seq,
           first: group.first,
           last: group.last,
@@ -419,8 +463,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       // now. Nothing acknowledged sits there (a seq is handed out once per
       // epoch), so the wipe is the group's first statement, and a best effort
       // after a failure, before the next open could read the leftovers.
-      const from = (first) => ({ p, seq: { $gte: first }, ...fence() });
-      const wipeFrom = (first) => ({ deleteMany: { filter: from(first) } });
+      const atOrPast = (first) => ({ p: path, seq: { $gte: first }, ...fence() });
+      const wipeFrom = (first) => ({ deleteMany: { filter: atOrPast(first) } });
       return {
         journaled: false,
         async load() {
@@ -428,8 +472,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           const saved = await meta('segments');
           segments = Array.isArray(saved) ? saved : [];
           const docs = await many(
-            c.log,
-            { p },
+            collections.log,
+            { p: path },
             { projection: { _id: 0, seq: 1, first: 1, last: 1, e: 1 }, sort: { seq: 1 } },
           );
           const byFirst = new Map();
@@ -452,13 +496,13 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           for (const group of byFirst.values()) {
             const held = { first: group.first, last: group.last };
             for (let i = 0; i < group.docs.length; i++) {
-              let entry;
+              let entry = null;
               try {
                 entry = JSON.parse(group.docs[i].e);
               } catch (error) {
                 // A document that does not read: counted, said out loud, left out — the log holds less than it held.
                 corrupt++;
-                lost = true;
+                isLost = true;
                 logger?.warn?.({ event: 'log.row.unreadable', seq: group.docs[i].seq, err: error });
                 continue;
               }
@@ -466,7 +510,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
               groupOf.set(group.docs[i].seq, held);
             }
           }
-          const floor = index !== null ? index.floor : entries.length > 0 ? entries[0].seq : 1;
+          let floor = 1;
+          if (index !== null) floor = index.floor;
+          else if (entries.length > 0) floor = entries[0].seq;
           const sealed = sealedTo() ?? floor - 1;
           groups = [];
           const open = [];
@@ -494,7 +540,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           return corrupt;
         },
         get health() {
-          return { journaled: false, open: groups.length, torn: 0, lost };
+          return { journaled: false, open: groups.length, torn: 0, lost: isLost };
         },
         // One ordered bulk write: the wipe from `first`, then an upsert per
         // entry. A write that failed — midway, or after it landed with the
@@ -505,10 +551,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           const ops = [wipeFrom(first)];
           for (let i = 0; i < entries.length; i++) ops.push(row(entries[i], group));
           try {
-            await fenced((session) => bulk(c.log, ops, session));
+            await fenced((session) => bulk(collections.log, ops, session));
           } catch (error) {
             try {
-              await c.log.deleteMany(from(first));
+              await collections.log.deleteMany(atOrPast(first));
             } catch {
               // The next group wipes it; a reopen before that leaves a group short of its documents out.
             }
@@ -522,29 +568,31 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // The list in memory moves once the medium has it: a seal or a drop that fails leaves it as it was.
         async seal(entries, from, to) {
           const next = segments.concat([{ from, to, count: entries.length }]);
-          await fenced((session) => bulk(c.meta, [metaPut('segments', next)], session));
+          await fenced((session) => bulk(collections.meta, [metaPut('segments', next)], session));
           segments = next;
         },
         async sealed(to) {
           const kept = [];
-          for (let i = 0; i < groups.length; i++) if (groups[i].last > to) kept.push(groups[i]);
+          for (let i = 0; i < groups.length; i++) {
+            if (groups[i].last > to) kept.push(groups[i]);
+          }
           groups = kept;
         },
         async drop(segment) {
-          if (segments[0] !== segment) throw new TypeError('drop(segment): the oldest segment goes first');
+          if (segments[0] !== segment) throw new ArgumentError('drop(segment): the oldest segment goes first');
           const rest = segments.slice(1);
           await fenced(async (session) => {
             await bulk(
-              c.log,
-              [{ deleteMany: { filter: { p, seq: { $gte: segment.from, $lte: segment.to }, ...fence() } } }],
+              collections.log,
+              [{ deleteMany: { filter: { p: path, seq: { $gte: segment.from, $lte: segment.to }, ...fence() } } }],
               session,
             );
-            await bulk(c.meta, [metaPut('segments', rest)], session);
+            await bulk(collections.meta, [metaPut('segments', rest)], session);
           });
           segments = rest;
           for (let seq = segment.from; seq <= segment.to; seq++) groupOf.delete(seq);
         },
-        saveIndex: (index) => fenced((session) => bulk(c.meta, [metaPut('index', index)], session)),
+        saveIndex: (index) => fenced((session) => bulk(collections.meta, [metaPut('index', index)], session)),
         // The documents at `seqs` written again as the entries are now (a scrub stripped them).
         async scrub(seqs, { entriesBetween }) {
           const ops = [];
@@ -552,7 +600,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
             const held = entriesBetween(seqs[i], seqs[i]);
             if (held.length === 1) ops.push(row(held[0], groupOf.get(seqs[i]) ?? { first: seqs[i], last: seqs[i] }));
           }
-          if (ops.length > 0) await fenced((session) => bulk(c.log, ops, session));
+          if (ops.length > 0) await fenced((session) => bulk(collections.log, ops, session));
         },
       };
     })();
@@ -578,8 +626,11 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const puts = batch.kv?.put;
       if (puts !== undefined) {
         for (let i = 0; i < puts.length; i++) {
-          const [ns, key, value] = puts[i];
-          kvPuts.push(put(keyOf([p, ns, key]), { p, ns, key, v: String(value) }));
+          const kvPut = puts[i];
+          const ns = kvPut[0];
+          const key = kvPut[1];
+          const value = kvPut[2];
+          kvPuts.push(put(keyOf([path, ns, key]), { p: path, ns, key, v: `${value}` }));
         }
       }
       const rows = batch.records;
@@ -590,33 +641,38 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           const makes = rowOf.pieces?.put;
           if (makes !== undefined) {
             for (let k = 0; k < makes.length; k++) {
-              made.push(put(keyOf([p, id, makes[k][0]]), { p, id, name: makes[k][0], t: makes[k][1] }));
+              made.push(put(keyOf([path, id, makes[k][0]]), { p: path, id, name: makes[k][0], t: makes[k][1] }));
             }
           }
-          const t = rowOf.stored !== undefined ? JSON.stringify(rowOf.stored) : rowOf.text;
-          recordOps.push(put(keyOf([p, id]), { p, id, t, w: writer }));
+          const text = rowOf.stored !== undefined ? JSON.stringify(rowOf.stored) : rowOf.text;
+          recordOps.push(put(keyOf([path, id]), { p: path, id, t: text, w: writer }));
           const drops = rowOf.pieces?.remove;
-          if (drops !== undefined) for (let k = 0; k < drops.length; k++) dropped.push(del(keyOf([p, id, drops[k]])));
+          if (drops !== undefined) {
+            for (let k = 0; k < drops.length; k++) dropped.push(deleteOf(keyOf([path, id, drops[k]])));
+          }
         }
       }
       const removed = batch.remove;
       if (removed !== undefined) {
         for (let i = 0; i < removed.length; i++) {
-          const key = keyOf([p, removed[i]]);
-          recordOps.push(del(key));
+          const key = keyOf([path, removed[i]]);
+          recordOps.push(deleteOf(key));
           removedKeys.push(key);
         }
       }
       const copiesPut = batch.copies?.put;
       if (copiesPut !== undefined) {
         for (let i = 0; i < copiesPut.length; i++) {
-          const [tag, id, text] = copiesPut[i];
-          copied.push(put(keyOf([p, tag, id]), { p, tag, id, t: text }));
+          const copy = copiesPut[i];
+          const tag = copy[0];
+          const id = copy[1];
+          const text = copy[2];
+          copied.push(put(keyOf([path, tag, id]), { p: path, tag, id, t: text }));
         }
       }
       const removals = batch.kv?.remove;
       if (removals !== undefined) {
-        for (let i = 0; i < removals.length; i++) kvDrops.push(del(keyOf([p, removals[i][0], removals[i][1]])));
+        for (let i = 0; i < removals.length; i++) kvDrops.push(deleteOf(keyOf([path, removals[i][0], removals[i][1]])));
       }
       if (kvPuts.length + made.length + recordOps.length + dropped.length + copied.length + kvDrops.length === 0) {
         return;
@@ -625,14 +681,16 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // The tags' copies before the records they keep the past of (a crash between leaves a copy, never a
         // changed record without one — the files engine's order), the pieces a record makes before it, the ones
         // it drops after.
-        await bulk(c.kv, kvPuts, session);
-        await bulk(c.copies, copied, session);
-        await bulk(c.pieces, made, session);
-        await bulk(c.records, recordOps, session);
-        await bulk(c.pieces, dropped, session);
-        await bulk(c.kv, kvDrops, session);
+        await bulk(collections.kv, kvPuts, session);
+        await bulk(collections.copies, copied, session);
+        await bulk(collections.pieces, made, session);
+        await bulk(collections.records, recordOps, session);
+        await bulk(collections.pieces, dropped, session);
+        await bulk(collections.kv, kvDrops, session);
       });
-      if (listening > 0) for (let i = 0; i < removedKeys.length; i++) deleted.add(removedKeys[i]);
+      if (listening > 0) {
+        for (let i = 0; i < removedKeys.length; i++) deleted.add(removedKeys[i]);
+      }
     };
 
     // What another instance over the same database wrote — `{ records: [id] }`
@@ -648,43 +706,42 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     // open until the shared log.
     const subscribe = (listener) => {
       // `["<p>",` — what every key of this path's records begins with.
-      const prefix = `${keyOf([p]).slice(0, -1)},`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const prefix = `${keyOf([path]).slice(0, -1)},`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const pipeline = [
         {
           $match: {
-            $or: [{ 'fullDocument.p': p }, { operationType: 'delete', 'documentKey._id': { $regex: `^${prefix}` } }],
+            $or: [{ 'fullDocument.p': path }, { operationType: 'delete', 'documentKey._id': { $regex: `^${prefix}` } }],
           },
         },
         { $project: { 'fullDocument.t': 0 } },
       ];
-      const stream = c.records.watch(pipeline, { fullDocument: 'updateLookup' });
-      let stopped = false;
+      const stream = collections.records.watch(pipeline, { fullDocument: 'updateLookup' });
+      let isStopped = false;
       const over = () => {
-        if (stopped) return false;
-        stopped = true;
+        if (isStopped) return false;
+        isStopped = true;
         if (--listening === 0) deleted.clear();
         return true;
       };
       const ended = (error) => {
         if (!over()) return;
-        try {
-          stream.close()?.catch?.(() => {});
-        } catch {
-          // Closed already.
-        }
-        listener({ p, error });
+        closeQuietly(stream);
+        listener({ p: path, error });
       };
       stream.on('change', (event) => {
         const parts = partsOf(event.documentKey?._id);
-        if (parts === null || parts[0] !== p || parts.length !== 2) return;
+        if (parts === null || parts[0] !== path || parts.length !== 2) return;
         if (event.operationType === 'delete') {
           if (deleted.delete(event.documentKey._id)) return;
         } else if (event.fullDocument?.w === writer) return;
-        listener({ p, records: [parts[1]] });
+        listener({ p: path, records: [parts[1]] });
       });
       stream.on('error', (error) => ended(error));
-      stream.on('close', () => ended(new Error(`the change stream on ${p} closed`)));
-      stream.on('end', () => ended(new Error(`the change stream on ${p} ended`)));
+      // A stream that ends on its own is the follow lost, said with syncom's code (the core wraps it the same).
+      const streamOver = (reason) =>
+        new SyncomError(`The change stream on ${path} ${reason}`, { code: 'ALX_ERR_FOLLOW_LOST', path, reason });
+      stream.on('close', () => ended(streamOver('closed')));
+      stream.on('end', () => ended(streamOver('ended')));
       listening++;
       return () => {
         if (over()) stream.close()?.catch?.(() => {});
@@ -698,15 +755,15 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // A path never leased: the document is made with an expiry on this
         // clock — the one round trip the client's clock is trusted for — and
         // set on the server's at once.
-        await locks.insertOne({ _id: p, owner: mine, gen: 1, expires: new Date(Date.now() + staleAfter) });
-        await locks.updateOne({ _id: p, owner: mine }, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
+        await locks.insertOne({ _id: path, owner: mine, gen: 1, expires: new Date(Date.now() + staleAfter) });
+        await locks.updateOne({ _id: path, owner: mine }, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
         return { gen: 1 };
       } catch (error) {
         if (!isDuplicate(error)) throw error;
       }
       // Leased before: taken once the server says it lapsed, the generation one up.
       const taken = await locks.findOneAndUpdate(
-        { _id: p, $expr: { $lt: ['$expires', '$$NOW'] } },
+        { _id: path, $expr: { $lt: ['$expires', '$$NOW'] } },
         [
           {
             $set: {
@@ -725,7 +782,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
 
     // The lease: one document per path, this instance's while it renews it
     // every third of `staleAfter` on the server's clock; a lapsed one is
-    // taken over, a live one is LOCKED (at once, or after `timeout` under
+    // taken over, a live one is ALX_ERR_LOCKED (at once, or after `timeout` under
     // 'wait'). A renewal that fails is tried again every `poll` ms while two
     // thirds of `staleAfter` are left since the last one that landed, then
     // given up as lost; lost — taken by another instance, or given up —
@@ -738,25 +795,27 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       poll = 100,
       timeout = Infinity,
       onLost = null,
+      signal = null,
     }) => {
       await ensure();
       const mine = token();
-      const deadline = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+      const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
       let held = null;
       for (;;) {
         held = await take(mine, staleAfter);
         if (held !== null) break;
-        if (mode === 'fail') throw locked(p);
-        if (Date.now() >= deadline) throw locked(p, `is still leased after ${timeout} ms`);
+        if (mode === 'fail') throw locked(path);
+        if (Date.now() >= deadlineMs) throw locked(path, `is still leased after ${timeout} ms`);
+        if (signal?.aborted) throw signal.reason;
         await sleep(poll);
       }
       const generation = held.gen;
       owner = mine;
       gen = generation;
-      let holding = true;
+      let isHolding = true;
       let retry = null;
-      let renewing = false;
-      let late = false;
+      let isRenewingLease = false;
+      let isLate = false;
       // When the last renewal landed, on this clock: what `expiresAt` and the retries count from.
       let lastRenewed = Date.now();
       // The third kept back: a renewal that keeps failing is given up while the lease is still live.
@@ -766,8 +825,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         for (const listener of listeners) listener(event);
       };
       const lost = (error) => {
-        if (!holding) return;
-        holding = false;
+        if (!isHolding) return;
+        isHolding = false;
         leases.delete(mine);
         arm();
         if (retry !== null) clearTimeout(retry);
@@ -775,37 +834,40 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       };
       const renewed = () => {
         lastRenewed = Date.now();
-        late = false;
+        isLate = false;
         tell({ state: 'renewed' });
       };
       const renew = async () => {
-        if (!holding || renewing) return;
-        renewing = true;
+        if (!isHolding || isRenewingLease) return;
+        isRenewingLease = true;
         try {
-          const result = await locks.updateOne({ _id: p, owner: mine, gen: generation }, [
+          const result = await locks.updateOne({ _id: path, owner: mine, gen: generation }, [
             { $set: { expires: { $add: ['$$NOW', staleAfter] } } },
           ]);
-          if (result.matchedCount === 0) return void lost(new Error(`the lease on ${p} was taken by another instance`));
+          if (result.matchedCount === 0) {
+            const message = `The lease on ${path} was taken by another instance`;
+            return void lost(new SyncomError(message, { code: 'ALX_ERR_LEASE_LOST', path, reason: 'taken' }));
+          }
           renewed();
         } catch (error) {
           if (Date.now() >= lastRenewed + staleAfter - margin) return void lost(error);
-          if (!late) {
-            late = true;
+          if (!isLate) {
+            isLate = true;
             tell({ state: 'late', error });
           }
           retry = setTimeout(renew, poll);
           retry.unref?.();
         } finally {
-          renewing = false;
+          isRenewingLease = false;
         }
       };
       leases.set(mine, {
-        p,
+        p: path,
         owner: mine,
         gen: generation,
         staleAfter,
         margin,
-        ready: () => holding && !renewing,
+        ready: () => isHolding && !isRenewingLease,
         renewed,
         renew,
       });
@@ -814,20 +876,20 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         gen: generation,
         /** When the lease lapses unless renewed, on this clock; null once it is let go or lost. */
         get expiresAt() {
-          return holding ? lastRenewed + staleAfter : null;
+          return isHolding ? lastRenewed + staleAfter : null;
         },
         subscribe(listener) {
           listeners.add(listener);
           return () => listeners.delete(listener);
         },
         async release() {
-          if (!holding) return;
-          holding = false;
+          if (!isHolding) return;
+          isHolding = false;
           leases.delete(mine);
           arm();
           if (retry !== null) clearTimeout(retry);
           // The document stays, lapsed: the generation counts on from it, so a later holder is a newer one.
-          await locks.updateOne({ _id: p, owner: mine, gen: generation }, { $set: { expires: new Date(0) } });
+          await locks.updateOne({ _id: path, owner: mine, gen: generation }, { $set: { expires: new Date(0) } });
         },
       };
     };
@@ -838,10 +900,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       async load() {
         const head = await meta('catalog');
         if (head === null || typeof head !== 'object') return null;
-        const docs = await many(c.catalog, { p }, { projection: { _id: 0, id: 1, row: 1 } });
+        const docs = await many(collections.catalog, { p: path }, { projection: { _id: 0, id: 1, row: 1 } });
         const rows = [];
         for (let i = 0; i < docs.length; i++) {
-          let row;
+          let row = null;
           try {
             row = JSON.parse(docs[i].row);
           } catch (error) {
@@ -857,22 +919,28 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         fenced(async (session) => {
           const ops = [];
           if (whole) {
-            ops.push({ deleteMany: { filter: { p, ...fence() } } });
+            ops.push({ deleteMany: { filter: { p: path, ...fence() } } });
             const rows = all();
             for (let i = 0; i < rows.length; i++) {
-              ops.push(put(keyOf([p, rows[i][0]]), { p, id: rows[i][0], row: JSON.stringify(rows[i][1]) }));
+              ops.push(put(keyOf([path, rows[i][0]]), { p: path, id: rows[i][0], row: JSON.stringify(rows[i][1]) }));
             }
           } else {
-            for (const [id, row] of changed) {
-              ops.push(row === null ? del(keyOf([p, id])) : put(keyOf([p, id]), { p, id, row: JSON.stringify(row) }));
+            for (const entry of changed) {
+              const id = entry[0];
+              const row = entry[1];
+              ops.push(
+                row === null
+                  ? deleteOf(keyOf([path, id]))
+                  : put(keyOf([path, id]), { p: path, id, row: JSON.stringify(row) }),
+              );
             }
           }
-          await bulk(c.catalog, ops, session);
-          await bulk(c.meta, [metaPut('catalog', { indexes, stamp })], session);
+          await bulk(collections.catalog, ops, session);
+          await bulk(collections.meta, [metaPut('catalog', { indexes, stamp })], session);
         }),
     };
     const engineDb = {
-      path: p,
+      path,
       capabilities,
       kv,
       records,
@@ -902,7 +970,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     remove: (path) =>
       within(async (session) => {
         for (let i = 0; i < COLLECTIONS.length; i++) {
-          await bulk(c[COLLECTIONS[i]], [{ deleteMany: { filter: { p: path } } }], session);
+          await bulk(collections[COLLECTIONS[i]], [{ deleteMany: { filter: { p: path } } }], session);
         }
         await locks.deleteOne({ _id: path }, session === undefined ? {} : { session });
       }),
@@ -916,4 +984,4 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   });
 };
 
-module.exports = { mongoEngine, mongoSharedLog };
+module.exports = { mongoSharedLog, mongoEngine };

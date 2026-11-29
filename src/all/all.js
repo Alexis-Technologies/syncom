@@ -53,6 +53,13 @@ const withAll = (given = []) => {
   return plugins;
 };
 
+const createDatabase = (options) => new Database(options);
+
+const applyOp = (entry, op, limits = null) =>
+  core.applyOp(entry, op, { ...limits, plugins: limits?.plugins ?? registry });
+
+const mergeEntry = (a, b, limits = null) => core.mergeEntry(a, b, { ...limits, plugins: limits?.plugins ?? registry });
+
 class Database extends core.Database {
   constructor(options = {}) {
     super(
@@ -60,11 +67,6 @@ class Database extends core.Database {
     );
   }
 }
-
-const createDatabase = (options) => new Database(options);
-const applyOp = (entry, op, limits = null) =>
-  core.applyOp(entry, op, { ...limits, plugins: limits?.plugins ?? registry });
-const mergeEntry = (a, b, limits = null) => core.mergeEntry(a, b, { ...limits, plugins: limits?.plugins ?? registry });
 
 module.exports = {
   ...require('../index.js'),

@@ -42,7 +42,7 @@ and tree rules), `reference/versions.md` (versions, tags, patches, undo and bran
   never a page of bullets. A table only for a real comparison. At most a couple of em dashes per page.
 - **Internals only when they explain behaviour.** If the reader cannot predict what happens without knowing a
   mechanism, explain the mechanism (with a figure when it moves); otherwise leave it to the reference.
-- **Error codes** appear where the reader handles them ("a second open rejects with `LOCKED`"), never as a
+- **Error codes** appear where the reader handles them ("a second open rejects with `ALX_ERR_LOCKED`"), never as a
   catalogue. The catalogue is `reference/api.md#syncomerror`.
 - **Be honest about trade-offs.** A "Limitations" or "When not to use this" section is welcome. Never claim a
   number nobody measured; link `/guide/benchmarks` for measured ones.
@@ -110,8 +110,9 @@ write. `tests/package/docs-examples.test.js` runs every file from an empty tempo
 `path` under the temporary working directory; close every database and server so the process exits.
 A file that needs what Node lacks (OPFS, a SharedWorker, WebRTC, a real cloud service) starts with
 `// docs-examples: browser-only (<reason>)` and is only parsed — keep those few, and run its logic in Node
-where a stand-in exists (`fake-indexeddb`, the memory engine, `@alexify/syncom/testing`'s link). Shell
-commands, JSON and type-only snippets stay inline.
+where a stand-in exists (`fake-indexeddb`, the memory engine, `@alexify/syncom/testing`'s link). One that elects
+through `navigator.locks` starts with `// docs-examples: web-locks (<reason>)`: Node.js 24.0.0 has no Web Locks, so
+it is parsed alone there and runs on a Node that has them. Shell commands, JSON and type-only snippets stay inline.
 
 ### Figures and live demos
 
@@ -135,7 +136,7 @@ generated (`pnpm docs:llms`) from the sidebar and the frontmatter — never edit
 Pages that describe a contract keep in step with its code: `docs/guide/replication.md`,
 `docs/guide/sync-protocol.md` and `docs/guide/replication-websocket.md` with `src/sync/manager.js` and
 `src/sync/hosting.js`; `docs/reference/wire.md` is the byte-level reference (slots, codes, payloads, the
-signed header, the log and record files, the procedures, the bounds): a change to `packOps`, `wellFormed`,
+signed header, the log and record files, the procedures, the bounds): a change to `packOps`, `isWellFormed`,
 `signedMessage`, a file format, a procedure or a bound lands with its row there — `docs/reference/events.md`
 and `docs/guide/hooks.md` with the hook and event surface of `src/commit.js`, `src/apply.js`,
 `src/bootstrap.js`, `src/database.js` and `src/sync/manager.js`, `docs/guide/schema.md` with `src/schema/`

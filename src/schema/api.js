@@ -6,7 +6,7 @@
 // lends (src/database.js #lend). The core applies the definitions; nothing
 // here reaches the storage's state but through `core`.
 
-const { SyncomError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
 const { isPlainObject, deepEqual } = require('../shape.js');
 const { compose } = require('../compose.js');
 const { project } = require('./entity.js');
@@ -25,12 +25,12 @@ const loadVersion = async ({ db, logger, hash: sha256 }, { version, snapshot, ah
   let stored = null;
   const text = await db.kv.get('', SCHEMA_FILE);
   if (text !== null) {
-    let raw;
+    let raw = null;
     try {
       raw = JSON.parse(text);
     } catch (error) {
       const message = `${SCHEMA_FILE} is unreadable (${error.message}); restore it or remove the directory`;
-      throw new SyncomError('CORRUPT', message, { cause: error });
+      throw new SyncomError(message, { code: 'ALX_ERR_CORRUPT', cause: error });
     }
     if (isPlainObject(raw) && Number.isInteger(raw.version)) {
       stored = { version: raw.version, hash: typeof raw.hash === 'string' ? raw.hash : null, migrated: raw.migrated };
@@ -44,8 +44,8 @@ const loadVersion = async ({ db, logger, hash: sha256 }, { version, snapshot, ah
     logger[stored.version > version ? 'warn' : 'info']({ event, from: stored.version, to: version });
     if (stored.version > version && ahead === 'hold') {
       throw new SyncomError(
-        'DOWNGRADE',
         `Schema version ${version} is below the ${stored.version} this directory ran; ahead 'hold' cannot downgrade`,
+        { code: 'ALX_ERR_DOWNGRADE' },
       );
     }
   }
@@ -63,6 +63,7 @@ const entityNames = (entities) => {
   if (!Array.isArray(entities)) return undefined;
   const names = new Set();
   for (let i = 0; i < entities.length; i++) {
+    if (!(i in entities)) continue; // a hole, skipped as the `every` this loop replaced skipped it
     if (typeof entities[i] !== 'string') return undefined;
     names.add(entities[i]);
   }
@@ -74,7 +75,7 @@ const same = (a, b) => a === b || deepEqual(a, b);
 
 // Whether `value` is what a field reading `held` could read as: a number where a counter was, a string a text,
 // an array a set, a list or a tree. A value of another type is laid as a register.
-const fits = (held, value) =>
+const isFit = (held, value) =>
   typeof value === typeof held &&
   Array.isArray(value) === Array.isArray(held) &&
   (typeof value !== 'number' || Number.isFinite(value));
@@ -128,20 +129,20 @@ const migrateRecord = async (core, id, entry, options, result = null) => {
     if (kind !== undefined && kind !== 'register' && !parents.has(name)) renamable.push([name, kind]);
   }
   const data = {};
-  let wrote = false;
+  let hasWritten = false;
   const laid = [];
   const keys = Object.keys(view);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     const value = view[key];
     if (value === undefined) continue;
-    const held = Object.hasOwn(raw, key);
-    if (held && same(raw[key], value)) continue;
+    const hasKey = Object.hasOwn(raw, key);
+    if (hasKey && same(raw[key], value)) continue;
     let kind = 'register';
     let from = null;
-    if (held) {
+    if (hasKey) {
       const was = core.kindOf(entry, key);
-      if (was !== undefined && was !== 'register' && !parents.has(key) && fits(raw[key], value)) kind = was;
+      if (was !== undefined && was !== 'register' && !parents.has(key) && isFit(raw[key], value)) kind = was;
     } else {
       // A new name that reads exactly as a removed one did is that field renamed: its kind comes along.
       for (let j = 0; j < renamable.length; j++) {
@@ -154,19 +155,19 @@ const migrateRecord = async (core, id, entry, options, result = null) => {
     }
     if (kind === 'register') {
       data[key] = value;
-      wrote = true;
+      hasWritten = true;
       continue;
     }
     // A set, a list, a text or a tree that reads empty is laid by no op: the field is left out, as one never
     // written (a register in its place would refuse the kind's next op on this record alone).
     const ops = layOf(plugins, kind, key, value, from);
-    if (held || ops.length > 0) unset.push(key);
+    if (hasKey || ops.length > 0) unset.push(key);
     for (let j = 0; j < ops.length; j++) laid.push(ops[j]);
     if (ops.length > 0 && result !== null) result[`${kind}s`] = (result[`${kind}s`] ?? 0) + 1;
   }
   const payload = {};
   if (unset.length > 0) payload.value = unset;
-  if (wrote) payload.data = data;
+  if (hasWritten) payload.data = data;
   await core.commit('version', id, payload, options);
   for (let i = 0; i < laid.length; i++) await core.commit(laid[i][0], id, laid[i][1], options);
 };
@@ -180,10 +181,10 @@ const migrateRecord = async (core, id, entry, options, result = null) => {
  * laid again.
  */
 const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
-  if (core.version === null) throw new TypeError('migrate() needs createDatabase({ schema })');
+  if (core.version === null) throw new ArgumentError('migrate() needs createDatabase({ schema })');
   const names = entityNames(entities);
-  if (names === undefined) throw new TypeError('migrate({ entities }) takes an array of entity names');
-  if (!Number.isInteger(batch) || batch < 1) throw new TypeError('migrate({ batch }) takes a positive integer');
+  if (names === undefined) throw new ArgumentError('migrate({ entities }) takes an array of entity names');
+  if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('migrate({ batch }) takes a positive integer');
   const result = { migrated: 0, counters: 0, sets: 0, lists: 0, texts: 0, trees: 0 };
   const due = (entry) =>
     entry !== null &&
@@ -218,11 +219,11 @@ const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
 /** Runs an entity's validator as a write would and resolves to its value; writes nothing. */
 const check = async (core, entity, data) => {
   const def = core.entities.get(entity);
-  if (!def) throw new TypeError(`Unknown entity ${entity}`);
-  if (!isPlainObject(data)) throw new TypeError('check() takes a plain object');
+  if (!def) throw new ArgumentError(`Unknown entity ${entity}`);
+  if (!isPlainObject(data)) throw new ArgumentError('check() takes a plain object');
   if (!def.validator) return data;
   const id = def.idField !== false && typeof data[def.idField] === 'string' ? data[def.idField] : null;
   return def.validator(project(def, id, data));
 };
 
-module.exports = { SCHEMA_FILE, loadVersion, migrate, migrateRecord, check };
+module.exports = { SCHEMA_FILE, loadVersion, migrateRecord, migrate, check };

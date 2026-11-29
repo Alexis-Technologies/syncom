@@ -9,17 +9,17 @@ A database runs work you did not call directly: it replays its log at open, appl
 catalog in the background, and calls your event listeners. When something goes wrong there, no promise of yours
 rejects, so syncom writes a log line instead. Every line is one object whose `event` field names what happened,
 such as `{ event: 'listener.error', name: 'change', err }`, and you choose where the lines go with the `logger`
-option of `createDatabase()`: the console (the default), a pino-shaped logger, or nowhere.
+option of `createDatabase()`: the console (the default, `warn` and `error` alone), a pino-shaped logger, or nowhere.
 
 ## See what the database logs
 
-Without a `logger` option, lines go to `console`:
+Without a `logger` option, the console hears what matters, `warn` and `error`, and nothing routine. Give it the
+console itself to see every level:
 
 <<< @/examples/logger.mjs#default
 
-Both lines above are routine, logged at `debug` the first time a database opens. The console prints every level,
-so in development you see everything; give the database a logger with levels to keep production logs to what
-matters.
+Both lines above are routine, logged at `debug` the first time a database opens. A logger you give hears every
+level and filters by its own; give the database one with levels to keep production logs to what matters.
 
 ## Send logs to pino
 
@@ -65,7 +65,7 @@ everywhere:
 - `debug`: routine work, such as `catalog.rebuild` or `log.epoch.new`.
 
 Many `error` and `warn` lines have a matching `error` event on the database or its sync manager carrying a `code`
-(`UNPERSISTED`, `OP_INVALID`, `SKEW`…). Handle those in code with `db.on('error', …)`, and use the log for what an
+(`ALX_ERR_UNPERSISTED`, `ALX_ERR_OP_INVALID`, `ALX_ERR_SKEW`…). Handle those in code with `db.on('error', …)`, and use the log for what an
 operator reads. Every event name, its level and its fields are in the
 [log events table](../reference/telemetry#log-events).
 

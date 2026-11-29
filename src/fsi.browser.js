@@ -49,8 +49,14 @@ const write = (dir, filename, content) =>
   withDir(dir, async (dirHandle) => {
     const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
     const writable = await fileHandle.createWritable();
-    await writable.write(content);
-    await writable.close();
+    try {
+      await writable.write(content);
+      await writable.close();
+    } catch (error) {
+      // A write refused (the quota, a state error) leaves no swap file behind it held open.
+      await writable.abort().catch(() => {});
+      throw error;
+    }
   });
 
 // "Not there" is a `NotFoundError`, a name OPFS refuses (`TypeError`) or a
@@ -84,10 +90,13 @@ const remove = (dir, filename) =>
 const list = (dir) =>
   withDir(dir, async (dirHandle) => {
     const names = [];
-    for await (const [name, handle] of dirHandle.entries()) {
+    for await (const entry of dirHandle.entries()) {
+      const name = entry[0];
+      const handle = entry[1];
       if (handle.kind === 'file') names.push(name);
     }
-    return names.sort();
+    names.sort();
+    return names;
   });
 
 module.exports = { read, write, exists, remove, list };

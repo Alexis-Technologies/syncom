@@ -15,20 +15,25 @@
 // go and `request()` asks for it again — an instance that could not open as
 // the leader steps aside and comes back. Two leaders at once never write at once: the database's own
 // lock is the last word, and a claimant it refuses tries again. A
-// `follower` never leads (a tab beside a SharedWorker that does). No requires.
+// `follower` never leads (a tab beside a SharedWorker that does). Requires argument-errors.js and random.js only.
+
+const { ArgumentError } = require('../argument-errors.js');
+const { randomText } = require('../random.js');
 
 const DEFAULT_HEARTBEAT = 1000;
 const DEFAULT_MISSES = 3;
 
-const randomToken = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+const randomToken = () => `${Date.now().toString(36)}${randomText(8)}`;
 
 const listen = (channel, listener) => {
   if (typeof channel.addEventListener === 'function') {
     channel.addEventListener('message', listener);
     return () => channel.removeEventListener?.('message', listener);
   }
+  // A channel without addEventListener takes its one handler as `onmessage`, which also starts a port.
   channel.onmessage = listener;
   return () => {
+    // The same fallback: only the handler this listen set is taken off.
     if (channel.onmessage === listener) channel.onmessage = null;
   };
 };
@@ -49,29 +54,30 @@ const elect = ({
   misses = DEFAULT_MISSES,
   token = randomToken(),
 } = {}) => {
-  if (typeof name !== 'string' || name.length === 0) throw new TypeError('elect(): name is required');
-  if (!Number.isFinite(heartbeat) || heartbeat <= 0) {
-    throw new TypeError('elect(): heartbeat must be a positive number');
+  if (typeof name !== 'string' || name.length === 0) throw new ArgumentError('elect(): name is required');
+  // A timer takes 2^31 − 1 ms at most: past it Node fires after 1 ms.
+  if (!Number.isFinite(heartbeat) || heartbeat <= 0 || heartbeat > 2 ** 31 - 1) {
+    throw new ArgumentError('elect(): heartbeat must be a positive number, 2^31 − 1 at most');
   }
-  if (!Number.isInteger(misses) || misses < 1) throw new TypeError('elect(): misses must be a positive integer');
-  if (typeof follower !== 'boolean') throw new TypeError('elect(): follower must be a boolean');
-  let leader = false;
-  let released = false;
+  if (!Number.isInteger(misses) || misses < 1) throw new ArgumentError('elect(): misses must be a positive integer');
+  if (typeof follower !== 'boolean') throw new ArgumentError('elect(): follower must be a boolean');
+  let isLeader = false;
+  let isReleased = false;
   const leads = new Set();
   const lost = new Set();
   const granted = () => {
-    leader = true;
+    isLeader = true;
     for (const listener of leads) listener();
   };
   const taken = () => {
-    leader = false;
+    isLeader = false;
     for (const listener of lost) listener();
   };
   const result = {
     token,
     mode: 'alone',
     get leader() {
-      return leader;
+      return isLeader;
     },
     onLead(listener) {
       leads.add(listener);
@@ -82,14 +88,14 @@ const elect = ({
       return () => lost.delete(listener);
     },
     yield() {
-      leader = false;
+      isLeader = false;
     },
     request() {
-      if (!released && !leader) granted();
+      if (!isReleased && !isLeader) granted();
     },
     release() {
-      released = true;
-      leader = false;
+      isReleased = true;
+      isLeader = false;
     },
   };
 
@@ -103,48 +109,47 @@ const elect = ({
     result.mode = 'locks';
     // `wanted`: whether a grant is to be kept when it comes; `pending`: a request in flight; `free` lets the held
     // grant go. A yield before the grant lets the lock go the moment it is granted.
-    let wanted = true;
-    let pending = false;
+    let isWanted = true;
+    let isPending = false;
     let free = null;
     const request = () => {
-      wanted = true;
-      if (released || pending || leader) return;
-      pending = true;
-      const held = new Promise((resolve) => {
-        free = resolve;
-      });
+      isWanted = true;
+      if (isReleased || isPending || isLeader) return;
+      isPending = true;
+      const held = Promise.withResolvers();
+      free = held.resolve;
       locks
         .request(name, { mode: 'exclusive' }, () => {
-          pending = false;
-          if (released || !wanted) return undefined;
+          isPending = false;
+          if (isReleased || !isWanted) return undefined;
           granted();
-          return held;
+          return held.promise;
         })
         .catch(() => {
           // The request was aborted — the lock stolen from under a holder: a loss, said; before a grant, nothing.
-          pending = false;
-          if (leader) taken();
+          isPending = false;
+          if (isLeader) taken();
         });
     };
     result.yield = () => {
-      wanted = false;
-      if (leader) {
-        leader = false;
+      isWanted = false;
+      if (isLeader) {
+        isLeader = false;
         free?.();
       }
     };
     result.request = request;
     result.release = () => {
-      released = true;
-      wanted = false;
-      leader = false;
+      isReleased = true;
+      isWanted = false;
+      isLeader = false;
       free?.();
     };
     // The first request a microtask later: a free lock may be granted inside `request()` (Node's `navigator.locks`
     // does), and `onLead` attached right after `elect()` must hear that grant. A yield or a release in the same tick
     // stands: nothing is asked.
     queueMicrotask(() => {
-      if (wanted) request();
+      if (isWanted) request();
     });
     return result;
   }
@@ -152,11 +157,13 @@ const elect = ({
   if (channel !== null && typeof channel?.postMessage === 'function') {
     result.mode = 'heartbeat';
     let lastLead = 0;
-    let rival = false;
-    let suspended = false;
-    const say = (t) => {
+    let hasRival = false;
+    let isSuspended = false;
+    const say = (kind) => {
       try {
-        channel.postMessage({ syncom: name, t, token });
+        // A BroadcastChannel's postMessage takes no target origin.
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin
+        channel.postMessage({ syncom: name, t: kind, token });
       } catch {
         // A closed channel: the next beat tells.
       }
@@ -167,47 +174,47 @@ const elect = ({
       if (message.t === 'lead') {
         lastLead = Date.now();
         // Two leaders — the smaller token stays; this one yields, and claims again once the other goes quiet.
-        if (leader && message.token < token) taken();
+        if (isLeader && message.token < token) taken();
       } else if (message.t === 'claim') {
-        if (leader) say('lead');
-        else if (message.token < token) rival = true;
+        if (isLeader) say('lead');
+        else if (message.token < token) hasRival = true;
       } else if (message.t === 'bye') {
         // The leader left: a claim round — every candidate says so, and the smallest token leads at the next beat.
         lastLead = 0;
-        if (!leader && !suspended) say('claim');
+        if (!isLeader && !isSuspended) say('claim');
       }
     };
     const unlisten = listen(channel, hear);
     const tick = () => {
-      if (released) return;
-      if (leader) return void say('lead');
-      if (!suspended && Date.now() - lastLead >= misses * heartbeat && !rival) {
+      if (isReleased) return;
+      if (isLeader) return void say('lead');
+      if (!isSuspended && Date.now() - lastLead >= misses * heartbeat && !hasRival) {
         say('lead');
         granted();
       }
-      rival = false;
+      hasRival = false;
     };
     say('claim');
     lastLead = Date.now() - (misses - 1) * heartbeat;
     const timer = setInterval(tick, heartbeat);
     result.yield = () => {
-      suspended = true;
-      if (leader) {
-        leader = false;
+      isSuspended = true;
+      if (isLeader) {
+        isLeader = false;
         say('bye');
       }
     };
     result.request = () => {
-      if (released || leader) return;
-      suspended = false;
+      if (isReleased || isLeader) return;
+      isSuspended = false;
       lastLead = Date.now();
       say('claim');
     };
     result.release = () => {
-      released = true;
+      isReleased = true;
       clearInterval(timer);
-      if (leader) say('bye');
-      leader = false;
+      if (isLeader) say('bye');
+      isLeader = false;
       unlisten();
     };
     return result;
@@ -219,4 +226,4 @@ const elect = ({
   return result;
 };
 
-module.exports = { elect, DEFAULT_HEARTBEAT, DEFAULT_MISSES };
+module.exports = { DEFAULT_HEARTBEAT, DEFAULT_MISSES, elect };

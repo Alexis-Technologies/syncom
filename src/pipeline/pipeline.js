@@ -14,7 +14,7 @@
 // source is handed over once (`rebuilt`) — a replay or a rebuild PAGE ids
 // per batch, one transaction each, the checkpoint written after the last
 // page. A handler that throws stops the pipeline BEFORE the turn: the
-// checkpoint stays, the database's `error` event carries PIPELINE_FAILED,
+// checkpoint stays, the database's `error` event carries ALX_ERR_PIPELINE_FAILED,
 // and `start()` hands the turn over again — a turn is never skipped. A turn
 // that comes while another is handled joins the one waiting (the ids each
 // once, the changes in order, the newer position), up to PAGE ids: the
@@ -27,9 +27,9 @@
 // the one that loses the lead. Requires symbols.js, engine.js, errors.js and
 // hooks.js only.
 
-const { SOURCE, DB } = require('../symbols.js');
+const { SOURCE, DB, LISTEN } = require('../symbols.js');
 const { kvNamespace } = require('../engine.js');
-const { SyncomError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 
 const NAMESPACE = 'pipeline';
@@ -64,28 +64,28 @@ const bind = (db) => {
  * answers, `db` its instance) it runs where this instance leads.
  */
 const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
-  if (!isDatabase(db)) throw new TypeError('createPipeline() takes a database');
+  if (!isDatabase(db)) throw new ArgumentError('createPipeline() takes a database');
   if (typeof name !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,100}$/.test(name)) {
-    throw new TypeError('createPipeline() takes a name: letters, digits, _ . -');
+    throw new ArgumentError('createPipeline() takes a name: letters, digits, _ . -');
   }
   if (typeof source !== 'string' || source.length === 0) {
-    throw new TypeError('createPipeline() takes a source collection');
+    throw new ArgumentError('createPipeline() takes a source collection');
   }
-  if (typeof handler !== 'function') throw new TypeError('createPipeline() takes a handler');
+  if (typeof handler !== 'function') throw new ArgumentError('createPipeline() takes a handler');
   if (leader !== null && !isLeader(leader)) {
-    throw new TypeError('createPipeline(): leader is what openShared() answers (live, isLeader)');
+    throw new ArgumentError('createPipeline(): leader is what openShared() answers (live, isLeader)');
   }
-  if (leader !== null && leader.db !== db) throw new TypeError('createPipeline(): db is leader.db, its instance');
+  if (leader !== null && leader.db !== db) throw new ArgumentError('createPipeline(): db is leader.db, its instance');
   // Without `leader` the database given, bound once; with it the leading instance, bound at every change of it.
   const own = leader === null ? bind(db) : null;
   const queue = [];
   let running = null;
-  let stopped = true;
+  let isStopped = true;
   let checkpoint = null;
-  let rebuilt = false;
+  let isRebuilt = false;
   // The binding followed now, or null; the handle's live subscription.
   let bound = null;
-  let off = null;
+  let unsubscribe = null;
   const waiters = [];
   const errors = [];
 
@@ -110,17 +110,19 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     binding.listener = null;
     if (bound === binding) bound = null;
     let kept = 0;
-    for (let i = 0; i < queue.length; i++) if (queue[i].binding !== binding) queue[kept++] = queue[i];
+    for (let i = 0; i < queue.length; i++) {
+      if (queue[i].binding !== binding) queue[kept++] = queue[i];
+    }
     queue.length = kept;
   };
 
   // Following stopped until `start()`.
   const halt = () => {
-    stopped = true;
+    isStopped = true;
     if (bound !== null) unfollow(bound);
     queue.length = 0;
-    const live = off;
-    off = null;
+    const live = unsubscribe;
+    unsubscribe = null;
     live?.();
   };
 
@@ -137,14 +139,14 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
       binding.db,
       binding.logger,
       'error',
-      new SyncomError('PIPELINE_FAILED', message, { pipeline: name, eventId, cause }),
+      new SyncomError(message, { code: 'ALX_ERR_PIPELINE_FAILED', pipeline: name, eventId, cause }),
     );
   };
 
   const drain = async () => {
     for (;;) {
       // `stopped` moves under `stop()` and a failure, between two batches.
-      if (queue.length === 0 || stopped) break;
+      if (queue.length === 0 || isStopped) break;
       const item = queue.shift();
       try {
         await handle(item);
@@ -179,10 +181,11 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   };
 
   // The ids of a replay or a rebuild, PAGE per batch, the checkpoint after the last.
-  const paged = (binding, ids, rebuilt, eventId) => {
+  const paged = (binding, ids, isRebuild, eventId) => {
     for (let at = 0; at < ids.length; at += PAGE) {
       const page = ids.slice(at, at + PAGE);
-      push(binding, { ids: page, changes: null, replay: true, rebuilt, eventId }, at + PAGE >= ids.length);
+      const batch = { ids: page, changes: null, replay: true, rebuilt: isRebuild, eventId };
+      push(binding, batch, at + PAGE >= ids.length);
     }
   };
 
@@ -190,18 +193,18 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   const ofSource = ({ seam }, changes) => {
     const ids = [];
     const seen = new Set();
-    const own = [];
+    const sourceChanges = [];
     for (let i = 0; i < changes.length; i++) {
       const { id } = changes[i];
       // The collection: the row's — a tombstone's row keeps it — or, of a purge (its row is gone), the change's.
       const type = seam.row(id)?.type ?? changes[i].type ?? null;
       if (type !== source) continue;
-      own.push(changes[i]);
+      sourceChanges.push(changes[i]);
       if (seen.has(id)) continue;
       seen.add(id);
       ids.push(id);
     }
-    return { ids, changes: own };
+    return { ids, changes: sourceChanges };
   };
 
   // The turns since the checkpoint, from the log: the ids of the source's records they touched. Where the log cannot
@@ -210,7 +213,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     const { log } = binding.db;
     const entries = checkpoint === null ? null : log.since(checkpoint);
     if (entries === null) {
-      rebuilt = true;
+      isRebuilt = true;
       const ids = binding.seam.ids(source);
       binding.logger.info({ event: 'pipeline.rebuild', name, records: ids.length });
       return paged(binding, ids, true, log.lastEventId);
@@ -232,7 +235,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   // Following one database: the checkpoint read, the turns since it replayed (or a rebuild), the live turns heard.
   const follow = async (binding) => {
     bound = binding;
-    rebuilt = false;
+    isRebuilt = false;
     const text = await binding.store.get(name);
     // Stopped, failed or let go of meanwhile: nothing to follow.
     if (bound !== binding) return;
@@ -250,7 +253,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
       if (batch.ids.length === 0) return;
       push(binding, { ...batch, replay: false, rebuilt: false, eventId: event.eventId, ts: event.ts ?? null });
     };
-    binding.db.on('transaction', binding.listener);
+    binding.db[LISTEN]('transaction', binding.listener);
     replay(binding);
   };
 
@@ -263,11 +266,11 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     },
     /** Whether the last start handed every record of the source over (no checkpoint to resume from). */
     get rebuilt() {
-      return rebuilt;
+      return isRebuilt;
     },
     /** Whether the pipeline follows nothing now: not started, `stop()`, or a handler that threw. */
     get stopped() {
-      return stopped;
+      return isStopped;
     },
     /** What the handler threw, in order — the newest twenty. */
     errors,
@@ -276,14 +279,14 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
      * instance that leads — now, and at every change of instance — and nowhere else.
      */
     async start() {
-      if (!stopped) return;
+      if (!isStopped) return;
       if (own !== null) {
-        stopped = false;
+        isStopped = false;
         return follow(own);
       }
       let first = null;
       // A handle that refuses (closed) throws here: nothing started, the pipeline stays stopped.
-      off = leader.live((instance) => {
+      unsubscribe = leader.live((instance) => {
         if (!leader.isLeader()) return null;
         const binding = bind(instance);
         const following = follow(binding).catch((cause) => {
@@ -295,12 +298,12 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
           unfollow(binding);
         };
       });
-      stopped = false;
+      isStopped = false;
       await first;
     },
     /** Stops following; what is queued is left for the next start (the checkpoint stands). */
     stop() {
-      if (!stopped) halt();
+      if (!isStopped) halt();
     },
     /** Whether nothing is queued or running. */
     idle() {

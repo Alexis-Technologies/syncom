@@ -4,7 +4,7 @@
 // each node's log holding its own stream and what it received, the version vector as the highest
 // seq held per stream, and two vectors compared to name exactly the ops each side lacks.
 // Depicts: src/commit.js (prepareOp, link), src/header.js (the header, the fingerprint),
-// src/vector.js (opKey, vectorHas, compareVectors), src/log.js (the vector, the streams),
+// src/vector.js (opKey, hasInVector, compareVectors), src/log.js (the vector, the streams),
 // src/sync/outbound.js (the ops a receiver lacks, by its vector).
 import SyncFigure from './SyncFigure.vue';
 

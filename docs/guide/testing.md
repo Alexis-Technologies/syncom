@@ -28,7 +28,7 @@ database to check what survives a restart. A new engine is a clean slate.
 ## Close the database whatever happens
 
 A test that fails halfway leaves its database open, and the next test that opens the same path is refused with
-`LOCKED`. `withDatabase(open, fn)` opens the database, hands it to `fn`, and closes it when `fn` returns or throws:
+`ALX_ERR_LOCKED`. `withDatabase(open, fn)` opens the database, hands it to `fn`, and closes it when `fn` returns or throws:
 
 <<< @/examples/testing.mjs#with-database
 
@@ -59,8 +59,9 @@ closes every database.
 ## Wait until the nodes agree
 
 Sync is asynchronous: an insert returns before the other nodes have it. `settle(storages)` resolves once every
-node holds the same ops and nothing is still in flight, so a read right after it sees the result. Never use a
-fixed `setTimeout` instead; it is either too long or, on a slow CI machine, too short.
+node holds the same ops and nothing is still in flight (no page pending, no snapshot half joined), so a read right
+after it sees the result. Never use a fixed `setTimeout` instead; it is either too long or, on a slow CI machine,
+too short.
 
 `settle()` polls every 10 ms and gives up after 5 seconds with an `Error` that lists each node's vector, which
 tells you which node is behind. Change the limits with `settle(storages, { timeout, step })`. For anything else

@@ -5,7 +5,7 @@
 // rule and beforeApply, the apply; then the batch made durable log first, and only then announced.
 // One op of the page stops at the scope check — not logged, not relayed — while the others pass.
 // Depicts: src/sync/hosting.js (push: the declared scope, `bound`, `authorize`), src/apply.js
-// (checkPage, admit, applyOne, persist, announce), src/shape.js (wellFormed), src/signing/sign.js
+// (checkPage, admit, applyOne, persist, announce), src/shape.js (isWellFormed), src/signing/sign.js
 // (verify), src/sync/rules.js (refuseOps).
 import SyncFigure from './SyncFigure.vue';
 
@@ -20,7 +20,7 @@ const steps = [
 ];
 
 const GATES = [
-  ['shape', 'wellFormed: ids, seq, ts'],
+  ['shape', 'isWellFormed: ids, seq, ts'],
   ['signature', 'verified, fingerprinted'],
   ['skew', 'ts ≤ now + maxSkew'],
   ['order', 'next seq: no duplicate, no gap'],

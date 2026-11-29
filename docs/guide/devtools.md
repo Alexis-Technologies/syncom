@@ -57,9 +57,9 @@ to yourself:
 
 <<< @/examples/devtools.mjs#salt
 
-This is pseudonymization, not anonymization. The hash is two xxHash32, 64 bits, and is not cryptographic:
-whoever holds the salt can find a short or guessable string again by trying candidates. Hand over the copy,
-never the salt.
+This is pseudonymization, not anonymization. The hash is the first 64 bits of a SHA-256 over the salt and the
+string: no one without the salt finds a string again, but whoever holds it can find a short or guessable one by
+trying candidates. Hand over the copy, never the salt.
 
 ## Coming from RxDB
 

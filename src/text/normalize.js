@@ -53,13 +53,24 @@ const normalizeCuts = (raw, seq) => {
     if (!isRunKey(key) || !Array.isArray(given)) continue;
     const list = [];
     for (let i = 0; i < given.length; i++) {
-      const r = given[i];
-      if (Array.isArray(r) && r.length === 2 && Number.isInteger(r[0]) && r[0] >= 0 && isGap(r[1])) {
-        list.push([r[0], r[1]]);
+      const range = given[i];
+      if (
+        Array.isArray(range) &&
+        range.length === 2 &&
+        Number.isInteger(range[0]) &&
+        range[0] >= 0 &&
+        isGap(range[1])
+      ) {
+        list.push([range[0], range[1]]);
       }
     }
     if (list.length > 0) (seq.cuts ??= {})[key] = list;
   }
+};
+
+const extContent = (kind, given) => {
+  if (!present(kind, given) || given.length === 0) return null;
+  return isText(kind) ? given : given.slice();
 };
 
 // The extensions parked ahead of their run: `[offset, content]` each, under a run key. One that would
@@ -75,7 +86,7 @@ const normalizeExt = (raw, kind, seq, count) => {
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (!Array.isArray(item) || item.length !== 2 || !Number.isInteger(item[0]) || item[0] < 0) continue;
-      const content = present(kind, item[1]) && item[1].length > 0 ? (isText(kind) ? item[1] : item[1].slice()) : null;
+      const content = extContent(kind, item[1]);
       if (content === null || item[0] + content.length > MAX_RUN) continue;
       count.slots += content.length;
       if (count.slots > MAX_FIELD) return false;
@@ -90,17 +101,24 @@ const normalizeExt = (raw, kind, seq, count) => {
 // Null where nothing is left.
 const normalizeRegister = (raw, check) => {
   const out = {};
-  let n = 0;
+  let count = 0;
   const keys = keysOf(raw);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
-    const v = raw[key];
-    if (isElemKey(key) && Array.isArray(v) && v.length === 3 && isStamp(v[0]) && isOrigin(v[1]) && check(v[2])) {
-      out[key] = [v[0], v[1], v[2]];
-      n++;
+    const register = raw[key];
+    if (
+      isElemKey(key) &&
+      Array.isArray(register) &&
+      register.length === 3 &&
+      isStamp(register[0]) &&
+      isOrigin(register[1]) &&
+      check(register[2])
+    ) {
+      out[key] = [register[0], register[1], register[2]];
+      count++;
     }
   }
-  return n > 0 ? out : null;
+  return count > 0 ? out : null;
 };
 
 // The marks of a text: `[from, to, key, value, flags]` under the mark's key, its anchors at elements older
@@ -108,23 +126,23 @@ const normalizeRegister = (raw, check) => {
 // through ops — false.
 const normalizeMarks = (raw, seq) => {
   const marks = {};
-  let n = 0;
+  let count = 0;
   const markKeys = keysOf(raw.marks);
   for (let i = 0; i < markKeys.length; i++) {
     const key = markKeys[i];
-    const m = raw.marks[key];
+    const mark = raw.marks[key];
     const made = parseRun(key);
-    if (made === null || !Array.isArray(m) || m.length !== 5) continue;
-    const from = parseAnchor(m[0]);
-    const to = parseAnchor(m[1]);
-    if (from === null || to === null || typeof m[2] !== 'string' || !isJson(m[3])) continue;
+    if (made === null || !Array.isArray(mark) || mark.length !== 5) continue;
+    const from = parseAnchor(mark[0]);
+    const to = parseAnchor(mark[1]);
+    if (from === null || to === null || typeof mark[2] !== 'string' || !isJson(mark[3])) continue;
     if ((from.elem !== null && from.elem.ts >= made.ts) || (to.elem !== null && to.elem.ts >= made.ts)) continue;
-    if (!Number.isInteger(m[4]) || m[4] < 0 || m[4] > 3) continue;
-    marks[key] = [m[0], m[1], m[2], m[3], m[4]];
-    n++;
-    if (n > MAX_MARKS) return false;
+    if (!Number.isInteger(mark[4]) || mark[4] < 0 || mark[4] > 3) continue;
+    marks[key] = [mark[0], mark[1], mark[2], mark[3], mark[4]];
+    count++;
+    if (count > MAX_MARKS) return false;
   }
-  if (n > 0) seq.marks = marks;
+  if (count > 0) seq.marks = marks;
   return true;
 };
 
@@ -149,8 +167,8 @@ const normalizeJson = (raw) => {
   const vals = normalizeRegister(raw.vals, isJson);
   if (vals) seq.vals = vals;
   if (kind === 't' && !normalizeMarks(raw, seq)) return null;
-  const empty = count.runs === 0 && !seq.cuts && !seq.ext && !seq.marks && !seq.pos && !seq.vals;
-  return empty ? null : seq;
+  const isEmpty = count.runs === 0 && !seq.cuts && !seq.ext && !seq.marks && !seq.pos && !seq.vals;
+  return isEmpty ? null : seq;
 };
 
 // The newest stamp a plain block holds — its runs, registers and marks.

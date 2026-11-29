@@ -105,4 +105,4 @@ const loadSigningKeys = async (basePath = 'keys', { fsi = defaultFsi, kv = null 
   return { publicKey: keys.publicKey, privateKey: keys.privateKey, id: signingId(keys.publicKey) };
 };
 
-module.exports = { calculateHash, generateSigningKeys, loadSigningKeys, sign, signAsync, verify, verifyAsync };
+module.exports = { calculateHash, generateSigningKeys, sign, signAsync, verify, verifyAsync, loadSigningKeys };

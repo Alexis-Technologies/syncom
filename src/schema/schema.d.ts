@@ -1,10 +1,10 @@
-// The schema as a plugin (@alexify/syncom/schema): `open({ plugins: [schema],
+// The schema as a plugin (@alexify/syncom/schema): `createDatabase({ plugins: [schema],
 // schema, validator })` reads the entity definitions once — validators,
 // id fields, indexes, search fields, migrations, the lens — and the core
 // applies them: collections on the storage, validation on the write path,
 // `schemaInfo`, `migrate()`, `check()`. The option types are the core's
-// (index.d.ts) and are re-exported here; without the plugin `open({ schema })`
-// and `open({ validator })` are `PLUGIN_MISSING`.
+// (index.d.ts) and are re-exported here; without the plugin `createDatabase({ schema })`
+// and `createDatabase({ validator })` are `ALX_ERR_PLUGIN_MISSING`.
 
 import type {
   Plugin,
@@ -44,5 +44,5 @@ export type {
 
 export { ValidationError } from '../../index.js';
 
-/** The plugin: `open({ schema, validator })` read into definitions the core applies. */
+/** The plugin: `createDatabase({ schema, validator })` read into definitions the core applies. */
 export declare const schema: Plugin;

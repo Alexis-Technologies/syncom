@@ -18,41 +18,41 @@ src/connector/same.js     canonical, same — the zone's one "the same reading" 
                           no requires
 src/connector/lookback.js checkLookback, lookbackPull — what the four adapters whose cursor is a timestamp share: a pull run that starts
                           `lookback` ms before its checkpoint, the checkpoint never behind (`from` while a run is under way), `reread`
-                          for the connector — no requires
+                          for the connector — requires argument-errors.js only
 src/connector/jsonfile.js jsonFile(store, { poll }) — one JSON file as a backend, what the two drives share: `n` the position of a document's
                           newest write, the ETag the compare-and-set (412 or 409 read again and tried RETRIES times; an empty text an
                           empty collection), a probe for the stream; requester — the fetch with the common headers that throws with the
-                          status — requires same.js only
+                          status — requires same.js and argument-errors.js only
 src/connector/couchdb.js  @alexify/syncom/connector/couchdb — couchdb({ url, fetch, headers, longpoll }): the handlers over one CouchDB
-                          database through an injected fetch — _changes with the documents, a long poll from the checkpoint as the stream,
+                          database through an injected fetch — _changes with the documents, a long poll from the checkpoint as the
+                          stream (asked again after a pause doubled up to a minute, ±25 %; a 4xx that will not change ends it, END),
                           _bulk_docs with the revisions last seen, a conflict read back, a probe read back, another refusal the row's
-                          `{ id, error }`; credentials in the url moved to the Authorization header — no requires
+                          `{ id, error }`; credentials in the url moved to the Authorization header — requires argument-errors.js only
 src/connector/graphql.js  @alexify/syncom/connector/graphql — graphql({ url, fetch, headers, request, pull, push, stream }): the application's
-                          queries posted and their answers read by its functions; one adapter for every schema — no requires
+                          queries posted and their answers read by its functions; one adapter for every schema — requires argument-errors.js only
 src/connector/mongodb.js  @alexify/syncom/connector/mongodb — mongodb({ collection, changes, lookback, now }): the handlers over one
                           collection of the injected driver — _rev, _deleted, _updated the adapter's fields, a change stream the signal
-                          (its error or close END), a server's code on a document the row's `{ id, error }` — requires lookback.js only
+                          (its error or close END), a server's code on a document the row's `{ id, error }` — requires lookback.js and argument-errors.js only
 src/connector/supabase.js @alexify/syncom/connector/supabase — supabase({ client, table, primaryKey, modifiedColumn, deletedColumn, schema,
                           channel, stream, lookback, now }): the handlers over one table through the injected client — PostgREST with the
                           modified column as the compare-and-set, Realtime's postgres_changes the signal (the channel's error, timeout or
-                          close END), a code of the database's on a row the row's `{ id, error }` — requires lookback.js only
+                          close END), a code of the database's on a row the row's `{ id, error }` — requires lookback.js and argument-errors.js only
 src/connector/firestore.js @alexify/syncom/connector/firestore — firestore({ sdk, database, collection, stampField, deletedField, stream,
                           lookback }): the handlers over one collection through the injected modular SDK — the server stamp and a
                           tombstone the adapter's fields, a cursor after the checkpoint, a transaction per 500 rows a push, onSnapshot the
-                          signal (its error END), an id or a body the SDK refuses the row's `{ id, error }` — requires same.js,
-                          lookback.js only
+                          signal (its error END), an id or a body the SDK refuses the row's `{ id, error }` — requires same.js, lookback.js and argument-errors.js only
 src/connector/appwrite.js @alexify/syncom/connector/appwrite — appwrite({ client, databases, Query, databaseId, collectionId, deletedField,
                           stream, lookback }): the handlers over one collection through the injected SDK — $updatedAt the position, a
                           boolean attribute the tombstone, a read then a write the push, a 400 the row's `{ id, error }`, Realtime the
-                          signal — requires same.js, lookback.js only
+                          signal — requires same.js, lookback.js and argument-errors.js only
 src/connector/gdrive.js   @alexify/syncom/connector/gdrive — gdrive({ fetch, token, headers, name, fileId, folder, endpoint, poll }): one JSON
                           file of the collection in the user's Drive (the application data folder) through an injected fetch — the oldest
                           by createdTime, the v2 metadata's ETag, alt=media, the media upload under If-Match (never without: no ETag is
                           a 428, the file read all the same), a create listed again (an older file wins, ours deleted), a file found
-                          where the last read found none a 412 — requires jsonfile.js only
+                          where the last read found none a 412 — requires jsonfile.js and argument-errors.js only
 src/connector/onedrive.js @alexify/syncom/connector/onedrive — onedrive({ fetch, token, headers, path, drive, endpoint, poll }): one JSON file
                           of the collection in the user's OneDrive through Microsoft Graph — root:/<path> for the eTag, /content, PUT
-                          under If-Match or, for a file not known, conflictBehavior=fail (a 409 another device's) — requires jsonfile.js only
+                          under If-Match or, for a file not known, conflictBehavior=fail (a 409 another device's) — requires jsonfile.js and argument-errors.js only
 ```
 
 ## Rules
@@ -68,7 +68,7 @@ src/connector/onedrive.js @alexify/syncom/connector/onedrive — onedrive({ fetc
   lands after all (a landing that never happened); another text over a pending edit is a conflict (`#decide`: the
   backend wins or `resolve`; `#landResolution` in the page's transaction under the `:resolve` actor, the `conflict`
   event after it) — never a silent write over the edit; another text over a record with nothing pending lands
-  unless the record reads so already (`same`). Comparing the document with the record instead (as the first
+  unless the record reads so already (`isSame`). Comparing the document with the record instead (as the first
   version did) overwrote an unpushed edit with the backend's older state. `$type` never leaves (`plain`) and is
   laid back on what comes in. A pulled document that is no document (`documentOf`: an id, an object or `deleted`) is
   said (`connector.document.malformed`) and left out, never the page. A document is judged one by one, before
@@ -137,13 +137,13 @@ cause)` — the `refused` event, `connector.document.refused`,
   holds without writing, and `#answered` learns it where the digest names it (or, knowing nothing durably, where the
   backend holds nothing or the row itself) and keeps the id pending for the next round — the row then goes with that
   state assumed or says nothing — or lands a conflict. `#known` is bounded (KNOWN_MAX, the oldest not pending
-  forgotten, `#forget`): past it a push probes first. The save is coalesced (`#save`: `#dirty`, one `#saveLoop` in
+  forgotten, `#forget`): past it a push probes first. The save is coalesced (`#save`: `#isDirty`, one `#saveLoop` in
   flight, SAVE_GAP between writes, `#hurry`/`#flushSave` for at once — the end of a pull run, a push, a stream page,
   `cancel()`); a page's save is not awaited, so the pages of a run coalesce; a crash between a landing and its save
   lands the page again (at least once) and makes an offline edit of that record a conflict. Every document and row is counted through the seam's writer (`#count`:
   `syncom.connector.rows` by direction and result — pulled, applied, pushed, probed, refused, parked, conflict,
   failed; `stats()` the same from memory). A handler that throws is
-  told (`error`, `REPLICATION_FAILED` with `direction` and `retryIn`), kept
+  told (`error`, `ALX_ERR_REPLICATION_FAILED` with `direction` and `retryIn`), kept
   (`errors`, the newest twenty) and tried again after a backoff (`#failed`: `retryTime · 2^n` up to `maxRetryTime`,
   ±25 % jitter, `#attempts` per direction reset by a success); nothing is skipped and no checkpoint moves past it. A
   pull whose checkpoint does not move while it answers full pages is asked `MAX_STALLS` times, then left to the stream.
@@ -194,15 +194,15 @@ cause)` — the `refused` event, `connector.document.refused`,
   hand-written handler does the same by hand (docs/guide/connectors.md): rewind its own cursor, answer `reread`, never
   a checkpoint behind the one it was handed.
 - **Live is the backend's stream or a timer, never a hook on the peers; one queue lands everything.** The live half
-  begins when the first pull run comes through (`#pullRun` → `#follow`, once: `#following`), never before.
+  begins when the first pull run comes through (`#pullRun` → `#follow`, once: `#isFollowing`), never before.
   `pull.stream(emit, { checkpoint })` hands pages, `'RESYNC'` or `'END'`: a page is `#enqueue`d on the pull side's
   one queue (`#queue`, `#queued`) behind the runs and pages before it and NEVER moves `checkpoint.pull` — a pull run
   does (`#pullPages`), so a page that fails to land (`#failed('pull')`, a run after the backoff) is pulled again,
-  never passed over; `RESYNC` is `#pullAll()`, which runs once more after the run in flight where one is (`#stale`,
+  never passed over; `RESYNC` is `#pullAll()`, which runs once more after the run in flight where one is (`#isStale`,
   checked in the loop and in the run's `finally` — a RESYNC between the last check and `#pulling = null` was lost
   once); `END` stops following and `#later('pull')` follows again from the checkpoint as it stands (a page stream
   re-reads from there: no gap) and pulls once. With a stream `#safety` pulls every `safetyTime` (0: none); without
-  one `#timer` pulls every `retryTime`. The initial replication is `#initialPull && #initialPush`, each set on success
+  one `#timer` pulls every `retryTime`. The initial replication is `#hasInitialPull && #hasInitialPush`, each set on success
   alone (a run through; a drain without failure). `cancel()` is for good (the stream stopped, the timers cleared,
   the listeners off — `transaction` and the database's `close`, which cancels the connector — the queue's tail and
   the push awaited, what is dirty saved, the waiters rejected); `reSync()` pulls and pushes again. Under `/shared`
@@ -263,3 +263,6 @@ since)` leaves out a stream document whose record a turn learned of after `since
   and a file whose metadata answers no ETag is read but refused (428), never taken for no file. Two devices' first
   pushes into an empty drive once left the second over the first, then deleted the first's record through "the
   backend wins"; a 428 for a file another device made once left a device retrying the same push until its next pull.
+- **An adapter's error is a plain `Error` with `statusCode`, on purpose.** An adapter bundles nothing of the core (about
+  2 KB each, `scripts/size.js`): `src/errors.js` in each would double it. The connector wraps what a handler throws as
+  `ALX_ERR_REPLICATION_FAILED` with it as the `cause` (`#failed`), so a caller switches on a code all the same.

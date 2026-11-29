@@ -27,7 +27,7 @@
 // (a key becomes a file name there, a value a filter), `remove(path)` takes
 // what this port opened or what `allow` lists, and an answer that does not
 // clone crosses as an error. A port that closes, a worker that exits, fails
-// every call waiting and every call after as `ENGINE_UNREACHABLE`; so does a
+// every call waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE`; so does a
 // call past `timeout`. Requires engine.js, shape.js and errors.js only — the
 // port is the platform's (worker_threads, a browser's MessageChannel).
 
@@ -35,14 +35,14 @@ const { checkEngine, checkEngineDb, capabilitiesOf, isKvKey, isKvNamespace } = r
 const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
 const { checkWriteSet } = require('../write-set.js');
 const { isRecordId } = require('../shape.js');
-const { SyncomError, typed } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
 const { packError, unpackError } = require('../wire-error.js');
 
 const LOG_GETTERS = ['journaled', 'sealedTo', 'open', 'segments', 'corrupt', 'health'];
 // A call's arguments are its own, a short fixed list: more is no call of the contract's.
 const ARGS_MAX = 4;
 
-const refused = (what) => new TypeError(`serveEngine(): ${what}`);
+const refused = (what) => new ArgumentError(`serveEngine(): ${what}`);
 // A blob's digest: hex, 64 characters (SHA-256) — the contract's `isDigest`.
 const digest = (value) => {
   if (!isDigest(value)) throw refused(`${JSON.stringify(value)} is not a digest`);
@@ -156,7 +156,7 @@ const CHECKS = Object.freeze({
     put: (name, bytes) => {
       digest(name);
       if (!(bytes instanceof Uint8Array)) throw refused('a blob is a Uint8Array');
-      checkBlobBytes(typed, bytes, 'serveEngine() blobs.put', MAX_STORED_BYTES);
+      checkBlobBytes(bytes, 'serveEngine() blobs.put', MAX_STORED_BYTES);
     },
     remove: digest,
   }),
@@ -204,7 +204,8 @@ const CHECKS = Object.freeze({
 const STORES = Object.freeze(Object.keys(CHECKS));
 
 const unreachable = (reason, fields = {}) =>
-  new SyncomError('ENGINE_UNREACHABLE', `remoteEngine(): the served engine is unreachable (${reason})`, {
+  new SyncomError(`remoteEngine(): the served engine is unreachable (${reason})`, {
+    code: 'ALX_ERR_ENGINE_UNREACHABLE',
     reason,
     ...fields,
     cause: null,
@@ -212,13 +213,17 @@ const unreachable = (reason, fields = {}) =>
 
 // A port as `{ send, listen, onClose }`: Node's MessagePort speaks
 // `on('message')` with the data, a browser's `addEventListener` with an
-// event; the other side gone is a MessagePort's `close`, a Worker's `exit`.
+// event; the other side gone is a MessagePort's `close`, a Worker's `exit` —
+// and its `error` (a worker's uncaught exception: unheard, it crashed this
+// process) or a `messageerror` (a message that does not deserialize: the
+// call it answered waited for good), each told as the reason it is.
 const portOf = (port) => {
-  if (typeof port?.postMessage !== 'function') throw new TypeError('the port has no postMessage()');
-  const send = (message) => port.postMessage(message);
-  const node = typeof port.on === 'function';
+  if (typeof port?.postMessage !== 'function') throw new ArgumentError('the port has no postMessage()');
+  const send = (message, transfer) =>
+    transfer === undefined ? port.postMessage(message) : port.postMessage(message, transfer);
+  const isNodePort = typeof port.on === 'function';
   const listen = (fn) => {
-    if (node) {
+    if (isNodePort) {
       port.on('message', fn);
       return () => port.off?.('message', fn) ?? port.removeListener?.('message', fn);
     }
@@ -228,17 +233,28 @@ const portOf = (port) => {
     return () => port.removeEventListener('message', onEvent);
   };
   const onClose = (fn) => {
-    const once = () => fn();
-    if (node) {
-      port.on('close', once);
-      port.on('exit', once);
+    const closed = () => fn('closed');
+    const errored = () => fn('error');
+    if (isNodePort) {
+      port.on('close', closed);
+      port.on('exit', closed);
+      port.on('error', errored);
+      port.on('messageerror', errored);
       return () => {
-        port.off?.('close', once);
-        port.off?.('exit', once);
+        port.off?.('close', closed);
+        port.off?.('exit', closed);
+        port.off?.('error', errored);
+        port.off?.('messageerror', errored);
       };
     }
-    port.addEventListener?.('close', once);
-    return () => port.removeEventListener?.('close', once);
+    port.addEventListener?.('close', closed);
+    port.addEventListener?.('error', errored);
+    port.addEventListener?.('messageerror', errored);
+    return () => {
+      port.removeEventListener?.('close', closed);
+      port.removeEventListener?.('error', errored);
+      port.removeEventListener?.('messageerror', errored);
+    };
   };
   return { send, listen, onClose };
 };
@@ -255,9 +271,9 @@ const logState = (log) => {
  * paths the port may open and remove; without it a port opens any path and
  * removes only what it opened.
  */
-const serveEngine = (engine, port, { allow = null } = {}) => {
+const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
   const inner = checkEngine(engine, 'serveEngine()');
-  if (allow !== null && !Array.isArray(allow)) throw new TypeError('serveEngine(): allow is a list of paths');
+  if (allow !== null && !Array.isArray(allow)) throw new ArgumentError('serveEngine(): allow is a list of paths');
   const allowed = allow === null ? null : new Set(allow);
   const { send, listen, onClose } = portOf(port);
   const handles = new Map();
@@ -266,7 +282,7 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
   const leases = new Map();
   const opened = new Set();
   let next = 1;
-  let stopped = false;
+  let isStopped = false;
 
   const permitted = (path, removing) => {
     pathOf(path);
@@ -343,7 +359,9 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
   // The log store's calls that carry a callback's answer along instead of the callback.
   const logCalls = {
     async append(log, args) {
-      const [entries, headers, options] = args;
+      const entries = args[0];
+      const headers = args[1];
+      const options = args[2];
       let failure = null;
       const landed = await log.append(entries, headers, {
         ...options,
@@ -362,16 +380,20 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
       for (let i = 0; i < segments.length; i++) {
         if (segments[i].from === args[0].from && segments[i].to === args[0].to) own = segments[i];
       }
-      if (own === null) throw new TypeError('drop(segment): no such segment');
+      if (own === null) throw new ArgumentError('drop(segment): no such segment');
       await log.drop(own);
     },
     async scrub(log, args) {
-      const [seqs, options, entries] = args;
+      const seqs = args[0];
+      const options = args[1];
+      const entries = args[2];
       const held = new Map();
       for (let i = 0; i < entries.length; i++) held.set(entries[i].seq, entries[i]);
       const entriesBetween = (from, to) => {
         const out = [];
-        for (let seq = from; seq <= to; seq++) if (held.has(seq)) out.push(held.get(seq));
+        for (let seq = from; seq <= to; seq++) {
+          if (held.has(seq)) out.push(held.get(seq));
+        }
         return out;
       };
       await log.scrub(seqs, { ...options, entriesBetween });
@@ -407,8 +429,8 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
   };
 
   const onMessage = async (message) => {
-    if (stopped || message === null || typeof message !== 'object' || message.id === undefined) return;
-    let answer;
+    if (isStopped || message === null || typeof message !== 'object' || message.id === undefined) return;
+    let answer = null;
     try {
       const ok = await call(message);
       answer = { id: message.id, ok };
@@ -420,7 +442,15 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
       answer = { id: message.id, error: packError(error) };
     }
     try {
-      send(answer);
+      // A blob's bytes moved, not copied (up to 64 MiB once cloned on each side): only a whole buffer of its own —
+      // every store answers a fresh copy, and a view into a shared pool is never detached.
+      const bytes = answer.ok;
+      const isOwnBuffer =
+        message.store === 'blobs' &&
+        bytes instanceof Uint8Array &&
+        bytes.byteOffset === 0 &&
+        bytes.byteLength === bytes.buffer.byteLength;
+      send(answer, isOwnBuffer ? [bytes.buffer] : undefined);
     } catch (error) {
       // An answer that does not clone: the error crosses instead of it. A
       // port that is gone throws here too; its close is heard below.
@@ -432,25 +462,36 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
     }
   };
   const stop = listen(onMessage);
-  let unclose = () => {};
+  let unclose = null;
+  // Every resource let go of on its own: one release that failed once skipped the databases and the port, and
+  // `stopped` kept anything from trying again. The first failure is the close's; the rest go with it.
   const shutdown = async (closePort) => {
-    if (stopped) return;
-    stopped = true;
+    if (isStopped) return;
+    isStopped = true;
     stop();
-    unclose();
-    for (const unsubscribe of subscriptions.values()) unsubscribe();
+    unclose?.();
+    let failure = null;
+    const step = async (run) => {
+      try {
+        await run();
+      } catch (error) {
+        failure ??= error;
+      }
+    };
+    for (const unsubscribe of subscriptions.values()) await step(unsubscribe);
     subscriptions.clear();
-    for (const stop of leases.values()) stop();
+    for (const stopLease of leases.values()) await step(stopLease);
     leases.clear();
-    for (const held of locks.values()) await held.release();
+    for (const held of locks.values()) await step(() => held.release());
     locks.clear();
-    for (const db of handles.values()) await db.close();
+    for (const db of handles.values()) await step(() => db.close());
     handles.clear();
-    if (closePort) port.close?.();
+    if (closePort) await step(() => port.close?.());
+    if (failure !== null) throw failure;
   };
-  // The other side gone: what it held — leases, subscriptions, databases — goes with it.
+  // The other side gone: what it held — leases, subscriptions, databases — goes with it; what failed is said.
   unclose = onClose(() => {
-    shutdown(false).catch(() => {});
+    shutdown(false).catch((error) => logger?.warn?.({ event: 'engines.serve.close.failed', err: error }));
   });
   return {
     close: () => shutdown(true),
@@ -460,14 +501,22 @@ const serveEngine = (engine, port, { allow = null } = {}) => {
 /**
  * The engine served over `port`, as `{ name, capabilities }` say it is —
  * what the other side was given; `connectEngine(port)` asks instead. A call
- * past `timeout` ms (0, none, by default) fails as `ENGINE_UNREACHABLE`.
+ * past `timeout` ms (0, none, by default) fails as `ALX_ERR_ENGINE_UNREACHABLE`.
  */
-const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
+// How long a call waits for its answer unless `timeout` says otherwise (0: for good): a served side stuck in a loop
+// never closes its port, and every call waited on it for good.
+const DEFAULT_TIMEOUT = 30_000;
+
+const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = {}) => {
   if (typeof name !== 'string' || name.length === 0) {
-    throw new TypeError('remoteEngine(): name — or connectEngine(port)');
+    throw new ArgumentError('remoteEngine(): name — or connectEngine(port)');
   }
-  if (typeof capabilities !== 'object' || capabilities === null) throw new TypeError('remoteEngine(): capabilities');
-  if (typeof timeout !== 'number' || !(timeout >= 0)) throw new TypeError('remoteEngine(): timeout is ms, 0 for none');
+  if (typeof capabilities !== 'object' || capabilities === null) {
+    throw new ArgumentError('remoteEngine(): capabilities');
+  }
+  if (typeof timeout !== 'number' || !(timeout >= 0)) {
+    throw new ArgumentError('remoteEngine(): timeout is ms, 0 for none');
+  }
   const { send, listen, onClose } = portOf(port);
   const pending = new Map();
   const listeners = new Map();
@@ -513,7 +562,7 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
     } else waiting.resolve(message);
   };
   const stop = listen(onMessage);
-  const unclose = onClose(() => fail(unreachable('closed')));
+  const unclose = onClose((reason) => fail(unreachable(reason)));
   const ask = (body) =>
     new Promise((resolve, reject) => {
       calls++;
@@ -542,9 +591,9 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
     });
   const value = async (body) => (await ask(body)).ok;
 
-  const openDb = (p, h) => {
-    const method = (store, name) => {
-      return (...args) => value({ h, store, method: name, args });
+  const openDb = (path, handle) => {
+    const method = (store, methodName) => {
+      return (...args) => value({ h: handle, store, method: methodName, args });
     };
     const kv = {
       get: method('kv', 'get'),
@@ -558,12 +607,13 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
       get: method('records', 'get'),
       raw: method('records', 'raw'),
       has: method('records', 'has'),
-      getMany: async (ids) => new Map(await value({ h, store: 'records', method: 'getMany', args: [ids] })),
+      getMany: async (ids) => new Map(await value({ h: handle, store: 'records', method: 'getMany', args: [ids] })),
       ids: method('records', 'ids'),
     };
     const pieces = {
       get: method('pieces', 'get'),
-      getMany: async (id, names) => new Map(await value({ h, store: 'pieces', method: 'getMany', args: [id, names] })),
+      getMany: async (id, names) =>
+        new Map(await value({ h: handle, store: 'pieces', method: 'getMany', args: [id, names] })),
       remove: method('pieces', 'remove'),
     };
     const copies = {
@@ -585,8 +635,8 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
       : undefined;
     // The log store's getters are read at once by the OpLog: the last state the served side answered with.
     let state = { journaled: false, sealedTo: null, open: 0, segments: [], corrupt: 0, health: null };
-    const logCall = async (name, args) => {
-      const answer = await ask({ h, store: 'log', method: name, args });
+    const logCall = async (methodName, args) => {
+      const answer = await ask({ h: handle, store: 'log', method: methodName, args });
       if (answer.log !== undefined) state = answer.log;
       return answer.ok;
     };
@@ -638,15 +688,15 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
       },
     };
     const db = {
-      path: p,
+      path,
       capabilities,
       kv,
       records,
       pieces,
       copies,
       log,
-      write: (batch) => value({ h, store: 'write', args: [batch] }),
-      close: () => value({ h, close: true }),
+      write: (batch) => value({ h: handle, store: 'write', args: [batch] }),
+      close: () => value({ h: handle, close: true }),
     };
     if (blobs !== undefined) db.blobs = blobs;
     if (capabilities.changeStream) {
@@ -663,17 +713,19 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
             since: Date.now(),
             timer: null,
           });
-          send({ id, h, subscribe: true });
+          send({ id, h: handle, subscribe: true });
           return () => {
             listeners.delete(id);
-            value({ h, unsubscribe: id }).catch(() => {});
+            value({ h: handle, unsubscribe: id }).catch(() => {});
           };
         },
       };
     }
     if (capabilities.lock === 'native') {
-      db.lock = async ({ onLost = null, ...options }) => {
-        const { id: lockId, gen, expiresAt } = await value({ h, lock: options });
+      // A signal is this side's and crosses no port: the wait is cut short here, the lease let go of if it came after.
+      db.lock = async ({ onLost = null, signal = null, ...options }) => {
+        if (signal?.aborted) throw signal.reason;
+        const { id: lockId, gen, expiresAt } = await value({ h: handle, lock: options });
         if (onLost !== null) losses.set(lockId, onLost);
         return {
           gen,
@@ -686,7 +738,7 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
           async release() {
             losses.delete(lockId);
             leaseListeners.delete(lockId);
-            await value({ h, release: lockId });
+            await value({ h: handle, release: lockId });
           },
         };
       };
@@ -721,7 +773,7 @@ const remoteEngine = (port, { name, capabilities, timeout = 0 } = {}) => {
 };
 
 /** The engine served over `port`, asked what it is: `await connectEngine(port, { timeout })`. */
-const connectEngine = async (port, { timeout = 0 } = {}) => {
+const connectEngine = async (port, { timeout = DEFAULT_TIMEOUT } = {}) => {
   const { send, listen, onClose } = portOf(port);
   const info = await new Promise((resolve, reject) => {
     const id = `hello-${Date.now().toString(36)}`;
@@ -739,7 +791,7 @@ const connectEngine = async (port, { timeout = 0 } = {}) => {
       if (message.error !== undefined) done(reject, unpackError(message.error));
       else done(resolve, message.ok);
     });
-    unclose = onClose(() => done(reject, unreachable('closed')));
+    unclose = onClose((reason) => done(reject, unreachable(reason)));
     if (timeout > 0) {
       timer = setTimeout(() => done(reject, unreachable('timeout', { ms: timeout })), timeout);
       timer.unref?.();
@@ -749,4 +801,4 @@ const connectEngine = async (port, { timeout = 0 } = {}) => {
   return remoteEngine(port, { ...info, timeout });
 };
 
-module.exports = { serveEngine, remoteEngine, connectEngine, STORES };
+module.exports = { STORES, serveEngine, remoteEngine, connectEngine };

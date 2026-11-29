@@ -26,17 +26,17 @@ const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
 const { notify, runHook, normalizeHooks } = require('../hooks.js');
-const { GLOBAL_SCOPE, inScope, opInScope } = require('../scope.js');
+const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
 const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage } = require('./protocol.js');
 const { createUnit } = require('./hosting.js');
 const { namedBlobs } = require('./reads.js');
 const { NodeRegistry } = require('./registry.js');
 const { UploadQueue } = require('./uploads.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
-const { SyncomError } = require('../errors.js');
-const { wellFormed, VERDICT, isPlainObject } = require('../shape.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { isWellFormed, VERDICT, isPlainObject } = require('../shape.js');
 const { withholdOp } = require('../header.js');
-const { SIGNER, REWIND, DB, SOURCE } = require('../symbols.js');
+const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../crypto/pem.js');
 const { sendAll, collect } = require('./chunks.js');
@@ -118,15 +118,30 @@ const scopedVector = (vector, scopes) => {
   return out;
 };
 
+// The peers a `sync(url)` pushes to: the one dialed at `url`, or every one.
+const peersAt = (peers, url) => {
+  if (!url) return [...peers.values()];
+  const peer = peers.get(url);
+  return peer ? [peer] : [];
+};
+
+// What a refusal's report says this node did about it.
+const refusalNote = (revert, current, reason) => {
+  if (revert) return current === null || current === undefined ? '; forgotten here' : '; reverted to what it holds';
+  return reason === 'scope' ? ': the record is outside this node’s scopes there' : '';
+};
+
 class SyncManager extends Emitter {
   #storage;
   #options;
   #nodes = new Map();
   #peers = new Map();
   #wakers = new Set();
+  // The storage is closing (`close()`): what this node hosts ends with it.
+  #isClosing = false;
   #feeds = new Set();
   #onChange = null;
-  #started = false;
+  #isStarted = false;
   // The presence instances this manager carries (`presence()`): their
   // updates go to every connected peer, a peer's come back to them.
   #presences = new Set();
@@ -150,7 +165,7 @@ class SyncManager extends Emitter {
   #sessions = new Map();
   #revocations = new Map();
   #savingRevoked = Promise.resolve();
-  #saveRevokedQueued = false;
+  #isSaveRevokedQueued = false;
   // The host's rule on what a peer may write (`sync.authorizeWrite`): every unit's unless it names its own, and the
   // writer's over what a follower forwarded to the inbox (src/sync/shared.js).
   #authorizeWrite = null;
@@ -162,18 +177,18 @@ class SyncManager extends Emitter {
     this.#hooks = normalizeHooks(this.#options.hooks, SYNC_HOOKS, 'SyncManager');
     const { authorizeWrite = null } = this.#options;
     if (authorizeWrite !== null && typeof authorizeWrite !== 'function') {
-      throw new TypeError('sync.authorizeWrite must be a function');
+      throw new ArgumentError('sync.authorizeWrite must be a function');
     }
     this.#authorizeWrite = authorizeWrite;
     const { maxOutbox } = this.#options;
     if (maxOutbox !== undefined && !(Number.isInteger(maxOutbox) && maxOutbox > 0)) {
-      throw new TypeError('sync.maxOutbox must be a positive integer');
+      throw new ArgumentError('sync.maxOutbox must be a positive integer');
     }
     if (maxOutbox !== undefined) this.#maxOutbox = maxOutbox;
     const { maxPageBytes } = this.#options;
     if (maxPageBytes !== undefined) {
       if (!((Number.isInteger(maxPageBytes) && maxPageBytes > 0) || maxPageBytes === Infinity)) {
-        throw new TypeError('sync.maxPageBytes must be a positive integer (Infinity to disable)');
+        throw new ArgumentError('sync.maxPageBytes must be a positive integer (Infinity to disable)');
       }
       this.#maxPageBytes = maxPageBytes;
     }
@@ -192,7 +207,7 @@ class SyncManager extends Emitter {
     // One listener for both halves: the dialing side's fan-out to its
     // links, and the hosting side's wake-up of every live `changes` feed.
     this.#onChange = (op, via, detail) => this.#fanOut(op, via, detail);
-    this.#storage.on('change', this.#onChange);
+    this.#storage[LISTEN]('change', this.#onChange);
     const { connect, autoStart = typeof connect === 'function' } = this.#options;
     // A node that dials keeps its own ops until every node it syncs with has
     // them: nobody else can hand a host what this node wrote offline, so
@@ -215,27 +230,33 @@ class SyncManager extends Emitter {
   }
 
   get started() {
-    return this.#started;
+    return this.#isStarted;
   }
 
-  // ---------------------------------------------------------------------
   // Registry
 
   async addNode(nodeData) {
     const { url, token, scopes, direction = 'both' } = nodeData ?? {};
-    if (typeof url !== 'string' || url.length === 0) throw new TypeError('Node URL is required');
-    if (this.#nodes.has(url)) throw new SyncomError('NODE_EXISTS', `Node with URL ${url} already exists`, { url });
+    if (typeof url !== 'string' || url.length === 0) throw new ArgumentError('Node URL is required');
+    if (this.#nodes.has(url)) {
+      throw new SyncomError(`Node with URL ${url} already exists`, { code: 'ALX_ERR_NODE_EXISTS', url });
+    }
+    // The scopes kept dense: a hole of the caller's list is skipped, as the `every` this check replaced skipped it.
+    let named = null;
     if (scopes !== undefined) {
-      if (!Array.isArray(scopes)) throw new TypeError('Node scopes must be an array of strings');
+      if (!Array.isArray(scopes)) throw new ArgumentError('Node scopes must be an array of strings');
+      named = [];
       for (let i = 0; i < scopes.length; i++) {
-        if (typeof scopes[i] !== 'string') throw new TypeError('Node scopes must be an array of strings');
+        if (!(i in scopes)) continue;
+        if (typeof scopes[i] !== 'string') throw new ArgumentError('Node scopes must be an array of strings');
+        named.push(scopes[i]);
       }
     }
-    if (!DIRECTIONS.has(direction)) throw new TypeError("Node direction must be 'both', 'pull' or 'push'");
+    if (!DIRECTIONS.has(direction)) throw new ArgumentError("Node direction must be 'both', 'pull' or 'push'");
     const node = {
       url,
       token,
-      scopes: scopes ?? [GLOBAL_SCOPE],
+      scopes: named ?? [GLOBAL_SCOPE],
       direction,
       enabled: true,
       lastSync: null,
@@ -245,12 +266,12 @@ class SyncManager extends Emitter {
     this.#nodes.set(url, node);
     await this.#registry.write(node);
     notify(this, this.#storage.logger, 'node', { url, action: 'add' });
-    if (this.#started) this.#connect(node);
+    if (this.#isStarted) this.#connect(node);
   }
 
   async removeNode(url) {
     const node = this.#nodes.get(url);
-    if (!node) throw new SyncomError('NODE_NOT_FOUND', `Node with URL ${url} not found`, { url });
+    if (!node) throw new SyncomError(`Node with URL ${url} not found`, { code: 'ALX_ERR_NODE_NOT_FOUND', url });
     this.#nodes.delete(url);
     this.#disconnect(url);
     this.#uploads.forget(url);
@@ -266,12 +287,12 @@ class SyncManager extends Emitter {
 
   async enableNode(url, enabled = true) {
     const node = this.#nodes.get(url);
-    if (!node) throw new SyncomError('NODE_NOT_FOUND', `Node with URL ${url} not found`, { url });
+    if (!node) throw new SyncomError(`Node with URL ${url} not found`, { code: 'ALX_ERR_NODE_NOT_FOUND', url });
     node.enabled = enabled;
     await this.#saveNode(node);
     notify(this, this.#storage.logger, 'node', { url, action: enabled ? 'enable' : 'disable' });
     if (!enabled) this.#disconnect(url);
-    else if (this.#started) this.#connect(node);
+    else if (this.#isStarted) this.#connect(node);
   }
 
   // A node's file saved, coalesced and serialized per node (src/sync/registry.js).
@@ -306,48 +327,59 @@ class SyncManager extends Emitter {
   // An entry of this node's own that an enabled registered node in its
   // scope has not acknowledged. Only registered nodes are waited for: ops
   // written before the first node was added are retained like any others
-  // (a host that lacks them is told UNDELIVERABLE). An op born from a node's
+  // (a host that lacks them is told ALX_ERR_UNDELIVERABLE). An op born from a node's
   // snapshot never travels back to it, so that node is not waited for.
   #undelivered(entry) {
     const { op } = entry;
     if (op.origin !== this.#storage.nodeId) return false;
     for (const node of this.#nodes.values()) {
-      if (!node.enabled || directionOf(node) === 'pull' || !opInScope(op, node.scopes)) continue;
+      if (!node.enabled || directionOf(node) === 'pull' || !isOpInScope(op, node.scopes)) continue;
       if (op.from !== undefined && op.from === node.remote?.id) continue;
       if (!((node.acked?.[opKey(op)] ?? 0) >= op.seq)) return true;
     }
     return false;
   }
 
-  // ---------------------------------------------------------------------
   // Waiting for the peers
 
   // Every waiter's check, run once more: what moved may be what one waited for.
   #settle() {
     if (this.#waiters.size === 0) return;
-    for (const waiter of [...this.#waiters]) {
+    // A copy: a waiter met leaves the set as the loop goes.
+    const waiters = [...this.#waiters];
+    for (const waiter of waiters) {
       if (!waiter.check()) continue;
       this.#waiters.delete(waiter);
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
       waiter.resolve();
     }
   }
 
-  // A promise that resolves once `check()` holds — now, or at a later settle; `signal` cuts it short.
+  // Every wait cut short with `error` (a stop, the storage's close): none hangs on peers that will say nothing more.
+  #rejectWaiters(error) {
+    const waiters = [...this.#waiters];
+    this.#waiters.clear();
+    for (const waiter of waiters) {
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
+      waiter.reject(error);
+    }
+  }
+
+  // A promise that resolves once `check()` holds — now, or at a later settle; `signal` cuts it short. The abort
+  // listener goes with the wait however it ends: one long-lived signal handed to many waits held them all.
   #await(check, signal) {
     if (check()) return Promise.resolve();
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
-    return new Promise((resolve, reject) => {
-      const waiter = { check, resolve };
-      this.#waiters.add(waiter);
-      signal?.addEventListener?.(
-        'abort',
-        () => {
-          if (!this.#waiters.delete(waiter)) return;
-          reject(signal.reason ?? new Error('aborted'));
-        },
-        { once: true },
-      );
-    });
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const waiter = { check, resolve, reject, signal: signal ?? null, onAbort: null };
+    if (signal) {
+      waiter.onAbort = () => {
+        if (this.#waiters.delete(waiter)) reject(signal.reason);
+      };
+      signal.addEventListener?.('abort', waiter.onAbort, { once: true });
+    }
+    this.#waiters.add(waiter);
+    return promise;
   }
 
   // The dialed peer of an enabled node, or null where there is none to wait for: the dial failed (the next
@@ -377,7 +409,9 @@ class SyncManager extends Emitter {
    */
   awaitInSync({ signal = null } = {}) {
     return this.#await(() => {
-      for (const node of this.#nodes.values()) if (node.enabled && !this.#inSyncWith(node)) return false;
+      for (const node of this.#nodes.values()) {
+        if (node.enabled && !this.#inSyncWith(node)) return false;
+      }
       return true;
     }, signal);
   }
@@ -403,7 +437,10 @@ class SyncManager extends Emitter {
    * goes to (a node of the op's scope that takes pushes) — at once when this node made none.
    */
   awaitDocumentPushed(id, { signal = null } = {}) {
-    if (typeof id !== 'string') throw new TypeError('awaitDocumentPushed(id): id must be a string');
+    // A promise either way: a wrong id rejects, never throws.
+    if (typeof id !== 'string') {
+      return Promise.reject(new ArgumentError('awaitDocumentPushed(id): id must be a string'));
+    }
     const own = this.#storage.nodeId;
     let newest = null;
     const entries = this.#storage.log.entriesOf(id);
@@ -417,39 +454,62 @@ class SyncManager extends Emitter {
     const key = opKey(newest);
     return this.#await(() => {
       for (const node of this.#nodes.values()) {
-        if (!node.enabled || directionOf(node) === 'pull' || !opInScope(newest, node.scopes)) continue;
+        if (!node.enabled || directionOf(node) === 'pull' || !isOpInScope(newest, node.scopes)) continue;
         if (!((node.acked?.[key] ?? 0) >= newest.seq)) return false;
       }
       return true;
     }, signal);
   }
 
-  // ---------------------------------------------------------------------
   // The dialing side
 
   async start() {
     // Stopped with the dialing, started with it: a shared log's consumer left `stuck` is read again from here.
     if (this.#shared !== null) await this.#shared.start();
-    if (this.#started) return;
+    if (this.#isStarted) return;
     if (typeof this.#options.connect !== 'function') {
       if (this.#shared !== null) return;
-      throw new TypeError('sync.start() needs a connect(node) factory in the storage sync options');
+      throw new ArgumentError('sync.start() needs a connect(node) factory in the storage sync options');
     }
-    this.#started = true;
+    this.#isStarted = true;
     for (const node of this.#nodes.values()) {
       if (node.enabled) this.#connect(node);
     }
     notify(this, this.#storage.logger, 'start');
   }
 
+  // The storage closing: every feed this node hosts is woken and ends — a dialer sees its subscription end and dials
+  // again elsewhere, never parked for good on a closed database it keeps alive — then the dialing stops as stop()
+  // stops it. What the storage's close calls; stop() alone leaves the hosting as it is.
+  async close() {
+    this.#isClosing = true;
+    const wakers = [...this.#wakers];
+    for (const wake of wakers) wake();
+    await this.stop();
+  }
+
   async stop() {
-    this.#started = false;
-    for (const url of [...this.#peers.keys()]) this.#disconnect(url);
-    if (this.#shared !== null) await this.#shared.stop();
-    await this.#registry.drain();
-    await this.#uploads.drain();
-    await this.#savingRevoked;
+    this.#isStarted = false;
+    this.#rejectWaiters(new SyncomError('Replication stopped before the wait was met', { code: 'ALX_ERR_CLOSED' }));
+    // A copy: a peer disconnected leaves the map as the loop goes.
+    const urls = [...this.#peers.keys()];
+    for (const url of urls) this.#disconnect(url);
+    // Each step on its own: a shared log that fails to stop once kept the registry and the uploads unsaved. The
+    // first failure is thrown once every step ran and `stop` was said.
+    let failure = null;
+    const step = async (run) => {
+      try {
+        await run();
+      } catch (error) {
+        failure ??= error;
+      }
+    };
+    if (this.#shared !== null) await step(() => this.#shared.stop());
+    await step(() => this.#registry.drain());
+    await step(() => this.#uploads.drain());
+    await step(() => this.#savingRevoked);
     notify(this, this.#storage.logger, 'stop');
+    if (failure !== null) throw failure;
   }
 
   // The scopes taken back from each node, as the root kv holds them: `{ v: 1, nodes: { <node>: [scopes] } }`; a
@@ -467,25 +527,34 @@ class SyncManager extends Emitter {
       const scopes = parsed.nodes[node];
       if (!Array.isArray(scopes)) continue;
       const held = new Set();
-      for (let i = 0; i < scopes.length; i++) if (typeof scopes[i] === 'string') held.add(scopes[i]);
+      for (let i = 0; i < scopes.length; i++) {
+        if (typeof scopes[i] === 'string') held.add(scopes[i]);
+      }
       if (held.size > 0) this.#revocations.set(node, held);
     }
   }
 
   #saveRevoked() {
-    if (this.#storage.readOnly || this.#saveRevokedQueued) return;
-    this.#saveRevokedQueued = true;
-    this.#savingRevoked = this.#savingRevoked.then(async () => {
-      this.#saveRevokedQueued = false;
-      const nodes = {};
-      for (const [node, scopes] of this.#revocations) nodes[node] = [...scopes].sort();
-      try {
-        const text = JSON.stringify({ v: REVOKED_VERSION, nodes });
-        await this.#storage[DB].kv.put('', REVOKED_FILE, text, { atomic: true });
-      } catch (error) {
-        this.#storage.logger.warn({ event: 'sync.revoked.failed', err: error });
-      }
-    });
+    if (this.#storage.readOnly || this.#isSaveRevokedQueued) return;
+    this.#isSaveRevokedQueued = true;
+    this.#savingRevoked = this.#savingRevoked.then(() => this.#writeRevoked());
+  }
+
+  async #writeRevoked() {
+    this.#isSaveRevokedQueued = false;
+    const nodes = {};
+    for (const entry of this.#revocations) {
+      const node = entry[0];
+      const scopes = [...entry[1]];
+      scopes.sort();
+      nodes[node] = scopes;
+    }
+    try {
+      const text = JSON.stringify({ v: REVOKED_VERSION, nodes });
+      await this.#storage[DB].kv.put('', REVOKED_FILE, text, { atomic: true });
+    } catch (error) {
+      this.#storage.logger.warn({ event: 'sync.revoked.failed', err: error });
+    }
   }
 
   // A revocation taken in — this hub's own, or another hub's read from the shared log: the scopes held back from
@@ -503,8 +572,9 @@ class SyncManager extends Emitter {
     if (sessions !== undefined) {
       for (const session of sessions) session.revoke(scopes);
     }
-    // Every live feed looks again: one of the node's ends.
-    for (const wake of [...this.#wakers]) wake();
+    // Every live feed looks again: one of the node's ends. A copy: a waker called leaves the set.
+    const wakers = [...this.#wakers];
+    for (const wake of wakers) wake();
     if (news > 0) this.#saveRevoked();
     return news;
   }
@@ -513,7 +583,9 @@ class SyncManager extends Emitter {
   adoptRevocation(node, scopes) {
     if (typeof node !== 'string' || !Array.isArray(scopes)) return;
     const taken = [];
-    for (let i = 0; i < scopes.length; i++) if (typeof scopes[i] === 'string') taken.push(scopes[i]);
+    for (let i = 0; i < scopes.length; i++) {
+      if (typeof scopes[i] === 'string') taken.push(scopes[i]);
+    }
     if (taken.length === 0) return;
     if (this.#adoptRevocation(node, taken) > 0) {
       this.#otel.recordRevoke('shared');
@@ -533,25 +605,23 @@ class SyncManager extends Emitter {
   /** Hosting side: the peers greeted here with a live session, and how many connections each holds. */
   sessions() {
     const out = [];
-    for (const [node, held] of this.#sessions) out.push({ node, connections: held.size });
+    for (const pair of this.#sessions) {
+      const node = pair[0];
+      const held = pair[1];
+      out.push({ node, connections: held.size });
+    }
     return out;
   }
 
   /** Pushes whatever the connected peers lack right now; resolves when done. */
   async sync(url) {
     // An enabled node whose dial failed has no peer: it is dialled again.
-    if (this.#started) {
+    if (this.#isStarted) {
       for (const node of this.#nodes.values()) {
         if (node.enabled && (url === undefined || node.url === url)) this.#connect(node);
       }
     }
-    let peers;
-    if (url) {
-      const peer = this.#peers.get(url);
-      peers = peer ? [peer] : [];
-    } else {
-      peers = [...this.#peers.values()];
-    }
+    const peers = peersAt(this.#peers, url);
     const results = [];
     for (const peer of peers) {
       if (!peer.remote) continue;
@@ -587,6 +657,7 @@ class SyncManager extends Emitter {
         lastError: peer.lastError,
         direction: directionOf(peer.node),
         caughtUp: peer.caughtUp,
+        bootstrapping: peer.bootstrapping,
       });
     }
     return out;
@@ -669,7 +740,7 @@ class SyncManager extends Emitter {
         if (link === NOT_DIALLED) return;
         if (peer.closed) return void link?.close?.();
         if (!isSyncLink(link)) {
-          throw new TypeError('connect(node) must return a SyncLink (call/subscribe/on/off/close)');
+          throw new ArgumentError('connect(node) must return a SyncLink (call/subscribe/on/off/close)');
         }
         peer.link = link;
         peer.handlers = {
@@ -744,9 +815,24 @@ class SyncManager extends Emitter {
 
   #fail(peer, error) {
     if (peer.closed) return;
+    // What failed may be any thrown value, a symbol too: String() names it where a template would throw.
     peer.lastError = { code: error?.code ?? null, message: error?.message ?? String(error), at: Date.now() };
     this.#storage.logger.warn({ event: 'sync.error', url: peer.node.url, err: error });
-    notify(this, this.#storage.logger, 'error', Object.assign(error, { url: peer.node.url }));
+    notify(this, this.#storage.logger, 'error', this.#told(error, peer.node.url));
+  }
+
+  // What the `error` event hands on, with the peer's url (docs/reference/events.md): an error as the link or the
+  // application's `connect()` delivered it, its `code` a host's numeric one, takes `url` as a field — the one place
+  // a field is laid on an error after it was made, on purpose (CLAUDE.md). A value that is no Error, or one that
+  // takes no field (frozen), is wrapped with it as the cause: `Object.assign` threw on it once, inside a catch nobody
+  // heard.
+  #told(error, url) {
+    if (error instanceof Error && Object.isExtensible(error)) {
+      if (error.url === undefined) error.url = url;
+      return error;
+    }
+    const message = `The sync with ${url} failed: ${error?.message ?? String(error)}`;
+    return new SyncomError(message, { code: 'ALX_ERR_SYNC_FAILED', url, cause: error });
   }
 
   // The same schema version with another snapshot hash on the far side: not
@@ -792,11 +878,12 @@ class SyncManager extends Emitter {
       kinds: this.#storage.kinds,
     });
     if (peer.closed) return;
-    if (!answer || typeof answer.node !== 'string') throw new SyncomError('BAD_HELLO', `Bad hello from ${node.url}`);
+    if (!answer || typeof answer.node !== 'string') {
+      throw new SyncomError(`Bad hello from ${node.url}`, { code: 'ALX_ERR_BAD_HELLO' });
+    }
     if (answer.duplicate) {
       // A host may say it already dials us; one link is enough.
-      this.#disconnect(node.url);
-      return;
+      return void this.#disconnect(node.url);
     }
     // A host reinstalled since we last spoke: its log speaks another epoch,
     // so our cursor is void and the subscription will say `bootstrap`.
@@ -823,7 +910,7 @@ class SyncManager extends Emitter {
     this.#sendPresence(peer);
     const direction = directionOf(node);
     // A pull-only link carries nothing of this node's; a push-only one takes no feed and joins no snapshot.
-    const pulls = direction !== 'push';
+    const shouldPull = direction !== 'push';
     if (direction !== 'pull') {
       try {
         await this.#push(peer, 'handshake');
@@ -834,15 +921,14 @@ class SyncManager extends Emitter {
         // node, which bootstraps first), and its pages are the sign of life
         // the recovery pushes at.
         this.#fallBehind(peer, null);
-        if (pulls && resubscribe && !rewound && !peer.subscription && !peer.closed) this.#subscribe(peer);
+        if (shouldPull && resubscribe && !rewound && !peer.subscription && !peer.closed) this.#subscribe(peer);
         throw error;
       }
     }
-    if (!pulls) {
+    if (!shouldPull) {
       // Pushed once: a push-only link has been in sync.
       peer.initial = true;
-      this.#settle();
-      return;
+      return void this.#settle();
     }
     // The state the lost ops made is in the host's: joined back, and the
     // bootstrap subscribes from where its first page was taken.
@@ -894,37 +980,44 @@ class SyncManager extends Emitter {
       if (!Object.hasOwn(adopted, stays[i])) (peer.rewound ??= new Set()).add(stays[i]);
     }
     const message = `${peer.node.url} holds more of this node's ops than its log: a restored copy, a second instance or a false claim`;
-    this.#fail(peer, new SyncomError('REWOUND', message, { local, remote, adopted }));
+    this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_REWOUND', local, remote, adopted }));
     return op !== null;
   }
 
   // The host's challenge signed under this node's key — the key that is its id — and answered: without the
-  // signing plugin there is nothing to sign with, and the host would refuse every call (UNPROVEN).
+  // signing plugin there is nothing to sign with, and the host would refuse every call (ALX_ERR_UNPROVEN).
   async #prove(peer, answer) {
     const signer = this.#storage[SIGNER];
     if (signer === null) {
       const message = `${peer.node.url} asks for proof of this node's key, and this node has none (the signing plugin)`;
-      throw new SyncomError('UNPROVEN', message, { url: peer.node.url, node: answer.node });
+      throw new SyncomError(message, { code: 'ALX_ERR_UNPROVEN', url: peer.node.url, node: answer.node });
     }
     const sig = await signer.signMessage(proveMessage(answer.challenge, answer.node, this.#storage.nodeId));
     await peer.link.call('syncom/prove', { sig });
   }
 
   // The host took scopes back (`syncom/revoke`, or hello's `revoked`): the registry entry narrows and is saved,
-  // `REVOKED` is reported, the `onRevoke` hook runs — without one, every record of those scopes is forgotten
+  // `ALX_ERR_REVOKED` is reported, the `onRevoke` hook runs — without one, every record of those scopes is forgotten
   // here (never an op: the host would refuse it) — and the feed is opened again under the new grant.
   async #revoked(peer, scopes, resubscribe = true) {
     if (!Array.isArray(scopes) || scopes.length === 0 || peer.closed) return;
     const { node } = peer;
     const taken = new Set();
-    for (let i = 0; i < scopes.length; i++) if (typeof scopes[i] === 'string') taken.add(scopes[i]);
+    for (let i = 0; i < scopes.length; i++) {
+      if (typeof scopes[i] === 'string') taken.add(scopes[i]);
+    }
     const kept = [];
-    for (let i = 0; i < node.scopes.length; i++) if (!taken.has(node.scopes[i])) kept.push(node.scopes[i]);
+    for (let i = 0; i < node.scopes.length; i++) {
+      if (!taken.has(node.scopes[i])) kept.push(node.scopes[i]);
+    }
     node.scopes = kept;
     await this.#saveNode(node);
     const revoked = [...taken];
     const message = `${node.url} took back the scopes ${revoked.join(', ')}`;
-    this.#fail(peer, new SyncomError('REVOKED', message, { scopes: revoked, node: peer.remote?.id ?? null }));
+    this.#fail(
+      peer,
+      new SyncomError(message, { code: 'ALX_ERR_REVOKED', scopes: revoked, node: peer.remote?.id ?? null }),
+    );
     if (this.#hooks.onRevoke !== null) {
       await runHook(this.#hooks, 'onRevoke', { url: node.url, node: peer.remote?.id ?? null, scopes: revoked });
     } else await this.#forgetScopes(taken);
@@ -943,7 +1036,7 @@ class SyncManager extends Emitter {
     const ids = await storage.list();
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
-      let scope;
+      let scope = undefined;
       try {
         const data = await storage.get(id);
         if (data === null) continue;
@@ -969,7 +1062,7 @@ class SyncManager extends Emitter {
     const ops = unpackOps(proof);
     for (let i = 0; i < ops.length; i++) {
       const op = ops[i];
-      if (!wellFormed(op) || op.origin !== this.#storage.nodeId || op.sig === undefined) continue;
+      if (!isWellFormed(op) || op.origin !== this.#storage.nodeId || op.sig === undefined) continue;
       const key = opKey(op);
       if (!Object.hasOwn(remote, key) || remote[key] !== op.seq) continue;
       try {
@@ -1006,7 +1099,8 @@ class SyncManager extends Emitter {
   #fallBehind(peer, error) {
     if (peer.closed) return;
     peer.behind = true;
-    peer.recoverAfter = Date.now() + peer.backoff;
+    // Jittered (±25 %): peers that failed together recover apart. A stamp, never a timer.
+    peer.recoverAfter = Date.now() + peer.backoff * (0.75 + Math.random() / 2);
     peer.backoff = peer.backoff === 0 ? RECOVER_BACKOFF : Math.min(peer.backoff * 2, MAX_RECOVER_BACKOFF);
     if (error) this.#fail(peer, error);
   }
@@ -1022,7 +1116,7 @@ class SyncManager extends Emitter {
       () => {
         peer.recovering = false;
         peer.behind = false;
-        this.#settle();
+        return void this.#settle();
       },
       (error) => {
         peer.recovering = false;
@@ -1071,7 +1165,7 @@ class SyncManager extends Emitter {
     if (!peer.undeliverable) {
       peer.undeliverable = true;
       const message = `${peer.node.url} lacks ops of this node that its log no longer holds`;
-      this.#fail(peer, new SyncomError('UNDELIVERABLE', message, { missing }));
+      this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_UNDELIVERABLE', missing }));
     }
     return missing;
   }
@@ -1168,23 +1262,24 @@ class SyncManager extends Emitter {
     }
   }
 
-  // The bytes this node holds of the attachments the peer waits for, uploaded (`syncom/blobPut`): a probe first,
-  // so bytes the host holds never cross, then the bytes — as a stream of the link's where the host reads one
-  // (#streamUp), as base64 in the call where no stream goes. Bytes this node lacks (a relay
-  // that never read them) wait — asked after no push again — until they land here (#blobLanded hands their
-  // digest). A refusal is final and a transport's failure tried again at the next push; both are reported
-  // (`BLOB_UPLOAD_FAILED`), never thrown — the push stands. An entry goes from the node's queue, and from the disk,
-  // once its bytes went up or were refused for good — never asked again, a restart later neither. "Not yet" (425: a
-  // hub that forwarded the register, its writer still to land it) is neither: the entry stays, nothing is reported,
-  // and the host's next lull asks again (`peer.deferred`, #receive) — the host's word, FORWARD_TTL long at most,
-  // then its answer is the bytes taken or a refusal. Runs on the push chain.
+  // The bytes this node holds of the attachments the peer waits for, uploaded (`syncom/blobPut`): a probe first, so
+  // bytes the host holds never cross, then the bytes — as a stream of the link's where the host reads one (#streamUp),
+  // as base64 in the call where no stream goes. Bytes this node lacks (a relay that never read them) wait — asked after
+  // no push again — until they land here (#blobLanded hands their digest). A refusal is final and a transport's failure
+  // tried again at the next push; both are reported (`ALX_ERR_BLOB_UPLOAD_FAILED`), never thrown — the push stands. An
+  // entry goes from the node's queue, and from the disk, once its bytes went up or were refused for good — never asked
+  // again, a restart later neither. "Not yet" (425: a hub that forwarded the register, its writer still to land it) is
+  // neither: the entry stays, nothing is reported, and the host's next lull asks again (`peer.deferred`, #receive) —
+  // the host's word, FORWARD_TTL long at most, then its answer is the bytes taken or a refusal. Runs on the push chain.
   async #upload(peer, landed = null) {
     const { uploads } = peer;
     const store = this.#storage[DB]?.blobs;
     peer.deferred = false;
     if (uploads.size === 0 || store === undefined) return;
     const { url } = peer.node;
-    for (const [digest, entry] of uploads) {
+    for (const pair of uploads) {
+      const digest = pair[0];
+      const entry = pair[1];
       if (peer.closed || !peer.connected || peer.link === null) return;
       // The digest that landed whatever the flag says: a pass that asked the store before the bytes came set it since.
       if (entry.waiting && digest !== landed) continue;
@@ -1210,12 +1305,12 @@ class SyncManager extends Emitter {
           peer.deferred = true;
           continue;
         }
-        const final = FINAL_UPLOAD.has(error?.code);
-        if (final) this.#uploads.settle(url, digest);
-        this.#otel.recordBlob('uploaded', final ? 'refused' : 'failed', 0);
+        const isFinal = FINAL_UPLOAD.has(error?.code);
+        if (isFinal) this.#uploads.settle(url, digest);
+        this.#otel.recordBlob('uploaded', isFinal ? 'refused' : 'failed', 0);
         const message = `${peer.node.url} did not take the bytes of ${id}/${name}`;
-        const fields = { digest, id, attachment: name, cause: error, retry: !final };
-        this.#fail(peer, new SyncomError('BLOB_UPLOAD_FAILED', message, fields));
+        const fields = { digest, id, attachment: name, cause: error, retry: !isFinal };
+        this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_BLOB_UPLOAD_FAILED', ...fields }));
       }
     }
   }
@@ -1272,8 +1367,8 @@ class SyncManager extends Emitter {
   }
 
   // Ops the host refused — its `authorizeWrite` (`reason: 'rule'`), or a record outside this node's scopes there
-  // (`'scope'`): each reported (WRITE_REFUSED), and one of this node's own the rule refused reverted — the fields
-  // the op touched brought to what the host holds of them (new ops stamped above the refused one, `actor:
+  // (`'scope'`): each reported (ALX_ERR_WRITE_REFUSED), and one of this node's own the rule refused reverted — the
+  // fields the op touched brought to what the host holds of them (new ops stamped above the refused one, `actor:
   // 'revert'`, through the kinds' patches, so every node comes to the host's state and what the host accepted since
   // stands), or the record forgotten here where the host holds nothing (no op: there is nothing to bring the others
   // to). A revert the host refuses too is reported, never reverted again — the answer names the op's actor, so a log
@@ -1284,24 +1379,26 @@ class SyncManager extends Emitter {
     for (let i = 0; i < refused.length; i++) {
       const { origin, seq, scope, id, current, actor, kinds } = refused[i];
       const reason = refused[i].reason === 'scope' ? 'scope' : 'rule';
-      const own = origin === storage.nodeId && typeof id === 'string';
-      const held = own
+      const isOwn = origin === storage.nodeId && typeof id === 'string';
+      const held = isOwn
         ? storage.log.entryOf(typeof scope === 'string' ? `${origin}@${scope}` : origin, seq)
         : undefined;
       // What the op touched: the fields of a set or an unset, the field of a kind's op, the whole record for a
       // write, a delete or a merge; the whole record where the log no longer holds the op.
       const touched = held === undefined ? null : touchedBy(held.op);
-      const revert = own && reason === 'rule' && actor !== 'revert' && held?.op.type !== 'purge';
-      const what = revert
-        ? current === null || current === undefined
-          ? '; forgotten here'
-          : '; reverted to what it holds'
-        : reason === 'scope'
-          ? ': the record is outside this node’s scopes there'
-          : '';
+      const revert = isOwn && reason === 'rule' && actor !== 'revert' && held?.op.type !== 'purge';
+      const what = refusalNote(revert, current, reason);
       const message = `${peer.node.url} refused ${origin}:${seq} on ${id}${what}`;
-      const fields = { origin, seq, id, current: reason === 'scope' ? null : (current ?? null), own, touched, reason };
-      this.#fail(peer, new SyncomError('WRITE_REFUSED', message, fields));
+      const fields = {
+        origin,
+        seq,
+        id,
+        current: reason === 'scope' ? null : (current ?? null),
+        own: isOwn,
+        touched,
+        reason,
+      };
+      this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_WRITE_REFUSED', ...fields }));
       if (!revert) continue;
       try {
         const options = { actor: 'revert', kinds: isPlainObject(kinds) ? kinds : {} };
@@ -1310,6 +1407,11 @@ class SyncManager extends Emitter {
         storage.logger.warn({ event: 'sync.revert.failed', url: peer.node.url, id, err: error });
       }
     }
+  }
+
+  // A fresh handshake for a feed the host forgot (428), the feed subscribed again after it.
+  #rehello(peer) {
+    this.#handshake(peer, { resubscribe: true }).catch((error) => this.#fail(peer, error));
   }
 
   #subscribe(peer) {
@@ -1341,15 +1443,14 @@ class SyncManager extends Emitter {
           if (error?.code === 428 && peer.connected) {
             if (++peer.rehellos > MAX_REHELLOS) {
               const message = `The host answered 428 to ${MAX_REHELLOS} fresh hellos in a row; not greeting again`;
-              this.#fail(peer, new SyncomError('HANDSHAKE_LOOP', message, { cause: error }));
-              this.#terminal(peer);
-              return;
+              this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_HANDSHAKE_LOOP', cause: error }));
+              return void this.#terminal(peer);
             }
-            this.#handshake(peer, { resubscribe: true }).catch((e) => this.#fail(peer, e));
-            return;
+            return void this.#rehello(peer);
           }
           this.#fail(peer, error);
-          // A refusal by code (NOT_SERVED, UNPROVEN, SCOPES): the feed is not opened again until the next hello.
+          // A refusal by code (NOT_SERVED, ALX_ERR_UNPROVEN, SCOPES): the feed is not opened again until the next
+          // hello.
           if (error?.code === 403) this.#terminal(peer);
         },
         onEnd: ended,
@@ -1372,18 +1473,18 @@ class SyncManager extends Emitter {
     // The pages queued behind the failed one are the old feed's — an idle page among them would move the cursor
     // past it — and are dropped whether or not a feed is opened again (a stuck peer opens none).
     peer.feed++;
-    const stuck = peer.failures >= MAX_PAGE_RETRIES;
+    const isStuck = peer.failures >= MAX_PAGE_RETRIES;
     const message = `Page after ${peer.node.cursor ?? 'the start'} failed (${error?.message ?? error})`;
-    const reported = new SyncomError(stuck ? 'STUCK' : 'PAGE_FAILED', message, {
+    const reported = new SyncomError(message, {
+      code: isStuck ? 'ALX_ERR_STUCK' : 'ALX_ERR_PAGE_FAILED',
       cause: error,
       cursor: peer.node.cursor ?? null,
       attempt: peer.failures,
     });
     this.#fail(peer, reported);
-    if (stuck) {
+    if (isStuck) {
       peer.stuck = true;
-      this.#terminal(peer);
-      return;
+      return void this.#terminal(peer);
     }
     if (peer.connected) this.#subscribe(peer);
   }
@@ -1397,7 +1498,8 @@ class SyncManager extends Emitter {
         await this.#bootstrap(peer);
       } catch (error) {
         this.#fail(peer, error);
-        // Refused by code (a read-only hub's snapshot, UNPROVEN, SCOPES): nothing more comes until the next hello.
+        // Refused by code (a read-only hub's snapshot, ALX_ERR_UNPROVEN, SCOPES): nothing more comes until the next
+        // hello.
         if (error?.code === 403) this.#terminal(peer);
       }
       return;
@@ -1412,8 +1514,7 @@ class SyncManager extends Emitter {
       // A lull of the host's feed: what it said "not yet" to — an upload whose register its writer had still to
       // land — is asked again, on the push chain.
       if (peer.deferred) this.#serializePush(peer, () => this.#upload(peer)).catch(() => {});
-      this.#settle();
-      return;
+      return void this.#settle();
     }
     // A page of nothing but this node's own echoes: the position moved, the
     // cursor follows in memory, and that is all.
@@ -1473,13 +1574,14 @@ class SyncManager extends Emitter {
       const held = new Set(peer.remote.kinds);
       const kinds = this.#storage.kinds;
       const missing = [];
-      for (let i = 0; i < kinds.length; i++) if (!held.has(kinds[i])) missing.push(kinds[i]);
+      for (let i = 0; i < kinds.length; i++) {
+        if (!held.has(kinds[i])) missing.push(kinds[i]);
+      }
       if (missing.length > 0) {
         const message = `${peer.node.url} cannot hold the ${missing.join(', ')} kind${missing.length > 1 ? 's' : ''}; not bootstrapping from it`;
         this.#otel.recordBootstrap('refused');
-        this.#fail(peer, new SyncomError('KINDS_MISMATCH', message, { node: peer.remote.id, missing }));
-        this.#terminal(peer);
-        return;
+        this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_KINDS_MISMATCH', node: peer.remote.id, missing }));
+        return void this.#terminal(peer);
       }
       const otel = this.#otel;
       if (!otel.enabled) return void (await this.#join(peer));
@@ -1516,7 +1618,8 @@ class SyncManager extends Emitter {
     let total = 0;
     // The host pages; this node checks it moves on: a cursor that does not
     // pass the last one (record ids, in order) would page for ever.
-    const bad = (reason, message) => new SyncomError('BAD_PAGE', `${node.url}: ${message}`, { url: node.url, reason });
+    const bad = (reason, message) =>
+      new SyncomError(`${node.url}: ${message}`, { code: 'ALX_ERR_BAD_PAGE', url: node.url, reason });
     do {
       const page = await link.call('syncom/snapshot', { cursor, scopes: node.scopes });
       pages++;
@@ -1553,24 +1656,24 @@ class SyncManager extends Emitter {
   /**
    * The bytes of an attachment's blob asked of the peers this node dials, by digest (`syncom/blob`): the first
    * connected peer that holds them answers — a stream where the transport carries one, base64 otherwise — the
-   * bytes are checked against the digest and kept in this node's blobs store. None has them: `BLOB_NOT_FOUND`
+   * bytes are checked against the digest and kept in this node's blobs store. None has them: `ALX_ERR_BLOB_NOT_FOUND`
    * (`digest`, `asked`). Past `MAX_BLOB_BYTES` a peer's answer is refused.
    */
   async fetchBlob(digest, { id, name } = {}) {
-    if (!isDigest(digest)) throw new TypeError('fetchBlob() takes a digest: SHA-256 as hex');
-    const named = typeof id === 'string' && typeof name === 'string';
-    if ((id !== undefined || name !== undefined) && !named) {
-      throw new TypeError('fetchBlob(digest, { id, name }): the record id and the attachment name are strings');
+    if (!isDigest(digest)) throw new ArgumentError('fetchBlob() takes a digest: SHA-256 as hex');
+    const isNamed = typeof id === 'string' && typeof name === 'string';
+    if ((id !== undefined || name !== undefined) && !isNamed) {
+      throw new ArgumentError('fetchBlob(digest, { id, name }): the record id and the attachment name are strings');
     }
     // Named, a host serves the digest to a peer whose scopes hold the record naming it (allow.blob 'named', the
     // default); by digest alone only a host with allow.blob 'any' answers.
-    const args = named ? { digest, id, name } : { digest };
+    const args = isNamed ? { digest, id, name } : { digest };
     let asked = 0;
     let cause = null;
     for (const peer of this.#peers.values()) {
       if (!peer.connected || peer.link === null) continue;
       asked++;
-      let bytes;
+      let bytes = null;
       try {
         const answer = await peer.link.call('syncom/blob', args);
         bytes = await this.#readBlob(peer.link, answer);
@@ -1600,36 +1703,41 @@ class SyncManager extends Emitter {
     }
     this.#otel.recordBlob('fetched', 'missing', 0);
     const fields = { digest, asked, cause };
-    if (named) {
+    if (isNamed) {
       fields.id = id;
       fields.attachment = name;
     }
-    throw new SyncomError('BLOB_NOT_FOUND', `No connected peer holds blob ${digest} (${asked} asked)`, fields);
+    throw new SyncomError(`No connected peer holds blob ${digest} (${asked} asked)`, {
+      code: 'ALX_ERR_BLOB_NOT_FOUND',
+      ...fields,
+    });
   }
 
   // A blob as a host answers it: the bytes of a stream — `size` of them, in pieces — or base64 in the answer itself;
   // bounded by MAX_BLOB_BYTES.
   async #readBlob(link, answer) {
     if (answer === null || typeof answer !== 'object') {
-      throw new SyncomError('BAD_PAGE', 'A blob answer that is no object');
+      throw new SyncomError('A blob answer that is no object', { code: 'ALX_ERR_BAD_PAGE' });
     }
     if (typeof answer.base64 === 'string') {
       if (answer.base64.length > (MAX_BLOB_BYTES / 3) * 4 + 4) {
-        throw new SyncomError('BAD_PAGE', 'A blob past MAX_BLOB_BYTES');
+        throw new SyncomError('A blob past MAX_BLOB_BYTES', { code: 'ALX_ERR_BAD_PAGE' });
       }
       return fromBase64(answer.base64);
     }
     if (typeof link.stream !== 'function') {
-      throw new SyncomError('STREAMS_UNSUPPORTED', 'The host streamed a blob but the link cannot read streams');
+      throw new SyncomError('The host streamed a blob but the link cannot read streams', {
+        code: 'ALX_ERR_STREAMS_UNSUPPORTED',
+      });
     }
     const { size } = answer;
     if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BLOB_BYTES) {
-      throw new SyncomError('BAD_PAGE', 'A streamed blob of no size, or past MAX_BLOB_BYTES');
+      throw new SyncomError('A streamed blob of no size, or past MAX_BLOB_BYTES', { code: 'ALX_ERR_BAD_PAGE' });
     }
     // The size announced, and not a byte further: the pieces as the host wrote them.
     const bytes = await collect(link.stream(answer.id), size);
     if (bytes === null || bytes.length !== size) {
-      throw new SyncomError('BAD_PAGE', 'A streamed blob that is not the size it announced');
+      throw new SyncomError('A streamed blob that is not the size it announced', { code: 'ALX_ERR_BAD_PAGE' });
     }
     return bytes;
   }
@@ -1639,7 +1747,9 @@ class SyncManager extends Emitter {
   // mergeSnapshot as one page — a page is bounded by the host's `pageSize`.
   async #readSnapshot(link, page, bad) {
     if (typeof link.stream !== 'function') {
-      throw new SyncomError('STREAMS_UNSUPPORTED', 'The host streamed a snapshot but the link cannot read streams');
+      throw new SyncomError('The host streamed a snapshot but the link cannot read streams', {
+        code: 'ALX_ERR_STREAMS_UNSUPPORTED',
+      });
     }
     const decoder = new TextDecoder();
     const records = [];
@@ -1670,7 +1780,11 @@ class SyncManager extends Emitter {
     // To the shared log first: what the other hubs, and every feed read from it, learn of this op — offered with
     // its log position, which the relay's watermark is kept by.
     if (this.#shared !== null) this.#shared.offer(op, via, detail?.seq ?? null);
-    if (this.#wakers.size > 0) for (const wake of [...this.#wakers]) wake();
+    if (this.#wakers.size > 0) {
+      // A copy: a waker called leaves the set.
+      const wakers = [...this.#wakers];
+      for (const wake of wakers) wake();
+    }
     if (this.#peers.size === 0) return;
     const key = opKey(op);
     const scope = op.scope ?? GLOBAL_SCOPE;
@@ -1684,7 +1798,7 @@ class SyncManager extends Emitter {
       }
       if (op.origin === peer.remote.id || op.from === peer.remote.id) continue;
       if ((peer.remote.vector[key] ?? 0) >= op.seq || peer.rewound?.has(key)) continue;
-      if (!inScope(scope, peer.node.scopes)) continue;
+      if (!isInScope(scope, peer.node.scopes)) continue;
       peer.outbox.push(op);
       if (peer.outbox.length > this.#maxOutbox) {
         this.#storage.logger.warn({ event: 'sync.outbox.dropped', url: peer.node.url, ops: peer.outbox.length });
@@ -1715,7 +1829,6 @@ class SyncManager extends Emitter {
     });
   }
 
-  // ---------------------------------------------------------------------
   // The hosting side
 
   /**
@@ -1727,12 +1840,14 @@ class SyncManager extends Emitter {
    */
   presence(instance) {
     if (!instance || typeof instance.apply !== 'function' || typeof instance.on !== 'function') {
-      throw new TypeError('presence() takes a presence instance');
+      throw new ArgumentError('presence() takes a presence instance');
     }
     const onUpdate = (update) => this.#announcePresence(update);
-    instance.on('update', onUpdate);
+    instance[LISTEN]('update', onUpdate);
     this.#presences.add(instance);
-    for (const peer of this.#peers.values()) if (peer.remote) this.#sendPresence(peer, instance);
+    for (const peer of this.#peers.values()) {
+      if (peer.remote) this.#sendPresence(peer, instance);
+    }
     return () => {
       instance.off('update', onUpdate);
       this.#presences.delete(instance);
@@ -1797,7 +1912,8 @@ class SyncManager extends Emitter {
     // pushes forwarded to the inbox.
     if (this.#storage.readOnly && this.#shared === null) {
       const { path } = this.#storage;
-      throw new SyncomError('READ_ONLY', `Storage at ${path} is read-only: it does not host without a shared log`, {
+      throw new SyncomError(`Storage at ${path} is read-only: it does not host without a shared log`, {
+        code: 'ALX_ERR_READ_ONLY',
         path,
         lease: this.#storage.stats().lock !== null,
         reason: 'hosting',
@@ -1808,6 +1924,7 @@ class SyncManager extends Emitter {
       otel: this.#otel,
       wakers: this.#wakers,
       feeds: this.#feeds,
+      closing: () => this.#isClosing,
       drift: (schema, peer) => this.#drift(schema, peer),
       shared: this.#shared,
       sessions: this.#sessions,
@@ -1833,13 +1950,13 @@ class SyncManager extends Emitter {
    */
   revoke(node, scopes) {
     if (typeof node !== 'string' || node.length === 0) {
-      throw new TypeError('revoke(node, scopes): node must be a string');
+      throw new ArgumentError('revoke(node, scopes): node must be a string');
     }
     if (!Array.isArray(scopes) || scopes.length === 0) {
-      throw new TypeError('revoke(node, scopes): scopes must be a non-empty array');
+      throw new ArgumentError('revoke(node, scopes): scopes must be a non-empty array');
     }
     for (let i = 0; i < scopes.length; i++) {
-      if (typeof scopes[i] !== 'string') throw new TypeError('revoke(node, scopes): scopes must be strings');
+      if (typeof scopes[i] !== 'string') throw new ArgumentError('revoke(node, scopes): scopes must be strings');
     }
     this.#adoptRevocation(node, scopes);
     // Over a shared log every hub takes the scopes back: the revocation goes to the topic, folded by each.
@@ -1850,4 +1967,4 @@ class SyncManager extends Emitter {
   }
 }
 
-module.exports = { SyncManager, isSyncLink };
+module.exports = { isSyncLink, SyncManager };

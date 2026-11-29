@@ -12,7 +12,7 @@ const {
   asBlock,
   counters,
   pendingCount,
-  sameBase,
+  isSameBase,
   hydrate,
   normalizeJson,
   plainOf,
@@ -44,17 +44,17 @@ const normalizeSeq = (raw, base = null, pendingMax = PENDING_MAX) => {
 const prune = (given, base) => {
   if (base === null) return given;
   const seq = asBlock(given, STATE.has(given) ? STATE.get(given).base : base);
-  const st = STATE.get(seq);
-  const untouched =
-    (st.oldest === null || compareClock(st.oldest, base) >= 0) &&
-    (st.oldestAnchor === null || compareClock(st.oldestAnchor, base) >= 0);
-  if (untouched) {
-    if (sameBase(st.base, base)) return seq;
+  const state = STATE.get(seq);
+  const isUntouched =
+    (state.oldest === null || compareClock(state.oldest, base) >= 0) &&
+    (state.oldestAnchor === null || compareClock(state.oldestAnchor, base) >= 0);
+  if (isUntouched) {
+    if (isSameBase(state.base, base)) return seq;
     // The floor moved and takes nothing: a version of its own under it, every node shared (O(1)) — never
     // the base written on a version another holder still reads under its own floor (it would rebuild).
-    const d = draft(seq);
-    d.base = base;
-    return finish(d);
+    const drafted = draft(seq);
+    drafted.base = base;
+    return finish(drafted);
   }
   counters.rebuilds++;
   const plain = plainOf(seq);
@@ -68,17 +68,19 @@ const prune = (given, base) => {
   }
   for (const map of ['cuts', 'ext', 'marks']) {
     const keys = keysOf(plain[map]);
-    for (let i = 0; i < keys.length; i++) if (!below(keys[i], base)) (out[map] ??= {})[keys[i]] = plain[map][keys[i]];
+    for (let i = 0; i < keys.length; i++) {
+      if (!below(keys[i], base)) (out[map] ??= {})[keys[i]] = plain[map][keys[i]];
+    }
   }
   for (const map of ['pos', 'vals']) {
     const keys = keysOf(plain[map]);
     for (let i = 0; i < keys.length; i++) {
-      const [ts, origin] = plain[map][keys[i]];
-      if (compareClock([ts, origin], base) >= 0) (out[map] ??= {})[keys[i]] = plain[map][keys[i]];
+      const register = plain[map][keys[i]];
+      if (compareClock([register[0], register[1]], base) >= 0) (out[map] ??= {})[keys[i]] = register;
     }
   }
-  const empty = runs === 0 && !out.cuts && !out.ext && !out.marks && !out.pos && !out.vals;
-  if (empty) return null;
+  const isEmpty = runs === 0 && !out.cuts && !out.ext && !out.marks && !out.pos && !out.vals;
+  if (isEmpty) return null;
   out.ts = stampsMax(out);
   return hydrate(out, base);
 };
@@ -88,8 +90,12 @@ const prune = (given, base) => {
 // what each has seen; where a forged one does — a run's anchor, a mark's range, a register at one
 // stamp, an extension at one offset — the lesser text wins, so the join is the same on every node and
 // a snapshot cannot part two nodes for good.
-const lesser = (x, y) => (x === undefined ? y : y === undefined ? x : x <= y ? x : y);
-const lesserJson = (x, y) => JSON.stringify(x) < JSON.stringify(y);
+const lesser = (x, y) => {
+  if (x === undefined) return y;
+  if (y === undefined) return x;
+  return x <= y ? x : y;
+};
+const isLesserJson = (x, y) => JSON.stringify(x) < JSON.stringify(y);
 // A picture as canonical plain JSON: a block of this engine serialized, plain JSON (a snapshot's)
 // normalized — never hydrated into a rope only to be serialized again.
 const plainOfAny = (given) => {
@@ -125,8 +131,8 @@ const join = (givenA, givenB) => {
   const fromsHeld = new Map();
   for (const side of [a, b]) {
     const cutKeys = keysOf(side.cuts);
-    for (let c = 0; c < cutKeys.length; c++) {
-      const key = cutKeys[c];
+    for (let cutIndex = 0; cutIndex < cutKeys.length; cutIndex++) {
+      const key = cutKeys[cutIndex];
       let held = rangesHeld.get(key);
       if (held === undefined) {
         held = new Set();
@@ -134,17 +140,19 @@ const join = (givenA, givenB) => {
       }
       const ranges = side.cuts[key];
       for (let i = 0; i < ranges.length; i++) {
-        const [o, n] = ranges[i];
-        const range = `${o},${n}`;
+        const cut = ranges[i];
+        const offset = cut[0];
+        const length = cut[1];
+        const range = `${offset},${length}`;
         if (held.has(range)) continue;
         held.add(range);
-        if (held.size === 1) (out.cuts ??= {})[key] = [[o, n]];
-        else out.cuts[key].push([o, n]);
+        if (held.size === 1) (out.cuts ??= {})[key] = [[offset, length]];
+        else out.cuts[key].push([offset, length]);
       }
     }
     const extKeys = keysOf(side.ext);
-    for (let e = 0; e < extKeys.length; e++) {
-      const key = extKeys[e];
+    for (let extIndex = 0; extIndex < extKeys.length; extIndex++) {
+      const key = extKeys[extIndex];
       // Where an extension sits at an offset already held: by offset, the lesser content.
       let froms = fromsHeld.get(key);
       if (froms === undefined) {
@@ -159,7 +167,7 @@ const join = (givenA, givenB) => {
         if (at === undefined) {
           froms.set(items[i][0], list.length);
           list.push(items[i]);
-        } else if (lesserJson(items[i][1], list[at][1])) list[at] = items[i];
+        } else if (isLesserJson(items[i][1], list[at][1])) list[at] = items[i];
       }
     }
     for (const map of ['pos', 'vals']) {
@@ -170,8 +178,8 @@ const join = (givenA, givenB) => {
         const mine = out[map] && own(out[map], key);
         // By stamp; two values at one stamp (forged): the lesser.
         const order = mine === undefined ? 1 : compareClock([theirs[0], theirs[1]], [mine[0], mine[1]]);
-        const fresher = order > 0 || (order === 0 && lesserJson(theirs[2], mine[2]));
-        if (fresher) (out[map] ??= {})[key] = theirs;
+        const isFresher = order > 0 || (order === 0 && isLesserJson(theirs[2], mine[2]));
+        if (isFresher) (out[map] ??= {})[key] = theirs;
       }
     }
     const markKeys = keysOf(side.marks);
@@ -184,9 +192,9 @@ const join = (givenA, givenB) => {
         continue;
       }
       // A placeholder yields to the mark it stands for; two marks under one key (forged): the lesser.
-      const minePlaceholder = isPlaceholder(mine);
-      let filled = minePlaceholder ? theirs : mine;
-      if (!minePlaceholder && !isPlaceholder(theirs) && lesserJson(theirs.slice(0, 4), mine.slice(0, 4))) {
+      const isMinePlaceholder = isPlaceholder(mine);
+      let filled = isMinePlaceholder ? theirs : mine;
+      if (!isMinePlaceholder && !isPlaceholder(theirs) && isLesserJson(theirs.slice(0, 4), mine.slice(0, 4))) {
         filled = theirs;
       }
       const flags = mine[4] | theirs[4];
@@ -195,10 +203,10 @@ const join = (givenA, givenB) => {
   }
   // Pending cuts and extensions that the union can take, taken.
   const joined = hydrate(out, null);
-  const d = draft(joined);
+  const drafted = draft(joined);
   const runKeys = Object.keys(out.runs);
-  for (let i = 0; i < runKeys.length; i++) settleRun(d, d.doc.byKey.get(runKeys[i]));
-  return finish(d);
+  for (let i = 0; i < runKeys.length; i++) settleRun(drafted, drafted.doc.byKey.get(runKeys[i]));
+  return finish(drafted);
 };
 
 module.exports = {

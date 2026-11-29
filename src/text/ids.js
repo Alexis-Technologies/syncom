@@ -12,19 +12,6 @@ const MAX = 32;
 
 // A node: `keys` ascending; a leaf's `kids` the values under them, an inner node's its children, each
 // under the least key it holds.
-class IdNode {
-  constructor(leaf, keys, kids, owner) {
-    this.leaf = leaf;
-    this.keys = keys;
-    this.kids = kids;
-    this.owner = owner;
-  }
-}
-
-/** The empty index. */
-const EMPTY = new IdNode(true, [], [], 0);
-
-// The last position whose key is at or below `key`, -1 when none is.
 const floorAt = (keys, key) => {
   let lo = 0;
   let hi = keys.length - 1;
@@ -37,7 +24,6 @@ const floorAt = (keys, key) => {
   return lo;
 };
 
-/** The value under `key`, or undefined. */
 const get = (root, key) => {
   let node = root;
   for (;;) {
@@ -48,7 +34,6 @@ const get = (root, key) => {
   }
 };
 
-/** The value under the greatest key at or below `key`, or undefined. */
 const floor = (root, key) => {
   let node = root;
   for (;;) {
@@ -67,15 +52,12 @@ const insertAt = (list, at, item) => {
   for (let i = list.length - 1; i > at; i--) list[i] = list[i - 1];
   list[at] = item;
 };
+
 const removeAt = (list, at) => {
   for (let i = at; i < list.length - 1; i++) list[i] = list[i + 1];
   list.pop();
 };
 
-// Whether the last `set` added a key.
-let added = false;
-
-// The upper half of an overflowing node, the lower half left in it.
 const splitOff = (node, owner) => {
   const half = node.keys.length >> 1;
   const right = new IdNode(node.leaf, node.keys.slice(half), node.kids.slice(half), owner);
@@ -92,37 +74,33 @@ const setIn = (node, key, value, owner) => {
     else {
       insertAt(own.keys, i + 1, key);
       insertAt(own.kids, i + 1, value);
-      added = true;
+      hasAdded = true;
     }
     return own;
   }
   // Under the child whose least key is at or below `key` — the first, for a key below them all.
-  const c = i === -1 ? 0 : i;
-  const child = setIn(own.kids[c], key, value, owner);
-  own.kids[c] = child;
-  if (key < own.keys[c]) own.keys[c] = key;
+  const childIndex = i === -1 ? 0 : i;
+  const child = setIn(own.kids[childIndex], key, value, owner);
+  own.kids[childIndex] = child;
+  if (key < own.keys[childIndex]) own.keys[childIndex] = key;
   if (child.keys.length > MAX) {
     const right = splitOff(child, owner);
-    insertAt(own.keys, c + 1, right.keys[0]);
-    insertAt(own.kids, c + 1, right);
+    insertAt(own.keys, childIndex + 1, right.keys[0]);
+    insertAt(own.kids, childIndex + 1, right);
   }
   return own;
 };
 
-/**
- * The index with `key` set to `value`: the root itself, changed, where it is `owner`'s; a new root
- * otherwise, the one given untouched. `added()` says whether the key is new.
- */
 const set = (root, key, value, owner) => {
-  added = false;
+  hasAdded = false;
   const own = setIn(root, key, value, owner);
   if (own.keys.length <= MAX) return own;
   const right = splitOff(own, owner);
   return new IdNode(false, [own.keys[0], right.keys[0]], [own, right], owner);
 };
-const wasAdded = () => added;
 
-// The node without `key`; an inner node drops a child left empty.
+const wasAdded = () => hasAdded;
+
 const removeIn = (node, key, owner) => {
   const i = floorAt(node.keys, key);
   if (i === -1) return node;
@@ -146,14 +124,12 @@ const removeIn = (node, key, owner) => {
   return own;
 };
 
-/** The index without `key` (as `set`, the root itself where it is `owner`'s). */
 const remove = (root, key, owner) => {
   const own = removeIn(root, key, owner);
   if (own.keys.length === 0 && !own.leaf) return EMPTY;
   return own;
 };
 
-/** An index of `keys` (ascending) and their `values`, bottom-up, O(n). */
 const fromSorted = (keys, values, owner) => {
   if (keys.length === 0) return EMPTY;
   let level = [];
@@ -175,17 +151,6 @@ const fromSorted = (keys, values, owner) => {
   return level[0];
 };
 
-// A walk from a key on: the path down, the place in each node.
-class Cursor {
-  constructor() {
-    this.nodes = [];
-    this.at = [];
-    this.key = 0;
-    this.value = undefined;
-  }
-}
-
-/** A cursor at the first entry whose key is at or above `key` (its `value` undefined past the end). */
 const seek = (root, key) => {
   const cursor = new Cursor();
   let node = root;
@@ -205,8 +170,6 @@ const seek = (root, key) => {
   return cursor;
 };
 
-// The places of a cursor's path, kept as "the next to read": a leaf's the entry, an inner node's the
-// child after the one entered.
 const settleFrom = (cursor) => {
   for (;;) {
     const top = cursor.nodes.length - 1;
@@ -238,7 +201,6 @@ const settleFrom = (cursor) => {
   }
 };
 
-/** Moves the cursor to the next entry: false at the end (its value then undefined). */
 const next = (cursor) => {
   const top = cursor.nodes.length - 1;
   if (top < 0) return false;
@@ -247,12 +209,52 @@ const next = (cursor) => {
   return cursor.value !== undefined;
 };
 
-/** The number of entries, walked: for a test. */
 const sizeOf = (root) => {
   if (root.leaf) return root.keys.length;
-  let n = 0;
-  for (let i = 0; i < root.kids.length; i++) n += sizeOf(root.kids[i]);
-  return n;
+  let count = 0;
+  for (let i = 0; i < root.kids.length; i++) count += sizeOf(root.kids[i]);
+  return count;
 };
 
-module.exports = { EMPTY, get, floor, set, wasAdded, remove, fromSorted, seek, next, MAX, sizeOf }; // MAX, sizeOf: for the tests alone
+class IdNode {
+  constructor(leaf, keys, kids, owner) {
+    this.leaf = leaf;
+    this.keys = keys;
+    this.kids = kids;
+    this.owner = owner;
+  }
+}
+
+/** The empty index. */
+const EMPTY = new IdNode(true, [], [], 0);
+
+// The last position whose key is at or below `key`, -1 when none is.
+/** The value under `key`, or undefined. */
+/** The value under the greatest key at or below `key`, or undefined. */
+// Whether the last `set` added a key.
+let hasAdded = false;
+
+// The upper half of an overflowing node, the lower half left in it.
+/**
+ * The index with `key` set to `value`: the root itself, changed, where it is `owner`'s; a new root
+ * otherwise, the one given untouched. `added()` says whether the key is new.
+ */
+// The node without `key`; an inner node drops a child left empty.
+/** The index without `key` (as `set`, the root itself where it is `owner`'s). */
+/** An index of `keys` (ascending) and their `values`, bottom-up, O(n). */
+// A walk from a key on: the path down, the place in each node.
+class Cursor {
+  constructor() {
+    this.nodes = [];
+    this.at = [];
+    this.key = 0;
+    this.value = undefined;
+  }
+}
+
+/** A cursor at the first entry whose key is at or above `key` (its `value` undefined past the end). */
+// The places of a cursor's path, kept as "the next to read": a leaf's the entry, an inner node's the
+// child after the one entered.
+/** Moves the cursor to the next entry: false at the end (its value then undefined). */
+/** The number of entries, walked: for a test. */
+module.exports = { MAX, get, floor, set, wasAdded, remove, fromSorted, seek, next, sizeOf, EMPTY }; // MAX, sizeOf: for the tests alone

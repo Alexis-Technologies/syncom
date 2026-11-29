@@ -14,7 +14,7 @@
 // everything a validator returns or throws is normalized here, once, so the
 // write path sees `async (record) => validated` and nothing else.
 
-const { ValidationError } = require('../errors.js');
+const { ValidationError, ArgumentError, describeIssues } = require('../errors.js');
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -36,7 +36,7 @@ const ENTITY_KEYS = [
 ];
 const ENTITY_KEY = new Set(ENTITY_KEYS);
 
-const fail = (entity, text) => new TypeError(`createDatabase({ schema }): entity ${entity}: ${text}`);
+const fail = (entity, text) => new ArgumentError(`createDatabase({ schema }): entity ${entity}: ${text}`);
 
 // One issue as syncom keeps it, from either shape it meets: a Standard
 // Schema issue (`path` of keys or `{ key }` segments) or an ajv error
@@ -56,10 +56,15 @@ const pointer = (text) => {
 };
 
 const toIssue = (issue) => {
+  // What a validator handed back may be anything, a symbol too: String() names it where a template would throw.
   if (!isObject(issue)) return { path: [], message: String(issue) };
   let path = [];
   if (Array.isArray(issue.path)) {
-    for (let i = 0; i < issue.path.length; i++) path.push(segment(issue.path[i]));
+    for (let i = 0; i < issue.path.length; i++) {
+      // A hole of the validator's path is skipped, as the `map` this loop replaced skipped it.
+      if (!(i in issue.path)) continue;
+      path.push(segment(issue.path[i]));
+    }
   } else if (typeof issue.instancePath === 'string') {
     path = pointer(issue.instancePath);
   }
@@ -68,22 +73,35 @@ const toIssue = (issue) => {
   return typeof code === 'string' ? { path, message, code } : { path, message };
 };
 
+// The issues an error carries at most: a validator collects every one (a peer's record of a thousand wrong items
+// once made a thousand, built, logged and emitted per op), and what passes the bound is one issue that says how many.
+const MAX_ISSUES = 20;
+
 const toIssues = (issues) => {
   if (!Array.isArray(issues) || issues.length === 0) return [{ path: [], message: 'invalid' }];
   const out = [];
-  for (let i = 0; i < issues.length; i++) out.push(toIssue(issues[i]));
-  return out;
+  let more = 0;
+  for (let i = 0; i < issues.length; i++) {
+    // A hole is no issue, as the `map` this loop replaced skipped it; holes alone are a failure saying nothing.
+    if (!(i in issues)) continue;
+    if (out.length < MAX_ISSUES) out.push(toIssue(issues[i]));
+    else more++;
+  }
+  if (more > 0) out.push({ path: [], message: `and ${more} more`, code: 'truncated' });
+  return out.length > 0 ? out : [{ path: [], message: 'invalid' }];
 };
+
+// The issues of `entity` as the error a write rejects with, syncom's message over them.
+const invalid = (entity, issues, cause) =>
+  new ValidationError(describeIssues(entity, issues), { entity, issues, cause });
 
 // Whatever a validator threw, as a ValidationError: its own, one carrying
 // ajv-style `errors`, or anything else as a single issue with the cause kept.
 const failure = (entity, error) => {
   if (error instanceof ValidationError) return error;
-  if (Array.isArray(error?.errors)) return new ValidationError(entity, toIssues(error.errors));
+  if (Array.isArray(error?.errors)) return invalid(entity, toIssues(error.errors));
   const message = typeof error?.message === 'string' ? error.message : String(error);
-  const wrapped = new ValidationError(entity, [{ path: [], message }]);
-  wrapped.cause = error;
-  return wrapped;
+  return invalid(entity, [{ path: [], message }], error);
 };
 
 const isThenable = (value) => Boolean(value) && typeof value.then === 'function';
@@ -94,15 +112,15 @@ const isThenable = (value) => Boolean(value) && typeof value.then === 'function'
 const isStandard = (schema) => isObject(schema) && '~standard' in schema;
 
 const fromStandard = (standard, entity) => async (data) => {
-  let result;
+  let result = undefined;
   try {
     result = standard.validate(data);
     if (isThenable(result)) result = await result;
   } catch (error) {
     throw failure(entity, error);
   }
-  if (!isObject(result)) throw new ValidationError(entity, [{ path: [], message: 'the validator returned no result' }]);
-  if (result.issues !== undefined) throw new ValidationError(entity, toIssues(result.issues));
+  if (!isObject(result)) throw invalid(entity, [{ path: [], message: 'the validator returned no result' }]);
+  if (result.issues !== undefined) throw invalid(entity, toIssues(result.issues));
   return result.value;
 };
 
@@ -110,22 +128,22 @@ const fromStandard = (standard, entity) => async (data) => {
 // carrying `errors`), an assertion that throws, or a transformer that returns
 // the value. `true` and `undefined` both mean "as given".
 const fromFunction = (fn, entity) => async (data) => {
-  let result;
+  let result = undefined;
   try {
     result = fn(data);
     if (isThenable(result)) result = await result;
   } catch (error) {
     throw failure(entity, error);
   }
-  if (result === false) throw new ValidationError(entity, toIssues(fn.errors));
+  if (result === false) throw invalid(entity, toIssues(fn.errors));
   return result === true || result === undefined ? data : result;
 };
 
 const normalizeValidator = (schema, entity, validator) => {
   if (isStandard(schema)) {
     const standard = schema['~standard'];
-    const usable = isObject(standard) && typeof standard.validate === 'function';
-    if (!usable) throw fail(entity, '~standard has no validate()');
+    const isUsable = isObject(standard) && typeof standard.validate === 'function';
+    if (!isUsable) throw fail(entity, '~standard has no validate()');
     return fromStandard(standard, entity);
   }
   if (typeof schema === 'function') return fromFunction(schema, entity);
@@ -138,7 +156,6 @@ const normalizeValidator = (schema, entity, validator) => {
   return fromFunction(compiled, entity);
 };
 
-// ---------------------------------------------------------------------------
 // What the engine reads off a schema object: the field map (metaschema
 // `fields`, zod `shape`, valibot `entries`) and metaschema's `indexes`.
 
@@ -171,10 +188,12 @@ const fieldList = (value) => {
   if (!Array.isArray(value) || value.length === 0) return null;
   const list = [];
   for (let i = 0; i < value.length; i++) {
+    // A caller's sparse list keeps working: a hole is skipped, as the `every` this loop replaced skipped it.
+    if (!(i in value)) continue;
     if (!isField(value[i])) return null;
     list.push(value[i]);
   }
-  return list;
+  return list.length > 0 ? list : null;
 };
 
 // An array of field names, each once, in the order first given.
@@ -182,6 +201,7 @@ const fieldNames = (value, entity, what) => {
   if (!Array.isArray(value)) throw fail(entity, `${what} must be an array of field names`);
   const names = new Set();
   for (let i = 0; i < value.length; i++) {
+    if (!(i in value)) continue; // a hole, skipped as the `every` this loop replaced skipped it
     if (!isField(value[i])) throw fail(entity, `${what} must be an array of field names`);
     names.add(value[i]);
   }
@@ -195,6 +215,7 @@ const explicitIndex = (value, entity) => {
   if (!Array.isArray(value)) throw fail(entity, 'index must be an array of field names and compound keys');
   const keys = [];
   for (let i = 0; i < value.length; i++) {
+    if (!(i in value)) continue; // a hole, skipped as the `every` this loop replaced skipped it
     const key = isField(value[i]) ? [value[i]] : fieldList(value[i]);
     if (key === null) throw fail(entity, 'index takes field names and arrays of them');
     keys.push(key);
@@ -206,7 +227,9 @@ const explicitIndex = (value, entity) => {
 const indexSet = (keys) => {
   const index = new Set();
   const indexes = dedupe(keys);
-  for (let i = 0; i < indexes.length; i++) for (let j = 0; j < indexes[i].length; j++) index.add(indexes[i][j]);
+  for (let i = 0; i < indexes.length; i++) {
+    for (let j = 0; j < indexes[i].length; j++) index.add(indexes[i][j]);
+  }
   return { index: [...index], indexes };
 };
 
@@ -299,10 +322,11 @@ const explicitRefs = (value, entity) => {
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i];
     const spec = value[field];
-    const many = Array.isArray(spec);
-    const target = many ? (spec.length === 1 ? spec[0] : null) : spec;
+    const isMany = Array.isArray(spec);
+    let target = spec;
+    if (isMany) target = spec.length === 1 ? spec[0] : null;
     if (!isField(field) || !isField(target)) throw fail(entity, `refs.${field} must name an entity, or [entity]`);
-    refs[field] = { entity: target, many };
+    refs[field] = { entity: target, many: isMany };
   }
   return fields.length === 0 ? null : refs;
 };
@@ -334,16 +358,16 @@ const relationsOf = (schema, names) => {
     const field = fields[i];
     const spec = map[field];
     let target = null;
-    let many = false;
+    let isMany = false;
     if (typeof spec === 'string') target = spec;
     else if (isObject(spec)) {
       if (typeof spec.many === 'string') {
         target = spec.many;
-        many = true;
+        isMany = true;
       } else if (typeof spec.type === 'string') target = spec.type;
     }
     if (target === null || !names.has(target)) continue;
-    refs[field] = { entity: target, many };
+    refs[field] = { entity: target, many: isMany };
     found++;
   }
   return found === 0 ? null : refs;
@@ -370,12 +394,12 @@ const normalizeEntity = (name, def, validator) => {
   const derived = def.index === undefined || def.unique === undefined ? derivedIndexes(schema) : null;
   const { index, indexes } = def.index === undefined ? derived : explicitIndex(def.index, name);
   const unique = dedupe(def.unique === undefined ? derived.unique : explicitUnique(def.unique, name));
-  const validates = schema !== undefined && validate !== false;
+  const shouldValidate = schema !== undefined && validate !== false;
   return {
     name,
     schema,
     standard: isStandard(schema),
-    validator: validates ? normalizeValidator(schema, name, validator) : null,
+    validator: shouldValidate ? normalizeValidator(schema, name, validator) : null,
     idField,
     id,
     index,
@@ -390,7 +414,7 @@ const normalizeEntity = (name, def, validator) => {
 };
 
 const addEntity = (entities, name, def, compiler) => {
-  if (!isField(name)) throw new TypeError('createDatabase({ schema }): entity names must be non-empty strings');
+  if (!isField(name)) throw new ArgumentError('createDatabase({ schema }): entity names must be non-empty strings');
   entities.set(name, normalizeEntity(name, def, compiler));
 };
 
@@ -403,16 +427,16 @@ const isMigration = (value) =>
 const normalizeMigrations = (migrations, version) => {
   if (migrations === undefined) return null;
   if (!isObject(migrations)) {
-    throw new TypeError('createDatabase({ schema }): migrations must be an object keyed by version');
+    throw new ArgumentError('createDatabase({ schema }): migrations must be an object keyed by version');
   }
   const chain = new Map();
   for (const key of Object.keys(migrations)) {
     const to = Number(key);
-    if (!Number.isInteger(to) || to < 2 || String(to) !== key) {
-      throw new TypeError(`createDatabase({ schema }): migrations: '${key}' is not a version of 2 or more`);
+    if (!Number.isInteger(to) || to < 2 || `${to}` !== key) {
+      throw new ArgumentError(`createDatabase({ schema }): migrations: '${key}' is not a version of 2 or more`);
     }
     if (to > version) {
-      throw new TypeError(`createDatabase({ schema }): migrations: ${key} is beyond version ${version}`);
+      throw new ArgumentError(`createDatabase({ schema }): migrations: ${key} is beyond version ${version}`);
     }
     const value = migrations[key];
     if (isMigration(value)) {
@@ -420,7 +444,7 @@ const normalizeMigrations = (migrations, version) => {
       continue;
     }
     if (!isObject(value)) {
-      throw new TypeError(`createDatabase({ schema }): migrations[${key}] must be { up } or { [entity]: { up } }`);
+      throw new ArgumentError(`createDatabase({ schema }): migrations[${key}] must be { up } or { [entity]: { up } }`);
     }
     const perEntity = new Map();
     const entities = Object.keys(value);
@@ -428,7 +452,7 @@ const normalizeMigrations = (migrations, version) => {
       const entity = entities[i];
       const migration = value[entity];
       if (!isMigration(migration)) {
-        throw new TypeError(`createDatabase({ schema }): migrations[${key}].${entity} must be { up }`);
+        throw new ArgumentError(`createDatabase({ schema }): migrations[${key}].${entity} must be { up }`);
       }
       perEntity.set(entity, { up: migration.up });
     }
@@ -441,7 +465,7 @@ const normalizeMigrations = (migrations, version) => {
 // each normalized as one of the schema's would be. The validator is the one
 // `createDatabase({ validator })` gave, read once at setup.
 const defineEntity = (name, def, validator, names = new Set()) => {
-  if (!isField(name)) throw new TypeError('addCollections(): collection names must be non-empty strings');
+  if (!isField(name)) throw new ArgumentError('addCollections(): collection names must be non-empty strings');
   const known = new Set(names);
   known.add(name);
   return deriveRefs(normalizeEntity(name, def, validator === undefined ? null : validator), known);
@@ -460,53 +484,52 @@ const defineEntity = (name, def, validator, names = new Set()) => {
  */
 const normalizeSchema = (schema, { validator } = {}) => {
   if (validator !== undefined && (!isObject(validator) || typeof validator.compile !== 'function')) {
-    throw new TypeError('createDatabase({ validator }): validator must have a compile() method');
+    throw new ArgumentError('createDatabase({ validator }): validator must have a compile() method');
   }
   const compiler = validator === undefined ? null : validator;
   const entities = new Map();
   if (schema === undefined || schema === null) {
     return { version: 1, entities, snapshot: undefined, migrations: null, ahead: 'apply', lens: 'both' };
   }
-  if (!isObject(schema)) throw new TypeError('createDatabase({ schema }): schema must be an object');
+  if (!isObject(schema)) throw new ArgumentError('createDatabase({ schema }): schema must be an object');
   for (const key of Object.keys(schema)) {
-    if (!SCHEMA_KEYS.has(key)) throw new TypeError(`createDatabase({ schema }): unknown key '${key}'`);
+    if (!SCHEMA_KEYS.has(key)) throw new ArgumentError(`createDatabase({ schema }): unknown key '${key}'`);
   }
   const version = schema.version === undefined ? 1 : schema.version;
   if (!Number.isInteger(version) || version < 1) {
-    throw new TypeError('createDatabase({ schema }): version must be a positive integer');
+    throw new ArgumentError('createDatabase({ schema }): version must be a positive integer');
   }
   const ahead = schema.ahead === undefined ? 'apply' : schema.ahead;
-  if (!AHEAD.has(ahead)) throw new TypeError("createDatabase({ schema }): ahead must be 'apply' or 'hold'");
+  if (!AHEAD.has(ahead)) throw new ArgumentError("createDatabase({ schema }): ahead must be 'apply' or 'hold'");
   const lens = schema.lens === undefined ? 'both' : schema.lens;
   if (!LENS.has(lens)) {
-    throw new TypeError("createDatabase({ schema }): lens must be 'migrations', 'validate' or 'both'");
+    throw new ArgumentError("createDatabase({ schema }): lens must be 'migrations', 'validate' or 'both'");
   }
   const migrations = normalizeMigrations(schema.migrations, version);
   if (lens === 'validate' && migrations !== null) {
-    throw new TypeError("createDatabase({ schema }): lens 'validate' skips the migrations the schema declares");
+    throw new ArgumentError("createDatabase({ schema }): lens 'validate' skips the migrations the schema declares");
   }
   const source = schema.entities;
   if (source !== undefined && source !== null) {
     if (typeof source.entries === 'function') {
-      for (const [name, def] of source.entries()) addEntity(entities, name, def, compiler);
+      for (const entry of source.entries()) {
+        const name = entry[0];
+        const def = entry[1];
+        addEntity(entities, name, def, compiler);
+      }
     } else if (isObject(source)) {
       const names = Object.keys(source);
       for (let i = 0; i < names.length; i++) addEntity(entities, names[i], source[names[i]], compiler);
-    } else {
-      throw new TypeError('createDatabase({ schema }): entities must be an object or a Map');
-    }
+    } else throw new ArgumentError('createDatabase({ schema }): entities must be an object or a Map');
   }
   // A schema's relations name entities of the model: read once every name is known.
   const names = new Set(entities.keys());
-  for (const [name, def] of entities) entities.set(name, deriveRefs(def, names));
+  for (const entry of entities) {
+    const name = entry[0];
+    const def = entry[1];
+    entities.set(name, deriveRefs(def, names));
+  }
   return { version, entities, snapshot: schema.snapshot, migrations, ahead, lens };
 };
 
-module.exports = {
-  normalizeSchema,
-  defineEntity,
-  normalizeValidator,
-  deriveIdField,
-  derivedIndexes,
-  toIssues,
-};
+module.exports = { toIssues, normalizeValidator, deriveIdField, derivedIndexes, defineEntity, normalizeSchema };

@@ -1,4 +1,4 @@
-// The list and text kinds as a plugin: `open({ plugins: [text] })` adds
+// The list and text kinds as a plugin: `createDatabase({ plugins: [text] })` adds
 // splice(), push(), updateText(), mark(), unmark(), unmarkById(), spans(),
 // cursor(), index(), setAt(), move(), insertEmbed(), splitBlock(),
 // joinBlock(), updateBlock(), block(), blocks() and openText() to the storage (TextMethods,
