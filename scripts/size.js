@@ -586,7 +586,9 @@ const ENTRIES = [
   // alexiskills review, E12; 2026-11-28) (189.596 KB measured). 189.6, raised by measure.
   // 189.65 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
   // private fields, which a minifier keeps) (189.633 KB measured). 189.65, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.65 },
+  // 189.7 with `peers()` telling `bootstrapping`, what `settle()` waits out (a CI fix, 2026-11-29) (189.650 KB
+  // measured, a byte past 189.65). 189.7, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.7 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

@@ -337,6 +337,28 @@ describe('SyncManager edges', () => {
     assert.ok(!keys.includes(`${host.nodeId}@Other`), 'a scope we did not ask for is not claimed');
   });
 
+  it('should report a peer bootstrapping while its snapshot is joined, and not once the bootstrap is told', async (t2) => {
+    const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
+    for (let i = 0; i < 8; i++) await host.insert({ i });
+    const unit = host.sync.unit({ access: 'public' });
+    const during = [];
+    const dialer = await openTemp(t2, {
+      sync: {
+        autoStart: false,
+        connect: () => new MemoryLink(unit),
+        hooks: { beforeBootstrap: () => void during.push(dialer.sync.peers()[0].bootstrapping) },
+      },
+    });
+    const after = [];
+    dialer.sync.on('bootstrap', () => after.push(dialer.sync.peers()[0].bootstrapping));
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await settle([host, dialer]);
+    assert.deepStrictEqual(during, [true]);
+    assert.deepStrictEqual(after, [true], 'told before the join returns');
+    assert.strictEqual(dialer.sync.peers()[0].bootstrapping, false);
+  });
+
   it('should report a subscription error that is not "hello first"', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });

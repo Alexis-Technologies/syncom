@@ -43,6 +43,7 @@ src/testing/mesh.js       createMesh(names, edges, { createStorage, link, sync, 
   whose arguments are longer as JSON, or a chunk past it, takes the link down — what makes a test prove that bytes
   cross in pieces and never as one message.
 - **Quiet is vectors AND nothing in flight, three polls in a row.** A peer's page moves the vector at the log append
-  and lands its records after, inside the same `applyRemote`; `settle()` waits for every queue empty and every
-  peer's `pending` zero as well, and ignores `@~` keys (a bootstrap stream never reaches the node it came from). A
+  and lands its records after, inside the same `applyRemote`; `settle()` waits for every queue empty, every peer's
+  `pending` zero and no peer `bootstrapping` as well (a bootstrap adopts the vector before it saves the cursor and
+  tells `bootstrap`), and ignores `@~` keys (a bootstrap stream never reaches the node it came from). A
   timeout of `settle()` or `waitUntil()` is a plain `Error`: a test's failure, not a condition a program handles.

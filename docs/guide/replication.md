@@ -182,7 +182,8 @@ A listener that throws is logged and never breaks replication. To take part inst
 example to refuse a peer's op, use [hooks](./hooks).
 
 `peers()` is the live view of every dialed node: whether it is `connected` and `subscribed`, how many ops
-are `pending`, whether it is `behind` after a failed push, `caughtUp` with its feed, and its `lastError`.
+are `pending`, whether it is `behind` after a failed push, `caughtUp` with its feed or `bootstrapping` from it, and
+its `lastError`.
 
 ## Pause, resume and remove a node
 

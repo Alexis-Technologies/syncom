@@ -121,7 +121,8 @@ const idle = (list) => {
     if (storage.stats().queue !== 0) return false;
     const peers = storage.sync.peers();
     for (let j = 0; j < peers.length; j++) {
-      if (peers[j].pending !== 0) return false;
+      // A bootstrap adopts the host's vector before it saves the cursor and tells `bootstrap`: not quiet yet.
+      if (peers[j].pending !== 0 || peers[j].bootstrapping) return false;
     }
   }
   return true;

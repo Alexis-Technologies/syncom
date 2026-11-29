@@ -41,6 +41,7 @@ expectType<Promise<void>>(sync.enableNode('ws://a', false));
 expectType<Promise<Array<{ url: string; pushed: number }>>>(sync.sync());
 expectType<number>(sync.peers()[0].pending);
 expectType<boolean>(sync.peers()[0].caughtUp);
+expectType<boolean>(sync.peers()[0].bootstrapping);
 expectType<'both' | 'pull' | 'push'>(sync.peers()[0].direction);
 expectType<Promise<void>>(sync.addNode({ url: 'ws://a', direction: 'pull' }));
 expectError(sync.addNode({ url: 'ws://a', direction: 'sideways' }));

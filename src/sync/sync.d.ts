@@ -69,6 +69,11 @@ export interface PeerView {
   direction: 'both' | 'pull' | 'push';
   /** The host's feed read to its end since the last page with ops (its idle page) — what `awaitInSync()` waits for. */
   caughtUp: boolean;
+  /**
+   * A snapshot is being joined from this peer: its vector may be adopted already, the cursor saved and the
+   * `bootstrap` event told not yet.
+   */
+  bootstrapping: boolean;
 }
 
 export interface SyncUnitOptions {

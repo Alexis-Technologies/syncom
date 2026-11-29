@@ -66,6 +66,17 @@ describe('@alexify/syncom/testing', () => {
     await mesh.close();
   });
 
+  it('should not settle while a peer is bootstrapping: its vector is adopted before the cursor is saved and the bootstrap told', async () => {
+    const peer = { pending: 0, bootstrapping: true };
+    const node = (vector) => ({ vector, stats: () => ({ queue: 0 }), sync: { peers: () => [peer] } });
+    const nodes = [node({ A: 3 }), node({ A: 3 })];
+    await assert.rejects(() => settle(nodes, { timeout: 60, step: 5 }), { message: /did not settle/ });
+    setTimeout(() => {
+      peer.bootstrapping = false;
+    }, 20);
+    await settle(nodes, { timeout: 1000, step: 5 });
+  });
+
   it('should take the link down on a dropped page: nothing after it arrives, and a reconnect resumes from the last page delivered', async () => {
     // A feed of three tracked pages that resumes after the event id it is handed, as the host's does.
     const TRACKED = Symbol.for('wrpc.tracked');

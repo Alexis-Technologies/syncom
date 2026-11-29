@@ -34,7 +34,8 @@ describe('formats before the first release', () => {
     const older = [];
     for (const file of sources(path.join(ROOT, 'src'))) {
       const text = readFileSync(file, 'utf8');
-      const name = path.relative(ROOT, file);
+      // Forward slashes on every platform: the names below are compared as written.
+      const name = path.relative(ROOT, file).split(path.sep).join('/');
       for (const [, constant, value] of text.matchAll(CONSTANT)) {
         if (!NAMED.test(constant)) continue;
         found.push(`${name}: ${constant}`);

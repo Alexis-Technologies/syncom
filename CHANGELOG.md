@@ -1859,6 +1859,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 - **`durable: true` syncs on Windows.** `fsi.sync` opened the file read-only, and Windows flushes a file only through
   a handle that may write it: every durable write there failed with `EPERM` at the lock's `create` (the first run
   of the suite on `windows-latest` showed it). The file is opened `r+`.
+- **`settle()` waits out a bootstrap.** A node joining a host's snapshot adopts the host's vector before it saves its
+  cursor and tells `bootstrap`; `settle()` (`@alexify/syncom/testing`) read the vectors as equal in between, and a
+  test that counted the event right after it failed (a wrpc test on Node.js 24.0.0 showed it). `peers()` says
+  `bootstrapping` while a snapshot is joined, and `settle()` is not quiet while a peer is. The `/all` budget is
+  189.7 KB, raised by measure (189.650 KB, a byte past 189.65).
 - **Async contracts and timers** (the alexiskills review, E9; js-async-patterns, node-event-loop, error-handling).
   - `lock: { mode: 'wait', signal }` cuts an open's wait short (the file lock, Web Locks, MongoDB's lease), the open
     rejecting with the signal's reason.
@@ -2951,7 +2956,8 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `pnpm test:types` compiles `tests/consumer/consumer.mts`, which imports every subpath by the package's name under
   `nodenext` (`tests/package/consumer.test.js` holds it to `exports`). What the first runs there and on Node.js
   24.0.0 found: `.gitattributes` keeps every checkout LF (Windows' CRLF failed the tests that read pages,
-  frontmatter, regions and `llms.txt` by line); the ESM test imports by file URL; a key file's mode and pid 1 are
+  frontmatter, regions and `llms.txt` by line); the ESM test imports by file URL and the formats test names a file
+  with forward slashes; a key file's mode and pid 1 are
   POSIX's, asserted off Windows alone; the MongoDB example drops its database over a client of its own (the real
   driver refuses an operation on a closed one, the fake did not); and the three examples that elect through
   `navigator.locks` — which 24.0.0 lacks — say so on their first line (`// docs-examples: web-locks (…)`) and are

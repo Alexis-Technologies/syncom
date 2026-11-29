@@ -657,6 +657,7 @@ class SyncManager extends Emitter {
         lastError: peer.lastError,
         direction: directionOf(peer.node),
         caughtUp: peer.caughtUp,
+        bootstrapping: peer.bootstrapping,
       });
     }
     return out;

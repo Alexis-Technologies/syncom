@@ -171,7 +171,10 @@ export interface WaitOptions {
   step?: number;
 }
 
-/** Resolves once every vector is equal and nothing is in flight, three polls in a row; rejects past `timeout`. */
+/**
+ * Resolves once every vector is equal and nothing is in flight — no turn queued, no page pending, no peer
+ * `bootstrapping` — three polls in a row; rejects past `timeout`.
+ */
 export declare function settle(
   storages: Iterable<SyncedDatabase> | Map<string, SyncedDatabase>,
   options?: WaitOptions,
