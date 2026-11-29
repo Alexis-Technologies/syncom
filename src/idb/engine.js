@@ -43,10 +43,10 @@ const KEYS = {
 // older database is upgraded — a store added before the first release joins STORES at this version.
 const VERSION = 1;
 
-const request = (req) =>
+const request = (idbRequest) =>
   new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    idbRequest.onsuccess = () => resolve(idbRequest.result);
+    idbRequest.onerror = () => reject(idbRequest.error);
   });
 
 const completion = (tx) =>
@@ -116,13 +116,13 @@ const idbEngine = ({
 
   const open = () => {
     opening ??= new Promise((resolve, reject) => {
-      const req = indexedDB.open(databaseName, VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
+      const openRequest = indexedDB.open(databaseName, VERSION);
+      openRequest.onupgradeneeded = () => {
+        const db = openRequest.result;
         for (let i = 0; i < STORES.length; i++) db.createObjectStore(STORES[i], { keyPath: KEYS[STORES[i]] });
       };
-      req.onsuccess = () => {
-        const db = req.result;
+      openRequest.onsuccess = () => {
+        const db = openRequest.result;
         // Another tab deletes the database: let go, and the next call opens it again.
         db.onversionchange = () => {
           db.close();
@@ -130,9 +130,9 @@ const idbEngine = ({
         };
         resolve(db);
       };
-      req.onerror = () => {
+      openRequest.onerror = () => {
         opening = null;
-        reject(req.error);
+        reject(openRequest.error);
       };
     });
     return opening;
@@ -182,27 +182,35 @@ const idbEngine = ({
     bus.postMessage({ ...message, token });
   };
 
-  const openDb = (p) => {
+  const openDb = (path) => {
     const kv = {
       get: (ns, key) =>
-        transaction(['kv'], 'readonly', async ({ kv: s }) => (await request(s.get([p, ns, key])))?.value ?? null),
+        transaction(
+          ['kv'],
+          'readonly',
+          async ({ kv: store }) => (await request(store.get([path, ns, key])))?.value ?? null,
+        ),
       has: (ns, key) =>
-        transaction(['kv'], 'readonly', async ({ kv: s }) => (await request(s.getKey([p, ns, key]))) !== undefined),
+        transaction(
+          ['kv'],
+          'readonly',
+          async ({ kv: store }) => (await request(store.getKey([path, ns, key]))) !== undefined,
+        ),
       list: (ns) =>
-        transaction(['kv'], 'readonly', async ({ kv: s }) => {
-          const keys = await request(s.getAllKeys(under([p, ns])));
+        transaction(['kv'], 'readonly', async ({ kv: store }) => {
+          const keys = await request(store.getAllKeys(under([path, ns])));
           const names = [];
           for (let i = 0; i < keys.length; i++) names.push(keys[i][2]);
           return names;
         }),
       put: (ns, key, value) =>
-        transaction(['kv'], 'readwrite', ({ kv: s }) => void s.put({ p, ns, key, value: `${value}` })),
-      remove: (ns, key) => transaction(['kv'], 'readwrite', ({ kv: s }) => void s.delete([p, ns, key])),
+        transaction(['kv'], 'readwrite', ({ kv: store }) => void store.put({ p: path, ns, key, value: `${value}` })),
+      remove: (ns, key) => transaction(['kv'], 'readwrite', ({ kv: store }) => void store.delete([path, ns, key])),
       // `add` refuses a key that is there: the exclusive create the lock needs.
       create: (ns, key, value) =>
-        transaction(['kv'], 'readwrite', async ({ kv: s }) => {
+        transaction(['kv'], 'readwrite', async ({ kv: store }) => {
           try {
-            await request(s.add({ p, ns, key, value: `${value}` }));
+            await request(store.add({ p: path, ns, key, value: `${value}` }));
           } catch (error) {
             throw error?.name === 'ConstraintError' ? eexist(`${ns}/${key}`) : error;
           }
@@ -216,10 +224,12 @@ const idbEngine = ({
     };
     const records = {
       get: (id) =>
-        transaction(['records'], 'readonly', async ({ records: s }) => rowOf(id, await request(s.get([p, id])))),
+        transaction(['records'], 'readonly', async ({ records: store }) =>
+          rowOf(id, await request(store.get([path, id]))),
+        ),
       raw: (id) =>
-        transaction(['records'], 'readonly', async ({ records: s }) => {
-          const row = await request(s.get([p, id]));
+        transaction(['records'], 'readonly', async ({ records: store }) => {
+          const row = await request(store.get([path, id]));
           if (row === undefined) return null;
           return row.stored === undefined ? row.text : JSON.stringify(row.stored);
         }),
@@ -227,12 +237,12 @@ const idbEngine = ({
         transaction(
           ['records'],
           'readonly',
-          async ({ records: s }) => (await request(s.getKey([p, id]))) !== undefined,
+          async ({ records: store }) => (await request(store.getKey([path, id]))) !== undefined,
         ),
       getMany: (ids) =>
-        transaction(['records'], 'readonly', async ({ records: s }) => {
+        transaction(['records'], 'readonly', async ({ records: store }) => {
           const requests = [];
-          for (let i = 0; i < ids.length; i++) requests.push(request(s.get([p, ids[i]])));
+          for (let i = 0; i < ids.length; i++) requests.push(request(store.get([path, ids[i]])));
           const rows = await Promise.all(requests);
           const found = new Map();
           for (let i = 0; i < rows.length; i++) {
@@ -242,8 +252,10 @@ const idbEngine = ({
           return found;
         }),
       ids: ({ after = null, limit = Infinity } = {}) =>
-        transaction(['records'], 'readonly', async ({ records: s }) => {
-          const keys = await request(s.getAllKeys(under([p], { after }), limit === Infinity ? undefined : limit));
+        transaction(['records'], 'readonly', async ({ records: store }) => {
+          const keys = await request(
+            store.getAllKeys(under([path], { after }), limit === Infinity ? undefined : limit),
+          );
           const ids = [];
           for (let i = 0; i < keys.length; i++) ids.push(keys[i][1]);
           return ids;
@@ -255,12 +267,12 @@ const idbEngine = ({
         transaction(
           ['pieces'],
           'readonly',
-          async ({ pieces: s }) => (await request(s.get([p, id, name])))?.text ?? null,
+          async ({ pieces: store }) => (await request(store.get([path, id, name])))?.text ?? null,
         ),
       // Every piece of the record in one range, the ones named kept.
       getMany: (id, names) =>
-        transaction(['pieces'], 'readonly', async ({ pieces: s }) => {
-          const rows = await request(s.getAll(under([p, id])));
+        transaction(['pieces'], 'readonly', async ({ pieces: store }) => {
+          const rows = await request(store.getAll(under([path, id])));
           const wanted = new Set(names);
           const found = new Map();
           for (let i = 0; i < rows.length; i++) {
@@ -268,7 +280,8 @@ const idbEngine = ({
           }
           return found;
         }),
-      remove: (id, name) => transaction(['pieces'], 'readwrite', ({ pieces: s }) => void s.delete([p, id, name])),
+      remove: (id, name) =>
+        transaction(['pieces'], 'readwrite', ({ pieces: store }) => void store.delete([path, id, name])),
     };
 
     const copies = {
@@ -276,32 +289,34 @@ const idbEngine = ({
         transaction(
           ['copies'],
           'readonly',
-          async ({ copies: s }) => (await request(s.get([p, tag, id])))?.text ?? null,
+          async ({ copies: store }) => (await request(store.get([path, tag, id])))?.text ?? null,
         ),
       has: (tag, id) =>
         transaction(
           ['copies'],
           'readonly',
-          async ({ copies: s }) => (await request(s.getKey([p, tag, id]))) !== undefined,
+          async ({ copies: store }) => (await request(store.getKey([path, tag, id]))) !== undefined,
         ),
       ids: (tag) =>
-        transaction(['copies'], 'readonly', async ({ copies: s }) => {
-          const keys = await request(s.getAllKeys(under([p, tag])));
+        transaction(['copies'], 'readonly', async ({ copies: store }) => {
+          const keys = await request(store.getAllKeys(under([path, tag])));
           const ids = [];
           for (let i = 0; i < keys.length; i++) ids.push(keys[i][2]);
           return ids;
         }),
-      put: (tag, id, text) => transaction(['copies'], 'readwrite', ({ copies: s }) => void s.put({ p, tag, id, text })),
-      remove: (tag, id) => transaction(['copies'], 'readwrite', ({ copies: s }) => void s.delete([p, tag, id])),
-      drop: (tag) => transaction(['copies'], 'readwrite', ({ copies: s }) => void s.delete(under([p, tag]))),
+      put: (tag, id, text) =>
+        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.put({ p: path, tag, id, text })),
+      remove: (tag, id) =>
+        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete([path, tag, id])),
+      drop: (tag) => transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete(under([path, tag]))),
     };
 
     // Attachments' bytes by digest, a Uint8Array a row; the digest checked before the transaction.
     const blobs = {
       get: async (digest) => {
         checkDigest(digest, 'blobs.get');
-        return transaction(['blobs'], 'readonly', async ({ blobs: s }) => {
-          const row = await request(s.get([p, digest]));
+        return transaction(['blobs'], 'readonly', async ({ blobs: store }) => {
+          const row = await request(store.get([path, digest]));
           return row === undefined ? null : new Uint8Array(row.bytes);
         });
       },
@@ -310,12 +325,12 @@ const idbEngine = ({
         return transaction(
           ['blobs'],
           'readonly',
-          async ({ blobs: s }) => (await request(s.getKey([p, digest]))) !== undefined,
+          async ({ blobs: store }) => (await request(store.getKey([path, digest]))) !== undefined,
         );
       },
       list: () =>
-        transaction(['blobs'], 'readonly', async ({ blobs: s }) => {
-          const keys = await request(s.getAllKeys(under([p])));
+        transaction(['blobs'], 'readonly', async ({ blobs: store }) => {
+          const keys = await request(store.getAllKeys(under([path])));
           const digests = [];
           for (let i = 0; i < keys.length; i++) digests.push(keys[i][1]);
           return digests;
@@ -323,23 +338,31 @@ const idbEngine = ({
       put: async (digest, bytes) => {
         checkDigest(digest, 'blobs.put');
         const copy = checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES).slice();
-        return transaction(['blobs'], 'readwrite', ({ blobs: s }) => void s.put({ p, digest, bytes: copy }));
+        return transaction(
+          ['blobs'],
+          'readwrite',
+          ({ blobs: store }) => void store.put({ p: path, digest, bytes: copy }),
+        );
       },
       remove: async (digest) => {
         checkDigest(digest, 'blobs.remove');
-        return transaction(['blobs'], 'readwrite', ({ blobs: s }) => void s.delete([p, digest]));
+        return transaction(['blobs'], 'readwrite', ({ blobs: store }) => void store.delete([path, digest]));
       },
     };
 
     // The catalog's rows, as one value of the meta store: a structured clone, no text.
     const catalog = {
       load: () =>
-        transaction(['meta'], 'readonly', async ({ meta: s }) => (await request(s.get([p, 'catalog'])))?.value ?? null),
+        transaction(
+          ['meta'],
+          'readonly',
+          async ({ meta: store }) => (await request(store.get([path, 'catalog'])))?.value ?? null,
+        ),
       save: (indexes, stamp, { all }) =>
         transaction(
           ['meta'],
           'readwrite',
-          ({ meta: s }) => void s.put({ p, key: 'catalog', value: { indexes, stamp, rows: all() } }),
+          ({ meta: store }) => void store.put({ p: path, key: 'catalog', value: { indexes, stamp, rows: all() } }),
         ),
     };
 
@@ -350,15 +373,15 @@ const idbEngine = ({
       let segments = [];
       const firstOf = new Map();
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
-      const saveSegments = (s, list) => s.put({ p, key: 'segments', value: list.slice() });
+      const saveSegments = (metaStore, list) => metaStore.put({ p: path, key: 'segments', value: list.slice() });
       return {
         journaled: false,
         async load() {
-          return transaction(['log', 'meta'], 'readonly', async ({ log: l, meta: m }) => {
+          return transaction(['log', 'meta'], 'readonly', async ({ log: logStore, meta: metaStore }) => {
             const read = await Promise.all([
-              request(m.get([p, 'index'])),
-              request(m.get([p, 'segments'])),
-              request(l.getAll(under([p]))),
+              request(metaStore.get([path, 'index'])),
+              request(metaStore.get([path, 'segments'])),
+              request(logStore.getAll(under([path]))),
             ]);
             const index = read[0];
             const saved = read[1];
@@ -413,8 +436,10 @@ const idbEngine = ({
         },
         async append(entries, _headers, { first, last, onFail }) {
           try {
-            await transaction(['log'], 'readwrite', ({ log: l }) => {
-              for (let i = 0; i < entries.length; i++) l.put({ p, seq: entries[i].seq, entry: entries[i], first });
+            await transaction(['log'], 'readwrite', ({ log: logStore }) => {
+              for (let i = 0; i < entries.length; i++) {
+                logStore.put({ p: path, seq: entries[i].seq, entry: entries[i], first });
+              }
             });
           } catch (error) {
             onFail(error);
@@ -422,13 +447,13 @@ const idbEngine = ({
           }
           for (let i = 0; i < entries.length; i++) firstOf.set(entries[i].seq, first);
           groups.push({ first, last });
-          post({ p, log: [first, last] });
+          post({ p: path, log: [first, last] });
           return true;
         },
         // The list in memory moves once the medium has it: a seal or a drop that fails leaves it as it was.
         async seal(entries, from, to) {
           const next = segments.concat([{ from, to, count: entries.length }]);
-          await transaction(['meta'], 'readwrite', ({ meta: m }) => void saveSegments(m, next));
+          await transaction(['meta'], 'readwrite', ({ meta: metaStore }) => void saveSegments(metaStore, next));
           segments = next;
         },
         async sealed(to) {
@@ -441,22 +466,28 @@ const idbEngine = ({
         async drop(segment) {
           if (segments[0] !== segment) throw new ArgumentError('drop(segment): the oldest segment goes first');
           const rest = segments.slice(1);
-          await transaction(['log', 'meta'], 'readwrite', ({ log: l, meta: m }) => {
-            l.delete(KeyRange.bound([p, segment.from], [p, segment.to]));
-            saveSegments(m, rest);
+          await transaction(['log', 'meta'], 'readwrite', ({ log: logStore, meta: metaStore }) => {
+            logStore.delete(KeyRange.bound([path, segment.from], [path, segment.to]));
+            saveSegments(metaStore, rest);
           });
           segments = rest;
           for (let seq = segment.from; seq <= segment.to; seq++) firstOf.delete(seq);
         },
         saveIndex: (index) =>
-          transaction(['meta'], 'readwrite', ({ meta: m }) => void m.put({ p, key: 'index', value: index })),
+          transaction(
+            ['meta'],
+            'readwrite',
+            ({ meta: metaStore }) => void metaStore.put({ p: path, key: 'index', value: index }),
+          ),
         // The rows at `seqs` written again as the entries are now (a scrub stripped them).
         async scrub(seqs, { entriesBetween }) {
           if (seqs.length === 0) return;
-          await transaction(['log'], 'readwrite', ({ log: l }) => {
+          await transaction(['log'], 'readwrite', ({ log: logStore }) => {
             for (let i = 0; i < seqs.length; i++) {
               const held = entriesBetween(seqs[i], seqs[i]);
-              if (held.length === 1) l.put({ p, seq: seqs[i], entry: held[0], first: firstOf.get(seqs[i]) ?? seqs[i] });
+              if (held.length === 1) {
+                logStore.put({ p: path, seq: seqs[i], entry: held[0], first: firstOf.get(seqs[i]) ?? seqs[i] });
+              }
             }
           });
         },
@@ -471,11 +502,11 @@ const idbEngine = ({
       if (batch.copies !== undefined) names.push('copies');
       if (names.length === 0) return;
       const ids = [];
-      await transaction(names, 'readwrite', (s) => {
+      await transaction(names, 'readwrite', (stores) => {
         const puts = batch.kv?.put;
         if (puts !== undefined) {
           for (let i = 0; i < puts.length; i++) {
-            s.kv.put({ p, ns: puts[i][0], key: puts[i][1], value: `${puts[i][2]}` });
+            stores.kv.put({ p: path, ns: puts[i][0], key: puts[i][1], value: `${puts[i][2]}` });
           }
         }
         const rows = batch.records;
@@ -484,12 +515,18 @@ const idbEngine = ({
             const row = rows[i];
             const made = row.pieces?.put;
             if (made !== undefined) {
-              for (let k = 0; k < made.length; k++) s.pieces.put({ p, id: row.id, name: made[k][0], text: made[k][1] });
+              for (let k = 0; k < made.length; k++) {
+                stores.pieces.put({ p: path, id: row.id, name: made[k][0], text: made[k][1] });
+              }
             }
-            s.records.put({ p, id: row.id, ...(row.stored !== undefined ? { stored: row.stored } : parsed(row.text)) });
+            stores.records.put({
+              p: path,
+              id: row.id,
+              ...(row.stored !== undefined ? { stored: row.stored } : parsed(row.text)),
+            });
             const dropped = row.pieces?.remove;
             if (dropped !== undefined) {
-              for (let k = 0; k < dropped.length; k++) s.pieces.delete([p, row.id, dropped[k]]);
+              for (let k = 0; k < dropped.length; k++) stores.pieces.delete([path, row.id, dropped[k]]);
             }
             ids.push(row.id);
           }
@@ -497,22 +534,22 @@ const idbEngine = ({
         const removed = batch.remove;
         if (removed !== undefined) {
           for (let i = 0; i < removed.length; i++) {
-            s.records.delete([p, removed[i]]);
+            stores.records.delete([path, removed[i]]);
             ids.push(removed[i]);
           }
         }
         const copied = batch.copies?.put;
         if (copied !== undefined) {
           for (let i = 0; i < copied.length; i++) {
-            s.copies.put({ p, tag: copied[i][0], id: copied[i][1], text: copied[i][2] });
+            stores.copies.put({ p: path, tag: copied[i][0], id: copied[i][1], text: copied[i][2] });
           }
         }
         const removals = batch.kv?.remove;
         if (removals !== undefined) {
-          for (let i = 0; i < removals.length; i++) s.kv.delete([p, removals[i][0], removals[i][1]]);
+          for (let i = 0; i < removals.length; i++) stores.kv.delete([path, removals[i][0], removals[i][1]]);
         }
       });
-      if (ids.length > 0) post({ p, records: ids });
+      if (ids.length > 0) post({ p: path, records: ids });
     };
 
     // What another instance over the same database wrote: `{ records: ids }`
@@ -524,7 +561,9 @@ const idbEngine = ({
             // One handler per channel, as `onmessage` sets it: a `channel` handed in may have no addEventListener.
             listening.onmessage = (event) => {
               const message = event.data;
-              if (message === null || typeof message !== 'object' || message.p !== p || message.token === token) return;
+              if (message === null || typeof message !== 'object' || message.p !== path || message.token === token) {
+                return;
+              }
               listener(message);
             };
             return () => listening.close();
@@ -533,7 +572,7 @@ const idbEngine = ({
       : undefined;
 
     const db = {
-      path: p,
+      path,
       capabilities,
       kv,
       records,
@@ -556,8 +595,8 @@ const idbEngine = ({
     open: async (path) => openDb(path),
     /** Every row of the database at `path`, in every store, in one transaction. */
     remove: (path) =>
-      transaction(STORES, 'readwrite', (s) => {
-        for (let i = 0; i < STORES.length; i++) s[STORES[i]].delete(under([path]));
+      transaction(STORES, 'readwrite', (stores) => {
+        for (let i = 0; i < STORES.length; i++) stores[STORES[i]].delete(under([path]));
       }),
     /** Closes the connection; the next call opens it again. */
     async close() {

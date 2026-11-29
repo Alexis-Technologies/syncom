@@ -69,11 +69,10 @@ The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each folde
 
 ## Gates
 
-Before every commit: `pnpm lint`, `pnpm format:check`, `pnpm test:types`,
-`node scripts/size.js`, `pnpm test:package` (`tests/package/*.test.js`)
-and the whole suite with `node --test --test-timeout=120000 --test-force-exit` (never a run without
-both: a test once hung for hours, and a file whose failed test left a message port open sat for eight
-hours after its last test). Coverage —
+Before every commit: `pnpm lint`, `pnpm format:check`, `pnpm test:types`, `node scripts/size.js`, `pnpm test:package`
+(`tests/package/*.test.js`) and the whole suite with `node --test --test-timeout=120000 --test-force-exit` (never a run
+without both: a test once hung for hours, and a file whose failed test left a message port open sat for eight hours
+after its last test). Coverage —
 `pnpm exec c8 --all --include 'src/**' --check-coverage --lines 95 --statements 95 --branches 90 --functions 95 node --test --test-timeout=120000 --test-force-exit`
 — is enforced in CI; see [tests/CLAUDE.md](./tests/CLAUDE.md). `pnpm run prepublishOnly` runs them all, coverage
 included; `pnpm docs:build` is the one gate it leaves to CI and the release.
@@ -127,9 +126,8 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
   `package.json#files` takes them back out (`!**/CLAUDE.md`), and `tests/package/pack.test.js` asks npm what the
   tarball holds — no CLAUDE.md, nothing of `.claude/`, and under `src/` only `.js` and `.d.ts`. A notes file under
   another name, or any other file that is not code or types, does not belong in `src/`.
-- **Constructors that return promises.** `Database`, `Blockchain` and
-  `SyncManager` all `return this.#init()` from the constructor, so they are
-  used as `await new Blockchain(path)`. The types model this; keep it that way.
+- **Constructors that return promises.** `Database`, `Blockchain` and `SyncManager` all `return this.#init()` from the
+  constructor, so they are used as `await new Blockchain(path)`. The types model this; keep it that way.
 - **Nothing is published: every stored format is its first version, and nothing reads an older one.** A format's
   number — `FORMAT`, `VERSION`, `PROTOCOL`, an IndexedDB database's version, a header's — stays `1` until the first
   release, whatever changes before it: no bump, and no reader, upgrade or fallback for what an earlier build wrote
@@ -167,8 +165,8 @@ two differ; a folder's own CLAUDE.md wins over this one for the code of that fol
 - **`'use strict'` in every file of `src/`**, which alexiskills adds only where a project already does; CommonJS, no
   runtime dependency and no build are the rules above; a platform split is a `*.browser.js` file (src/CLAUDE.md).
 - **Iteration in `src/` is stricter than alexiskills.** Besides every array iteration method, `Array.from` is banned
-  (a loop, or `[...iterable]` for a plain copy); `T.find` and `SL.find` are the rope's and the plist's own functions,
-  and the editor APIs named `map` (`RangeSet.map`, `DecorationSet.map`) carry a disable comment. One walk does what it
+  (a loop, or `[...iterable]` for a plain copy); the MongoDB driver's `find` and the editor APIs named `map`
+  (`RangeSet.map`, `DecorationSet.map`) carry a disable comment. One walk does what it
   can (never `filter().map()`, a count pass then a build pass, or the same `Object.keys(o)` twice); a membership test
   inside a loop is a `Set`, built once.
 - **Never spread a data array into arguments, never `new Array(n)`.** `push(...items)`, `Math.max(...values)` and
@@ -206,15 +204,17 @@ Where syncom keeps a way of its own, on purpose:
   keeps the name free for `addCollections()`.
 - **What the naming waves leave** (the alexiskills review, E14–E15): a key of what is stored or crosses the wire (`k`,
   `ts`, `v`, `vs`, `p`, `s`, `deleted`, `gone`, `scrubbed`, `withheld`…), a property or option a `.d.ts` names (`closed`,
-  `leader`, `readOnly`, `durable`…), SHA-256's `a`…`h` and the CRC table: names a format or the API owns.
+  `leader`, `readOnly`, `durable`…), SHA-256's `a`…`h` and the CRC table: names a format or the API owns; a key of an
+  engine's nodes in memory (a rope's, a tree log's `{ n, m, w }`), which a minifier keeps — bytes in every bundle; and
+  `i`/`j`/`k`, `x`/`y`, a comparator's `a`/`b`, a binary search's `lo`/`hi`/`mid`, ProseMirror's `attrs`. The rest is
+  held by oxlint's `id-length` (`src/**`) and `tests/package/naming.test.js` (booleans, abbreviations).
 - **On purpose, against a skill:** the API's positional arguments (`swap(id, changes, prev)`, `move(key, from, to)`:
   RxDB's shape); `browser` before `types` in `exports` (`.`, `./signing`, `./encryption`: a resolver with the browser
   condition would never see the browser typings); `layered().close()` closes the layers it was handed (the composite
   owns them, as layered.js documents); `new Function` in `src/contracts/contracts.js` (a contract of the node's own
   chain alone, SECURITY.md); no `Symbol.asyncDispose` until the first release settles the API.
-- **`max-lines-per-function` warns 57 times in `src/`**: the sequential protocols (the open sequence, the write
-  paths, the hosting procedures) stay long, as `js-conventions` allows; a new warning is a reason to look, not a
-  failure.
+- **`max-lines-per-function` warns 57 times in `src/`**: the sequential protocols (the open sequence, the write paths,
+  the hosting procedures) stay long, as `js-conventions` allows; a new warning is a reason to look, not a failure.
 
 ## Release process
 

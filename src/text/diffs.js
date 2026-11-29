@@ -4,7 +4,7 @@
 // text's embed markers, the diff of two readings as splice patches, a patch
 // realized as an op, a field laid again (migrate, compact), and who wrote it.
 
-const S = require('./sequence.js');
+const sequence = require('./sequence.js');
 const { MAX_RUN } = require('./rle.js');
 const { diff: myers } = require('./myers.js');
 const { spliceArgs, markArgs, jsonValue, EMBED } = require('../args.js');
@@ -29,8 +29,8 @@ const valsIn = (vals, at) => {
 
 const inRuns = (patches) => {
   const out = [];
-  for (let p = 0; p < patches.length; p++) {
-    const patch = patches[p];
+  for (let i = 0; i < patches.length; i++) {
+    const patch = patches[i];
     const { action, count, content, vals } = patch;
     if (action !== 'splice' || count !== 0 || content === undefined || content.length <= MAX_RUN) {
       out.push(patch);
@@ -56,7 +56,7 @@ const markersOf = (side, field) => {
   if (side === undefined || side === null) return null;
   if (side.entry !== undefined && side.entry !== null) {
     const held = blockOf(side.entry, field);
-    return held === undefined || held.k !== 't' ? null : S.indexOf(side.entry, field);
+    return held === undefined || held.k !== 't' ? null : sequence.indexOf(side.entry, field);
   }
   const list = side.embeds?.[field];
   if (!Array.isArray(list)) return null;
@@ -103,8 +103,8 @@ const embedPatches = (field, hunks, a, b, context) => {
     }
   };
   // The hunks come last first: walked backwards, in the order of the text.
-  for (let h = patches.length - 1; h >= 0; h--) {
-    const patch = patches[h];
+  for (let i = patches.length - 1; i >= 0; i--) {
+    const patch = patches[i];
     kept(patch.index);
     const vals = [];
     for (let offset = 0; offset < patch.content.length; offset++) {
@@ -146,8 +146,8 @@ const spliceList = (field, from, to) => {
   if (b === null) return [{ action: 'splice', field, index: 0, count: from.length, content: to }];
   const hunks = myers(a, b);
   const out = [];
-  for (let h = 0; h < hunks.length; h++) {
-    const hunk = hunks[h];
+  for (let hunkIndex = 0; hunkIndex < hunks.length; hunkIndex++) {
+    const hunk = hunks[hunkIndex];
     const index = hunk[0];
     const count = hunk[1];
     const text = hunk[2];
@@ -202,10 +202,10 @@ const compact = (entry, field, kind) => {
   if (kind !== 'text') return [];
   const patches = [];
   const block = entry.meta.blocks[field];
-  for (const m of S.marksIn(S.indexOf(entry, field), block, floorOf(entry.meta, field))) {
-    const patch = { action: 'mark', field, start: m.start, end: m.end, name: m.key, value: m.value };
-    patch.expand = m.expand;
-    if (m.many) patch.many = true;
+  for (const mark of sequence.marksIn(sequence.indexOf(entry, field), block, floorOf(entry.meta, field))) {
+    const patch = { action: 'mark', field, start: mark.start, end: mark.end, name: mark.key, value: mark.value };
+    patch.expand = mark.expand;
+    if (mark.many) patch.many = true;
     patches.push(patch);
   }
   return patches;
@@ -242,11 +242,11 @@ const editors = (entry, field) => {
   };
   if (block === undefined) return { last, all: [] };
   for (const key of Object.keys(block.runs)) {
-    const run = S.parseRun(key);
+    const run = sequence.parseRun(key);
     if (run !== null) seen(run.ts, run.origin);
   }
   for (const key of Object.keys(block.marks ?? {})) {
-    const mark = S.parseRun(key);
+    const mark = sequence.parseRun(key);
     if (mark !== null) seen(mark.ts, mark.origin);
   }
   for (const map of [block.vals, block.pos]) {
@@ -262,10 +262,10 @@ const values = (entry, field) => {
   const held = blockOf(entry, field);
   const text = entry.data[field];
   if (held === undefined || held.k !== 't' || typeof text !== 'string' || !text.includes(EMBED)) return null;
-  const idx = S.indexOf(entry, field);
+  const block = sequence.indexOf(entry, field);
   const out = [];
   for (let i = 0; i < text.length; i++) {
-    if (text[i] === EMBED) out.push([i, markerAt(idx, i)]);
+    if (text[i] === EMBED) out.push([i, markerAt(block, i)]);
   }
   return out;
 };

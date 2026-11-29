@@ -5,7 +5,7 @@
 // reports, the resolution of an index into what travels, and the seam a
 // list's members are composed through.
 
-const S = require('./sequence.js');
+const sequence = require('./sequence.js');
 const { isJsonValue, EMBED } = require('../args.js');
 const { isPlainObject, asJson, deepEqual, own } = require('../shape.js');
 const { floorOf } = require('../vector.js');
@@ -48,14 +48,14 @@ const kindOfOp = (op) => {
   return 'list';
 };
 
-const normalize = (raw, base, limits) => S.normalizeSeq(raw, base, limits.pendingMax);
+const normalize = (raw, base, limits) => sequence.normalizeSeq(raw, base, limits.pendingMax);
 
 // The engine's step for an op of the kinds over `block`.
 const applyToBlock = (type, block, stamp, payload, base, pendingMax) => {
-  if (type === 'splice') return S.applySplice(block, stamp, payload, base, pendingMax);
-  if (type === 'assign') return S.applyAssign(block, stamp, payload, base, pendingMax);
-  if (type === 'move') return S.applyMove(block, stamp, payload, base, pendingMax);
-  return S.applyMark(block, stamp, payload, base, pendingMax);
+  if (type === 'splice') return sequence.applySplice(block, stamp, payload, base, pendingMax);
+  if (type === 'assign') return sequence.applyAssign(block, stamp, payload, base, pendingMax);
+  if (type === 'move') return sequence.applyMove(block, stamp, payload, base, pendingMax);
+  return sequence.applyMark(block, stamp, payload, base, pendingMax);
 };
 
 // A `splice` lands on the block (src/text/sequence.js), an `assign`, a `move` or
@@ -70,28 +70,28 @@ const apply = (entry, field, held, op, stamp, limits) => {
   // The engine's block, hydrated once: a block read from a file is plain
   // JSON, and both the op and the change report read the engine's state —
   // the hydration the reading before the op made (resolve), not another.
-  const before = held === undefined ? undefined : S.asBlock(held, base);
-  const block = before ?? S.createSeq(codeOf(kindOfOp(op)), base);
+  const before = held === undefined ? undefined : sequence.asBlock(held, base);
+  const block = before ?? sequence.createSeq(codeOf(kindOfOp(op)), base);
   // A splice's cuts read from the block before it, while that block is still
   // the head of its lineage: read after the splice, the old block is a fork
   // — the rope re-hinted whole, O(n), for every delete (two thirds of an
   // editing trace's time went there). A move's index before it, the same way.
   const cuts = op.type === 'splice' && before !== undefined ? cutSpansOf(before, payload?.cut) : null;
-  const from = op.type === 'move' && before !== undefined ? S.indexOfElem(before, payload?.elem) : -1;
+  const from = op.type === 'move' && before !== undefined ? sequence.indexOfElem(before, payload?.elem) : -1;
   const result = applyToBlock(op.type, block, stamp, payload, base, limits.pendingMax);
   const out = { block: held ?? null, changed: result.changed };
   if (result.reason !== undefined) {
     Object.assign(out, { reason: result.reason, detail: result.detail, count: result.count, max: result.max });
   }
   if (!result.changed) return out;
-  out.block = S.prune(result.seq, base);
+  out.block = sequence.prune(result.seq, base);
   // What the reading shows of the op, in its indices — none when the field went.
   if (out.block !== null) out.change = changeOf(op.type, payload, stamp, before, out.block, base, cuts, from);
   // A list's reading from the one before and the change, not made whole
   // again (a text's is the rope's own cache) — when it is read, and only
   // where the reading before was made: when nothing was reset.
   if (out.change !== undefined && before !== undefined && out.block === result.seq) {
-    S.deriveLater(before, out.block, out.change);
+    sequence.deriveLater(before, out.block, out.change);
   }
   return out;
 };
@@ -102,11 +102,11 @@ const apply = (entry, field, held, op, stamp, limits) => {
 // a stretch twice, or ranges that overlap — so the report says what was
 // cut, once. A cut past MAX_CUTS is the engine's to refuse: nothing read.
 const cutSpansOf = (held, cut) => {
-  if (!Array.isArray(cut) || cut.length > S.MAX_CUTS) return null;
+  if (!Array.isArray(cut) || cut.length > sequence.MAX_CUTS) return null;
   const cuts = [];
   const ranges = mergedRanges(cut);
   for (let i = 0; i < ranges.length; i++) {
-    const spans = S.spansOf(held, ranges[i][0], ranges[i][1], ranges[i][2]);
+    const spans = sequence.spansOf(held, ranges[i][0], ranges[i][1], ranges[i][2]);
     if (spans !== null) {
       for (let k = 0; k < spans.length; k++) cuts.push(spans[k]);
     }
@@ -148,7 +148,7 @@ const byOffset = (x, y) => x[1] - y[1];
 
 // The marks over the character at `index` of a block: what an insert's run
 // reads as — it lands whole, inside or outside each mark, so one style.
-const marksAt = (block, index, base) => S.styleAt(block, index, base) ?? {};
+const marksAt = (block, index, base) => sequence.styleAt(block, index, base) ?? {};
 
 // An op as the reading shows it, in the write API's terms and the reading's
 // indices (src/patch.js's vocabulary, a `move` and an `unmarkById` beside):
@@ -173,13 +173,13 @@ const changeOf = (type, payload, stamp, held, block, base = null, cuts = null, f
     }
     const { content } = payload;
     if (content !== undefined && content.length > 0) {
-      const run = payload.at !== undefined ? S.runKey(ts, origin) : payload.run;
-      const spans = S.spansOf(block, run, payload.at !== undefined ? 0 : payload.from, content.length) ?? [];
+      const run = payload.at !== undefined ? sequence.runKey(ts, origin) : payload.run;
+      const spans = sequence.spansOf(block, run, payload.at !== undefined ? 0 : payload.from, content.length) ?? [];
       // What the op made visible: its own slots — and, where it was the
       // anchor a waiting op needed, that op's too. Those stand around and
       // between the run's slots; no splice of the run's own says them, so
       // the field reads as a reset (the caller reads it again).
-      const shown = S.lengthOf(block) - ((held === undefined ? 0 : S.lengthOf(held)) - cut);
+      const shown = sequence.lengthOf(block) - ((held === undefined ? 0 : sequence.lengthOf(held)) - cut);
       let ownSlots = 0;
       for (const span of spans) ownSlots += span.count;
       if (ownSlots !== shown || spans.length > 1) return undefined;
@@ -190,7 +190,9 @@ const changeOf = (type, payload, stamp, held, block, base = null, cuts = null, f
       // would flatten. A list's reads its values off the rope (a value an
       // assign set before the slot arrived is the one it shows).
       const inserted =
-        span.count === content.length && block.k === 't' ? content.slice() : S.valuesAt(block, span.index, span.count);
+        span.count === content.length && block.k === 't'
+          ? content.slice()
+          : sequence.valuesAt(block, span.index, span.count);
       const last = out[out.length - 1];
       // One cut at the insertion point and the insert: one splice, as the call made it.
       if (out.length === 1 && last.index === span.index) last.content = inserted;
@@ -207,7 +209,7 @@ const changeOf = (type, payload, stamp, held, block, base = null, cuts = null, f
   }
   if (type === 'assign') {
     // Where the element shows, O(log n): its slot's place in the rope.
-    const index = S.indexOfElem(block, payload.elem);
+    const index = sequence.indexOfElem(block, payload.elem);
     return index < 0 ? [] : [{ action: 'setAt', index, value: payload.value }];
   }
   if (type === 'move') {
@@ -215,34 +217,34 @@ const changeOf = (type, payload, stamp, held, block, base = null, cuts = null, f
     // after; a move shows its element with the value its slot carries, so a
     // value that differs from the one shown before is a `setAt` too (a move
     // that came before the assign whose value it carries).
-    const to = S.indexOfElem(block, payload.elem);
+    const to = sequence.indexOfElem(block, payload.elem);
     if (to < 0) return from < 0 ? [] : [{ action: 'splice', index: from, count: 1 }];
-    const value = S.valueAt(block, to);
+    const value = sequence.valueAt(block, to);
     if (from < 0) return [{ action: 'splice', index: to, count: 0, content: [value] }];
     const out = from === to ? [] : [{ action: 'move', from, to }];
-    if (!deepEqual(S.valueAt(held, from), value)) out.push({ action: 'setAt', index: to, value });
+    if (!deepEqual(sequence.valueAt(held, from), value)) out.push({ action: 'setAt', index: to, value });
     return out;
   }
   // A mark: over the indices its anchors fall at; switched off by id, with
   // the range it covered when the mark is here.
   if (payload.off !== undefined) {
-    const mark = S.markOf(block, payload.off);
-    if (mark === undefined || S.isPlaceholder(mark)) return [];
-    const start = S.indexOfCursor(block, mark[0]);
-    const end = S.indexOfCursor(block, mark[1]);
+    const mark = sequence.markOf(block, payload.off);
+    if (mark === undefined || sequence.isPlaceholder(mark)) return [];
+    const start = sequence.indexOfCursor(block, mark[0]);
+    const end = sequence.indexOfCursor(block, mark[1]);
     if (start === null || end === null) return [];
     return [{ action: 'unmarkById', markId: payload.off, start, end, name: mark[2] }];
   }
-  const start = S.indexOfCursor(block, payload.start);
-  const end = S.indexOfCursor(block, payload.end);
+  const start = sequence.indexOfCursor(block, payload.start);
+  const end = sequence.indexOfCursor(block, payload.end);
   if (start === null || end === null || start >= end) return [];
-  const markId = S.runKey(ts, origin);
+  const markId = sequence.runKey(ts, origin);
   const isMany = payload.many === true;
   // Where a newer mark of the key holds the text, the reading is that one's:
   // a peer's older mark arriving late changes the rest of its range alone.
   const out = [];
   let at = start;
-  for (const entry of S.newerRanges(block, payload.key, stamp, isMany, base)) {
+  for (const entry of sequence.newerRanges(block, payload.key, stamp, isMany, base)) {
     const newerStart = entry[0];
     const newerEnd = entry[1];
     if (newerEnd <= at) continue;
@@ -264,10 +266,10 @@ const markPiece = (payload, markId, many, start, end) => {
 
 // The block the op made, as it is (src/ops.js renders it when it is read):
 // never the entry's newest, which a later op may have moved past.
-const render = (entry, field, block) => S.render(block ?? S.indexOf(entry, field));
+const render = (entry, field, block) => sequence.render(block ?? sequence.indexOf(entry, field));
 
 // A large block as its file holds it: the runs in pieces (src/entries.js).
-const pieces = (block) => S.piecesOf(block);
+const pieces = (block) => sequence.piecesOf(block);
 
 // What a list or text field reads as, as a token: a number per engine block,
 // handed out the first time one is asked for (0 for no such field) — the
@@ -278,7 +280,7 @@ const REVISIONS = new WeakMap();
 let revisions = 0;
 const revisionOf = (entry, field) => {
   if (!entry || entry.encrypted || blockOf(entry, field) === undefined) return 0;
-  const block = S.indexOf(entry, field);
+  const block = sequence.indexOf(entry, field);
   let revision = REVISIONS.get(block);
   if (revision === undefined) REVISIONS.set(block, (revision = ++revisions));
   return revision;
@@ -325,7 +327,7 @@ const coalesce = (a, b) => {
   if (x.cut.length + y.cut.length > COALESCE_CUTS) return null;
   for (let i = 0; i < y.cut.length; i++) {
     const ref = y.cut[i][0];
-    const ts = typeof ref === 'number' ? ref : (S.parseRun(ref)?.ts ?? Infinity);
+    const ts = typeof ref === 'number' ? ref : (sequence.parseRun(ref)?.ts ?? Infinity);
     if (!(ts < a.ts)) return null;
   }
   return { content: '', cut: x.cut.concat(y.cut) };
@@ -383,7 +385,7 @@ const ownRanges = (ranges, origin) => {
 // The stamp of a reference to a run of `origin`'s, -1 for another's.
 const stampOf = (ref, origin) => {
   if (typeof ref === 'number') return ref;
-  const run = S.parseRun(ref);
+  const run = sequence.parseRun(ref);
   return run !== null && run.origin === origin ? run.ts : -1;
 };
 const isShort = (ref) => {
@@ -451,15 +453,16 @@ const NESTS = Object.freeze({ list: true, text: false });
 const LAZY = Object.freeze({ list: true, text: false });
 const members = (entry, field) => {
   const block = blockOf(entry, field);
-  return block === undefined || block.k !== 'l' ? [] : S.elems(S.indexOf(entry, field));
+  return block === undefined || block.k !== 'l' ? [] : sequence.elems(sequence.indexOf(entry, field));
 };
 const holds = (entry, field, member) => {
   const block = blockOf(entry, field);
-  return block !== undefined && block.k === 'l' && S.hasElem(S.indexOf(entry, field), member);
+  return block !== undefined && block.k === 'l' && sequence.hasElem(sequence.indexOf(entry, field), member);
 };
 const pick = (entry, field, rendered, member) => {
   const block = blockOf(entry, field);
-  const index = block === undefined || block.k !== 'l' ? -1 : S.indexOfElem(S.indexOf(entry, field), member);
+  const index =
+    block === undefined || block.k !== 'l' ? -1 : sequence.indexOfElem(sequence.indexOf(entry, field), member);
   return index === -1 || !Array.isArray(rendered) ? undefined : rendered[index];
 };
 const isPlain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -474,8 +477,8 @@ const nest = (entry, field, rendered, childrenOf) => {
   }
   return out;
 };
-const prune = (block, base) => S.prune(block, base);
-const join = (a, b) => S.join(a, b);
+const prune = (block, base) => sequence.prune(block, base);
+const join = (a, b) => sequence.join(a, b);
 
 // A splice names an index and a count; what travels is the anchor of the
 // new run (or the run of this origin to extend) and the ranges to cut, read
@@ -489,16 +492,16 @@ const isHigh = (unit) => unit >= 0xd800 && unit <= 0xdbff;
 const isLow = (unit) => unit >= 0xdc00 && unit <= 0xdfff;
 // The two units around an index read from the rope, O(log n) each — never
 // from the whole reading, which a rope flattens on its first read.
-const unitAt = (idx, index) => {
-  const held = S.heldAt(idx, index);
+const unitAt = (block, index) => {
+  const held = sequence.heldAt(block, index);
   return typeof held === 'string' ? held.charCodeAt(0) : -1;
 };
-const wholeCharacters = (id, key, idx, ...indexes) => {
-  if (idx === null || idx.k !== 't') return;
-  const length = S.lengthOf(idx);
+const wholeCharacters = (id, key, block, ...indexes) => {
+  if (block === null || block.k !== 't') return;
+  const length = sequence.lengthOf(block);
   for (const index of indexes) {
     if (index <= 0 || index >= length) continue;
-    if (!isHigh(unitAt(idx, index - 1)) || !isLow(unitAt(idx, index))) continue;
+    if (!isHigh(unitAt(block, index - 1)) || !isLow(unitAt(block, index))) continue;
     const message = `Index ${index} of field ${key} of record ${id} falls inside a surrogate pair`;
     throw new SyncomError(message, { code: 'ALX_ERR_SURROGATE', id, field: key, index });
   }
@@ -531,29 +534,29 @@ const resolveSplice = (core, id, payload, current) => {
   const { key, index, count, content, vals, marker } = payload;
   const held = current ? blockOf(current, key) : undefined;
   const fill = content ?? (held?.k === 'l' ? [] : '');
-  const idx = held === undefined ? null : S.indexOf(current, key);
-  const length = idx === null ? 0 : S.lengthOf(idx);
+  const block = held === undefined ? null : sequence.indexOf(current, key);
+  const length = block === null ? 0 : sequence.lengthOf(block);
   const at = index === null ? length : index;
   if (at > length || at + count > length) {
     const span = count > 0 ? `${at}..${at + count}` : `${at}`;
     const message = `Index ${span} is out of range for field ${key} of record ${id} (length ${length})`;
     throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', id, field: key, index: at, count, length });
   }
-  wholeCharacters(id, key, idx, at, at + count);
+  wholeCharacters(id, key, block, at, at + count);
   // joinBlock(): the one slot it cuts holds a block marker, or there is none to join.
-  if (marker === true && !(held?.k === 't' && S.heldAt(idx, at) === EMBED)) throw noMarker(id, key, at);
+  if (marker === true && !(held?.k === 't' && sequence.heldAt(block, at) === EMBED)) throw noMarker(id, key, at);
   const value = { content: fill };
   const origin = core.nodeId;
-  if (count > 0) value.cut = ownRanges(S.rangesOf(idx, at, count), origin);
+  if (count > 0) value.cut = ownRanges(sequence.rangesOf(block, at, count), origin);
   if (fill.length > 0) {
-    const place = idx === null ? null : S.placeInsert(idx, at, origin, fill.length);
+    const place = block === null ? null : sequence.placeInsert(block, at, origin, fill.length);
     // The writer's own run grown (its stamp), or the anchor of a new one — after
     // the run's last element where another writer of this node grew it meanwhile.
-    if (place === null) value.at = S.HEAD;
+    if (place === null) value.at = sequence.HEAD;
     else if (place.run === undefined) value.at = ownElem(place.at, origin);
     else if (extendsRun(core, id, key, place.run, place.from, fill.length)) {
       Object.assign(value, { run: ownRun(place.run, origin), from: place.from });
-    } else value.at = ownElem(`>${S.elemKey(place.run, place.from - 1)}`, origin);
+    } else value.at = ownElem(`>${sequence.elemKey(place.run, place.from - 1)}`, origin);
   }
   // The markers of the embed slots the content holds, each at its offset.
   if (vals !== undefined && vals.length > 0) value.vals = vals;
@@ -571,13 +574,13 @@ const noMarker = (id, field, index) => {
 // was refused before this is read (kindClash).
 const elementAt = (core, id, key, index, current) => {
   const held = current ? blockOf(current, key) : undefined;
-  const idx = held === undefined ? null : S.indexOf(current, key);
-  const length = idx === null ? 0 : S.lengthOf(idx);
+  const block = held === undefined ? null : sequence.indexOf(current, key);
+  const length = block === null ? 0 : sequence.lengthOf(block);
   if (index >= length) {
     const message = `Index ${index} is out of range for field ${key} of record ${id} (length ${length})`;
     throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', id, field: key, index, count: 0, length });
   }
-  return { idx, elem: S.elemAt(idx, index) };
+  return { idx: block, elem: sequence.elemAt(block, index) };
 };
 
 const resolveAssign = (core, id, payload, current) => {
@@ -587,7 +590,7 @@ const resolveAssign = (core, id, payload, current) => {
   const elem = ownElem(found.elem, core.nodeId);
   if (held?.k !== 't') return { elem, value };
   // A text: the slot is an embed slot, and what it takes is a marker (or none); the op names the kind.
-  if (S.heldAt(found.idx, index) !== EMBED) throw noMarker(id, key, index);
+  if (sequence.heldAt(found.idx, index) !== EMBED) throw noMarker(id, key, index);
   return { elem, value: value === null ? null : markerArgs('setAt', value), k: 't' };
 };
 
@@ -595,18 +598,18 @@ const resolveAssign = (core, id, payload, current) => {
 // at and the anchor of its new position (`to` counts once it is out).
 const resolveMove = (core, id, payload, current) => {
   const { key, index: from, to } = payload;
-  const { idx, elem } = elementAt(core, id, key, from, current);
-  const length = S.lengthOf(idx);
+  const { idx: block, elem } = elementAt(core, id, key, from, current);
+  const length = sequence.lengthOf(block);
   if (to >= length) {
     const message = `Index ${to} is out of range for field ${key} of record ${id} (length ${length})`;
     throw new SyncomError(message, { code: 'ALX_ERR_OUT_OF_RANGE', id, field: key, index: to, count: 0, length });
   }
   const origin = core.nodeId;
-  const place = S.placeInsert(idx, to < from ? to : to + 1, origin);
-  const at = ownElem(place.at ?? `>${S.elemKey(place.run, place.from - 1)}`, origin);
-  const cut = S.slotAt(idx, from);
+  const place = sequence.placeInsert(block, to < from ? to : to + 1, origin);
+  const at = ownElem(place.at ?? `>${sequence.elemKey(place.run, place.from - 1)}`, origin);
+  const cut = sequence.slotAt(block, from);
   cut[0] = ownRun(cut[0], origin);
-  return { elem: ownElem(elem, origin), cut, at, value: S.valueAt(idx, from) };
+  return { elem: ownElem(elem, origin), cut, at, value: sequence.valueAt(block, from) };
 };
 
 // A mark names a visible range and an expand rule; what travels is the pair
@@ -617,8 +620,8 @@ const resolveMark = (core, id, payload, current) => {
   if (off !== undefined) return { off: ownRun(off, core.nodeId) };
   const { start, end, name, value, expand, many } = payload;
   const held = current ? blockOf(current, key) : undefined;
-  const idx = held === undefined ? null : S.indexOf(current, key);
-  const length = idx === null ? 0 : S.lengthOf(idx);
+  const block = held === undefined ? null : sequence.indexOf(current, key);
+  const length = block === null ? 0 : sequence.lengthOf(block);
   if (start > end || end > length) {
     const message = `Range ${start}..${end} is out of range for field ${key} of record ${id} (length ${length})`;
     throw new SyncomError(message, {
@@ -630,8 +633,8 @@ const resolveMark = (core, id, payload, current) => {
       length,
     });
   }
-  wholeCharacters(id, key, idx, start, end);
-  const anchors = idx === null ? [S.HEAD, S.END] : S.markAnchors(idx, start, end, expand);
+  wholeCharacters(id, key, block, start, end);
+  const anchors = block === null ? [sequence.HEAD, sequence.END] : sequence.markAnchors(block, start, end, expand);
   const from = anchors[0];
   const to = anchors[1];
   const out = { start: ownElem(from, core.nodeId), end: ownElem(to, core.nodeId), key: name, value };
@@ -703,7 +706,7 @@ const valsArgs = (method, vals, content) => {
 
 // The marker at visible index `i` of a text's block — null for a slot that
 // is no embed slot, or holds none the API can read.
-const markerAt = (idx, i) => (S.heldAt(idx, i) === EMBED ? markerOf(S.valueAt(idx, i)) : null);
+const markerAt = (block, i) => (sequence.heldAt(block, i) === EMBED ? markerOf(sequence.valueAt(block, i)) : null);
 
 module.exports = {
   KINDS,

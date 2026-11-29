@@ -80,16 +80,16 @@ class Observers {
         if (mine.length === 0) continue;
         try {
           const out = listener(mine, event);
-          if (out && typeof out.then === 'function') out.catch((err) => this.#warn(id, err));
-        } catch (err) {
-          this.#warn(id, err);
+          if (out && typeof out.then === 'function') out.catch((error) => this.#warn(id, error));
+        } catch (error) {
+          this.#warn(id, error);
         }
       }
     }
   }
 
-  #warn(id, err) {
-    this.#logger().warn({ event: 'listener.error', name: 'observe', id, err });
+  #warn(id, error) {
+    this.#logger().warn({ event: 'listener.error', name: 'observe', id, err: error });
   }
 }
 

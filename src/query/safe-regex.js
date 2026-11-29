@@ -22,8 +22,8 @@ const PREFIX = Symbol.for('syncom.regexPrefix');
 
 // A quantifier at `i`: its length in the source, and whether it is unbounded — or null where `{` is no quantifier.
 const quantifierAt = (source, i) => {
-  const c = source[i];
-  if (c !== '{') return { length: source[i + 1] === '?' ? 2 : 1, unbounded: c !== '?' };
+  const character = source[i];
+  if (character !== '{') return { length: source[i + 1] === '?' ? 2 : 1, unbounded: character !== '?' };
   const counted = COUNTED.exec(source.slice(i));
   if (counted === null) return null;
   const isOpen = counted[2] !== undefined && counted[3] === '';
@@ -42,8 +42,8 @@ const safeRegex = (source) => {
   let unbounded = 0;
   let quantifiers = 0;
   for (let i = 0; i < source.length; i++) {
-    const c = source[i];
-    if (c === '\\') {
+    const character = source[i];
+    if (character === '\\') {
       const next = source[i + 1];
       if (next === undefined) return false;
       if ((next >= '1' && next <= '9') || next === 'k') return false;
@@ -51,7 +51,7 @@ const safeRegex = (source) => {
       isClosedAmbiguous = false;
       continue;
     }
-    if (c === '[') {
+    if (character === '[') {
       // A class: to its closing bracket, an escape taken with its character.
       for (i++; i < source.length && source[i] !== ']'; i++) {
         if (source[i] === '\\') i++;
@@ -59,7 +59,7 @@ const safeRegex = (source) => {
       isClosedAmbiguous = false;
       continue;
     }
-    if (c === '(') {
+    if (character === '(') {
       if (source[i + 1] === '?') {
         const kind = source[i + 2];
         if (kind === '=' || kind === '!') return false;
@@ -71,16 +71,16 @@ const safeRegex = (source) => {
       isClosedAmbiguous = false;
       continue;
     }
-    if (c === ')') {
+    if (character === ')') {
       isClosedAmbiguous = groups.pop() ?? false;
       continue;
     }
-    if (c === '|') {
-      for (let g = 0; g < groups.length; g++) groups[g] = true;
+    if (character === '|') {
+      for (let j = 0; j < groups.length; j++) groups[j] = true;
       isClosedAmbiguous = false;
       continue;
     }
-    const quantifier = QUANTIFIER.has(c) ? quantifierAt(source, i) : null;
+    const quantifier = QUANTIFIER.has(character) ? quantifierAt(source, i) : null;
     if (quantifier === null) {
       isClosedAmbiguous = false;
       continue;
@@ -89,7 +89,7 @@ const safeRegex = (source) => {
     if (quantifier.unbounded) unbounded++;
     quantifiers++;
     if (unbounded > 1 || quantifiers > MAX_QUANTIFIERS) return false;
-    for (let g = 0; g < groups.length; g++) groups[g] = true;
+    for (let j = 0; j < groups.length; j++) groups[j] = true;
     i += quantifier.length - 1;
     isClosedAmbiguous = false;
   }

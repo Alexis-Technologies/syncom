@@ -44,12 +44,12 @@ const RESERVED = new Set(['name', 'message', 'stack', 'cause', 'code', '__proto_
 // or on a `cause` under it, CAUSE_DEPTH deep. What the log turns into `ALX_ERR_QUOTA` and a landing into
 // `ALX_ERR_UNPERSISTED { quota: true }`.
 const CAUSE_DEPTH = 8;
-const isFull = (e) =>
-  e.code === 'ENOSPC' ||
-  e.code === 'SQLITE_FULL' ||
-  e.name === 'QuotaExceededError' ||
-  (e.name === 'DOMException' && e.code === 22) ||
-  (e.code === 'ERR_SQLITE_ERROR' && e.errcode === 13);
+const isFull = (error) =>
+  error.code === 'ENOSPC' ||
+  error.code === 'SQLITE_FULL' ||
+  error.name === 'QuotaExceededError' ||
+  (error.name === 'DOMException' && error.code === 22) ||
+  (error.code === 'ERR_SQLITE_ERROR' && error.errcode === 13);
 const isQuotaError = (error) => {
   for (let depth = 0; depth <= CAUSE_DEPTH; depth++) {
     if (error === null || typeof error !== 'object') return false;

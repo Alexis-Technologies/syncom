@@ -107,13 +107,13 @@ const supabase = ({
   // position's stamp, and those modified at it with a greater key — a transaction's rows share one `now()`, and a
   // page's edge never skips the rest of them; a position with no id (a lookback's start) is the stamp alone.
   const read = async (after, limit) => {
-    const m = modifiedColumn;
+    const column = modifiedColumn;
     let query = client.from(table).select('*');
-    if (after !== null && after.id === null) query = query.gt(m, after.at);
+    if (after !== null && after.id === null) query = query.gt(column, after.at);
     else if (after !== null) {
-      query = query.or(`${m}.gt."${after.at}",and(${m}.eq."${after.at}",${primaryKey}.gt."${after.id}")`);
+      query = query.or(`${column}.gt."${after.at}",and(${column}.eq."${after.at}",${primaryKey}.gt."${after.id}")`);
     }
-    query = query.order(m, { ascending: true }).order(primaryKey, { ascending: true }).limit(limit);
+    query = query.order(column, { ascending: true }).order(primaryKey, { ascending: true }).limit(limit);
     return answered(await query, 'select') ?? [];
   };
   const positionOf = (row) =>

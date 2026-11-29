@@ -2905,6 +2905,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **Every binding of `src/` is a word** (the alexiskills review, E15; js-conventions, "Naming"). About 600 one-letter
+  and abbreviated names took the full one by what they hold — `src/text/` and `src/tree/moves.js` most of them (`s`
+  → `state`, `n` → `node`, `m` → `move`, `st` → `state`, `seg` → `segment`, `d` → `drafted`), the module aliases
+  (`S` → `sequence`, `R` → `rope`, `I` → `idIndex`, `C` → `cow`, `T` → `moves`, `D` → `quill`, `B` → `blame`,
+  `F` → `fieldMethods`, `P` → `patchMethods`), `ctx` → `context`, `idx`, `len`, `msg`, `req`, `err`, `fi`, `rec`,
+  `segs`, `vis` → `isVisible`, `desc` → `isDescending` — renamed by scope, no logic touched (a few one-line bodies
+  the longer names wrapped took braces). What stays: a key of what is stored, crosses the wire or sits in an
+  engine's nodes in memory (a minifier keeps a key: bytes in every bundle), `i`/`j`/`k`, `x`/`y`, a comparator's
+  `a`/`b`, a binary search's `lo`/`hi`/`mid`, ProseMirror's `attrs`, SHA-256's `a`…`h` and the CRC table. oxlint's
+  `id-length` holds `src/**` to two letters but those (off for `src/crypto/sha256.js` and the CRC halves), and
+  `tests/package/naming.test.js` refuses the abbreviations; `no-restricted-properties` lets no module call `find`
+  any more (the `T`/`SL` allowance was stale). No budget moved: the minifier mangles every name renamed.
 - **Every boolean of `src/` says it is one** (the alexiskills review, E14; js-conventions, "Naming"). About 300 locals
   and private fields and a dozen internal predicates took `is`, `has`, `can` or `should` (`isStopped`, `hasMoved`,
   `#isClosed`, `isWellFormed`, `isInScope`, `isOpInScope`, `isUnder`, `hasInVector`, `isAppliedHere`…), renamed by

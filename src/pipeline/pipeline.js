@@ -85,7 +85,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   let isRebuilt = false;
   // The binding followed now, or null; the handle's live subscription.
   let bound = null;
-  let off = null;
+  let unsubscribe = null;
   const waiters = [];
   const errors = [];
 
@@ -121,8 +121,8 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     isStopped = true;
     if (bound !== null) unfollow(bound);
     queue.length = 0;
-    const live = off;
-    off = null;
+    const live = unsubscribe;
+    unsubscribe = null;
     live?.();
   };
 
@@ -286,7 +286,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
       }
       let first = null;
       // A handle that refuses (closed) throws here: nothing started, the pipeline stays stopped.
-      off = leader.live((instance) => {
+      unsubscribe = leader.live((instance) => {
         if (!leader.isLeader()) return null;
         const binding = bind(instance);
         const following = follow(binding).catch((cause) => {

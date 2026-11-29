@@ -306,9 +306,9 @@ const fieldsOf = (query, into = new Set()) => {
 };
 
 const compareRows = (keys) => (a, b) => {
-  for (const { field, desc } of keys) {
+  for (const { field, desc: isDescending } of keys) {
     const order = compare(valueOf(a, field), valueOf(b, field));
-    if (order !== 0) return desc ? -order : order;
+    if (order !== 0) return isDescending ? -order : order;
   }
   return 0;
 };
@@ -589,16 +589,16 @@ class Cursor {
     await whole.#matching(true, Infinity, best);
     const out = [];
     for (let i = 0; i < best.rows.length; i++) {
-      const { distance: d, row } = best.rows[i];
-      out.push({ distance: d, row: JSON.parse(JSON.stringify(this.#project(row))) });
+      const { distance: rowDistance, row } = best.rows[i];
+      out.push({ distance: rowDistance, row: JSON.parse(JSON.stringify(this.#project(row))) });
     }
     return out;
   }
 
-  #key(field, desc) {
+  #key(field, isDescending) {
     if (typeof field !== 'string' || field.length === 0) throw new ArgumentError('order() takes a field name');
     const copy = this.#clone();
-    copy.#order.push({ field, desc });
+    copy.#order.push({ field, desc: isDescending });
     return copy;
   }
 
@@ -610,15 +610,15 @@ class Cursor {
     return this.#key(field, true);
   }
 
-  limit(n) {
+  limit(limit) {
     const copy = this.#clone();
-    copy.#limit = count('limit', n);
+    copy.#limit = count('limit', limit);
     return copy;
   }
 
-  offset(n) {
+  offset(offset) {
     const copy = this.#clone();
-    copy.#offset = count('offset', n);
+    copy.#offset = count('offset', offset);
     return copy;
   }
 
@@ -678,8 +678,8 @@ class Cursor {
   // page, read once per field, each replaced by the record (or null).
   async #populated(rows) {
     const refs = this.#source.definition(this.#entity).refs;
-    for (let f = 0; f < this.#populate.length; f++) {
-      const field = this.#populate[f];
+    for (let fieldIndex = 0; fieldIndex < this.#populate.length; fieldIndex++) {
+      const field = this.#populate[fieldIndex];
       const { many, entity } = refs[field];
       const ids = [];
       const seen = new Set();

@@ -221,11 +221,11 @@ const plan = ({
     candidate.index = indexes[i];
     // The equalities this index leaves to the posting lists.
     const rest = [];
-    for (let n = 0; n < narrowing.length; n++) {
-      const field = narrowing[n].field;
+    for (let j = 0; j < narrowing.length; j++) {
+      const field = narrowing[j].field;
       const at = indexes[i].indexOf(field);
       const isDecided = (at >= 0 && at < candidate.k) || (candidate.in !== null && candidate.in.field === field);
-      if (!isDecided) rest.push(narrowing[n]);
+      if (!isDecided) rest.push(narrowing[j]);
     }
     candidate.narrow = rest;
     // The records read before the predicate: the scan's entries, no more than the narrowest posting list,
@@ -269,7 +269,7 @@ const plan = ({
     // equalities, where nothing else tests those fields; the rest is the predicate's.
     let left = found.other;
     const narrowed = new Set();
-    for (let n = 0; n < best.narrow.length; n++) narrowed.add(best.narrow[n].field);
+    for (let i = 0; i < best.narrow.length; i++) narrowed.add(best.narrow[i].field);
     for (const entry of found.fields) {
       const field = entry[0];
       const test = entry[1];

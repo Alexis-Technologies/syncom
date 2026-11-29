@@ -32,7 +32,7 @@ const sameAttributes = (a, b) => {
   return true;
 };
 
-// Hands a delta out in pieces: `next(n)` is the next op cut to `n` units,
+// Hands a delta out in pieces: `next(length)` is the next op cut to `length` units,
 // `{ retain: Infinity }` once the delta is spent.
 const iterate = (ops) => {
   let i = 0;
@@ -181,13 +181,13 @@ const transform = (a, b, priority = false) => {
 
 /** Where `index` is once `delta` has applied; with `priority`, an insert at the index itself stays behind it. */
 const transformIndex = (index, delta, priority = false) => {
-  const it = iterate(delta);
+  const iterator = iterate(delta);
   let offset = 0;
   let at = index;
-  while (it.hasNext() && offset <= at) {
-    const length = it.peekLength();
-    const type = it.peekType();
-    it.next();
+  while (iterator.hasNext() && offset <= at) {
+    const length = iterator.peekLength();
+    const type = iterator.peekType();
+    iterator.next();
     if (type === 'delete') {
       at -= Math.min(length, at - offset);
       continue;

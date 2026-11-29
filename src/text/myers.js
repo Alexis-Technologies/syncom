@@ -33,41 +33,41 @@ const common = (a, b) => {
 // The shortest edit script from x to y as a list of `[kind, i, j]` steps in
 // order — 'd' deletes x[i], 'i' inserts y[j] before x[i] — or null past max.
 const shortestEdit = (x, y, max) => {
-  const n = x.length;
-  const m = y.length;
-  const limit = Math.min(n + m, max);
+  const xLength = x.length;
+  const yLength = y.length;
+  const limit = Math.min(xLength + yLength, max);
   const offset = limit + 1;
   const width = 2 * offset + 1;
-  const v = new Int32Array(width);
+  const frontier = new Int32Array(width);
   const trace = [];
-  for (let d = 0; d <= limit; d++) {
-    // The frontier as this round found it; the round then moves `v` on.
-    trace.push(v.slice());
-    for (let k = -d; k <= d; k += 2) {
-      const isDown = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
-      let i = isDown ? v[offset + k + 1] : v[offset + k - 1] + 1;
+  for (let depth = 0; depth <= limit; depth++) {
+    // The frontier as this round found it; the round then moves it on.
+    trace.push(frontier.slice());
+    for (let k = -depth; k <= depth; k += 2) {
+      const isDown = k === -depth || (k !== depth && frontier[offset + k - 1] < frontier[offset + k + 1]);
+      let i = isDown ? frontier[offset + k + 1] : frontier[offset + k - 1] + 1;
       let j = i - k;
-      while (i < n && j < m && x[i] === y[j]) {
+      while (i < xLength && j < yLength && x[i] === y[j]) {
         i++;
         j++;
       }
-      v[offset + k] = i;
-      if (i >= n && j >= m) return backtrack(trace, offset, n, m);
+      frontier[offset + k] = i;
+      if (i >= xLength && j >= yLength) return backtrack(trace, offset, xLength, yLength);
     }
   }
   return null;
 };
 
-const backtrack = (trace, offset, n, m) => {
+const backtrack = (trace, offset, xLength, yLength) => {
   const steps = [];
-  let i = n;
-  let j = m;
-  for (let d = trace.length - 1; d > 0; d--) {
-    const v = trace[d];
+  let i = xLength;
+  let j = yLength;
+  for (let depth = trace.length - 1; depth > 0; depth--) {
+    const frontier = trace[depth];
     const k = i - j;
-    const isDown = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]);
+    const isDown = k === -depth || (k !== depth && frontier[offset + k - 1] < frontier[offset + k + 1]);
     const prevK = isDown ? k + 1 : k - 1;
-    const prevI = v[offset + prevK];
+    const prevI = frontier[offset + prevK];
     const prevJ = prevI - prevK;
     while (i > prevI && j > prevJ) {
       i--;

@@ -79,14 +79,14 @@ const setIn = (node, key, value, owner) => {
     return own;
   }
   // Under the child whose least key is at or below `key` — the first, for a key below them all.
-  const c = i === -1 ? 0 : i;
-  const child = setIn(own.kids[c], key, value, owner);
-  own.kids[c] = child;
-  if (key < own.keys[c]) own.keys[c] = key;
+  const childIndex = i === -1 ? 0 : i;
+  const child = setIn(own.kids[childIndex], key, value, owner);
+  own.kids[childIndex] = child;
+  if (key < own.keys[childIndex]) own.keys[childIndex] = key;
   if (child.keys.length > MAX) {
     const right = splitOff(child, owner);
-    insertAt(own.keys, c + 1, right.keys[0]);
-    insertAt(own.kids, c + 1, right);
+    insertAt(own.keys, childIndex + 1, right.keys[0]);
+    insertAt(own.kids, childIndex + 1, right);
   }
   return own;
 };
@@ -211,9 +211,9 @@ const next = (cursor) => {
 
 const sizeOf = (root) => {
   if (root.leaf) return root.keys.length;
-  let n = 0;
-  for (let i = 0; i < root.kids.length; i++) n += sizeOf(root.kids[i]);
-  return n;
+  let count = 0;
+  for (let i = 0; i < root.kids.length; i++) count += sizeOf(root.kids[i]);
+  return count;
 };
 
 class IdNode {

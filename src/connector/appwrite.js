@@ -134,10 +134,11 @@ const appwrite = ({
       ...(stream && client !== null
         ? {
             stream(emit) {
-              const off = client.subscribe(`databases.${databaseId}.collections.${collectionId}.documents`, () =>
-                emit('RESYNC'),
+              const unsubscribe = client.subscribe(
+                `databases.${databaseId}.collections.${collectionId}.documents`,
+                () => emit('RESYNC'),
               );
-              return () => off();
+              return () => unsubscribe();
             },
           }
         : {}),

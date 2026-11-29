@@ -134,9 +134,9 @@ const between = (lower, upper, { jitter = 0 } = {}) => {
   return finish(digits, jitter);
 };
 
-/** `n` increasing keys between the bounds, spread by bisection. */
-const spread = (lower, upper, n, options = {}) => {
-  if (!Number.isInteger(n) || n < 0) throw new ArgumentError('spread() takes a non-negative integer count');
+/** `total` increasing keys between the bounds, spread by bisection. */
+const spread = (lower, upper, total, options = {}) => {
+  if (!Number.isInteger(total) || total < 0) throw new ArgumentError('spread() takes a non-negative integer count');
   const out = [];
   const fill = (lo, hi, count) => {
     if (count === 0) return;
@@ -147,7 +147,7 @@ const spread = (lower, upper, n, options = {}) => {
     out.push(mid);
     fill(mid, hi, count - half - 1);
   };
-  fill(lower ?? null, upper ?? null, n);
+  fill(lower ?? null, upper ?? null, total);
   return out;
 };
 

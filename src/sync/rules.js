@@ -289,11 +289,11 @@ const handPresence = (host, context, scopes) => {
     seen.add(scope);
     const room = rooms.get(scope);
     if (room === undefined) continue;
-    const s = [];
+    const states = [];
     for (const entry of room.values()) {
-      if (entry[2] >= floor && entry[0] !== self) s.push(entry);
+      if (entry[2] >= floor && entry[0] !== self) states.push(entry);
     }
-    if (s.length > 0) server.sendTo(client.id, 'syncom/presence', { p: 1, scope, s });
+    if (states.length > 0) server.sendTo(client.id, 'syncom/presence', { p: 1, scope, s: states });
   }
 };
 

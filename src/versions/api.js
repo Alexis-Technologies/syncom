@@ -481,16 +481,16 @@ const versions = async (core, id, limit, cut) => {
   const steps = fold(entries, start, core.limits);
   // The fold is whole — each version is the record after its op — but the
   // lens and afterRead run for the versions handed out alone.
-  let upto = steps.length;
+  let cutAt = steps.length;
   if (cut !== null) {
     for (let i = 0; i < steps.length; i++) {
       if (steps[i].logged.seq < cut.seq) continue;
-      upto = i;
+      cutAt = i;
       break;
     }
   }
-  const first = Math.max(0, upto - limit);
-  const shown = steps.slice(first, upto);
+  const first = Math.max(0, cutAt - limit);
+  const shown = steps.slice(first, cutAt);
   const out = [];
   for (const { logged, entry, delta } of shown) {
     const { seq, op, scrubbed } = logged;

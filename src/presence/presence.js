@@ -274,16 +274,16 @@ class Presence extends Emitter {
    */
   encode(nodes = null) {
     const wanted = nodes === null ? null : new Set(nodes);
-    const s = [];
+    const states = [];
     for (const pair of this.#states) {
       const node = pair[0];
       const held = pair[1];
       if (held.state === null || (wanted !== null && !wanted.has(node))) continue;
       const entry = [node, held.clock, held.ts, held.state];
       if (held.sig !== undefined) entry.push(held.sig);
-      s.push(entry);
+      states.push(entry);
     }
-    return { p: FORMAT, scope: this.#scope, s };
+    return { p: FORMAT, scope: this.#scope, s: states };
   }
 
   /**

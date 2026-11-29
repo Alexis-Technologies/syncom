@@ -42,11 +42,11 @@ const hasControl = (value) => {
 const isOrigin = (value) =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('@') && !hasControl(value);
 const digits = (text, max) => {
-  const n = text.length;
-  if (n === 0 || n > 16 || (n > 1 && text.charCodeAt(0) === 48)) return false;
-  for (let i = 0; i < n; i++) {
-    const c = text.charCodeAt(i);
-    if (c < 48 || c > 57) return false;
+  const length = text.length;
+  if (length === 0 || length > 16 || (length > 1 && text.charCodeAt(0) === 48)) return false;
+  for (let i = 0; i < length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
   }
   return Number(text) <= max;
 };
@@ -114,7 +114,8 @@ const MANY = 1;
 const OFF = 2;
 // What an `off` leaves for a mark not here yet: no anchors, no key, no value, switched off.
 const PLACEHOLDER = [HEAD, HEAD, '', null, OFF];
-const isPlaceholder = (m) => m[0] === HEAD && m[1] === HEAD && m[2] === '' && m[3] === null && (m[4] & OFF) !== 0;
+const isPlaceholder = (mark) =>
+  mark[0] === HEAD && mark[1] === HEAD && mark[2] === '' && mark[3] === null && (mark[4] & OFF) !== 0;
 // Whether run `key` is stamped below `base` (the reset rule's test).
 const below = (key, base) => {
   const parsed = parseRun(key);

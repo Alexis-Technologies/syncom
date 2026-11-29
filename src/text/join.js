@@ -44,17 +44,17 @@ const normalizeSeq = (raw, base = null, pendingMax = PENDING_MAX) => {
 const prune = (given, base) => {
   if (base === null) return given;
   const seq = asBlock(given, STATE.has(given) ? STATE.get(given).base : base);
-  const st = STATE.get(seq);
+  const state = STATE.get(seq);
   const isUntouched =
-    (st.oldest === null || compareClock(st.oldest, base) >= 0) &&
-    (st.oldestAnchor === null || compareClock(st.oldestAnchor, base) >= 0);
+    (state.oldest === null || compareClock(state.oldest, base) >= 0) &&
+    (state.oldestAnchor === null || compareClock(state.oldestAnchor, base) >= 0);
   if (isUntouched) {
-    if (isSameBase(st.base, base)) return seq;
+    if (isSameBase(state.base, base)) return seq;
     // The floor moved and takes nothing: a version of its own under it, every node shared (O(1)) — never
     // the base written on a version another holder still reads under its own floor (it would rebuild).
-    const d = draft(seq);
-    d.base = base;
-    return finish(d);
+    const drafted = draft(seq);
+    drafted.base = base;
+    return finish(drafted);
   }
   counters.rebuilds++;
   const plain = plainOf(seq);
@@ -131,8 +131,8 @@ const join = (givenA, givenB) => {
   const fromsHeld = new Map();
   for (const side of [a, b]) {
     const cutKeys = keysOf(side.cuts);
-    for (let c = 0; c < cutKeys.length; c++) {
-      const key = cutKeys[c];
+    for (let cutIndex = 0; cutIndex < cutKeys.length; cutIndex++) {
+      const key = cutKeys[cutIndex];
       let held = rangesHeld.get(key);
       if (held === undefined) {
         held = new Set();
@@ -151,8 +151,8 @@ const join = (givenA, givenB) => {
       }
     }
     const extKeys = keysOf(side.ext);
-    for (let e = 0; e < extKeys.length; e++) {
-      const key = extKeys[e];
+    for (let extIndex = 0; extIndex < extKeys.length; extIndex++) {
+      const key = extKeys[extIndex];
       // Where an extension sits at an offset already held: by offset, the lesser content.
       let froms = fromsHeld.get(key);
       if (froms === undefined) {
@@ -203,10 +203,10 @@ const join = (givenA, givenB) => {
   }
   // Pending cuts and extensions that the union can take, taken.
   const joined = hydrate(out, null);
-  const d = draft(joined);
+  const drafted = draft(joined);
   const runKeys = Object.keys(out.runs);
-  for (let i = 0; i < runKeys.length; i++) settleRun(d, d.doc.byKey.get(runKeys[i]));
-  return finish(d);
+  for (let i = 0; i < runKeys.length; i++) settleRun(drafted, drafted.doc.byKey.get(runKeys[i]));
+  return finish(drafted);
 };
 
 module.exports = {

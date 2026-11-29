@@ -32,8 +32,8 @@ const normalize = (text) => {
 const trigrams = (text) => {
   const grams = [];
   const words = normalize(text).split(' ');
-  for (let w = 0; w < words.length; w++) {
-    const word = words[w];
+  for (let wordIndex = 0; wordIndex < words.length; wordIndex++) {
+    const word = words[wordIndex];
     if (word.length === 0) continue;
     const padded = ` ${word} `;
     for (let i = 0; i + 3 <= padded.length; i++) grams.push(padded.slice(i, i + 3));
@@ -46,8 +46,8 @@ const trigrams = (text) => {
 const countOf = (text) => {
   const counts = new Map();
   const words = normalize(text).split(' ');
-  for (let w = 0; w < words.length; w++) {
-    const word = words[w];
+  for (let wordIndex = 0; wordIndex < words.length; wordIndex++) {
+    const word = words[wordIndex];
     if (word.length === 0) continue;
     const padded = ` ${word} `;
     for (let i = 0; i + 3 <= padded.length; i++) {

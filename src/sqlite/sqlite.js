@@ -151,17 +151,17 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     if (connection !== null) return connection;
     opening ??= (async () => {
       try {
-        const conn = await openConnection();
-        if (typeof conn?.exec !== 'function' || typeof conn.prepare !== 'function') {
+        const opened = await openConnection();
+        if (typeof opened?.exec !== 'function' || typeof opened.prepare !== 'function') {
           throw new ArgumentError('sqliteEngine: the database has no exec() and prepare()');
         }
         // A connection the caller gave keeps its settings: only `durable` reaches it.
         const setup = setupOf(file, database !== null, full);
-        for (let i = 0; i < setup.length; i++) await conn.exec(setup[i]);
-        for (let i = 0; i < SCHEMA.length; i++) await conn.exec(SCHEMA[i]);
+        for (let i = 0; i < setup.length; i++) await opened.exec(setup[i]);
+        for (let i = 0; i < SCHEMA.length; i++) await opened.exec(SCHEMA[i]);
         statements = new Map();
-        connection = conn;
-        return conn;
+        connection = opened;
+        return opened;
       } finally {
         opening = null;
       }
@@ -171,10 +171,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
 
   // A prepared statement, kept for the connection's life.
   const statement = async (sql) => {
-    const conn = await connect();
+    const current = await connect();
     let prepared = statements.get(sql);
     if (prepared === undefined) {
-      prepared = await conn.prepare(sql);
+      prepared = await current.prepare(sql);
       statements.set(sql, prepared);
     }
     return prepared;
@@ -200,21 +200,21 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   // good — or, a read, outside one.
   const over = (fn, atomic) =>
     serial(async () => {
-      const conn = await connect();
+      const current = await connect();
       const tx = {
         run: async (sql, params) => void (await (await statement(sql)).run(...params)),
         get: async (sql, params) => (await statement(sql)).get(...params),
         all: async (sql, params) => (await statement(sql)).all(...params),
       };
       if (!atomic) return fn(tx);
-      await conn.exec(BEGIN);
+      await current.exec(BEGIN);
       try {
         const value = await fn(tx);
-        await conn.exec(COMMIT);
+        await current.exec(COMMIT);
         return value;
       } catch (error) {
         try {
-          await conn.exec(ROLLBACK);
+          await current.exec(ROLLBACK);
         } catch {
           // The failure that got here is the one to report.
         }
@@ -224,37 +224,37 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   const transaction = (fn) => over(fn, true);
   const read = (fn) => over(fn, false);
 
-  const openDb = (p, logger) => {
+  const openDb = (path, logger) => {
     const kv = {
       get: async (ns, key) => {
-        const row = await get(SQL.kvGet, [p, ns, key]);
+        const row = await get(SQL.kvGet, [path, ns, key]);
         return isMissingRow(row) ? null : row.value;
       },
-      has: async (ns, key) => !isMissingRow(await get(SQL.kvGet, [p, ns, key])),
-      list: async (ns) => sortedColumn(await all(SQL.kvList, [p, ns]), 'key'),
-      put: (ns, key, value) => run(SQL.kvPut, [p, ns, key, `${value}`]),
-      remove: (ns, key) => run(SQL.kvRemove, [p, ns, key]),
+      has: async (ns, key) => !isMissingRow(await get(SQL.kvGet, [path, ns, key])),
+      list: async (ns) => sortedColumn(await all(SQL.kvList, [path, ns]), 'key'),
+      put: (ns, key, value) => run(SQL.kvPut, [path, ns, key, `${value}`]),
+      remove: (ns, key) => run(SQL.kvRemove, [path, ns, key]),
       // The exclusive create the lock needs: the key read and made in one transaction.
       create: (ns, key, value) =>
         transaction(async (tx) => {
-          if (!isMissingRow(await tx.get(SQL.kvGet, [p, ns, key]))) throw eexist(`${ns}/${key}`);
-          await tx.run(SQL.kvInsert, [p, ns, key, `${value}`]);
+          if (!isMissingRow(await tx.get(SQL.kvGet, [path, ns, key]))) throw eexist(`${ns}/${key}`);
+          await tx.run(SQL.kvInsert, [path, ns, key, `${value}`]);
         }),
     };
 
     const records = {
       get: async (id) => {
-        const row = await get(SQL.recordGet, [p, id]);
+        const row = await get(SQL.recordGet, [path, id]);
         return isMissingRow(row) ? null : parsed(id, row.text);
       },
       raw: async (id) => {
-        const row = await get(SQL.recordGet, [p, id]);
+        const row = await get(SQL.recordGet, [path, id]);
         return isMissingRow(row) ? null : row.text;
       },
-      has: async (id) => !isMissingRow(await get(SQL.recordGet, [p, id])),
+      has: async (id) => !isMissingRow(await get(SQL.recordGet, [path, id])),
       // One statement over the ids (json_each), the result in the order asked.
       getMany: async (ids) => {
-        const rows = await all(SQL.recordMany, [p, JSON.stringify(ids)]);
+        const rows = await all(SQL.recordMany, [path, JSON.stringify(ids)]);
         const texts = new Map();
         for (let i = 0; i < rows.length; i++) texts.set(rows[i].id, rows[i].text);
         const found = new Map();
@@ -265,7 +265,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         return found;
       },
       ids: async ({ after = null, limit = Infinity } = {}) => {
-        const rows = await all(SQL.recordIds, [p, after ?? '', limit === Infinity ? -1 : limit]);
+        const rows = await all(SQL.recordIds, [path, after ?? '', limit === Infinity ? -1 : limit]);
         const ids = [];
         for (let i = 0; i < rows.length; i++) ids.push(rows[i].id);
         return ids;
@@ -274,12 +274,12 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
 
     const pieces = {
       get: async (id, name) => {
-        const row = await get(SQL.pieceGet, [p, id, name]);
+        const row = await get(SQL.pieceGet, [path, id, name]);
         return isMissingRow(row) ? null : row.text;
       },
       // Every piece of the record in one statement over the key's prefix, the ones named kept.
       getMany: async (id, names) => {
-        const rows = await all(SQL.pieceAll, [p, id]);
+        const rows = await all(SQL.pieceAll, [path, id]);
         const wanted = new Set(names);
         const found = new Map();
         for (let i = 0; i < rows.length; i++) {
@@ -287,36 +287,40 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         }
         return found;
       },
-      remove: (id, name) => run(SQL.pieceRemove, [p, id, name]),
+      remove: (id, name) => run(SQL.pieceRemove, [path, id, name]),
     };
 
     const copies = {
       get: async (tag, id) => {
-        const row = await get(SQL.copyGet, [p, tag, id]);
+        const row = await get(SQL.copyGet, [path, tag, id]);
         return isMissingRow(row) ? null : row.text;
       },
-      has: async (tag, id) => !isMissingRow(await get(SQL.copyGet, [p, tag, id])),
-      ids: async (tag) => sortedColumn(await all(SQL.copyIds, [p, tag]), 'id'),
-      put: (tag, id, text) => run(SQL.copyPut, [p, tag, id, text]),
-      remove: (tag, id) => run(SQL.copyRemove, [p, tag, id]),
-      drop: (tag) => run(SQL.copyDrop, [p, tag]),
+      has: async (tag, id) => !isMissingRow(await get(SQL.copyGet, [path, tag, id])),
+      ids: async (tag) => sortedColumn(await all(SQL.copyIds, [path, tag]), 'id'),
+      put: (tag, id, text) => run(SQL.copyPut, [path, tag, id, text]),
+      remove: (tag, id) => run(SQL.copyRemove, [path, tag, id]),
+      drop: (tag) => run(SQL.copyDrop, [path, tag]),
     };
 
     // Attachments' bytes by digest, a BLOB a row; the digest checked before the statement.
     const blobs = {
       get: async (digest) => {
-        const row = await get(SQL.blobGet, [p, checkDigest(digest, 'blobs.get')]);
+        const row = await get(SQL.blobGet, [path, checkDigest(digest, 'blobs.get')]);
         return isMissingRow(row) ? null : new Uint8Array(row.bytes);
       },
-      has: async (digest) => !isMissingRow(await get(SQL.blobHas, [p, checkDigest(digest, 'blobs.has')])),
-      list: async () => sortedColumn(await all(SQL.blobList, [p]), 'digest'),
+      has: async (digest) => !isMissingRow(await get(SQL.blobHas, [path, checkDigest(digest, 'blobs.has')])),
+      list: async () => sortedColumn(await all(SQL.blobList, [path]), 'digest'),
       put: async (digest, bytes) =>
-        run(SQL.blobPut, [p, checkDigest(digest, 'blobs.put'), checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES)]),
-      remove: async (digest) => run(SQL.blobRemove, [p, checkDigest(digest, 'blobs.remove')]),
+        run(SQL.blobPut, [
+          path,
+          checkDigest(digest, 'blobs.put'),
+          checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES),
+        ]),
+      remove: async (digest) => run(SQL.blobRemove, [path, checkDigest(digest, 'blobs.remove')]),
     };
 
     const meta = async (tx, key) => {
-      const row = await tx.get(SQL.metaGet, [p, key]);
+      const row = await tx.get(SQL.metaGet, [path, key]);
       if (isMissingRow(row)) return null;
       try {
         return JSON.parse(row.value);
@@ -337,7 +341,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       let isLost = false;
       const firstOf = new Map();
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
-      const saveSegments = (tx, list) => tx.run(SQL.metaPut, [p, 'segments', JSON.stringify(list)]);
+      const saveSegments = (tx, list) => tx.run(SQL.metaPut, [path, 'segments', JSON.stringify(list)]);
       return {
         journaled: false,
         // A read outside a transaction: nothing else runs on the lane between its statements.
@@ -346,7 +350,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             const index = await meta(tx, 'index');
             const saved = await meta(tx, 'segments');
             segments = Array.isArray(saved) ? saved : [];
-            const rows = await tx.all(SQL.logAll, [p]);
+            const rows = await tx.all(SQL.logAll, [path]);
             const entries = [];
             const byFirst = new Map();
             for (let i = 0; i < rows.length; i++) {
@@ -403,7 +407,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           try {
             await transaction(async (tx) => {
               for (let i = 0; i < entries.length; i++) {
-                await tx.run(SQL.logPut, [p, entries[i].seq, first, JSON.stringify(entries[i])]);
+                await tx.run(SQL.logPut, [path, entries[i].seq, first, JSON.stringify(entries[i])]);
               }
             });
           } catch (error) {
@@ -431,13 +435,13 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           if (segments[0] !== segment) throw new ArgumentError('drop(segment): the oldest segment goes first');
           const rest = segments.slice(1);
           await transaction(async (tx) => {
-            await tx.run(SQL.logDrop, [p, segment.from, segment.to]);
+            await tx.run(SQL.logDrop, [path, segment.from, segment.to]);
             await saveSegments(tx, rest);
           });
           segments = rest;
           for (let seq = segment.from; seq <= segment.to; seq++) firstOf.delete(seq);
         },
-        saveIndex: (index) => run(SQL.metaPut, [p, 'index', JSON.stringify(index)]),
+        saveIndex: (index) => run(SQL.metaPut, [path, 'index', JSON.stringify(index)]),
         // The rows at `seqs` written again as the entries are now (a scrub stripped them).
         async scrub(seqs, { entriesBetween }) {
           if (seqs.length === 0) return;
@@ -445,7 +449,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             for (let i = 0; i < seqs.length; i++) {
               const held = entriesBetween(seqs[i], seqs[i]);
               if (held.length === 1) {
-                await tx.run(SQL.logPut, [p, seqs[i], firstOf.get(seqs[i]) ?? seqs[i], JSON.stringify(held[0])]);
+                await tx.run(SQL.logPut, [path, seqs[i], firstOf.get(seqs[i]) ?? seqs[i], JSON.stringify(held[0])]);
               }
             }
           });
@@ -466,7 +470,9 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       await transaction(async (tx) => {
         const puts = batch.kv?.put;
         if (puts !== undefined) {
-          for (let i = 0; i < puts.length; i++) await tx.run(SQL.kvPut, [p, puts[i][0], puts[i][1], `${puts[i][2]}`]);
+          for (let i = 0; i < puts.length; i++) {
+            await tx.run(SQL.kvPut, [path, puts[i][0], puts[i][1], `${puts[i][2]}`]);
+          }
         }
         const rows = batch.records;
         if (rows !== undefined) {
@@ -474,28 +480,32 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             const row = rows[i];
             const made = row.pieces?.put;
             if (made !== undefined) {
-              for (let k = 0; k < made.length; k++) await tx.run(SQL.piecePut, [p, row.id, made[k][0], made[k][1]]);
+              for (let k = 0; k < made.length; k++) await tx.run(SQL.piecePut, [path, row.id, made[k][0], made[k][1]]);
             }
-            await tx.run(SQL.recordPut, [p, row.id, row.stored !== undefined ? JSON.stringify(row.stored) : row.text]);
+            await tx.run(SQL.recordPut, [
+              path,
+              row.id,
+              row.stored !== undefined ? JSON.stringify(row.stored) : row.text,
+            ]);
             const dropped = row.pieces?.remove;
             if (dropped !== undefined) {
-              for (let k = 0; k < dropped.length; k++) await tx.run(SQL.pieceRemove, [p, row.id, dropped[k]]);
+              for (let k = 0; k < dropped.length; k++) await tx.run(SQL.pieceRemove, [path, row.id, dropped[k]]);
             }
           }
         }
         const removed = batch.remove;
         if (removed !== undefined) {
-          for (let i = 0; i < removed.length; i++) await tx.run(SQL.recordRemove, [p, removed[i]]);
+          for (let i = 0; i < removed.length; i++) await tx.run(SQL.recordRemove, [path, removed[i]]);
         }
         const copied = batch.copies?.put;
         if (copied !== undefined) {
           for (let i = 0; i < copied.length; i++) {
-            await tx.run(SQL.copyPut, [p, copied[i][0], copied[i][1], copied[i][2]]);
+            await tx.run(SQL.copyPut, [path, copied[i][0], copied[i][1], copied[i][2]]);
           }
         }
         const removals = batch.kv?.remove;
         if (removals !== undefined) {
-          for (let i = 0; i < removals.length; i++) await tx.run(SQL.kvRemove, [p, removals[i][0], removals[i][1]]);
+          for (let i = 0; i < removals.length; i++) await tx.run(SQL.kvRemove, [path, removals[i][0], removals[i][1]]);
         }
       });
     };
@@ -508,7 +518,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         read(async (tx) => {
           const head = await meta(tx, 'catalog');
           if (head === null || typeof head !== 'object') return null;
-          const rows = await tx.all(SQL.catalogAll, [p]);
+          const rows = await tx.all(SQL.catalogAll, [path]);
           const out = [];
           for (let i = 0; i < rows.length; i++) {
             let row = null;
@@ -526,20 +536,20 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       save: (indexes, stamp, { all: allRows, changed, whole }) =>
         transaction(async (tx) => {
           if (whole) {
-            await tx.run(SQL.catalogDrop, [p]);
+            await tx.run(SQL.catalogDrop, [path]);
             const rows = allRows();
             for (let i = 0; i < rows.length; i++) {
-              await tx.run(SQL.catalogPut, [p, rows[i][0], JSON.stringify(rows[i][1])]);
+              await tx.run(SQL.catalogPut, [path, rows[i][0], JSON.stringify(rows[i][1])]);
             }
           } else {
             for (const entry of changed) {
               const id = entry[0];
               const row = entry[1];
-              if (row === null) await tx.run(SQL.catalogRemove, [p, id]);
-              else await tx.run(SQL.catalogPut, [p, id, JSON.stringify(row)]);
+              if (row === null) await tx.run(SQL.catalogRemove, [path, id]);
+              else await tx.run(SQL.catalogPut, [path, id, JSON.stringify(row)]);
             }
           }
-          await tx.run(SQL.metaPut, [p, 'catalog', JSON.stringify({ indexes, stamp })]);
+          await tx.run(SQL.metaPut, [path, 'catalog', JSON.stringify({ indexes, stamp })]);
         }),
     };
 
@@ -565,7 +575,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     };
 
     return Object.freeze({
-      path: p,
+      path,
       capabilities,
       kv,
       records,
@@ -601,11 +611,11 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     /** Closes a connection the engine opened; the next call opens the file again. */
     close: () =>
       serial(async () => {
-        const conn = connection;
+        const closing = connection;
         connection = null;
         statements = new Map();
-        if (conn === null || conn === database) return;
-        if (typeof conn.close === 'function') await conn.close();
+        if (closing === null || closing === database) return;
+        if (typeof closing.close === 'function') await closing.close();
       }),
     /** Closes, then deletes the file (and its WAL) — nothing for `:memory:` or a connection given. */
     async destroy() {

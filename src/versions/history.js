@@ -44,8 +44,8 @@ const isVector = (value) => {
   if (value === null || typeof value !== 'object') return false;
   const keys = Object.keys(value);
   for (let i = 0; i < keys.length; i++) {
-    const n = value[keys[i]];
-    if (!Number.isSafeInteger(n) || n < 0) return false;
+    const seq = value[keys[i]];
+    if (!Number.isSafeInteger(seq) || seq < 0) return false;
   }
   return true;
 };

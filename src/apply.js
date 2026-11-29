@@ -729,16 +729,16 @@ const tracedApply = async (core, ops, options) => {
       'syncom.apply',
       attributes,
       () => applyRemote(core, ops, options),
-      (r) => ({
-        'syncom.ops.applied': r.applied,
-        'syncom.ops.skipped': r.skipped,
-        'syncom.ops.duplicates': r.duplicates,
-        'syncom.ops.gaps': r.gaps,
-        'syncom.ops.malformed': r.malformed,
-        'syncom.ops.unsigned': r.unsigned,
-        'syncom.ops.forged': r.forged,
-        'syncom.ops.out_of_scope': r.outOfScope,
-        'syncom.ops.equivocations': r.equivocations,
+      (counts) => ({
+        'syncom.ops.applied': counts.applied,
+        'syncom.ops.skipped': counts.skipped,
+        'syncom.ops.duplicates': counts.duplicates,
+        'syncom.ops.gaps': counts.gaps,
+        'syncom.ops.malformed': counts.malformed,
+        'syncom.ops.unsigned': counts.unsigned,
+        'syncom.ops.forged': counts.forged,
+        'syncom.ops.out_of_scope': counts.outOfScope,
+        'syncom.ops.equivocations': counts.equivocations,
       }),
     );
     return result;

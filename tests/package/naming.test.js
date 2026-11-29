@@ -1,10 +1,12 @@
 'use strict';
 
-// The names of src/ (js-conventions, alexiskills): a boolean says it is one — `is`, `has`, `can` or `should` — read
-// off the lines alone, as the review that renamed them did: a `let`/`const` or a private field set to `true`/`false`,
+// The names of src/ (js-conventions, alexiskills), read off the lines alone, as the review that renamed them did. A
+// boolean says it is one — `is`, `has`, `can` or `should`: a `let`/`const` or a private field set to `true`/`false`,
 // and a `const` whose value is a comparison at its own level (not inside a call, a ternary or an arrow). A property or
 // an option the API names keeps its name (`closed`, `leader`, `readOnly`); a key of what is stored or crosses the wire
-// is no binding and never reaches these lines.
+// is no binding and never reaches these lines. A binding is a word, never an abbreviation (`ctx`, `idx`, `len`…): the
+// abbreviation as an identifier of the code — not a property (`op.msg`), not a key (`{ msg: message }`), not in a
+// comment or a string. The one-letter names are oxlint's `id-length` (.oxlintrc.json).
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,6 +23,9 @@ const NOT_A_VALUE = /=>|\?/;
 const QUOTES = new Set(["'", '"', '`']);
 const OPENING = new Set(['(', '[', '{']);
 const CLOSING = new Set([')', ']', '}']);
+const ABBREVIATIONS = ['ctx', 'idx', 'len', 'msg', 'req', 'err', 'st', 'fi', 'seg', 'rec', 'ev', 'acc'];
+const ABBREVIATED = new RegExp(`(?<![.#\\w$])(${ABBREVIATIONS.join('|')})(?![\\w$])(?!\\s*:(?!:))`);
+const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
 
 const sources = (dir, out = []) => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -59,6 +64,26 @@ const booleanOf = (line) => {
   return !NOT_A_VALUE.test(value) && COMPARISON.test(value) ? assigned[1] : null;
 };
 
+// A line of code with its strings and its trailing comment taken out; a comment line is no code.
+const codeOf = (line) => {
+  if (COMMENT_LINE.test(line)) return '';
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (quote !== null) {
+      if (char === '\\') i++;
+      else if (char === quote) quote = null;
+    } else if (QUOTES.has(char)) quote = char;
+    else if (char === '/' && line[i + 1] === '/') break;
+    else out += char;
+  }
+  return out;
+};
+
+// The abbreviation a line names as an identifier, or null.
+const abbreviationOf = (line) => ABBREVIATED.exec(codeOf(line))?.[1] ?? null;
+
 const files = sources(path.join(ROOT, 'src')).map((file) => ({
   name: path.relative(ROOT, file),
   lines: readFileSync(file, 'utf8').split('\n'),
@@ -84,5 +109,27 @@ describe('naming', () => {
     assert.equal(booleanOf("    const label = kind === 'text' ? 'a' : 'b';"), null);
     assert.equal(booleanOf('    const test = (a) => a === 1;'), null);
     assert.equal(booleanOf("    const text = 'a === b';"), null);
+  });
+
+  it('should spell every binding of src/ as a word, never an abbreviation', () => {
+    const abbreviated = [];
+    for (const { name, lines } of files) {
+      for (let i = 0; i < lines.length; i++) {
+        const found = abbreviationOf(lines[i]);
+        if (found !== null) abbreviated.push(`${name}:${i + 1} ${found}`);
+      }
+    }
+    assert.deepEqual(abbreviated, []);
+  });
+
+  it('should read an abbreviation off a line as the guard means it', () => {
+    assert.equal(abbreviationOf('  const ctx = setup();'), 'ctx');
+    assert.equal(abbreviationOf('  } catch (err) {'), 'err');
+    assert.equal(abbreviationOf('  run(op, len);'), 'len');
+    assert.equal(abbreviationOf('  const { msg: message } = op;'), null);
+    assert.equal(abbreviationOf('  return op.msg ?? this.#ctx;'), null);
+    assert.equal(abbreviationOf("  log('ctx', message); // the ctx"), null);
+    assert.equal(abbreviationOf('  // `ctx` is the hook context'), null);
+    assert.equal(abbreviationOf('  const context = { len: 0 };'), null);
   });
 });

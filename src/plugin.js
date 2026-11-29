@@ -168,14 +168,14 @@ const createPlugins = (modules, where = 'createDatabase({ plugins })') => {
     named.add(mod.name);
     if (isPlainObject(mod.kinds)) {
       for (const kind of Object.keys(mod.kinds)) {
-        const r = mod.kinds[kind];
-        if (!Number.isInteger(r) || r < 3) {
+        const kindRank = mod.kinds[kind];
+        if (!Number.isInteger(kindRank) || kindRank < 3) {
           refuse(where, `plugin '${mod.name}': kind ${kind} needs an integer rank of 3 or more`);
         }
         if (Object.hasOwn(rank, kind)) refuse(where, `plugin '${mod.name}': kind ${kind} is already registered`);
-        if (taken.has(r)) refuse(where, `plugin '${mod.name}': rank ${r} of ${kind} is taken`);
-        rank[kind] = r;
-        taken.add(r);
+        if (taken.has(kindRank)) refuse(where, `plugin '${mod.name}': rank ${kindRank} of ${kind} is taken`);
+        rank[kind] = kindRank;
+        taken.add(kindRank);
         byName[kind] = mod;
       }
       if (!isPlainObject(mod.codes)) refuse(where, `plugin '${mod.name}' names no block codes`);

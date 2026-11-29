@@ -567,8 +567,8 @@ class EntryStore {
         if (kept.has(name)) continue;
         try {
           await this.#db.pieces.remove(id, name);
-        } catch (err) {
-          this.#logger.warn({ event: 'storage.piece.unremoved', id, name, err });
+        } catch (error) {
+          this.#logger.warn({ event: 'storage.piece.unremoved', id, name, err: error });
         }
       }
     }

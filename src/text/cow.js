@@ -22,12 +22,12 @@ const DEPTH = 6;
 
 /** FNV-1a over the UTF-16 units of a string: cheap, and the keys here are short. */
 const fnv = (key) => {
-  let h = 0x811c9dc5;
+  let hash = 0x811c9dc5;
   for (let i = 0; i < key.length; i++) {
-    h ^= key.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
-  return h >>> 0;
+  return hash >>> 0;
 };
 const hashOf = (key) => (typeof key === 'string' ? fnv(key) : key >>> 0);
 
@@ -220,8 +220,8 @@ const listOf = (entries) => {
 
 const entriesOf = (list) => {
   const out = [];
-  for (let c = 0; c < list.chunks.length; c++) {
-    const chunk = list.chunks[c];
+  for (let chunkIndex = 0; chunkIndex < list.chunks.length; chunkIndex++) {
+    const chunk = list.chunks[chunkIndex];
     for (let i = 0; i < chunk.length; i++) out.push(chunk[i]);
   }
   return out;
@@ -270,14 +270,14 @@ const chunked = (held, out) => {
   for (let k = 0; k < held.length; k += size) out.push(held.slice(k, k + size));
 };
 
-const splice = (list, c, i, deleteCount, entries) => {
+const splice = (list, chunkIndex, i, deleteCount, entries) => {
   const { chunks } = list;
   if (chunks.length === 0) {
     const out = [];
     chunked(entries.slice(), out);
     return new List(out, entries.length);
   }
-  let k = c;
+  let k = chunkIndex;
   let j = i;
   let left = deleteCount;
   while (left > 0 && k < chunks.length) {
@@ -291,15 +291,15 @@ const splice = (list, c, i, deleteCount, entries) => {
       j = 0;
     }
   }
-  const held = chunks[c].slice(0, i);
-  for (let e = 0; e < entries.length; e++) held.push(entries[e]);
+  const held = chunks[chunkIndex].slice(0, i);
+  for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) held.push(entries[entryIndex]);
   const end = Math.min(k, chunks.length - 1);
   if (k < chunks.length) {
-    for (let m = j; m < chunks[k].length; m++) held.push(chunks[k][m]);
+    for (let index = j; index < chunks[k].length; index++) held.push(chunks[k][index]);
   }
-  const out = chunks.slice(0, c);
+  const out = chunks.slice(0, chunkIndex);
   chunked(held, out);
-  for (let m = end + 1; m < chunks.length; m++) out.push(chunks[m]);
+  for (let next = end + 1; next < chunks.length; next++) out.push(chunks[next]);
   return new List(out, list.size - (deleteCount - left) + entries.length);
 };
 
@@ -388,7 +388,7 @@ const FOUND = new Found();
 /** The entry whose `off` is `key`, or undefined. */
 // `held` as chunks of at most CHUNK, as even as they come.
 /**
- * The list with `deleteCount` entries from position (`c`, `i`) replaced by `entries` (keeping it ascending):
+ * The list with `deleteCount` entries from position (`chunkIndex`, `i`) replaced by `entries` (keeping it ascending):
  * the chunks touched copied into one — split when it overflows, dropped when nothing is left — the rest
  * shared. An empty list takes (0, 0).
  */

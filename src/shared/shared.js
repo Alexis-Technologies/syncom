@@ -511,14 +511,14 @@ class Shared extends Emitter {
       let granted = this.#election.leader;
       if (!granted && this.#election.mode !== 'follower') {
         const lead = Promise.withResolvers();
-        const off = this.#election.onLead(lead.resolve);
+        const unsubscribe = this.#election.onLead(lead.resolve);
         const waited = new AbortController();
         granted = await Promise.race([
           lead.promise.then(() => true),
           sleep(this.#grace, waited.signal).then(() => false),
         ]);
         waited.abort();
-        off();
+        unsubscribe();
       }
       if (granted) await this.#promote(true);
       else {

@@ -96,11 +96,11 @@ const jsonFile = (store, { poll = 0 } = {}) => {
         let last = since;
         for (let i = 0; i < rows.length && i < batchSize; i++) {
           const row = rows[i];
-          const n = row[0];
+          const position = row[0];
           const id = row[1];
           const doc = row[2];
           documents.push(doc.deleted === true ? { id, deleted: true } : { id, data: doc.data });
-          last = n;
+          last = position;
         }
         return { documents, checkpoint: last };
       },

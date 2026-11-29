@@ -98,10 +98,10 @@ const conflicting = (patch, types) => {
 const keepPatches = (patches, loose, conflicts, kept) => {
   const byField = new Map();
   for (let i = 0; i < loose.length; i++) {
-    const alt = loose[i];
-    const list = byField.get(alt.field);
-    if (list === undefined) byField.set(alt.field, [alt]);
-    else list.push(alt);
+    const alternative = loose[i];
+    const list = byField.get(alternative.field);
+    if (list === undefined) byField.set(alternative.field, [alternative]);
+    else list.push(alternative);
   }
   // A field the way back resets either way — one that changed kind, a register that was not there — has
   // no looser way: its patches go together or not at all. The made-again kind taken without its `unset`

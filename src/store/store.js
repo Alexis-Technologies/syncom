@@ -38,10 +38,10 @@ const createStore = (start, { initial, onError = null } = {}) => {
     const told = [...runs];
     for (let i = 0; i < told.length; i++) told[i](value);
   };
-  const fail = (mine) => (err) => {
+  const fail = (mine) => (failure) => {
     if (mine !== generation) return;
-    error = err;
-    if (onError !== null) onError(err);
+    error = failure;
+    if (onError !== null) onError(failure);
   };
   const store = {
     subscribe(run) {
@@ -78,8 +78,8 @@ const deliver = (read, set, fail) => {
     const out = read();
     if (out !== null && typeof out === 'object' && typeof out.then === 'function') out.then(set, fail);
     else set(out);
-  } catch (err) {
-    fail(err);
+  } catch (error) {
+    fail(error);
   }
 };
 

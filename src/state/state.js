@@ -162,7 +162,7 @@ const createState = (db, name, { local = false } = {}) => {
         inner
           .get(at)
           .then(listener)
-          .catch((err) => db.logger.warn({ event: 'listener.error', name: 'observe', err }));
+          .catch((error) => db.logger.warn({ event: 'listener.error', name: 'observe', err: error }));
       });
     },
   };

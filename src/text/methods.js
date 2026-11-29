@@ -4,7 +4,7 @@
 // plugin), over the `core` Storage lends: every write one op through
 // `core.commit`, every read the record as it is held.
 
-const S = require('./sequence.js');
+const sequence = require('./sequence.js');
 const { diff: myers } = require('./myers.js');
 const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
 const { isRecordId, invalidId } = require('../shape.js');
@@ -21,9 +21,9 @@ const editorOf = async (core, id, key, index) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('editorOf() takes a non-negative integer index');
   const field = await held(core, 'editorOf', id, key);
   if (field === null) return null;
-  const elem = S.elemAt(S.indexOf(field.entry, key), index);
+  const elem = sequence.elemAt(sequence.indexOf(field.entry, key), index);
   if (elem === null) return null;
-  const parsed = S.parseElem(elem);
+  const parsed = sequence.parseElem(elem);
   return parsed === null ? null : { origin: parsed.origin, ts: parsed.ts };
 };
 
@@ -126,7 +126,7 @@ const mark = async (core, id, key, start, end, name, value, { expand = 'after', 
  */
 const unmark = async (core, id, key, start, end, name, { expand = 'after', actor } = {}) => {
   markArgs('unmark', key, start, end, name, expand);
-  await core.commit('mark', id, { key, start, end, name, value: null, expand: S.REVERSED[expand] }, { actor });
+  await core.commit('mark', id, { key, start, end, name, value: null, expand: sequence.REVERSED[expand] }, { actor });
 };
 
 /**
@@ -135,7 +135,7 @@ const unmark = async (core, id, key, start, end, name, { expand = 'after', actor
  */
 const unmarkById = async (core, id, key, markId, { actor } = {}) => {
   fieldName('unmarkById', key);
-  if (!S.isRunKey(markId)) throw new ArgumentError('unmarkById() takes a mark id');
+  if (!sequence.isRunKey(markId)) throw new ArgumentError('unmarkById() takes a mark id');
   await core.commit('mark', id, { key, off: markId }, { actor });
 };
 
@@ -153,15 +153,15 @@ const held = async (core, method, id, key) => {
 // apart: a text span, an embed (a marker with `isEmbed`, under the marks of
 // its place) or a block marker.
 const typedSpans = (field, key) => {
-  const idx = S.indexOf(field.entry, key);
+  const indexed = sequence.indexOf(field.entry, key);
   const out = [];
   let i = 0;
-  for (const { text, marks } of S.spans(idx, field.seq, field.base)) {
+  for (const { text, marks } of sequence.spans(indexed, field.seq, field.base)) {
     let from = 0;
     for (let k = 0; k < text.length; k++) {
       if (text[k] !== EMBED) continue;
       if (k > from) out.push({ type: 'text', text: text.slice(from, k), marks });
-      const marker = markerAt(idx, i + k);
+      const marker = markerAt(indexed, i + k);
       if (marker !== null && !marker.isEmbed) out.push({ type: 'block', value: marker });
       else out.push({ type: 'embed', value: marker, marks });
       from = k + 1;
@@ -204,8 +204,8 @@ const block = async (core, id, key, index) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('block() takes a non-negative integer index');
   const field = await held(core, 'block', id, key);
   if (field === null || field.seq.k !== 't') return null;
-  const idx = S.indexOf(field.entry, key);
-  return index < S.lengthOf(idx) ? markerAt(idx, index) : null;
+  const indexed = sequence.indexOf(field.entry, key);
+  return index < sequence.lengthOf(indexed) ? markerAt(indexed, index) : null;
 };
 
 /**
@@ -299,9 +299,9 @@ const cursor = async (core, id, key, index, { side = 'before' } = {}) => {
   if (side !== 'before' && side !== 'after') throw new ArgumentError("cursor() takes side: 'before' or 'after'");
   const field = await held(core, 'cursor', id, key);
   if (field === null) return null;
-  const idx = S.indexOf(field.entry, key);
-  wholeCharacters(id, key, idx, index);
-  return S.cursorAt(idx, index, side);
+  const indexed = sequence.indexOf(field.entry, key);
+  wholeCharacters(id, key, indexed, index);
+  return sequence.cursorAt(indexed, index, side);
 };
 
 /**
@@ -313,25 +313,25 @@ const elementName = async (core, id, key, index) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('elementAt() takes a non-negative integer index');
   const field = await held(core, 'elementAt', id, key);
   if (field === null || field.seq.k !== 'l') return null;
-  return S.elemAt(S.indexOf(field.entry, key), index);
+  return sequence.elemAt(sequence.indexOf(field.entry, key), index);
 };
 
 /** The names of the elements of list field `key`, in order; `[]` when the field is not a list. */
 const elements = async (core, id, key) => {
   const field = await held(core, 'elements', id, key);
-  return field === null || field.seq.k !== 'l' ? [] : [...S.elems(S.indexOf(field.entry, key))];
+  return field === null || field.seq.k !== 'l' ? [] : [...sequence.elems(sequence.indexOf(field.entry, key))];
 };
 
 /** Where `cursor` is now in list or text field `key`; `null` once its place is gone (a reset, a field no longer a sequence). */
 const index = async (core, id, key, token) => {
-  if (typeof token !== 'string' || !S.isAnchor(token)) throw new ArgumentError('index() takes a cursor');
+  if (typeof token !== 'string' || !sequence.isAnchor(token)) throw new ArgumentError('index() takes a cursor');
   const field = await held(core, 'index', id, key);
-  return field === null ? null : S.indexOfCursor(S.indexOf(field.entry, key), token);
+  return field === null ? null : sequence.indexOfCursor(sequence.indexOf(field.entry, key), token);
 };
 
 // A cursor token's side: the head keeps after nothing, the end before
 // nothing, an anchor the side it names.
-const sideOf = (token) => (token === S.HEAD || token.startsWith('>') ? 'after' : 'before');
+const sideOf = (token) => (token === sequence.HEAD || token.startsWith('>') ? 'after' : 'before');
 
 /**
  * Where `cursor` is now and which side it keeps to: `{ index, side }` — what
@@ -339,10 +339,10 @@ const sideOf = (token) => (token === S.HEAD || token.startsWith('>') ? 'after' :
  * place is gone.
  */
 const position = async (core, id, key, token) => {
-  if (typeof token !== 'string' || !S.isAnchor(token)) throw new ArgumentError('position() takes a cursor');
+  if (typeof token !== 'string' || !sequence.isAnchor(token)) throw new ArgumentError('position() takes a cursor');
   const field = await held(core, 'position', id, key);
   if (field === null) return null;
-  const at = S.indexOfCursor(S.indexOf(field.entry, key), token);
+  const at = sequence.indexOfCursor(sequence.indexOf(field.entry, key), token);
   return at === null ? null : { index: at, side: sideOf(token) };
 };
 
@@ -350,7 +350,7 @@ const position = async (core, id, key, token) => {
 const positions = async (core, id, key, cursors) => {
   if (!Array.isArray(cursors)) throw new ArgumentError('positions() takes an array of cursors');
   for (const token of cursors) {
-    if (typeof token !== 'string' || !S.isAnchor(token)) throw new ArgumentError('positions() takes cursors');
+    if (typeof token !== 'string' || !sequence.isAnchor(token)) throw new ArgumentError('positions() takes cursors');
   }
   const field = await held(core, 'positions', id, key);
   if (field === null) {
@@ -358,10 +358,10 @@ const positions = async (core, id, key, cursors) => {
     for (let i = 0; i < cursors.length; i++) none.push(null);
     return none;
   }
-  const idx = S.indexOf(field.entry, key);
+  const indexed = sequence.indexOf(field.entry, key);
   const out = [];
   for (let i = 0; i < cursors.length; i++) {
-    const at = S.indexOfCursor(idx, cursors[i]);
+    const at = sequence.indexOfCursor(indexed, cursors[i]);
     out.push(at === null ? null : { index: at, side: sideOf(cursors[i]) });
   }
   return out;

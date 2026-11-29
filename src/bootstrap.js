@@ -126,10 +126,10 @@ const mergeOne = async (batch, record) => {
     return void core.logger.warn({ event: 'sync.record.encrypted', id });
   }
   const visible = current && isAlive(current) ? current.data : null;
-  const ctx = { type: 'merge', id, data, meta, current: visible, encrypted: false, source: null, via, from };
-  ctx.v = core.version;
-  ctx.actor = null;
-  if ((await core.hook('beforeWrite', ctx)) !== undefined) {
+  const context = { type: 'merge', id, data, meta, current: visible, encrypted: false, source: null, via, from };
+  context.v = core.version;
+  context.actor = null;
+  if ((await core.hook('beforeWrite', context)) !== undefined) {
     throw new ArgumentError('beforeWrite may only replace data for write and set');
   }
   const scope = core.scopeOf(id, data ?? current?.data ?? {});
@@ -164,7 +164,7 @@ const mergeOne = async (batch, record) => {
   let joined = batch.deltas.get(id);
   if (joined === undefined) batch.deltas.set(id, (joined = {}));
   assignData(joined, delta);
-  batch.pending.push({ ctx, op, startedMs, changes });
+  batch.pending.push({ ctx: context, op, startedMs, changes });
 };
 
 /**
@@ -214,9 +214,9 @@ const mergeBatch = async (core, records, via, from) => {
   // all are durable — and the turn after them; the first failure is thrown once.
   let failed = null;
   for (let i = 0; i < batch.pending.length; i++) {
-    const { ctx, op, startedMs, changes: own } = batch.pending[i];
+    const { ctx: context, op, startedMs, changes: own } = batch.pending[i];
     try {
-      await core.hook('afterWrite', ctx, op);
+      await core.hook('afterWrite', context, op);
     } catch (error) {
       failed ??= error;
     } finally {

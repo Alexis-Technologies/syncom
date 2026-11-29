@@ -23,12 +23,12 @@ const { ValidationError } = require('../errors.js');
 
 const schema = Object.freeze({
   name: 'schema',
-  setup(ctx) {
-    const { options, logger } = ctx;
+  setup(context) {
+    const { options, logger } = context;
     const given = options.schema ?? null;
     const normalized = normalizeSchema(given, { validator: options.validator });
     const view = given === null ? null : createLens(normalized, logger);
-    const load = () => loadVersion(ctx, normalized);
+    const load = () => loadVersion(context, normalized);
     // A collection defined after the open (`addCollections`): normalized as the schema's were.
     const define = (name, def, names) => defineEntity(name, def, options.validator, names);
     // A record of an older version that a local write is about to change, migrated first (src/commit.js).

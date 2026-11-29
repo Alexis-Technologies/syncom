@@ -5,9 +5,9 @@
 // and hydrated into the rope, and every reading of it — elements, values, positions, cursors, what waits.
 
 const { compareClock, floorOf } = require('../vector.js');
-const R = require('./rope.js');
-const I = require('./ids.js');
-const C = require('./cow.js');
+const rope = require('./rope.js');
+const idIndex = require('./ids.js');
+const cow = require('./cow.js');
 const { MAX_RUN, isText, rleLength, segLength } = require('./rle.js');
 const {
   END,
@@ -29,7 +29,7 @@ const { RunId, Doc, intern, SPAN, keyOf, nextOwner, Run, copyRun, Child } = requ
 const { normalizeJson, stampsMax } = require('./normalize.js');
 const { hasAny } = require('../shape.js');
 
-const { Span } = R;
+const { Span } = rope;
 
 // The block.
 
@@ -55,11 +55,11 @@ const counters = {
 const stamp = (block, state) => new STATE(block, state);
 
 const viewOf = (block, name) => {
-  const st = STATE.get(block);
-  const views = (st.views ??= { pos: null, vals: null, marks: null });
+  const state = STATE.get(block);
+  const views = (state.views ??= { pos: null, vals: null, marks: null });
   if (views[name] !== null) return views[name];
   const out = {};
-  const pairs = C.pairs(st[name]);
+  const pairs = cow.pairs(state[name]);
   for (let i = 0; i < pairs.length; i++) out[pairs[i].key] = pairs[i].value;
   views[name] = out;
   return out;
@@ -77,10 +77,10 @@ const createBlock = (state) => {
 };
 
 const mapOf = (plain, owner) => {
-  let map = C.EMPTY;
+  let map = cow.EMPTY;
   if (plain === undefined || plain === null) return map;
   const keys = Object.keys(plain);
-  for (let i = 0; i < keys.length; i++) map = C.set(map, keys[i], plain[keys[i]], owner);
+  for (let i = 0; i < keys.length; i++) map = cow.set(map, keys[i], plain[keys[i]], owner);
   return map;
 };
 
@@ -92,65 +92,69 @@ const plainOf = (block) => {
   return out;
 };
 
-const runById = (st, id) => I.get(st.ids, id.n * SPAN);
+const runById = (state, id) => idIndex.get(state.ids, id.n * SPAN);
 
-const runOf = (st, key) => {
-  const id = st.doc.byKey.get(key);
-  return id === undefined ? undefined : I.get(st.ids, id.n * SPAN);
+const runOf = (state, key) => {
+  const id = state.doc.byKey.get(key);
+  return id === undefined ? undefined : idIndex.get(state.ids, id.n * SPAN);
 };
 
-const rleOf = (st, run) => {
+const rleOf = (state, run) => {
   if (!run.placed) return run.rle;
-  const isTextKind = isText(st.kind);
+  const isTextKind = isText(state.kind);
   const out = [];
   const { id } = run;
-  const cursor = I.seek(st.ids, keyOf(id.n, 0));
-  for (let seg = cursor.value; seg instanceof Span && seg.run === id; I.next(cursor), seg = cursor.value) {
+  const cursor = idIndex.seek(state.ids, keyOf(id.n, 0));
+  for (
+    let segment = cursor.value;
+    segment instanceof Span && segment.run === id;
+    idIndex.next(cursor), segment = cursor.value
+  ) {
     const last = out.length - 1;
-    if (seg.body === null) {
-      if (last >= 0 && typeof out[last] === 'number') out[last] += seg.len;
-      else out.push(seg.len);
+    if (segment.body === null) {
+      if (last >= 0 && typeof out[last] === 'number') out[last] += segment.len;
+      else out.push(segment.len);
     } else if (last >= 0 && typeof out[last] !== 'number') {
-      out[last] = isTextKind ? out[last] + seg.body : out[last].concat(seg.body);
-    } else out.push(isTextKind ? seg.body : seg.body.slice());
+      out[last] = isTextKind ? out[last] + segment.body : out[last].concat(segment.body);
+    } else out.push(isTextKind ? segment.body : segment.body.slice());
   }
   return out;
 };
 
-const tupleOf = (st, run, keep) => {
+const tupleOf = (state, run, keep) => {
   if (run.tuple !== null) return run.tuple;
-  const tuple = run.elem !== null ? [run.at, rleOf(st, run), run.elem] : [run.at, rleOf(st, run)];
+  const tuple = run.elem !== null ? [run.at, rleOf(state, run), run.elem] : [run.at, rleOf(state, run)];
   if (keep) run.tuple = tuple;
   return tuple;
 };
 
-const recordsOf = (st) => {
+const recordsOf = (state) => {
   const out = [];
-  const cursor = I.seek(st.ids, -1);
-  for (let value = cursor.value; value !== undefined; I.next(cursor), value = cursor.value) {
+  const cursor = idIndex.seek(state.ids, -1);
+  for (let value = cursor.value; value !== undefined; idIndex.next(cursor), value = cursor.value) {
     if (value instanceof Run) out.push(value);
   }
   return out;
 };
 
 const runsJson = (block, keep = true) => {
-  const st = STATE.get(block);
-  if (st.json !== null) return st.json;
+  const state = STATE.get(block);
+  if (state.json !== null) return state.json;
   const out = {};
-  const cursor = R.first(st.root);
+  const cursor = rope.first(state.root);
   if (cursor !== null) {
-    for (let span = cursor.span; span !== null; span = R.next(cursor)) {
-      if (span.fence === 1) out[span.run.key] = tupleOf(st, runById(st, span.run), keep);
+    for (let span = cursor.span; span !== null; span = rope.next(cursor)) {
+      if (span.fence === 1) out[span.run.key] = tupleOf(state, runById(state, span.run), keep);
     }
   }
   const waiting = [];
-  const records = recordsOf(st);
+  const records = recordsOf(state);
   for (let i = 0; i < records.length; i++) {
     if (!records[i].placed) waiting.push(records[i]);
   }
   waiting.sort(byKey);
-  for (let i = 0; i < waiting.length; i++) out[waiting[i].id.key] = tupleOf(st, waiting[i], keep);
-  st.json = out;
+  for (let i = 0; i < waiting.length; i++) out[waiting[i].id.key] = tupleOf(state, waiting[i], keep);
+  state.json = out;
   return out;
 };
 
@@ -165,39 +169,41 @@ const byIdKey = (a, b) => compareKeys(a.key, b.key);
 
 const pieceOf = (id) => Math.floor(id.n / PIECE_RUNS);
 
-const isNew = (st, id) => pieceOf(id) === Math.floor((st.doc.count - 1) / PIECE_RUNS);
+const isNew = (state, id) => pieceOf(id) === Math.floor((state.doc.count - 1) / PIECE_RUNS);
 
-const touchToken = (d, id) => {
-  if (d.tokens === null) return;
+const touchToken = (drafted, id) => {
+  if (drafted.tokens === null) return;
   const at = pieceOf(id);
-  const held = C.get(d.tokens, at);
-  if (held === undefined || held.owner !== d.owner) d.tokens = C.set(d.tokens, at, new Token(d.owner), d.owner);
+  const held = cow.get(drafted.tokens, at);
+  if (held === undefined || held.owner !== drafted.owner) {
+    drafted.tokens = cow.set(drafted.tokens, at, new Token(drafted.owner), drafted.owner);
+  }
 };
 
-const tokensOf = (st) => {
+const tokensOf = (state) => {
   const owner = nextOwner();
-  let tokens = C.EMPTY;
+  let tokens = cow.EMPTY;
   let last = -1;
-  const cursor = I.seek(st.ids, -1);
-  for (let value = cursor.value; value !== undefined; I.next(cursor), value = cursor.value) {
+  const cursor = idIndex.seek(state.ids, -1);
+  for (let value = cursor.value; value !== undefined; idIndex.next(cursor), value = cursor.value) {
     if (!(value instanceof Run)) continue;
     const at = pieceOf(value.id);
     if (at === last) continue;
-    tokens = C.set(tokens, at, new Token(owner), owner);
+    tokens = cow.set(tokens, at, new Token(owner), owner);
     last = at;
   }
   return tokens;
 };
 
 const piecesOf = (block) => {
-  const st = STATE.get(block);
+  const state = STATE.get(block);
   const head = {};
   const names = Object.keys(block);
   for (let i = 0; i < names.length; i++) {
     if (names[i] !== 'runs') head[names[i]] = block[names[i]];
   }
   const slots = [];
-  if (st === undefined) {
+  if (state === undefined) {
     const keys = keysOf(block.runs);
     if (keys.length < PIECES_MIN) return null;
     for (let from = 0; from < keys.length; from += PIECE_RUNS) {
@@ -208,15 +214,15 @@ const piecesOf = (block) => {
     }
     return { head, slots };
   }
-  if (st.runCount < PIECES_MIN) return null;
-  if (st.tokens === null) st.tokens = tokensOf(st);
-  const count = Math.ceil(st.doc.count / PIECE_RUNS);
+  if (state.runCount < PIECES_MIN) return null;
+  if (state.tokens === null) state.tokens = tokensOf(state);
+  const count = Math.ceil(state.doc.count / PIECE_RUNS);
   let filled = 0;
   for (let at = 0; at < count; at++) {
-    const token = C.get(st.tokens, at);
+    const token = cow.get(state.tokens, at);
     if (token === undefined) slots.push(null);
     else {
-      slots.push({ key: token, text: () => pieceText(st, at) });
+      slots.push({ key: token, text: () => pieceText(state, at) });
       filled = slots.length;
     }
   }
@@ -224,14 +230,14 @@ const piecesOf = (block) => {
   return { head, slots };
 };
 
-const pieceText = (st, at) => {
+const pieceText = (state, at) => {
   const out = {};
   const end = (at + 1) * PIECE_RUNS;
-  const cursor = I.seek(st.ids, at * PIECE_RUNS * SPAN);
-  for (let value = cursor.value; value !== undefined; I.next(cursor), value = cursor.value) {
+  const cursor = idIndex.seek(state.ids, at * PIECE_RUNS * SPAN);
+  for (let value = cursor.value; value !== undefined; idIndex.next(cursor), value = cursor.value) {
     if (!(value instanceof Run)) continue;
     if (value.id.n >= end) break;
-    out[value.id.key] = tupleOf(st, value, true);
+    out[value.id.key] = tupleOf(state, value, true);
   }
   return JSON.stringify(out);
 };
@@ -243,7 +249,7 @@ const isBelowBase = (ts, origin, base) => base !== null && compareClock([ts, ori
 const showsAt = (kind, pos, id, elem, off) => {
   if (isText(kind)) return true;
   const name = elem ?? elemKey(id.key, off);
-  const winner = C.get(pos, name);
+  const winner = cow.get(pos, name);
   if (winner === undefined) return elem === null;
   return elem === name && id.key === winner[2];
 };
@@ -274,18 +280,18 @@ const seal = (body) => {
   if (typeof body === 'string' && body.length > 0) sealed ^= body.charCodeAt(body.length >> 1);
 };
 
-const pushSeg = (id, off, len, vis, body, out, segs, owner) => {
+const pushSeg = (id, off, length, isVisible, body, out, segments, owner) => {
   const last = out.length > 0 ? out[out.length - 1] : null;
   if (
     last !== null &&
     last.fence === 0 &&
     last.run === id &&
     last.off + last.len === off &&
-    last.vis === vis &&
+    last.vis === isVisible &&
     (last.body === null) === (body === null) &&
-    (body === null || last.len + len <= SEG_MAX)
+    (body === null || last.len + length <= SEG_MAX)
   ) {
-    last.len += len;
+    last.len += length;
     if (body !== null) {
       if (typeof body === 'string') last.body += body;
       else {
@@ -294,38 +300,38 @@ const pushSeg = (id, off, len, vis, body, out, segs, owner) => {
     }
     return;
   }
-  if (body === null || len <= SEG_MAX || typeof body === 'string') {
-    const seg = new Span(id, off, len, vis, body, 0, owner);
-    out.push(seg);
-    return void segs.push(seg);
+  if (body === null || length <= SEG_MAX || typeof body === 'string') {
+    const segment = new Span(id, off, length, isVisible, body, 0, owner);
+    out.push(segment);
+    return void segments.push(segment);
   }
-  for (let at = 0; at < len; at += SEG_MAX) {
-    const n = Math.min(SEG_MAX, len - at);
-    const seg = new Span(id, off + at, n, vis, body.slice(at, at + n), 0, owner);
-    out.push(seg);
-    segs.push(seg);
+  for (let at = 0; at < length; at += SEG_MAX) {
+    const count = Math.min(SEG_MAX, length - at);
+    const segment = new Span(id, off + at, count, isVisible, body.slice(at, at + count), 0, owner);
+    out.push(segment);
+    segments.push(segment);
   }
 };
 
-const emitPieces = (kind, pos, id, elem, pieces, starts, from, to, out, segs, owner) => {
+const emitPieces = (kind, pos, id, elem, pieces, starts, from, to, out, segments, owner) => {
   const isTextKind = isText(kind);
   const isPerSlot = !isTextKind && pos.size > 0;
-  for (let p = pieceAt(starts, from); p < pieces.length; p++) {
-    const start = starts[p];
+  for (let pieceIndex = pieceAt(starts, from); pieceIndex < pieces.length; pieceIndex++) {
+    const start = starts[pieceIndex];
     if (start >= to) break;
-    const piece = pieces[p];
+    const piece = pieces[pieceIndex];
     const end = start + segLength(piece);
     const a = Math.max(from, start);
     const b = Math.min(to, end);
     if (a >= b) continue;
-    if (typeof piece === 'number') pushSeg(id, a, b - a, false, null, out, segs, owner);
+    if (typeof piece === 'number') pushSeg(id, a, b - a, false, null, out, segments, owner);
     else if (!isPerSlot) {
       const isWhole = a === start && b === end && isTextKind;
       const body = isWhole ? piece : piece.slice(a - start, b - start);
-      pushSeg(id, a, b - a, isTextKind || elem === null, body, out, segs, owner);
+      pushSeg(id, a, b - a, isTextKind || elem === null, body, out, segments, owner);
     } else {
-      for (let o = a; o < b; o++) {
-        pushSeg(id, o, 1, showsAt(kind, pos, id, elem, o), [piece[o - start]], out, segs, owner);
+      for (let off = a; off < b; off++) {
+        pushSeg(id, off, 1, showsAt(kind, pos, id, elem, off), [piece[off - start]], out, segments, owner);
       }
     }
   }
@@ -333,7 +339,7 @@ const emitPieces = (kind, pos, id, elem, pieces, starts, from, to, out, segs, ow
 
 const segmentsOf = (kind, pos, run, from, content, owner) => {
   const out = [];
-  const segs = [];
+  const segments = [];
   emitPieces(
     kind,
     pos,
@@ -344,7 +350,7 @@ const segmentsOf = (kind, pos, run, from, content, owner) => {
     from,
     from + rleLength(content),
     out,
-    segs,
+    segments,
     owner,
   );
   return out;
@@ -352,24 +358,24 @@ const segmentsOf = (kind, pos, run, from, content, owner) => {
 
 const childrenAt = (list, off) => {
   if (list === null) return undefined;
-  const entry = C.at(list, off);
+  const entry = cow.at(list, off);
   return entry === undefined ? undefined : entry.ids;
 };
 
 const offsetsOf = (list, out) => {
   const { chunks } = list;
-  for (let c = 0; c < chunks.length; c++) {
-    const chunk = chunks[c];
+  for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+    const chunk = chunks[chunkIndex];
     for (let i = 0; i < chunk.length; i++) out.push(chunk[i].off);
   }
   return out;
 };
 
-const eventsOf = (r) => {
-  if (r.L === null) return r.R === null ? NONE : offsetsOf(r.R, []);
-  if (r.R === null) return offsetsOf(r.L, []);
-  const a = offsetsOf(r.L, []);
-  const b = offsetsOf(r.R, []);
+const eventsOf = (run) => {
+  if (run.L === null) return run.R === null ? NONE : offsetsOf(run.R, []);
+  if (run.R === null) return offsetsOf(run.L, []);
+  const a = offsetsOf(run.L, []);
+  const b = offsetsOf(run.R, []);
   const out = [];
   let i = 0;
   let j = 0;
@@ -384,22 +390,22 @@ const eventsOf = (r) => {
   return out;
 };
 
-const runAt = (w, id) => {
-  const copy = w.copies.get(id);
+const runAt = (walk, id) => {
+  const copy = walk.copies.get(id);
   if (copy !== undefined) return copy;
-  if (w.extra !== null && w.extra.id === id) return w.extra;
-  return runById(w.st, id);
+  if (walk.extra !== null && walk.extra.id === id) return walk.extra;
+  return runById(walk.st, id);
 };
 
-const rightsOf = (r, off) => {
-  const explicit = childrenAt(r.R, off);
-  const hasRest = off + 1 < r.len;
+const rightsOf = (run, off) => {
+  const explicit = childrenAt(run.R, off);
+  const hasRest = off + 1 < run.len;
   if (explicit === undefined) return hasRest ? ONLY_CONT : NONE;
   if (!hasRest) return explicit;
   const rights = [];
   let isPlaced = false;
   for (let i = 0; i < explicit.length; i++) {
-    if (!isPlaced && byOrigin(r.id, explicit[i]) < 0) {
+    if (!isPlaced && byOrigin(run.id, explicit[i]) < 0) {
       rights.push(CONT);
       isPlaced = true;
     }
@@ -409,81 +415,81 @@ const rightsOf = (r, off) => {
   return rights;
 };
 
-const enter = (w, id) => {
-  const g = runAt(w, id);
-  const open = new Span(id, 0, 0, false, null, 1, w.owner);
-  w.items.push(open);
-  if (w.own) {
-    g.placed = true;
-    g.segs = [];
-    g.open = open;
-    return g;
+const enter = (walk, id) => {
+  const record = runAt(walk, id);
+  const open = new Span(id, 0, 0, false, null, 1, walk.owner);
+  walk.items.push(open);
+  if (walk.own) {
+    record.placed = true;
+    record.segs = [];
+    record.open = open;
+    return record;
   }
-  const r = copyRun(g, w.owner);
-  r.placed = true;
-  r.segs = [];
-  r.open = open;
-  r.close = null;
-  w.copies.set(id, r);
-  return r;
+  const copy = copyRun(record, walk.owner);
+  copy.placed = true;
+  copy.segs = [];
+  copy.open = open;
+  copy.close = null;
+  walk.copies.set(id, copy);
+  return copy;
 };
 
-const leave = (w, r) => {
-  r.close = new Span(r.id, 0, 0, false, null, 2, w.owner);
-  w.items.push(r.close);
+const leave = (walk, run) => {
+  run.close = new Span(run.id, 0, 0, false, null, 2, walk.owner);
+  walk.items.push(run.close);
 };
 
-const openFrame = (w, id) => {
-  const r = enter(w, id);
-  return new Frame(r, 0, true, eventsOf(r), startsOf(r.rle, 0));
+const openFrame = (walk, id) => {
+  const run = enter(walk, id);
+  return new Frame(run, 0, true, eventsOf(run), startsOf(run.rle, 0));
 };
 
-const popFrame = (w, stack) => {
-  const f = stack.pop();
-  if (f.first) leave(w, f.r);
+const popFrame = (walk, stack) => {
+  const frame = stack.pop();
+  if (frame.first) leave(walk, frame.r);
 };
 
-const walkSubtree = (w, top) => {
-  const stack = [openFrame(w, top)];
-  const { kind, pos, items, owner } = w;
+const walkSubtree = (walk, top) => {
+  const stack = [openFrame(walk, top)];
+  const { kind, pos, items, owner } = walk;
   while (stack.length > 0) {
-    const f = stack[stack.length - 1];
-    const { r } = f;
-    if (f.phase === 0) {
-      const { ev } = f;
-      while (f.ei < ev.length && ev[f.ei] < f.off) f.ei++;
-      const e = f.ei < ev.length ? ev[f.ei] : r.len;
-      if (e > f.off) {
-        emitPieces(kind, pos, r.id, r.elem, r.rle, f.starts, f.off, e, items, r.segs, owner);
-        f.off = e;
-        if (e >= r.len) {
-          popFrame(w, stack);
+    const frame = stack[stack.length - 1];
+    const { r: run } = frame;
+    if (frame.phase === 0) {
+      const { ev: events } = frame;
+      while (frame.ei < events.length && events[frame.ei] < frame.off) frame.ei++;
+      const to = frame.ei < events.length ? events[frame.ei] : run.len;
+      if (to > frame.off) {
+        emitPieces(kind, pos, run.id, run.elem, run.rle, frame.starts, frame.off, to, items, run.segs, owner);
+        frame.off = to;
+        if (to >= run.len) {
+          popFrame(walk, stack);
           continue;
         }
       }
-      const left = childrenAt(r.L, f.off);
-      if (left !== undefined && f.i < left.length) {
-        stack.push(openFrame(w, left[f.i++]));
+      const left = childrenAt(run.L, frame.off);
+      if (left !== undefined && frame.i < left.length) {
+        stack.push(openFrame(walk, left[frame.i++]));
         continue;
       }
-      emitPieces(kind, pos, r.id, r.elem, r.rle, f.starts, f.off, f.off + 1, items, r.segs, owner);
-      f.rights = rightsOf(r, f.off);
-      f.phase = 1;
-      f.i = 0;
+      emitPieces(kind, pos, run.id, run.elem, run.rle, frame.starts, frame.off, frame.off + 1, items, run.segs, owner);
+      frame.rights = rightsOf(run, frame.off);
+      frame.phase = 1;
+      frame.i = 0;
     }
-    if (f.i < f.rights.length) {
-      const nextRight = f.rights[f.i++];
+    if (frame.i < frame.rights.length) {
+      const nextRight = frame.rights[frame.i++];
       if (nextRight === CONT) {
-        if (f.rights.length === 1) {
-          f.off++;
-          f.phase = 0;
-          f.i = 0;
-          f.rights = null;
-        } else stack.push(new Frame(r, f.off + 1, false, f.ev, f.starts));
-      } else stack.push(openFrame(w, nextRight));
+        if (frame.rights.length === 1) {
+          frame.off++;
+          frame.phase = 0;
+          frame.i = 0;
+          frame.rights = null;
+        } else stack.push(new Frame(run, frame.off + 1, false, frame.ev, frame.starts));
+      } else stack.push(openFrame(walk, nextRight));
       continue;
     }
-    popFrame(w, stack);
+    popFrame(walk, stack);
   }
 };
 
@@ -492,7 +498,7 @@ const hydrate = (seq, base) => {
   const kind = seq.k;
   const doc = new Doc();
   const owner = nextOwner();
-  const st = new State(doc, kind, owner);
+  const state = new State(doc, kind, owner);
   const pos = mapOf(seq.pos, owner);
   const records = new Map();
   const runKeys = Object.keys(seq.runs);
@@ -517,19 +523,19 @@ const hydrate = (seq, base) => {
       roots.push(run);
       continue;
     }
-    const e = run.aId;
-    if (isBelowBase(e.ts, e.origin, base)) {
+    const anchorId = run.aId;
+    if (isBelowBase(anchorId.ts, anchorId.origin, base)) {
       // A root under this base: its anchor fell already, and falls no further — not an anchor a later
       // base could take, so `prune` stays O(1) under this one.
       roots.push(run);
       continue;
     }
-    oldestAnchor = olderOf(oldestAnchor, e.ts, e.origin);
-    const parent = records.get(e);
+    oldestAnchor = olderOf(oldestAnchor, anchorId.ts, anchorId.origin);
+    const parent = records.get(anchorId);
     if (parent === undefined || run.aOff >= parent.len) {
-      const list = waiting.get(e);
+      const list = waiting.get(anchorId);
       if (list) list.push(id);
-      else waiting.set(e, [id]);
+      else waiting.set(anchorId, [id]);
       pendingRuns++;
       continue;
     }
@@ -566,12 +572,12 @@ const hydrate = (seq, base) => {
     }
     parent.R = childrenList(entries);
   }
-  let pending = C.EMPTY;
+  let pending = cow.EMPTY;
   for (const pair of waiting) {
-    const e = pair[0];
+    const anchorId = pair[0];
     const list = pair[1];
     if (list.length > 1) list.sort(byIdKey);
-    pending = C.set(pending, e.n, list, owner);
+    pending = cow.set(pending, anchorId.n, list, owner);
   }
   for (const map of ['cuts', 'ext', 'marks']) {
     const keys = keysOf(seq[map]);
@@ -588,11 +594,11 @@ const hydrate = (seq, base) => {
     for (let k = 0; k < items.length; k++) extSlots += items[k][1].length;
   }
   // The walk of every root and what hangs under it, the records placed in place.
-  const w = new Walk(null, null, kind, pos, records, true, owner);
+  const walk = new Walk(null, null, kind, pos, records, true, owner);
   const rootIds = [];
   for (let i = 0; i < roots.length; i++) {
     rootIds.push(roots[i].id);
-    walkSubtree(w, roots[i].id);
+    walkSubtree(walk, roots[i].id);
   }
   // The id index: each record, then its spans, in the order of the records' numbers.
   const sorted = [];
@@ -602,39 +608,39 @@ const hydrate = (seq, base) => {
   const values = [];
   for (let i = 0; i < sorted.length; i++) {
     const run = sorted[i];
-    const { n } = run.id;
-    keys.push(n * SPAN);
+    const { n: runNumber } = run.id;
+    keys.push(runNumber * SPAN);
     values.push(run);
     if (run.segs === null) continue;
     for (let k = 0; k < run.segs.length; k++) {
-      keys.push(keyOf(n, run.segs[k].off));
+      keys.push(keyOf(runNumber, run.segs[k].off));
       values.push(run.segs[k]);
     }
     run.segs = null;
     run.rle = null;
   }
-  st.base = base;
-  st.root = R.fromSpans(w.items, owner);
-  st.ids = I.fromSorted(keys, values, owner);
-  st.runCount = sorted.length;
-  st.roots = rootIds;
-  st.pending = pending;
-  st.pendingRuns = pendingRuns;
-  st.slots = slots;
-  st.extSlots = extSlots;
-  st.oldest = oldest;
-  st.oldestAnchor = oldestAnchor;
-  st.ts = seq.ts;
-  st.cuts = hasAny(seq.cuts) ? seq.cuts : null;
-  st.ext = hasAny(seq.ext) ? seq.ext : null;
-  st.pos = pos;
-  st.vals = mapOf(seq.vals, owner);
-  st.marks = mapOf(seq.marks, owner);
+  state.base = base;
+  state.root = rope.fromSpans(walk.items, owner);
+  state.ids = idIndex.fromSorted(keys, values, owner);
+  state.runCount = sorted.length;
+  state.roots = rootIds;
+  state.pending = pending;
+  state.pendingRuns = pendingRuns;
+  state.slots = slots;
+  state.extSlots = extSlots;
+  state.oldest = oldest;
+  state.oldestAnchor = oldestAnchor;
+  state.ts = seq.ts;
+  state.cuts = hasAny(seq.cuts) ? seq.cuts : null;
+  state.ext = hasAny(seq.ext) ? seq.ext : null;
+  state.pos = pos;
+  state.vals = mapOf(seq.vals, owner);
+  state.marks = mapOf(seq.marks, owner);
   let pendingRegs = 0;
   for (const map of ['pos', 'vals']) {
     const regKeys = keysOf(seq[map]);
     for (let i = 0; i < regKeys.length; i++) {
-      if (!holdsElem(st, regKeys[i])) pendingRegs++;
+      if (!holdsElem(state, regKeys[i])) pendingRegs++;
     }
   }
   let pendingMarks = 0;
@@ -642,9 +648,9 @@ const hydrate = (seq, base) => {
   for (let i = 0; i < markKeys.length; i++) {
     if (isPlaceholder(seq.marks[markKeys[i]])) pendingMarks++;
   }
-  st.pendingRegs = pendingRegs;
-  st.pendingMarks = pendingMarks;
-  return createBlock(st);
+  state.pendingRegs = pendingRegs;
+  state.pendingMarks = pendingMarks;
+  return createBlock(state);
 };
 
 const byRecordOrigin = (a, b) => byOrigin(a.id, b.id);
@@ -658,7 +664,7 @@ const childrenList = (entries) => {
     if (entries[i].ids.length > 1) entries[i].ids.sort(byOrigin);
   }
   if (entries.length > 1) entries.sort(byOff);
-  return C.listOf(entries);
+  return cow.listOf(entries);
 };
 
 const stampOfKey = (key) => {
@@ -674,15 +680,15 @@ const hydrateJson = (seq, base) => {
 };
 
 const asBlock = (seq, base = null) => {
-  const st = STATE.get(seq);
-  if (st === undefined) {
+  const state = STATE.get(seq);
+  if (state === undefined) {
     const hit = HYDRATED.get(seq);
     if (hit !== undefined && isSameBase(hit.base, base)) return hit.block;
     const block = hydrateJson(seq, base);
     if (seq !== null && typeof seq === 'object') HYDRATED.set(seq, { base, block });
     return block;
   }
-  if (st.base !== base && (base !== null || st.base !== null) && !isSameBase(st.base, base)) {
+  if (state.base !== base && (base !== null || state.base !== null) && !isSameBase(state.base, base)) {
     counters.rebuilds++;
     return hydrate(plainOf(seq), base);
   }
@@ -694,94 +700,96 @@ const isSameBase = (a, b) => a === b || (a !== null && b !== null && a[0] === b[
 const buildIndex = (seq, base = null) => asBlock(seq, base);
 
 const draft = (block) => {
-  const st = STATE.get(block);
-  st.frozen = true;
-  const d = new State(st.doc, st.kind, nextOwner());
-  d.base = st.base;
-  d.root = st.root;
-  d.ids = st.ids;
-  d.runCount = st.runCount;
-  d.roots = st.roots;
-  d.pending = st.pending;
-  d.pendingRuns = st.pendingRuns;
-  d.pendingRegs = st.pendingRegs;
-  d.pendingMarks = st.pendingMarks;
-  d.slots = st.slots;
-  d.extSlots = st.extSlots;
-  d.oldest = st.oldest;
-  d.oldestAnchor = st.oldestAnchor;
-  d.ts = block.ts;
-  d.cuts = block.cuts ?? null;
-  d.ext = block.ext ?? null;
-  d.pos = st.pos;
-  d.vals = st.vals;
-  d.marks = st.marks;
+  const state = STATE.get(block);
+  state.frozen = true;
+  const drafted = new State(state.doc, state.kind, nextOwner());
+  drafted.base = state.base;
+  drafted.root = state.root;
+  drafted.ids = state.ids;
+  drafted.runCount = state.runCount;
+  drafted.roots = state.roots;
+  drafted.pending = state.pending;
+  drafted.pendingRuns = state.pendingRuns;
+  drafted.pendingRegs = state.pendingRegs;
+  drafted.pendingMarks = state.pendingMarks;
+  drafted.slots = state.slots;
+  drafted.extSlots = state.extSlots;
+  drafted.oldest = state.oldest;
+  drafted.oldestAnchor = state.oldestAnchor;
+  drafted.ts = block.ts;
+  drafted.cuts = block.cuts ?? null;
+  drafted.ext = block.ext ?? null;
+  drafted.pos = state.pos;
+  drafted.vals = state.vals;
+  drafted.marks = state.marks;
   // The index of the marks holds across an op that leaves them: the order of the slots their anchors
   // name never changes.
-  d.marksIndex = st.marksIndex;
+  drafted.marksIndex = state.marksIndex;
   // A block in pieces has its tokens from the first op of its lineage on, never from its first write:
   // an op made before that write would start the line again, and every write after it whole.
-  if (st.tokens === null && st.runCount >= PIECES_MIN) st.tokens = tokensOf(st);
-  d.tokens = st.tokens;
-  return d;
+  if (state.tokens === null && state.runCount >= PIECES_MIN) state.tokens = tokensOf(state);
+  drafted.tokens = state.tokens;
+  return drafted;
 };
 
-const finish = (d) => createBlock(d);
+const finish = (drafted) => createBlock(drafted);
 
-const rootsOf = (d) => {
-  if (!d.ownRoots) {
-    d.roots = d.roots.slice();
-    d.ownRoots = true;
+const rootsOf = (drafted) => {
+  if (!drafted.ownRoots) {
+    drafted.roots = drafted.roots.slice();
+    drafted.ownRoots = true;
   }
-  return d.roots;
+  return drafted.roots;
 };
 
-const setRun = (d, run) => {
-  d.ids = I.set(d.ids, run.id.n * SPAN, run, d.owner);
-  if (I.wasAdded()) d.runCount++;
-  touchToken(d, run.id);
+const setRun = (drafted, run) => {
+  drafted.ids = idIndex.set(drafted.ids, run.id.n * SPAN, run, drafted.owner);
+  if (idIndex.wasAdded()) drafted.runCount++;
+  touchToken(drafted, run.id);
   return run;
 };
 
-const writableRun = (d, id, quiet = false) => {
-  const run = runById(d, id);
-  if (run.owner === d.owner) {
+const writableRun = (drafted, id, quiet = false) => {
+  const run = runById(drafted, id);
+  if (run.owner === drafted.owner) {
     if (!quiet) {
       run.tuple = null;
-      touchToken(d, id);
+      touchToken(drafted, id);
     }
     return run;
   }
-  const copy = copyRun(run, d.owner);
-  if (!quiet) return setRun(d, copy);
+  const copy = copyRun(run, drafted.owner);
+  if (!quiet) return setRun(drafted, copy);
   copy.tuple = run.tuple;
-  d.ids = I.set(d.ids, id.n * SPAN, copy, d.owner);
+  drafted.ids = idIndex.set(drafted.ids, id.n * SPAN, copy, drafted.owner);
   return copy;
 };
 
-const setSpans = (d, id, removed, added, quiet = false) => {
-  const { owner } = d;
-  for (let i = 0; i < added.length; i++) d.ids = I.set(d.ids, keyOf(id.n, added[i].off), added[i], owner);
+const setSpans = (drafted, id, removed, added, quiet = false) => {
+  const { owner } = drafted;
+  for (let i = 0; i < added.length; i++) {
+    drafted.ids = idIndex.set(drafted.ids, keyOf(id.n, added[i].off), added[i], owner);
+  }
   for (let i = 0; i < removed.length; i++) {
     const { off } = removed[i];
     let isKept = false;
     for (let k = 0; k < added.length && !isKept; k++) isKept = added[k].off === off;
-    if (!isKept) d.ids = I.remove(d.ids, keyOf(id.n, off), owner);
+    if (!isKept) drafted.ids = idIndex.remove(drafted.ids, keyOf(id.n, off), owner);
   }
-  writableRun(d, id, quiet);
+  writableRun(drafted, id, quiet);
 };
 
-const segOf = (st, run, off) => {
-  const seg = I.floor(st.ids, keyOf(run.id.n, off));
-  return seg instanceof Span && seg.run === run.id && off < seg.off + seg.len ? seg : undefined;
+const segOf = (state, run, off) => {
+  const segment = idIndex.floor(state.ids, keyOf(run.id.n, off));
+  return segment instanceof Span && segment.run === run.id && off < segment.off + segment.len ? segment : undefined;
 };
 
-const lastSegOf = (st, run) => I.floor(st.ids, keyOf(run.id.n, SPAN - 2));
+const lastSegOf = (state, run) => idIndex.floor(state.ids, keyOf(run.id.n, SPAN - 2));
 
-const holdsElem = (st, key) => {
-  const e = parseElem(key);
-  const run = runOf(st, e.run);
-  return run !== undefined && e.offset < run.len;
+const holdsElem = (state, key) => {
+  const elem = parseElem(key);
+  const run = runOf(state, elem.run);
+  return run !== undefined && elem.offset < run.len;
 };
 
 const lengthOf = (block) => STATE.get(block).root.v;
@@ -789,93 +797,93 @@ const lengthOf = (block) => STATE.get(block).root.v;
 const totalOf = (block) => STATE.get(block).root.s;
 
 const heldAt = (block, i) => {
-  const st = STATE.get(block);
-  const found = R.spanAt(st.root, true, i);
+  const state = STATE.get(block);
+  const found = rope.spanAt(state.root, true, i);
   return found === null ? undefined : found.span.body[i - found.v];
 };
 
-const valueOf = (st, span, k) => {
+const valueOf = (state, span, k) => {
   const held = span.body[k];
-  if (st.vals.size === 0 || (isText(st.kind) && held !== EMBED)) return held;
-  const run = runById(st, span.run);
-  const assigned = C.get(st.vals, run.elem ?? elemKey(span.run.key, span.off + k));
+  if (state.vals.size === 0 || (isText(state.kind) && held !== EMBED)) return held;
+  const run = runById(state, span.run);
+  const assigned = cow.get(state.vals, run.elem ?? elemKey(span.run.key, span.off + k));
   return assigned === undefined ? held : assigned[2];
 };
 
 const valueAt = (block, i) => {
-  const st = STATE.get(block);
-  const found = R.spanAt(st.root, true, i);
+  const state = STATE.get(block);
+  const found = rope.spanAt(state.root, true, i);
   if (found === null) return undefined;
-  const { span, v } = found;
-  return valueOf(st, span, i - v);
+  const { span, v: start } = found;
+  return valueOf(state, span, i - start);
 };
 
 const valuesAt = (block, i, count) => {
-  const st = STATE.get(block);
-  const isTextKind = isText(st.kind);
+  const state = STATE.get(block);
+  const isTextKind = isText(state.kind);
   let out = isTextKind ? '' : [];
-  const cursor = count > 0 ? R.locate(st.root, true, i) : null;
+  const cursor = count > 0 ? rope.locate(state.root, true, i) : null;
   if (cursor === null) return out;
   let k = i - cursor.v;
-  for (let span = cursor.span; span !== null && out.length < count; span = R.next(cursor), k = 0) {
+  for (let span = cursor.span; span !== null && out.length < count; span = rope.next(cursor), k = 0) {
     if (!span.vis) continue;
-    const n = Math.min(span.len - k, count - out.length);
-    if (isTextKind) out += span.body.slice(k, k + n);
+    const taken = Math.min(span.len - k, count - out.length);
+    if (isTextKind) out += span.body.slice(k, k + taken);
     else {
-      for (let j = k; j < k + n; j++) out.push(valueOf(st, span, j));
+      for (let j = k; j < k + taken; j++) out.push(valueOf(state, span, j));
     }
   }
   return out;
 };
 
-const assignedRuns = (st) => {
+const assignedRuns = (state) => {
   const out = new Set();
-  const pairs = C.pairs(st.vals);
+  const pairs = cow.pairs(state.vals);
   for (let i = 0; i < pairs.length; i++) {
-    const e = parseElem(pairs[i].key);
-    if (e !== null) out.add(e.run);
+    const elem = parseElem(pairs[i].key);
+    if (elem !== null) out.add(elem.run);
   }
   return out;
 };
 
-const renderList = (st) => {
+const renderList = (state) => {
   counters.listRenders++;
   const out = [];
-  const flagged = st.vals.size > 0 ? assignedRuns(st) : null;
-  const cursor = R.first(st.root);
-  for (let span = cursor === null ? null : cursor.span; span !== null; span = R.next(cursor)) {
+  const flagged = state.vals.size > 0 ? assignedRuns(state) : null;
+  const cursor = rope.first(state.root);
+  for (let span = cursor === null ? null : cursor.span; span !== null; span = rope.next(cursor)) {
     if (!span.vis) continue;
-    const run = flagged === null ? null : runById(st, span.run);
+    const run = flagged === null ? null : runById(state, span.run);
     if (run === null || (run.elem === null && !flagged.has(span.run.key))) {
       for (let k = 0; k < span.len; k++) out.push(span.body[k]);
     } else {
-      for (let k = 0; k < span.len; k++) out.push(valueOf(st, span, k));
+      for (let k = 0; k < span.len; k++) out.push(valueOf(state, span, k));
     }
   }
   return out;
 };
 
 const render = (block) => {
-  const st = STATE.get(block);
-  if (st.rendered !== null) return st.rendered;
-  if (st.derivedFrom !== null) {
-    const { before, changes } = st.derivedFrom;
-    st.derivedFrom = null;
+  const state = STATE.get(block);
+  if (state.rendered !== null) return state.rendered;
+  if (state.derivedFrom !== null) {
+    const { before, changes } = state.derivedFrom;
+    state.derivedFrom = null;
     derive(before, block, changes);
-    if (st.rendered !== null) return st.rendered;
+    if (state.rendered !== null) return state.rendered;
   }
-  const out = isText(st.kind) ? R.text(st.root) : renderList(st);
-  st.rendered = out;
+  const out = isText(state.kind) ? rope.text(state.root) : renderList(state);
+  state.rendered = out;
   return out;
 };
 
 const derive = (before, block, changes) => {
-  const st = STATE.get(block);
+  const state = STATE.get(block);
   const prev = STATE.get(before).rendered;
-  if (isText(st.kind) || st.rendered !== null || prev === null || !Array.isArray(changes)) return;
+  if (isText(state.kind) || state.rendered !== null || prev === null || !Array.isArray(changes)) return;
   let out = prev;
-  for (let c = 0; c < changes.length; c++) {
-    const change = changes[c];
+  for (let i = 0; i < changes.length; i++) {
+    const change = changes[i];
     const { action, index } = change;
     if (action === 'splice') {
       const added = change.content === undefined ? 0 : change.content.length;
@@ -896,156 +904,178 @@ const derive = (before, block, changes) => {
           : out.slice(0, to).concat(value, out.slice(to, from), out.slice(from + 1));
     } else return;
   }
-  if (out.length === st.root.v) st.rendered = out;
+  if (out.length === state.root.v) state.rendered = out;
 };
 
 const deriveLater = (before, block, changes) => {
-  const st = STATE.get(block);
-  if (isText(st.kind) || st.rendered !== null || !Array.isArray(changes)) return;
+  const state = STATE.get(block);
+  if (isText(state.kind) || state.rendered !== null || !Array.isArray(changes)) return;
   if (STATE.get(before).rendered === null) return;
-  st.derivedFrom = { before, changes };
+  state.derivedFrom = { before, changes };
 };
 
 const elems = (block) => {
-  const st = STATE.get(block);
-  if (st.elems !== null) return st.elems;
+  const state = STATE.get(block);
+  if (state.elems !== null) return state.elems;
   counters.elemLists++;
   const out = [];
-  const cursor = R.first(st.root);
-  for (let span = cursor === null ? null : cursor.span; span !== null; span = R.next(cursor)) {
+  const cursor = rope.first(state.root);
+  for (let span = cursor === null ? null : cursor.span; span !== null; span = rope.next(cursor)) {
     if (!span.vis) continue;
-    const run = runById(st, span.run);
+    const run = runById(state, span.run);
     for (let k = 0; k < span.len; k++) out.push(run.elem ?? elemKey(span.run.key, span.off + k));
   }
-  st.elems = out;
+  state.elems = out;
   return out;
 };
 
 const indexOfElem = (block, key) => {
-  const st = STATE.get(block);
-  const e = parseElem(key);
-  if (e === null) return -1;
-  const winner = C.get(st.pos, key);
-  const run = runOf(st, winner === undefined ? e.run : winner[2]);
-  const off = winner === undefined ? e.offset : 0;
+  const state = STATE.get(block);
+  const elem = parseElem(key);
+  if (elem === null) return -1;
+  const winner = cow.get(state.pos, key);
+  const run = runOf(state, winner === undefined ? elem.run : winner[2]);
+  const off = winner === undefined ? elem.offset : 0;
   if (run === undefined || run.elem !== (winner === undefined ? null : key) || !run.placed || off >= run.len) {
     return -1;
   }
-  const at = positionOfSlot(st, run, off);
+  const at = positionOfSlot(state, run, off);
   return at.vis ? at.v : -1;
 };
 
 const hasElem = (block, key) => indexOfElem(block, key) !== -1;
 
 const elemAt = (block, i) => {
-  const st = STATE.get(block);
-  const found = R.spanAt(st.root, true, i);
+  const state = STATE.get(block);
+  const found = rope.spanAt(state.root, true, i);
   if (found === null) return null;
-  const { span, v } = found;
-  const run = runById(st, span.run);
-  return run.elem ?? elemKey(span.run.key, span.off + (i - v));
+  const { span, v: start } = found;
+  const run = runById(state, span.run);
+  return run.elem ?? elemKey(span.run.key, span.off + (i - start));
 };
 
 const slotAt = (block, i) => {
-  const st = STATE.get(block);
-  const found = R.spanAt(st.root, true, i);
+  const state = STATE.get(block);
+  const found = rope.spanAt(state.root, true, i);
   return found === null ? null : [found.span.run.key, found.span.off + (i - found.v), 1];
 };
 
-const elemAtSlot = (st, s) => {
-  const found = R.spanAt(st.root, false, s);
-  return elemKey(found.span.run.key, found.span.off + (s - found.s));
+const elemAtSlot = (state, slot) => {
+  const found = rope.spanAt(state.root, false, slot);
+  return elemKey(found.span.run.key, found.span.off + (slot - found.s));
 };
 
-const placeInsert = (block, i, origin, len = 1) => {
-  const st = STATE.get(block);
-  const length = st.root.v;
+const placeInsert = (block, i, origin, count = 1) => {
+  const state = STATE.get(block);
+  const length = state.root.v;
   if (!Number.isInteger(i) || i < 0 || i > length) return null;
-  if (i === 0) return st.root.s === 0 ? { at: HEAD } : { at: `<${elemAtSlot(st, 0)}` };
-  const found = R.spanAt(st.root, true, i - 1);
+  if (i === 0) return state.root.s === 0 ? { at: HEAD } : { at: `<${elemAtSlot(state, 0)}` };
+  const found = rope.spanAt(state.root, true, i - 1);
   const { span } = found;
   const k = i - 1 - found.v;
-  const s = found.s;
-  const r = runById(st, span.run);
+  const slot = found.s;
+  const run = runById(state, span.run);
   const off = span.off + k;
-  if (childrenAt(r.R, off) === undefined && off + 1 >= r.len) {
-    if (r.id.origin === origin && r.elem === null && r.len + len <= MAX_RUN && isNew(st, r.id)) {
-      return { run: r.id.key, from: r.len };
+  if (childrenAt(run.R, off) === undefined && off + 1 >= run.len) {
+    if (run.id.origin === origin && run.elem === null && run.len + count <= MAX_RUN && isNew(state, run.id)) {
+      return { run: run.id.key, from: run.len };
     }
-    return { at: `>${elemKey(r.id.key, off)}` };
+    return { at: `>${elemKey(run.id.key, off)}` };
   }
-  return { at: `<${elemAtSlot(st, s + k + 1)}` };
+  return { at: `<${elemAtSlot(state, slot + k + 1)}` };
 };
 
 const rangesOf = (block, i, count) => {
-  const st = STATE.get(block);
-  const length = st.root.v;
+  const state = STATE.get(block);
+  const length = state.root.v;
   if (!Number.isInteger(i) || !Number.isInteger(count) || i < 0 || count < 0 || i + count > length) return null;
   const out = [];
   if (count === 0) return out;
-  const cursor = R.locate(st.root, true, i);
+  const cursor = rope.locate(state.root, true, i);
   let span = cursor.span;
   let k = i - cursor.v;
   let left = count;
   while (left > 0) {
     if (span.vis) {
-      const n = Math.min(left, span.len - k);
+      const taken = Math.min(left, span.len - k);
       const off = span.off + k;
       const last = out.length > 0 ? out[out.length - 1] : null;
-      if (last !== null && last[0] === span.run.key && last[1] + last[2] === off) last[2] += n;
-      else out.push([span.run.key, off, n]);
-      left -= n;
+      if (last !== null && last[0] === span.run.key && last[1] + last[2] === off) last[2] += taken;
+      else out.push([span.run.key, off, taken]);
+      left -= taken;
     }
-    span = R.next(cursor);
+    span = rope.next(cursor);
     k = 0;
   }
   return out;
 };
 
 const cursorAt = (block, i, side) => {
-  const st = STATE.get(block);
-  const length = st.root.v;
+  const state = STATE.get(block);
+  const length = state.root.v;
   if (!Number.isInteger(i) || i < 0 || i > length) return null;
   const slot = (k) => {
-    const found = R.spanAt(st.root, true, k);
+    const found = rope.spanAt(state.root, true, k);
     return elemKey(found.span.run.key, found.span.off + (k - found.v));
   };
   if (side === 'after') return i === 0 ? HEAD : `>${slot(i - 1)}`;
   return i === length ? END : `<${slot(i)}`;
 };
 
-const positionOfSlot = (st, run, off) => {
-  const seg = segOf(st, run, off);
-  const at = R.positionOf(st, seg);
-  const k = off - seg.off;
-  return new Position(at.s + k, at.v + (seg.vis ? k : 0), seg.vis);
+const positionOfSlot = (state, run, off) => {
+  const segment = segOf(state, run, off);
+  const at = rope.positionOf(state, segment);
+  const k = off - segment.off;
+  return new Position(at.s + k, at.v + (segment.vis ? k : 0), segment.vis);
 };
 
-const spanOf = (block, run, off, len) => {
-  const st = STATE.get(block);
-  const r = runOf(st, run);
-  if (r === undefined || !r.placed || !Number.isInteger(off) || off < 0 || off >= r.len || !(len > 0)) return null;
-  const last = Math.min(off + len, r.len) - 1;
-  const a = positionOfSlot(st, r, off);
-  const b = last === off ? a : positionOfSlot(st, r, last);
+const spanOf = (block, run, off, length) => {
+  const state = STATE.get(block);
+  const record = runOf(state, run);
+  if (
+    record === undefined ||
+    !record.placed ||
+    !Number.isInteger(off) ||
+    off < 0 ||
+    off >= record.len ||
+    !(length > 0)
+  ) {
+    return null;
+  }
+  const last = Math.min(off + length, record.len) - 1;
+  const a = positionOfSlot(state, record, off);
+  const b = last === off ? a : positionOfSlot(state, record, last);
   return { index: a.v, count: b.v + (b.vis ? 1 : 0) - a.v };
 };
 
-const spansOf = (block, run, off, len) => {
-  const st = STATE.get(block);
-  const r = runOf(st, run);
-  if (r === undefined || !r.placed || !Number.isInteger(off) || off < 0 || off >= r.len || !(len > 0)) return null;
-  const end = Math.min(off + len, r.len);
+const spansOf = (block, run, off, length) => {
+  const state = STATE.get(block);
+  const record = runOf(state, run);
+  if (
+    record === undefined ||
+    !record.placed ||
+    !Number.isInteger(off) ||
+    off < 0 ||
+    off >= record.len ||
+    !(length > 0)
+  ) {
+    return null;
+  }
+  const end = Math.min(off + length, record.len);
   const out = [];
-  const { id } = r;
-  const first = segOf(st, r, off);
-  const cursor = I.seek(st.ids, keyOf(id.n, first.off));
-  for (let seg = cursor.value; seg instanceof Span && seg.run === id; I.next(cursor), seg = cursor.value) {
-    if (seg.off >= end) return out;
-    const lo = Math.max(off, seg.off);
-    const hi = Math.min(end, seg.off + seg.len);
-    if (!seg.vis || hi <= lo) continue;
-    const index = R.positionOf(st, seg).v + (lo - seg.off);
+  const { id } = record;
+  const first = segOf(state, record, off);
+  const cursor = idIndex.seek(state.ids, keyOf(id.n, first.off));
+  for (
+    let segment = cursor.value;
+    segment instanceof Span && segment.run === id;
+    idIndex.next(cursor), segment = cursor.value
+  ) {
+    if (segment.off >= end) return out;
+    const lo = Math.max(off, segment.off);
+    const hi = Math.min(end, segment.off + segment.len);
+    if (!segment.vis || hi <= lo) continue;
+    const index = rope.positionOf(state, segment).v + (lo - segment.off);
     const prev = out.length > 0 ? out[out.length - 1] : null;
     if (prev !== null && prev.index + prev.count === index) prev.count += hi - lo;
     else out.push({ index, count: hi - lo });
@@ -1058,10 +1088,10 @@ const indexOfCursor = (block, token) => {
   if (token === END) return lengthOf(block);
   const anchor = parseAnchor(token);
   if (anchor === null) return null;
-  const st = STATE.get(block);
-  const run = runOf(st, anchor.elem.run);
+  const state = STATE.get(block);
+  const run = runOf(state, anchor.elem.run);
   if (run === undefined || !run.placed || anchor.elem.offset >= run.len) return null;
-  const at = positionOfSlot(st, run, anchor.elem.offset);
+  const at = positionOfSlot(state, run, anchor.elem.offset);
   return at.v + (anchor.side === 'R' && at.vis ? 1 : 0);
 };
 
@@ -1070,37 +1100,37 @@ const anchorOrdinal = (block, token, base = null) => {
   if (token === END) return STATE.get(block).root.s;
   const { side, elem } = parseAnchor(token);
   if (isBelowBase(elem.ts, elem.origin, base)) return 0;
-  const st = STATE.get(block);
-  const run = runOf(st, elem.run);
+  const state = STATE.get(block);
+  const run = runOf(state, elem.run);
   if (run === undefined || !run.placed || elem.offset >= run.len) return null;
-  return positionOfSlot(st, run, elem.offset).s + (side === 'L' ? 0 : 1);
+  return positionOfSlot(state, run, elem.offset).s + (side === 'L' ? 0 : 1);
 };
 
 const pendingCount = (block) => {
-  const st = STATE.get(block);
-  return waiting(st, block.cuts, block.ext);
+  const state = STATE.get(block);
+  return waiting(state, block.cuts, block.ext);
 };
 
-const waiting = (st, cuts, ext) => {
-  let n = st.pendingRuns + st.pendingRegs + st.pendingMarks;
+const waiting = (state, cuts, ext) => {
+  let count = state.pendingRuns + state.pendingRegs + state.pendingMarks;
   const cutKeys = keysOf(cuts);
-  for (let i = 0; i < cutKeys.length; i++) n += cuts[cutKeys[i]].length;
+  for (let i = 0; i < cutKeys.length; i++) count += cuts[cutKeys[i]].length;
   const extKeys = keysOf(ext);
-  for (let i = 0; i < extKeys.length; i++) n += ext[extKeys[i]].length;
-  return n;
+  for (let i = 0; i < extKeys.length; i++) count += ext[extKeys[i]].length;
+  return count;
 };
 
-const arrivedSlots = (d, key, from, to) => {
-  if (d.pendingRegs === 0) return;
+const arrivedSlots = (drafted, key, from, to) => {
+  if (drafted.pendingRegs === 0) return;
   for (let off = from; off < to; off++) {
     const elem = elemKey(key, off);
-    if (C.get(d.pos, elem) !== undefined) d.pendingRegs--;
-    if (C.get(d.vals, elem) !== undefined) d.pendingRegs--;
+    if (cow.get(drafted.pos, elem) !== undefined) drafted.pendingRegs--;
+    if (cow.get(drafted.vals, elem) !== undefined) drafted.pendingRegs--;
   }
 };
 
-const arrived = (d, id) => {
-  if (d.marksIndex !== null && d.marksIndex.waits.has(id.key)) d.marksIndex = null;
+const arrived = (drafted, id) => {
+  if (drafted.marksIndex !== null && drafted.marksIndex.waits.has(id.key)) drafted.marksIndex = null;
 };
 
 const indexOf = (entry, field) => {
@@ -1111,19 +1141,23 @@ const indexOf = (entry, field) => {
 };
 
 const stats = () => {
-  const rope = R.stats();
-  return { ...counters, rehints: rope.rehints, walks: rope.walks };
+  const ropeStats = rope.stats();
+  return { ...counters, rehints: ropeStats.rehints, walks: ropeStats.walks };
 };
 
 const segmentsIn = (block, run) => {
-  const st = STATE.get(block);
-  const r = runOf(st, run);
-  if (r === undefined || !r.placed) return null;
+  const state = STATE.get(block);
+  const record = runOf(state, run);
+  if (record === undefined || !record.placed) return null;
   const out = [];
-  const { id } = r;
-  const cursor = I.seek(st.ids, keyOf(id.n, 0));
-  for (let seg = cursor.value; seg instanceof Span && seg.run === id; I.next(cursor), seg = cursor.value) {
-    out.push([seg.off, seg.len, seg.body !== null]);
+  const { id } = record;
+  const cursor = idIndex.seek(state.ids, keyOf(id.n, 0));
+  for (
+    let segment = cursor.value;
+    segment instanceof Span && segment.run === id;
+    idIndex.next(cursor), segment = cursor.value
+  ) {
+    out.push([segment.off, segment.len, segment.body !== null]);
   }
   return out;
 };
@@ -1136,11 +1170,11 @@ class State {
     this.frozen = false;
     this.base = null;
     this.root = null;
-    this.ids = I.EMPTY;
+    this.ids = idIndex.EMPTY;
     this.runCount = 0;
     this.roots = null;
     this.ownRoots = false;
-    this.pending = C.EMPTY;
+    this.pending = cow.EMPTY;
     this.pendingRuns = 0;
     // Registers (`pos`, `vals`) of elements not here, and marks switched off before they arrived: counted
     // as they come and go, so the pending work a bound reads is never walked.
@@ -1154,9 +1188,9 @@ class State {
     this.ts = 0;
     this.cuts = null;
     this.ext = null;
-    this.pos = C.EMPTY;
-    this.vals = C.EMPTY;
-    this.marks = C.EMPTY;
+    this.pos = cow.EMPTY;
+    this.vals = cow.EMPTY;
+    this.marks = cow.EMPTY;
     this.marksIndex = null;
     this.tokens = null;
     this.views = null;
@@ -1237,7 +1271,7 @@ class Token {
   }
 }
 // Whether run `id` is of the newest piece of its lineage: the runs a local insert grows.
-// The piece of run `id` written by draft `d`: a new token, once per op.
+// The piece of run `id` written by the draft `drafted`: a new token, once per op.
 // A token for every piece a version holds a run of: what its first write in pieces names.
 // The runs of piece `at`, in the order of their numbers.
 /** An empty block of a kind, under `base` — the field's floor, so the first op on it rebuilds nothing. */
@@ -1249,9 +1283,9 @@ class Token {
 const recordOf = (doc, key, tuple, owner, anchor = parseAnchor(tuple[0])) => {
   const made = parseRun(key);
   const id = intern(doc, key, made.ts, made.origin);
-  const e = anchor.elem;
-  const aId = e === null ? null : intern(doc, e.run, e.ts, e.origin);
-  const run = new Run(id, tuple[0], anchor.side, aId, e === null ? 0 : e.offset, tuple[2] ?? null, 0, owner);
+  const elem = anchor.elem;
+  const aId = elem === null ? null : intern(doc, elem.run, elem.ts, elem.origin);
+  const run = new Run(id, tuple[0], anchor.side, aId, elem === null ? 0 : elem.offset, tuple[2] ?? null, 0, owner);
   run.rle = tuple[1];
   run.len = rleLength(tuple[1]);
   return run;
@@ -1266,7 +1300,7 @@ const recordOf = (doc, key, tuple, owner, anchor = parseAnchor(tuple[0])) => {
 const SEG_MAX = 2048;
 
 let sealed = 0;
-// A span of `len` slots of run `id` at `off` after the items `out` holds, joined to the last when it
+// A span of `length` slots of run `id` at `off` after the items `out` holds, joined to the last when it
 // continues it (same run, next slot, shown alike, both alive or both gaps) and the two hold SEG_MAX
 // slots at most; a new one goes into `segs` too — a list's content past the cap in spans of SEG_MAX, a
 // text's piece whole.
@@ -1284,8 +1318,8 @@ const NONE = Object.freeze([]);
 // in the version yet), what it emits, the placed copies it makes — or, when the records are the walk's
 // own (`own`: a hydration's, shared with nothing yet), the records themselves placed in place.
 class Walk {
-  constructor(st, extra, kind, pos, copies, owned, owner) {
-    this.st = st;
+  constructor(state, extra, kind, pos, copies, owned, owner) {
+    this.st = state;
     this.extra = extra;
     this.kind = kind;
     this.pos = pos;
@@ -1295,18 +1329,18 @@ class Walk {
     this.owner = owner;
   }
 }
-// The right children of slot `off` of `r` in walk order, its continuation among them by origin (CONT).
+// The right children of slot `off` of `run` in walk order, its continuation among them by origin (CONT).
 const CONT = null;
 const ONLY_CONT = Object.freeze([CONT]);
 class Frame {
-  constructor(r, off, first, ev, starts) {
-    this.r = r;
+  constructor(run, off, first, events, starts) {
+    this.r = run;
     this.off = off;
     this.phase = 0;
     this.i = 0;
     this.rights = null;
     this.first = first;
-    this.ev = ev;
+    this.ev = events;
     this.ei = 0;
     this.starts = starts;
   }
@@ -1369,8 +1403,8 @@ const EMBED = '\uFFFC';
  */
 // The element at visible index `i`: its name, or null out of range.
 // The slot visible index `i` shows at, as a cut range.
-// The element at slot ordinal `s` of the walk.
-// Where a local insertion of `len` elements at visible index `i` goes: the anchor of a new run, or the
+// The element at slot ordinal `slot` of the walk.
+// Where a local insertion of `count` elements at visible index `i` goes: the anchor of a new run, or the
 // run of this origin to extend — one of the newest piece (`isNew`): an older run is left as it is (a
 // new run hangs after it), so what an op makes stays in the newest piece of a block written in pieces.
 // Null when `i` is out of range. Fugue's rule, read off the rope.
@@ -1378,18 +1412,18 @@ const EMBED = '\uFFFC';
 // A place in the field that survives edits around it. Null out of range.
 // Where a slot of a placed run sits: the slots and visible slots before it, and whether it shows.
 class Position {
-  constructor(s, v, vis) {
-    this.s = s;
-    this.v = v;
-    this.vis = vis;
+  constructor(slots, visible, isVisible) {
+    this.s = slots;
+    this.v = visible;
+    this.vis = isVisible;
   }
 }
 /**
- * The visible slots of `[off, off + len)` of run `run`, as the reading shows them: `{ index, count }`,
+ * The visible slots of `[off, off + length)` of run `run`, as the reading shows them: `{ index, count }`,
  * or null when the run is not placed here.
  */
 /**
- * The visible slots of `[off, off + len)` of run `run` as the reading shows them, one `{ index, count }`
+ * The visible slots of `[off, off + length)` of run `run` as the reading shows them, one `{ index, count }`
  * per stretch, merged where two meet; ascending; null when the run is not placed here.
  */
 // Where a cursor is now. Null once the slot is gone — its run not here, or dropped by a reset.

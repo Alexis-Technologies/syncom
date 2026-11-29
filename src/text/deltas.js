@@ -4,7 +4,7 @@
 // (src/text/text.js is the plugin): toDelta and applyDelta over the algebra
 // of src/text/quill.js.
 
-const S = require('./sequence.js');
+const sequence = require('./sequence.js');
 const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
 const { compose } = require('./quill.js');
 const { isRecordId, invalidId, isPlainObject, deepEqual } = require('../shape.js');
@@ -171,8 +171,8 @@ const applyDelta = async (core, id, key, delta, { actor, message, source, expect
       // attributes replace, a name at a time.
       const inserted = async (start, length, attributes) => {
         const entry = await tx.current(id);
-        const idx = entry === null ? null : S.indexOf(entry, key);
-        const have = idx === null ? {} : marksAt(idx, start, floorOf(entry.meta, key));
+        const block = entry === null ? null : sequence.indexOf(entry, key);
+        const have = block === null ? {} : marksAt(block, start, floorOf(entry.meta, key));
         const want = { ...attributes };
         for (const name of Object.keys(have)) {
           if (want[name] === undefined && name !== 'embed') want[name] = null;

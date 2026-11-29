@@ -109,9 +109,9 @@ const firestore = ({
     return out;
   };
   // What the collection holds of a document: its data, or null for none or a tombstone.
-  const held = (snap) => {
-    if (!snap.exists()) return null;
-    const data = snap.data();
+  const held = (snapshot) => {
+    if (!snapshot.exists()) return null;
+    const data = snapshot.data();
     return data[deletedField] === true ? null : strip(data);
   };
   // A stamp as the server set it — `{ seconds, nanoseconds }`, whole: milliseconds would skip or repeat the rest of a
@@ -135,14 +135,14 @@ const firestore = ({
     return (await sdk.getDocs(sdk.query(collection, byStamp, byId, cursor, page))).docs;
   };
   // A stamp the server has not set yet (the SDK's own pending write) has no position: left to the next pull.
-  const positionOf = (snap) => {
-    const stamp = stampOf(snap.data()[stampField]);
-    return stamp === null ? null : { ...stamp, id: snap.id };
+  const positionOf = (snapshot) => {
+    const stamp = stampOf(snapshot.data()[stampField]);
+    return stamp === null ? null : { ...stamp, id: snapshot.id };
   };
-  const documentOf = (snap) => {
-    const data = snap.data();
+  const documentOf = (snapshot) => {
+    const data = snapshot.data();
     if (stampOf(data[stampField]) === null) return null;
-    return data[deletedField] === true ? { id: snap.id, deleted: true } : { id: snap.id, data: strip(data) };
+    return data[deletedField] === true ? { id: snapshot.id, deleted: true } : { id: snapshot.id, data: strip(data) };
   };
   const pull =
     lookback > 0
@@ -222,7 +222,7 @@ const firestore = ({
             stream(emit) {
               const newest = sdk.query(collection, sdk.orderBy(stampField, 'desc'), sdk.limit(1));
               let isStopped = false;
-              const off = sdk.onSnapshot(
+              const unsubscribe = sdk.onSnapshot(
                 newest,
                 (snapshot) => {
                   if (snapshot.metadata?.hasPendingWrites !== true) emit('RESYNC');
@@ -234,7 +234,7 @@ const firestore = ({
               );
               return () => {
                 isStopped = true;
-                off();
+                unsubscribe();
               };
             },
           }

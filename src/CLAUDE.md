@@ -293,11 +293,11 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   the op pushes its own — `put`, `inc`, `add`/`remove` (the elements that
   came in and went out), a plugin's `change` from `apply` (a splice's cuts
   in the indices before, last first, and its insert in the indices after,
-  both read from the rope by `S.spanOf` in O(log n); a tree's moves from the
+  both read from the rope by `sequence.spanOf` in O(log n); a tree's moves from the
   fold as the op found it and as it leaves it — the nodes that moved, the
   siblings next to them, the levels that cross a cut — the node with its
   parent and the sibling before it, in the order the two readings diffed would
-  list them; a mark over its anchors' range less what a newer mark of its key holds, `S.newerRanges` — a
+  list them; a mark over its anchors' range less what a newer mark of its key holds, `sequence.newerRanges` — a
   peer's older mark changes no character a newer one decides) — and marks the field `covered`;
   `changesOf` completes the rest from
   `delta` as a `reset` with a copy of the value, or an `unset`; `delete` and

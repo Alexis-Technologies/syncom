@@ -82,7 +82,7 @@ const sleep = (ms, signal) =>
     signal?.addEventListener?.('abort', done, { once: true });
   });
 
-const keyOf = (topic, n) => JSON.stringify([topic, n]);
+const keyOf = (topic, entryNumber) => JSON.stringify([topic, entryNumber]);
 
 const requireTopic = (topic, where) => {
   if (typeof topic !== 'string' || topic.length === 0) {
@@ -177,15 +177,15 @@ const mongoSharedLog = ({
   };
 
   // A number whose entry failed or moved: a tombstone, so a reader passes it without a word (best effort).
-  const tombstone = async (topic, n) => {
+  const tombstone = async (topic, entryNumber) => {
     try {
       await entries.replaceOne(
-        { _id: keyOf(topic, n) },
-        { _id: keyOf(topic, n), topic, n, v: null, hole: true, at: new Date() },
+        { _id: keyOf(topic, entryNumber) },
+        { _id: keyOf(topic, entryNumber), topic, n: entryNumber, v: null, hole: true, at: new Date() },
         { upsert: true },
       );
     } catch (error) {
-      logger?.warn?.({ event: 'shared.tombstone.failed', topic, n, err: error });
+      logger?.warn?.({ event: 'shared.tombstone.failed', topic, n: entryNumber, err: error });
     }
   };
 
@@ -193,38 +193,45 @@ const mongoSharedLog = ({
     requireTopic(topic, 'mongoSharedLog.append');
     if (isClosed) throw coded('The shared log is closed', 503);
     const text = toText(value);
-    const h = toHeaders(options.headers);
+    const headers = toHeaders(options.headers);
     await ensure();
     let numbered = null;
     for (let attempt = 1; ; attempt++) {
       const startedMs = Date.now();
       numbered = await number(topic);
-      const { n } = numbered;
+      const { n: entryNumber } = numbered;
       try {
-        await entries.insertOne({ _id: keyOf(topic, n), topic, n, v: text, h, at: new Date() });
+        await entries.insertOne({
+          _id: keyOf(topic, entryNumber),
+          topic,
+          n: entryNumber,
+          v: text,
+          h: headers,
+          at: new Date(),
+        });
       } catch (error) {
         // The number is out and its entry never comes: marked, so no reader waits the gap out for it.
-        await tombstone(topic, n);
+        await tombstone(topic, entryNumber);
         throw error;
       }
       // Landed within the gap a reader waits: no reader passed the number.
       if (Date.now() - startedMs < gapTimeout) break;
       // Slower than the gap: a live reader may have passed the number as a hole — the entry moves to a fresh one.
-      await tombstone(topic, n);
+      await tombstone(topic, entryNumber);
       if (attempt >= MAX_RENUMBER) {
         throw coded(`mongoSharedLog.append: ${attempt} inserts slower than gapTimeout (${gapTimeout} ms)`, 503);
       }
     }
-    const { n, epoch, first } = numbered;
+    const { n: entryNumber, epoch, first } = numbered;
     if (maxEntries !== undefined && (trimmed === null || trimmed.has(topic))) {
       const count = (appends.get(topic) ?? 0) + 1;
       appends.set(topic, count % TRIM_EVERY);
-      const floor = n - maxEntries + 1;
+      const floor = entryNumber - maxEntries + 1;
       if (count % TRIM_EVERY === 0 && floor > first) await trimTo(topic, floor);
     }
     const tail = tails.get(topic);
     if (tail !== undefined) tail.wake();
-    return `${epoch}.${n}`;
+    return `${epoch}.${entryNumber}`;
   };
 
   const parseId = (text) => (typeof text === 'string' && LOG_ID.test(text) ? text : null);
@@ -374,11 +381,11 @@ const mongoSharedLog = ({
         const id = parseId(after);
         if (id === null) throw coded('Malformed event id', 400);
         const dot = id.lastIndexOf('.');
-        const n = Number(id.slice(dot + 1));
+        const entryNumber = Number(id.slice(dot + 1));
         if (epoch === null || id.slice(0, dot) !== epoch) throw coded('Event id belongs to another log', 410);
-        if (n >= head.next) throw coded('Event id is beyond the end of the log', 400);
-        if (n + 1 < head.first) throw coded('Event history was trimmed past this id', 410);
-        position = n + 1;
+        if (entryNumber >= head.next) throw coded('Event id is beyond the end of the log', 400);
+        if (entryNumber + 1 < head.first) throw coded('Event history was trimmed past this id', 410);
+        position = entryNumber + 1;
       } else position = from === 'earliest' ? (head?.first ?? 1) : (head?.next ?? 1);
       const tail = tailOf(topic);
       tail.enter();

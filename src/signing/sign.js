@@ -62,13 +62,13 @@ const weakKey = (value) => {
   // 43 base64url characters: 258 bits, the 32 bytes of the key and two zero bits.
   const bytes = [];
   let bits = 0;
-  let acc = 0;
+  let bitBuffer = 0;
   for (let i = 0; i < value.length; i++) {
-    acc = (acc << 6) | B64[value.charCodeAt(i)];
+    bitBuffer = (bitBuffer << 6) | B64[value.charCodeAt(i)];
     bits += 6;
     if (bits >= 8) {
       bits -= 8;
-      bytes.push((acc >> bits) & 0xff);
+      bytes.push((bitBuffer >> bits) & 0xff);
     }
   }
   bytes[31] &= 0x7f;

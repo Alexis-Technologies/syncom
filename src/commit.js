@@ -134,14 +134,14 @@ const expectation = async (core, id, current, expect) => {
 };
 
 // beforeWrite may hand back the data a write or set should carry instead.
-const replaced = async (core, type, payload, ctx) => {
-  const replacement = await core.hook('beforeWrite', ctx);
+const replaced = async (core, type, payload, context) => {
+  const replacement = await core.hook('beforeWrite', context);
   if (replacement === undefined) return payload;
   if (type !== 'write' && type !== 'set') {
     throw new ArgumentError('beforeWrite may only replace data for write and set');
   }
   if (!isPlainObject(replacement)) throw new ArgumentError('beforeWrite must return a plain object or undefined');
-  ctx.data = replacement;
+  context.data = replacement;
   return { ...payload, data: replacement };
 };
 
@@ -172,12 +172,12 @@ const sealedData = (type, id, payload, current) => {
   throw new SyncomError(`Record ${id} is encrypted; ${type} needs a replicated record`, { code: 'ALX_ERR_ENCRYPTED' });
 };
 
-const commitSealed = async (core, type, id, payload, current, ctx, source) => {
+const commitSealed = async (core, type, id, payload, current, context, source) => {
   const data = sealedData(type, id, payload, current);
   if (data === null) await unseal(core, id);
   else await seal(core, id, data);
   try {
-    if (core.hooks.afterWrite !== null) await core.hook('afterWrite', ctx, null);
+    if (core.hooks.afterWrite !== null) await core.hook('afterWrite', context, null);
   } finally {
     core.refresh(id, data, data === null ? {} : { ...data }, source);
   }
@@ -376,7 +376,7 @@ const assertUnique = async (core, id, entry) => {
 // throw leaves nothing durable. An `inc`, `add` or `remove` is checked but
 // carries no data to fold. Returns `{ entry, delta }`, or null for an op that
 // changes nothing.
-const validateLocal = async (core, op, current, visible, ctx, unchecked = false) => {
+const validateLocal = async (core, op, current, visible, context, unchecked = false) => {
   const { id, type } = op;
   const applied = applyLocal(core, op, current);
   if (applied === null) return null;
@@ -393,7 +393,7 @@ const validateLocal = async (core, op, current, visible, ctx, unchecked = false)
       const validated = unproject(def, output, entry.data.$type);
       if (type === 'write') op.data = validated;
       else op.data = foldSet(op.data, validated, visible ? project(def, id, await core.view(id, current)) : {});
-      if (ctx !== null) ctx.data = op.data;
+      if (context !== null) context.data = op.data;
       const again = applyLocal(core, op, current);
       if (again === null) return null;
       ({ entry, delta, changes } = again);
@@ -525,17 +525,17 @@ const land = async (core, op, entry, { ticket, position }) => {
 // `entry` null: an op that kept nothing of the record (no `commit` listener
 // when it was made) — no commit event for it.
 // Done at once without an afterWrite hook — a promise only with one.
-const announce = (core, op, entry, delta, ctx, source, via, committed = null, changes = [], refresh = true) => {
+const announce = (core, op, entry, delta, context, source, via, committed = null, changes = [], refresh = true) => {
   if (core.hooks.afterWrite === null) {
     announced(core, op, entry, delta, source, via, committed, changes, refresh);
     return undefined;
   }
-  return afterWritten(core, op, entry, delta, ctx, source, via, committed, changes, refresh);
+  return afterWritten(core, op, entry, delta, context, source, via, committed, changes, refresh);
 };
 
-const afterWritten = async (core, op, entry, delta, ctx, source, via, committed, changes, refresh) => {
+const afterWritten = async (core, op, entry, delta, context, source, via, committed, changes, refresh) => {
   try {
-    await core.hook('afterWrite', ctx, op);
+    await core.hook('afterWrite', context, op);
   } finally {
     announced(core, op, entry, delta, source, via, committed, changes, refresh);
   }
@@ -725,7 +725,7 @@ const visibleOf = (core, current, when) =>
 
 const prepare = async (core, type, id, payload, options) => {
   const { source = null, via = null, from = null, encrypted = false, actor, expect = null, message } = options;
-  const msg = messageArg(message);
+  const opMessage = messageArg(message);
   const current = await core.current(id);
   if (expect === ABSENT && current && (current.encrypted || isAlive(current))) {
     throw new SyncomError(`Record ${id} exists already`, {
@@ -757,28 +757,28 @@ const prepare = async (core, type, id, payload, options) => {
   // An actor function is awaited; a given actor, or none, is read at once.
   let who = core.actorOf(actor);
   if (who !== null && typeof who === 'object') who = await who;
-  const ctx = isHooked
+  const context = isHooked
     ? { type, id, ...payload, current: visible, encrypted: sealed, source, via, from, v: core.version, actor: who }
     : null;
-  if (beforeWrite !== null) payload = await replaced(core, type, payload, ctx);
-  if (sealed) return { op: await commitSealed(core, type, id, payload, current, ctx, source), sealed: true };
-  const op = opOf(core, type, id, payload, current, visible, who, from, msg, ctx);
+  if (beforeWrite !== null) payload = await replaced(core, type, payload, context);
+  if (sealed) return { op: await commitSealed(core, type, id, payload, current, context, source), sealed: true };
+  const op = opOf(core, type, id, payload, current, visible, who, from, opMessage, context);
   if (op === null) return { op: null };
-  const applied = await validateLocal(core, op, current, visible, ctx, options[UNCHECKED] === true);
+  const applied = await validateLocal(core, op, current, visible, context, options[UNCHECKED] === true);
   if (applied === null) return { op: null };
-  return prepared(core, op, applied, current, ctx, source, via);
+  return prepared(core, op, applied, current, context, source, via);
 };
 
 // The op a local write makes, before it is applied: a write's or a set's
 // keys checked and its `$type` kept, the op stamped, scoped and resolved —
 // null when it writes nothing.
-const opOf = (core, type, id, payload, current, visible, who, from, msg, ctx) => {
+const opOf = (core, type, id, payload, current, visible, who, from, opMessage, context) => {
   if (type === 'write' || type === 'set') {
     // Every key a field name or a path of them: a key that is neither would
     // be left out of the op without a word.
     for (const key of Object.keys(payload.data ?? {})) fieldName(type === 'write' ? 'set' : 'update', key);
     const data = sameType(type, id, payload.data, visible);
-    if (ctx !== null) ctx.data = data;
+    if (context !== null) context.data = data;
     payload = { ...payload, data };
     // A set that makes a record says what version the record is of, as the `version` op carrying its fields: a
     // field op moves no version, and one read off "the first op the record saw" would differ with the order the
@@ -797,11 +797,11 @@ const opOf = (core, type, id, payload, current, visible, who, from, msg, ctx) =>
     // collection's (a collection's export, its events), as a reset does.
     for (const key of Object.keys(payload.data)) fieldName('delete', key);
     const data = sameType('write', id, payload.data, visibleOf(core, current, true));
-    if (ctx !== null) ctx.data = data;
+    if (context !== null) context.data = data;
     payload = { ...payload, data };
   }
   const op = prepareOp(core, type, id, payload, current, who, from);
-  if (msg !== undefined) op.msg = msg;
+  if (opMessage !== undefined) op.msg = opMessage;
   // A plugin's op that resolved to nothing — a tree move to where the node
   // already is — writes nothing.
   if (op.value === null && core.plugins.byType[type] !== undefined) return null;
@@ -811,7 +811,7 @@ const opOf = (core, type, id, payload, current, visible, who, from, msg, ctx) =>
 };
 
 // What `prepare` hands on once the op is applied (and validated).
-const prepared = (core, op, applied, current, ctx, source, via) => {
+const prepared = (core, op, applied, current, context, source, via) => {
   // The data a beforeWrite hook or a validator handed back, as the op
   // carries it: never deeper than a peer takes.
   if (op.data !== undefined && !nestsWithin(op.data, MAX_WIRE_DEPTH)) {
@@ -827,7 +827,7 @@ const prepared = (core, op, applied, current, ctx, source, via) => {
   // paths apart, as the entry holds them — what an undo takes a step back by.
   const before = previous !== null && isAlive(previous) ? previous.data : null;
   const { entry, delta, changes } = applied;
-  return { op, entry, delta, changes, ctx, source, via, before, previous };
+  return { op, entry, delta, changes, ctx: context, source, via, before, previous };
 };
 
 const NOOP = () => {};
@@ -857,10 +857,10 @@ const signAll = async (core, ops, count) => {
  */
 const commitAtOnce = (core, type, id, payload, options, current, answer, tally) => {
   const { source = null, via = null, from = null, actor, message } = options;
-  const msg = messageArg(message);
+  const opMessage = messageArg(message);
   payload = copyPayload(payload);
   const visible = visibleOf(core, current, type === 'write' || type === 'set');
-  const op = opOf(core, type, id, payload, current, visible, core.actorOf(actor), from, msg, null);
+  const op = opOf(core, type, id, payload, current, visible, core.actorOf(actor), from, opMessage, null);
   if (op === null) return Promise.resolve(answer ? null : undefined);
   const applied = applyLocal(core, op, current);
   if (applied === null) return Promise.resolve(answer ? null : undefined);
@@ -999,12 +999,12 @@ const commitLocal = async (core, type, id, payload, options) => {
   const made = await prepare(core, type, id, payload, options);
   const { op } = made;
   if (op === null || op === undefined || op === MISMATCH || made.sealed === true) return outcome(op);
-  const { entry, delta, changes, ctx, source, via, before, previous } = made;
+  const { entry, delta, changes, ctx: context, source, via, before, previous } = made;
   const issued = await issue(core, op, entry);
   const done = core.landing(async () => {
     const seq = await land(core, op, entry, issued);
     try {
-      await announce(core, op, entry, delta, ctx, source, via, { seq, before, previous, txn: seq }, changes);
+      await announce(core, op, entry, delta, context, source, via, { seq, before, previous, txn: seq }, changes);
     } finally {
       // Committed whatever an afterWrite hook did: its turn is announced — built
       // only while something listens (`transacted` says nothing otherwise).
@@ -1093,7 +1093,7 @@ const tracedPrepare = async (core, type, id, payload, options) => {
 };
 
 const transact = async (core, fn, { actor, source = null, message } = {}) => {
-  const msg = messageArg(message);
+  const opMessage = messageArg(message);
   const items = [];
   const touched = new Map();
   const reserved = new Map();
@@ -1201,7 +1201,7 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
         code: 'ALX_ERR_ENCRYPTED',
       });
     }
-    const given = { ...options, source, message: msg };
+    const given = { ...options, source, message: opMessage };
     if (given.actor === undefined) given.actor = actor;
     // A record an older schema version wrote is migrated first, here (migrate() for one record, the schema
     // plugin's): a `version` op at this version carrying what the lens changed, the fields of another kind it
@@ -1232,16 +1232,16 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
         code: 'ALX_ERR_ENCRYPTED',
       });
     }
-    if (msg !== undefined) op.msg = msg;
+    if (opMessage !== undefined) op.msg = opMessage;
     assignScope(tx, op, () => scopeData(type, {}, current));
     // The hooks' context for an edit made elsewhere, already resolved: the
     // record as it reads now, the op's payload as it travels (`value`), a
     // splice's `content`; no `index`/`count` — the edit was made over the
     // handle's reading, which may have moved (`resolved: true` says so).
-    let ctx = null;
+    let context = null;
     if (core.hooks.beforeWrite !== null || core.hooks.afterWrite !== null) {
       const visible = current !== null && isAlive(current) ? compose(current, core.plugins) : null;
-      ctx = {
+      context = {
         type,
         id,
         key: op.key,
@@ -1255,16 +1255,16 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
         v: core.version,
         actor: op.actor ?? null,
       };
-      if (type === 'splice' && typeof op.value?.content === 'string') ctx.content = op.value.content;
+      if (type === 'splice' && typeof op.value?.content === 'string') context.content = op.value.content;
     }
     // beforeWrite may refuse a keystroke as it would a call; it replaces no data here.
-    if (core.hooks.beforeWrite !== null) await core.hook('beforeWrite', ctx);
+    if (core.hooks.beforeWrite !== null) await core.hook('beforeWrite', context);
     const applied =
       made !== undefined && isSameEntry(made.from, current) && !validates(core, made.entry, type)
         ? made
-        : await validateLocal(tx, op, current, null, ctx);
+        : await validateLocal(tx, op, current, null, context);
     if (applied === null) return null;
-    return join(prepared(tx, op, applied, current, ctx, source, null));
+    return join(prepared(tx, op, applied, current, context, source, null));
   };
   tx.commit = commitIn;
   tx.write = (type, id, payload, options) => commitIn(type, id, payload, options).then(NOOP);
@@ -1331,19 +1331,28 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     // caller's, once.
     let failed = null;
     for (let i = 0; i < count; i++) {
-      const { op, entry, ctx, before, previous } = items[i];
+      const { op, entry, ctx: context, before, previous } = items[i];
       const isLast = newestOf.get(op.id) === i;
       const committed = { seq: positions[i], before, previous, txn: positions[0] };
       const delta = isLast ? deltas.get(op.id) : null;
       try {
-        await announce(core, op, entry, delta, ctx, source, null, committed, items[i].changes, isLast);
+        await announce(core, op, entry, delta, context, source, null, committed, items[i].changes, isLast);
       } catch (error) {
         failed ??= error;
       }
       if (listening) tagged(op, items[i].changes, changes);
     }
     const eventId = core.log.formatId(to);
-    transacted(core, { local: true, via: null, source, message: msg ?? null, ops, changes, entries: touched, eventId });
+    transacted(core, {
+      local: true,
+      via: null,
+      source,
+      message: opMessage ?? null,
+      ops,
+      changes,
+      entries: touched,
+      eventId,
+    });
     if (failed !== null) throw failed;
   });
   return { result, done, ops: items.length };

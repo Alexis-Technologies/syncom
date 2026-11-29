@@ -147,9 +147,9 @@ const containMethod = (given, name) => {
   const method = given[name];
   if (typeof method !== 'function') return noop;
   // Four arguments: the widest method's (`recordCommit(type, result, elapsed, path)`).
-  return (a, b, c, d) => {
+  return (first, second, third, fourth) => {
     try {
-      return method.call(given, a, b, c, d);
+      return method.call(given, first, second, third, fourth);
     } catch {
       // A writer that throws records nothing; the write goes on.
       return undefined;

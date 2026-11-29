@@ -44,7 +44,7 @@ const CORRUPT = 'corrupt';
 const JOURNAL = '.jsonl';
 const INDEX = 'index.json';
 
-const pad = (n) => `${n}`.padStart(10, '0');
+const pad = (seq) => `${seq}`.padStart(10, '0');
 const segmentName = (from) => `seg-${pad(from)}.json`;
 
 const parseJson = (text) => {
@@ -196,8 +196,8 @@ const readSegment = (text) => {
   if (text.length - cut - 1 > TRAILER_MAX) return ALTERED;
   const trailer = parseJson(text.slice(cut + 1));
   if (trailer === null) return MALFORMED;
-  const { lines: count, to, c } = trailer;
-  if (!Number.isSafeInteger(count) || !Number.isSafeInteger(to) || typeof c !== 'string') return ALTERED;
+  const { lines: count, to, c: checksum } = trailer;
+  if (!Number.isSafeInteger(count) || !Number.isSafeInteger(to) || typeof checksum !== 'string') return ALTERED;
   const lines = text.slice(0, cut).split('\n');
   if (lines.length !== count) return ALTERED;
   let sums = '';
@@ -208,7 +208,7 @@ const readSegment = (text) => {
     sums += checksumOf(lines[i]);
     for (let k = 0; k < read.entries.length; k++) entries.push(read.entries[k]);
   }
-  if (crc32(sums) !== c || entries.length === 0 || entries[entries.length - 1].seq !== to) return ALTERED;
+  if (crc32(sums) !== checksum || entries.length === 0 || entries[entries.length - 1].seq !== to) return ALTERED;
   return { entries, reason: null };
 };
 

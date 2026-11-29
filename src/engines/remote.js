@@ -591,9 +591,9 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
     });
   const value = async (body) => (await ask(body)).ok;
 
-  const openDb = (p, h) => {
+  const openDb = (path, handle) => {
     const method = (store, methodName) => {
-      return (...args) => value({ h, store, method: methodName, args });
+      return (...args) => value({ h: handle, store, method: methodName, args });
     };
     const kv = {
       get: method('kv', 'get'),
@@ -607,12 +607,13 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       get: method('records', 'get'),
       raw: method('records', 'raw'),
       has: method('records', 'has'),
-      getMany: async (ids) => new Map(await value({ h, store: 'records', method: 'getMany', args: [ids] })),
+      getMany: async (ids) => new Map(await value({ h: handle, store: 'records', method: 'getMany', args: [ids] })),
       ids: method('records', 'ids'),
     };
     const pieces = {
       get: method('pieces', 'get'),
-      getMany: async (id, names) => new Map(await value({ h, store: 'pieces', method: 'getMany', args: [id, names] })),
+      getMany: async (id, names) =>
+        new Map(await value({ h: handle, store: 'pieces', method: 'getMany', args: [id, names] })),
       remove: method('pieces', 'remove'),
     };
     const copies = {
@@ -635,7 +636,7 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
     // The log store's getters are read at once by the OpLog: the last state the served side answered with.
     let state = { journaled: false, sealedTo: null, open: 0, segments: [], corrupt: 0, health: null };
     const logCall = async (methodName, args) => {
-      const answer = await ask({ h, store: 'log', method: methodName, args });
+      const answer = await ask({ h: handle, store: 'log', method: methodName, args });
       if (answer.log !== undefined) state = answer.log;
       return answer.ok;
     };
@@ -687,15 +688,15 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       },
     };
     const db = {
-      path: p,
+      path,
       capabilities,
       kv,
       records,
       pieces,
       copies,
       log,
-      write: (batch) => value({ h, store: 'write', args: [batch] }),
-      close: () => value({ h, close: true }),
+      write: (batch) => value({ h: handle, store: 'write', args: [batch] }),
+      close: () => value({ h: handle, close: true }),
     };
     if (blobs !== undefined) db.blobs = blobs;
     if (capabilities.changeStream) {
@@ -712,10 +713,10 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
             since: Date.now(),
             timer: null,
           });
-          send({ id, h, subscribe: true });
+          send({ id, h: handle, subscribe: true });
           return () => {
             listeners.delete(id);
-            value({ h, unsubscribe: id }).catch(() => {});
+            value({ h: handle, unsubscribe: id }).catch(() => {});
           };
         },
       };
@@ -724,7 +725,7 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       // A signal is this side's and crosses no port: the wait is cut short here, the lease let go of if it came after.
       db.lock = async ({ onLost = null, signal = null, ...options }) => {
         if (signal?.aborted) throw signal.reason;
-        const { id: lockId, gen, expiresAt } = await value({ h, lock: options });
+        const { id: lockId, gen, expiresAt } = await value({ h: handle, lock: options });
         if (onLost !== null) losses.set(lockId, onLost);
         return {
           gen,
@@ -737,7 +738,7 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
           async release() {
             losses.delete(lockId);
             leaseListeners.delete(lockId);
-            await value({ h, release: lockId });
+            await value({ h: handle, release: lockId });
           },
         };
       };

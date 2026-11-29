@@ -40,8 +40,8 @@ const runHook = async (hooks, name, ...args) => {
 
 const notify = (emitter, logger, event, ...args) => {
   if (emitter.listenerCount(event) === 0) return;
-  emitter.dispatch(event, args, (err) => {
-    logger.warn({ event: 'listener.error', name: event, err });
+  emitter.dispatch(event, args, (error) => {
+    logger.warn({ event: 'listener.error', name: event, err: error });
   });
 };
 

@@ -98,7 +98,7 @@ const expand = (delta, view, kindAt) => {
   const sets = {};
   let setting = 0;
   const named = new Map();
-  const ctx = {
+  const context = {
     calls,
     kindAt,
     current: (field) => valueAt(view, field),
@@ -116,7 +116,7 @@ const expand = (delta, view, kindAt) => {
   };
   for (const op of Object.keys(delta)) {
     if (!Object.hasOwn(HANDLERS, op)) throw new ArgumentError(`update(): unknown operator ${op}`);
-    HANDLERS[op](ctx, delta[op]);
+    HANDLERS[op](context, delta[op]);
   }
   if (setting > 0) calls.push(['update', sets]);
   return calls;
@@ -148,125 +148,125 @@ const addedTo = (array, elements) => {
 
 // `$addToSet`/`$pull`: `add()`/`remove()` on a set or an absent field; a register's array rewritten whole, last
 // writer wins, membership by canonical text.
-const setOp = (ctx, op, given) => {
+const setOp = (context, op, given) => {
   const fields = object(op, given);
   for (const field of Object.keys(fields)) {
     fieldName('update', field);
-    ctx.claim(op, field);
+    context.claim(op, field);
     const elements = elementsOf(op, fields[field], op === '$pull' ? '$in' : '$each');
-    const array = ctx.current(field);
-    if (ctx.kindAt(field) === 'register' && Array.isArray(array)) {
+    const array = context.current(field);
+    if (context.kindAt(field) === 'register' && Array.isArray(array)) {
       const next = op === '$pull' ? pulledFrom(array, elements) : addedTo(array, elements);
-      if (next.length !== array.length) ctx.set(field, next);
-    } else ctx.calls.push([op === '$pull' ? 'remove' : 'add', field, elements]);
+      if (next.length !== array.length) context.set(field, next);
+    } else context.calls.push([op === '$pull' ? 'remove' : 'add', field, elements]);
   }
 };
 
 // `$min`/`$max`: a set only where the comparison holds.
-const minMax = (ctx, op, given) => {
+const minMax = (context, op, given) => {
   const fields = object(op, given);
   for (const field of Object.keys(fields)) {
     fieldName('update', field);
-    ctx.claim(op, field);
+    context.claim(op, field);
     const value = jsonValue('update', fields[field]);
-    if (better(op, ctx.current(field), value)) ctx.set(field, value);
+    if (better(op, context.current(field), value)) context.set(field, value);
   }
 };
 
 // Each operator as a function over the expansion's context — `{ calls, kindAt, current, set, claim }` — and what the
 // delta gives it, in the order the delta names them.
 const HANDLERS = {
-  $set(ctx, given) {
+  $set(context, given) {
     const fields = object('$set', given);
     for (const field of Object.keys(fields)) {
       fieldName('update', field);
-      ctx.claim('$set', field);
-      ctx.set(field, jsonValue('update', fields[field]));
+      context.claim('$set', field);
+      context.set(field, jsonValue('update', fields[field]));
     }
   },
-  $unset(ctx, given) {
+  $unset(context, given) {
     const names = Array.isArray(given) || typeof given === 'string' ? given : Object.keys(object('$unset', given));
     const unset = fieldNames('update', names);
-    for (let i = 0; i < unset.length; i++) ctx.claim('$unset', unset[i]);
-    ctx.calls.push(['unset', unset]);
+    for (let i = 0; i < unset.length; i++) context.claim('$unset', unset[i]);
+    context.calls.push(['unset', unset]);
   },
-  $inc(ctx, given) {
+  $inc(context, given) {
     const fields = object('$inc', given);
     for (const field of Object.keys(fields)) {
       fieldName('update', field);
-      ctx.claim('$inc', field);
+      context.claim('$inc', field);
       if (!Number.isFinite(fields[field])) throw new ArgumentError('update(): $inc takes finite numbers');
-      ctx.calls.push(['inc', field, fields[field]]);
+      context.calls.push(['inc', field, fields[field]]);
     }
   },
-  $addToSet(ctx, given) {
-    setOp(ctx, '$addToSet', given);
+  $addToSet(context, given) {
+    setOp(context, '$addToSet', given);
   },
-  $pull(ctx, given) {
-    setOp(ctx, '$pull', given);
+  $pull(context, given) {
+    setOp(context, '$pull', given);
   },
   // `$push`: `push()` on a list or a text (a string); a register's array, or an absent field, rewritten as an array.
-  $push(ctx, given) {
+  $push(context, given) {
     const fields = object('$push', given);
     for (const field of Object.keys(fields)) {
       fieldName('update', field);
-      ctx.claim('$push', field);
-      const kind = ctx.kindAt(field);
+      context.claim('$push', field);
+      const kind = context.kindAt(field);
       const value = fields[field];
-      if (kind === 'text') ctx.calls.push(['push', field, jsonValue('update', value)]);
+      if (kind === 'text') context.calls.push(['push', field, jsonValue('update', value)]);
       else {
         const elements = elementsOf('$push', value, '$each');
-        if (kind === 'list') ctx.calls.push(['push', field, elements]);
+        if (kind === 'list') context.calls.push(['push', field, elements]);
         else if (kind === 'register' || kind === undefined) {
-          const array = ctx.current(field);
+          const array = context.current(field);
           const next = Array.isArray(array) ? array.slice() : [];
           for (let i = 0; i < elements.length; i++) next.push(elements[i]);
-          ctx.set(field, next);
-        } else ctx.calls.push(['push', field, elements]);
+          context.set(field, next);
+        } else context.calls.push(['push', field, elements]);
       }
     }
   },
   // `$pop`: a `splice()` of a list's end, a register's array rewritten without it.
-  $pop(ctx, given) {
+  $pop(context, given) {
     const fields = object('$pop', given);
     for (const field of Object.keys(fields)) {
       fieldName('update', field);
-      ctx.claim('$pop', field);
+      context.claim('$pop', field);
       const side = fields[field];
       if (side !== 1 && side !== -1) throw new ArgumentError('update(): $pop takes 1 (the last) or -1 (the first)');
-      const array = ctx.current(field);
+      const array = context.current(field);
       if (!Array.isArray(array) || array.length === 0) continue;
-      if (ctx.kindAt(field) === 'list') ctx.calls.push(['splice', field, side === 1 ? array.length - 1 : 0, 1]);
-      else ctx.set(field, side === 1 ? array.slice(0, -1) : array.slice(1));
+      if (context.kindAt(field) === 'list') context.calls.push(['splice', field, side === 1 ? array.length - 1 : 0, 1]);
+      else context.set(field, side === 1 ? array.slice(0, -1) : array.slice(1));
     }
   },
-  $min(ctx, given) {
-    minMax(ctx, '$min', given);
+  $min(context, given) {
+    minMax(context, '$min', given);
   },
-  $max(ctx, given) {
-    minMax(ctx, '$max', given);
+  $max(context, given) {
+    minMax(context, '$max', given);
   },
   // `$rename`: an unset and a set, of a register alone (a counter, a set, a list, a text or a tree is not a register
   // renamed: what `to` would hold is the reading, not the field); a field that is not there renames nothing.
-  $rename(ctx, given) {
+  $rename(context, given) {
     const fields = object('$rename', given);
     const names = [];
     for (const field of Object.keys(fields)) {
       fieldName('update', field);
-      ctx.claim('$rename', field);
+      context.claim('$rename', field);
       const to = fields[field];
       fieldName('update', to);
-      ctx.claim('$rename', to);
-      const kind = ctx.kindAt(field);
+      context.claim('$rename', to);
+      const kind = context.kindAt(field);
       if (kind !== undefined && kind !== 'register') {
         throw new ArgumentError(`update(): $rename takes a register (${field} holds a ${kind})`);
       }
-      const value = ctx.current(field);
+      const value = context.current(field);
       if (value === undefined) continue;
       names.push(field);
-      ctx.set(to, value);
+      context.set(to, value);
     }
-    if (names.length > 0) ctx.calls.push(['unset', names]);
+    if (names.length > 0) context.calls.push(['unset', names]);
   },
 };
 

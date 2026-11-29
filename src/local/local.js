@@ -93,8 +93,8 @@ class LocalStore {
       for (const fn of observers) {
         try {
           fn(value);
-        } catch (err) {
-          this.#logger?.warn?.({ event: 'listener.error', name: 'local', key: full, err });
+        } catch (error) {
+          this.#logger?.warn?.({ event: 'listener.error', name: 'local', key: full, err: error });
         }
       }
     }

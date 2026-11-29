@@ -367,8 +367,8 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   // textblock each, inline content alone — or null for any other.
   const deltaOfSteps = (trs) => {
     let delta = null;
-    for (let t = 0; t < trs.length; t++) {
-      const tr = trs[t];
+    for (let index = 0; index < trs.length; index++) {
+      const tr = trs[index];
       if (!tr.docChanged) continue;
       if (tr.getMeta(key) !== undefined) return null;
       for (let i = 0; i < tr.steps.length; i++) {

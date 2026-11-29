@@ -25,7 +25,7 @@ const { SyncomError, ArgumentError } = require('../errors.js');
 const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
 const { isRecordId, invalidId, isPlainObject, asJson, deepEqual } = require('../shape.js');
 const { floorOf } = require('../vector.js');
-const S = require('./sequence.js');
+const sequence = require('./sequence.js');
 const { coalesce, prepends, render, blockOf, marksAt, markerArgs, extentKey } = require('./kind.js');
 const { toDelta, isDeltaOp } = require('./deltas.js');
 const { typedSpans } = require('./methods.js');
@@ -451,7 +451,7 @@ class TextHandle extends Emitter {
     made.delta = applied.delta;
     made.changes = applied.changes.slice();
     // The run's next offset, where a writer reserved it, moves by what came before (HANDLE-4).
-    const run = S.runKey(last.ts, last.origin);
+    const run = sequence.runKey(last.ts, last.origin);
     const runs = editing.extents.get(extentKey(this.id, this.field));
     const end = runs === undefined ? undefined : runs.get(run);
     if (end !== undefined) runs.set(run, end + op.value.content.length);
@@ -464,8 +464,8 @@ class TextHandle extends Emitter {
   // that grew over it — replaced by `attributes`, a name at a time.
   #styled(start, length, attributes) {
     const entry = this.#overlay;
-    const idx = S.indexOf(entry, this.field);
-    const have = idx === null ? {} : marksAt(idx, start, floorOf(entry.meta, this.field));
+    const block = sequence.indexOf(entry, this.field);
+    const have = block === null ? {} : marksAt(block, start, floorOf(entry.meta, this.field));
     const want = { ...attributes };
     for (const name of Object.keys(have)) {
       if (want[name] === undefined && name !== 'embed') want[name] = null;

@@ -250,6 +250,7 @@
     {
       "files": ["src/**"],
       "rules": {
+        "id-length": ["error", { "min": 2, "exceptions": ["i", "j", "k", "x", "y", "a", "b"], "properties": "never" }],
         "no-restricted-properties": [
           "error",
           {
@@ -262,8 +263,7 @@
           },
           {
             "property": "find",
-            "allowObjects": ["T", "SL"],
-            "message": "src/: a loop (T and SL are the rope and plist modules)"
+            "message": "src/: a loop (procedural style; see CONTRIBUTING)"
           },
           {
             "property": "findIndex",
@@ -322,6 +322,12 @@
         "unicorn/prefer-add-event-listener": "off"
       },
       "plugins": ["unicorn"]
+    },
+    {
+      "files": ["src/crypto/sha256.js", "src/crc32.js", "src/crc32.browser.js"],
+      "rules": {
+        "id-length": "off"
+      }
     },
     {
       "files": ["src/**/tests/**", "src/**/*.test.*", "src/**/*.spec.*"],

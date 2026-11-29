@@ -19,10 +19,10 @@ const NOT_FOUND = 'NotFoundError';
 
 // The handlers are properties, not listeners: the `indexedDB` handed in is duck-typed, and its requests and
 // transactions may have the `on…` properties alone (tests/idb.test.js hands in such a factory).
-const request = (req) =>
+const request = (idbRequest) =>
   new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    idbRequest.onsuccess = () => resolve(idbRequest.result);
+    idbRequest.onerror = () => reject(idbRequest.error);
   });
 
 const completion = (tx) =>
@@ -49,15 +49,15 @@ const createIdbFsi = ({ name: databaseName = 'syncom', store = 'files', indexedD
 
   const open = () => {
     opening ??= new Promise((resolve, reject) => {
-      const req = indexedDB.open(databaseName, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
+      const openRequest = indexedDB.open(databaseName, 1);
+      openRequest.onupgradeneeded = () => {
+        const db = openRequest.result;
         if (!db.objectStoreNames.contains(store)) {
           db.createObjectStore(store, { keyPath: ['dir', 'name'] }).createIndex('dir', 'dir');
         }
       };
-      req.onsuccess = () => {
-        const db = req.result;
+      openRequest.onsuccess = () => {
+        const db = openRequest.result;
         // Another tab upgrades or deletes the database: let go, and the
         // next call opens it again.
         db.onversionchange = () => {
@@ -66,9 +66,9 @@ const createIdbFsi = ({ name: databaseName = 'syncom', store = 'files', indexedD
         };
         resolve(db);
       };
-      req.onerror = () => {
+      openRequest.onerror = () => {
         opening = null;
-        reject(req.error);
+        reject(openRequest.error);
       };
     });
     return opening;

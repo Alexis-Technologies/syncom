@@ -30,27 +30,27 @@ const MAX = 32;
 const visibleOf = (span) => (span.vis ? span.len : 0);
 
 const adopt = (node) => {
-  let s = 0;
-  let v = 0;
+  let slots = 0;
+  let visibleSlots = 0;
   const { kids, handle } = node;
   handle.node = node;
   if (node.leaf) {
     for (let i = 0; i < kids.length; i++) {
       const span = kids[i];
       span.leaf = handle;
-      s += span.len;
-      v += span.vis ? span.len : 0;
+      slots += span.len;
+      visibleSlots += span.vis ? span.len : 0;
     }
   } else {
     for (let i = 0; i < kids.length; i++) {
       const child = kids[i];
       child.up = handle;
-      s += child.s;
-      v += child.v;
+      slots += child.s;
+      visibleSlots += child.v;
     }
   }
-  node.s = s;
-  node.v = v;
+  node.s = slots;
+  node.v = visibleSlots;
   node.text = null;
   return node;
 };
@@ -74,8 +74,8 @@ const locate = (root, visible, at) => {
   if (at < 0 || at >= (visible ? root.v : root.s)) return null;
   const cursor = new Cursor();
   let node = root;
-  let s = 0;
-  let v = 0;
+  let slotsBefore = 0;
+  let visibleBefore = 0;
   while (!node.leaf) {
     const { kids } = node;
     let i = 0;
@@ -83,8 +83,8 @@ const locate = (root, visible, at) => {
       const units = visible ? kids[i].v : kids[i].s;
       if (at < units) break;
       at -= units;
-      s += kids[i].s;
-      v += kids[i].v;
+      slotsBefore += kids[i].s;
+      visibleBefore += kids[i].v;
     }
     cursor.nodes.push(node);
     cursor.at.push(i);
@@ -98,13 +98,13 @@ const locate = (root, visible, at) => {
       cursor.nodes.push(node);
       cursor.at.push(i);
       cursor.span = span;
-      cursor.s = s;
-      cursor.v = v;
+      cursor.s = slotsBefore;
+      cursor.v = visibleBefore;
       return cursor;
     }
     at -= units;
-    s += span.len;
-    v += visibleOf(span);
+    slotsBefore += span.len;
+    visibleBefore += visibleOf(span);
   }
   return null;
 };
@@ -112,8 +112,8 @@ const locate = (root, visible, at) => {
 const spanAt = (root, visible, at) => {
   if (at < 0 || at >= (visible ? root.v : root.s)) return null;
   let node = root;
-  let s = 0;
-  let v = 0;
+  let slotsBefore = 0;
+  let visibleBefore = 0;
   while (!node.leaf) {
     const { kids } = node;
     let i = 0;
@@ -121,8 +121,8 @@ const spanAt = (root, visible, at) => {
       const units = visible ? kids[i].v : kids[i].s;
       if (at < units) break;
       at -= units;
-      s += kids[i].s;
-      v += kids[i].v;
+      slotsBefore += kids[i].s;
+      visibleBefore += kids[i].v;
     }
     node = kids[i];
   }
@@ -132,13 +132,13 @@ const spanAt = (root, visible, at) => {
     const units = visible ? visibleOf(span) : span.len;
     if (at < units) {
       PLACE.span = span;
-      PLACE.s = s;
-      PLACE.v = v;
+      PLACE.s = slotsBefore;
+      PLACE.v = visibleBefore;
       return PLACE;
     }
     at -= units;
-    s += span.len;
-    v += visibleOf(span);
+    slotsBefore += span.len;
+    visibleBefore += visibleOf(span);
   }
   return null;
 };
@@ -290,24 +290,24 @@ const positionOf = (holder, span) => {
     rehint(holder.root);
     levels = climb(holder.root, span);
   }
-  let s = 0;
-  let v = 0;
+  let slotsBefore = 0;
+  let visibleBefore = 0;
   for (let k = 0; k < levels; k++) {
     const { kids } = PATH[k];
     const isLeaf = k === 0;
     for (let i = 0; i < AT[k]; i++) {
       if (isLeaf) {
-        s += kids[i].len;
-        v += visibleOf(kids[i]);
+        slotsBefore += kids[i].len;
+        visibleBefore += visibleOf(kids[i]);
       } else {
-        s += kids[i].s;
-        v += kids[i].v;
+        slotsBefore += kids[i].s;
+        visibleBefore += kids[i].v;
       }
     }
   }
   PLACE.span = span;
-  PLACE.s = s;
-  PLACE.v = v;
+  PLACE.s = slotsBefore;
+  PLACE.v = visibleBefore;
   return PLACE;
 };
 
@@ -366,14 +366,14 @@ const own = (holder, levels) => {
 };
 
 const spliceIn = (list, at, remove, items) => {
-  const n = list.length;
+  const length = list.length;
   const delta = items.length - remove;
   if (delta > 0) {
     for (let k = 0; k < delta; k++) list.push(null);
-    for (let j = n - 1; j >= at + remove; j--) list[j + delta] = list[j];
+    for (let j = length - 1; j >= at + remove; j--) list[j + delta] = list[j];
   } else if (delta < 0) {
-    for (let j = at + remove; j < n; j++) list[j + delta] = list[j];
-    list.length = n + delta;
+    for (let j = at + remove; j < length; j++) list[j + delta] = list[j];
+    list.length = length + delta;
   }
   for (let k = 0; k < items.length; k++) list[at + k] = items[k];
 };
@@ -382,8 +382,8 @@ const fix = (holder, levels) => {
   const { owner } = holder;
   for (let k = 0; k < levels; k++) {
     const node = PATH[k];
-    const n = node.kids.length;
-    if (n > MAX) {
+    const count = node.kids.length;
+    if (count > MAX) {
       const pieces = nodesOf(node.kids, node.leaf, owner);
       // The first piece's kids go back into the node, so its parent's slot keeps it.
       node.kids = pieces[0].kids;
@@ -399,11 +399,11 @@ const fix = (holder, levels) => {
       for (let i = 0; i < rest.length; i++) rest[i].up = parent.handle;
       continue;
     }
-    if (n === 0 && k < levels - 1) {
+    if (count === 0 && k < levels - 1) {
       spliceIn(PATH[k + 1].kids, AT[k + 1], 1, []);
       continue;
     }
-    if (n === 0 && !node.leaf) holder.root = adopt(new Node(true, [], owner, null));
+    if (count === 0 && !node.leaf) holder.root = adopt(new Node(true, [], owner, null));
     return;
   }
 };
@@ -413,22 +413,22 @@ const edit = (holder, span, shift, remove, items) => {
   own(holder, levels);
   const leaf = PATH[0];
   const at = AT[0] + shift;
-  let ds = 0;
-  let dv = 0;
+  let slotsDelta = 0;
+  let visibleDelta = 0;
   for (let i = at; i < at + remove; i++) {
-    ds -= leaf.kids[i].len;
-    dv -= visibleOf(leaf.kids[i]);
+    slotsDelta -= leaf.kids[i].len;
+    visibleDelta -= visibleOf(leaf.kids[i]);
   }
   for (let i = 0; i < items.length; i++) {
     items[i].leaf = leaf.handle;
-    ds += items[i].len;
-    dv += visibleOf(items[i]);
+    slotsDelta += items[i].len;
+    visibleDelta += visibleOf(items[i]);
   }
   spliceIn(leaf.kids, at, remove, items);
   for (let k = 0; k < levels; k++) {
     const node = PATH[k];
-    node.s += ds;
-    node.v += dv;
+    node.s += slotsDelta;
+    node.v += visibleDelta;
     node.text = null;
   }
   fix(holder, levels);
@@ -449,11 +449,11 @@ const shapeOf = (root) => {
 };
 
 class Span {
-  constructor(run, off, len, vis, body, fence, owner) {
+  constructor(run, offset, length, isVisible, body, fence, owner) {
     this.run = run;
-    this.off = off;
-    this.len = len;
-    this.vis = vis;
+    this.off = offset;
+    this.len = length;
+    this.vis = isVisible;
     this.body = body;
     this.fence = fence;
     this.leaf = null;

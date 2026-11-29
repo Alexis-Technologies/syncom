@@ -37,9 +37,9 @@
 // THIRD_PARTY_NOTICES.md); what is exported here checks what it is handed.
 
 const { diff: myers } = require('../text/myers.js');
-const D = require('../text/quill.js');
+const quill = require('../text/quill.js');
 const { ArgumentError } = require('../argument-errors.js');
-const { push, chop } = D;
+const { push, chop } = quill;
 
 // Two values alike as JSON (a marker, an attribute's value).
 const isSame = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -69,7 +69,7 @@ const checkDelta = (name, delta) => {
 const compose = (a, b) => {
   checkDelta('compose', a);
   checkDelta('compose', b);
-  return D.compose(a, b);
+  return quill.compose(a, b);
 };
 
 /**
@@ -80,7 +80,7 @@ const compose = (a, b) => {
 const transform = (a, b, priority = false) => {
   checkDelta('transform', a);
   checkDelta('transform', b);
-  return D.transform(a, b, priority);
+  return quill.transform(a, b, priority);
 };
 
 /** Where `index` is once `delta` has applied; with `priority`, an insert at the index itself stays behind it. */
@@ -89,7 +89,7 @@ const transformIndex = (index, delta, priority = false) => {
     throw new ArgumentError('transformIndex() takes a non-negative integer index');
   }
   checkDelta('transformIndex', delta);
-  return D.transformIndex(index, delta, priority);
+  return quill.transformIndex(index, delta, priority);
 };
 
 /** `text` once `delta` has applied, an embed slot as U+FFFC. */
@@ -250,8 +250,8 @@ const diffSpans = (before, after) => {
     ai += count;
     bi += count;
   };
-  for (let h = hunks.length - 1; h >= 0; h--) {
-    const hunk = hunks[h];
+  for (let i = hunks.length - 1; i >= 0; i--) {
+    const hunk = hunks[i];
     const index = hunk[0];
     const count = hunk[1];
     const text = hunk[2];
@@ -290,10 +290,10 @@ const selectionToTokens = async (storage, id, path, selection) => {
     throw new ArgumentError('selectionToTokens() takes { anchor, head? }');
   }
   const { anchor, head = anchor } = selection;
-  const a = await storage.cursor(id, path, anchor);
-  if (a === null) return null;
-  const h = head === anchor ? a : await storage.cursor(id, path, head);
-  return h === null ? null : { id, field: path, anchor: a, head: h };
+  const anchorToken = await storage.cursor(id, path, anchor);
+  if (anchorToken === null) return null;
+  const headToken = head === anchor ? anchorToken : await storage.cursor(id, path, head);
+  return headToken === null ? null : { id, field: path, anchor: anchorToken, head: headToken };
 };
 
 /** The indices the tokens stand at now, or null once either place is gone. */
@@ -304,9 +304,9 @@ const tokensToSelection = async (storage, tokens) => {
   }
   const head = tokens.head ?? tokens.anchor;
   const places = await storage.positions(tokens.id, tokens.field, [tokens.anchor, head]);
-  const a = places[0];
-  const h = places[1];
-  return a === null || h === null ? null : { anchor: a.index, head: h.index };
+  const anchorPlace = places[0];
+  const headPlace = places[1];
+  return anchorPlace === null || headPlace === null ? null : { anchor: anchorPlace.index, head: headPlace.index };
 };
 
 /** The cursors a presence room holds on `path` of `id` — each state's `key` (`cursor`) as tokens — resolved to indices now. */

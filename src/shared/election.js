@@ -159,11 +159,11 @@ const elect = ({
     let lastLead = 0;
     let hasRival = false;
     let isSuspended = false;
-    const say = (t) => {
+    const say = (kind) => {
       try {
         // A BroadcastChannel's postMessage takes no target origin.
         // oxlint-disable-next-line unicorn/require-post-message-target-origin
-        channel.postMessage({ syncom: name, t, token });
+        channel.postMessage({ syncom: name, t: kind, token });
       } catch {
         // A closed channel: the next beat tells.
       }

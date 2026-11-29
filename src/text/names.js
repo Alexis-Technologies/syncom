@@ -15,25 +15,25 @@ const intern = (doc, key, ts, origin) => {
   return id;
 };
 
-const keyOf = (n, off) => n * SPAN + off + 1;
+const keyOf = (number, off) => number * SPAN + off + 1;
 
 const nextOwner = () => ++owners;
 
 const copyRun = (run, owner) => {
-  const r = new Run(run.id, run.at, run.side, run.aId, run.aOff, run.elem, run.len, owner);
-  r.placed = run.placed;
-  r.rle = run.rle;
-  r.open = run.open;
-  r.close = run.close;
-  r.L = run.L;
-  r.R = run.R;
-  r.tails = run.tails;
-  return r;
+  const copy = new Run(run.id, run.at, run.side, run.aId, run.aOff, run.elem, run.len, owner);
+  copy.placed = run.placed;
+  copy.rle = run.rle;
+  copy.open = run.open;
+  copy.close = run.close;
+  copy.L = run.L;
+  copy.R = run.R;
+  copy.tails = run.tails;
+  return copy;
 };
 
 class RunId {
-  constructor(n, ts, origin, key) {
-    this.n = n;
+  constructor(number, ts, origin, key) {
+    this.n = number;
     this.ts = ts;
     this.origin = origin;
     this.key = key;
@@ -61,14 +61,14 @@ let owners = 0;
 // ./cow.js lists of `Child`), how many right children sort after its continuation (`tails`), its JSON
 // tuple once made (`tuple`), and the spans a walk is laying (`segs`, the walk's own).
 class Run {
-  constructor(id, at, side, aId, aOff, elem, len, owner) {
+  constructor(id, at, side, aId, aOff, elem, length, owner) {
     this.id = id;
     this.at = at;
     this.side = side;
     this.aId = aId;
     this.aOff = aOff;
     this.elem = elem;
-    this.len = len;
+    this.len = length;
     this.placed = false;
     this.rle = null;
     this.open = null;

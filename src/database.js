@@ -16,9 +16,9 @@ const { EntryStore } = require('./entries.js');
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
 const { commit, commitAtOnce, transact, prepareOp, applyLocal, MISMATCH, ABSENT } = require('./commit.js');
-const F = require('./fields.js');
-const P = require('./patches.js');
-const B = require('./blame.js');
+const fieldMethods = require('./fields.js');
+const patchMethods = require('./patches.js');
+const blame = require('./blame.js');
 const { applyBatch, checkPage } = require('./apply.js');
 const { snapshotPage, mergeBatch, adopt } = require('./bootstrap.js');
 const { applyOp, isAlive, kindOf, kindsOf } = require('./ops.js');
@@ -281,7 +281,7 @@ class Database extends Emitter {
     // What the op model is told to bound (src/ops.js applyOp): the pending
     // work of a list or text field. Every fold of the log runs under it too.
     this.#plugins = settings.plugins;
-    const methods = { ...F, ...settings.plugins.methods };
+    const methods = { ...fieldMethods, ...settings.plugins.methods };
     for (const name of Object.keys(methods)) this.#txMethods.push([name, methods[name]]);
     this.#limits = { pendingMax: settings.pendingMax, plugins: settings.plugins };
     this.#defer = settings.defer;
@@ -463,7 +463,7 @@ class Database extends Emitter {
     if (this.#isReadOnly && typeof this.#options.sync?.connect === 'function') {
       throw new ArgumentError('createDatabase({ readOnly }): a read-only database does not dial — it reads and serves');
     }
-    const ctx = {
+    const context = {
       fsi,
       db,
       path: this.#path,
@@ -485,7 +485,7 @@ class Database extends Emitter {
     };
     let isAdapted = false;
     for (const mod of this.#plugins.apis) {
-      const hooks = (await mod.setup?.(ctx)) ?? {};
+      const hooks = (await mod.setup?.(context)) ?? {};
       if (hooks.identity) this.#identity = hooks.identity;
       if (hooks.seal) this.#seal = hooks.seal;
       if (hooks.chain) this.#chain = hooks.chain;
@@ -1288,9 +1288,9 @@ class Database extends Emitter {
         for (const fn of this.#advisors) {
           try {
             fn(entity, plan);
-          } catch (err) {
+          } catch (error) {
             // An advisor is a listener: its throw is its own, never the cursor's.
-            this.#logger.warn({ event: 'listener.error', name: 'advise', err });
+            this.#logger.warn({ event: 'listener.error', name: 'advise', err: error });
           }
         }
       },
@@ -2180,7 +2180,7 @@ class Database extends Emitter {
   // `getCachedData()` and `snapshot()` are the raw objects, for callers that
   // know not to touch them.
   async #read(id) {
-    return P.reading(this.#core, id, await this.#entries.load(id));
+    return patchMethods.reading(this.#core, id, await this.#entries.load(id));
   }
 
   async get(id, { at } = {}) {
@@ -2204,7 +2204,7 @@ class Database extends Emitter {
   async applyPatches(id, patches, options) {
     const flushed = this.#flushEditsOf(id);
     if (flushed !== null) await flushed;
-    return P.applyPatches(this.#core, id, patches, options);
+    return patchMethods.applyPatches(this.#core, id, patches, options);
   }
 
   async restore(id, at, options) {
@@ -2216,7 +2216,7 @@ class Database extends Emitter {
   async compact(id, options) {
     const flushed = this.#flushEditsOf(id);
     if (flushed !== null) await flushed;
-    return P.compact(this.#core, id, options);
+    return patchMethods.compact(this.#core, id, options);
   }
 
   #handleStats() {
@@ -2338,12 +2338,12 @@ class Database extends Emitter {
 
   /** Who last wrote a field: `{ origin, ts }`, or null — see src/blame.js. */
   lastEditorOf(id, field) {
-    return B.lastEditorOf(this.#core, id, field);
+    return blame.lastEditorOf(this.#core, id, field);
   }
 
   /** Every node that wrote something the record still carries, sorted. */
   editorsOf(id) {
-    return B.editorsOf(this.#core, id);
+    return blame.editorsOf(this.#core, id);
   }
 
   async editorOf(id, key, index) {
@@ -2546,20 +2546,20 @@ class Database extends Emitter {
   }
 
   inc(id, key, value, options) {
-    return attempt(() => F.inc(this.#core, id, key, value, options));
+    return attempt(() => fieldMethods.inc(this.#core, id, key, value, options));
   }
 
   add(id, key, elements, options) {
-    return attempt(() => F.add(this.#core, id, key, elements, options));
+    return attempt(() => fieldMethods.add(this.#core, id, key, elements, options));
   }
 
   remove(id, key, elements, options) {
-    return attempt(() => F.remove(this.#core, id, key, elements, options));
+    return attempt(() => fieldMethods.remove(this.#core, id, key, elements, options));
   }
 
   /** Removes fields of any kind from a record — one name or an array; a field it does not hold is no op. */
   unset(id, fields, options) {
-    return attempt(() => F.unset(this.#core, id, fields, options));
+    return attempt(() => fieldMethods.unset(this.#core, id, fields, options));
   }
 
   // The hot writes call their method at once, without an async frame of
@@ -2795,7 +2795,7 @@ class Database extends Emitter {
       if (!isRecordId(id)) throw invalidId(id);
       return tx.current(id);
     };
-    api.get = async (id) => P.reading(tx, id, await current(id));
+    api.get = async (id) => patchMethods.reading(tx, id, await current(id));
     api.has = async (id) => {
       const entry = await current(id);
       return entry !== null && (entry.encrypted || isAlive(entry));
@@ -2953,7 +2953,7 @@ class Database extends Emitter {
     const context = { from: { entry }, to: { entry } };
     const patches = diffViews(from, fromKinds, to, toKinds, { plugins, context });
     if (patches.length === 0) return 0;
-    return P.applyPatches(this.#core, id, patches, { actor });
+    return patchMethods.applyPatches(this.#core, id, patches, { actor });
   }
 
   snapshot(options = {}) {

@@ -205,11 +205,11 @@ const keysOf = (fields, index) => {
     const elements = isNonEmptyArray && tuples.length * value.length <= MAX_ENTRIES ? value : null;
     if (isNonEmptyArray && elements === null) hasOverflow = true;
     const next = [];
-    for (let t = 0; t < tuples.length; t++) {
-      if (elements === null) next.push(tuples[t].concat([value]));
+    for (let j = 0; j < tuples.length; j++) {
+      if (elements === null) next.push(tuples[j].concat([value]));
       else {
         isMulti = true;
-        for (let e = 0; e < elements.length; e++) next.push(tuples[t].concat([elements[e]]));
+        for (let k = 0; k < elements.length; k++) next.push(tuples[j].concat([elements[k]]));
       }
     }
     tuples = next;
@@ -353,7 +353,7 @@ class Catalog {
    * (keyed whole) come last, every scan: the predicate decides.
    */
   scan(type, plan, after = null) {
-    const { index, prefix, range, desc } = plan;
+    const { index, prefix, range, desc: isDescending } = plan;
     const held = this.#keyed.get(type)?.get(index.join(','));
     if (held === undefined) return { next: () => null, sorted: true, estimate: 0 };
     if (plan.in !== undefined && plan.in !== null) return this.#scanIn(type, plan, after, held);
@@ -376,7 +376,7 @@ class Catalog {
       // groups below alone.
       const probe = prefix.concat(after.keys);
       const past = sorted.seek(probe, probe.length, after.id, false);
-      if (!desc) {
+      if (!isDescending) {
         if (isBeforePosition(from, past)) from = past;
       } else if (isBeforePosition(past, to) && sorted.holds(past, probe, probe.length)) startAt = past;
       else {
@@ -385,18 +385,18 @@ class Catalog {
       }
     }
     const estimate = Math.max(0, sorted.ordinal(to) - sorted.ordinal(from));
-    const iterator = sorted.iterate(from, to, desc, startAt);
+    const iterator = sorted.iterate(from, to, isDescending, startAt);
     // An array keyed per element lists a row once per element in range, and a row keyed whole may lie in the
     // range as well: each id once.
     const seen = isExact ? null : new Set();
     const overflow = isExact ? null : [...held.overflow];
-    let o = 0;
+    let overflowIndex = 0;
     const next = () => {
       for (;;) {
         let id = iterator.next();
         if (id === null) {
-          if (overflow === null || o >= overflow.length) return null;
-          id = overflow[o++];
+          if (overflow === null || overflowIndex >= overflow.length) return null;
+          id = overflow[overflowIndex++];
         }
         if (seen !== null) {
           if (seen.has(id)) continue;
@@ -412,19 +412,19 @@ class Catalog {
   // `desc`), concatenated. A page's edge falls in one of them — the value its first key holds — the values before
   // it are skipped whole, the ones after come whole.
   #scanIn(type, plan, after, held) {
-    const { index, prefix, range, desc } = plan;
+    const { index, prefix, range, desc: isDescending } = plan;
     const values = plan.in.values.toSorted(compare);
-    if (desc) values.reverse();
+    if (isDescending) values.reverse();
     const parts = [];
     let estimate = 0;
     for (let i = 0; i < values.length; i++) {
       let edge = null;
       if (after !== null) {
         const order = compare(values[i], after.keys[0]);
-        if (desc ? order > 0 : order < 0) continue;
+        if (isDescending ? order > 0 : order < 0) continue;
         if (order === 0) edge = { keys: after.keys.slice(1), id: after.id };
       }
-      const part = this.scan(type, { index, prefix: prefix.concat([values[i]]), range, desc }, edge);
+      const part = this.scan(type, { index, prefix: prefix.concat([values[i]]), range, desc: isDescending }, edge);
       estimate += part.estimate;
       parts.push(part);
     }
@@ -509,11 +509,11 @@ class Catalog {
       if (into) held.overflow.add(id);
       else held.overflow.delete(id);
     }
-    for (let t = 0; t < tuples.length; t++) {
+    for (let i = 0; i < tuples.length; i++) {
       if (!into) {
-        if (!held.sorted.remove(tuples[t], id) && held.pending !== null) unqueue(held.pending, id);
-      } else if (held.pending !== null) held.pending.push({ keys: tuples[t], id });
-      else held.sorted.insert(tuples[t], id);
+        if (!held.sorted.remove(tuples[i], id) && held.pending !== null) unqueue(held.pending, id);
+      } else if (held.pending !== null) held.pending.push({ keys: tuples[i], id });
+      else held.sorted.insert(tuples[i], id);
     }
   }
 
@@ -1075,7 +1075,7 @@ class Catalog {
       if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
       const id = row[0];
       const type = row[1];
-      const v = row[2];
+      const version = row[2];
       const encrypted = row[3];
       const fields = row[4];
       const gone = row[5];
@@ -1083,7 +1083,7 @@ class Catalog {
       this.#remove(id);
       const loaded = {
         type: typeof type === 'string' ? type : null,
-        v: v ?? null,
+        v: version ?? null,
         encrypted: encrypted === true,
         fields: isObject(fields) ? fields : {},
       };
