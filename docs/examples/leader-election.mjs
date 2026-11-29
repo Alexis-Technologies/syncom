@@ -1,5 +1,7 @@
+// docs-examples: web-locks (the tabs elect through navigator.locks)
 // The Leader election page (docs/guide/leader-election.md) shows the regions of this file. Node.js has Web Locks
-// (`navigator.locks`) and BroadcastChannel, so the "tabs" here are elections and databases in one process.
+// (`navigator.locks`; 24.0.0 does not yet) and BroadcastChannel, so the "tabs" here are elections and databases in
+// one process.
 // tests/package/docs-examples.test.js runs it from an empty temporary directory.
 import assert from 'node:assert/strict';
 import { waitUntil } from '@alexify/syncom/testing';

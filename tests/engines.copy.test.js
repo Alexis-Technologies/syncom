@@ -332,7 +332,8 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     try {
       await copyEngine(from, filesEngine(nodeFsi), { path: dir });
       const { mode } = await fs.stat(path.join(dir, 'keys', 'private.pem'));
-      assert.strictEqual(mode & 0o777, 0o600);
+      // Windows keeps no POSIX mode: a file reads 0o666 there, or 0o444 read-only.
+      if (process.platform !== 'win32') assert.strictEqual(mode & 0o777, 0o600);
       assert.strictEqual((await fs.readFile(path.join(dir, 'node.json'), 'utf8')).length > 0, true);
     } finally {
       await cleanupTemp(dir);

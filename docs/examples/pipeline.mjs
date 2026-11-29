@@ -1,3 +1,4 @@
+// docs-examples: web-locks (the tabs elect through navigator.locks)
 // The Pipelines page (docs/guide/pipeline.md) shows the regions of this file.
 // tests/package/docs-examples.test.js runs it from an empty temporary directory.
 import assert from 'node:assert/strict';

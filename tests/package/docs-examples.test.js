@@ -5,7 +5,9 @@
 // `<<< @/examples/<file>#<region>`: what the reader sees is what this test runs. Each file runs in a
 // process of its own from an empty temporary directory, so a `path` it opens lands there and is gone
 // after. A file whose first line is `// docs-examples: browser-only (<reason>)` needs what Node does not
-// have (OPFS, a SharedWorker, WebRTC): it is only parsed. docs/examples/rxdb/ is RxDB's side of the
+// have (OPFS, a SharedWorker, WebRTC): it is only parsed. One whose first line is `// docs-examples: web-locks
+// (<reason>)` elects through `navigator.locks`, which Node.js 24.0.0 (the floor of `engines`) lacks: it runs where
+// the Node running the suite has them and is only parsed where not. docs/examples/rxdb/ is RxDB's side of the
 // comparison and runs against the RxDB of bench/compare (`pnpm docs:examples:rxdb`), not here.
 
 const path = require('node:path');
@@ -18,6 +20,8 @@ const assert = require('node:assert/strict');
 const ROOT = path.join(__dirname, '..', '..');
 const EXAMPLES = path.join(ROOT, 'docs', 'examples');
 const BROWSER_ONLY = /^\/\/ docs-examples: browser-only \(.+\)/;
+const WEB_LOCKS = /^\/\/ docs-examples: web-locks \(.+\)/;
+const HAS_WEB_LOCKS = typeof globalThis.navigator?.locks?.request === 'function';
 
 const files = (dir, out = []) => {
   for (const name of readdirSync(dir).sort()) {
@@ -41,9 +45,10 @@ const run = (file, args) => {
 describe('docs examples', () => {
   for (const file of files(EXAMPLES)) {
     const name = path.relative(ROOT, file);
-    const browserOnly = BROWSER_ONLY.test(readFileSync(file, 'utf8'));
-    it(`should ${browserOnly ? 'parse' : 'run'} ${name}`, () => {
-      const result = run(file, browserOnly ? ['--check'] : []);
+    const text = readFileSync(file, 'utf8');
+    const isParsedOnly = BROWSER_ONLY.test(text) || (WEB_LOCKS.test(text) && !HAS_WEB_LOCKS);
+    it(`should ${isParsedOnly ? 'parse' : 'run'} ${name}`, () => {
+      const result = run(file, isParsedOnly ? ['--check'] : []);
       const output = `${result.stdout}\n${result.stderr}`.trim().slice(-4000);
       assert.strictEqual(result.signal, null, `${name} timed out\n${output}`);
       assert.strictEqual(result.status, 0, `${name} failed\n${output}`);

@@ -1856,6 +1856,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **`durable: true` syncs on Windows.** `fsi.sync` opened the file read-only, and Windows flushes a file only through
+  a handle that may write it: every durable write there failed with `EPERM` at the lock's `create` (the first run
+  of the suite on `windows-latest` showed it). The file is opened `r+`.
 - **Async contracts and timers** (the alexiskills review, E9; js-async-patterns, node-event-loop, error-handling).
   - `lock: { mode: 'wait', signal }` cuts an open's wait short (the file lock, Web Locks, MongoDB's lease), the open
     rejecting with the signal's reason.
@@ -2946,7 +2949,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   landing and a two-leader election are waited for (`waitUntil`), never timed with a fixed sleep. CI runs the suite
   on macOS and Windows beside the Linux matrix (record ids are file names there, the lock is stale by pid), and
   `pnpm test:types` compiles `tests/consumer/consumer.mts`, which imports every subpath by the package's name under
-  `nodenext` (`tests/package/consumer.test.js` holds it to `exports`).
+  `nodenext` (`tests/package/consumer.test.js` holds it to `exports`). What the first runs there and on Node.js
+  24.0.0 found: `.gitattributes` keeps every checkout LF (Windows' CRLF failed the tests that read pages,
+  frontmatter, regions and `llms.txt` by line); the ESM test imports by file URL; a key file's mode and pid 1 are
+  POSIX's, asserted off Windows alone; the MongoDB example drops its database over a client of its own (the real
+  driver refuses an operation on a closed one, the fake did not); and the three examples that elect through
+  `navigator.locks` — which 24.0.0 lacks — say so on their first line (`// docs-examples: web-locks (…)`) and are
+  parsed alone where the running Node has no Web Locks.
 - **The skills are alexiskills 1.2.0** (`@alexify/metaskills` ^1.2.0, a devDependency), linked into `.claude/skills`
   by the `prepare` script in place of the six metarhia 1.0.5 skills the repository kept; what they said of syncom
   alone is in CLAUDE.md ("Conventions", "Release process"). 1.1.2 allows `for...of` and `for...in` in library `src/`:

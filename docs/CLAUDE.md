@@ -110,8 +110,9 @@ write. `tests/package/docs-examples.test.js` runs every file from an empty tempo
 `path` under the temporary working directory; close every database and server so the process exits.
 A file that needs what Node lacks (OPFS, a SharedWorker, WebRTC, a real cloud service) starts with
 `// docs-examples: browser-only (<reason>)` and is only parsed — keep those few, and run its logic in Node
-where a stand-in exists (`fake-indexeddb`, the memory engine, `@alexify/syncom/testing`'s link). Shell
-commands, JSON and type-only snippets stay inline.
+where a stand-in exists (`fake-indexeddb`, the memory engine, `@alexify/syncom/testing`'s link). One that elects
+through `navigator.locks` starts with `// docs-examples: web-locks (<reason>)`: Node.js 24.0.0 has no Web Locks, so
+it is parsed alone there and runs on a Node that has them. Shell commands, JSON and type-only snippets stay inline.
 
 ### Figures and live demos
 

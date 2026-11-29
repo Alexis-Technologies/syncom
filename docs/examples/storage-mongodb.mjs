@@ -65,7 +65,10 @@ await follower.close();
 await db.close(); // lets the lease go
 await client.close(); // the driver is yours to close
 // #endregion close
-await engine.destroy();
+// The database dropped over a client of its own: the driver refuses an operation on the one just closed.
+const cleanup = process.env.MONGODB_URL ? await new MongoClient(process.env.MONGODB_URL).connect() : client;
+await mongoEngine({ client: cleanup, name: unique }).destroy();
+if (cleanup !== client) await cleanup.close();
 
 // #region standalone
 // A standalone server has neither transactions nor change streams.

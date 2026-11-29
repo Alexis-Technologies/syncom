@@ -22,8 +22,8 @@ tab in line is granted it. No timer guesses whether the leader is still alive. W
 origin, so there is one leader per lock name per origin: the tabs of `app.example.com` elect among
 themselves, and two databases with different names elect two leaders.
 
-Node.js has Web Locks too (`navigator.locks`), which is how the examples on this page run. Where a
-platform has no locks but has a `BroadcastChannel`, the election falls back to a heartbeat.
+Node.js has Web Locks too (`navigator.locks`; Node.js 24.0.0 does not yet), which is how the examples on this
+page run. Where a platform has no locks but has a `BroadcastChannel`, the election falls back to a heartbeat.
 
 ## Elect a leader for your own work
 

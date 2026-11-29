@@ -67,7 +67,8 @@ describe('Exclusive open (lockfile)', () => {
     await corrupt.close();
     await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify({ pid: process.pid, id: 'mine', since: Date.now() }));
     await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' }, 'a live pid is held, whatever its age');
-    // pid 1 is alive and (almost always) not ours to signal: EPERM means alive.
+    // pid 1 is alive and (almost always) not ours to signal: EPERM means alive. Windows has no pid 1 (no init).
+    if (process.platform === 'win32') return;
     await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify({ pid: 1, id: 'init', since: 0 }));
     await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' });
   });

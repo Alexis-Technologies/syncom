@@ -214,9 +214,10 @@ const list = async (dir) => {
 };
 
 // fsync: what `createDatabase({ durable: true })` calls after every write. The OPFS
-// half has none — a closed writable is durable there.
+// half has none — a closed writable is durable there. Opened for writing: Windows flushes a file only through a
+// handle that may write it (FlushFileBuffers), and a read-only one fails the fsync with EPERM.
 const sync = async (dir, filename) => {
-  const handle = await fs.open(path.join(dir, filename), 'r');
+  const handle = await fs.open(path.join(dir, filename), 'r+');
   try {
     await handle.sync();
   } finally {

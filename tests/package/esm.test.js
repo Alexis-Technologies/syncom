@@ -8,6 +8,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const ROOT = path.join(__dirname, '..', '..');
 const ENTRIES = [
@@ -50,7 +51,8 @@ describe('ESM interop', () => {
     it(`should let ESM see every export of ${entry}`, async () => {
       const file = path.join(ROOT, entry);
       const required = require(file);
-      const imported = await import(file);
+      // A file URL, not the path: Windows reads `D:\\…` as a URL whose scheme is the drive.
+      const imported = await import(pathToFileURL(file).href);
       const named = Object.keys(imported).filter((name) => name !== 'default' && name !== 'module.exports');
       assert.deepStrictEqual(named.sort(), Object.keys(required).sort());
       for (const name of named) assert.strictEqual(imported[name], required[name], name);
