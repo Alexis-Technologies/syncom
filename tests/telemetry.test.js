@@ -861,9 +861,12 @@ describe('Storage telemetry', () => {
     const { createSigner, tamper } = require('./utils/signed.js');
     const signer = await createSigner();
     const forged = tamper(await signer.sign({ seq: 1, ts: Date.now(), type: 'write', id: 'r9', data: { z: 1 } }));
+    // The same op twice is a duplicate: one made anew at its seq could carry another stamp, if the clock ticked
+    // between the two, and would be another op there (ALX_ERR_EQUIVOCATION).
+    const written = remoteOp('peer', 1, 'write', 'r1', { data: { a: 1 } });
     const result = await storage.applyRemote([
-      remoteOp('peer', 1, 'write', 'r1', { data: { a: 1 } }),
-      remoteOp('peer', 1, 'write', 'r1', { data: { a: 1 } }),
+      written,
+      written,
       remoteOp('peer', 3, 'set', 'r1', { data: { b: 1 } }),
       'garbage',
       remoteOp('peer', 2, 'inc', id, { key: 'hits', value: 1 }),
