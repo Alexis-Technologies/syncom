@@ -1,12 +1,12 @@
-// Signed ops as a plugin (@alexify/syncom/signing): `open({ plugins: [signing] })`
+// Signed ops as a plugin (@alexify/syncom/signing): `createDatabase({ plugins: [signing] })`
 // makes the node's identity its Ed25519 public key (`keys/sign-public.pem`,
 // made at the first open; the raw key, base64url, is the node id), signs
 // every op the node makes before it is appended, and verifies a peer's op
 // against its origin before it is admitted — `sync.signatures` 'verify' (the
 // default) checks what carries a signature, 'require' refuses what carries
-// none. Without the plugin the node id is what `open({ getId })` mints (a
+// none. Without the plugin the node id is what `createDatabase({ getId })` mints (a
 // UUID by default), nothing is signed and nothing is checked; 'require'
-// without it is `PLUGIN_MISSING`. The key functions the plugin stands on are
+// without it is `ALX_ERR_PLUGIN_MISSING`. The key functions the plugin stands on are
 // exported for the application's own use (a message signed by the node, a
 // pair made ahead of time). Under the browser condition `calculateHash`,
 // `sign` and `verify` return promises (signing.browser.d.ts).

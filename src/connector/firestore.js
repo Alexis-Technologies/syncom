@@ -9,9 +9,11 @@
 // adapter's: the stamp the server sets on every write (`stampField`,
 // `serverTimestamp`) and a tombstone (`deletedField`, `_deleted`), so a pull
 // sees a deletion. A pull is the documents ordered by the stamp, then by id,
-// after the checkpoint `{ at, id }` — one cursor, no second query for the
-// ties; a document whose stamp is still pending (a write of the SDK's own
-// cache not yet on the server) is left to the next pull. A push is a
+// after the checkpoint `{ seconds, nanoseconds, id }` — one cursor, no second
+// query for the ties; a checkpoint of any other shape is no checkpoint, and
+// the pull starts from the beginning; a document whose stamp is still
+// pending (a write of the SDK's own cache not yet on the server) is left to
+// the next pull. A push is a
 // transaction per CHUNK rows (Firestore's limit on a transaction's writes):
 // every document read, compared with what its row assumed, written where it
 // is the same and answered as a conflict where it is not — the transaction's
@@ -19,9 +21,14 @@
 // it again; a probe (`assumed` undefined) is the document as it stands,
 // nothing written; an id or a body the SDK refuses is that row's
 // `{ id, error }`. The stream is `onSnapshot` over the newest document, every
-// change the server confirmed a `RESYNC`, its error an `END`. Requires same.js only.
+// change the server confirmed a `RESYNC`, its error an `END`. With `lookback`
+// ms a pull run starts that far before its checkpoint — a document stamped
+// behind it by a writer that sets the stamp field itself is pulled after all
+// (lookback.js). Requires same.js, lookback.js only.
 
-const { same } = require('./same.js');
+const { isSame } = require('./same.js');
+const { checkLookback, lookbackPull } = require('./lookback.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const CALLS = [
   'query',
@@ -38,19 +45,33 @@ const CALLS = [
 const CHUNK = 500;
 
 const field = (name, value) => {
-  if (typeof value !== 'string' || value.length === 0) throw new TypeError(`firestore(): ${name} must be a field name`);
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new ArgumentError(`firestore(): ${name} must be a field name`);
+  }
 };
 
 const refused = (id, error) => ({
   id,
-  error: { code: String(error?.code ?? 'refused'), message: error?.message ?? '' },
+  error: { code: `${error?.code ?? 'refused'}`, message: error?.message ?? '' },
 });
+
+// A checkpoint's position, `{ seconds, nanoseconds, id }` as this adapter writes it. Anything else is no
+// checkpoint: the start.
+const parse = (value) =>
+  value !== null &&
+  typeof value === 'object' &&
+  typeof value.seconds === 'number' &&
+  typeof value.nanoseconds === 'number' &&
+  typeof value.id === 'string'
+    ? { seconds: value.seconds, nanoseconds: value.nanoseconds, id: value.id }
+    : null;
 
 /**
  * `{ pull, push }` for `replicate()`. `sdk` is `firebase/firestore`,
  * `database` its `Firestore`, `collection` a `CollectionReference`;
  * `stampField` (`serverTimestamp`) and `deletedField` (`_deleted`) name the
- * adapter's fields on every document; `stream: false` for no `onSnapshot`.
+ * adapter's fields on every document; `stream: false` for no `onSnapshot`;
+ * `lookback` the milliseconds a pull run starts before its checkpoint (0: none).
  */
 const firestore = ({
   sdk,
@@ -59,32 +80,38 @@ const firestore = ({
   stampField = 'serverTimestamp',
   deletedField = '_deleted',
   stream = true,
+  lookback = 0,
 } = {}) => {
   if (sdk === null || typeof sdk !== 'object') {
-    throw new TypeError('firestore(): sdk must be the firebase/firestore module');
+    throw new ArgumentError('firestore(): sdk must be the firebase/firestore module');
   }
   for (let i = 0; i < CALLS.length; i++) {
-    if (typeof sdk[CALLS[i]] !== 'function') throw new TypeError(`firestore(): sdk.${CALLS[i]} must be a function`);
+    if (typeof sdk[CALLS[i]] !== 'function') throw new ArgumentError(`firestore(): sdk.${CALLS[i]} must be a function`);
   }
   if (typeof sdk.Timestamp !== 'function' || typeof sdk.Timestamp.fromMillis !== 'function') {
-    throw new TypeError('firestore(): sdk.Timestamp is required');
+    throw new ArgumentError('firestore(): sdk.Timestamp is required');
   }
-  if (database === undefined || database === null) throw new TypeError('firestore(): database is required');
-  if (collection === undefined || collection === null) throw new TypeError('firestore(): collection is required');
+  if (database === undefined || database === null) throw new ArgumentError('firestore(): database is required');
+  if (collection === undefined || collection === null) throw new ArgumentError('firestore(): collection is required');
   field('stampField', stampField);
   field('deletedField', deletedField);
-  if (typeof stream !== 'boolean') throw new TypeError('firestore(): stream must be a boolean');
-  if (stream && typeof sdk.onSnapshot !== 'function') throw new TypeError('firestore(): sdk.onSnapshot is required');
+  if (typeof stream !== 'boolean') throw new ArgumentError('firestore(): stream must be a boolean');
+  checkLookback('firestore', lookback);
+  if (stream && typeof sdk.onSnapshot !== 'function') {
+    throw new ArgumentError('firestore(): sdk.onSnapshot is required');
+  }
 
   const strip = (data) => {
     const out = {};
-    for (const key of Object.keys(data)) if (key !== stampField && key !== deletedField) out[key] = data[key];
+    for (const key of Object.keys(data)) {
+      if (key !== stampField && key !== deletedField) out[key] = data[key];
+    }
     return out;
   };
   // What the collection holds of a document: its data, or null for none or a tombstone.
-  const held = (snap) => {
-    if (!snap.exists()) return null;
-    const data = snap.data();
+  const held = (snapshot) => {
+    if (!snapshot.exists()) return null;
+    const data = snapshot.data();
     return data[deletedField] === true ? null : strip(data);
   };
   // A stamp as the server set it — `{ seconds, nanoseconds }`, whole: milliseconds would skip or repeat the rest of a
@@ -96,15 +123,50 @@ const firestore = ({
     if (typeof value?.toMillis === 'function') return stampOf(sdk.Timestamp.fromMillis(value.toMillis()));
     return null;
   };
-  // The checkpoint's stamp as a Timestamp: `{ seconds, nanoseconds, id }`, or the older `{ at, id }` in milliseconds.
-  const cursorOf = (checkpoint) => {
-    if (checkpoint === null || typeof checkpoint !== 'object' || typeof checkpoint.id !== 'string') return null;
-    if (typeof checkpoint.seconds === 'number' && typeof checkpoint.nanoseconds === 'number') {
-      return sdk.startAfter(new sdk.Timestamp(checkpoint.seconds, checkpoint.nanoseconds), checkpoint.id);
-    }
-    if (typeof checkpoint.at !== 'number') return null;
-    return sdk.startAfter(sdk.Timestamp.fromMillis(checkpoint.at), checkpoint.id);
+  // The documents after a position, in the cursor's order — by the stamp, then by id: one cursor, no second query
+  // for the ties; a position with no id (a lookback's start) is the stamp alone.
+  const read = async (after, limit) => {
+    const byStamp = sdk.orderBy(stampField);
+    const byId = sdk.orderBy(sdk.documentId());
+    const page = sdk.limit(limit);
+    if (after === null) return (await sdk.getDocs(sdk.query(collection, byStamp, byId, page))).docs;
+    const stamp = new sdk.Timestamp(after.seconds, after.nanoseconds);
+    const cursor = after.id === null ? sdk.startAfter(stamp) : sdk.startAfter(stamp, after.id);
+    return (await sdk.getDocs(sdk.query(collection, byStamp, byId, cursor, page))).docs;
   };
+  // A stamp the server has not set yet (the SDK's own pending write) has no position: left to the next pull.
+  const positionOf = (snapshot) => {
+    const stamp = stampOf(snapshot.data()[stampField]);
+    return stamp === null ? null : { ...stamp, id: snapshot.id };
+  };
+  const documentOf = (snapshot) => {
+    const data = snapshot.data();
+    if (stampOf(data[stampField]) === null) return null;
+    return data[deletedField] === true ? { id: snapshot.id, deleted: true } : { id: snapshot.id, data: strip(data) };
+  };
+  const pull =
+    lookback > 0
+      ? lookbackPull({
+          lookback,
+          parse,
+          millis: (position) => position.seconds * 1000 + position.nanoseconds / 1e6,
+          since: (ms) => ({ ...stampOf(sdk.Timestamp.fromMillis(Math.max(ms, 0))), id: null }),
+          read,
+          positionOf,
+          documentOf,
+        })
+      : async (checkpoint, batchSize) => {
+          let last = parse(checkpoint);
+          const snaps = await read(last, batchSize);
+          const documents = [];
+          for (let i = 0; i < snaps.length; i++) {
+            const document = documentOf(snaps[i]);
+            if (document === null) continue;
+            documents.push(document);
+            last = positionOf(snaps[i]);
+          }
+          return { documents, checkpoint: last };
+        };
 
   // One transaction over `rows`: the answers for them (conflicts, refusals).
   const transact = async (rows) => {
@@ -132,7 +194,7 @@ const firestore = ({
         const current = held(snaps[i]);
         const stands = current === null ? { id: row.id, deleted: true } : { id: row.id, data: current };
         // A probe is the document as it stands; a row that assumed another state the same, a conflict.
-        if (row.assumed === undefined || !same(current, row.assumed)) {
+        if (row.assumed === undefined || !isSame(current, row.assumed)) {
           answers.push(stands);
           continue;
         }
@@ -153,48 +215,26 @@ const firestore = ({
     pull: {
       async handler(checkpoint, batchSize) {
         if (typeof sdk.waitForPendingWrites === 'function') await sdk.waitForPendingWrites(database);
-        const byStamp = sdk.orderBy(stampField);
-        const byId = sdk.orderBy(sdk.documentId());
-        const page = sdk.limit(batchSize);
-        const cursor = cursorOf(checkpoint);
-        const snapshot = await sdk.getDocs(
-          cursor === null
-            ? sdk.query(collection, byStamp, byId, page)
-            : sdk.query(collection, byStamp, byId, cursor, page),
-        );
-        const documents = [];
-        let last = cursor === null ? null : checkpoint;
-        for (let i = 0; i < snapshot.docs.length; i++) {
-          const snap = snapshot.docs[i];
-          const data = snap.data();
-          const stamp = stampOf(data[stampField]);
-          // A stamp the server has not set yet (the SDK's own pending write): left to the next pull.
-          if (stamp === null) continue;
-          documents.push(
-            data[deletedField] === true ? { id: snap.id, deleted: true } : { id: snap.id, data: strip(data) },
-          );
-          last = { seconds: stamp.seconds, nanoseconds: stamp.nanoseconds, id: snap.id };
-        }
-        return { documents, checkpoint: last };
+        return pull(checkpoint, batchSize);
       },
       ...(stream
         ? {
             stream(emit) {
               const newest = sdk.query(collection, sdk.orderBy(stampField, 'desc'), sdk.limit(1));
-              let stopped = false;
-              const off = sdk.onSnapshot(
+              let isStopped = false;
+              const unsubscribe = sdk.onSnapshot(
                 newest,
                 (snapshot) => {
                   if (snapshot.metadata?.hasPendingWrites !== true) emit('RESYNC');
                 },
                 // The listener erring is over: the connector follows again after a backoff.
                 () => {
-                  if (!stopped) emit('END');
+                  if (!isStopped) emit('END');
                 },
               );
               return () => {
-                stopped = true;
-                off();
+                isStopped = true;
+                unsubscribe();
               };
             },
           }

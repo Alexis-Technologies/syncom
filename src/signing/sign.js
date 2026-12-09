@@ -37,7 +37,7 @@ const signOp = async (op, privateKey, later = false) => {
 // The verdict on a peer's op: OK, UNSIGNED (no signature, under 'require')
 // or FORGED — an origin that is no key, a payload its digest does not
 // match, a digest with no nonce behind it, a nonce with no payload, or a
-// signature that does not verify. A wellFormed op is the precondition: the
+// signature that does not verify. An isWellFormed op is the precondition: the
 // shapes of `sig`, `digest`, `nonce` and `prev` are checked there.
 // The base64url alphabet's values, for the key check below.
 const B64 = new Int8Array(128).fill(-1);
@@ -62,22 +62,26 @@ const weakKey = (value) => {
   // 43 base64url characters: 258 bits, the 32 bytes of the key and two zero bits.
   const bytes = [];
   let bits = 0;
-  let acc = 0;
+  let bitBuffer = 0;
   for (let i = 0; i < value.length; i++) {
-    acc = (acc << 6) | B64[value.charCodeAt(i)];
+    bitBuffer = (bitBuffer << 6) | B64[value.charCodeAt(i)];
     bits += 6;
     if (bits >= 8) {
       bits -= 8;
-      bytes.push((acc >> bits) & 0xff);
+      bytes.push((bitBuffer >> bits) & 0xff);
     }
   }
   bytes[31] &= 0x7f;
   let hex = '';
   for (let i = 0; i < 32; i++) hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
-  for (let i = 0; i < SMALL_ORDER.length; i++) if (hex === SMALL_ORDER[i]) return true;
+  for (let i = 0; i < SMALL_ORDER.length; i++) {
+    if (hex === SMALL_ORDER[i]) return true;
+  }
   // y ≥ p: the top byte 0x7f, the 30 below it 0xff, the lowest at least 0xed.
   if (bytes[31] !== 0x7f || bytes[0] < 0xed) return false;
-  for (let i = 1; i < 31; i++) if (bytes[i] !== 0xff) return false;
+  for (let i = 1; i < 31; i++) {
+    if (bytes[i] !== 0xff) return false;
+  }
   return true;
 };
 
@@ -99,14 +103,14 @@ const verifyOp = async (op, mode) => {
 };
 
 module.exports = {
+  canonical,
   HEADER_VERSION,
+  payloadOf,
+  signedMessage,
   OK,
   UNSIGNED,
   FORGED,
-  canonical,
-  payloadOf,
-  signedMessage,
   signOp,
-  verifyOp,
   isHeldKey,
+  verifyOp,
 };

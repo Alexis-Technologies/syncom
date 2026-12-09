@@ -16,13 +16,14 @@
 // set, probes the ETag every `poll` ms and says `RESYNC` when it moved. The
 // store is the backend's door: `load()` → `{ etag, text }` or null for no
 // file (an empty text is an empty collection), `save(text, etag)` → `{ etag }`
-// (an error with `status` 412 or 409 is the conflict; `etag` null means no
+// (an error with `statusCode` 412 or 409 is the conflict; `etag` null means no
 // file is known — the store must make it conditionally), `probe()` → the
 // ETag or null. `requester` is the fetch the two
 // drives share: the common headers on every request, an error with the status
-// for every answer that is not ok. Requires same.js only.
+// for every answer that is not ok. Requires same.js and argument-errors.js only.
 
-const { same } = require('./same.js');
+const { isSame } = require('./same.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const RETRIES = 3;
 
@@ -30,7 +31,7 @@ const empty = () => ({ seq: 0, docs: {} });
 
 // The file's text read into its shape — or refused: a file this is not is never overwritten.
 const parse = (text) => {
-  let file;
+  let file = null;
   try {
     file = JSON.parse(text);
   } catch (error) {
@@ -57,17 +58,17 @@ const jsonFile = (store, { poll = 0 } = {}) => {
     typeof store.load !== 'function' ||
     typeof store.save !== 'function'
   ) {
-    throw new TypeError('jsonFile(): store must have load() and save()');
+    throw new ArgumentError('jsonFile(): store must have load() and save()');
   }
-  if (!Number.isFinite(poll) || poll < 0) throw new TypeError('jsonFile(): poll must be a non-negative number');
-  const probes = typeof store.probe === 'function';
+  if (!Number.isFinite(poll) || poll < 0) throw new ArgumentError('jsonFile(): poll must be a non-negative number');
+  const canProbe = typeof store.probe === 'function';
   let etag = null;
   let file = empty();
-  let loaded = false;
+  let isLoaded = false;
 
   // The file as the store holds it now — not downloaded again where the ETag says it did not move.
   const refresh = async (force = false) => {
-    if (loaded && !force && probes && (await store.probe()) === etag) return;
+    if (isLoaded && !force && canProbe && (await store.probe()) === etag) return;
     const got = await store.load();
     if (got === null) {
       etag = null;
@@ -77,7 +78,7 @@ const jsonFile = (store, { poll = 0 } = {}) => {
       file = got.text === '' ? empty() : parse(got.text);
       etag = got.etag ?? null;
     }
-    loaded = true;
+    isLoaded = true;
   };
 
   return {
@@ -94,26 +95,41 @@ const jsonFile = (store, { poll = 0 } = {}) => {
         const documents = [];
         let last = since;
         for (let i = 0; i < rows.length && i < batchSize; i++) {
-          const [n, id, doc] = rows[i];
+          const row = rows[i];
+          const position = row[0];
+          const id = row[1];
+          const doc = row[2];
           documents.push(doc.deleted === true ? { id, deleted: true } : { id, data: doc.data });
-          last = n;
+          last = position;
         }
         return { documents, checkpoint: last };
       },
-      ...(poll > 0 && probes
+      ...(poll > 0 && canProbe
         ? {
+            // A probe a timer asks (one at a time, the process not held open for it); a failure the next probe tells,
+            // but a status that will not change (401, 403, 404) ends the stream: `END`, the connector's backoff after.
             stream(emit) {
-              let busy = false;
-              const timer = setInterval(async () => {
-                if (busy) return;
-                busy = true;
+              let isBusy = false;
+              const probe = async () => {
                 try {
                   if ((await store.probe()) !== etag) emit('RESYNC');
-                } catch {
-                  // The next probe tells.
+                } catch (error) {
+                  const status = error?.statusCode;
+                  const isFinal =
+                    Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+                  if (isFinal) {
+                    clearInterval(timer);
+                    emit('END');
+                  }
                 }
-                busy = false;
+                isBusy = false;
+              };
+              const timer = setInterval(() => {
+                if (isBusy) return;
+                isBusy = true;
+                void probe();
               }, poll);
+              timer.unref?.();
               return () => clearInterval(timer);
             },
           }
@@ -121,24 +137,24 @@ const jsonFile = (store, { poll = 0 } = {}) => {
     },
     push: {
       async handler(rows) {
-        if (!loaded) await refresh();
+        if (!isLoaded) await refresh();
         for (let attempt = 0; ; attempt++) {
           const conflicts = [];
           const next = { seq: file.seq, docs: { ...file.docs } };
-          let changed = false;
+          let hasChanged = false;
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             const doc = file.docs[row.id];
             const current = doc === undefined || doc.deleted === true ? null : doc.data;
             // A probe is the document as the file holds it; a row that assumed another state the same, a conflict.
-            if (row.assumed === undefined || !same(current, row.assumed)) {
+            if (row.assumed === undefined || !isSame(current, row.assumed)) {
               conflicts.push(current === null ? { id: row.id, deleted: true } : { id: row.id, data: current });
               continue;
             }
             next.docs[row.id] = row.deleted ? { n: ++next.seq, deleted: true } : { n: ++next.seq, data: row.data };
-            changed = true;
+            hasChanged = true;
           }
-          if (!changed) return conflicts;
+          if (!hasChanged) return conflicts;
           try {
             const saved = await store.save(JSON.stringify(next), etag);
             etag = saved?.etag ?? null;
@@ -146,7 +162,7 @@ const jsonFile = (store, { poll = 0 } = {}) => {
             return conflicts;
           } catch (error) {
             // Another device wrote first (412), or made the file first (409): its file read, the rows judged again.
-            if ((error?.status !== 412 && error?.status !== 409) || attempt >= RETRIES) throw error;
+            if ((error?.statusCode !== 412 && error?.statusCode !== 409) || attempt >= RETRIES) throw error;
             await refresh(true);
           }
         }
@@ -160,15 +176,15 @@ const jsonFile = (store, { poll = 0 } = {}) => {
 /**
  * A fetch over `fetch` with `headers` (and `token` as a bearer) on every
  * request, that answers the response when ok and throws an error carrying
- * `status` — `<label> <what> answered <status>` — otherwise.
+ * `statusCode` — `<label> <what> answered <status>` — otherwise.
  */
 const requester = (fetch, { headers = {}, token = null, label }) => {
-  if (typeof fetch !== 'function') throw new TypeError(`${label}: fetch must be a function`);
-  if (token !== null && typeof token !== 'string') throw new TypeError(`${label}: token must be a string`);
+  if (typeof fetch !== 'function') throw new ArgumentError(`${label}: fetch must be a function`);
+  if (token !== null && typeof token !== 'string') throw new ArgumentError(`${label}: token must be a string`);
   const common = { accept: 'application/json', ...headers };
   if (token !== null) common.authorization = `Bearer ${token}`;
   return async (url, init = {}, what) => {
-    const response = await fetch(url, { ...init, headers: { ...common, ...(init.headers ?? {}) } });
+    const response = await fetch(url, { ...init, headers: { ...common, ...init.headers } });
     if (response.ok) return response;
     let text = '';
     if (response.status !== 404 && response.status !== 412) {
@@ -179,9 +195,9 @@ const requester = (fetch, { headers = {}, token = null, label }) => {
       }
     }
     const error = new Error(`${label} ${what} answered ${response.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
-    error.status = response.status;
+    error.statusCode = response.status;
     throw error;
   };
 };
 
-module.exports = { jsonFile, requester, RETRIES };
+module.exports = { RETRIES, jsonFile, requester };

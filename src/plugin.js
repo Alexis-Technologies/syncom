@@ -33,7 +33,8 @@
 //       recreate(field, kind, value, context)
 //                                           → the patches that make the field from nothing
 //       realize(action, patch, method)      → [type, payload] for one of its patch actions
-//       migrate(kind, key, value)           → [[type, payload]…] that lay the field again
+//       migrate(kind, key, value, from?)    → [[type, payload]…] that lay the field again; `from`, `{ entry, field }`,
+//                                             where it reads as that field did (a rename): what the reading leaves out
 //       compact(entry, field, kind)         → the patches a compaction lays after recreate
 //       pieces(block)                       → `{ head, slots }` — a large block as its file holds it: slots of
 //                                             `{ key, text() }` or null, `key` the same object while the piece
@@ -41,7 +42,7 @@
 //       values(entry, field)                → what the field holds beside its reading (a text's embed
 //                                             markers by index), for the commit event; optional
 //       methods                             → { name: (core, id, …args) }, the storage's methods
-//       hints                               → { kind: 'a text; use …' }, for FIELD_KIND
+//       hints                               → { kind: 'a text; use …' }, for ALX_ERR_FIELD_KIND
 //     A block is immutable once it is in an entry and carries `ts`, the
 //     newest stamp it holds — what latestClock and isAlive read without
 //     knowing the kind.
@@ -51,13 +52,13 @@
 //     `requires` names the modules it needs registered first.
 //
 // A method of a module this storage was not opened with is a stub on the
-// facade that throws PLUGIN_MISSING naming the subpath (`missing`); a
+// facade that throws ALX_ERR_PLUGIN_MISSING naming the subpath (`missing`); a
 // peer's op of a kind the node lacks is refused as `reason: 'kind'`, logged
 // and relayed — a dirk, never a gap. No requires beyond the protocol's op
 // types and the error helpers: the registry ships to every entry.
 
 const { OP_TYPES, isPlainObject } = require('./shape.js');
-const { typed } = require('./errors.js');
+const { ArgumentError, DataError } = require('./argument-errors.js');
 
 // Pending work — runs waiting for their anchor, cuts and extensions waiting
 // for their run, registers and switched-off marks for elements and marks not
@@ -71,7 +72,7 @@ const PENDING_MAX = 4096;
 const CORE_RANK = Object.freeze({ register: 0, counter: 1, set: 2 });
 
 // Where an op type, a storage method or a patch action lives: the subpath a
-// PLUGIN_MISSING names.
+// ALX_ERR_PLUGIN_MISSING names.
 const HOME = Object.freeze({
   splice: 'text',
   assign: 'text',
@@ -123,7 +124,7 @@ const missing = (what, home = HOME[what.endsWith('()') ? what.slice(0, -2) : wha
     home === null
       ? 'a plugin'
       : `the ${home} plugin: createDatabase({ plugins: [${home}] }) from '@alexify/syncom/${home}'`;
-  return typed('PLUGIN_MISSING', `${what} needs ${where}`);
+  return new DataError(`${what} needs ${where}`, { code: 'ALX_ERR_PLUGIN_MISSING' });
 };
 
 /** A plugin module: a frozen object with a name, and either kinds (a kind module) or an open() (an API module). */
@@ -134,7 +135,7 @@ const isPlugin = (value) =>
   (isPlainObject(value.kinds) || typeof value.open === 'function' || typeof value.setup === 'function');
 
 const refuse = (where, message) => {
-  throw new TypeError(`${where}: ${message}`);
+  throw new ArgumentError(`${where}: ${message}`);
 };
 
 /**
@@ -167,14 +168,14 @@ const createPlugins = (modules, where = 'createDatabase({ plugins })') => {
     named.add(mod.name);
     if (isPlainObject(mod.kinds)) {
       for (const kind of Object.keys(mod.kinds)) {
-        const r = mod.kinds[kind];
-        if (!Number.isInteger(r) || r < 3) {
+        const kindRank = mod.kinds[kind];
+        if (!Number.isInteger(kindRank) || kindRank < 3) {
           refuse(where, `plugin '${mod.name}': kind ${kind} needs an integer rank of 3 or more`);
         }
         if (Object.hasOwn(rank, kind)) refuse(where, `plugin '${mod.name}': kind ${kind} is already registered`);
-        if (taken.has(r)) refuse(where, `plugin '${mod.name}': rank ${r} of ${kind} is taken`);
-        rank[kind] = r;
-        taken.add(r);
+        if (taken.has(kindRank)) refuse(where, `plugin '${mod.name}': rank ${kindRank} of ${kind} is taken`);
+        rank[kind] = kindRank;
+        taken.add(kindRank);
         byName[kind] = mod;
       }
       if (!isPlainObject(mod.codes)) refuse(where, `plugin '${mod.name}' names no block codes`);
@@ -231,4 +232,4 @@ const limitsOf = (limits) => ({
   plugins: limits?.plugins ?? EMPTY,
 });
 
-module.exports = { PENDING_MAX, CORE_RANK, HOME, createPlugins, isPlugin, missing, limitsOf, EMPTY };
+module.exports = { PENDING_MAX, CORE_RANK, HOME, missing, isPlugin, createPlugins, EMPTY, limitsOf };

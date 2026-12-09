@@ -1,5 +1,19 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build as esbuild } from 'esbuild';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
+
+// The guide's sidebar, one JSON file per group in sidebar/ (read in file-name order): the theme's
+// <DocsOverview> and scripts/llms.js read the same files, and tests/package/docs-map.test.js holds
+// every page of docs/guide to one entry of them.
+const sidebarDir = fileURLToPath(new URL('./sidebar/', import.meta.url));
+const guideSidebar = readdirSync(sidebarDir)
+  .filter((name) => name.endsWith('.json'))
+  .sort()
+  .map((name) => JSON.parse(readFileSync(sidebarDir + name, 'utf8')));
 
 const ogTitle = 'syncom — distributed data sync engine for Node.js and the browser';
 const ogDescription =
@@ -79,6 +93,31 @@ const jsonLd = {
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
 };
 
+// The live demos run real syncom in the page: `virtual:syncom-demo` is demo/entry.mjs bundled from
+// src/ for the browser on demand, every source file it reached watched, so a demo always runs what
+// this checkout does. Nothing is generated into the repository.
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+const syncomDemo = (): Plugin => ({
+  name: 'syncom-demo',
+  resolveId: (id) => (id === 'virtual:syncom-demo' ? '\0syncom-demo' : null),
+  async load(id) {
+    if (id !== '\0syncom-demo') return null;
+    const result = await esbuild({
+      entryPoints: [fileURLToPath(new URL('./demo/entry.mjs', import.meta.url))],
+      absWorkingDir: repoRoot,
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      target: 'es2022',
+      write: false,
+      metafile: true,
+      logLevel: 'silent',
+    });
+    for (const input of Object.keys(result.metafile.inputs)) this.addWatchFile(path.join(repoRoot, input));
+    return result.outputFiles[0].text;
+  },
+});
+
 // https://vitepress.dev/reference/site-config
 export default withMermaid({
   ...defineConfig({
@@ -91,7 +130,7 @@ export default withMermaid({
     lastUpdated: true,
     sitemap: { hostname },
     // docs/CLAUDE.md holds the rules for agents who edit these pages; it is not a page of the site.
-    srcExclude: ['**/CLAUDE.md'],
+    srcExclude: ['**/CLAUDE.md', 'examples/**'],
 
     head: [
       ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo-mark.svg` }],
@@ -115,7 +154,11 @@ export default withMermaid({
     // dev server hands them to the browser unbundled, where `import dayjs from` has
     // no default export and the whole app fails to boot. Pre-bundling them fixes dev;
     // noExternal keeps mermaid inlined for the SSR build.
+    // The examples are .mjs files (docs/examples/): highlighted as JavaScript.
+    markdown: { languageAlias: { mjs: 'js' } },
+
     vite: {
+      plugins: [syncomDemo()],
       optimizeDeps: { include: ['mermaid', 'dayjs'] },
       ssr: { noExternal: ['mermaid'] },
     },
@@ -136,7 +179,7 @@ export default withMermaid({
 
       // ─── Top navigation ──────────────────────────────────────────────
       nav: [
-        { text: 'Guide', link: '/guide/getting-started', activeMatch: '/guide/' },
+        { text: 'Guide', link: '/guide/quickstart', activeMatch: '/guide/' },
         { text: 'Reference', link: '/reference/api', activeMatch: '/reference/' },
         {
           // Hand-synced with package.json "version" — part of the release
@@ -152,76 +195,19 @@ export default withMermaid({
 
       // ─── Sidebar ─────────────────────────────────────────────────────
       sidebar: {
-        '/guide/': [
-          {
-            text: 'Introduction',
-            items: [
-              { text: 'Why syncom?', link: '/guide/why' },
-              { text: 'Compared with alternatives', link: '/guide/comparison' },
-              { text: 'Compared with RxDB', link: '/guide/vs-rxdb' },
-              { text: 'Compared with CRDT libraries', link: '/guide/vs-crdt' },
-              { text: 'Benchmarks', link: '/guide/benchmarks' },
-              { text: 'Getting Started', link: '/guide/getting-started' },
-              { text: 'Architecture', link: '/guide/architecture' },
-              { text: 'Entry points', link: '/guide/entry-points' },
-            ],
-          },
-          {
-            text: 'Core',
-            items: [
-              { text: 'Database', link: '/guide/database' },
-              { text: 'Schema and validation', link: '/guide/schema' },
-              { text: 'TypeScript', link: '/guide/typescript' },
-              { text: 'Queries', link: '/guide/query' },
-              { text: 'Lists, text and trees', link: '/guide/lists' },
-              { text: 'Editors', link: '/guide/editors' },
-              { text: 'Frameworks', link: '/guide/frameworks' },
-              { text: 'Versions and history', link: '/guide/versions' },
-              { text: 'Local documents', link: '/guide/local' },
-              { text: 'Pipelines', link: '/guide/pipeline' },
-              { text: 'Hooks and events', link: '/guide/hooks' },
-              { text: 'CRDT deltas', link: '/guide/crdt' },
-              { text: 'Blockchain log', link: '/guide/chain' },
-              { text: 'Smart contracts', link: '/guide/contracts' },
-            ],
-          },
-          {
-            text: 'Replication',
-            items: [
-              { text: 'Sync', link: '/guide/sync' },
-              { text: 'Presence', link: '/guide/presence' },
-              { text: 'wrpc transport', link: '/guide/wrpc' },
-              { text: 'WebRTC', link: '/guide/webrtc' },
-              { text: 'Scaling', link: '/guide/scaling' },
-            ],
-          },
-          {
-            text: 'Platforms',
-            items: [
-              { text: 'Browser', link: '/guide/browser' },
-              { text: 'Backends', link: '/guide/backends' },
-            ],
-          },
-          {
-            text: 'Operations',
-            items: [
-              { text: 'OpenTelemetry', link: '/guide/telemetry' },
-              { text: 'Devtools', link: '/guide/devtools' },
-              { text: 'Testing', link: '/guide/testing' },
-              { text: 'Agent tools', link: '/guide/mcp' },
-              { text: 'Dumps and backups', link: '/guide/dump' },
-              { text: 'Tombstone cleanup', link: '/guide/cleanup' },
-              { text: 'Connectors', link: '/guide/connector' },
-              { text: 'Several tabs', link: '/guide/shared' },
-              { text: 'Attachments', link: '/guide/attachments' },
-            ],
-          },
-        ],
+        '/guide/': guideSidebar,
         '/reference/': [
           {
             text: 'Reference',
             items: [
               { text: 'API', link: '/reference/api' },
+              { text: 'Events and hooks', link: '/reference/events' },
+              { text: 'Engines and backends', link: '/reference/engines' },
+              { text: 'Connectors', link: '/reference/connectors' },
+              { text: 'Entry points', link: '/reference/entry-points' },
+              { text: 'Lists, text and trees', link: '/reference/text' },
+              { text: 'Versions and tags', link: '/reference/versions' },
+              { text: 'Telemetry', link: '/reference/telemetry' },
               { text: 'Wire format', link: '/reference/wire' },
             ],
           },

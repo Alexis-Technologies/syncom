@@ -1,15 +1,12 @@
 # CLAUDE.md
 
-Repo-specific notes for agents working on `@alexify/syncom`. Read
-[CONTRIBUTING.md](./CONTRIBUTING.md) too — these notes only add what is easy to
-get wrong.
+Repo-specific notes for agents working on `@alexify/syncom`. Read [CONTRIBUTING.md](./CONTRIBUTING.md) too — these
+notes only add what is easy to get wrong.
 
-The notes are split by where they bite. This file holds what applies to the
-whole repository; a folder with a CLAUDE.md of its own holds the rules of the
-code in it — Claude Code reads one when it reads a file of that folder. A rule
-lives in ONE file: the folder of the module it is about, or the nearest folder
-above every module it spans (`src/` for the core). The nearest CLAUDE.md wins
-if two ever seem to disagree; fix the one that is wrong.
+The notes are split by where they bite. This file holds what applies to the whole repository; a folder with a
+CLAUDE.md of its own holds the rules of the code in it — Claude Code reads one when it reads a file of that folder. A
+rule lives in ONE file: the folder of the module it is about, or the nearest folder above every module it spans
+(`src/` for the core). The nearest CLAUDE.md wins if two ever seem to disagree; fix the one that is wrong.
 
 | File | What it holds |
 | --- | --- |
@@ -49,16 +46,14 @@ if two ever seem to disagree; fix the one that is wrong.
 | [src/cleanup/CLAUDE.md](./src/cleanup/CLAUDE.md) | Tombstone cleanup: a folded tombstone still wins |
 | [tests/CLAUDE.md](./tests/CLAUDE.md) | Tests: the suites run twice, the mesh, coverage, INVARIANTS.md |
 | [bench/CLAUDE.md](./bench/CLAUDE.md) | Benchmarks: the comparison's own package, the generated charts |
-| [docs/CLAUDE.md](./docs/CLAUDE.md) | Documentation: examples run before they are written, the pages kept in step with the code, the matrices as data |
+| [docs/CLAUDE.md](./docs/CLAUDE.md) | Documentation: the guide teaches and the reference records, the page templates, every example a file the suite runs, the RxDB page map, figures and live demos, the matrices as data |
 
 ## What this package is
 
-A local-first data engine: records on disk (or OPFS), every write committed to
-a hash-linked log AND appended to an operation log that peers replicate over
-an injected transport (wrpc through `@alexify/syncom/wrpc`). **Zero runtime
-dependencies**, and that is a load-bearing constraint, not a preference — wrpc
-is a devDependency for one skip-guarded integration test and is otherwise an
-object the caller hands in.
+A local-first data engine: records on disk (or OPFS), every write committed to a hash-linked log AND appended to an
+operation log that peers replicate over an injected transport (wrpc through `@alexify/syncom/wrpc`). **Zero runtime
+dependencies**, and that is a load-bearing constraint, not a preference — wrpc is a devDependency for one skip-guarded
+integration test and is otherwise an object the caller hands in.
 
 ## Layout
 
@@ -70,18 +65,17 @@ THIRD_PARTY_NOTICES.md    the MIT notices of the algorithms adapted (Fugue, Yjs,
 scripts/size.js           bundle-size report with browser budgets
 ```
 
-The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each
-folder's CLAUDE.md.
+The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each folder's CLAUDE.md.
 
 ## Gates
 
-Before every commit: `pnpm lint`, `pnpm format:check`, `pnpm test:types`,
-`node scripts/size.js`, `node --test --test-timeout=120000 --test-force-exit tests/package/*.test.js`
-and the whole suite with `node --test --test-timeout=120000 --test-force-exit` (never a run without
-both: a test once hung for hours, and a file whose failed test left a message port open sat for eight
-hours after its last test). Coverage —
-`npx c8 --all --include 'src/**' --check-coverage --lines 95 --statements 95 --branches 90 --functions 95 node --test --test-timeout=120000 --test-force-exit`
-— is enforced in CI; see [tests/CLAUDE.md](./tests/CLAUDE.md).
+Before every commit: `pnpm lint`, `pnpm format:check`, `pnpm test:types`, `node scripts/size.js`, `pnpm test:package`
+(`tests/package/*.test.js`) and the whole suite with `node --test --test-timeout=120000 --test-force-exit` (never a run
+without both: a test once hung for hours, and a file whose failed test left a message port open sat for eight hours
+after its last test). Coverage —
+`pnpm exec c8 --all --include 'src/**' --check-coverage --lines 95 --statements 95 --branches 90 --functions 95 node --test --test-timeout=120000 --test-force-exit`
+— is enforced in CI; see [tests/CLAUDE.md](./tests/CLAUDE.md). `pnpm run prepublishOnly` runs them all, coverage
+included; `pnpm docs:build` is the one gate it leaves to CI and the release.
 
 ## Rules for the whole repository
 
@@ -92,40 +86,48 @@ hours after its last test). Coverage —
   the event-reduce idea written anew); the clones live in `../../open-source/local-first-alternatives/`.
 - **CommonJS everywhere in `src/`.** No `import`, no `type: module`, no build. `package.json` says
   `"type": "commonjs"` and keeps saying it: Deno reads a `.js` file as an ES module without it (the `smoke-deno` job).
-- **No runtime dependencies.** Helpers go in `src/utils.js`. `scripts/size.js`
-  fails at resolve time on any bare import reaching a browser bundle, so a
-  stray `require('some-pkg')` in shared code breaks `pnpm size`, not just the
+- **No runtime dependencies.** Helpers go in `src/utils.js`. `scripts/size.js` fails at resolve time on any bare
+  import reaching a browser bundle, so a stray `require('some-pkg')` in shared code breaks `pnpm size`, not just the
   dependency count.
-- **Every operational error is a `SyncomError` with a `code`.** `src/errors.js`:
-  a failure that can happen to correct calling code — given the data, the
-  files or the peers — is `new SyncomError(code, message, { cause, ...fields })`,
-  and its code is in the `SyncomErrorCode` union of `index.d.ts` and the table
-  in `docs/reference/api.md` (one row per code: who raises it, which fields
-  ride on it). A wrong argument, option or hook result is a `TypeError`
-  without a code, except `typed(code, message)` for a value that is data
-  (`INVALID_ID`, `TYPE_IMMUTABLE`, `INVALID_VERSION`, `PRESENCE_SIZE`) or
-  configuration (`NO_CHAIN`, `PLUGIN_MISSING`) — the `TypedErrorCode` union,
-  never in `SyncomErrorCode`; `tests/package/consistency.test.js` reads every
-  code off `src/` and checks both unions and the `api.md` table. A host's
-  wire refusal (`coded` in `src/sync/hosting.js`) keeps the numeric code wrpc
-  carries and names the check in `reason`. `HookError` and `ValidationError`
-  extend `SyncomError`. Never `new Error(...)` for something a caller may
-  handle, never invent a code without its row in the table and the union.
+- **Every error syncom throws on purpose has a `code`, and every code starts with `ALX_ERR_`.** `src/errors.js`:
+  - a failure that can happen to correct calling code — given the data, the files or the peers — is
+    `new SyncomError(message, { code, cause, ...fields })`, its code in the `SyncomErrorCode` union of `index.d.ts`,
+    a field laid on the error by its name (`err.id`); `HookError` and `ValidationError` (its message syncom's
+    `describeIssues`) extend it and set their code themselves;
+  - a wrong argument, option, definition or hook result is an `ArgumentError` (it extends `TypeError`; one code,
+    `ALX_ERR_INVALID_ARGUMENT`), or an `ArgumentRangeError` (a `RangeError`, the same code) where the API always threw
+    a `RangeError` (`src/order/order.js`). Never a bare `TypeError`, `RangeError` or `Error` for it;
+  - a value that is data (`ALX_ERR_INVALID_ID`, `ALX_ERR_TYPE_IMMUTABLE`, `ALX_ERR_INVALID_VERSION`,
+    `ALX_ERR_PRESENCE_SIZE`…) or configuration (`ALX_ERR_NO_CHAIN`, `ALX_ERR_PLUGIN_MISSING`) is
+    `new DataError(message, { code, details })` (a `TypeError`, one shape: `details` null where the code documents
+    nothing) — the `DataErrorCode` union, never in `SyncomErrorCode`.
+
+  Every class takes `(message, options = {})`, as `Error` does (alexiskills 1.2): the code and the fields in `options`
+  beside `cause` (set only when not `undefined`), never assigned to the error after it is made; a backend's HTTP
+  status is `statusCode`. `ErrorCode` is the union of all three, and the table of `docs/reference/api.md` has one row
+  per code (who raises it, which fields ride on it); `tests/package/consistency.test.js` reads every code off the
+  `code:` of `src/`'s constructions and holds both unions and the table to it. **The wire is the exception:** a host's
+  refusal (`coded` in `src/sync/rules.js`) keeps the numeric code wrpc carries and names the check in `reason` (`403`
+  `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
+  may handle, never invent a code without its row in the table and its union.
 - **A `.d.ts` change and its `tsd` test land together** (`tests/*.test-d.ts`).
 - **Record types are phantom.** `Schema<Shapes>` (`shapes?`) and a Standard Schema's
   `~standard.types` are read by `index.d.ts` alone — `Collections<S>` maps them to
   `SyncomCollection<R, I>` — and nothing at run time reads `shapes`; `RecordData` is the
   type wherever the schema says no more. A reader of a record takes `R` (`get<R>`,
   `record<R>`) rather than returning `unknown`; a new one does the same.
-- **`tests/package/docs-paths.test.js` guards the guides.** Every `src/…` path CLAUDE.md, CONTRIBUTING.md, a skill or a
+- **`tests/package/docs-paths.test.js` guards the guides.** Every `src/…` path CLAUDE.md, CONTRIBUTING.md or a
   comment in `src/` names exists, and every "no requires" / "requires X only" of a layout line above is what the
   file requires — move a file or add a require and the line moves with it.
 - **`tests/package/consistency.test.js` guards the metadata.** If it goes red
   after you add an entry point, update `exports`, `files`, the `browser` map,
   `scripts/size.js` `ENTRIES` and the docs keywords — the test is right.
-- **Constructors that return promises.** `Database`, `Blockchain` and
-  `SyncManager` all `return this.#init()` from the constructor, so they are
-  used as `await new Blockchain(path)`. The types model this; keep it that way.
+- **These notes never ship.** `src/` is published whole, and a CLAUDE.md lives in almost every folder of it:
+  `package.json#files` takes them back out (`!**/CLAUDE.md`), and `tests/package/pack.test.js` asks npm what the
+  tarball holds — no CLAUDE.md, nothing of `.claude/`, and under `src/` only `.js` and `.d.ts`. A notes file under
+  another name, or any other file that is not code or types, does not belong in `src/`.
+- **Constructors that return promises.** `Database`, `Blockchain` and `SyncManager` all `return this.#init()` from the
+  constructor, so they are used as `await new Blockchain(path)`. The types model this; keep it that way.
 - **Nothing is published: every stored format is its first version, and nothing reads an older one.** A format's
   number — `FORMAT`, `VERSION`, `PROTOCOL`, an IndexedDB database's version, a header's — stays `1` until the first
   release, whatever changes before it: no bump, and no reader, upgrade or fallback for what an earlier build wrote
@@ -134,37 +136,114 @@ hours after its last test). Coverage —
   `src/` to 1 and the sources free of `@deprecated`; the rules for after the publication are "Compatibility" in
   `docs/reference/wire.md`.
 
+## Conventions
+
+The style is `js-conventions` of alexiskills, its Library profile (CommonJS, hand-written `.d.ts`, `node:test` with
+c8, no runtime dependency). This section is what syncom adds to it or does otherwise, and **this file wins** where the
+two differ; a folder's own CLAUDE.md wins over this one for the code of that folder.
+
+- **Formatting.** oxfmt: 2 spaces, single quotes, semicolons, trailing commas, LF, and **120 columns** (`printWidth`
+  in `.oxfmtrc.json`). Run `pnpm format` before committing; CI runs `format:check`.
+- **Lint.** oxlint over `src`, `tests`, `scripts`, `bench`, `examples` and `docs/examples` (`.oxlintrc.json`), the
+  reference of alexiskills taken whole: `correctness` and `suspicious` as errors; `eqeqeq` always, `null` included;
+  `func-style: expression`, `max-depth` 4, `no-nested-ternary`, `no-console`; in `src/**` every array iteration method
+  (and `Array.from`) through `no-restricted-properties`, the unicorn rules and `max-lines-per-function` 80 as a
+  warning. `pnpm lint` reports an unused disable comment as an error. Suppress a rule only for an intentional
+  construct, with a targeted `// oxlint-disable-next-line <rule>` and the reason on the line above. Where syncom
+  differs from the reference, on purpose:
+  - `no-underscore-dangle` (a `suspicious` rule) is off: `_id`, `_rev`, `_deleted`, `_updated` and `_attachments`
+    are the field names of the backends and protocols syncom speaks (MongoDB, CouchDB, RxDB's), not a naming choice;
+  - `unicorn/prefer-add-event-listener` is off in `src/`: the event targets syncom drives are handed in and duck-typed
+    — an `indexedDB` factory whose requests may have the `on…` properties alone (`tests/idb.test.js` hands in such
+    a one), a BroadcastChannel- or MessagePort-shaped `channel` whose `onmessage` is its one handler and starts a
+    port — so `onsuccess =` and `onmessage =` are the contract, not a style;
+  - `no-console` is off where the repository prints on purpose: `scripts/`, `bench/`, `examples/`, `docs/examples/`
+    (the pages show what an example prints) and `tests/smoke/` (CI reads its summary);
+  - `import/no-unassigned-import` allows the side-effect imports that are one: `tests/utils/quiet-sqlite.js`,
+    `fake-indexeddb/auto` and `@alexify/wrpc/sse`;
+  - the stricter rules syncom had before stay: `preserve-caught-error`, the explicit rule list, `env.browser`.
+- **`'use strict'` in every file of `src/`**, which alexiskills adds only where a project already does; CommonJS, no
+  runtime dependency and no build are the rules above; a platform split is a `*.browser.js` file (src/CLAUDE.md).
+- **Iteration in `src/` is stricter than alexiskills.** Besides every array iteration method, `Array.from` is banned
+  (a loop, or `[...iterable]` for a plain copy); the MongoDB driver's `find` and the editor APIs named `map`
+  (`RangeSet.map`, `DecorationSet.map`) carry a disable comment. One walk does what it
+  can (never `filter().map()`, a count pass then a build pass, or the same `Object.keys(o)` twice); a membership test
+  inside a loop is a `Set`, built once.
+- **Never spread a data array into arguments, never `new Array(n)`.** `push(...items)`, `Math.max(...values)` and
+  `fn(...array)` throw `RangeError` past ~130 000 elements, and a list run holds up to `MAX_RUN`. A new array is `[]`
+  and `push`: `new Array(n)` filled by index stays holey for good, and a list's chunks built that way cost a text
+  insert 8% (measured). A bulk copy stays native (`slice`, `concat`).
+- **`await` `calculateHash`, `encrypt`, `decrypt`, `sign` and `verify` in shared code**: synchronous in Node.js,
+  promise-returning in the browser.
+- **The hot path** — applying and merging ops, `OpLog.append`, vector clocks, `packOps` — creates no closure or
+  `RegExp` per call, keeps one object shape per kind of op and log entry, and has `try`/`catch` only around user code
+  (hooks, listeners) and I/O. Run `pnpm bench` before and after touching it; a number that moved is a finding.
+- **Errors** are the rule above. A module that throws only the TypeError family requires `src/argument-errors.js`,
+  never `src/errors.js`: CommonJS is not tree-shaken, and a small subpath would carry every class.
+- **Tests** are `describe` and `it('should …')` over `node:assert/strict`; `--test-force-exit` stays (CONTRIBUTING.md).
+
+Where syncom keeps a way of its own, on purpose:
+
+- **`delete` stays where the object is a dictionary or data whose missing key means something**, never on a record
+  or an instance: the meta maps keyed by field, origin or stream (`clock`, `counters`, `sets`, `blocks`, `gone`), a
+  record's data by field, a purged meta's `v`/`vs` (the same on every node), the `covered` side table of a changes
+  array before it leaves `applyOp`, an op's `scope` and what `scrubOp` takes (an `undefined` would change the log
+  line's rest), the vector, a run's `vals` and a payload's `content` (absent is a pure cut on the wire), the run-key
+  and node-id dictionaries of the text and tree kinds, the style and attribute dictionaries of the editors, wrpc's
+  per-client data bag (absent: not greeted), a span's attribute map and a copy of an app state's JSON.
+- **`String(value)` stays where the value may be a symbol**: a thrown value turned into a message (`packError`, the
+  manager's `lastError`, a connector's parked row, a validator's issue), a property key (the shared tabs' `tx[name]`,
+  `collection[method]`), and a caller's value before `copyPayload` checks it. A template literal throws on a symbol.
+- **`.bind(this)` stays in `src/document.js` and `src/collection.js`**, the metaprogramming of an ORM: the Document
+  class is shared by every collection and a record's `$type` is known only once it loads, so a collection's `methods`
+  are own non-enumerable properties defined at the load beside the fields' own accessors, and bound because the docs
+  promise it (a method handed out on its own keeps its document); a Collection's `statics` the same, once per
+  collection. Never in a hot path, never for a listener.
+- **A database grows after its construction**: a collection is an own property (`db.Task`, RxDB's shape), made at the
+  open and by `addCollections()`. `removeCollection()` sets it `undefined` and unlisted instead of deleting it, and
+  keeps the name free for `addCollections()`.
+- **What the naming waves leave** (the alexiskills review, E14–E15): a key of what is stored or crosses the wire (`k`,
+  `ts`, `v`, `vs`, `p`, `s`, `deleted`, `gone`, `scrubbed`, `withheld`…), a property or option a `.d.ts` names (`closed`,
+  `leader`, `readOnly`, `durable`…), SHA-256's `a`…`h` and the CRC table: names a format or the API owns; a key of an
+  engine's nodes in memory (a rope's, a tree log's `{ n, m, w }`), which a minifier keeps — bytes in every bundle; and
+  `i`/`j`/`k`, `x`/`y`, a comparator's `a`/`b`, a binary search's `lo`/`hi`/`mid`, ProseMirror's `attrs`. The rest is
+  held by oxlint's `id-length` (`src/**`) and `tests/package/naming.test.js` (booleans, abbreviations).
+- **On purpose, against a skill:** the API's positional arguments (`swap(id, changes, prev)`, `move(key, from, to)`:
+  RxDB's shape); `browser` before `types` in `exports` (`.`, `./signing`, `./encryption`: a resolver with the browser
+  condition would never see the browser typings); `layered().close()` closes the layers it was handed (the composite
+  owns them, as layered.js documents); `new Function` in `src/contracts/contracts.js` (a contract of the node's own
+  chain alone, SECURITY.md); no `Symbol.asyncDispose` until the first release settles the API.
+- **`max-lines-per-function` warns 57 times in `src/`**: the sequential protocols (the open sequence, the write paths,
+  the hosting procedures) stay long, as `js-conventions` allows; a new warning is a reason to look, not a failure.
+
+## Release process
+
+Manual, on purpose: no release workflow, no publish automation. The `npm-publish` skill of alexiskills walks through
+it step by step; it runs only as `/npm-publish` (`disable-model-invocation: true`), and never publishes. The commands
+are CONTRIBUTING.md's "Release checklist". What syncom adds to the steps of the skill:
+
+- **Gates (its step 1).** `prepublishOnly`, then `pnpm docs:build` (a dead link fails it), which CI runs and
+  `prepublishOnly` does not. A coverage threshold is never lowered and a size budget never raised to get green.
+  `pnpm outdated` and `pnpm audit` are about the devDependencies alone.
+- **Version (step 2).** The nav label of `docs/.vitepress/config.mts` is hand-synced with `package.json` (the
+  consistency test). `0.0.1` is a placeholder until the first release, whose version is picked with the user (`0.1.0`
+  usually); `package.json`, the nav label and the comparison matrix move together.
+- **CHANGELOG (step 3).** On the first release the note that the package is unpublished leaves the top of the file,
+  all of `[Unreleased]` lands in the version, and its link points to `releases/tag/v<version>`.
+- **Typings (step 4).** `index.d.ts`, `browser.d.ts` (the crypto functions async in the browser) and each subpath's
+  `.d.ts` with its `tests/<name>.test-d.ts`; the event maps and hook options match what the write paths emit and run.
+- **Docs (step 5).** The README's size table from `pnpm size`, `docs/public/llms.txt` from `pnpm docs:llms`, the
+  docs keywords from `package.json`, SECURITY.md's table on the first or a major release (docs/CLAUDE.md, the rest).
+- **Package (step 6).** `files` is the allowlist, `!**/CLAUDE.md` included (`tests/package/pack.test.js`);
+  `pnpm pack --dry-run`, then the tarball smoked from a scratch consumer, the one place `npm` and `npx` are used.
+- **Publish.** `pnpm publish` from the tagged commit (`chore(release): X.Y.Z`, tag `vX.Y.Z`), by hand, gated by
+  `prepublishOnly`.
+
 ## Skills
 
-`.claude/skills/` holds six of the seven [metaskills](https://github.com/metarhia/metaskills)
-v1.0.5 skills that `metaschema` carries: `js-conventions`, `js-data-structures`,
-`data-structures`, `js-gof`, `error-handling` and `npm-publish`.
-
-- **`js-conventions` is adapted to this repo:** oxlint/oxfmt, pnpm, 120 columns, `'use strict'`
-  in every `src/` file, `node:` prefix and `.js` in relative requires, no runtime dependencies,
-  and the error and hot-path rules of this engine. In `src/` no array method takes a callback
-  and `Array.from` is not used — loops, enforced by oxlint's `no-restricted-properties` for
-  `src/**` (`.oxlintrc.json` `overrides`); a data array is never spread into arguments.
-- **`npm-publish` is adapted to the release checklist in CONTRIBUTING.md:** the CI gates, the
-  hand-synced docs nav version, the size table, and the first-release notes (nothing is
-  published yet). It never publishes.
-- **The other four are verbatim copies.** `metautil-data-structures` is left out on purpose: it
-  documents the `metautil` package, and this one takes no runtime dependencies.
-
-Keep the two adapted skills in sync with these notes and CONTRIBUTING.md. **The nearest CLAUDE.md wins** if
-they ever disagree.
-
-## Formatting
-
-`oxlint` + `oxfmt`, not eslint/prettier. `printWidth` is 120. Run
-`pnpm format` before committing; CI runs `format:check`.
-
-`src/` is written in a procedural style, and the linter holds it there: no `map`, `filter`,
-`find`, `findIndex`, `findLast(Index)`, `some`, `every`, `flatMap`, `forEach`, `reduce(Right)`
-or `Array.from` — an indexed `for` over an array, `for...of` over a Map, a Set or an iterator.
-One walk does what it can (no `filter().map()`, no second pass for a count), a membership test
-inside a loop is a `Set`, and `push(...items)` / `fn(...array)` never takes a data array (it
-throws `RangeError` past ~130 000 elements; a list run holds up to `MAX_RUN`). A new array is
-`[]` + `push`, never `new Array(n)` filled by index (holey for good, slower to read), and a bulk
-copy stays native (`slice`, `concat`). The two editor APIs named `map` (`RangeSet.map`,
-`DecorationSet.map`) carry a disable comment.
+The skills are [alexiskills](https://alexiskills.vercel.app), `@alexify/metaskills` 1.2, a devDependency: its 37
+skills, `.claude/skills` one symlink to `node_modules/@alexify/metaskills/skills` that the `prepare` script
+(`alexiskills claude`) makes on every `pnpm install` and `.gitignore` leaves out. They are not edited here: a change
+goes to `Alexis-Technologies/metaskills` and comes back with a release. What the six metarhia 1.0.5 skills kept here
+until 2026-11-25 said of syncom alone is in "Conventions" and "Release process". **This file wins** if a skill and it
+ever disagree.

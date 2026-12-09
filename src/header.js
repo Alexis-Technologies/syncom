@@ -65,7 +65,7 @@ const fingerprintOf = (op) => hashText(headerText(op));
 
 // The header's fields after its version, in its order: what `opOf` reads back.
 const FIELDS = ['origin', 'seq', 'ts', 'type', 'id', 'scope', 'from', 'v', 'actor', 'digest', 'msg', 'prev'];
-const KNOWN = new Set([...FIELDS, ...PAYLOAD]);
+const KNOWN = new Set(FIELDS.concat(PAYLOAD));
 
 // What of an op is in neither its header nor its payload — the signature,
 // the nonce — or null.
@@ -96,7 +96,9 @@ const opOf = (header, payload, rest) => {
     }
   }
   if (rest !== null && typeof rest === 'object') {
-    for (const key of Object.keys(rest)) if (key !== '__proto__') op[key] = rest[key];
+    for (const key of Object.keys(rest)) {
+      if (key !== '__proto__') op[key] = rest[key];
+    }
   }
   return op;
 };
@@ -117,6 +119,14 @@ const scrubOp = (op) => {
   op.scrubbed = true;
 };
 
+// A scrub a rule made — `beforeSend` that said no, a host's `authorizeWrite` that refused, a record outside the
+// pusher's scopes — marked `withheld` (the 20th slot's second value, 2): applied nowhere, a purge included, where a
+// purge's own scrub (src/log.js #scrub) still purges every node it reaches.
+const withholdOp = (op) => {
+  scrubOp(op);
+  op.withheld = true;
+};
+
 // The op's payload digested under a fresh nonce, once: an op that has its
 // digest keeps it.
 const digest = async (op) => {
@@ -132,11 +142,12 @@ module.exports = {
   payloadOf,
   headerOf,
   headerText,
-  restOf,
-  opOf,
   signedMessage,
   digestOf,
   fingerprintOf,
-  digest,
+  restOf,
+  opOf,
   scrubOp,
+  withholdOp,
+  digest,
 };

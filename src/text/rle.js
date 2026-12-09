@@ -17,24 +17,25 @@
 const MAX_RUN = 1 << 20;
 
 const isText = (kind) => kind === 't';
-const present = (kind, seg) => (isText(kind) ? typeof seg === 'string' : Array.isArray(seg));
-const isGap = (seg) => Number.isInteger(seg) && seg > 0;
-const segLength = (seg) => (typeof seg === 'number' ? seg : seg.length);
+const present = (kind, segment) => (isText(kind) ? typeof segment === 'string' : Array.isArray(segment));
+const isGap = (segment) => Number.isInteger(segment) && segment > 0;
+const segLength = (segment) => (typeof segment === 'number' ? segment : segment.length);
+const ownSegment = (kind, segment) => (typeof segment === 'number' || isText(kind) ? segment : [...segment]);
 
 // Builds a canonical RLE: adjacent gaps add up, adjacent present items join.
 const builder = (kind) => {
   const out = [];
   return {
-    push(seg) {
-      if (segLength(seg) === 0) return;
+    push(segment) {
+      if (segLength(segment) === 0) return;
       const last = out.length - 1;
-      if (last < 0) out.push(typeof seg === 'number' ? seg : isText(kind) ? seg : [...seg]);
-      else if (typeof seg === 'number') typeof out[last] === 'number' ? (out[last] += seg) : out.push(seg);
-      else if (typeof out[last] === 'number') out.push(isText(kind) ? seg : [...seg]);
-      else if (isText(kind)) out[last] += seg;
+      if (last < 0) out.push(ownSegment(kind, segment));
+      else if (typeof segment === 'number') typeof out[last] === 'number' ? (out[last] += segment) : out.push(segment);
+      else if (typeof out[last] === 'number') out.push(isText(kind) ? segment : [...segment]);
+      else if (isText(kind)) out[last] += segment;
       else {
         const held = out[last];
-        for (let i = 0; i < seg.length; i++) held.push(seg[i]);
+        for (let i = 0; i < segment.length; i++) held.push(segment[i]);
       }
     },
     done: () => out,
@@ -42,62 +43,67 @@ const builder = (kind) => {
 };
 
 const rleLength = (rle) => {
-  let n = 0;
-  for (const seg of rle) n += segLength(seg);
-  return n;
+  let total = 0;
+  for (const segment of rle) total += segLength(segment);
+  return total;
 };
 
 // Expands to one entry per element: the value, or GAP for a tombstone.
 const GAP = Symbol('gap');
 const rleExpand = (rle) => {
   const out = [];
-  for (const seg of rle) {
-    if (typeof seg === 'number') for (let i = 0; i < seg; i++) out.push(GAP);
-    else for (let i = 0; i < seg.length; i++) out.push(seg[i]);
+  for (const segment of rle) {
+    if (typeof segment === 'number') {
+      for (let i = 0; i < segment; i++) out.push(GAP);
+    } else {
+      for (let i = 0; i < segment.length; i++) out.push(segment[i]);
+    }
   }
   return out;
 };
 
 const rleAppend = (kind, rle, content) => {
-  const b = builder(kind);
-  for (const seg of rle) b.push(seg);
-  b.push(content);
-  return b.done();
+  const out = builder(kind);
+  for (const segment of rle) out.push(segment);
+  out.push(content);
+  return out.done();
 };
 
 // Marks [offset, offset + length) as gone; what lies past the end is not here.
 const rleCut = (kind, rle, offset, length) => {
-  const b = builder(kind);
+  const out = builder(kind);
   let at = 0;
   const end = offset + length;
-  for (const seg of rle) {
-    const n = segLength(seg);
-    if (typeof seg === 'number' || end <= at || offset >= at + n) b.push(seg);
+  for (const segment of rle) {
+    const slots = segLength(segment);
+    if (typeof segment === 'number' || end <= at || offset >= at + slots) out.push(segment);
     else {
       const from = Math.max(offset, at) - at;
-      const to = Math.min(end, at + n) - at;
-      if (from > 0) b.push(seg.slice(0, from));
-      b.push(to - from);
-      if (to < n) b.push(seg.slice(to));
+      const to = Math.min(end, at + slots) - at;
+      if (from > 0) out.push(segment.slice(0, from));
+      out.push(to - from);
+      if (to < slots) out.push(segment.slice(to));
     }
-    at += n;
+    at += slots;
   }
-  return b.done();
+  return out.done();
 };
 
 // Segment by segment: gaps by length, texts by value, list items by their JSON.
-const sameSeg = (a, b) =>
+const sameSegment = (a, b) =>
   typeof a === 'number' || typeof a === 'string'
     ? a === b
     : Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b);
 const sameRle = (a, b) => {
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!sameSeg(a[i], b[i])) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!sameSegment(a[i], b[i])) return false;
+  }
   return true;
 };
 
 // The part of a piece from slot `from` on.
-const restOf = (seg, from) => (typeof seg === 'number' ? seg - from : seg.slice(from));
+const restOf = (segment, from) => (typeof segment === 'number' ? segment - from : segment.slice(from));
 
 // Two pictures of one run: the longer one's length, an element alive only
 // where both have it alive (a cut seen anywhere happened). Both are walked
@@ -129,12 +135,12 @@ const rleMerge = (kind, a, b) => {
       x = segLength(a[i]);
       continue;
     }
-    const segA = a[i];
-    const segB = b[j];
-    const n = Math.min(segLength(segA) - x, segLength(segB) - y);
-    out.push(typeof segA === 'number' || typeof segB === 'number' ? n : segA.slice(x, x + n));
-    x += n;
-    y += n;
+    const segmentA = a[i];
+    const segmentB = b[j];
+    const count = Math.min(segLength(segmentA) - x, segLength(segmentB) - y);
+    out.push(typeof segmentA === 'number' || typeof segmentB === 'number' ? count : segmentA.slice(x, x + count));
+    x += count;
+    y += count;
   }
   return out.done();
 };
@@ -143,26 +149,26 @@ const rleMerge = (kind, a, b) => {
 // returns the canonical form, or null.
 const normalizeRle = (kind, rle) => {
   if (!Array.isArray(rle)) return null;
-  const b = builder(kind);
-  let n = 0;
-  for (const seg of rle) {
-    if (isGap(seg)) b.push(seg);
-    else if (present(kind, seg) && seg.length > 0) b.push(seg);
+  const out = builder(kind);
+  let total = 0;
+  for (const segment of rle) {
+    if (isGap(segment)) out.push(segment);
+    else if (present(kind, segment) && segment.length > 0) out.push(segment);
     else return null;
-    n += segLength(seg);
-    if (n > MAX_RUN) return null;
+    total += segLength(segment);
+    if (total > MAX_RUN) return null;
   }
-  return b.done();
+  return out.done();
 };
 
 module.exports = {
   MAX_RUN,
-  GAP,
   isText,
   present,
   isGap,
   segLength,
   rleLength,
+  GAP,
   rleExpand,
   rleAppend,
   rleCut,

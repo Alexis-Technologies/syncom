@@ -6,12 +6,13 @@
 // link factory, a host that already dials us, a link that cannot stream, and
 // failures on the way out.
 
-const test = require('node:test');
-const assert = require('node:assert');
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil, settle } = require('./utils/mesh.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -21,8 +22,8 @@ const openTemp = async (t, options = {}) => {
   return storage;
 };
 
-test('SyncManager edges', async (t) => {
-  await t.test('enableNode disconnects and reconnects; sync(url) pushes on demand', async (t2) => {
+describe('SyncManager edges', () => {
+  it('should disconnect and reconnect with enableNode, and push on demand with sync(url)', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });
     const links = [];
@@ -63,7 +64,70 @@ test('SyncManager edges', async (t) => {
     assert.strictEqual(dialer.sync.peers().length, 0);
   });
 
-  await t.test('a connect() that does not yield a link is reported, not thrown', async (t2) => {
+  it('should end the feeds a node hosts when it closes, never leave a dialer parked on a closed database', async (t2) => {
+    const host = await openTemp(t2);
+    const unit = host.sync.unit({ access: 'public' });
+    const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(unit) } });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await waitUntil(() => dialer.sync.peers()[0]?.subscribed && dialer.sync.peers()[0]?.caughtUp);
+    assert.strictEqual(host.sync.hosted().length, 1);
+    await host.close();
+    await waitUntil(() => host.sync.hosted().length === 0, { timeout: 3000 });
+    // stop() alone leaves the hosting as it is: only a close ends it.
+    const other = await openTemp(t2);
+    const served = other.sync.unit({ access: 'public' });
+    const again = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(served) } });
+    await again.sync.addNode({ url: 'mem://other' });
+    await again.sync.start();
+    await waitUntil(() => other.sync.hosted().length === 1);
+    await other.sync.stop();
+    assert.strictEqual(other.sync.hosted().length, 1);
+  });
+
+  it('should keep replicating after the application takes its listeners off with a bare off() or clear()', async (t2) => {
+    const host = await openTemp(t2);
+    const unit = host.sync.unit({ access: 'public' });
+    const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new MemoryLink(unit) } });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await waitUntil(() => dialer.sync.peers()[0]?.subscribed);
+    dialer.on('change', () => {});
+    dialer.off('change');
+    dialer.clear();
+    host.clear('change');
+    const id = await dialer.insert({ after: 'off' });
+    await settle([host, dialer]);
+    assert.deepStrictEqual(await host.get(id), { after: 'off' }, 'the relay was syncom’s own, left by off()');
+    const back = await host.insert({ from: 'host' });
+    await settle([host, dialer]);
+    assert.deepStrictEqual(await dialer.get(back), { from: 'host' });
+  });
+
+  it('should report a connect() that rejects with no Error as SYNC_FAILED, the value its cause, never a throw in the catch', async (t2) => {
+    const errors = [];
+    const frozen = Object.freeze(new Error('frozen'));
+    const reasons = ['a string', undefined, frozen];
+    let n = 0;
+    const dialer = await openTemp(t2, {
+      sync: { autoStart: false, connect: async () => Promise.reject(reasons[n++ % reasons.length]) },
+    });
+    dialer.sync.on('error', (error) => errors.push(error));
+    await dialer.sync.addNode({ url: 'mem://a' });
+    await dialer.sync.addNode({ url: 'mem://b' });
+    await dialer.sync.addNode({ url: 'mem://c' });
+    await dialer.sync.start();
+    await waitUntil(() => errors.length >= 3);
+    for (const error of errors) {
+      assert.strictEqual(error.code, 'ALX_ERR_SYNC_FAILED');
+      assert.ok(['mem://a', 'mem://b', 'mem://c'].includes(error.url));
+    }
+    const causes = new Set(errors.map((error) => error.cause));
+    assert.ok(causes.has('a string') && causes.has(undefined) && causes.has(frozen));
+    assert.strictEqual(Object.hasOwn(frozen, 'url'), false, 'a frozen error is never touched');
+  });
+
+  it('should report a connect() that does not yield a link, not throw', async (t2) => {
     const errors = [];
     const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => ({ call() {} }) } });
     dialer.sync.on('error', (error) => errors.push(error));
@@ -87,7 +151,7 @@ test('SyncManager edges', async (t) => {
     assert.strictEqual(quiet.sync.peers()[0].connected, false);
   });
 
-  await t.test('a dial that failed is dialled again at the next sync()', async (t2) => {
+  it('should dial again at the next sync() after a dial that failed', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });
     let down = true;
@@ -116,7 +180,7 @@ test('SyncManager edges', async (t) => {
     assert.strictEqual(dialer.sync.peers()[0].connected, true);
   });
 
-  await t.test('a host that already dials us answers duplicate and we hang up', async (t2) => {
+  it('should hang up when a host that already dials us answers duplicate', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });
     class Duplicate extends MemoryLink {
@@ -147,10 +211,10 @@ test('SyncManager edges', async (t) => {
     await other.sync.start();
     await waitUntil(() => errors.length > 0);
     assert.match(errors[0].message, /Bad hello/);
-    assert.strictEqual(errors[0].code, 'BAD_HELLO');
+    assert.strictEqual(errors[0].code, 'ALX_ERR_BAD_HELLO');
   });
 
-  await t.test('a streamed snapshot needs a link that can read streams', async (t2) => {
+  it('should need a link that can read streams for a streamed snapshot', async (t2) => {
     const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
     for (let i = 0; i < 8; i++) await host.insert({ i });
     const unit = host.sync.unit({ access: 'public' });
@@ -159,7 +223,7 @@ test('SyncManager edges', async (t) => {
       constructor(u) {
         super(u);
         this.client.binary = true;
-        this.client.createStream = (name, size) => ({ id: 's1', size, write() {}, end() {} });
+        this.client.createStream = (name, size) => ({ id: 's1', size, writeAll: async () => true, end() {} });
       }
     }
     const errors = [];
@@ -169,63 +233,60 @@ test('SyncManager edges', async (t) => {
     await dialer.sync.start();
     await waitUntil(() => errors.length > 0);
     assert.match(errors[0].message, /cannot read streams/);
-    assert.strictEqual(errors[0].code, 'STREAMS_UNSUPPORTED');
+    assert.strictEqual(errors[0].code, 'ALX_ERR_STREAMS_UNSUPPORTED');
   });
 
-  await t.test(
-    'a bootstrap stops with BAD_PAGE on a page without records, a cursor that does not move on, a stream past maxPageBytes',
-    async (t2) => {
-      const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
-      for (let i = 0; i < 8; i++) await host.insert({ i });
-      const unit = host.sync.unit({ access: 'public', pageSize: 2 });
-      const reasons = async (Link, sync = {}) => {
-        const errors = [];
-        const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new Link(unit), ...sync } });
-        dialer.sync.on('error', (error) => errors.push(error));
-        await dialer.sync.addNode({ url: 'mem://host' });
-        await dialer.sync.start();
-        await waitUntil(() => errors.some((error) => error.code === 'BAD_PAGE'));
-        const bad = errors.find((error) => error.code === 'BAD_PAGE');
-        assert.strictEqual(bad.url, 'mem://host');
-        return bad.reason;
-      };
-      // The host's second page comes back with the cursor it was asked from: it would page for ever.
-      class Loop extends MemoryLink {
-        async call(method, args) {
-          const answer = await super.call(method, args);
-          return method === 'syncom/snapshot' && args.cursor !== null ? { ...answer, cursor: args.cursor } : answer;
-        }
+  it('should stop a bootstrap with BAD_PAGE on a page without records, a cursor that does not move on, a stream past maxPageBytes', async (t2) => {
+    const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
+    for (let i = 0; i < 8; i++) await host.insert({ i });
+    const unit = host.sync.unit({ access: 'public', pageSize: 2 });
+    const reasons = async (Link, sync = {}) => {
+      const errors = [];
+      const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => new Link(unit), ...sync } });
+      dialer.sync.on('error', (error) => errors.push(error));
+      await dialer.sync.addNode({ url: 'mem://host' });
+      await dialer.sync.start();
+      await waitUntil(() => errors.some((error) => error.code === 'ALX_ERR_BAD_PAGE'));
+      const bad = errors.find((error) => error.code === 'ALX_ERR_BAD_PAGE');
+      assert.strictEqual(bad.url, 'mem://host');
+      return bad.reason;
+    };
+    // The host's second page comes back with the cursor it was asked from: it would page for ever.
+    class Loop extends MemoryLink {
+      async call(method, args) {
+        const answer = await super.call(method, args);
+        return method === 'syncom/snapshot' && args.cursor !== null ? { ...answer, cursor: args.cursor } : answer;
       }
-      assert.strictEqual(await reasons(Loop), 'cursor');
-      class Bare extends MemoryLink {
-        async call(method, args) {
-          const answer = await super.call(method, args);
-          if (method !== 'syncom/snapshot') return answer;
-          const { records, ...rest } = answer;
-          void records;
-          return rest;
-        }
+    }
+    assert.strictEqual(await reasons(Loop), 'cursor');
+    class Bare extends MemoryLink {
+      async call(method, args) {
+        const answer = await super.call(method, args);
+        if (method !== 'syncom/snapshot') return answer;
+        const { records, ...rest } = answer;
+        void records;
+        return rest;
       }
-      assert.strictEqual(await reasons(Bare), 'shape');
-      // A streamed page that never ends.
-      class Endless extends MemoryLink {
-        async call(method, args) {
-          const answer = await super.call(method, args);
-          return method === 'syncom/snapshot'
-            ? { id: 's1', eventId: answer.eventId, vector: answer.vector, cursor: null }
-            : answer;
-        }
+    }
+    assert.strictEqual(await reasons(Bare), 'shape');
+    // A streamed page that never ends.
+    class Endless extends MemoryLink {
+      async call(method, args) {
+        const answer = await super.call(method, args);
+        return method === 'syncom/snapshot'
+          ? { id: 's1', eventId: answer.eventId, vector: answer.vector, cursor: null }
+          : answer;
+      }
 
-        async *stream() {
-          for (;;) yield `${JSON.stringify({ id: 'x', data: { pad: 'p'.repeat(1000) }, meta: {} })}\n`;
-        }
+      async *stream() {
+        for (;;) yield `${JSON.stringify({ id: 'x', data: { pad: 'p'.repeat(1000) }, meta: {} })}\n`;
       }
-      assert.strictEqual(await reasons(Endless, { maxPageBytes: 64 * 1024 }), 'bytes');
-      await assert.rejects(() => openTemp(t2, { sync: { autoStart: false, maxPageBytes: 0 } }), TypeError);
-    },
-  );
+    }
+    assert.strictEqual(await reasons(Endless, { maxPageBytes: 64 * 1024 }), 'bytes');
+    await assert.rejects(() => openTemp(t2, { sync: { autoStart: false, maxPageBytes: 0 } }), INVALID_ARGUMENT);
+  });
 
-  await t.test('a push that fails mid-flight is reported and recomputed from the vector', async (t2) => {
+  it('should report a push that fails mid-flight and recompute it from the vector', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });
     let failing = false;
@@ -256,7 +317,7 @@ test('SyncManager edges', async (t) => {
     assert.deepStrictEqual(await host.get(id), { n: 1 });
   });
 
-  await t.test('a scoped late joiner adopts only the vector keys of its scopes', async (t2) => {
+  it('should adopt only the vector keys of its scopes in a scoped late joiner', async (t2) => {
     const scope = (id, data) => data.$type ?? '*';
     const host = await openTemp(t2, { sync: { scope, log: { rollAfter: 2 }, retention: { ops: 4 } } });
     const doc = await host.insert({ $type: 'Doc', n: 1 });
@@ -276,7 +337,29 @@ test('SyncManager edges', async (t) => {
     assert.ok(!keys.includes(`${host.nodeId}@Other`), 'a scope we did not ask for is not claimed');
   });
 
-  await t.test('a subscription error that is not "hello first" is reported', async (t2) => {
+  it('should report a peer bootstrapping while its snapshot is joined, and not once the bootstrap is told', async (t2) => {
+    const host = await openTemp(t2, { sync: { log: { rollAfter: 2 }, retention: { ops: 4 } } });
+    for (let i = 0; i < 8; i++) await host.insert({ i });
+    const unit = host.sync.unit({ access: 'public' });
+    const during = [];
+    const dialer = await openTemp(t2, {
+      sync: {
+        autoStart: false,
+        connect: () => new MemoryLink(unit),
+        hooks: { beforeBootstrap: () => void during.push(dialer.sync.peers()[0].bootstrapping) },
+      },
+    });
+    const after = [];
+    dialer.sync.on('bootstrap', () => after.push(dialer.sync.peers()[0].bootstrapping));
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await settle([host, dialer]);
+    assert.deepStrictEqual(during, [true]);
+    assert.deepStrictEqual(after, [true], 'told before the join returns');
+    assert.strictEqual(dialer.sync.peers()[0].bootstrapping, false);
+  });
+
+  it('should report a subscription error that is not "hello first"', async (t2) => {
     const host = await openTemp(t2);
     const unit = host.sync.unit({ access: 'public' });
     const link = new MemoryLink(unit);
@@ -299,8 +382,8 @@ test('SyncManager edges', async (t) => {
   });
 });
 
-test('SyncManager: events are contained', async (t) => {
-  await t.test('listeners that throw do not break the handshake or the feed', async (t2) => {
+describe('SyncManager: events are contained', () => {
+  it('should not break the handshake or the feed when listeners throw', async (t2) => {
     const entries = [];
     const logger = { warn: (entry) => entries.push(entry), info() {}, debug() {}, error() {} };
     const host = await openTemp(t2, { logger });
@@ -322,23 +405,28 @@ test('SyncManager: events are contained', async (t) => {
   });
 });
 
-test('a torn registry file is reported and skipped, not fatal to the open', async (t) => {
-  const fs = require('node:fs/promises');
-  const path = require('node:path');
-  const dir = await createTemp();
-  t.after(() => cleanupTemp(dir));
-  const warnings = [];
-  const logger = { warn: (entry) => warnings.push(entry), debug() {}, info() {}, error() {} };
-  const first = await syncom.createDatabase({ defer: 0, path: dir, logger });
-  await first.sync.addNode({ url: 'mem://a' });
-  await first.sync.addNode({ url: 'mem://b' });
-  await first.close();
-  await fs.writeFile(path.join(dir, 'remote', `${encodeURIComponent('mem://a')}.json`), '{torn');
-  const second = await syncom.createDatabase({ defer: 0, path: dir, logger });
-  t.after(() => second.close());
-  assert.deepStrictEqual(
-    second.sync.listNodes().map((node) => node.url),
-    ['mem://b'],
-  );
-  assert.ok(warnings.some((entry) => entry.event === 'sync.node.unreadable'));
+describe('SyncManager: the registry on disk', () => {
+  it('should report and skip a torn registry file, not fatal to the open', async (t) => {
+    const fs = require('node:fs/promises');
+    const path = require('node:path');
+    const dir = await createTemp();
+    t.after(() => cleanupTemp(dir));
+    const warnings = [];
+    const logger = { warn: (entry) => warnings.push(entry), debug() {}, info() {}, error() {} };
+    const first = await syncom.createDatabase({ defer: 0, path: dir, logger });
+    await first.sync.addNode({ url: 'mem://a' });
+    await first.sync.addNode({ url: 'mem://b' });
+    await first.close();
+    // The file of mem://a as the files engine laid it down: `%3A` holds capitals, so its name is marked (`^…`).
+    const names = await fs.readdir(path.join(dir, 'remote'));
+    const torn = names.find((name) => name.startsWith(encodeURIComponent('mem://a').toLowerCase()));
+    await fs.writeFile(path.join(dir, 'remote', torn), '{torn');
+    const second = await syncom.createDatabase({ defer: 0, path: dir, logger });
+    t.after(() => second.close());
+    assert.deepStrictEqual(
+      second.sync.listNodes().map((node) => node.url),
+      ['mem://b'],
+    );
+    assert.ok(warnings.some((entry) => entry.event === 'sync.node.unreadable'));
+  });
 });

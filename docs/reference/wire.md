@@ -1,3 +1,8 @@
+---
+title: Wire format
+description: "The sync protocol byte by byte: the op and its slots, signatures, the per-stream chain, log and record files, procedures, guarantees and bounds."
+---
+
 # Wire format
 
 What travels between two nodes and what lies on disk, byte by byte: the op
@@ -7,8 +12,9 @@ events, the bounds a node holds a peer to, and what may change
 without breaking a peer.
 Every example on this page was run against the package as it is
 (`@alexify/syncom/all` over `memory()`); node ids, signatures and digests
-are shortened to fit. The concepts are in [Sync](../guide/sync); this page
-is the shape.
+are shortened to fit. The concepts are in [The operation log](../guide/operation-log)
+and [The sync protocol](../guide/sync-protocol); this page is the shape, the procedures, the
+guarantees and the bounds.
 
 ## The op
 
@@ -23,16 +29,16 @@ Every write is one op, a plain JSON object:
 | `origin` | string | The node that made it — its Ed25519 public key (43 base64url characters, canonical last character; a point of small order or a y past the prime is no key — no one holds its private half — and an op signed under one is forged) when the node signs, else its `getId()` id; a stream name: 1 to 128 characters, no `@`, no control character |
 | `seq` | integer ≥ 1 | Its sequence number on that origin, per scope: the vector key is `origin@scope` (`origin` alone for the global scope `*`), and the ops born of a snapshot run in `origin@~` |
 | `ts` | integer ≥ 1 | `Date.now()` when made, never below a stamp the node had seen |
-| `type` | string | One of the fifteen below |
+| `type` | string | One of the sixteen below |
 | `id` | string | The record, `[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}` — a file name on three platforms; every type but `advance` has one |
 | `scope` | string | The record's scope as the writer read it; absent in the global scope |
-| `data` | object | A `write`'s or `set`'s fields; a `merge`'s record data |
+| `data` | object | A `write`'s or `set`'s fields; the registers a `version` writes; a `merge`'s record data |
 | `meta` | object | A `merge`'s metadata (the shape under [The record file](#the-record-file)) |
 | `key` | string | A field op's field — a name, or a path of names joined by `/` (at most 16 segments, 512 characters) |
 | `value` | any | A field op's argument, by type |
 | `vector` | object | An `advance`'s version vector |
 | `from` | string | The node whose snapshot a `merge`/`advance` joined — a claim, carried as is |
-| `v` | integer ≥ 1 | The writer's schema version; absent without a schema and on `merge`/`advance` |
+| `v` | integer ≥ 1 | The writer's schema version; absent without a schema and on `merge`/`advance`. On a `write` and a `version` it is the version the record is of from the op's stamp on |
 | `actor` | string | Who made it, as the writer claims — signed, never verified |
 | `sig` | string | 86 base64url characters: the Ed25519 signature of the [header](#what-a-signature-covers) |
 | `digest` | string | 43 base64url characters (canonical last character): SHA-256 of the nonce and the canonical payload |
@@ -43,12 +49,12 @@ Every write is one op, a plain JSON object:
 `origin`, `seq`, `ts`, `type`, `scope`, `v`, `id` (or an `advance`'s
 `vector`), `sig`, `digest`, `nonce`, `msg` and `prev` are checked by shape, and every
 field by how deep it nests (80 levels, `MAX_WIRE_DEPTH`), before a peer's op
-is read at all — its signature included (`wellFormed` in `src/shape.js`); one
+is read at all — its signature included (`isWellFormed` in `src/shape.js`); one
 that fails is `malformed` — counted, not logged, not relayed, a gap in its
 stream. A stamp more than `sync.maxSkew` (24 hours) ahead of the receiver's
 clock — the op's `ts`, or any stamp a `merge`'s `meta` holds — is refused the
-same way (`SKEW`). The payload fields are checked where they land: an op the
-engine does not admit changes nothing, is reported as `OP_REFUSED` with
+same way (`ALX_ERR_SKEW`). The payload fields are checked where they land: an op the
+engine does not admit changes nothing, is reported as `ALX_ERR_OP_REFUSED` with
 `reason: 'malformed'`, and is still logged and relayed.
 
 ### Types and payloads
@@ -58,22 +64,41 @@ engine does not admit changes nothing, is reported as `OP_REFUSED` with
 | `write` | `w` | `data` | The whole record; fields not written are gone |
 | `set` | `s` | `data` | The fields to set; last writer wins per field by `(ts, origin)` |
 | `unset` | `u` | `value` | `string[]` — the fields to remove, as names or paths |
+| `version` | `v` | `value?`, `data?` | The record is of the op's `v` from its stamp on: last writer wins among the `write`s and the `version`s of a record, by stamp alone (see `v` under [The record file](#the-record-file)). With it, at the same stamp: `value`, the fields removed as an `unset` removes them, then `data`, the registers set as a `set` sets them — nothing else of the record is reset. What a migration makes: the names the lens removed, the registers it wrote |
 | `inc` | `i` | `key`, `value` | A finite number to add to the counter |
 | `add` | `+` | `key`, `value` | `unknown[]` — the elements to add to the set |
 | `remove` | `-` | `key`, `value` | `[element, { origin: addStamp }][]` — each element with the add stamps this node had seen for it |
-| `splice` | `/` | `key`, `value` | `{ cut?, at \| run + from, content, vals? }` — `run + from` extends the writer's own run (its stamp), never a move's position run (malformed); see [What travels](../guide/lists#what-travels) |
+| `splice` | `/` | `key`, `value` | `{ cut?, at \| run + from, content, vals? }` — `run + from` extends the writer's own run (its stamp), never a move's position run (malformed); names and anchors below the table |
 | `assign` | `=` | `key`, `value` | `{ elem, value, k? }` — `k: 't'` when the element is a text's embed slot |
 | `move` | `^` | `key`, `value` | `{ elem, cut, at, value }` |
 | `mark` | `*` | `key`, `value` | `{ start, end, key, value, many? }` or `{ off }` |
 | `tree` | `~` | `key`, `value` | `{ node, parent, fi }` — `parent` `null` at the root, `$trash` removed; `fi` a fractional index |
-| `delete` | `d` | `data?` | A tombstone; a newer write revives the record. `data`, when given, is a plain object whose fields lie on the tombstone at its stamp — below what keeps a record alive, so the record is as dead as without them; a reader of the tombstone (a `change`, a snapshot page) reads them |
+| `delete` | `d` | `data?` | A tombstone. Delete wins: an op of a field stamped above it lands in the meta and keeps nothing alive; only a newer `write` revives the record. `data`, when given, is a plain object whose fields lie on the tombstone at its stamp, the record as dead as without them; a reader of the tombstone (a `change`, a snapshot page) reads them |
 | `purge` | `p` | — | Wins at any stamp; every entry of the id is scrubbed |
 | `merge` | `m` | `data`, `meta`, `from` | A snapshot record joined |
 | `advance` | `a` | `vector`, `from` | Which ops the joined state covers |
 
+Which call makes which type: `insert()`, `set()` and `saveData()` a `write`;
+`update()`, `swap()` and a document's `save()` a `set`; `unset()` an `unset`;
+`inc()` an `inc`; `add()` and `remove()` an `add` and a `remove` (a remove of
+an element this node never saw added makes no op); `splice()`, `push()` and
+`updateText()` a `splice`; `setAt()` an `assign`; `move()` a `move`; `mark()`,
+`unmark()` and `unmarkById()` a `mark`; `treeMove()` and `treeRemove()` a
+`tree`; `delete()` a `delete`; `purge()` a `purge`; a snapshot page being
+joined a `merge` per record and an `advance`. `applyPatches()`, `restore()`,
+`compact()` and the undo stack write through these same ops. A `version` is
+no call's own: a write of a field to a record of an older schema version
+than the node's makes one first, in the write's transaction, and `migrate()`
+one per record — followed by an `inc`, an `add`, a `splice` or the `tree`
+moves of each counter, set, list, text or tree the lens renamed or rewrote —
+and a `set` that makes a record (a patch on a record that is not there, a
+state's first write) on a node whose schema version is above 1 goes as a
+`version` carrying its fields, so the record says which version it is of.
+
 The codes are the protocol's, not a plugin's: a node without the text or
-tree plugin still reads, logs and relays a `/` or a `~`. One op of each,
-as it reads back from the log as `{ seq, op, fp }` — the file holds it
+tree plugin still reads, logs and relays a `/` or a `~`. A `version` has no
+code: where an op travels packed, the slot of the type carries its name. One
+op of each but a `version`, as it reads back from the log as `{ seq, op, fp }` — the file holds it
 positional, see [The log](#the-log). The `write` and the `purge` of `p2` are
 scrubbed: the payload and the nonce gone, the header and its signature kept.
 
@@ -115,8 +140,8 @@ of the `add` this node had seen, per origin.
 ### Packed: the twenty slots
 
 A push and a `changes` page carry ops packed — one positional array per
-op, the type as its code, `null` for an absent field, no key names
-repeated per op:
+op, the type as its code, `null`
+for an absent field, no key names repeated per op:
 
 | Slot | Field | Slot | Field | Slot | Field |
 | --- | --- | --- | --- | --- | --- |
@@ -127,7 +152,7 @@ repeated per op:
 | 5 | `id` | 11 | `vector` | 17 | `nonce` |
 | 6 | `scope` | 12 | `from` | 18 | `msg` |
 | | | | | 19 | `prev` |
-| | | | | 20 | `scrubbed` (`1`) |
+| | | | | 20 | `scrubbed` (`1`, or `2` withheld) |
 
 The ops above, packed (`packOps` in `src/sync/wire.js`; `unpackOps` is the way
 back, and takes a row of fewer than five slots as nothing):
@@ -145,11 +170,17 @@ Slots were appended in this order — `v` was the thirteenth, `actor` the
 fourteenth, the signature's three the fifteenth to seventeenth, `msg` the
 eighteenth, `prev` the nineteenth, `scrubbed` the twentieth — and are never
 reordered: a reader of fewer slots ignores the rest, a reader of more takes
-an absent slot as `null`. `scrubbed` is `1` on an op whose payload was taken
-— by a purge, by its sender's `beforeSend`, by a host's `authorizeWrite` —
-and `null` otherwise: a scrubbed op is a header alone, applied nowhere,
-logged and relayed as one (a `purge` carries nothing a scrub could take and
-applies as it is). The log itself keeps the keyed form; packing is for the wire.
+an absent slot as `null`. `scrubbed` is `1` on an op whose payload a purge
+took (its id's entries, or an op that landed on a purged record), `2` on one
+a rule withheld — its sender's `beforeSend`, a host's `authorizeWrite`, a host
+that read the record as outside the pusher's scopes — and `null` otherwise: a
+scrubbed op is a header alone, applied nowhere, logged and relayed as one. A
+`purge` carries nothing a scrub could take, so under `1` it applies as it is
+(a purge's own entry is scrubbed with the rest of its id and still purges
+every node it reaches); under `2` it purges nothing either, so a purge a host
+refused never reaches the nodes behind it. Read back, `2` is `scrubbed: true`
+and `withheld: true` on the op (both in the log line's rest). The log itself
+keeps the keyed form; packing is for the wire.
 
 ## What a signature covers
 
@@ -191,6 +222,51 @@ content and the op's place in its stream to the origin's key through any
 relay; it proves nothing about delivery, and `actor` stays the origin's
 claim.
 
+### Modes
+
+`createDatabase({ sync: { signatures } })` picks what a node signs and what
+it holds a peer's op to:
+
+| Mode | This node | A peer's op with a signature | A peer's op without one |
+| --- | --- | --- | --- |
+| `'verify'` (default) | signs | verified; refused when it does not check | taken |
+| `'require'` | signs | verified; refused when it does not check | refused — as is one whose origin is no key |
+| `false` | signs nothing | taken, unverified | taken |
+| without the `signing` plugin (`'verify'`) | signs nothing — its id is no key | taken, unverified | taken |
+
+`'require'` without the plugin is refused at `createDatabase()`
+(`ALX_ERR_PLUGIN_MISSING`): the mode has nothing to check with. A refused op is
+counted (`forged`, `unsigned` in the apply result and the
+`syncom.ops.rejected` metric) and reported once per page as an `error`
+event (`ALX_ERR_BAD_SIGNATURE` or `ALX_ERR_UNSIGNED`, with the first refused op and the
+`count`); it is neither logged nor relayed and the vector does not move, so
+it is a gap for its stream until it comes again, intact. A host announces
+the same through the `refused` event (`reason: 'forged' | 'unsigned'`), and
+a `'require'` host refuses a `hello` from a node id that is no key (403
+`UNSIGNED`). A signature is checked only after the op's shape, and a check
+that throws is that op's `ALX_ERR_BAD_SIGNATURE`, never the page's failure.
+
+What a signature leaves open: `actor` is signed, so no relay changes it,
+but it is still the writer's claim about itself — a host that knows who a
+peer is (what `authorize` established) holds it to the claim in
+`beforeApply`. A snapshot carries records, not ops: a node that bootstraps
+signs the joined state as `merge` and `advance` ops of its own, under its
+own key, so under `'require'` a bootstrap is the one way unverified state
+enters a node — from a host it chose, and `beforeBootstrap` let through.
+Under `'verify'` a relay can strip a signature and the op is taken as an
+unsigned one; only `'require'` on every node resists that. A peer can
+withhold an op (a gap, which shows) or strip its payload and nonce and
+present it as scrubbed or withheld, which applies as a no-op (withheld, a
+purge too): suppression, not forgery.
+A hub that runs `signatures: false` to spare itself the check still relays
+the signatures intact, since the fields are opaque to it. Node.js verifies
+on libuv's thread pool (`UV_THREADPOOL_SIZE`, four threads by default,
+shared with file I/O and DNS), the browser in Web Crypto, 64 ops of a page
+at a time; `bytesPerPush` counts the bytes the three fields add. The cost:
+about a tenth of a millisecond of CPU per op verified, some tens of
+microseconds per op signed, and some 190 bytes per op on the wire and in
+the log.
+
 ## The per-stream chain
 
 An op's **fingerprint** is the SHA-256 of its header's text, as 43 base64url
@@ -214,12 +290,12 @@ the signature:
 
 | A peer's op | Verdict |
 | --- | --- |
-| at a seq this node holds, with another fingerprint | `EQUIVOCATION`, `reason: 'seq'` |
-| the next of its stream, naming another `prev` than the fingerprint held at the seq before it — or none, when it is signed | `EQUIVOCATION`, `reason: 'chain'` |
+| at a seq this node holds, with another fingerprint | `ALX_ERR_EQUIVOCATION`, `reason: 'seq'` |
+| the next of its stream, naming another `prev` than the fingerprint held at the seq before it — or none, when it is signed | `ALX_ERR_EQUIVOCATION`, `reason: 'chain'` |
 | the next of its stream, unsigned and naming none — a hand-made op, an older writer's | taken |
 | the next of its stream where this node holds no op before it — the stream starts there, or this node joined it by a [snapshot](#snapshot) | taken; the chain is held from it |
 
-An op refused as `EQUIVOCATION` is neither logged nor relayed and the vector
+An op refused as `ALX_ERR_EQUIVOCATION` is neither logged nor relayed and the vector
 does not move: like a forged op, it is a gap for its stream. It is counted
 (`equivocations` in the apply result, `syncom.ops.rejected` with `reason`
 `equivocation` or `chain`) and reported once per page — the storage's
@@ -239,8 +315,10 @@ snapshot takes its next op as given.
 
 ## The log
 
-Under `<path>/log/`, over the backend's five functions (whole-file read and
-write, no rename):
+Under `<path>/log/`, over the backend's functions — whole-file reads and
+writes, and `append` for a journal where the backend has it; the index and
+the segments are written `atomic` (a temporary file renamed into place on
+`node:fs`), a journal rewritten under a new name, never in place:
 
 | File | Holds |
 | --- | --- |
@@ -260,7 +338,7 @@ as the evidence, never deleted; one that does not parse was torn by its
 own write, never acknowledged, and is dropped (`log.open.torn`). A file
 that reads as JSON without its checksum is not whole: unreadable, as one
 that fails it. A file that is there and cannot be read at all — an I/O
-error, not a missing file — fails `createDatabase()` with `CORRUPT`: an open that went
+error, not a missing file — fails `createDatabase()` with `ALX_ERR_CORRUPT`: an open that went
 on without it could hand its seqs out again.
 
 A segment is read whole or not at all: every line checks on its own, and
@@ -284,7 +362,7 @@ never appends to an older journal.
 
 An entry is `[seq, fp, header, payload, rest?, flags?]` — `fp` the op's
 [fingerprint](#the-per-stream-chain), taken when it was logged (null when
-none was); `header` the op's [signed header](#the-signed-header), the very
+none was); `header` the op's [signed header](#what-a-signature-covers), the very
 text its fingerprint hashed (a field the op lacks is null there and absent
 again once read); `payload` its `data`, `meta`, `key`, `value` and `vector`
 (null for none); `rest` what else the op carries — its `sig` and `nonce` —
@@ -350,7 +428,7 @@ milliseconds of it, 16 by default):
          "blocks":{"body":{"k":"t","ts":1792951855665,"runs":{"1792951855661:VTwt7hZ…":["^",["hello"]]},"marks":{"1792951855665:VTwt7hZ…":["<1792951855661:0:VTwt7hZ…","$","bold",true,0]}},
                    "items":{"k":"l","ts":1792951855664,"runs":{"1792951855662:VTwt7hZ…":["^",[1,[2]]],"1792951855664:VTwt7hZ…":[">1792951855662:1:VTwt7hZ…",[[9]],"1792951855662:0:VTwt7hZ…"]},"pos":{"1792951855662:0:VTwt7hZ…":[1792951855664,"VTwt7hZ…","1792951855664:VTwt7hZ…"]},"vals":{"1792951855662:0:VTwt7hZ…":[1792951855663,"VTwt7hZ…",9]}},
                    "outline":{"k":"tree","ts":1792951855666,"moves":{"n1":[[1792951855666,"VTwt7hZ…",null,"V"]]}}},
-         "gone":{"note":[1792951855657,"VTwt7hZ…"]},"v":1},
+         "gone":{"note":[1792951855657,"VTwt7hZ…"]},"v":1,"vs":[1792951855653,"VTwt7hZ…"]},
  "encrypted":false,"timestamp":1792951855665,"block":"16219399…"}
 ```
 
@@ -363,13 +441,14 @@ merge:
 | --- | --- |
 | `clock` | Per register field, its stamp `[ts, origin]` |
 | `base` | The record's reset watermark: the stamp of its last whole-record write, delete or purge |
-| `deleted` | The tombstone's stamp, or `null` |
+| `deleted` | The tombstone's stamp while the newest reset is a delete, else `null`: the record reads as gone while it is set, whatever the other maps hold above it (delete wins) |
 | `purged` | The purge's stamp, once purged — nothing but another purge or a merge lands after it |
 | `counters` | Per field, per stream — the op's vector key, `origin` or `origin@scope`, since seqs run per stream — `[seq, sum, ts]`: the stream's running sum, within ±2⁵³; a slot keyed by the bare origin is the global stream's |
 | `sets` | Per field, per element (its canonical JSON as the key), per origin, `[added, removed]` stamps; live while `added > removed` |
 | `blocks` | Per list, text or tree field, the kind plugin's block under its code `k` — `t` text, `l` list, `tree` — with the block's `ts`; a text's or list's `runs` (`[anchor, content, extendedFrom?]` per `ts:origin`), `cuts`, `ext`, `pos`, `vals`, `marks`, `pending`; a tree's `moves` (`[ts, origin, parent, fi]` per node) |
 | `gone` | Per field removed by `unset`, the stamp of the removal — a register's tombstone an older `set` loses to |
-| `v` | The schema version of the last whole-record write |
+| `v` | The schema version the record is of: the `v` of the newest op that said one — a whole-record `write`, or a `version` — absent where none did (read as 1). A field op and a `delete` leave it; a `write` without a `v` says none. A node's local field op on a record of an older version than its own migrates the record first (a `version` at its version carrying what the lens changed, then the op, one transaction) |
+| `vs` | The stamp of the op that decided `v`, present with it. Last writer wins by this stamp alone, never by `base`, so the version is the same whatever order the ops arrive in: a `write` of an older version stamped above a migration makes the record that version again, one stamped below it does not. A snapshot join takes the pair with the newer `vs`; a `purge` takes both away |
 
 A list or text block of 1 024 runs or more (`PIECES_MIN`) is written in
 **pieces**: its `runs` leave the record file for files beside it,
@@ -390,7 +469,7 @@ pieces it no longer names: a crash leaves the old record file whole with
 its pieces, or the new one with its. New pieces a crash left unnamed are
 written over as `n` reaches them again; old ones it left after the record
 file stay on disk, never read. A read assembles the block whole
-(a piece gone is `INTEGRITY`); a tag's copy of a record is whole, never
+(a piece gone is `ALX_ERR_INTEGRITY`); a tag's copy of a record is whole, never
 in pieces.
 
 A peer's `meta` is never trusted as it comes: a snapshot's is rebuilt into
@@ -424,11 +503,12 @@ a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](.
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
 `revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
-[revoke](#the-revoke-event)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
-`connector/<name>` `{ pull, pushed, known: { "<id>": "<22 base64url characters of the SHA-256>" | null } }` (a
-connector's checkpoint: the backend's position, this node's log position pushed through, the backend's state per
-record as a digest — [connectors](../guide/connector#the-checkpoint)), `moved.json` `{ to: { path, engine }, at }` (a
-source `rotateAtRest` copied away, fenced: `createDatabase` refuses it as `MOVED`) and `copy.json` `{ from, started }`
+[revoke](#the-revoke-event)), `uploads.json` `{ v: 1, nodes: { "<url>": [["<digest>", "<id>", "<name>"], …] } }` (the
+attachments each dialed node still waits for the bytes of, oldest first — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
+`connector/<name>` `{ pull, pushed, known: { "<id>": "<22 base64url characters of the SHA-256>" | null }, refused: ["<id>"] }`
+(a connector's checkpoint: the backend's position, this node's log position pushed through, the backend's state per
+record as a digest, the ids whose state the database refused to land — [connectors](../guide/connectors)), `moved.json` `{ to: { path, engine }, at }` (a
+source `rotateAtRest` copied away, fenced: `createDatabase` refuses it as `ALX_ERR_MOVED`) and `copy.json` `{ from, started }`
 (a copy in flight into this directory, removed last; one left behind by a crash is taken away by the next copy).
 
 ## The procedures
@@ -438,6 +518,41 @@ a dialer calls `syncom/hello`, `syncom/push`, `syncom/snapshot` and
 subscribes to `syncom/changes`. Arguments and answers are JSON. A refusal
 is an error with a numeric `code` (what wrpc carries) and a `reason`
 naming the check.
+
+| Procedure | Direction | Purpose |
+| --- | --- | --- |
+| `hello` | dialer → host | Node ids, vectors, the log's epoch, schemas, kinds and the protocol version, both ways; the host's `authorize` |
+| `prove` | dialer → host | The challenge hello handed the dialer, signed under its key — first, where the host asks (`unit({ prove })`) |
+| `push` | dialer → host | Ops the host lacks, by its vector, a page at a time |
+| `changes` | host → dialer | A subscription: what lands in the host's log from the cursor on, live, an idle page once read to its end |
+| `snapshot` | dialer → host | One page of the host's records, for a bootstrap |
+| `blob` | dialer → host | An attachment's bytes by digest |
+| `query`, `count` | caller → host | A thin client's read of the host's records in its scopes (`unit({ query: true })`) |
+
+`push`, `snapshot`, `changes`, `query`, `count` and `blob` from a client
+that has not said hello on this connection are 428 `HELLO_FIRST` — the
+ordinary course of a wrpc reconnect, whose restored subscription reaches a
+new server-side client: the dialer greets again. A unit that does not serve
+a procedure (`unit({ allow })`) refuses it with 403: `READ_ONLY` for a push,
+`NOT_SERVED` for a snapshot, a feed or a blob; a host without `query`
+mounts no `query` or `count` (wrpc answers Not Found).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant D as dialer
+  participant H as host
+  D->>H: hello { node, version, vector, scopes, token, schema, kinds }
+  H-->>D: { node, vector, epoch, version, schema, kinds, proof?, challenge?, revoked? }
+  D->>H: prove { sig } (only when the answer carried a challenge)
+  D->>H: push { ops the host lacks }
+  D->>H: subscribe changes { scopes } from lastEventId
+  H-->>D: pages from the cursor, then an idle page
+  loop live
+    D->>H: push (local and relayed ops)
+    H-->>D: pages (ops landing on the host)
+  end
+```
 
 ### `hello`
 
@@ -457,7 +572,7 @@ asks to be held to (`['*']` for all); `token` its registered credential,
 for the host's `authorize`; `schema` `{ version, hash }` or `null`; `kinds`
 the names of the kind plugins it runs.
 
-Over a [shared log](../guide/scaling#a-shared-log) `epoch` is the log's
+Over a [shared log](#the-shared-log) `epoch` is the log's
 (`shared:<topic>`), the same on every hub, so a client moved between hubs
 keeps its cursor; and a hub that cannot write — a follower, a writer whose
 lease was lost — answers the `vector` as the log moved it, not its own as of
@@ -469,7 +584,7 @@ host's `vector` holds more of one of the caller's own streams (`node`,
 restored from an older copy. It is the newest op of each such stream the
 host's log still retains, packed in the [twenty slots](#packed-the-twenty-slots):
 the caller's own op at the seq the host claims, signed by the caller's key.
-The caller moves a stream past the host's (`REWOUND`) only when that op is
+The caller moves a stream past the host's (`ALX_ERR_REWOUND`) only when that op is
 well formed, its origin, stream and seq are the claim's and its signature
 verifies under the caller's own key — or under `sync.rewind: 'adopt'`
 without it. A host can claim, never prove, what it did not receive. A proven
@@ -482,11 +597,28 @@ op of it names as `prev`. The answer, from the run above:
 
 | Code | `reason` | When |
 | --- | --- | --- |
-| 400 | `BAD_HELLO` | No `node` |
+| 400 | `BAD_HELLO` | No `node`, or one that is no stream name (an `@`, a control character, past 128 characters) |
 | 400 | `PROTOCOL` | `version` is not this host's |
 | 409 | `SELF` | The caller's node id is the host's — a copied directory |
 | 403 | `UNSIGNED` | The host requires signatures and the node id is no key |
 | 403 | `UNAUTHORIZED` | `authorize(context, hello)` said no |
+| 400 | `BAD_HELLO` | More than 256 scopes asked for |
+
+A refused hello reaches the dialer's `error` event with the code and is kept
+as `peers()[i].lastError`; the host is greeted again when the link
+reconnects, or after `enableNode(url, false)` and `true`. An answer without
+a node id is the dialer's `ALX_ERR_BAD_HELLO`. `schema` both ways is `{ version, hash }`
+— the node's schema version and the hash of its snapshot (a hash past 128 characters is none) — or `null`; `kinds`
+is read as at most 64 names of 128 characters; the
+host's `authorize` sees the dialer's, the dialer keeps the host's as
+`listNodes()[i].remote.schema`, and the `peer` and `hello` events carry it.
+The same version with another hash on the far side is **drift** (two builds
+of one schema that disagree): both sides emit `schema` `{ kind: 'drift',
+peer, version, hash, local }` on the database, log a warning, and keep the
+link up. Another version is not drift; it is what `v` on the ops is for.
+`kinds` is what a bootstrap checks (see [`snapshot`](#snapshot)). A host
+that answers 428 to five fresh hellos in a row is reported once as
+`ALX_ERR_HANDSHAKE_LOOP` and not greeted again until the link reconnects.
 
 ### `push`
 
@@ -495,19 +627,28 @@ op of it names as `prev`. The answer, from the run above:
 ← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused }
 ```
 
-`refused` names the ops the host's `authorizeWrite` said no to — `{ origin,
-seq, scope, id, current, actor }`, `current` the record as the host holds it
-(null for none), `actor` the op's own (null for none): each is logged there
-as a scrub leaves it (skipped, scrubbed) and relayed as a no-op, so the
-stream has no gap, and the pusher sets itself straight (`WRITE_REFUSED`: the
-fields its own op touched brought back to `current` through the kinds' own
-ops, or the record forgotten where the host holds nothing; an op whose
-`actor` is `revert` is reported and reverted no further).
+`refused` names the ops the host refused and took — `{ origin, seq, scope,
+id, actor, reason, current?, kinds? }`, `actor` the op's own (null for none) and
+`reason` why: `'rule'` for its `authorizeWrite`, with `current` the record as
+the host holds it (null for none) and `kinds`, `{ field: kind }` for its fields
+that are no registers (absent where every field is one: a reading does not
+tell a counter's sum from a number); `'scope'` for a record the host reads as
+outside the pusher's scopes, without `current` (handing the record over would
+be a read outside the grant). Each is logged there as a withheld scrub
+(skipped, scrubbed, slot 20 `2`) and relayed as a no-op, so the stream has no
+gap. The pusher reports each (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and sets
+itself straight after a rule's refusal of its own op: the fields the op
+touched brought back to `current` through the kinds' own ops — each made the
+kind `kinds` says, a field of another kind here unset and made again — or the
+record forgotten where the host holds nothing; an op whose `actor` is `revert` is
+reported and reverted no further. A refusal of scope is reported alone.
 
 `vector` carries the keys the page touched, not the host's whole vector.
-An op outside the scopes hello granted is refused before anything reads it
-(`outOfScope`), and so is one whose record the host reads as outside them;
-one that [equivocates](#the-per-stream-chain) is refused too
+An op that declares a scope hello did not grant is refused before anything
+reads it (`outOfScope`, not logged: a stream the peer may not write here);
+one whose record the host reads as outside the grant is counted in
+`outOfScope` too and taken as a withheld scrub (`refused`, `reason:
+'scope'`); one that [equivocates](#the-per-stream-chain) is refused
 (`equivocations`, the host's `refused` event with `reason: 'equivocation'`).
 A hub that cannot write and has a [shared log](#the-shared-log) with an
 inbox verifies the page as a writer would (`forged`, `unsigned` counted and
@@ -517,7 +658,10 @@ land under its `authorizeWrite`, `vector` moved past them, a duplicate or a
 gap by the vector the log keeps current — and by what was forwarded before
 and the topic has not shown yet — counted and not forwarded. The hub's own
 vector moves once the topic shows an op; what the writer did not take of an
-inbox entry it names in the topic (`dropped`), and the hold is let go.
+inbox entry it names in the topic (`dropped`), and the hold is let go. The
+attachments a forwarded page names are remembered for the node that pushed
+it, 30 s and 1 024 a node: a [`blobPut`](#blobput) of one answers "not yet"
+until the hub hears the record.
 
 | Code | `reason` | When |
 | --- | --- | --- |
@@ -537,11 +681,84 @@ inbox entry it names in the topic (`dropped`), and the hold is let go.
 
 The `challenge` hello answered, signed under the caller's key as
 `Ed25519( JSON([1, "prove", challenge, hostNodeId, callerNodeId]) )`, base64url.
-Until it is answered `push`, `snapshot`, `changes`, `query`, `count` and `blob` are 403 `UNPROVEN`, a presence
+Until it is answered `push`, `blobPut`, `snapshot`, `changes`, `query`, `count` and `blob` are 403 `UNPROVEN`, a presence
 update is refused (`PRESENCE_UNPROVEN`), and the caller joins no room and is handed no presence; a
 signature over another message or under another key is 403 `BAD_PROOF`, a call
 without one (or without a challenge pending) 400 `BAD_PROOF`. Every hello is a
 new challenge.
+
+### `blobPut`
+
+```
+→ { digest, id, name }                 (a probe)
+← { digest, have, stream }
+→ { digest, id, name, stream, size }   (the bytes, as a stream of the transport's)
+→ { digest, id, name, base64 }         (the bytes, where the link carries no stream)
+← { digest, have }
+```
+
+The bytes of an attachment whose entry the caller pushed, uploaded to the host after a push it took, so a node
+behind the host reads them there ([Attachments](../guide/attachments#attach-on-a-node-that-dials-a-server)). The
+host takes them only where a live record in the caller's scopes names the digest under that name — the same door
+as `blob`'s: a record forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404
+`NOT_NAMED`, so nothing is told — and only when their SHA-256 is the digest (400 `BLOB_MISMATCH`). Without bytes
+the call is a probe: `have` says whether the host holds them, so they cross once, and `stream` whether this
+connection carries a binary stream (a persistent, binary transport); with them the host keeps them and answers
+`have: true` (also when it held them already — before a byte is read). Kept, the bytes go on to the hosts this host
+pushed the entry to, the same way.
+
+**The bytes cross as bytes.** Where the probe said `stream: true` and the link has `createStream`, the caller
+announces a stream of the transport's (a wrpc binary stream — the link's [`createStream`](#the-link-contract)) of `size` bytes, sends the call naming it
+(`stream` its id) at once, and writes the bytes into it with the writable's `writeAll`: chunks of 64 KiB, each as
+the transport takes it. An empty blob is a stream of no bytes like any other. The host reads the chunks as they
+land, `size` bytes and no further, and answers when it has them; it lets go of the stream whatever it answers
+(`readable.terminate()`), which wrpc 2.1 tells the caller, whose writer stops: a refusal, or bytes the host held
+already, leaves the rest unsent and nothing waiting. No message holds the whole blob, so a transport's message
+limit (16 MiB on most of wrpc's engines) does not bound an attachment, and nothing is encoded. `base64` in the call
+is the form for a link without streams (a text-only transport such as SSE, an in-process link); there the
+transport's message limit bounds the attachment (10 MiB of body over wrpc's HTTP, a third of it lost to the
+encoding).
+
+Past `limits.bytesPerBlob` it is 413 `BYTES_PER_BLOB`, past 64 MiB (`MAX_BLOB_BYTES`, the one cap) 413
+`BLOB_TOO_LARGE` — told by the `size` announced, or by the text's length, before a byte is read or decoded; 400
+`BAD_DIGEST` for what is no digest; 400 `BAD_BLOB` for bytes that are no base64 text, for `stream` and `base64`
+together, a `size` that is no non-negative integer, a stream this connection did not announce (or cannot carry), and a
+stream that ended short of its `size` or ran past it; 403 `READ_ONLY` where the unit takes no pushes (`allow.push`
+false) and on a hub whose lease was lost, 403 `NOT_SERVED` on a host without a blobs store; 428 `HELLO_FIRST` before
+a hello, 403 `UNPROVEN` under `prove`.
+
+**A hub that cannot write** is one of two. A follower (`readOnly: true`) opens over a shared engine alone, so its
+blobs store is the one its writer reads: it takes the bytes through this same door — the record that names them,
+the limits, the digest — and keeps them in that store. A blob is content-addressed and outside every write set, so
+no lock is held and no op made. The record reaches a follower later than the push it forwarded, so the door is
+shut right after the push; for a register the caller itself pushed through this hub the answer is then 425
+`NOT_YET` rather than 404, for 30 s after the forward (the hub's memory of what it forwarded, 1 024 registers a
+node, lost with the process). Every other miss — another node asking, another name, another digest, a register
+this hub did not forward, one the writer did not land in that time — stays the one 404. A follower so writes a blob
+only where its writer holds the record that names it, and what it kept it tells the writer through the inbox (the
+[`landed`](#the-shared-log) entry), whose manager sends the bytes on to the hosts it dials. A hub whose lease was
+lost is no follower: it writes nothing more, a blob neither, and says so for good — 403 `READ_ONLY`.
+
+The dialer keeps, per host, the attachments a page the host took names (every `_attachments/<name>` entry a
+pushed op sets, by digest, 1 024 at most; none of an op the host refused; a page a hub forwarded is noted like any
+other) and uploads the bytes it holds after the page, on the push chain: a probe, then the bytes. Bytes it lacks — a
+relay that never read them — wait until they land here (an upload from a node behind it, a `fetchBlob`), then go up. A
+refusal (400, 403, 404, 413) is final; a failure on the way — a link that went down with chunks still to send
+fails the call (503) — is tried again at the next push, a reconnect's included. Both are the manager's `error` event, `ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `id`, `attachment`, `cause`,
+`retry`); neither fails the push. "Not yet" (425) is neither: the entry stays, nothing is reported, and it is asked
+again at the host's next idle page — a hub's feed sends one after the caller's own ops passed it, which is when the
+writer has landed them — and at the next push or hello. The wait is the host's to end: past its 30 s the answer is
+the bytes taken or the 404, so nothing is asked for ever. An op pushed again (a host whose vector lacks it) is noted
+again.
+
+What waits is saved, so a restart takes it up: `uploads.json` of the root kv namespace holds, per dialed node, the
+`[digest, id, name]` of every entry in the order noted. It is written when an entry is noted and when one goes — its
+bytes went up, the host refused them for good, the bound let it go, its node was removed — one write in flight and
+the next after it, never awaited by the push; a write that fails is logged (`sync.uploads.failed`) and a file that
+does not read is read as none (`sync.uploads.unreadable`). The first hello after an open uploads what the file
+holds behind its push, empty or not: no new write is needed, and an entry refused for good is never asked again.
+Whether this node holds the bytes is not stored; the blobs store says it at the first upload after an open. A crash
+between a push's answer and the write of its entries loses those entries.
 
 ### `blob`
 
@@ -557,8 +774,10 @@ that hold them: what a node that holds a record naming bytes it lacks asks of th
 where a live record in the caller's scopes names it under that name — a record forgotten, purged, sealed, out of
 scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing of what the host holds is told, and
 a revoke, a purge, a forget follow the record; under `'any'` the digest alone serves (a capability: a trusted
-mesh's). The host answers a stream on a binary-capable transport and base64 on a text one (SSE); the dialer checks
-the bytes against the digest before it keeps them. 404 `BLOB_NOT_FOUND` where the host holds none (or has no blobs
+mesh's). The host answers a stream on a binary-capable transport — `size` bytes written in chunks of 64 KiB, each
+as the transport takes it, never one message of the whole, none for an empty blob — and base64 on a text one (SSE);
+the dialer reads `size` bytes and no further (an answer with no `size`, one past 64 MiB, or a stream that is not
+the size it said is no blob: the next peer is asked) and checks the bytes against the digest before it keeps them. 404 `BLOB_NOT_FOUND` where the host holds none (or has no blobs
 store), 403 `NOT_SERVED` where `allow.blob` is off, 400 `BAD_DIGEST` for what is no digest, 428 `HELLO_FIRST` before
 a hello, 403 `UNPROVEN` under `prove`.
 
@@ -584,12 +803,14 @@ the first ones. `rowsPerQuery: Infinity` is no cap. A sealed (`encrypted:
 true`) record is never among the rows nor in a count: it is the key holder's
 alone. A `$regex` anywhere in the query is 400 `REGEX` unless the unit takes
 them (`unit({ query: { regex: 'safe' } })`: a pattern with no nested
-quantifier, backreference or lookaround; `regex: true`: any — a trusted
+quantifier, no quantified alternation, one unbounded quantifier and eight in
+all at most, no backreference or lookaround, run over a value's first 1 000
+characters; `regex: true`: any — a trusted
 peer's, since a pattern runs on the host's event loop). An entity or a query
 the cursor refuses is 400 `BAD_QUERY`. A caller that said no hello is 428
 `HELLO_FIRST` — unless the call carries one: `hello` is the [hello](#hello)'s
 own arguments, taken as a hello is (`authorize`, the scopes, the revocations;
-`UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
+`ALX_ERR_UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
 — for a client over a stateless transport (plain HTTP, where one request is
 one client and nothing can come first).
 
@@ -613,8 +834,34 @@ append to recover first), `marker` (the consumer did not reach it in time)
 or `stopped`. On a binary-capable transport a page under
 `pageBytes` (4 MiB) goes as a wrpc stream of NDJSON — one record per line
 — and the answer is `{ id, size, cursor, eventId, vector? }`, `id` the
-stream to read. `scopes` narrows what hello granted (403 `SCOPES` when
-nothing of what is asked was granted).
+stream to read. `scopes` narrows what hello granted (403 `SCOPES` when it
+names scopes none of which was granted; an empty list asks for no scope —
+the global records alone, whatever the grant — and no list for the whole grant).
+
+The dialer side of a bootstrap, entered when the feed answers `{ bootstrap:
+true }`: `beforeBootstrap` may refuse it (nothing is received from that host
+until the next handshake asks again); a host whose `hello.kinds` lack one of
+the dialer's kinds is refused (`ALX_ERR_KINDS_MISMATCH`, the peer `terminal`), since
+its pages would lack those fields. The dialer pages from `cursor: null` and
+joins each page as one batch — one log append, one chain block, every
+record a `merge` op of its own in its `@~` stream — adopts the host's
+`vector` as of the first page (its own streams' keys left out), and
+subscribes again from that page's `eventId`; whatever landed while it paged
+replays and folds in as a no-op. A record the dialer keeps sealed is left as
+it is; a record stamped beyond `sync.maxSkew`, under an id that is no
+record id, or nesting past 80 levels is left out (`sync.record.malformed`);
+a peer's meta is rebuilt into the trusted shape before it is joined, and a
+list, text or tree block past a [bound](#bounds) is not taken as state. A
+streamed page past `sync.maxPageBytes` (256 MiB, `reason: 'bytes'`), a page
+that is no object or has no `records` array (`'shape'`), or a cursor that does
+not move on (`'cursor'`) stops the bootstrap with `ALX_ERR_BAD_PAGE`; a streamed page on a link without `stream` is
+`ALX_ERR_STREAMS_UNSUPPORTED`. The joined state enters the dialer's own log as
+`merge` and `advance` ops, so a third node resuming from the dialer gets it
+too — bootstrap is transitive — and those ops never travel back to the node
+the snapshot came from. An `advance` moves a node's vector only when it is
+the feed host's own op, read from that host's subscription; pushed by a
+peer, or relayed from another log, it is logged and relayed but grants
+nothing.
 
 ### `changes`
 
@@ -635,7 +882,8 @@ read yet), and again after every page with ops: the dialer's `caughtUp`.
 feed when the cursor cannot be resumed — another epoch, or compacted past
 it — and the dialer pages `snapshot` instead. Over a [shared log](#the-shared-log)
 the position is the log's entry id, one page per entry (its ops narrowed to
-the scopes, less the subscriber's own; an empty page at least every 64
+the scopes, less the subscriber's own, which make no page but are followed by
+an idle page at the next lull; an empty page at least every 64
 entries passed), a subscription with no cursor is told to bootstrap, and a
 position the log no longer has — another log's, trimmed past — ends the
 feed with `bootstrap` too.
@@ -653,9 +901,10 @@ next hello says `revoked`. The host keeps what it took back in `revoked.json`
 of its root kv namespace (`{"v":1,"nodes":{"<node>":["B"]}}`), so a restart
 grants it no more, and over a [shared log](#the-shared-log) appends it to the
 topic (`{ v: 1, node, revoke: { node, scopes } }`), so every hub takes it
-back. The dialer narrows its registry entry, reports `REVOKED`, runs
+back. The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`, runs
 `onRevoke` — without the hook it forgets every record of those scopes
-(`forget(id)`: no op) — and opens its feed again.
+(`forget(id)`: no op) — and opens its feed again, under an empty grant too
+(the global records alone) when the revoke took its last scope.
 
 ### The presence event
 
@@ -680,10 +929,160 @@ key is shown) — counted, announced, never relayed. What passes goes to the roo
 into the host's memory of the room (`max` 1 024 states per scope, for
 `timeout` ms, 30 000), which a newcomer is sent at hello.
 
+## Scopes
+
+By default a database is one scope, `'*'`, and every peer gets everything.
+`sync.scope(id, data)` assigns a record to a scope; `addNode({ scopes })`
+says which scopes a dialer asks for, and what `hello` grants bounds every
+procedure of that connection. An op belongs to the scope of the record as it
+leaves it: a `write`'s own data, a `set` merged onto the record it changes,
+the record's for every other op (`unset`, `inc`, `add`, `remove`, a list,
+text or tree op, `delete`, `purge`), read after the validator, so a scope
+field a default fills counts. An `update()` that does not name the scoped
+field stays in the record's scope. An unscoped record (`'*'`) reaches every
+peer.
+
+On a host the scopes a peer named in `hello` are a **boundary**, not a
+filter. A `push` op that declares another scope is refused before anything
+reads it (`outOfScope` in the answer, the `refused` event with `reason:
+'scope'`), never applied or logged; the peer's other streams are untouched,
+since seqs run per scope. The scope an op declares is the peer's word, so
+the host also scopes the record it writes, with its own `sync.scope`, before
+the op and after it: a peer may write only records it may read. An op that
+would touch a record outside its scopes — a `set` declared global on a scoped
+record, a `write` that would move one into the peer's own scope, a new record
+whose data puts it in another — is refused too, and so is one the host's
+scope function throws on. Such an op rides a stream the peer may write, so it
+is taken as a withheld scrub: logged skipped without its payload, relayed as
+a header that applies nowhere, and named in the push's answer (`refused`,
+`reason: 'scope'`, without the record), so the stream goes on past it. `snapshot` and `changes` serve the intersection of what is asked
+and what was granted: asking for `'*'` or giving no list is asking for the
+granted list, asking only for other scopes is 403 `SCOPES`, and an empty list
+asks for no scope — the global records alone, whatever the grant. The granted
+list may be empty too — a peer that asked for no scope, or whose last scope a
+revoke took (its registry entry, the list it asks with, is then empty) — and
+the feed stays open on the global records. A peer granted
+`'*'` is bound by nothing. A scoped feed moves its cursor past the other
+scopes' ops without sending a page, so an op is looked at once however many
+feeds it does not concern; a scope function that throws on a record leaves
+that record out of a snapshot page (`snapshot.skipped`, `reason: 'scope'`),
+never the page. A node that carries one scope can only relay that scope.
+
+On a wrpc host a peer joins the room `syncom:<scope>` for each scope it was
+granted — at `hello`, or at the proof under `prove` — so
+`server.rooms.count('syncom:Doc')` and the cluster's `fetchClients({ room })`
+describe the sync topology. A peer granted `['Doc']` joins `syncom:Doc`
+alone, not `syncom:*`, though it receives the global records too. Delivery of
+ops stays on the subscription: a room broadcast is at-most-once and cannot be
+resumed. [Presence](#the-presence-event) travels through the rooms.
+
+## The dialer
+
+What the dialing side does around the procedures (`src/sync/manager.js`).
+
+**The registry.** Each registered node is a file of the `remote` namespace
+(`<path>/remote/` under the files engine), named by its percent-encoded url,
+holding `{ url, token, scopes, direction, enabled, lastSync, cursor, remote:
+{ id, epoch, schema }, acked }`. The cursor and the remote node's identity
+are kept there, which is why a restart resumes instead of bootstrapping, and
+why a node is registered once (`addNode()` of a url already there is
+`ALX_ERR_NODE_EXISTS`). `url` is whatever `connect(node)` understands; syncom never
+parses it. `direction` is what the link carries: `'both'` (the default)
+pushes and subscribes; `'pull'` only subscribes — nothing of this node goes
+to the peer, `sync()` pushes nothing to it, and retention does not wait for
+its acknowledgement; `'push'` only pushes — no feed, no bootstrap.
+
+**The push.** A push carries the dialer's own ops and what it received from
+its other peers, picked from its log by the host's vector (`outbound()` in
+`src/sync/outbound.js`), `sync.pageSize` ops a page (500). The vector stops
+ops looping: an op a node already has is dropped, not re-sent, so each op
+reaches a node at most as many times as that node has links. The answer's
+vector keys are merged into what hello gave. Pushes to one peer never
+overlap — a handshake, a relay, a `sync()` and a recovery take turns on one
+chain — so each starts from the latest vector. Ops queued for one peer past
+`sync.maxOutbox` (10 000) are dropped and the peer is `behind`. A push that
+fails or is refused (413, 429) is reported through the `error` event
+(`error.code`), drops that outbox and marks the peer `behind`
+(`peers()[i].behind`); what the host still lacks is pushed from the vector
+at the next sign of life on the link — a page received from the host, an op
+to relay — or by `sync()`, backed off (1 s, doubling to a minute) after a
+recovery that failed. A push refused during the handshake does not hold the
+inbound half back: the feed opens anyway (but for a rewound node, which
+bootstraps first). A dial that failed — `connect(node)` threw or returned no
+link — leaves the node in `peers()` with its `lastError`, and the next
+`sync()` dials it again. A dialer whose `pageSize` is above the host's
+`opsPerPush` never gets a page through.
+
+**The feed.** The `changes` subscription opens from the node's saved
+cursor; a page's event id becomes the cursor once the page has landed. A
+page that cannot be applied — a `beforeApply` that throws, a log append that
+fails — is a break in the stream, not a page to step over (an op on a record
+file this node cannot read is skipped, `ALX_ERR_OP_UNREADABLE`, and the page goes
+on): the pages behind it are dropped, the subscription is closed and
+reopened from the last cursor saved, and the page comes again (`error` with
+`code: 'ALX_ERR_PAGE_FAILED'`, `cursor`, `attempt`). The third failure in a row
+leaves the peer **stuck** (`ALX_ERR_STUCK`, `peers()[i].stuck`): nothing past that
+page is taken until `enableNode(url, false)` then `true`. The cursor never
+moves past a page that did not land. A peer the host refused for good — a
+403 on the feed or the bootstrap, a handshake loop, a stuck feed, a kinds
+mismatch — is `terminal`: the awaits (`awaitInSync()` and the others) do
+not wait for it until a hello succeeds again. A hello that answers another
+epoch than the one saved (a host reinstalled) voids the cursor, and the feed
+answers `bootstrap`.
+
+**Reconnects** are the link's: reconnecting, backing off and reopening the
+subscription from its last event id — a wrpc client does all three. After a
+reconnect the manager repeats `hello` and the push, the outbound half a
+transport cannot know about; a 428 on the restored subscription triggers a
+fresh hello, at most five in a row (`ALX_ERR_HANDSHAKE_LOOP`). Timeouts on a call are
+the link's: give `connect(node)` a wrpc client with a `timeout`.
+`await db.close()` stops sync and seals the log; a write that arrives once
+`close()` was called is refused at once.
+
+**Own ops and acknowledgements.** A node that dials (it has `sync.connect`)
+keeps every op of its own, whatever the retention, until each enabled
+registered node in the op's scope that takes pushes holds it — `acked` in
+`listNodes()`, the own keys of the host's vector, replaced at hello and
+raised by every push answer, saved with the registry — so a node that writes
+offline for longer than retention still delivers every write when it
+reconnects. Only registered nodes are waited for: ops written before the
+first `addNode()` are retained like any other, and a host that lacks ops the
+log no longer holds is reported once per hello with `code: 'ALX_ERR_UNDELIVERABLE'`
+(`missing`, by stream): those streams' ops are not sent to that host, since
+every one would be a gap there; it is caught up only by bootstrapping from a
+node that dials it. A node that is never reached holds its ops back until it
+is removed or disabled. An op born from a node's snapshot never travels back
+to it, so that node is not waited for.
+
+**Rewound.** A directory restored from an older copy is noticed at the next
+hello: the host holds more of the node's own stream than its log does. The
+node reports `code: 'ALX_ERR_REWOUND'` — with `local` and `remote`, what each side
+holds of each stream, and `adopted`, what moved. A host could say the same
+and lie: a stream moved on its word alone would be a gap at every other peer
+(or run past a safe integer, and every op of it malformed everywhere). So the
+node moves a stream only on **proof**: the hello answer's `proof`, the
+newest op of that stream the host holds — this node's own op at the seq it
+claims, signed by this node's key, which no host can forge. Proven, the node
+moves its streams past what the host holds, so nothing it mints collides
+with an op the host already has, and bootstraps from the host to get back
+what the lost ops wrote; writes made between the restore and that hello
+reused seqs the host had, and are lost to it. A proven stream chains on from
+the op the proof carried: the node's next op of it names that op's
+fingerprint as `prev`. Without proof — no signing plugin, `signatures:
+false`, or a host whose log no longer retains that op — the stream stays
+where the node's log has it, and nothing of it goes to that host until the
+next hello. `createDatabase({ sync: { rewind: 'adopt' } })` takes the host's
+word instead: the stream moves without proof (up to
+`Number.MAX_SAFE_INTEGER − 2^32`, never past it). Decide before the node
+writes on that stream again: a write made meanwhile takes a seq the host
+already holds another op under — two ops at one seq, which every node that
+holds one reports when it is handed the other
+([equivocation](#the-per-stream-chain)).
+
 ## The shared log
 
 What the hubs of a mesh append to one log (`sync.sharedLog`,
-[Scaling](../guide/scaling#a-shared-log)) and read back. An entry's value is
+[Scaling](../guide/server-scaling#serve-every-hub-from-one-log)) and read back. An entry's value is
 one JSON text, its headers one string:
 
 ```
@@ -699,13 +1098,15 @@ hub granted the client, what the landing hub bounds the ops to. A `mark`
 positions a snapshot: the id its append answered is the first page's
 `eventId`. `{ v: 1, node, revoke: { node, scopes } }` is a revocation for
 every hub to fold (`sync.revoke`). `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
-writer did not take of the inbox entry `inbox` — a record out of scope, a
-gap — by stream key and seq: a follower lets go of the hold it kept on the
-client's stream for it (a refused op is logged as a scrub and travels as an
-op). `by` lets a hub pass its own entries without parsing them. A log
+writer did not take of the inbox entry `inbox` — a gap, an equivocation —
+by stream key and seq: a follower lets go of the hold it kept on the
+client's stream for it (an op refused by the rule or as out of scope is
+logged as a withheld scrub and travels as an op). `{ v: 1, node, landed: ["<digest>", …] }` is an inbox entry too:
+the bytes a follower kept in the engine's blobs store (a peer's [`blobPut`](#blobput)), which the writer's manager
+sends on to the hosts it dials. `by` lets a hub pass its own entries without parsing them. A log
 may yield a **hole** — `{ id, value: null, headers: { hole: '1' } }`, an id
 whose entry never came (`mongoSharedLog`: a crashed appender's number) —
-which a hub tells (`SHARED_LOG_FAILED`, `reason: 'hole'`) and passes. The
+which a hub tells (`ALX_ERR_SHARED_LOG_FAILED`, `reason: 'hole'`) and passes. The
 ids are the log's (`<epoch>.<n>` on wrpc's brokers and `mongoSharedLog`);
 a hub keeps its consumer's cursors and the relay's watermark — the last
 position of its own log every op at or below which is in the topic — in
@@ -722,6 +1123,237 @@ true }` and relays it to the topic, where every hub applies it with `via`
 `{ url: null, node: <the appending hub>, shared: true }` and appends it no
 further.
 
+What a hub does with the log (`src/sync/shared.js`):
+
+- **The relay.** Every op the hub accepts — its own writes, a client's push,
+  a joined snapshot — is appended to the topic, a batch an entry, except what
+  came from the topic. The **watermark** is the last position of the hub's
+  own log every op at or below which is in the topic; it moves only over a
+  contiguous run of positions known to be there, never to a position still
+  landing.
+- **The feeds.** `changes` is served from the topic alone: one page per
+  entry, labelled with the entry's id and never split, the ops narrowed to
+  the scopes and less the subscriber's own, an empty page at least every 64
+  entries passed and an idle page after 50 ms of nothing — after the
+  subscriber's own ops passed too, though they made no page. The consumer's one
+  read of the log serves every feed from the last 1 024 entries it passed;
+  a feed whose cursor is behind them, or on a stopped hub, reads the log its
+  own way until an entry the ring holds comes by.
+- **Joining.** A hub joins the log with its state: everything its log
+  retains goes to the topic first. What it compacted reaches the others
+  through a snapshot of it (dial it once); a log compacted past the
+  watermark is told once (`reason: 'lost'`) and what it retains still goes.
+- **Failures** are `ALX_ERR_SHARED_LOG_FAILED` on the manager's `error` event, with a
+  `reason`. `append`: an append failed (told once per run); everything the
+  log holds above the watermark is appended again once the broker answers,
+  and every start does the same, so a hub stopped or closed with ops waiting
+  appends them at its next start (`stop()` waits `stopWait`, 5 s, for an
+  append in flight, then lets go of it). `gone`: a cursor the log trimmed
+  past, or another log's, is read from the oldest entry, and what fell
+  between is a gap of its streams until a bootstrap from another hub fills
+  it. `apply`: an entry the engine refuses — the medium down, a lease late —
+  is tried again, backed off to a minute, told once per run
+  (`sync.shared().retrying`), until it lands; one a rule refuses three times
+  (a hook that throws) leaves its topic `stuck` (`sync.shared().stuck`) and
+  nothing past it is taken until `sync.stop()` and `start()` — never
+  skipped, a skipped entry is a gap for good. `hole`: told and passed. A
+  read's 410 or 400 means the position is not the log's — the codes wrpc's
+  brokers and `mongoSharedLog` answer; a log of another shape must answer
+  them too.
+- **A hub that cannot write** — a follower (`readOnly: true`), a writer
+  whose lease was lost — hosts over the log and nowhere else (`sync.unit()`
+  is `ALX_ERR_READ_ONLY` without a shared log). Its hello answers the vector as the
+  topic moved it (a shadow), its push is verified as a writer verifies one
+  (forged and unsigned ops stop there, counted and announced), held to the
+  shadow and to what it forwarded before (for 30 s), and forwarded to the
+  inbox; the shadow moves on topic entries alone, never on a forward, so a
+  writer's refusal is never acknowledged for good. It serves no snapshot
+  (403 `READ_ONLY`): its shadow runs ahead of its engine. Without an inbox
+  (`inbox: false`) a push is 503 `READ_ONLY`. A follower takes an
+  attachment's bytes into the engine's store all the same; a hub whose lease
+  was lost takes none, for good ([`blobPut`](#blobput)).
+- **The writer over the inbox** rules each entry as it rules a push — its
+  `authorizeWrite` and the client's scopes, a refusal logged as a withheld
+  scrub and relayed — tells each refusal through the `refused` event (`via:
+  'inbox'`), names what it did not take at all (a gap, an equivocation,
+  forged) in a `dropped` entry, and trims
+  the inbox past its cursor every 64 entries passed (`trimBefore`, where the
+  log has it). Several writers over one inbox each land every entry —
+  correct, wasteful: a mesh of writers needs no inbox, one writer and its
+  followers need one.
+- **Retention** is the log's — a broker's `maxEntries`,
+  `mongoSharedLog({ retention: { maxEntries, topics } })` or `trim()` — and a
+  client whose cursor was trimmed bootstraps. Where an inbox is in play,
+  name the topics retention trims, so what a follower forwarded is never
+  dropped before it landed.
+
+`sync.shared()` is the hub's view: the topics, the consumer's cursors, the
+watermark (`appended`, and `covered`: the positions above it known to be in
+the topic), `behind`, `stuck`, `retrying`, `shadow` and the counts.
+
+## The link contract
+
+Anything with this shape carries the protocol; `isSyncLink()` is the check.
+`@alexify/syncom/wrpc` wraps a wrpc client into one, and
+`@alexify/syncom/testing`'s `MemoryLink` is an in-process one over a host's
+unit:
+
+```ts
+interface SyncLink {
+  call(method: string, args: unknown): Promise<unknown>;
+  subscribe(method, args, { lastEventId, onData(value, eventId), onError, onEnd }): { unsubscribe() };
+  stream?(id: string): AsyncIterable<Uint8Array>; // binary-capable transports: a stream the host announced
+  createStream?(name: string, size: number): SyncLinkWritable; // binary-capable transports: a stream to the host
+  send?(event: 'syncom/presence', data: unknown): void; // a fire-and-forget event to the host
+  on(event: 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke', listener): void;
+  off(event, listener): void;
+  close(): void;
+}
+```
+
+Reconnecting, backing off and resuming the subscription from its last event
+id are the link's job. `send` and the `syncom/presence` event are what
+[presence](#the-presence-event) travels as; a link without them carries the
+ops alone.
+
+`stream` and `createStream` are the transport's binary streams, wrpc's as they
+are (`client.getStream`, `client.createStream`): what a host announced — a
+[snapshot page](#snapshot), a [blob](#blob) — is read as its chunks, and an
+attachment's bytes go up through a writable (`SyncLinkWritable`, a wrpc 2.1
+writable's shape: `id`, `writeAll(bytes)` writing chunks of 64 KiB as the
+transport takes them and resolving false once the transport closed or the
+reader let go of the stream, `closed`, `error`, `end()`, `terminate()`)
+([`blobPut`](#blobput)). A link without them is a text link: pages come
+inline and bytes as base64, within what one message of the transport may
+hold.
+
+## Guarantees and limits
+
+- **Convergence.** Two nodes that have applied the same set of ops hold the
+  same records, whatever the order — except the counter and reset case
+  below, and a list or text field where a bound refused an op on one node
+  and not on the other. An op a node skips (its validator, a `beforeApply`
+  returning `false`) is one it has not applied: nodes whose rules skip
+  different ops — a validator whose verdict depends on what else the record
+  holds, met by two concurrent ops in two orders — do not hold the same set,
+  and stay apart until a newer write of those fields.
+- **Clocks.** `ts` is `Date.now()` in UTC, from a clock that never runs
+  backwards and never falls behind a stamp the node has seen — a peer's op,
+  a joined snapshot, its own log at open. Ops apply in `seq` order per
+  stream and a register conflict is settled by `(ts, origin)`, a total
+  order, so convergence does not depend on clocks agreeing; skew changes who
+  wins a concurrent write, never whether nodes agree. Time zones never enter
+  into it. Since the clock never falls behind what the node has seen (the
+  log's newest stamp seeds it at open, `log.latestTs`), a write that follows
+  a read outranks what was read, even when its writer's clock was an hour
+  ahead: a local write loses only to a write it has not seen. Concurrent
+  writes go to the faster clock — keep clocks NTP-synced where "last writer"
+  should mean what a person means by it. A stamp past `sync.maxSkew` is
+  refused, never observed into the clock. `retention.days` compares stamps
+  with this node's wall clock, so ops stamped by a peer far ahead age out
+  late and ops from a peer far behind age out early; retention by `ops` is
+  unaffected.
+- **At-least-once delivery, idempotent application.** An op may arrive more
+  than once; applying it again changes nothing.
+- **Whole-record writes and deletes reset.** `set()` and `delete()` reset
+  the record: a concurrent `update()` older than the reset loses the fields
+  it wrote, a newer one keeps them, whichever order the two arrive in. A
+  `delete()` leaves a tombstone that wins over every op of a field, older
+  or newer — such an op lands in the meta and keeps nothing alive — and
+  only a newer whole-record write revives. One case does
+  not converge, on purpose: a counter incremented by one origin both before
+  and after a concurrent reset by another (resettable counters need causal
+  metadata syncom does not carry). A set has no such case — a remove names
+  the add stamps its node saw — nor do lists, texts and trees: a reset drops
+  every run and tree move stamped below it, and a run stamped above it but
+  anchored on a dropped element reads from the head of the field.
+- **A kind clash is settled by the kinds alone.** Two nodes making one
+  field as different kinds at once — a whole-record write carrying it as a
+  register concurrent with an `inc`, an `add` or a `splice` to it — end with
+  one kind everywhere: a register outranks a counter, a counter a set, a set
+  a list, a list a text, a text a tree, on the op path and in a snapshot
+  merge. Where the winner's op arrives the loser's state is dropped; where
+  the winner is held the loser's op is refused for that field (`ALX_ERR_OP_REFUSED`,
+  the field's `reason` naming the kind that holds it) and still logged and
+  relayed. A local write of the wrong kind is refused before it is stamped
+  (`ALX_ERR_FIELD_KIND`). Set elements are told apart by their JSON text: `1` and
+  `'1'` are two elements, and so are `{ a: 1, b: 2 }` and `{ b: 2, a: 1 }`.
+- **A field is one register however deep its value.** Merging is per field
+  — a top-level name or a [path](#the-op) of names joined by `/`: a nested
+  object written as one value is one register, and two nodes that change
+  different keys of it concurrently keep the later writer's object. Keep
+  values that change independently in fields of their own.
+- **A counter keeps to the safe range.** Each stream's running sum of a
+  counter stays within ±`Number.MAX_SAFE_INTEGER`: an `inc` that would take
+  it past is refused as a bound (`detail: 'counter'`) — locally
+  `ALX_ERR_FIELD_KIND`, from a peer `ALX_ERR_OP_REFUSED`, the same on every node — and a
+  snapshot slot past it is not taken. The sums add up in the order of their
+  keys, so a counter of fractions reads the same everywhere.
+- **A peer's op is checked before it is read**, and **a payload where it
+  lands** — see [The op](#the-op). A malformed or skewed op is a gap in its
+  stream; a payload the engine does not admit changes nothing, is reported
+  as `ALX_ERR_OP_REFUSED` with `reason: 'malformed'`, and is logged and relayed as a
+  no-op.
+- **Bounded, and a refusal is final.** An op past a [bound](#bounds) is
+  refused for that field (`ALX_ERR_OP_REFUSED`, `reason: 'bound'`, with `detail`,
+  `count` and `max`), then logged and relayed: the vector moves past it, so
+  this node never takes it, and each node it reaches decides by its own
+  bounds. Pending work depends on the order ops arrive in, so two nodes can
+  disagree there and read the field differently: the bound is a defence
+  against a hostile peer, and a mesh where honest ops run far ahead of what
+  they depend on raises `sync.pendingMax`.
+- **A node's own sequence never repeats.** The log is written before the op
+  is announced, so a crash cannot mint two different ops with one number.
+- **A fork of a stream is caught, not healed** — see [The per-stream
+  chain](#the-per-stream-chain).
+- **Logged means applied, eventually.** Record files are written after the
+  log; a reopen replays the unsealed tail onto them, and the log seals a
+  batch only once its records were written. The append is the commit point:
+  a write whose record file (or chain block) fails after it still stands and
+  replicates, its record is held in memory so reads see it, and the database
+  reports `code: 'ALX_ERR_UNPERSISTED'`.
+- **A node's own ops are kept for the nodes it dials**, until they have them
+  — see [The dialer](#the-dialer).
+- **A host checks, every node decides.** A host that skips a peer's op — its
+  validator fails it (`ALX_ERR_OP_INVALID`), `beforeApply` returns `false`, the record
+  is unreadable here (`ALX_ERR_OP_UNREADABLE`) — or refuses it for a field
+  (`ALX_ERR_OP_REFUSED`) still logs and relays it: a withheld op would be a gap in
+  its origin's stream for every node behind the host. What stops at the host
+  is an op declaring a scope the peer was not granted, a malformed or skewed
+  one, a signature refused, an equivocation, and a `beforeApply` that throws
+  (the whole page is refused, and offered again). An op `authorizeWrite`
+  refuses, or whose record is outside the pusher's scopes, travels on as a
+  withheld scrub (`scrubbed` `2`, slot 20), a no-op everywhere, a purge too.
+- **fsync is opt-in.** Files are written with the platform's default
+  durability; `createDatabase({ durable: true })` adds an fsync after every
+  write on a backend that has one (`node:fs`). The files the log does not
+  replay — its index and segments, `node.json`, `tags.json`, the catalog,
+  the registry, checkpoints — are written `atomic` (a temporary file renamed
+  into place on `node:fs`; OPFS, IndexedDB and memory write a file whole); an
+  open group and a record file are not, so a torn open group can only be the
+  newest, unannounced batch, and a torn record file reads as `ALX_ERR_INTEGRITY`
+  until `repair(id)` rebuilds it from the log.
+- **Encrypted records do not sync.** They are sealed for this node's key
+  alone; an op that reaches a record sealed here is logged and relayed, never
+  applied.
+- **A purge forgets, a scrub tears.** `purge()` strips an id's entries from
+  the log: a segment written again whole (`atomic`), a journal written again
+  under a new name, an open group's file written over in place — a crash
+  mid-scrub can leave that file torn, which a resuming peer answers with a
+  bootstrap. Idempotent: run it again.
+- **Chains diverge.** Each node's audit chain is its own record of what it
+  applied, in the order it applied it; it is not a consensus.
+- **Who may push rests on `authorize`**, the token and the transport (use
+  `wss://`). `op.actor` is a claim the writer made about itself, signed and
+  so unchanged in transit; a host that knows who a peer is can hold it to the
+  claim in `beforeApply` — `({ op, peer }) => op.actor === userOf(peer.node)`
+  — and skip the op otherwise.
+- **A held op lives in the log.** With `ahead: 'hold'` an op from a newer
+  schema version waits as a flagged entry; retention that drops its segment
+  before the upgrade loses it, which `schemaInfo.held.lost` reports once —
+  hence a schema with `ahead: 'hold'` refuses `sync.retention.ops` below
+  1 000 (but 0).
+
 ## Bounds
 
 What a node holds a peer to, on the op path and in a snapshot alike —
@@ -732,31 +1364,32 @@ a snapshot buys nothing an op could not:
 | Record id | 1 to 128 characters of `[A-Za-z0-9._@-]`, not starting with `.` | `malformed` |
 | Stream name (`origin`, `scope`) | 1 to 128 characters, no `@`, no control character | `malformed` |
 | Field path | 16 segments, 512 characters, no empty segment, no `__proto__` | refused |
-| Fields per record | 4 096 paths; the first in sorted order stay | `OP_REFUSED` `detail: 'paths'` |
+| Fields per record | 4 096 paths; the first in sorted order stay | `ALX_ERR_OP_REFUSED` `detail: 'paths'` |
 | `msg` | 1 024 characters | `malformed` |
 | `actor`, `from` | 256 characters each (`MAX_ACTOR`; a value of another shape by its JSON): claims taken as they are, but in the header every node hashes | `malformed`; locally a `TypeError` |
-| Stamp ahead of the receiver | `sync.maxSkew`, 24 hours — an op's `ts`, every stamp a `merge`'s `meta` holds | `SKEW` |
+| Stamp ahead of the receiver | `sync.maxSkew`, 24 hours — an op's `ts`, every stamp a `merge`'s `meta` holds | `ALX_ERR_SKEW` |
 | How deep a field of an op, or a snapshot record's `data` or `meta`, nests | 80 levels (`MAX_WIRE_DEPTH`; every object or array on the deepest path a level) | `malformed`; a snapshot record left out |
 | How deep what a local write takes nests | 64 levels (`MAX_JSON_DEPTH`): the 16 between leave room for what an op and a meta wrap around a value | `TypeError` |
-| A seq taken for a node's own stream from a host (`REWOUND`) | 2⁵³ − 1 − 2³² | not taken |
-| A counter's sum per stream | ±2⁵³ − 1 | `OP_REFUSED` `detail: 'counter'` |
-| A run's length | 2²⁰ elements (`MAX_RUN`) — an extension parked ahead of its run counted against it where it arrives, and against the field's slots while it waits | `OP_REFUSED` `detail: 'run'`; a snapshot's parked extension past it left out |
-| Pending ops per block | `sync.pendingMax`, 4 096 | `OP_REFUSED` `detail: 'pending'` |
-| A splice's cut ranges | 65 536 (`MAX_CUTS`); overlapping ranges of one run read as one for the change report | `OP_REFUSED` `detail: 'cuts'` |
-| A text's marks | 65 536 (`MAX_MARKS`) | `OP_REFUSED` `detail: 'marks'`; a snapshot block past it is not taken |
+| A seq taken for a node's own stream from a host (`ALX_ERR_REWOUND`) | 2⁵³ − 1 − 2³² | not taken |
+| A counter's sum per stream | ±2⁵³ − 1 | `ALX_ERR_OP_REFUSED` `detail: 'counter'` |
+| A run's length | 2²⁰ elements (`MAX_RUN`) — an extension parked ahead of its run counted against it where it arrives, and against the field's slots while it waits | `ALX_ERR_OP_REFUSED` `detail: 'run'`; a snapshot's parked extension past it left out |
+| Pending ops per block | `sync.pendingMax`, 4 096 | `ALX_ERR_OP_REFUSED` `detail: 'pending'` |
+| A splice's cut ranges | 65 536 (`MAX_CUTS`); overlapping ranges of one run read as one for the change report | `ALX_ERR_OP_REFUSED` `detail: 'cuts'` |
+| A text's marks | 65 536 (`MAX_MARKS`) | `ALX_ERR_OP_REFUSED` `detail: 'marks'`; a snapshot block past it is not taken |
 | A tree's depth read, a fractional index | 512 levels, 1 024 characters | the deeper levels unread; `malformed` |
 | The fold's walk up from a move's parent (`MAX_WALK`) | 512 ancestors | the move is moot, like one that would make a cycle — the same on every node |
-| A tree field's moves (`MAX_MOVES`), every node's together | 65 536 | `OP_REFUSED` `detail: 'moves'`; a snapshot block past it is not taken; a join keeps the oldest in the fold's order |
+| A tree field's moves (`MAX_MOVES`), every node's together | 65 536 | `ALX_ERR_OP_REFUSED` `detail: 'moves'`; a snapshot block past it is not taken; a join keeps the oldest in the fold's order |
 | Ops per push, bytes per push, ops per second | `unit({ limits })`, none by default | 413, 429 |
+| Bytes one `blobPut` carries | `unit({ limits: { bytesPerBlob } })`, and 64 MiB whatever it says | 413 `BYTES_PER_BLOB`, `BLOB_TOO_LARGE` |
 | Records per snapshot page, ops per `changes` page | `unit({ pageSize })`, 500 | — |
 | Presence state | 16 KiB, 64 keys, 8 deep; a stamp no more than 60 s ahead; 1 024 entries per update; 20 updates a second (kept across a repeated hello) | refused — by the receiver and by the host, which keeps and relays nothing it would refuse |
-| Scopes a hello asks for | 256, each a stream name or `*`, each once | `BAD_HELLO` |
+| Scopes a hello asks for | 256, each a stream name or `*`, each once | `ALX_ERR_BAD_HELLO` |
 
 ## Compatibility
 
 `hello` carries `version: 1` both ways, and a host answers another version
 with 400 `PROTOCOL`. Version 1 is the wire as the first publication will
-have it: the fifteen types and the twenty slots above, the header under
+have it: the sixteen types and the twenty slots above, the header under
 its version number `1` with `prev` in it, the log file with its hash, the
 index with every field it is written with, the `enc1:` ciphertext bound to
 its file name, the presence format `p: 1`, the catalog file's `format: 1`,

@@ -1,10 +1,10 @@
-// The sync of ops as a plugin (@alexify/syncom/sync): `open({ plugins: [sync] })`
+// The sync of ops as a plugin (@alexify/syncom/sync): `createDatabase({ plugins: [sync] })`
 // gives the storage its `sync`, the SyncManager — the dialing side (nodes,
 // links, pushes, the feed) and `unit()`, the hosting side a wrpc server
-// mounts. The options (`open({ sync })`), the hooks, the link contract and
+// mounts. The options (`createDatabase({ sync })`), the hooks, the link contract and
 // the apply path are the core's (index.d.ts); the manager, its events and
 // what it reports are declared here. Without the plugin `storage.sync` is
-// `PLUGIN_MISSING`.
+// `ALX_ERR_PLUGIN_MISSING`.
 
 import type {
   Plugin,
@@ -69,6 +69,11 @@ export interface PeerView {
   direction: 'both' | 'pull' | 'push';
   /** The host's feed read to its end since the last page with ops (its idle page) — what `awaitInSync()` waits for. */
   caughtUp: boolean;
+  /**
+   * A snapshot is being joined from this peer: its vector may be adopted already, the cursor saved and the
+   * `bootstrap` event told not yet.
+   */
+  bootstrapping: boolean;
 }
 
 export interface SyncUnitOptions {
@@ -112,9 +117,9 @@ export interface SyncUnitOptions {
   /**
    * The host's rule on what a peer may write, asked of every pushed op before it is applied, with the record as it
    * is here (`current`, null for none) and as the op would leave it (`after`): `false` refuses the op — logged as a
-   * scrub leaves it (skipped, scrubbed), relayed as a no-op, no gap in its stream — and names it in the push's
-   * answer (`refused`), with `current`, for the pusher to set itself straight (`WRITE_REFUSED`, a revert of its
-   * own). A throw fails the page: the pusher offers it again.
+   * withheld scrub (skipped, scrubbed, `withheld`), relayed as a no-op that applies nowhere, a purge included, no gap
+   * in its stream — and names it in the push's answer (`refused`, `reason: 'rule'`), with `current` and the kinds of
+   * its fields that are no registers, for the pusher to set itself straight (`ALX_ERR_WRITE_REFUSED`, a revert of its own). A throw fails the page: the pusher offers it again.
    */
   authorizeWrite?: (context: {
     op: SyncOp;
@@ -149,6 +154,8 @@ export interface SyncLimits {
    * budget ended it (500 by default; `Infinity` for none).
    */
   rowsPerQuery?: number;
+  /** The bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it); 64 MiB, the blob cap, whatever it says. */
+  bytesPerBlob?: number;
 }
 
 export interface SyncProcedure {
@@ -165,6 +172,15 @@ export interface SyncUnit {
   changes: SyncProcedure;
   /** The challenge hello handed a peer, signed under its key. */
   prove: SyncProcedure;
+  /** An attachment's bytes by digest (`syncom/blob { digest, id, name }`), as `allow.blob` serves them. */
+  blob: SyncProcedure;
+  /**
+   * The bytes of an attachment whose register the peer pushed — `{ digest, id, name }` with `stream` and `size` (a
+   * stream of the transport's the peer announced, read in pieces) or `base64` (where the link carries no stream) —
+   * taken where a live record in its scopes names the digest under that name; without bytes a probe answering
+   * `{ digest, have, stream }`: whether the host holds them, and whether this connection carries a stream.
+   */
+  blobPut: SyncProcedure;
   /** `unit({ query: true })`: a query over an entity, its rows in the peer's scopes; a count. */
   query?: SyncProcedure;
   count?: SyncProcedure;
@@ -232,10 +248,10 @@ export interface SyncEvents {
   }) => void;
   /**
    * A failure on the way to a peer; `url` names it. A page of the feed that
-   * could not be applied comes as `code: 'PAGE_FAILED'` (with `cursor`, the
+   * could not be applied comes as `code: 'ALX_ERR_PAGE_FAILED'` (with `cursor`, the
    * last position saved, and `attempt`), and is retried from that cursor;
-   * the third failure in a row is `code: 'STUCK'`. A host that answers 428
-   * to five fresh hellos in a row is `code: 'HANDSHAKE_LOOP'`. A refusal the
+   * the third failure in a row is `code: 'ALX_ERR_STUCK'`. A host that answers 428
+   * to five fresh hellos in a row is `code: 'ALX_ERR_HANDSHAKE_LOOP'`. A refusal the
    * host answered with comes as the link delivered it: a numeric `code`.
    */
   error: (error: Error & { url: string; code?: string | number; cursor?: string | null; attempt?: number }) => void;
@@ -274,9 +290,15 @@ export interface SyncManager {
   listenerCount(event: keyof SyncEvents): number;
   listeners<E extends keyof SyncEvents>(event: E): SyncEvents[E][];
   eventNames(): (keyof SyncEvents)[];
-  /** Resolves with the next emission's first argument. */
-  toPromise<E extends keyof SyncEvents>(event: E): Promise<Parameters<SyncEvents[E]>[0]>;
-  /** Drops every listener of `event`, or of every event. */
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof SyncEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<SyncEvents[E]>[0]>;
+  /** The application's listeners of `event`, or of every event, dropped; syncom's own (replication…) stay. */
   clear(event?: keyof SyncEvents): void;
   addNode(nodeData: NodeData): Promise<void>;
   removeNode(url: string): Promise<void>;
@@ -284,11 +306,15 @@ export interface SyncManager {
   listNodes(): Node[];
   start(): Promise<void>;
   stop(): Promise<void>;
+  /** `stop()`, and every feed this node hosts ends: what the database's `close()` calls. */
+  close(): Promise<void>;
   /** Pushes whatever the connected peers (or one) lack right now. */
   sync(url?: string): Promise<Array<{ url: string; pushed: number }>>;
   peers(): PeerView[];
   /** Hosting side: every peer with a live `changes` feed here. */
   hosted(): HostedPeer[];
+  /** Hosting side: every peer greeted here with a live session, and how many connections hold one — what a `revoke` reaches. */
+  sessions(): Array<{ node: string; connections: number }>;
   /**
    * Resolves once every enabled node is in sync with this one: each link up and greeted, nothing left to push to it
    * and its feed read to its end (the host's idle page); `signal` cuts the wait short.
@@ -304,7 +330,7 @@ export interface SyncManager {
    * A grant of everything (`'*'`) is not narrowed by a scope: revoke what hello granted.
    */
   revoke(node: string, scopes: string[]): void;
-  /** The bytes of an attachment's blob asked of the connected peers by digest (`syncom/blob`), checked and kept here; `BLOB_NOT_FOUND` where none holds them. */
+  /** The bytes of an attachment's blob asked of the connected peers by digest (`syncom/blob`), checked and kept here; `ALX_ERR_BLOB_NOT_FOUND` where none holds them. */
   fetchBlob(digest: string, named?: { id: string; name: string }): Promise<Uint8Array>;
   /** The shared log as this hub stands to it (`sync.sharedLog`), or null without one. */
   shared(): SharedStats | null;
@@ -332,11 +358,11 @@ export interface SharedStats {
   behind: boolean;
   /** A topic whose entry a rule refused three times (a hook that throws, a bug): nothing past it is taken until `stop()` and `start()`. */
   stuck: { topic: boolean; inbox: boolean };
-  /** A topic whose entry the engine refused: tried again, backed off, until it lands (`SHARED_LOG_FAILED` `apply`, once per run). */
+  /** A topic whose entry the engine refused: tried again, backed off, until it lands (`ALX_ERR_SHARED_LOG_FAILED` `apply`, once per run). */
   retrying: { topic: boolean; inbox: boolean };
   /** A read-only hub keeps the vector as the log moved it. */
   shadow: boolean;
-  /** Ops this hub appended; entries read from the topic and the inbox; ops applied from them; ops forwarded to the inbox; entries that did not read; holes passed (a number whose entry never came, told as `SHARED_LOG_FAILED` `hole`). */
+  /** Ops this hub appended; entries read from the topic and the inbox; ops applied from them; ops forwarded to the inbox; entries that did not read; holes passed (a number whose entry never came, told as `ALX_ERR_SHARED_LOG_FAILED` `hole`). */
   relayed: number;
   entries: number;
   applied: number;

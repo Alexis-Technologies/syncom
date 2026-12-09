@@ -13,13 +13,18 @@ expectType<Promise<Database>>(browser.createDatabase({ path: 'data', telemetry: 
 expectType<string>(browser.Database.generateId());
 expectType<Promise<Database>>(browser.createDatabase({ fsi: memory(), durable: true }));
 expectType<boolean>(browser.isFsi(memory()));
-expectType<'VALIDATION_FAILED'>(new browser.ValidationError('Post', []).code);
+expectType<'ALX_ERR_VALIDATION_FAILED'>(
+  new browser.ValidationError('Post failed validation', { entity: 'Post', issues: [] }).code,
+);
 declare const browserStorage: Database;
 expectType<Promise<unknown>>(browserStorage.check('Post', {}));
 expectType<Promise<string>>(browser.read('dir', 'file.json'));
 
 declare const storage: Database;
 expectType<Promise<string[]>>(browser.list('dir'));
+// OPFS whole: the five functions, none of the three optional ones promised.
+expectType<Promise<string>>(browser.defaultFsi.read('dir', 'file.json'));
+expectType<((dir: string, filename: string) => Promise<void>) | undefined>(browser.defaultFsi.sync);
 expectType<Promise<void>>(storage.inc('id', 'hits'));
 expectType<boolean>(browser.isAlive(null));
 

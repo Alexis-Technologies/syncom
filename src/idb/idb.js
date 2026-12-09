@@ -13,13 +13,16 @@
 // open through where it can.
 
 const { idbEngine } = require('./engine.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const NOT_FOUND = 'NotFoundError';
 
-const request = (req) =>
+// The handlers are properties, not listeners: the `indexedDB` handed in is duck-typed, and its requests and
+// transactions may have the `on…` properties alone (tests/idb.test.js hands in such a factory).
+const request = (idbRequest) =>
   new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    idbRequest.onsuccess = () => resolve(idbRequest.result);
+    idbRequest.onerror = () => reject(idbRequest.error);
   });
 
 const completion = (tx) =>
@@ -38,23 +41,23 @@ const notFound = (dir, name) =>
  * browser closes it (`versionchange`); `close()` closes it. `indexedDB`
  * defaults to the global one; a test passes its own factory.
  */
-const createIdbFsi = ({ name = 'syncom', store = 'files', indexedDB = globalThis.indexedDB } = {}) => {
+const createIdbFsi = ({ name: databaseName = 'syncom', store = 'files', indexedDB = globalThis.indexedDB } = {}) => {
   if (!indexedDB || typeof indexedDB.open !== 'function') {
-    throw new TypeError('createIdbFsi: no indexedDB — pass one, or use the OPFS backend');
+    throw new ArgumentError('createIdbFsi: no indexedDB — pass one, or use the OPFS backend');
   }
   let opening = null;
 
   const open = () => {
     opening ??= new Promise((resolve, reject) => {
-      const req = indexedDB.open(name, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
+      const openRequest = indexedDB.open(databaseName, 1);
+      openRequest.onupgradeneeded = () => {
+        const db = openRequest.result;
         if (!db.objectStoreNames.contains(store)) {
           db.createObjectStore(store, { keyPath: ['dir', 'name'] }).createIndex('dir', 'dir');
         }
       };
-      req.onsuccess = () => {
-        const db = req.result;
+      openRequest.onsuccess = () => {
+        const db = openRequest.result;
         // Another tab upgrades or deletes the database: let go, and the
         // next call opens it again.
         db.onversionchange = () => {
@@ -63,9 +66,9 @@ const createIdbFsi = ({ name = 'syncom', store = 'files', indexedDB = globalThis
         };
         resolve(db);
       };
-      req.onerror = () => {
+      openRequest.onerror = () => {
         opening = null;
-        reject(req.error);
+        reject(openRequest.error);
       };
     });
     return opening;
@@ -89,7 +92,16 @@ const createIdbFsi = ({ name = 'syncom', store = 'files', indexedDB = globalThis
       return row.content;
     },
     async write(dir, name, content) {
-      await run('readwrite', (files) => files.put({ dir, name, content: String(content) }));
+      await run('readwrite', (files) => files.put({ dir, name, content: `${content}` }));
+    },
+    // Exclusive: `add` refuses a key that is there (ConstraintError, EEXIST as an fsi says it) — what the lock needs.
+    async create(dir, name, content) {
+      try {
+        await run('readwrite', (files) => files.add({ dir, name, content: `${content}` }));
+      } catch (error) {
+        if (error?.name !== 'ConstraintError') throw error;
+        throw Object.assign(new Error(`EEXIST: file already exists, ${dir}/${name}`), { code: 'EEXIST' });
+      }
     },
     async exists(dir, name) {
       return (await run('readonly', (files) => files.getKey([dir, name]))) !== undefined;
@@ -101,7 +113,8 @@ const createIdbFsi = ({ name = 'syncom', store = 'files', indexedDB = globalThis
       const keys = await run('readonly', (files) => files.index('dir').getAllKeys(dir));
       const names = [];
       for (let i = 0; i < keys.length; i++) names.push(keys[i][1]);
-      return names.sort();
+      names.sort();
+      return names;
     },
     async close() {
       if (opening === null) return;
@@ -112,4 +125,4 @@ const createIdbFsi = ({ name = 'syncom', store = 'files', indexedDB = globalThis
   };
 };
 
-module.exports = { createIdbFsi, idbEngine };
+module.exports = { idbEngine, createIdbFsi };

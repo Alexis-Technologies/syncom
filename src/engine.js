@@ -12,7 +12,7 @@
 //   kv       small named texts beside the records — node.json, schema.json, revoked.json,
 //            tags.json, the keys, the lock, the registry, the chain's blocks —
 //            `get/has/list/put/remove` by namespace and key; `create` where the
-//            medium can make a key exclusively (the lock prefers it)
+//            medium can make a key exclusively (the lock needs it)
 //   records  the records by id: `get(id)` the stored record as the engine
 //            holds it (`{ data, meta, encrypted, timestamp, block, gen?, type? }` — `type` the
 //            collection of a tombstone, whose data is empty),
@@ -31,6 +31,8 @@
 // native engine (memory, IndexedDB, SQLite, MongoDB) keeps rows, indexes and
 // the log in its own structures. `capabilities` says what a medium can do, so
 // the core asks nothing a medium lacks.
+
+const { ArgumentError } = require('./argument-errors.js');
 
 const METHODS = ['open', 'remove'];
 const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'write', 'close'];
@@ -60,7 +62,9 @@ const CAPABILITIES = Object.freeze({
 // The name of the first member an engine lacks, or null.
 const missingEngineMethod = (value) => {
   if (typeof value !== 'object' || value === null) return METHODS[0];
-  for (let i = 0; i < METHODS.length; i++) if (typeof value[METHODS[i]] !== 'function') return METHODS[i];
+  for (let i = 0; i < METHODS.length; i++) {
+    if (typeof value[METHODS[i]] !== 'function') return METHODS[i];
+  }
   if (typeof value.name !== 'string' || value.name.length === 0) return 'name';
   if (typeof value.capabilities !== 'object' || value.capabilities === null) return 'capabilities';
   return null;
@@ -72,7 +76,7 @@ const isEngine = (value) => missingEngineMethod(value) === null;
 // What `createDatabase()` calls: the contract, refused with the member's name.
 const checkEngine = (value, label) => {
   const missing = missingEngineMethod(value);
-  if (missing !== null) throw new TypeError(`${label}: engine has no ${missing}`);
+  if (missing !== null) throw new ArgumentError(`${label}: engine has no ${missing}`);
   return value;
 };
 
@@ -94,7 +98,7 @@ const missingStore = (db) => {
 // What `engine.open()` must have answered with.
 const checkEngineDb = (db, label) => {
   const missing = missingStore(db);
-  if (missing !== null) throw new TypeError(`${label}: the engine's database has no ${missing}`);
+  if (missing !== null) throw new ArgumentError(`${label}: the engine's database has no ${missing}`);
   return db;
 };
 
@@ -118,13 +122,12 @@ const kvNamespace = (kv, ns) => {
 
 // A directory of an fsi as the same store: for what still takes an fsi — a
 // `Blockchain` of its own, `loadKeys(path, { fsi })`, the lock in a test.
+const isAbsentFile = (error) => error?.code === 'ENOENT' || error?.name === 'NotFoundError';
 const fsiNamespace = (fsi, dir) => {
   const store = {
     has: (key) => fsi.exists(dir, key),
-    async get(key) {
-      if (!(await fsi.exists(dir, key))) return null;
-      return fsi.read(dir, key);
-    },
+    // A read, null where the file is not there (ENOENT; OPFS's NotFoundError): never an exists, then a read.
+    get: (key) => fsi.read(dir, key).catch((error) => (isAbsentFile(error) ? null : Promise.reject(error))),
     put: (key, value, options) => fsi.write(dir, key, value, options),
     remove: (key) => fsi.remove(dir, key),
     list: () => fsi.list(dir),
@@ -168,31 +171,33 @@ const isKvNamespace = (value) => {
   if (value === '') return true;
   if (typeof value !== 'string') return false;
   const parts = value.split('/');
-  for (let i = 0; i < parts.length; i++) if (!isKvKey(parts[i])) return false;
+  for (let i = 0; i < parts.length; i++) {
+    if (!isKvKey(parts[i])) return false;
+  }
   return true;
 };
 const checkKvKey = (ns, key, label) => {
-  if (!isKvNamespace(ns)) throw new TypeError(`${label}: ${JSON.stringify(ns)} is not a namespace`);
-  if (!isKvKey(key)) throw new TypeError(`${label}: ${JSON.stringify(key)} is not a key`);
+  if (!isKvNamespace(ns)) throw new ArgumentError(`${label}: ${JSON.stringify(ns)} is not a namespace`);
+  if (!isKvKey(key)) throw new ArgumentError(`${label}: ${JSON.stringify(key)} is not a key`);
 };
 
 // What every engine answers the same: a record the medium holds that is no
-// record (INTEGRITY, `reason: 'unreadable'`, the parse error as `cause` where
+// record (ALX_ERR_INTEGRITY, `reason: 'unreadable'`, the parse error as `cause` where
 // there is one), and a key `create` found held (EEXIST, as an fsi says it).
 // No requires here: the error class is the caller's (src/errors.js).
 const unreadableRecord = (SyncomError, id, cause = null) =>
-  new SyncomError('INTEGRITY', `Record ${id} is unreadable`, { id, cause, reason: 'unreadable' });
+  new SyncomError(`Record ${id} is unreadable`, { code: 'ALX_ERR_INTEGRITY', id, cause, reason: 'unreadable' });
 const eexist = (key) => Object.assign(new Error(`EEXIST: key already exists, ${key}`), { code: 'EEXIST' });
 
 module.exports = {
   CAPABILITIES,
-  KV_NAMESPACES,
   isEngine,
   checkEngine,
   checkEngineDb,
   capabilitiesOf,
   kvNamespace,
   fsiNamespace,
+  KV_NAMESPACES,
   isKvKey,
   isKvNamespace,
   checkKvKey,

@@ -99,4 +99,4 @@ const loadSigningKeys = async (basePath = 'keys', { fsi = defaultFsi, kv = null 
 // Web Crypto signs off the main thread already.
 const signAsync = sign;
 
-module.exports = { calculateHash, generateSigningKeys, loadSigningKeys, sign, signAsync, verify, verifyAsync };
+module.exports = { calculateHash, generateSigningKeys, sign, verify, verifyAsync, loadSigningKeys, signAsync };

@@ -16,10 +16,15 @@ const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefin
 // a reader of a newer one takes an absent slot as null. The codes are the
 // protocol's, not a plugin's: a node without the plugin for a type still
 // reads, logs and relays the op.
+// The 20th slot: SCRUBBED (1) a scrub — a purge's own still purges where it lands — and WITHHELD (2) a scrub a
+// rule made (`beforeSend`, `authorizeWrite`, a record outside the pusher's scopes): applied nowhere, a purge included.
+const SCRUBBED = 1;
+const WITHHELD = 2;
 const TYPE_CODES = {
   write: 'w',
   set: 's',
   unset: 'u',
+  version: 'v',
   inc: 'i',
   delete: 'd',
   merge: 'm',
@@ -37,6 +42,7 @@ const CODE_TYPES = {
   w: 'write',
   s: 'set',
   u: 'unset',
+  v: 'version',
   i: 'inc',
   d: 'delete',
   m: 'merge',
@@ -49,6 +55,11 @@ const CODE_TYPES = {
   '^': 'move',
   '*': 'mark',
   '~': 'tree',
+};
+
+const scrubbedSlot = (op) => {
+  if (op.scrubbed !== true) return null;
+  return op.withheld === true ? WITHHELD : SCRUBBED;
 };
 
 const packOps = (ops) => {
@@ -75,7 +86,7 @@ const packOps = (ops) => {
       op.nonce === undefined ? null : op.nonce,
       op.msg === undefined ? null : op.msg,
       op.prev === undefined ? null : op.prev,
-      op.scrubbed === true ? 1 : null,
+      scrubbedSlot(op),
     ]);
   }
   return packed;
@@ -86,37 +97,36 @@ const unpackOps = (packed) => {
   const ops = [];
   for (const row of packed) {
     if (!Array.isArray(row) || row.length < 5) continue;
-    const [
-      origin,
-      seq,
-      ts,
-      code,
-      id,
-      scope,
-      data,
-      meta,
-      key,
-      value,
-      vector,
-      from,
-      v,
-      actor,
-      sig,
-      digest,
-      nonce,
-      msg,
-      prev,
-      scrubbed,
-    ] = row;
+    const origin = row[0];
+    const seq = row[1];
+    const ts = row[2];
+    const code = row[3];
+    const id = row[4];
+    const scope = row[5];
+    const data = row[6];
+    const meta = row[7];
+    const key = row[8];
+    const value = row[9];
+    const vector = row[10];
+    const from = row[11];
+    const version = row[12];
+    const actor = row[13];
+    const sig = row[14];
+    const digest = row[15];
+    const nonce = row[16];
+    const message = row[17];
+    const prev = row[18];
+    const scrubbed = row[19];
     const op = { origin, seq, ts, type: own(CODE_TYPES, code) ?? code };
-    if (scrubbed === 1) op.scrubbed = true;
+    if (scrubbed === SCRUBBED || scrubbed === WITHHELD) op.scrubbed = true;
+    if (scrubbed === WITHHELD) op.withheld = true;
     if (id !== null && id !== undefined) op.id = id;
-    if (v !== null && v !== undefined) op.v = v;
+    if (version !== null && version !== undefined) op.v = version;
     if (actor !== null && actor !== undefined) op.actor = actor;
     if (sig !== null && sig !== undefined) op.sig = sig;
     if (digest !== null && digest !== undefined) op.digest = digest;
     if (nonce !== null && nonce !== undefined) op.nonce = nonce;
-    if (msg !== null && msg !== undefined) op.msg = msg;
+    if (message !== null && message !== undefined) op.msg = message;
     if (prev !== null && prev !== undefined) op.prev = prev;
     if (vector !== null && vector !== undefined) op.vector = vector;
     if (from !== null && from !== undefined) op.from = from;

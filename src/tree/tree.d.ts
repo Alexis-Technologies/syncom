@@ -1,4 +1,4 @@
-// The tree kind as a plugin: `open({ plugins: [tree] })` adds treeMove()
+// The tree kind as a plugin: `createDatabase({ plugins: [tree] })` adds treeMove()
 // and treeRemove() to the storage (TreeMethods). The op, block and node
 // types live in the root's index.d.ts and are re-exported here.
 

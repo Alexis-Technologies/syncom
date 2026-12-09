@@ -19,6 +19,14 @@ export interface ConnectorDocument<T = RecordData> {
 export interface PullResult<T = RecordData, C = unknown> {
   documents: ConnectorDocument<T>[];
   checkpoint: C;
+  /**
+   * Where the handler looks back (it asked its backend from before the checkpoint it was handed, so a document
+   * that became visible late is not missed): how many of `documents`, the first ones, are at or behind that
+   * checkpoint — read again. The connector passes over the ones whose state it knows, or that it refused the same
+   * before: nothing landed, nothing counted (`stats().pulled`, `received`), nothing said again; the rest are judged
+   * as any document. A non-negative integer; a handler that does not look back leaves it out.
+   */
+  reread?: number;
 }
 
 /** What a push hands the backend: the record as this node reads it, and what the backend was last known to hold. */
@@ -40,7 +48,8 @@ export interface PullHandlers<T = RecordData, C = unknown> {
   handler: (checkpoint: C | null, batchSize: number) => PullResult<T, C> | Promise<PullResult<T, C>>;
   /**
    * The backend's live changes, from `checkpoint` (the position the last pull left): call `emit({ documents })` for a
-   * page (landed; the checkpoint stays where the pulls move it), `emit('RESYNC')` to have the connector pull again
+   * page (landed; the checkpoint stays where the pulls move it, and a document a push or a pull overtook while the
+   * page waited is left to a pull), `emit('RESYNC')` to have the connector pull again
    * from its checkpoint, `emit('END')` when the stream is over (followed again after a backoff, and pulled). Returns
    * what stops the stream. Without it a live connector pulls every `retryTime` ms; with it, every `safetyTime` ms too.
    */
@@ -54,6 +63,12 @@ export interface PullHandlers<T = RecordData, C = unknown> {
 export interface PushRefusal {
   id: string;
   error: { code?: string; message?: string } | Error;
+}
+
+/** A row set aside: its record's id, and why — the `reason` its `refused` event told (its first 64 characters). */
+export interface ParkedRow {
+  id: string;
+  reason: string;
 }
 
 export interface PushHandlers<T = RecordData> {
@@ -115,20 +130,22 @@ export interface ConnectorEvents {
   /**
    * A document or a row left out, and why: on pull `'collection'` (another collection's record), `'sealed'`,
    * `'value'` (no JSON), `'modifier'` (it threw) or the code of the write the engine refused (a validator's
-   * `VALIDATION_FAILED`, a `TypeError`); on push the backend's own code for a row refused by name (`'backend'`
-   * without one), `'modifier'`, `'answer'` (neither a document nor an error), `'conflict'` (a backend refusing a
-   * row that assumed exactly what it holds, twice), or the code of a resolution the engine refused.
+   * `ALX_ERR_VALIDATION_FAILED`, a `TypeError`); on push the backend's own code for a row refused by name (`'backend'`
+   * without one), `'modifier'` (`modifier.push` threw on the record, or `modifier.pull` on a conflict's document),
+   * `'answer'` (neither a document nor an error), `'conflict'` (a backend refusing a row that assumed exactly what
+   * it holds, twice), or the code of a resolution the engine refused. A row told on push is parked.
    */
   refused: (event: { direction: 'pull' | 'push'; id: string; reason: string; cause?: unknown }) => void;
   /**
-   * A handler, or the landing of what it answered, failed (`REPLICATION_FAILED`, `direction` `'pull'` or `'push'`);
+   * A handler, or the landing of what it answered, failed (`ALX_ERR_REPLICATION_FAILED`, `direction` `'pull'` or `'push'`);
    * tried again after `retryIn` ms — `retryTime` doubled per failure in a row up to `maxRetryTime`, with jitter.
    */
   error: (
     error: Error & {
-      code: 'REPLICATION_FAILED';
+      code: 'ALX_ERR_REPLICATION_FAILED';
       direction: 'pull' | 'push' | null;
-      name: string;
+      /** The connector's `name`. */
+      connector: string;
       cause?: unknown;
       retryIn: number | null;
     },
@@ -149,7 +166,11 @@ export interface ConnectorStats {
   pulls: number;
   pushes: number;
   pending: number;
-  /** Rows the backend refused by name, set aside until a turn of theirs or `reSync()`. */
+  /**
+   * Rows set aside until a turn of theirs or `reSync()`: refused by the backend by name, met with a conflict whose
+   * resolution the database refused, or of a record `modifier.push` throws on. Kept with the checkpoint, so a restart
+   * counts them still; one `reSync()` is trying again counts as pending.
+   */
   parked: number;
   active: boolean;
   canceled: boolean;
@@ -164,12 +185,21 @@ export interface Replication {
   readonly checkpoint: { pull: unknown; pushed: string | null };
   /** The handlers' failures, the newest twenty. */
   readonly errors: Error[];
+  /**
+   * The rows set aside, each with why (a copy): what `stats().parked` counts. Kept with the checkpoint — a connector
+   * created again under the same `name` lists them still, pushes none of them by itself, and tries each again at a
+   * change to its record or `reSync()`.
+   */
+  readonly parked: ParkedRow[];
   stats(): ConnectorStats;
   /** Reads the checkpoint, pulls from it and pushes what the log holds since it, then follows; resolves with the initial replication. */
   start(): Promise<void>;
   /** Stops for good. */
   cancel(): Promise<void>;
-  /** Pulls again from the checkpoint and pushes what the collection holds since `pushed`. */
+  /**
+   * Asks the backend again about the documents the database refused to land (a probe through the push handler),
+   * pulls again from the checkpoint and pushes what the collection holds since `pushed`, the parked rows too.
+   */
   reSync(): Promise<void>;
   awaitInitialReplication(options?: { signal?: AbortSignal | null }): Promise<void>;
   /** Resolves once nothing waits to go to the backend and nothing is in flight either way. */
@@ -178,7 +208,14 @@ export interface Replication {
   once<E extends keyof ConnectorEvents>(event: E, listener: ConnectorEvents[E]): void;
   off<E extends keyof ConnectorEvents>(event: E, listener?: ConnectorEvents[E]): void;
   listenerCount(event: keyof ConnectorEvents): number;
-  toPromise<E extends keyof ConnectorEvents>(event: E): Promise<Parameters<ConnectorEvents[E]>[0]>;
+  /**
+   * The next `event`'s first argument; rejected with `signal.reason` where `signal` aborts first, its
+   * listener taken off either way.
+   */
+  toPromise<E extends keyof ConnectorEvents>(
+    event: E,
+    options?: { signal?: AbortSignal },
+  ): Promise<Parameters<ConnectorEvents[E]>[0]>;
 }
 
 /** A connector over `db`: the collection kept in step with the backend the handlers speak to. */

@@ -5,10 +5,11 @@ The engine every fsi becomes: today's layout, byte for byte. The engine contract
 ## Layout
 
 ```
-src/files/files.js        filesEngine(fsi), a root export of @alexify/syncom: a kv namespace is a directory under the path and a key a file in it,
+src/files/files.js        filesEngine(fsi), a root export of @alexify/syncom — open(path, { durable }) wraps the fsi with withSync (or says
+                          durable.noop): a kv namespace is a directory under the path and a key a file in it,
                           a record data/<id>.json, its pieces data/<id>~<n>.json, a folded tombstone tombstones/<id> (a kv key: no suffix),
                           a tag's copies tags/<tag>/data/<id>.json; write(batch)
-                          lands the kv puts, then each record (its new pieces, its file, the pieces it drops), then the copies and the kv
+                          lands the kv puts, then the copies, then each record (its new pieces, its file, the pieces it drops), then the kv
                           removals — not atomic; remove(path) is the sweep a branch drops with; db.log is the journal store below —
                           an attachment's bytes blobs/<digest> as base64 text (an fsi carries text; the digest checked at the door,
                           src/blobs.js) — requires backend.js, engine.js, blobs.js, layout.js, write-set.js, shape.js, errors.js,
@@ -20,15 +21,21 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
 
 ## Rules
 
-- **Nothing on disk changes.** A database opened through `createDatabase({ fsi })` is `filesEngine(fsi)`, and every file is where it
-  was before the engines: the fixture tests that alter files by hand (`tests/log.test.js`, `tests/storage.pieces.test.js`,
-  `tests/suites/tags.js`) are the proof. A new store or key of the contract maps onto a directory and a file here, never onto
-  a new format.
+- **Nothing on disk changes but a name's case.** A database opened through `createDatabase({ fsi })` is `filesEngine(fsi)`, and
+  every file is where it was before the engines: the fixture tests that alter files by hand (`tests/log.test.js`,
+  `tests/storage.pieces.test.js`, `tests/suites/tags.js`) are the proof. A new store or key of the contract maps onto a
+  directory and a file here, never onto a new format.
+- **A name is a file of its own on every file system.** macOS and Windows fold case by default: `Abc` and `abc` were one file,
+  and one record's write was the other's. `fileName`/`nameOf` (files.js) lay every key, id, piece's id, tag and namespace part
+  down lowercase with `^` and a bitmap of its capitals after it (`abc^1`), mark a Windows device name and a trailing dot or
+  space the same way, double `^` and write `<>:"|?*` as `^%xx` — a plain lowercase name is itself, so every file the core
+  names stays where it was. A listing reads back only a canonical spelling (`nameOf` re-encodes and compares). A bitmap, never
+  a mark per capital: a peer's 128-character id of capitals stays a 155-character name, under every file system's 255.
 - **The order of a write set is the crash order.** The kv puts first (a chain block before the records it names), then the
   tags' copies (a record as it was, before its file changes: a crash between leaves a copy, never a changed record
   without one), then per record the pieces it makes, its file, the pieces it drops (src/entries.js says why), then the kv
   removals. A files write set is never atomic (`capabilities.atomicBatch` false): the log append stays the commit point and
-  a failed landing is `UNPERSISTED`, as it always was.
+  a failed landing is `ALX_ERR_UNPERSISTED`, as it always was.
 - **A name is a file: checked first, sorted after.** A namespace, a key, a tag, a piece's name reach the backend only as
   `isKvKey` admits them (src/engine.js: no separator, no `..`, no control character) — `kv.*`, `pieces.*`, `copies.*` and
   `write` refuse the rest with a `TypeError` (a rejection, never a throw) before a path is made of it. The backend lists
@@ -39,3 +46,10 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   line parsed — with the entries at the scrubbed seqs swapped for what the log hands back (`entriesBetween(seq, seq)` is
   all a store is handed for certain: a proxy sends those alone). A file that is whole neither way is left as it is and
   said out loud (`log.journal.unrewritten`, `log.segment.unscrubbed`), never written short.
+- **`durable` is the engine's, at `open()`.** `open(path, { durable })` wraps the backend with `withSync` (src/backend.js)
+  where it has `sync` — every write, `create` and `append` followed by one fsync — and logs `durable.noop` at debug where
+  it has not; the database's `fsi` (`db.fsi` of the engine's database) is the wrapped backend, `engine.fsi` the one
+  given. The database never wraps: a files engine built by hand (`filesEngine(fsi)`, over `atRest(fsi)`, served over a
+  port) is as durable as the one it builds, and nothing is synced twice. The root's `defaultFsi` (src/index.js) is the
+  platform's backend whole — node:fs's `sync`, `create` and `append` included — what a backend built by hand starts from;
+  the three are not root exports by name (`sync` is the replication plugin's in `/all` and `/sync`).

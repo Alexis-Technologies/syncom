@@ -16,15 +16,41 @@
 // life: a connector that starts anew learns them with its first pull, and a
 // push of a document whose revision it does not know lands as a new document
 // — a conflict where one exists, as it should. Credentials in the url move
-// to the Authorization header, so no message ever carries them. No requires.
+// to the Authorization header, so no message ever carries them. Requires argument-errors.js only.
+
+const { ArgumentError } = require('../argument-errors.js');
 
 const DEFAULT_LONGPOLL = 60_000;
 // A long poll the server never answers (a proxy holding the connection) is given up after the wait and this much.
 const LONGPOLL_GRACE = 10_000;
+// A long poll that fails is asked again after a pause that grows — a second, doubled up to a minute, ±25 % — and one
+// the database answers with a status that will not change (401, 403, 404: the credentials, the database gone) ends
+// the stream: `END`, and the connector's own backoff and `error` event take it from there. It once asked every
+// second for ever and said nothing.
+const PAUSE = 1000;
+const MAX_PAUSE = 60_000;
+const isFinal = (error) => {
+  const status = error?.statusCode;
+  return Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+};
+// A pause the stream's stop cuts short, its listener let go of either way; a timer that keeps no process alive.
+const pauseFor = (ms, signal) =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener('abort', done, { once: true });
+  });
 
 const strip = (doc) => {
   const data = {};
-  for (const key of Object.keys(doc)) if (key !== '_id' && key !== '_rev' && key !== '_deleted') data[key] = doc[key];
+  for (const key of Object.keys(doc)) {
+    if (key !== '_id' && key !== '_rev' && key !== '_deleted') data[key] = doc[key];
+  }
   return data;
 };
 
@@ -36,7 +62,7 @@ const failed = async (response, what) => {
     // The body is not the point.
   }
   const error = new Error(`CouchDB ${what} answered ${response.status}${text ? `: ${text.slice(0, 200)}` : ''}`);
-  error.status = response.status;
+  error.statusCode = response.status;
   return error;
 };
 
@@ -55,9 +81,11 @@ const basic = (user, password) => {
  * `Authorization`); `longpoll` is the stream's wait in ms (60 000).
  */
 const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAULT_LONGPOLL } = {}) => {
-  if (typeof url !== 'string' || url.length === 0) throw new TypeError('couchdb(): url is required');
-  if (typeof fetch !== 'function') throw new TypeError('couchdb(): fetch must be a function');
-  if (!Number.isFinite(longpoll) || longpoll <= 0) throw new TypeError('couchdb(): longpoll must be a positive number');
+  if (typeof url !== 'string' || url.length === 0) throw new ArgumentError('couchdb(): url is required');
+  if (typeof fetch !== 'function') throw new ArgumentError('couchdb(): fetch must be a function');
+  if (!Number.isFinite(longpoll) || longpoll <= 0) {
+    throw new ArgumentError('couchdb(): longpoll must be a positive number');
+  }
   const common = { accept: 'application/json', ...headers };
   let base = url.replace(/\/+$/, '');
   try {
@@ -75,17 +103,17 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
   const revs = new Map();
 
   const request = async (path, init = {}) => {
-    const response = await fetch(`${base}${path}`, { ...init, headers: { ...common, ...(init.headers ?? {}) } });
+    const response = await fetch(`${base}${path}`, { ...init, headers: { ...common, ...init.headers } });
     return response;
   };
 
   // A page of `_changes`, read into documents; the revisions remembered.
   const changes = async (since, limit, { feed = null, signal = null } = {}) => {
-    const query = new URLSearchParams({ include_docs: 'true', limit: String(limit) });
-    if (since !== null && since !== undefined) query.set('since', String(since));
+    const query = new URLSearchParams({ include_docs: 'true', limit: `${limit}` });
+    if (since !== null && since !== undefined) query.set('since', `${since}`);
     if (feed !== null) {
       query.set('feed', feed);
-      query.set('timeout', String(longpoll));
+      query.set('timeout', `${longpoll}`);
     }
     const response = await request(`/_changes?${query}`, { signal });
     if (!response.ok) throw await failed(response, '_changes');
@@ -96,9 +124,9 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
       const row = results[i];
       if (typeof row.id !== 'string') continue;
       const doc = row.doc;
-      const deleted = row.deleted === true || doc?._deleted === true;
+      const isDeleted = row.deleted === true || doc?._deleted === true;
       if (doc && typeof doc._rev === 'string') revs.set(row.id, doc._rev);
-      documents.push(deleted ? { id: row.id, deleted: true } : { id: row.id, data: doc ? strip(doc) : {} });
+      documents.push(isDeleted ? { id: row.id, deleted: true } : { id: row.id, data: doc ? strip(doc) : {} });
     }
     return { documents, checkpoint: body.last_seq ?? since ?? null };
   };
@@ -122,27 +150,33 @@ const couchdb = ({ url, fetch = globalThis.fetch, headers = {}, longpoll = DEFAU
       // Long polls from the checkpoint the connector hands over: every answer is a page for `emit`.
       stream(emit, { checkpoint = null } = {}) {
         let since = checkpoint;
-        let stopped = false;
+        let isStopped = false;
         const controller = new AbortController();
+        let pause = 0;
         const loop = async () => {
           for (;;) {
-            if (stopped) return;
+            if (isStopped) return;
             try {
               const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(longpoll + LONGPOLL_GRACE)]);
               const page = await changes(since, 100, { feed: 'longpoll', signal });
-              if (stopped) return;
+              if (isStopped) return;
+              pause = 0;
               since = page.checkpoint;
               if (page.documents.length > 0) emit(page);
-            } catch {
-              if (stopped) return;
-              // Asked again after a pause: a long poll that fails is the network's business.
-              await new Promise((resolve) => setTimeout(resolve, 1000));
+            } catch (error) {
+              if (isStopped) return;
+              if (isFinal(error)) {
+                isStopped = true;
+                return void emit('END');
+              }
+              pause = pause === 0 ? PAUSE : Math.min(pause * 2, MAX_PAUSE);
+              await pauseFor(pause * (0.75 + Math.random() / 2), controller.signal);
             }
           }
         };
-        loop();
+        void loop();
         return () => {
-          stopped = true;
+          isStopped = true;
           controller.abort();
         };
       },

@@ -8,6 +8,8 @@
 // Crypto async where node:crypto is not — are the `@alexify/syncom/signing`
 // and `@alexify/syncom/encryption` subpaths', under their own browser types.
 
+import type { Fsi } from './index.js';
+
 export type {
   JSONSafe,
   KeyPair,
@@ -96,6 +98,8 @@ export type {
   SyncomCounter,
   SyncomHistogram,
   SyncLink,
+  SyncLinkEvent,
+  SyncLinkWritable,
   OutboundOptions,
   DatabaseConstructor,
   ClockStamp,
@@ -114,7 +118,11 @@ export type {
   SnapshotPage,
   ApplyRemoteResult,
   SyncomErrorCode,
-  TypedErrorCode,
+  DataErrorCode,
+  ErrorCode,
+  DataErrorDetails,
+  DataErrorOptions,
+  SyncomErrorOptions,
   SyncomDocumentConstructor,
   SyncomCollectionConstructor,
   StorageStats,
@@ -190,7 +198,13 @@ export {
   createDatabase,
   dropDatabase,
   SyncomError,
+  ArgumentError,
+  ArgumentRangeError,
+  DataError,
   HookError,
   ValidationError,
   isSharedLog,
 } from './index.js';
+
+/** The platform's own backend whole — OPFS here: the five functions, no `sync`, `create` or `append`; frozen. */
+export declare const defaultFsi: Readonly<Fsi>;

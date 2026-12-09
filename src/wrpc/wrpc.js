@@ -18,9 +18,12 @@
 // — is what a WrpcClient already does; the adapter only translates names. An
 // event the engine sends (`send('syncom/presence', update)`) is the client's
 // `sendEvent`; one it listens for (`on('syncom/presence', fn)`) is the unit's
-// — `client.api.syncom.on('presence', fn)`, the emitter `use()` scaffolds.
+// — `client.api.syncom.on('presence', fn)`, the emitter `use()` scaffolds; a
+// stream it reads or writes (`stream(id)`, `createStream(name, size)`) is the
+// client's own `getStream`/`createStream` — wrpc's binary streams.
 
 const { isSyncLink } = require('../sync/link.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const UNIT = 'syncom';
 
@@ -37,6 +40,7 @@ const SYNC_INTROSPECTION = Object.freeze({
     query: Object.freeze({}),
     count: Object.freeze({}),
     blob: Object.freeze({}),
+    blobPut: Object.freeze({}),
   }),
 });
 
@@ -54,9 +58,7 @@ const isWrpcClient = (client) =>
  * than `syncom`.
  */
 const createWrpcLink = (client, { unit = UNIT } = {}) => {
-  if (!isWrpcClient(client)) {
-    throw new TypeError('createWrpcLink: expected a WrpcClient (call/use/on/off/close)');
-  }
+  if (!isWrpcClient(client)) throw new ArgumentError('createWrpcLink: expected a WrpcClient (call/use/on/off/close)');
   client.use({ [unit]: SYNC_INTROSPECTION[UNIT] });
   const target = (method) => {
     const slash = method.indexOf('/');
@@ -71,7 +73,7 @@ const createWrpcLink = (client, { unit = UNIT } = {}) => {
       const name = target(method).slice(unit.length + 1);
       const procedure = client.api?.[unit]?.[name];
       if (!procedure || typeof procedure.subscribe !== 'function') {
-        throw new TypeError(`createWrpcLink: ${unit}/${name} is not a subscription on this client`);
+        throw new ArgumentError(`createWrpcLink: ${unit}/${name} is not a subscription on this client`);
       }
       const handle = procedure.subscribe(args, {
         lastEventId,
@@ -84,8 +86,10 @@ const createWrpcLink = (client, { unit = UNIT } = {}) => {
       return handle;
     },
 
-    // A WrpcReadable is async-iterable; the engine reads the NDJSON page from it.
+    // A WrpcReadable is async-iterable; the engine reads the NDJSON page, or a blob's bytes, from it.
     stream: (id) => client.getStream(id),
+    // A WrpcWritable: the engine pumps a blob's bytes into it in pieces (write / 'drain' / end), bytes as bytes.
+    createStream: (name, size) => client.createStream(name, size),
 
     // A fire-and-forget event to the host: presence.
     send: (event, data) => client.sendEvent(target(event), data),
@@ -114,9 +118,11 @@ const createWrpcLink = (client, { unit = UNIT } = {}) => {
  */
 const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
   if (!client || typeof client.call !== 'function' || typeof client.close !== 'function') {
-    throw new TypeError('createSharedChannel: expected a WrpcClient (call/close)');
+    throw new ArgumentError('createSharedChannel: expected a WrpcClient (call/close)');
   }
-  if (typeof unit !== 'string' || unit.length === 0) throw new TypeError('createSharedChannel: unit must be a name');
+  if (typeof unit !== 'string' || unit.length === 0) {
+    throw new ArgumentError('createSharedChannel: unit must be a name');
+  }
   return {
     call: (method, args) => client.call(`${unit}/${method}`, args),
     close: () => client.close(),
@@ -124,4 +130,4 @@ const createSharedChannel = (client, { unit = 'syncom-db' } = {}) => {
   };
 };
 
-module.exports = { createWrpcLink, createSharedChannel, isSyncLink, SYNC_INTROSPECTION };
+module.exports = { isSyncLink, SYNC_INTROSPECTION, createWrpcLink, createSharedChannel };

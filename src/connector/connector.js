@@ -7,7 +7,10 @@
 //
 //   pull.handler(checkpoint, batchSize) → { documents: [{ id, data, deleted }], checkpoint }
 //     the backend's documents changed since `checkpoint`, a page at a time, and
-//     the position after them; `pull.stream(emit, { checkpoint })` → stop, when
+//     the position after them — with `reread`, how many of them, the first
+//     ones, a handler that looks back read again from at or behind the
+//     checkpoint: one whose state is known is passed over, not counted;
+//     `pull.stream(emit, { checkpoint })` → stop, when
 //     the backend tells of changes: `emit({ documents })` (landed; the
 //     checkpoint moves with the pulls alone), `emit('RESYNC')` to pull again
 //     from the checkpoint, `emit('END')` when the stream is over (followed
@@ -26,29 +29,34 @@
 // pulled record reaches every peer like a local one; a document equal to
 // what the record reads as is left alone (no op), which is how this node's
 // own writes, come back from the backend, make no echo; a document that
-// cannot land (another collection's record, a sealed one, no JSON, a
-// validator's no) is refused by name (`refused`) and the rest of the page
-// lands. What goes out follows
+// cannot land (another collection's record, a sealed one, no JSON after
+// `modifier.pull`, a validator's no) is refused by name (`refused`) and the
+// rest of the page lands. What goes out follows
 // the `transaction` events of the collection — every turn but a pull of this
 // connector's — pages of `batchSize` rows, in order, one push in flight. The
-// checkpoint text (`{ pull, pushed, known }`: the backend's position, this
-// node's log position pushed through — a frontier before the oldest pending
-// turn — and the digest of the backend's state per record) lives in the
-// `connector` kv namespace under the name: a restart pulls from `pull` and
-// pushes what the log holds since `pushed` — a record known by digest alone
-// as a probe — or every record of the collection once where the log cannot
-// resume.
-// A handler that fails is told (`error`, REPLICATION_FAILED with the direction
+// checkpoint text (`{ pull, pushed, known, refused, parked }`: the backend's
+// position, this node's log position pushed through — a frontier before the
+// oldest pending turn — the digest of the backend's state per record, the
+// ids whose state the database refused to land, never learned, and the ids
+// of the rows parked, each with why) lives in the `connector` kv namespace
+// under the name: a restart pulls from `pull` and pushes what the log holds
+// since `pushed` — a record known by digest alone as a probe — or every
+// record of the collection once where the log cannot resume; a parked row
+// stays parked across it.
+// A handler that fails is told (`error`, ALX_ERR_REPLICATION_FAILED with the direction
 // and `retryIn`) and tried again after a backoff; nothing is skipped. Requires
 // symbols.js, engine.js, shape.js, errors.js, hooks.js, emitter.js, same.js only.
 
-const { SOURCE, DB } = require('../symbols.js');
+const { SOURCE, DB, LISTEN } = require('../symbols.js');
 const { kvNamespace } = require('../engine.js');
 const { isPlainObject, isRecordId } = require('../shape.js');
-const { SyncomError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { Emitter } = require('../emitter.js');
-const { canonical, same } = require('./same.js');
+const { canonical, isSame } = require('./same.js');
+
+// The longest delay a timer takes (2^31 − 1 ms, about 24.8 days).
+const MAX_DELAY = 2 ** 31 - 1;
 
 const NAMESPACE = 'connector';
 const DEFAULT_BATCH = 100;
@@ -69,6 +77,8 @@ const DIGEST_LENGTH = 22;
 const KNOWN_MAX = 10_000;
 // A pull whose checkpoint does not move while it answers full pages is asked this many times, then left.
 const MAX_STALLS = 3;
+// How much of a parked row's reason the checkpoint keeps.
+const REASON_MAX = 64;
 const NOOP = () => {};
 
 const isDatabase = (value) =>
@@ -78,21 +88,23 @@ const isDatabase = (value) =>
 const plain = (data) => {
   if (data === null) return null;
   const out = {};
-  for (const key of Object.keys(data)) if (key !== '$type') out[key] = data[key];
+  for (const key of Object.keys(data)) {
+    if (key !== '$type') out[key] = data[key];
+  }
   return out;
 };
 
 // A pulled document, checked: `{ id, data, deleted }`, or null for one that is no document.
 const documentOf = (doc) => {
   if (!isPlainObject(doc) || !isRecordId(doc.id)) return null;
-  const deleted = doc.deleted === true;
-  if (!deleted && !isPlainObject(doc.data)) return null;
-  return { id: doc.id, data: deleted ? null : doc.data, deleted };
+  const isDeleted = doc.deleted === true;
+  if (!isDeleted && !isPlainObject(doc.data)) return null;
+  return { id: doc.id, data: isDeleted ? null : doc.data, deleted: isDeleted };
 };
 
 // JSON alone crosses: null, booleans, finite numbers, strings, arrays and plain objects of them. A Date, a Decimal, a
-// Timestamp or a reference of a backend's SDK is refused on pull (`reason: 'value'`) — never flattened into a record
-// and written back as a string.
+// Timestamp or a reference of a backend's SDK left in what `modifier.pull` answers (or in the document, without one)
+// is refused (`reason: 'value'`) — never flattened into a record and written back as a string.
 const MAX_DEPTH = 64;
 const isJson = (value, depth = 0) => {
   if (value === null || value === undefined) return true;
@@ -101,31 +113,59 @@ const isJson = (value, depth = 0) => {
   if (type === 'number') return Number.isFinite(value);
   if (type !== 'object' || depth >= MAX_DEPTH) return false;
   if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) if (!isJson(value[i], depth + 1)) return false;
+    for (let i = 0; i < value.length; i++) {
+      if (!isJson(value[i], depth + 1)) return false;
+    }
     return true;
   }
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) return false;
-  for (const key of Object.keys(value)) if (!isJson(value[key], depth + 1)) return false;
+  for (const key of Object.keys(value)) {
+    if (!isJson(value[key], depth + 1)) return false;
+  }
   return true;
 };
 
+// The canonical text of a backend's document — its state as this node knows it, in the backend's shape, before
+// `modifier.pull`: null for a deletion. A value JSON has no text for (a BigInt) throws: the document is refused.
+const textOf = (doc) => (doc.deleted ? null : canonical(doc.data));
+
 const failed = (direction, message, cause, name, retryIn = null) =>
-  new SyncomError('REPLICATION_FAILED', message, { direction, connector: name, cause, retryIn });
+  new SyncomError(message, { code: 'ALX_ERR_REPLICATION_FAILED', direction, connector: name, cause, retryIn });
 
 // The canonical text parsed back — the backend's state as a push hands it over as `assumed`.
 const parsed = (text) => (text === null ? null : JSON.parse(text));
 
+// Why a row is parked, as it is kept and listed: the reason's text (`backend` for one that has none), bounded.
+const reasonOf = (reason) => {
+  let text = 'backend';
+  if (typeof reason === 'string') text = reason;
+  else if (typeof reason === 'number') text = `${reason}`;
+  return text.length > REASON_MAX ? text.slice(0, REASON_MAX) : text;
+};
+
 const checkHandlers = (name, side, value, methods) => {
   if (value === undefined) return null;
-  if (!isPlainObject(value)) throw new TypeError(`replicate(): ${side} must be an object`);
+  if (!isPlainObject(value)) throw new ArgumentError(`replicate(): ${side} must be an object`);
   for (let i = 0; i < methods.length; i++) {
-    const [method, required] = methods[i];
+    const spec = methods[i];
+    const method = spec[0];
+    const required = spec[1];
     const fn = value[method];
     if (fn === undefined && !required) continue;
-    if (typeof fn !== 'function') throw new TypeError(`replicate(): ${side}.${method} must be a function`);
+    if (typeof fn !== 'function') throw new ArgumentError(`replicate(): ${side}.${method} must be a function`);
   }
   return value;
+};
+
+const replicate = (db, options = {}) => {
+  if (!isDatabase(db)) throw new ArgumentError('replicate() takes a database');
+  if (!isPlainObject(options)) throw new ArgumentError('replicate() takes options');
+  const { autoStart = true, ...rest } = options;
+  if (typeof autoStart !== 'boolean') throw new ArgumentError('replicate(): autoStart must be a boolean');
+  const replication = new Replication(db, rest);
+  if (autoStart) replication.start().catch(NOOP);
+  return replication;
 };
 
 class Replication extends Emitter {
@@ -147,19 +187,20 @@ class Replication extends Emitter {
   #source;
   #actor;
   #checkpoint = { pull: null, pushed: null };
-  #loaded = false;
-  #active = false;
-  #canceled = false;
+  #isLoaded = false;
+  #isActive = false;
+  #isCanceled = false;
+  #canceling = null;
   #initial = null;
   // The initial replication: the first pull run through and the first push drained — each on success alone.
-  #initialPull = false;
-  #initialPush = false;
+  #hasInitialPull = false;
+  #hasInitialPush = false;
   #listener = null;
   #closing = null;
   // The live half: the stream's stop, whether it is followed now, the pull timer without a stream, the safety pull
   // timer with one.
   #stream = null;
-  #following = false;
+  #isFollowing = false;
   #timer = null;
   #safety = null;
   // A retry timer per direction: a push that fails must not cancel the pull's try, nor the other way round; the
@@ -169,11 +210,15 @@ class Replication extends Emitter {
   // The ids whose state is to go to the backend, in the order they came, each with the log position BEFORE the
   // turn that made it pending (where a restart resumes the push from; null: the start); the ids of the push in
   // flight, and among them the ones a newer turn touched meanwhile (pending again after it, from that turn's
-  // position); the ids the backend refused by name, set aside until a turn of theirs or `reSync()`.
+  // position); the ids the backend refused by name (or whose resolution the database refused), each with why, set
+  // aside until a turn of theirs or `reSync()` — saved with the checkpoint: its turn is behind `pushed`, so nothing
+  // the log holds remembers one. `reSync()` makes a parked id pending again WITHOUT taking it out (the retry's
+  // position names no turn of its record): it leaves when the backend takes the row or the row has nothing to say,
+  // when the backend's state lands over the record, or when a turn of the record makes it pending by the log.
   #pending = new Map();
   #inflight = new Set();
   #redo = new Map();
-  #parked = new Set();
+  #parked = new Map();
   // The ids of the push in flight whose rows the backend answered as conflicts: they stay pending for the next round.
   #conflicted = new Set();
   // Per id, the backend's state a conflict answered while the row assumed exactly it (the same data under a new
@@ -184,14 +229,21 @@ class Replication extends Emitter {
   // The push in flight; the pull run in flight, and whether a RESYNC came while it ran (it runs once more).
   #pushing = null;
   #pulling = null;
-  #stale = false;
+  #isStale = false;
   // One queue for everything the pull side lands — the pages of a run, the pages of the stream — in order; how many
   // wait or run on it.
   #queue = Promise.resolve();
   #queued = 0;
-  // One judgement at a time: a page landing and a push (the rows read, the answer judged, the conflicts landed) take
-  // turns, so neither judges a record against a state the other is changing under it.
+  // One turn at a time: a page (read from the backend AND judged) and a push (the rows read, the handler asked, the
+  // answer judged, the conflicts landed) take turns, so neither judges a record against a state the other is changing
+  // under it — and no push is answered between a page's read and its judgement.
   #turn = Promise.resolve();
+  // A page of the stream is read by the backend, not in a turn of this connector: while one waits to be judged
+  // (`#streaming`), the ids a turn learned of afresh — a push's rows, a pull page's documents — each with the count of
+  // such turns (`#turns`). A document of the stream handed over before that count may be the older: not judged.
+  #streaming = 0;
+  #turns = 0;
+  #touched = new Map();
   // The backend's state of each record as this node last knew it, as the canonical text of the backend's shape
   // (null: it holds nothing) — what a push says it assumed, what a pull is judged against; at most KNOWN_MAX, the
   // oldest not pending forgotten first. Durably, the digest of that text per id (`#digests`, saved with the
@@ -200,11 +252,19 @@ class Replication extends Emitter {
   #known = new Map();
   #digests = new Map();
   #probing = new Set();
+  // The ids whose backend state the database refused to land (a validator's no, a field, no JSON): never learned —
+  // nobody wins. A local edit of one goes with the state known assumed (a conflict `resolve` decides), `reSync()`
+  // asks the backend for it again (`#reask`), and it is saved with the checkpoint (`refused`).
+  #unlanded = new Set();
+  // What a pull refused of a handler that looks back (`reread`), until the id's state is learned — per id the digest
+  // of the document refused, or the reason where it has no text: one read again and refused the same is not said at
+  // every pull.
+  #told = new Map();
   // The checkpoint text's save in flight, whether it is behind what is held, whether the next write is wanted at
   // once, and what wakes a gap early.
   #saving = null;
-  #dirty = false;
-  #hurried = false;
+  #isDirty = false;
+  #isHurried = false;
   #wake = null;
   #errors = [];
   #waiters = new Set();
@@ -226,40 +286,43 @@ class Replication extends Emitter {
       resolve = null,
     } = options;
     if (typeof name !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,100}$/.test(name)) {
-      throw new TypeError('replicate() takes a name: letters, digits, _ . -');
+      throw new ArgumentError('replicate() takes a name: letters, digits, _ . -');
     }
     if (typeof collection !== 'string' || collection.length === 0) {
-      throw new TypeError('replicate() takes a collection');
+      throw new ArgumentError('replicate() takes a collection');
     }
     this.#pull = checkHandlers(name, 'pull', pull, [
       ['handler', true],
       ['stream', false],
     ]);
     this.#push = checkHandlers(name, 'push', push, [['handler', true]]);
-    if (this.#pull === null && this.#push === null) throw new TypeError('replicate() takes a pull, a push, or both');
-    if (typeof live !== 'boolean') throw new TypeError('replicate(): live must be a boolean');
-    if (!Number.isFinite(retryTime) || retryTime <= 0) {
-      throw new TypeError('replicate(): retryTime must be a positive number');
+    if (this.#pull === null && this.#push === null) {
+      throw new ArgumentError('replicate() takes a pull, a push, or both');
     }
-    if (!Number.isFinite(maxRetryTime) || maxRetryTime < retryTime) {
-      throw new TypeError('replicate(): maxRetryTime must be a number of at least retryTime');
+    if (typeof live !== 'boolean') throw new ArgumentError('replicate(): live must be a boolean');
+    // A timer takes 2^31 − 1 ms at most: past it Node fires after 1 ms.
+    if (!Number.isFinite(retryTime) || retryTime <= 0 || retryTime > MAX_DELAY) {
+      throw new ArgumentError(`replicate(): retryTime must be a positive number, ${MAX_DELAY} at most`);
     }
-    if (!Number.isFinite(safetyTime) || safetyTime < 0) {
-      throw new TypeError('replicate(): safetyTime must be a non-negative number');
+    if (!Number.isFinite(maxRetryTime) || maxRetryTime < retryTime || maxRetryTime > MAX_DELAY) {
+      throw new ArgumentError(`replicate(): maxRetryTime must be a number of at least retryTime, ${MAX_DELAY} at most`);
+    }
+    if (!Number.isFinite(safetyTime) || safetyTime < 0 || safetyTime > MAX_DELAY) {
+      throw new ArgumentError(`replicate(): safetyTime must be a non-negative number, ${MAX_DELAY} at most`);
     }
     if (!Number.isInteger(batchSize) || batchSize <= 0) {
-      throw new TypeError('replicate(): batchSize must be a positive integer');
+      throw new ArgumentError('replicate(): batchSize must be a positive integer');
     }
     if (modifier !== undefined) {
-      if (!isPlainObject(modifier)) throw new TypeError('replicate(): modifier must be an object');
+      if (!isPlainObject(modifier)) throw new ArgumentError('replicate(): modifier must be an object');
       for (const side of ['pull', 'push']) {
         if (modifier[side] !== undefined && typeof modifier[side] !== 'function') {
-          throw new TypeError(`replicate(): modifier.${side} must be a function`);
+          throw new ArgumentError(`replicate(): modifier.${side} must be a function`);
         }
       }
     }
     if (resolve !== null && typeof resolve !== 'function') {
-      throw new TypeError('replicate(): resolve must be a function');
+      throw new ArgumentError('replicate(): resolve must be a function');
     }
     this.#db = db;
     this.#name = name;
@@ -288,11 +351,11 @@ class Replication extends Emitter {
 
   /** Whether the connector follows the collection and the backend now. */
   get active() {
-    return this.#active;
+    return this.#isActive;
   }
 
   get canceled() {
-    return this.#canceled;
+    return this.#isCanceled;
   }
 
   /** The backend's position pulled through and this node's log position pushed through. */
@@ -305,6 +368,17 @@ class Replication extends Emitter {
     return this.#errors.slice();
   }
 
+  /** The rows set aside until a turn of theirs or `reSync()`, each with why: across a restart too. */
+  get parked() {
+    const rows = [];
+    for (const entry of this.#parked) {
+      const id = entry[0];
+      const reason = entry[1];
+      if (!this.#pending.has(id)) rows.push({ id, reason });
+    }
+    return rows;
+  }
+
   // What the connector counts through the seam's writer (the disabled one without the telemetry plugin), by direction.
   #count(direction, result, count = 1) {
     this.#seam.otel.recordConnector(direction, result, count);
@@ -312,16 +386,20 @@ class Replication extends Emitter {
 
   /** The counts: documents pulled and applied, rows pushed and probed, conflicts met, refused, pulls and pushes made, pending, parked. */
   stats() {
+    // A parked row `reSync()` is trying again counts as pending alone.
+    let parked = 0;
+    for (const id of this.#parked.keys()) {
+      if (!this.#pending.has(id)) parked++;
+    }
     return {
       ...this.#stats,
       pending: this.#pending.size,
-      parked: this.#parked.size,
-      active: this.#active,
-      canceled: this.#canceled,
+      parked,
+      active: this.#isActive,
+      canceled: this.#isCanceled,
     };
   }
 
-  // -------------------------------------------------------------------------
   // Lifecycle
 
   /**
@@ -330,31 +408,34 @@ class Replication extends Emitter {
    * live half (the backend's stream or a pull every `retryTime`, the turns pushed as they come).
    */
   start() {
-    if (this.#canceled) {
-      throw new SyncomError('REPLICATION_FAILED', `Connector ${this.#name} was canceled`, {
+    // A promise either way: a canceled connector's start rejects, never throws.
+    if (this.#isCanceled) {
+      const error = new SyncomError(`Connector ${this.#name} was canceled`, {
+        code: 'ALX_ERR_REPLICATION_FAILED',
         direction: null,
         name: this.#name,
       });
+      return Promise.reject(error);
     }
-    if (this.#active) return this.#initial;
-    this.#active = true;
+    if (this.#isActive) return this.#initial;
+    this.#isActive = true;
     notify(this, this.#logger, 'active', true);
     this.#initial = this.#begin();
     return this.#initial;
   }
 
   async #begin() {
-    if (!this.#loaded) await this.#load();
-    if (this.#canceled) return;
+    if (!this.#isLoaded) await this.#load();
+    if (this.#isCanceled) return;
     // Listened to before the log is read: a turn landing between the two is in `log.since` or is heard. The
     // database's close cancels the connector: no timer, no stream, no handler called after it.
     this.#listener = (event) => this.#heard(event);
-    this.#db.on('transaction', this.#listener);
+    this.#db[LISTEN]('transaction', this.#listener);
     this.#closing = () => this.cancel().catch(NOOP);
-    this.#db.on('close', this.#closing);
+    this.#db[LISTEN]('close', this.#closing);
     this.#last = this.#db.log.lastEventId;
-    if (this.#pull === null) this.#initialPull = true;
-    if (this.#push === null) this.#initialPush = true;
+    if (this.#pull === null) this.#hasInitialPull = true;
+    if (this.#push === null) this.#hasInitialPush = true;
     // What waits to go is known BEFORE the backend is pulled: a backend that moved under an offline edit is then a
     // conflict of the pull, not a silent landing over the edit. The backend first: what it holds is what a push
     // then assumes, and what the pull landed is the backend's already. The initial replication is done when both
@@ -365,10 +446,15 @@ class Replication extends Emitter {
   }
 
   /** Stops for good: the collection no longer followed, the backend's stream closed, what is in flight finished. */
-  async cancel() {
-    if (this.#canceled) return;
-    this.#canceled = true;
-    this.#active = false;
+  cancel() {
+    // The same cancel when called again, while it runs or after: a second call once returned before the first was done.
+    this.#canceling ??= this.#cancel();
+    return this.#canceling;
+  }
+
+  async #cancel() {
+    this.#isCanceled = true;
+    this.#isActive = false;
     if (this.#listener !== null) this.#db.off('transaction', this.#listener);
     this.#listener = null;
     if (this.#closing !== null) this.#db.off('close', this.#closing);
@@ -381,43 +467,52 @@ class Replication extends Emitter {
     await Promise.allSettled([this.#pushing, this.#queue]);
     await this.#flushSave();
     for (const waiter of this.#waiters) {
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
       waiter.reject(failed(null, `Connector ${this.#name} was canceled`, null, this.#name));
     }
     this.#waiters.clear();
     notify(this, this.#logger, 'active', false);
   }
 
-  /** Pulls again from the checkpoint, and pushes what the collection holds since `pushed` — a backend that lost a change. */
+  /**
+   * Asks the backend again about the documents the database refused, pulls again from the checkpoint, and pushes what
+   * the collection holds since `pushed` — a backend that lost a change.
+   */
   async reSync() {
-    if (!this.#active) {
-      throw new SyncomError('REPLICATION_FAILED', `Connector ${this.#name} is not active`, {
+    if (!this.#isActive) {
+      throw new SyncomError(`Connector ${this.#name} is not active`, {
+        code: 'ALX_ERR_REPLICATION_FAILED',
         direction: null,
         name: this.#name,
       });
     }
     // Behind a pull in flight: a pull again, from the checkpoint as it then stands.
     if (this.#pulling !== null) await this.#pulling.catch(NOOP);
+    // What a lookback reads again is judged anew, and said again where it is refused again.
+    this.#told.clear();
+    // The documents the database refused, asked for again — before the pull, so one refused again is told once.
+    if (this.#push !== null && this.#unlanded.size > 0) await this.#reask();
     if (this.#pull !== null) await this.#pullAll();
-    if (this.#canceled) return;
+    if (this.#isCanceled) return;
     if (this.#push === null) return;
-    // The rows the backend refused by name are tried again, with what the log holds since `pushed`.
-    for (const id of this.#parked) this.#pending.set(id, this.#last);
-    this.#parked.clear();
+    // The parked rows (refused by name, or a resolution the database refused) are tried again, with what the log holds
+    // since `pushed`.
+    this.#retryParked();
     this.#collectPending();
     await this.#flush();
   }
 
   /** Resolves once the initial pull and push are done — what a reader waits for before it trusts the collection. */
   awaitInitialReplication({ signal = null } = {}) {
-    return this.#await(() => this.#initialPull && this.#initialPush, signal);
+    return this.#await(() => this.#hasInitialPull && this.#hasInitialPush, signal);
   }
 
   /** Resolves once nothing waits to go to the backend and nothing is in flight either way. */
   awaitInSync({ signal = null } = {}) {
     return this.#await(
       () =>
-        this.#initialPull &&
-        this.#initialPush &&
+        this.#hasInitialPull &&
+        this.#hasInitialPush &&
         this.#pending.size === 0 &&
         this.#pushing === null &&
         this.#queued === 0,
@@ -426,37 +521,41 @@ class Replication extends Emitter {
   }
 
   #await(check, signal) {
-    if (this.#canceled) return Promise.reject(failed(null, `Connector ${this.#name} was canceled`, null, this.#name));
+    if (this.#isCanceled) return Promise.reject(failed(null, `Connector ${this.#name} was canceled`, null, this.#name));
     if (check()) return Promise.resolve();
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
-    return new Promise((resolve, reject) => {
-      const waiter = { check, resolve, reject };
-      this.#waiters.add(waiter);
-      signal?.addEventListener?.(
-        'abort',
-        () => {
-          if (this.#waiters.delete(waiter)) reject(signal.reason ?? new Error('aborted'));
-        },
-        { once: true },
-      );
-    });
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    // The abort listener goes with the wait however it ends: a long-lived signal handed to many waits held them all.
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const waiter = { check, resolve, reject, signal: signal ?? null, onAbort: null };
+    if (signal) {
+      waiter.onAbort = () => {
+        if (this.#waiters.delete(waiter)) reject(signal.reason);
+      };
+      signal.addEventListener?.('abort', waiter.onAbort, { once: true });
+    }
+    this.#waiters.add(waiter);
+    return promise;
   }
 
   #settle() {
     if (this.#waiters.size === 0) return;
-    for (const waiter of [...this.#waiters]) {
+    // A copy: a waiter met leaves the set as the loop goes.
+    const waiters = [...this.#waiters];
+    for (const waiter of waiters) {
       if (!waiter.check()) continue;
       this.#waiters.delete(waiter);
+      waiter.signal?.removeEventListener?.('abort', waiter.onAbort);
       waiter.resolve();
     }
   }
 
-  // The checkpoint text from the kv — `{ pull, pushed, known: { id: digest | null } }`: the backend's position
-  // pulled through, this node's log position pushed through, and per record the digest of the backend's state as
-  // last known (null: it holds nothing). A text that does not read is said and read as none (a pull from the start,
-  // a push of every record).
+  // The checkpoint text from the kv — `{ pull, pushed, known: { id: digest | null }, refused: [id], parked: { id:
+  // reason } }`: the backend's position pulled through, this node's log position pushed through, per record the
+  // digest of the backend's state as last known (null: it holds nothing), the ids whose state the database refused
+  // to land, and the rows parked with why — one whose id is a sealed record or another collection's by now forgotten
+  // here. A text that does not read is said and read as none (a pull from the start, a push of every record).
   async #load() {
-    this.#loaded = true;
+    this.#isLoaded = true;
     let text = null;
     try {
       const read = await this.#store.get(this.#name);
@@ -469,6 +568,15 @@ class Replication extends Emitter {
       pull: text.pull === undefined ? null : text.pull,
       pushed: typeof text.pushed === 'string' ? text.pushed : null,
     };
+    const refused = Array.isArray(text.refused) ? text.refused : [];
+    for (let i = 0; i < refused.length; i++) {
+      if (isRecordId(refused[i])) this.#unlanded.add(refused[i]);
+    }
+    const parked = isPlainObject(text.parked) ? text.parked : {};
+    for (const id of Object.keys(parked)) {
+      if (!isRecordId(id) || typeof parked[id] !== 'string' || !this.#parkable(id)) continue;
+      this.#parked.set(id, reasonOf(parked[id]));
+    }
     if (!isPlainObject(text.known)) return;
     for (const id of Object.keys(text.known)) {
       const digest = text.known[id];
@@ -483,7 +591,7 @@ class Replication extends Emitter {
   // `force` (the end of a pull run, a push, a stream page, cancel) writes at once instead. Answers when the text
   // written holds everything as it stood at this call.
   #save(force = false) {
-    this.#dirty = true;
+    this.#isDirty = true;
     if (force) this.#hurry();
     if (this.#saving === null) this.#saving = this.#saveLoop();
     return this.#saving;
@@ -496,18 +604,18 @@ class Replication extends Emitter {
   }
 
   #hurry() {
-    this.#hurried = true;
+    this.#isHurried = true;
     if (this.#wake !== null) this.#wake();
   }
 
   async #saveLoop() {
     try {
-      while (this.#dirty) {
-        this.#dirty = false;
-        this.#hurried = false;
+      while (this.#isDirty) {
+        this.#isDirty = false;
+        this.#isHurried = false;
         await this.#write();
-        if (!this.#dirty) break;
-        if (!this.#hurried) await this.#gap();
+        if (!this.#isDirty) break;
+        if (!this.#isHurried) await this.#gap();
       }
     } finally {
       this.#saving = null;
@@ -531,8 +639,19 @@ class Replication extends Emitter {
 
   async #write() {
     const known = Object.create(null);
-    for (const [id, digest] of this.#digests) known[id] = digest;
-    const text = JSON.stringify({ pull: this.#checkpoint.pull, pushed: this.#checkpoint.pushed, known });
+    for (const entry of this.#digests) {
+      const id = entry[0];
+      const digest = entry[1];
+      known[id] = digest;
+    }
+    const parked = Object.create(null);
+    for (const entry of this.#parked) {
+      const id = entry[0];
+      const reason = entry[1];
+      parked[id] = reason;
+    }
+    const { pull, pushed } = this.#checkpoint;
+    const text = JSON.stringify({ pull, pushed, known, refused: [...this.#unlanded], parked });
     try {
       await this.#store.put(this.#name, text, { atomic: true });
     } catch (error) {
@@ -546,7 +665,7 @@ class Replication extends Emitter {
   #failed(direction, error, retry) {
     if (this.#errors.length >= MAX_ERRORS) this.#errors.shift();
     this.#errors.push(error);
-    const retryIn = !this.#canceled && retry !== null && direction !== null ? this.#later(direction, retry) : null;
+    const retryIn = !this.#isCanceled && retry !== null && direction !== null ? this.#later(direction, retry) : null;
     if (direction !== null) this.#count(direction, 'failed');
     this.#logger.warn({ event: 'connector.failed', name: this.#name, direction, retryIn, err: error });
     const message = `Connector ${this.#name}: the ${direction} failed (${error?.message ?? error})`;
@@ -560,13 +679,12 @@ class Replication extends Emitter {
     if (this.#retry[direction] !== null) clearTimeout(this.#retry[direction]);
     this.#retry[direction] = setTimeout(() => {
       this.#retry[direction] = null;
-      if (!this.#canceled) retry();
+      if (!this.#isCanceled) retry();
     }, retryIn);
     this.#retry[direction].unref?.();
     return retryIn;
   }
 
-  // -------------------------------------------------------------------------
   // Pull
 
   // `task` on the pull side's queue: after everything queued before it, before everything after.
@@ -586,74 +704,82 @@ class Replication extends Emitter {
   // for the next signal. Resolves when the run is over, failed or not (a failure is told and tried again).
   #pullAll() {
     if (this.#pulling !== null) {
-      this.#stale = true;
+      this.#isStale = true;
       return this.#pulling;
     }
     this.#pulling = this.#enqueue(() => this.#pullRun()).finally(() => {
       this.#pulling = null;
       // A RESYNC that came as the run was ending: a run of its own.
-      if (this.#stale && !this.#canceled) this.#pullAll().catch(NOOP);
+      if (this.#isStale && !this.#isCanceled) this.#pullAll().catch(NOOP);
     });
     return this.#pulling;
   }
 
   async #pullRun() {
     for (;;) {
-      this.#stale = false;
+      this.#isStale = false;
       const through = await this.#pullPages();
       // The run's end writes what its pages left dirty at once.
       await this.#flushSave();
-      if (!through || this.#canceled) return;
-      if (!this.#initialPull) {
+      if (!through || this.#isCanceled) return;
+      if (!this.#hasInitialPull) {
         // The first run through: the initial pull is done, and the live half begins.
-        this.#initialPull = true;
+        this.#hasInitialPull = true;
         this.#settle();
         this.#follow();
       }
-      if (!this.#stale) return;
+      if (!this.#isStale) return;
     }
   }
 
-  // The pages of one run. Answers whether it came to the end; a failure is told, tried again from the checkpoint.
+  // The pages of one run. Answers whether it came to the end; a failure — the handler's, a page that is none, a
+  // landing that fails whole (the engine, the database closing under it) — is the pull's: told, tried again from the
+  // checkpoint as it stands.
   async #pullPages() {
     let stalls = 0;
     for (;;) {
-      if (this.#canceled) return false;
-      let page;
+      if (this.#isCanceled) return false;
+      let page = null;
       try {
-        page = await this.#pull.handler(this.#checkpoint.pull, this.#batchSize);
-        this.#stats.pulls++;
-        this.#attempts.pull = 0;
+        page = await this.#exclusive(() => this.#pullPage());
       } catch (error) {
         this.#failed('pull', error, () => this.#pullAll());
         return false;
       }
-      if (!isPlainObject(page) || !Array.isArray(page.documents)) {
-        this.#failed('pull', new TypeError('pull.handler must answer { documents, checkpoint }'), () =>
-          this.#pullAll(),
-        );
-        return false;
-      }
-      // The page landed and the checkpoint moved past it, or neither: a landing that fails whole (the engine, the
-      // database closing under it) is the pull's failure — told, tried again from the checkpoint as it stands.
-      try {
-        const moved = !same(page.checkpoint ?? null, this.#checkpoint.pull);
-        await this.#land(page.documents);
-        this.#checkpoint.pull = page.checkpoint ?? null;
-        // Saved coalesced behind the pages (the run's end writes at once): a crash between lands the page again.
-        this.#save().catch(NOOP);
-        if (page.documents.length < this.#batchSize) return true;
-        // A full page at a position that does not move: asked a few times more, then left to the stream.
-        if (moved) stalls = 0;
-        else if (++stalls >= MAX_STALLS) return true;
-      } catch (error) {
-        this.#failed('pull', error, () => this.#pullAll());
-        return false;
-      }
+      // Saved coalesced behind the pages (the run's end writes at once): a crash between lands the page again.
+      this.#save().catch(NOOP);
+      if (page.length < this.#batchSize) return true;
+      // A full page at a position that does not move: asked a few times more, then left to the stream.
+      if (page.moved) stalls = 0;
+      else if (++stalls >= MAX_STALLS) return true;
     }
   }
 
-  // `task` run after the judgement in flight, if any, and before the next.
+  // One page, read and judged in ONE turn: the page landed and the checkpoint moved past it, or neither. No push is
+  // answered between the read and the judgement, so a document is judged against what this connector knew of its
+  // record when the backend was read — never a state a push learned since, which made the page's the older one: landed
+  // over the newer record, or a conflict the stale state won over an edit still waiting. Answers the page's length
+  // and whether the checkpoint moved.
+  async #pullPage() {
+    const page = await this.#pull.handler(this.#checkpoint.pull, this.#batchSize);
+    this.#stats.pulls++;
+    this.#attempts.pull = 0;
+    // `reread`, where the handler looks back: how many of the documents, the first ones, it read again.
+    const reread = page?.reread;
+    if (
+      !isPlainObject(page) ||
+      !Array.isArray(page.documents) ||
+      (reread !== undefined && !(Number.isInteger(reread) && reread >= 0))
+    ) {
+      throw new ArgumentError('pull.handler must answer { documents, checkpoint, reread? }');
+    }
+    const hasMoved = !isSame(page.checkpoint ?? null, this.#checkpoint.pull);
+    await this.#judge(page.documents, reread);
+    this.#checkpoint.pull = page.checkpoint ?? null;
+    return { length: page.documents.length, moved: hasMoved };
+  }
+
+  // `task` run after the turn in flight, if any, and before the next.
   #exclusive(task) {
     const run = this.#turn.then(task);
     this.#turn = run.catch(NOOP);
@@ -671,53 +797,84 @@ class Replication extends Emitter {
 
   // The backend's documents, landed as this node's writes — one transaction a page, under the connector's source so
   // its own listener passes them — a document that reads as the record already does left alone. A document is
-  // judged before the transaction (no document at all, a value that is no JSON, another collection's record, a
-  // sealed one, a modifier that throws) and inside it (a validator's no, a field the engine refuses): one refused
-  // is said and left out, the rest of the page lands and the checkpoint moves.
-  async #land(documents) {
+  // judged before the transaction (no document at all, another collection's record, a sealed one, a value with no
+  // JSON text, a modifier that throws, what it answers no JSON) and inside it (a validator's no, a field the engine
+  // refuses): one refused is said and left out, the rest of the page lands and the checkpoint moves. The first
+  // `reread` documents are a lookback's — read again from at or behind the checkpoint: one that holds the state
+  // known, or is refused as it was told before, is passed over — nothing but the read: not judged, not counted, not
+  // said again; the rest (a late arrival, another state) are judged as any document. INSIDE a turn (`#exclusive`):
+  // the caller's, where it read the backend in it (a pull's page, a probe), or one of its own (`#land`). `since` is a
+  // stream page's: the count of turns when it was handed over — a document whose record a turn learned of after
+  // that, and which does not hold the state then learned, is left out, uncounted, and a pull asked for: read in a
+  // turn, the record is judged as it stands.
+  async #judge(documents, reread, since) {
     const docs = [];
     const refusals = [];
-    const modify = this.#modifier.pull;
+    let passed = 0;
+    let isOvertaken = false;
     for (let i = 0; i < documents.length; i++) {
       const doc = documentOf(documents[i]);
+      const isReread = i < reread;
       if (doc === null) {
-        this.#logger.warn({ event: 'connector.document.malformed', name: this.#name, index: i, id: documents[i]?.id });
+        // No document at all — an id this node cannot carry: said, and where it is read again, said once.
+        const id = documents[i]?.id;
+        if (isReread && typeof id === 'string' && this.#told.get(id) === 'malformed') {
+          passed++;
+          continue;
+        }
+        if (reread !== undefined && typeof id === 'string') this.#told.set(id, 'malformed');
+        this.#logger.warn({ event: 'connector.document.malformed', name: this.#name, index: i, id });
         continue;
       }
       const { id } = doc;
       const row = this.#seam.row(id);
-      if (row !== null && row.type !== this.#collection) {
-        refusals.push([id, 'collection']);
-        continue;
-      }
-      if (row?.encrypted === true) {
-        refusals.push([id, 'sealed']);
-        continue;
-      }
-      if (!isJson(doc.data)) {
-        refusals.push([id, 'value']);
-        continue;
-      }
-      // What the backend holds, in its own shape — before the modifier: what a push compares against.
-      doc.text = doc.deleted ? null : canonical(doc.data);
-      if (!doc.deleted && modify !== null) {
+      // Why the document cannot land, where it has no text to tell it by: another collection's record, a sealed
+      // one, a value JSON has no text for. What the backend holds, in its own shape — before the modifier — is what
+      // a push compares against.
+      let reason = null;
+      let cause = undefined;
+      if (row !== null && row.type !== this.#collection) reason = 'collection';
+      else if (row?.encrypted === true) reason = 'sealed';
+      else {
         try {
-          doc.data = modify(doc.data, id);
+          doc.text = textOf(doc);
         } catch (error) {
-          refusals.push([id, 'modifier', error]);
-          continue;
+          reason = 'value';
+          cause = error;
         }
-        if (!isPlainObject(doc.data)) {
-          refusals.push([id, 'modifier']);
-          continue;
-        }
+      }
+      if (reason !== null) {
+        if (isReread && this.#told.get(id) === reason) passed++;
+        else refusals.push([id, reason, cause]);
+        continue;
+      }
+      if (isReread && (this.#reread(id, doc.text) || this.#retold(id, doc.text))) {
+        passed++;
+        continue;
+      }
+      // A page of the stream: a turn learned of this record after the page was handed over, and the page says
+      // otherwise — the older word, or a newer one; which, nothing here can tell. Not judged: pulled.
+      if (this.#touched.get(id) > since && !this.#assumedText(id, doc.text)) {
+        passed++;
+        isOvertaken = true;
+        continue;
+      }
+      // The application's shape, through the modifier, which must be JSON.
+      const why = this.#shaped(doc);
+      if (why !== null) {
+        refusals.push([id, why.reason, why.cause, doc.text]);
+        continue;
       }
       docs.push(doc);
     }
-    this.#stats.pulled += documents.length;
-    this.#count('pull', 'pulled', documents.length);
+    this.#stats.pulled += documents.length - passed;
+    this.#count('pull', 'pulled', documents.length - passed);
     const collection = this.#collection;
     const conflicts = [];
+    // The backend's states landed, as id and text: learned once the transaction has (one that fails whole, nothing);
+    // among them the ids whose record reads as the backend holds it now — what was parked of one is no more.
+    const learned = [];
+    const settled = [];
     let applied = 0;
     if (docs.length > 0) {
       // Each document against what the backend was known to hold and whether an edit of the record waits to go:
@@ -725,51 +882,90 @@ class Replication extends Emitter {
       // edit is compared against it by the push — unless the record reads otherwise with no edit pending (a landing
       // that never happened), which lands; (2) another state over a pending edit is a conflict — the backend moved
       // under the edit: `resolve` or the backend wins, landed here under the resolve actor, told; (3) another state
-      // over a record with nothing pending is the backend's newer state: landed unless the record reads so already.
-      await this.#exclusive(() =>
-        this.#db.transact(
-          async (tx) => {
-            for (let i = 0; i < docs.length; i++) {
-              const { id, deleted, data, text } = docs[i];
-              try {
-                const local = await tx.get(id);
-                const pending = this.#pending.has(id);
-                const reads = deleted ? local === null : local !== null && same(plain(local), plain(data));
-                const echo = this.#assumedText(id, text);
-                if (echo && (pending || reads)) continue;
-                if (!echo && pending && !reads) {
-                  const decided = await this.#decide(id, plain(local), { data, deleted });
-                  this.#learn(id, text);
-                  await this.#landResolution(tx, decided);
-                  conflicts.push(decided.event);
-                  continue;
-                }
-                // The backend's state, learned; a pending edit that reads as it has nothing to resolve.
-                this.#learn(id, text);
-                if (deleted) {
-                  if (local === null) continue;
-                  await tx.delete(id);
-                } else {
-                  if (local !== null && same(plain(local), plain(data))) continue;
-                  await tx.set(id, { ...data, $type: collection });
-                }
-                applied++;
-              } catch (error) {
-                refusals.push([id, error?.code ?? error?.name ?? 'error', error]);
+      // over a record with nothing pending is the backend's newer state: landed unless the record reads so already. A
+      // parked row is an edit waiting to go like a pending one — the backend has not taken it: never landed over in
+      // silence, by an echo or by a newer state. A state the database refuses to land is not learned (nobody wins:
+      // `#unlanded`), and an edit of such a record counts as pending though nothing else remembers it (a restart).
+      await this.#db.transact(
+        async (tx) => {
+          for (let i = 0; i < docs.length; i++) {
+            const { id, deleted, data, text } = docs[i];
+            try {
+              const local = await tx.get(id);
+              const isWaiting = this.#pending.has(id) || this.#parked.has(id);
+              const pending = isWaiting || (this.#unlanded.has(id) && this.#quiet(id, local) === null);
+              const reads = deleted ? local === null : local !== null && isSame(plain(local), plain(data));
+              const echo = this.#assumedText(id, text);
+              if (echo && (pending || reads)) {
+                // The backend holds what this node knows: a state refused before is gone from it.
+                this.#unlanded.delete(id);
+                continue;
               }
+              if (!echo && pending && !reads) {
+                const decided = await this.#decide(id, plain(local), { data, deleted });
+                await this.#landResolution(tx, decided);
+                learned.push(id, text);
+                conflicts.push(decided.event);
+                // The backend won: the record reads as it holds it.
+                if (decided.event.resolved === decided.event.remote) settled.push(id);
+                continue;
+              }
+              // The backend's newer state, landed; a pending edit that reads as it has nothing to resolve.
+              if (!reads) {
+                if (deleted) await tx.delete(id);
+                else await tx.set(id, { ...data, $type: collection });
+                applied++;
+              }
+              learned.push(id, text);
+              settled.push(id);
+            } catch (error) {
+              refusals.push([id, error?.code ?? error?.name ?? 'error', error, text]);
             }
-          },
-          { source: this.#source, actor: this.#actor },
-        ),
+          }
+        },
+        { source: this.#source, actor: this.#actor },
       );
     }
-    for (let i = 0; i < refusals.length; i++) this.#refuse('pull', refusals[i][0], refusals[i][1], refusals[i][2]);
+    for (let i = 0; i < learned.length; i += 2) this.#learn(learned[i], learned[i + 1]);
+    // A row `reSync()` is trying again leaves with its push.
+    for (let i = 0; i < settled.length; i++) {
+      if (!this.#pending.has(settled[i])) this.#parked.delete(settled[i]);
+    }
+    for (let i = 0; i < refusals.length; i++) {
+      // Not learned: a later edit assumes the state known, `reSync()` asks again. Another collection's record and a
+      // sealed one are this node's own: nothing to ask the backend again.
+      const refusal = refusals[i];
+      const id = refusal[0];
+      const reason = refusal[1];
+      const cause = refusal[2];
+      const text = refusal[3];
+      if (reason !== 'collection' && reason !== 'sealed') this.#unlanded.add(id);
+      if (reread !== undefined) this.#told.set(id, text === undefined ? reason : this.#digestOf(text));
+      this.#refuse('pull', id, reason, cause);
+    }
     this.#count('pull', 'conflict', conflicts.length);
     for (let i = 0; i < conflicts.length; i++) notify(this, this.#logger, 'conflict', conflicts[i]);
+    // Read in this turn, the documents are the newest word on their records: a stream page handed over before is
+    // the older. What a turn overtook of a stream page is pulled instead.
+    if (since === undefined) this.#touch(documents);
+    else if (isOvertaken) this.#pullAll().catch(NOOP);
     if (docs.length === 0) return;
     this.#stats.applied += applied;
     this.#count('pull', 'applied', applied);
     notify(this, this.#logger, 'received', { documents: docs.length, applied });
+  }
+
+  // Documents the connector did not read in a turn of its own — a page of the stream — judged in one.
+  #land(documents, since) {
+    return this.#exclusive(() => this.#judge(documents, undefined, since));
+  }
+
+  // The records a turn learned of afresh (`list`: a push's rows, a page's documents), noted while a page of the stream
+  // waits: its documents of them are not judged.
+  #touch(list) {
+    if (this.#streaming === 0) return;
+    this.#turns++;
+    for (let i = 0; i < list.length; i++) this.#touched.set(list[i]?.id, this.#turns);
   }
 
   // Whether `text` is the backend's state as this node knows it: the text in memory, or its digest from the checkpoint.
@@ -778,13 +974,111 @@ class Replication extends Emitter {
     return this.#digests.has(id) && this.#digests.get(id) === this.#digestOf(text);
   }
 
-  // A conflict decided: the document as the backend holds it (`remote`, its shape — through `modifier.pull` for the
-  // application) against the record here (`local`, plain). The backend wins — unless `resolve` answers the data to
+  // Whether a document a lookback read again holds the state known. Then it is nothing but the read: a state refused
+  // before is gone from the backend, and its text is kept, so the next reading compares texts, not digests. Where
+  // nothing is known of the id a deletion is the state known — a record gone on both sides leaves no digest, and an
+  // old tombstone read again is no word on a record made here since: never a deletion of it, never a conflict.
+  #reread(id, text) {
+    if (!this.#known.has(id) && !this.#digests.has(id)) return text === null;
+    if (!this.#assumedText(id, text)) return false;
+    this.#unlanded.delete(id);
+    this.#told.delete(id);
+    if (!this.#known.has(id)) {
+      this.#known.set(id, text);
+      if (this.#known.size > KNOWN_MAX) this.#forget();
+    }
+    return true;
+  }
+
+  // Whether a document a lookback read again is the one this id was refused for, as it was told.
+  #retold(id, text) {
+    return this.#told.has(id) && this.#told.get(id) === this.#digestOf(text);
+  }
+
+  // A record as the backend is to hold it: `data` in the backend's shape (`modifier.push`; null for none) and its
+  // canonical `text`. A `modifier.push` that throws, throws.
+  #outgoing(id, local) {
+    let data = plain(local);
+    if (data !== null && this.#modifier.push !== null) data = this.#modifier.push(data, id);
+    return { data, text: data === null ? null : canonical(data) };
+  }
+
+  // The record as the backend is to hold it where it reads as the backend's state as known (knowing nothing, where
+  // there is no record); null where it reads otherwise — an edit the backend has not taken (a `modifier.push` that
+  // throws counts as one). Asked of an id whose landing was refused, where nothing else remembers the edit.
+  #quiet(id, local) {
+    let out = null;
+    try {
+      out = this.#outgoing(id, local);
+    } catch {
+      return null;
+    }
+    const known = this.#known.has(id) || this.#digests.has(id) ? this.#assumedText(id, out.text) : out.text === null;
+    return known ? out : null;
+  }
+
+  // `reSync()`'s ask about the documents whose landing the database refused, on the pull side's queue: a record
+  // still as the backend was last known to hold it is probed — the handler answers what the backend holds, writing
+  // nothing — and the answer judged as a pulled document: landed, or refused again; a record edited since is the
+  // push's (pending: it goes with the state known assumed, a conflict). A parked or pending id is the push's already.
+  #reask() {
+    return this.#enqueue(async () => {
+      try {
+        const ids = [];
+        for (const id of this.#unlanded) {
+          if (!this.#pending.has(id) && !this.#parked.has(id)) ids.push(id);
+        }
+        for (let at = 0; at < ids.length && !this.#isCanceled; at += this.#batchSize) {
+          const rows = [];
+          for (let i = at; i < ids.length && i < at + this.#batchSize; i++) {
+            const local = await this.#db.get(ids[i]);
+            const out = this.#quiet(ids[i], local);
+            if (out === null) this.#pending.set(ids[i], this.#last);
+            else rows.push({ id: ids[i], data: out.data, deleted: local === null, assumed: undefined });
+          }
+          if (rows.length === 0) continue;
+          this.#stats.probed += rows.length;
+          this.#count('push', 'probed', rows.length);
+          // Asked and judged in one turn, as a page is.
+          await this.#exclusive(async () => {
+            const answers = await this.#push.handler(rows);
+            const docs = [];
+            const list = Array.isArray(answers) ? answers : [];
+            for (let i = 0; i < list.length; i++) {
+              const answer = list[i];
+              if (isPlainObject(answer) && (answer.error === undefined || answer.error === null)) docs.push(answer);
+            }
+            await this.#judge(docs);
+          });
+        }
+        await this.#save(true);
+      } catch (error) {
+        this.#failed('pull', error, null);
+      }
+    });
+  }
+
+  // A backend's data in the application's shape: through `modifier.pull` (once), then held to JSON. Answers null, or
+  // why it cannot land — `modifier` (it threw or answered no object), `value` (no JSON) — with the cause.
+  #shaped(doc) {
+    if (doc.deleted) return null;
+    if (this.#modifier.pull !== null) {
+      try {
+        doc.data = this.#modifier.pull(doc.data, doc.id);
+      } catch (error) {
+        return { reason: 'modifier', cause: error };
+      }
+      if (!isPlainObject(doc.data)) return { reason: 'modifier', cause: undefined };
+    }
+    return isJson(doc.data) ? null : { reason: 'value', cause: undefined };
+  }
+
+  // A conflict decided: the document as the backend holds it (`remote`, in the application's shape: `#shaped`
+  // already) against the record here (`local`, plain). The backend wins — unless `resolve` answers the data to
   // keep or `null` to delete; a `resolve` that throws is said and the backend wins. Answers what to land and the
   // `conflict` event to tell once it has.
   async #decide(id, local, remote) {
-    let remoteData = remote.deleted ? null : remote.data;
-    if (remoteData !== null && this.#modifier.pull !== null) remoteData = this.#modifier.pull(remoteData, id);
+    const remoteData = remote.deleted ? null : remote.data;
     let resolved = remoteData;
     let deleted = remote.deleted;
     if (this.#resolve !== null) {
@@ -814,22 +1108,21 @@ class Replication extends Emitter {
       if (local !== null) await tx.delete(id, { actor });
       return;
     }
-    if (local !== null && same(plain(local), plain(data))) return;
+    if (local !== null && isSame(plain(local), plain(data))) return;
     await tx.set(id, { ...data, $type: this.#collection }, { actor });
   }
 
   // The live half of the pull: the backend's stream where it has one, a pull every `retryTime` otherwise.
   #follow() {
-    if (this.#canceled || !this.#live || this.#following || this.#pull === null) return;
-    this.#following = true;
+    if (this.#isCanceled || !this.#live || this.#isFollowing || this.#pull === null) return;
+    this.#isFollowing = true;
     if (typeof this.#pull.stream === 'function') {
       try {
         const stop = this.#pull.stream((signal) => this.#streamed(signal), { checkpoint: this.#checkpoint.pull });
         this.#stream = typeof stop === 'function' ? stop : NOOP;
       } catch (error) {
-        this.#following = false;
-        this.#failed('pull', error, () => this.#follow());
-        return;
+        this.#isFollowing = false;
+        return void this.#failed('pull', error, () => this.#follow());
       }
       // A stream may go quiet without a word: a pull from the checkpoint every `safetyTime` anyway.
       if (this.#safetyTime > 0) {
@@ -843,7 +1136,7 @@ class Replication extends Emitter {
   }
 
   #stopFollowing() {
-    this.#following = false;
+    this.#isFollowing = false;
     if (this.#stream !== null) {
       try {
         this.#stream();
@@ -868,35 +1161,38 @@ class Replication extends Emitter {
   #streamed(signal) {
     // A stream stopped (canceled, or ended) may still speak: stale, ignored — an END after our own stop would follow
     // again without end.
-    if (this.#canceled || !this.#following) return;
+    if (this.#isCanceled || !this.#isFollowing) return;
     if (signal === 'RESYNC') return void this.#pullAll().catch(NOOP);
     if (signal === 'END') {
       this.#stopFollowing();
       this.#logger.info({ event: 'connector.stream.ended', name: this.#name });
-      this.#later('pull', () => {
+      return void this.#later('pull', () => {
         this.#follow();
         this.#pullAll().catch(NOOP);
       });
-      return;
     }
     if (!isPlainObject(signal) || !Array.isArray(signal.documents)) {
-      this.#logger.warn({ event: 'connector.stream.malformed', name: this.#name });
-      return;
+      return void this.#logger.warn({ event: 'connector.stream.malformed', name: this.#name });
     }
     // On the queue, behind the pages before it. The checkpoint stays where the last pull run left it: a page that
-    // fails to land is pulled again from there (told, a run after the backoff), never passed over.
+    // fails to land is pulled again from there (told, a run after the backoff), never passed over. What the backend
+    // read for this page it read before now: a record a push is answered for, or a pull reads, while the page waits
+    // is judged by them — the page's document of it may be the older, and is left for a pull.
+    const since = this.#turns;
+    this.#streaming++;
     this.#enqueue(async () => {
-      if (this.#canceled) return;
       try {
-        await this.#land(signal.documents);
+        if (this.#isCanceled) return;
+        await this.#land(signal.documents, since);
         await this.#save(true);
       } catch (error) {
         this.#failed('pull', error, () => this.#pullAll());
+      } finally {
+        if (--this.#streaming === 0) this.#touched.clear();
       }
     }).catch(NOOP);
   }
 
-  // -------------------------------------------------------------------------
   // Push
 
   // The backend's state of a record as this node knows it now: `text` the canonical JSON of the backend's shape,
@@ -904,6 +1200,8 @@ class Replication extends Emitter {
   // its digest for the checkpoint text. A record the backend holds nothing of and this node no longer has leaves
   // no digest behind.
   #learn(id, text) {
+    this.#unlanded.delete(id);
+    this.#told.delete(id);
     this.#known.delete(id);
     this.#known.set(id, text);
     if (this.#known.size > KNOWN_MAX) this.#forget();
@@ -940,9 +1238,9 @@ class Replication extends Emitter {
   #heard(event) {
     const since = this.#last;
     if (typeof event.eventId === 'string') this.#last = event.eventId;
-    if (this.#canceled || this.#push === null || event.source === this.#source) return;
+    if (this.#isCanceled || this.#push === null || event.source === this.#source) return;
     const { changes } = event;
-    let any = false;
+    let hasAny = false;
     for (let i = 0; i < changes.length; i++) {
       const { id } = changes[i];
       const row = this.#seam.row(id);
@@ -955,13 +1253,14 @@ class Replication extends Emitter {
       }
       this.#pending.set(id, since);
       this.#parked.delete(id);
-      any = true;
+      hasAny = true;
     }
-    if (any) this.#flush().catch(NOOP);
+    if (hasAny) this.#flush().catch(NOOP);
   }
 
-  // What the log holds of the collection since the position pushed through, pending since that position; every
-  // record once where the log cannot resume there (`connector.rebuild`), pending since the start.
+  // What the log holds of the collection since the position pushed through, pending since that position — a record
+  // deleted meanwhile, and one purged, among them: each goes as a deletion; every record once where the log cannot
+  // resume there (`connector.rebuild`), pending since the start.
   #collectPending() {
     const pushed = this.#checkpoint.pushed;
     const entries = pushed === null ? null : this.#db.log.since(pushed);
@@ -973,6 +1272,7 @@ class Replication extends Emitter {
         // A sealed record never goes; every other is asked about first (a probe) unless the backend's state is known.
         if (this.#seam.row(ids[i])?.encrypted === true || this.#pending.has(ids[i])) continue;
         this.#pending.set(ids[i], null);
+        this.#parked.delete(ids[i]);
         if (!this.#known.has(ids[i]) && !this.#digests.has(ids[i])) this.#probing.add(ids[i]);
       }
       return;
@@ -981,11 +1281,49 @@ class Replication extends Emitter {
       const { op, seq } = entries[i];
       // This connector's own pulls are the backend's already.
       if (op.actor === this.#actor || typeof op.id !== 'string' || this.#pending.has(op.id)) continue;
-      const row = this.#seam.row(op.id);
-      if (row === null || row.type !== this.#collection || row.encrypted === true) continue;
-      // Pending since before its first op here: the frontier moves past the records pushed, not past these.
+      if (!this.#mine(op.id) && !this.#purged(op.id)) continue;
+      // Pending since before its first op here: the frontier moves past the records pushed, not past these. A parked
+      // row with a turn here is the log's to remember.
       this.#pending.set(op.id, this.#db.log.formatId(seq - 1));
+      this.#parked.delete(op.id);
     }
+  }
+
+  // Whether `id` is this connector's to push: a record or a tombstone of the collection, not sealed.
+  #mine(id) {
+    const row = this.#seam.row(id);
+    return row !== null && row.type === this.#collection && row.encrypted !== true;
+  }
+
+  // Whether `id` is a record of this connector's purged since: a purge erases the collection with the record — its
+  // row names none, and the log's ops of it are scrubbed — so what still says the record was this connector's is the
+  // backend's state it is known to hold, the digest kept with the checkpoint. A purged record the backend never held
+  // (no digest) has nothing to take away there.
+  #purged(id) {
+    const row = this.#seam.row(id);
+    return row !== null && row.gone === true && row.type === null && this.#digests.has(id);
+  }
+
+  // Whether a parked id is still a row to push: the collection's record, or what is left of one — a tombstone, a
+  // purge (its row names no collection), nothing — which goes as a deletion; never a record sealed since, nor an id
+  // that is another collection's by now.
+  #parkable(id) {
+    const row = this.#seam.row(id);
+    if (row === null) return true;
+    if (row.gone === true) return row.type === null || row.type === this.#collection;
+    return row.type === this.#collection && row.encrypted !== true;
+  }
+
+  // `reSync()`'s retry of the parked rows: each pending since the newest turn heard and still parked — kept with the
+  // checkpoint — until the backend takes it or refuses it again, so a retry cut short (a push that fails, a crash) is
+  // not forgotten. One whose id is a sealed record or another collection's by now is forgotten.
+  #retryParked() {
+    let isDropped = false;
+    for (const id of this.#parked.keys()) {
+      if (!this.#parkable(id)) isDropped = this.#parked.delete(id);
+      else if (!this.#pending.has(id)) this.#pending.set(id, this.#last);
+    }
+    if (isDropped) this.#save().catch(NOOP);
   }
 
   // One push at a time; what comes meanwhile goes in the next. Never rejects: a failure is told and tried again.
@@ -994,7 +1332,7 @@ class Replication extends Emitter {
     this.#pushing = this.#pushPending().finally(() => {
       this.#pushing = null;
       this.#settle();
-      if (this.#pending.size > 0 && !this.#canceled && this.#retry.push === null) this.#flush().catch(NOOP);
+      if (this.#pending.size > 0 && !this.#isCanceled && this.#retry.push === null) this.#flush().catch(NOOP);
     });
     return this.#pushing;
   }
@@ -1005,21 +1343,20 @@ class Replication extends Emitter {
   // pending — a conflicted one stays, for the resolution to go back or to say nothing — and the checkpoint moves.
   // A failure anywhere after the rows were read keeps every row pending, is told and tried again.
   async #pushPending() {
-    while (this.#pending.size > 0 && !this.#canceled) {
+    while (this.#pending.size > 0 && !this.#isCanceled) {
       const ids = [];
       for (const id of this.#pending.keys()) {
         ids.push(id);
         if (ids.length >= this.#batchSize) break;
       }
-      let rows;
+      let rows = null;
       try {
         rows = await this.#exclusive(() => this.#pushBatch(ids));
       } catch (error) {
         this.#inflight.clear();
         this.#redo.clear();
         this.#conflicted.clear();
-        this.#failed('push', error, () => this.#flush());
-        return;
+        return void this.#failed('push', error, () => this.#flush());
       }
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
@@ -1038,10 +1375,10 @@ class Replication extends Emitter {
       this.#checkpoint.pushed = this.#frontier();
       await this.#save(true);
     }
-    if (this.#canceled) return;
+    if (this.#isCanceled) return;
     // Drained: the initial push is done; nothing pending (or nothing was), everything heard is covered.
-    if (!this.#initialPush) {
-      this.#initialPush = true;
+    if (!this.#hasInitialPush) {
+      this.#hasInitialPush = true;
       this.#settle();
     }
     if (this.#checkpoint.pushed === this.#frontier()) return;
@@ -1073,6 +1410,7 @@ class Replication extends Emitter {
     const answers = await this.#push.handler(rows);
     this.#stats.pushes++;
     this.#attempts.push = 0;
+    this.#touch(rows);
     await this.#answered(rows, texts, answers);
     this.#stats.pushed += rows.length;
     this.#count('push', 'pushed', rows.length);
@@ -1082,29 +1420,23 @@ class Replication extends Emitter {
   // The rows of `ids` as the backend is to hold them — the data in the backend's shape (`modifier.push`), or
   // deleted — with what the backend was last known to hold of each (`assumed`); beside them the canonical text of
   // each. A row that reads as the backend is known to hold it has nothing to say and leaves pending here; a
-  // `modifier.push` that throws is that row's refusal.
+  // record `modifier.push` throws on cannot go: its row is parked (`modifier`), like one the backend refuses.
   async #rowsOf(ids) {
     const rows = [];
     const texts = [];
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
-      const data = await this.#db.get(id);
+      const local = await this.#db.get(id);
       let out = null;
-      if (data !== null) {
-        out = plain(data);
-        if (this.#modifier.push !== null) {
-          try {
-            out = this.#modifier.push(out, id);
-          } catch (error) {
-            this.#pending.delete(id);
-            this.#refuse('push', id, 'modifier', error);
-            continue;
-          }
-        }
+      try {
+        out = this.#outgoing(id, local);
+      } catch (error) {
+        this.#park(id, error, 'modifier');
+        continue;
       }
-      const text = out === null ? null : canonical(out);
-      if (this.#known.has(id) && this.#known.get(id) === text) {
+      if (this.#known.has(id) && this.#known.get(id) === out.text) {
         this.#pending.delete(id);
+        this.#parked.delete(id);
         continue;
       }
       const assumed = this.#assumedOf(id);
@@ -1112,8 +1444,8 @@ class Replication extends Emitter {
         this.#stats.probed++;
         this.#count('push', 'probed');
       }
-      rows.push({ id, data: out, deleted: data === null, assumed });
-      texts.push(text);
+      rows.push({ id, data: out.data, deleted: local === null, assumed });
+      texts.push(out.text);
     }
     return { rows, texts };
   }
@@ -1143,6 +1475,7 @@ class Replication extends Emitter {
       if (answer === undefined) {
         this.#learn(row.id, texts[i]);
         this.#contradicted.delete(row.id);
+        this.#parked.delete(row.id);
         continue;
       }
       if (answer.error !== undefined && answer.error !== null) {
@@ -1154,7 +1487,13 @@ class Replication extends Emitter {
         this.#park(row.id, { code: 'answer', message: 'the handler answered neither a document nor an error' });
         continue;
       }
-      const text = remote.deleted ? null : canonical(remote.data);
+      let text = null;
+      try {
+        text = textOf(remote);
+      } catch (error) {
+        this.#park(row.id, { code: 'value', message: error?.message ?? String(error) }); // a thrown symbol too
+        continue;
+      }
       if (row.assumed === undefined) {
         // A probe answered: what the backend holds. The state this node knew durably (its digest), or — knowing
         // nothing — nothing held or the row itself: learned, and the row goes again in the next round with it
@@ -1186,14 +1525,15 @@ class Replication extends Emitter {
     if (conflicts.length > 0) await this.#resolveConflicts(conflicts);
   }
 
-  // A row the backend refuses by name (an id it cannot carry, a body too large): set aside — said (`refused`,
-  // `direction: 'push'`, the error's code), out of pending — until a turn of the record or `reSync()` tries it again.
-  #park(id, error) {
+  // A row the backend refuses by name (an id it cannot carry, a body too large), or one that cannot be made at all
+  // (`modifier.push` threw: `reason`): set aside — said (`refused`, `direction: 'push'`, the error's code or the
+  // reason given), out of pending — until a turn of the record or `reSync()` tries it again.
+  #park(id, error, reason = error?.code ?? 'backend') {
     this.#pending.delete(id);
     this.#probing.delete(id);
-    this.#parked.add(id);
+    this.#parked.set(id, reasonOf(reason));
     this.#count('push', 'parked');
-    this.#refuse('push', id, error?.code ?? 'backend', error);
+    this.#refuse('push', id, reason, error);
   }
 
   // Rows the backend refused as conflicts, each with the document as the backend holds it. The backend's state is
@@ -1205,20 +1545,29 @@ class Replication extends Emitter {
   async #resolveConflicts(conflicts) {
     const decided = [];
     for (let i = 0; i < conflicts.length; i++) {
-      const [row, remote] = conflicts[i];
+      const conflict = conflicts[i];
+      const row = conflict[0];
+      const remote = conflict[1];
+      // The backend's state in the application's shape, as a pulled one: a modifier that throws, or what it answers
+      // no JSON, and the row cannot be judged — parked, said, never flattened into the record.
+      const why = this.#shaped(remote);
+      if (why !== null) {
+        const message = why.cause?.message ?? (why.reason === 'value' ? 'no JSON' : 'no object');
+        this.#park(row.id, { code: why.reason, message });
+        conflicts[i] = null;
+        continue;
+      }
+      // A record that cannot be read here (a read hook, the lens, the database closing) is no record gone: read as
+      // `null`, a `resolve` that answers null for "deleted here" once deleted it and pushed the deletion. Parked.
       let local = null;
       try {
         local = plain(await this.#db.get(row.id));
-      } catch {
-        local = null;
-      }
-      try {
-        decided.push(await this.#decide(row.id, local, remote));
       } catch (error) {
-        // `modifier.pull` threw over the backend's state: the row cannot be judged — parked, said.
-        this.#park(row.id, { code: 'modifier', message: error?.message ?? String(error) });
+        this.#park(row.id, { code: error?.code ?? 'read', message: error?.message ?? `${error}` });
         conflicts[i] = null;
+        continue;
       }
+      decided.push(await this.#decide(row.id, local, remote));
     }
     const refusals = [];
     await this.#db.transact(
@@ -1233,15 +1582,27 @@ class Replication extends Emitter {
       },
       { source: `${this.#source}:resolve`, actor: this.#actor },
     );
+    // A resolution the engine refused learns nothing (nobody wins): the row is parked — a turn of the record or
+    // `reSync()` pushes it again with the state known assumed, the same conflict — the backend's state unlanded.
+    const refused = new Set();
+    for (let i = 0; i < refusals.length; i++) {
+      const id = refusals[i][0];
+      refused.add(id);
+      this.#unlanded.add(id);
+      this.#parked.set(id, reasonOf(refusals[i][1]));
+      this.#count('push', 'parked');
+      this.#refuse('push', id, refusals[i][1], refusals[i][2]);
+    }
     // Landed: the backend's state is what the next push assumes, the ids stay pending for it. A landing that failed
     // whole learned nothing — the rows go again with what they assumed, and the backend answers the conflict again.
     for (let i = 0; i < conflicts.length; i++) {
-      if (conflicts[i] === null) continue;
-      const [row, , text] = conflicts[i];
+      if (conflicts[i] === null || refused.has(conflicts[i][0].id)) continue;
+      const conflict = conflicts[i];
+      const row = conflict[0];
+      const text = conflict[2];
       this.#conflicted.add(row.id);
       this.#learn(row.id, text);
     }
-    for (let i = 0; i < refusals.length; i++) this.#refuse('push', refusals[i][0], refusals[i][1], refusals[i][2]);
     this.#count('push', 'conflict', decided.length);
     for (let i = 0; i < decided.length; i++) notify(this, this.#logger, 'conflict', decided[i].event);
   }
@@ -1251,14 +1612,4 @@ class Replication extends Emitter {
  * A connector over `db`: the collection kept in step with a backend through
  * the `pull` and `push` handlers. Started unless `autoStart: false`.
  */
-const replicate = (db, options = {}) => {
-  if (!isDatabase(db)) throw new TypeError('replicate() takes a database');
-  if (!isPlainObject(options)) throw new TypeError('replicate() takes options');
-  const { autoStart = true, ...rest } = options;
-  if (typeof autoStart !== 'boolean') throw new TypeError('replicate(): autoStart must be a boolean');
-  const replication = new Replication(db, rest);
-  if (autoStart) replication.start().catch(NOOP);
-  return replication;
-};
-
 module.exports = { replicate, Replication };

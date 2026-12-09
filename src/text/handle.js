@@ -18,14 +18,14 @@
 // resolves its indices against the storage's reading: flush first to write
 // by the handle's. A failed flush drops what was not logged: the observers
 // are told to read the field again (`reset`), and `flushed` rejects with
-// UNLOGGED.
+// ALX_ERR_UNLOGGED.
 
 const { Emitter } = require('../emitter.js');
-const { SyncomError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
 const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
 const { isRecordId, invalidId, isPlainObject, asJson, deepEqual } = require('../shape.js');
 const { floorOf } = require('../vector.js');
-const S = require('./sequence.js');
+const sequence = require('./sequence.js');
 const { coalesce, prepends, render, blockOf, marksAt, markerArgs, extentKey } = require('./kind.js');
 const { toDelta, isDeltaOp } = require('./deltas.js');
 const { typedSpans } = require('./methods.js');
@@ -38,6 +38,71 @@ const PENDING_MAX = 1024;
 const RESOLVED = Promise.resolve();
 const NOOP = () => {};
 const NONE = Object.freeze([]);
+
+const openText = async (core, id, key, { window, actor, source } = {}) => {
+  // A transaction's core makes its ops in one turn of the queue; a handle logs its own.
+  if (core.commitResolved !== undefined) {
+    throw new ArgumentError('openText() opens on the storage, not inside a transaction');
+  }
+  fieldName('openText', key);
+  if (!isRecordId(id)) throw invalidId(id);
+  if (window !== undefined && (!Number.isFinite(window) || window < 0)) {
+    throw new ArgumentError('openText() takes window as a number of milliseconds');
+  }
+  let who = core.actorOf(actor);
+  if (who !== null && typeof who === 'object') who = await who;
+  // The base: the record as announced, read in a turn of the queue once what
+  // was in flight has landed, so no op reaches the handle twice.
+  const base = await core.run(async () => {
+    await core.drain();
+    const entry = await core.current(id);
+    if (entry?.encrypted === true) {
+      throw new SyncomError(`Record ${id} is encrypted`, { code: 'ALX_ERR_ENCRYPTED', id });
+    }
+    return entry;
+  });
+  // A field of another kind would refuse every edit: refused here, once.
+  const kind = base === null || !core.alive(base) ? undefined : core.kindOf(base, key);
+  if (kind !== undefined && kind !== 'text') {
+    throw new SyncomError(`Field ${key} of record ${id} is a ${kind}, not a text`, {
+      code: 'ALX_ERR_FIELD_KIND',
+      field: key,
+      kind,
+    });
+  }
+  return new TextHandle(core, id, key, base, {
+    window: window ?? core.defer,
+    actor: who,
+    source: source ?? Symbol('syncom.handle'),
+  });
+};
+
+const pushChange = (changes, change) => {
+  const at = changes.length - 1;
+  const last = at >= 0 ? changes[at] : null;
+  if (
+    last !== null &&
+    last.action === 'splice' &&
+    change.action === 'splice' &&
+    last.count === 0 &&
+    change.count === 0 &&
+    typeof last.content === 'string' &&
+    typeof change.content === 'string' &&
+    last.index + last.content.length === change.index
+  ) {
+    changes[at] = { ...last, content: last.content + change.content };
+    return;
+  }
+  changes.push(change);
+};
+
+const soleInsert = (changes, content) => {
+  if (changes.length !== 1) return null;
+  const change = changes[0];
+  return change.action === 'splice' && change.count === 0 && change.content === content ? change : null;
+};
+
+const readingOf = (entry, key) => (entry === null ? '' : render(entry, key));
 
 class TextHandle extends Emitter {
   #core;
@@ -65,7 +130,7 @@ class TextHandle extends Emitter {
   #waiting = null;
   #observers = new Set();
   #off;
-  #closed = false;
+  #isClosed = false;
 
   constructor(core, id, field, base, { window, actor, source }) {
     super();
@@ -111,16 +176,12 @@ class TextHandle extends Emitter {
     return this.#pending.length > 0 || this.#unsettled > 0;
   }
 
-  /** Settles once every edit made so far is logged and landed; rejects with UNLOGGED when it could not be. */
+  /** Settles once every edit made so far is logged and landed; rejects with ALX_ERR_UNLOGGED when it could not be. */
   get flushed() {
     // Nothing waiting: the flush in flight, if one is — it rejects when its edits could not be logged.
     if (this.#pending.length === 0) return this.#unsettled > 0 ? this.#flushing : RESOLVED;
     if (this.#waiting === null) {
-      const waiting = { promise: null, resolve: null, reject: null };
-      waiting.promise = new Promise((resolve, reject) => {
-        waiting.resolve = resolve;
-        waiting.reject = reject;
-      });
+      const waiting = Promise.withResolvers();
       waiting.promise.catch(() => {});
       this.#waiting = waiting;
     }
@@ -129,7 +190,7 @@ class TextHandle extends Emitter {
 
   /** Inserts `text` at `index`, marked with `attributes` (Quill's: a name, a value; null takes a style off). */
   insert(index, text, attributes) {
-    if (typeof text !== 'string') throw new TypeError('insert() takes a string');
+    if (typeof text !== 'string') throw new ArgumentError('insert() takes a string');
     if (text.length === 0) return;
     this.#edit('splice', spliceArgs('insert', this.field, index, 0, text));
     if (attributes !== undefined) this.#styled(index, text.length, attributes);
@@ -155,8 +216,8 @@ class TextHandle extends Emitter {
    * style off, and `embed` sets the marker of every embed slot there.
    */
   format(index, count, attributes) {
-    if (!Number.isInteger(count) || count < 0) throw new TypeError('format() takes a count');
-    if (!isPlainObject(attributes)) throw new TypeError('format() takes attributes');
+    if (!Number.isInteger(count) || count < 0) throw new ArgumentError('format() takes a count');
+    if (!isPlainObject(attributes)) throw new ArgumentError('format() takes attributes');
     for (const name of Object.keys(attributes)) {
       if (name === 'embed') this.#embed(index, index + count, attributes.embed);
       else this.#mark(index, index + count, name, attributes[name]);
@@ -170,15 +231,15 @@ class TextHandle extends Emitter {
    */
   applyDelta(delta) {
     const shape = 'applyDelta() takes a delta: [{ retain, attributes? } | { insert, attributes? } | { delete }]';
-    if (!Array.isArray(delta)) throw new TypeError(shape);
+    if (!Array.isArray(delta)) throw new ArgumentError(shape);
     // Checked whole before anything is made — its shape, its markers, and that it fits the text — so a delta
     // refused leaves nothing of itself behind, as the storage's applyDelta() does.
     let end = 0;
     for (let i = 0; i < delta.length; i++) {
       const op = delta[i];
-      if (!isDeltaOp(op)) throw new TypeError(shape);
+      if (!isDeltaOp(op)) throw new ArgumentError(shape);
       if (op.retain !== undefined) {
-        if (op.attributes !== undefined && !isPlainObject(op.attributes)) throw new TypeError(shape);
+        if (op.attributes !== undefined && !isPlainObject(op.attributes)) throw new ArgumentError(shape);
         end += op.retain;
       } else if (op.delete !== undefined) end += op.delete;
       else if (isPlainObject(op.insert)) {
@@ -189,7 +250,14 @@ class TextHandle extends Emitter {
     const length = this.length;
     if (end > length) {
       const message = `Index ${end} is out of range for field ${this.field} of record ${this.id} (length ${length})`;
-      throw new SyncomError('OUT_OF_RANGE', message, { id: this.id, field: this.field, index: end, count: 0, length });
+      throw new SyncomError(message, {
+        code: 'ALX_ERR_OUT_OF_RANGE',
+        id: this.id,
+        field: this.field,
+        index: end,
+        count: 0,
+        length,
+      });
     }
     let at = 0;
     for (const op of delta) {
@@ -216,7 +284,7 @@ class TextHandle extends Emitter {
    * stops it.
    */
   observe(listener) {
-    if (typeof listener !== 'function') throw new TypeError('observe() takes a function');
+    if (typeof listener !== 'function') throw new ArgumentError('observe() takes a function');
     this.#observers.add(listener);
     return () => this.#observers.delete(listener);
   }
@@ -266,7 +334,7 @@ class TextHandle extends Emitter {
       () => {
         this.#unsettled--;
         core.otel.recordHandleFlush('ok');
-        waiting?.resolve();
+        return void waiting?.resolve();
       },
       (error) => {
         this.#unsettled--;
@@ -287,9 +355,9 @@ class TextHandle extends Emitter {
 
   /** Logs what waits, then stops following the field. */
   async close() {
-    if (this.#closed) return;
+    if (this.#isClosed) return;
     // Refused from here on: an edit made while the flush is out would be logged with nothing reserved.
-    this.#closed = true;
+    this.#isClosed = true;
     try {
       await this.flush();
     } finally {
@@ -297,11 +365,11 @@ class TextHandle extends Emitter {
       const { editing } = this.#core;
       editing.handles.delete(this);
       // The field's last handle gone: nothing to reserve its runs against; the last handle of all: nothing at all.
-      let others = false;
+      let hasOthers = false;
       for (const handle of editing.handles) {
-        if (handle.id === this.id && handle.field === this.field) others = true;
+        if (handle.id === this.id && handle.field === this.field) hasOthers = true;
       }
-      if (!others) editing.extents.delete(extentKey(this.id, this.field));
+      if (!hasOthers) editing.extents.delete(extentKey(this.id, this.field));
       if (editing.handles.size === 0) editing.extents.clear();
       this.#observers.clear();
     }
@@ -312,7 +380,9 @@ class TextHandle extends Emitter {
   // changed — and kept to log, grown into the one before where the two are
   // one; the observers told.
   #edit(type, payload) {
-    if (this.#closed) throw new SyncomError('CLOSED', `The handle on ${this.field} of ${this.id} is closed`);
+    if (this.#isClosed) {
+      throw new SyncomError(`The handle on ${this.field} of ${this.id} is closed`, { code: 'ALX_ERR_CLOSED' });
+    }
     const { editing } = this.#core;
     const from = this.#overlay;
     const op = editing.makeOp(type, this.id, payload, from, this.#actor);
@@ -321,7 +391,7 @@ class TextHandle extends Emitter {
     if (applied === null) {
       // Nothing to edit: the record is gone (a delete or a purge heard) — said, never a keystroke that vanishes.
       if (from !== null && !this.#core.alive(from)) {
-        throw new SyncomError('NOT_FOUND', `Record ${this.id} is gone: nothing to edit`, { id: this.id });
+        throw new SyncomError(`Record ${this.id} is gone: nothing to edit`, { code: 'ALX_ERR_NOT_FOUND', id: this.id });
       }
       return;
     }
@@ -343,7 +413,7 @@ class TextHandle extends Emitter {
       this.#made.push({ from, entry: applied.entry, delta: applied.delta, changes: applied.changes.slice(), heard });
     }
     this.#tell(applied.changes, true);
-    if (this.#pending.length >= PENDING_MAX) void this.flush().catch(() => {});
+    if (this.#pending.length >= PENDING_MAX) void this.flush().catch((error) => this.#flushFailed(error));
     else this.#arm();
   }
 
@@ -381,7 +451,7 @@ class TextHandle extends Emitter {
     made.delta = applied.delta;
     made.changes = applied.changes.slice();
     // The run's next offset, where a writer reserved it, moves by what came before (HANDLE-4).
-    const run = S.runKey(last.ts, last.origin);
+    const run = sequence.runKey(last.ts, last.origin);
     const runs = editing.extents.get(extentKey(this.id, this.field));
     const end = runs === undefined ? undefined : runs.get(run);
     if (end !== undefined) runs.set(run, end + op.value.content.length);
@@ -394,10 +464,12 @@ class TextHandle extends Emitter {
   // that grew over it — replaced by `attributes`, a name at a time.
   #styled(start, length, attributes) {
     const entry = this.#overlay;
-    const idx = S.indexOf(entry, this.field);
-    const have = idx === null ? {} : marksAt(idx, start, floorOf(entry.meta, this.field));
+    const block = sequence.indexOf(entry, this.field);
+    const have = block === null ? {} : marksAt(block, start, floorOf(entry.meta, this.field));
     const want = { ...attributes };
-    for (const name of Object.keys(have)) if (want[name] === undefined && name !== 'embed') want[name] = null;
+    for (const name of Object.keys(have)) {
+      if (want[name] === undefined && name !== 'embed') want[name] = null;
+    }
     for (const name of Object.keys(want)) {
       if (name === 'embed') this.#embed(start, start + length, want.embed);
       else if (!deepEqual(have[name] ?? null, want[name])) this.#mark(start, start + length, name, want[name]);
@@ -420,16 +492,15 @@ class TextHandle extends Emitter {
     if (this.#timer !== null) return;
     if (this.#window === 0) {
       this.#timer = true;
-      queueMicrotask(() => {
+      return void queueMicrotask(() => {
         this.#timer = null;
-        void this.flush().catch(() => {});
+        void this.flush().catch((error) => this.#flushFailed(error));
       });
-      return;
     }
     // Not unref'd: what waits for `flushed` must see it, the window is short.
     this.#timer = setTimeout(() => {
       this.#timer = null;
-      void this.flush().catch(() => {});
+      void this.flush().catch((error) => this.#flushFailed(error));
     }, this.#window);
   }
 
@@ -445,8 +516,8 @@ class TextHandle extends Emitter {
       this.#heardTurns++;
       this.#base = event.entry;
       this.#overlay = event.entry;
-      this.#unlogged(null, new Error(`Record ${this.id} was made again from the log (repair)`));
-      return;
+      const message = `Record ${this.id} was made again from the log (repair)`;
+      return void this.#unlogged(null, new SyncomError(message, { code: 'ALX_ERR_REPAIRED', id: this.id }));
     }
     // The turn of the oldest flush still out — its ops are that flush's
     // (grown, or fewer: a moot one is not logged). The base it leaves is the
@@ -460,18 +531,22 @@ class TextHandle extends Emitter {
       this.#landings.shift();
       if (left !== undefined) this.#base = left;
       else if (landing.heard === this.#heardTurns) this.#base = landing.overlay;
-      else for (const op of event.ops) this.#base = editing.applyTo(this.#base, op).entry;
+      else {
+        for (const op of event.ops) this.#base = editing.applyTo(this.#base, op).entry;
+      }
       return;
     }
-    let touched = false;
-    for (const op of event.ops) if (op.id === this.id) touched = true;
-    if (!touched) return;
+    let hasTouched = false;
+    for (const op of event.ops) {
+      if (op.id === this.id) hasTouched = true;
+    }
+    if (!hasTouched) return;
     this.#heardTurns++;
     // Nothing of the handle's on top: the overlay is the base, the storage's reading taken as it is, and
     // the changes are the turn's own (tagged by record), in the storage's indices — the handle's too.
-    const idle = this.#overlay === this.#base;
+    const isIdle = this.#overlay === this.#base;
     const changes = [];
-    if (idle && left !== undefined) {
+    if (isIdle && left !== undefined) {
       this.#base = left;
       this.#overlay = left;
       for (const change of event.changes) {
@@ -519,6 +594,14 @@ class TextHandle extends Emitter {
     }
   }
 
+  // A flush nobody awaits (the window's, the pending bound's) that failed: one that logged nothing is said already
+  // (`#unlogged`, `ALX_ERR_UNLOGGED`); one that failed after the append — an afterWrite hook — kept its edits and was
+  // said nowhere: logged here. Never `error`: an editor binding hears that as the field lost and reloads.
+  #flushFailed(error) {
+    if (error?.code === 'ALX_ERR_UNLOGGED') return;
+    this.#core.logger.warn({ event: 'handle.flush.failed', id: this.id, field: this.field, err: error });
+  }
+
   // A flush that logged nothing: what was not logged is gone — its batch,
   // the flushes taken behind it (cancelled before they log anything: their
   // edits may anchor in the batch) and what still waits — the overlay is the
@@ -537,7 +620,8 @@ class TextHandle extends Emitter {
       edits += later.batch.length;
       cancelled.push(later);
     }
-    const error = new SyncomError('UNLOGGED', `Edits of ${this.field} of ${this.id} could not be logged`, {
+    const error = new SyncomError(`Edits of ${this.field} of ${this.id} could not be logged`, {
+      code: 'ALX_ERR_UNLOGGED',
       id: this.id,
       field: this.field,
       edits,
@@ -565,68 +649,9 @@ class TextHandle extends Emitter {
  * `defer` by default, 0 for the end of the turn). `actor` is who the edits
  * say made them, `source` what their commit and transaction events carry.
  */
-const openText = async (core, id, key, { window, actor, source } = {}) => {
-  // A transaction's core makes its ops in one turn of the queue; a handle logs its own.
-  if (core.commitResolved !== undefined) {
-    throw new TypeError('openText() opens on the storage, not inside a transaction');
-  }
-  fieldName('openText', key);
-  if (!isRecordId(id)) throw invalidId(id);
-  if (window !== undefined && (!Number.isFinite(window) || window < 0)) {
-    throw new TypeError('openText() takes window as a number of milliseconds');
-  }
-  let who = core.actorOf(actor);
-  if (who !== null && typeof who === 'object') who = await who;
-  // The base: the record as announced, read in a turn of the queue once what
-  // was in flight has landed, so no op reaches the handle twice.
-  const base = await core.run(async () => {
-    await core.drain();
-    const entry = await core.current(id);
-    if (entry?.encrypted === true) throw new SyncomError('ENCRYPTED', `Record ${id} is encrypted`, { id });
-    return entry;
-  });
-  // A field of another kind would refuse every edit: refused here, once.
-  const kind = base === null || !core.alive(base) ? undefined : core.kindOf(base, key);
-  if (kind !== undefined && kind !== 'text') {
-    throw new SyncomError('FIELD_KIND', `Field ${key} of record ${id} is a ${kind}, not a text`, { field: key, kind });
-  }
-  return new TextHandle(core, id, key, base, {
-    window: window ?? core.defer,
-    actor: who,
-    source: source ?? Symbol('syncom.handle'),
-  });
-};
-
 // `change` onto `changes`: an insert that continues the one reported last is
 // that change, grown — N keystrokes typed on are one change, as they are one
 // op — never the last change edited in place (the observers were handed it).
-const pushChange = (changes, change) => {
-  const at = changes.length - 1;
-  const last = at >= 0 ? changes[at] : null;
-  if (
-    last !== null &&
-    last.action === 'splice' &&
-    change.action === 'splice' &&
-    last.count === 0 &&
-    change.count === 0 &&
-    typeof last.content === 'string' &&
-    typeof change.content === 'string' &&
-    last.index + last.content.length === change.index
-  ) {
-    changes[at] = { ...last, content: last.content + change.content };
-    return;
-  }
-  changes.push(change);
-};
-
 // The one insert of `content` a grown edit reads as, or null for anything else.
-const soleInsert = (changes, content) => {
-  if (changes.length !== 1) return null;
-  const change = changes[0];
-  return change.action === 'splice' && change.count === 0 && change.content === content ? change : null;
-};
-
 // For the tests: the field as it reads, rendered from an entry.
-const readingOf = (entry, key) => (entry === null ? '' : render(entry, key));
-
-module.exports = { openText, TextHandle, readingOf };
+module.exports = { openText, readingOf, TextHandle };

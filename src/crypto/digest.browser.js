@@ -30,15 +30,15 @@ const hashBytes = async (bytes) => toHex(new Uint8Array(await globalThis.crypto.
 
 // 32 bytes as 43 base64url characters, unpadded: ten groups of three bytes,
 // then the last two as three characters.
-const base64url = (b) => {
+const base64url = (bytes) => {
   let out = '';
   let i = 0;
-  for (; i + 2 < b.length; i += 3) {
-    const n = (b[i] << 16) | (b[i + 1] << 8) | b[i + 2];
-    out += B64[n >> 18] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + B64[n & 63];
+  for (; i + 2 < bytes.length; i += 3) {
+    const group = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out += B64[group >> 18] + B64[(group >> 12) & 63] + B64[(group >> 6) & 63] + B64[group & 63];
   }
-  const n = (b[i] << 16) | (b[i + 1] << 8);
-  out += B64[n >> 18] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63];
+  const group = (bytes[i] << 16) | (bytes[i + 1] << 8);
+  out += B64[group >> 18] + B64[(group >> 12) & 63] + B64[(group >> 6) & 63];
   return out;
 };
 
@@ -49,4 +49,4 @@ const hashOf = (data) => {
   return text.length <= LARGE ? hashText(text) : digestOf(text).then(base64url);
 };
 
-module.exports = { sha256, hashOf, hashText, hashBytes };
+module.exports = { sha256, hashBytes, hashText, hashOf };

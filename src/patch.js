@@ -28,10 +28,18 @@
 // `diff` says (a text's or a list's splices, a tree's moves; `context.from`
 // and `.to` hand it what the reading leaves out — the entries, or the
 // `embeds` a commit event carries — so a text's markers travel) — a field gone is an
-// `unset`, a field of another kind now an `unset` and the kind made again
-// whole, and a record that was not there a `write` of the registers with
-// the other kinds made again. A text's marks are not diffed; `compact()`
-// lays them again itself, through the plugin. Pure over plain data in the
+// `unset`, a field of another kind now an `unset` and the field made again
+// whole as what it is now — a register too: its `put` — and a record that
+// was not there a `write` of the registers with the other kinds made again.
+// The `unset`s come first, whatever the fields' order: a removal frees a
+// name for what is made under it or over it (a text at `profile` gone
+// before `profile/city` is put), and an op of another kind is refused on a
+// field until it is (`kindClash`: a register outranks every kind on the op
+// path, but no local op lands on a field of another kind). The kinds are
+// each side's own — a field may be a counter in `from` and a register in
+// `to` — so a caller that knows one map alone (a merged one) has it wrong.
+// A text's marks are not diffed; `compact()` lays them again itself,
+// through the plugin. Pure over plain data in the
 // op model's terms — flat, every path a field (src/paths.js `decompose`
 // takes a composed reading back to that); the kinds come from ops.js
 // (`kindsOf`) and the plugins from the storage's registry (src/plugin.js),
@@ -41,6 +49,7 @@ const { deepEqual, isPlainObject, own } = require('./shape.js');
 const { isJsonValue, jsonValue, fieldNames, setElements } = require('./args.js');
 const { isPath } = require('./paths.js');
 const { EMPTY, HOME, missing } = require('./plugin.js');
+const { ArgumentError } = require('./argument-errors.js');
 
 const asKeys = (elements) => {
   const keys = new Map();
@@ -50,6 +59,7 @@ const asKeys = (elements) => {
 
 // A field's content made again from nothing, by kind.
 const recreate = (field, kind, value, plugins, context) => {
+  if (kind === 'register') return [{ action: 'put', field, value }];
   // An inc of 0 makes a counter that reads 0: the field stays a counter.
   if (kind === 'counter') return [{ action: 'inc', field, value }];
   if (kind === 'set') return value.length === 0 ? [] : [{ action: 'add', field, elements: value }];
@@ -68,19 +78,19 @@ const recreate = (field, kind, value, plugins, context) => {
  * `set` wins over it). `plugins` is the registry whose kinds the fields may
  * be of.
  */
-const diffViews = (
-  from,
-  fromKinds,
-  to,
-  toKinds,
-  { purged = false, exact = true, plugins = EMPTY, context = {} } = {},
-) => {
+const diffViews = (from, fromKinds, to, toKinds, options = {}) => {
+  const purged = options.purged ?? false;
+  const exact = options.exact ?? true;
+  const plugins = options.plugins ?? EMPTY;
+  const context = options.context ?? {};
   if (to === null) {
     if (purged) return [{ action: 'purge' }];
     return from === null ? [] : [{ action: 'delete' }];
   }
   const registers = {};
-  for (const field of Object.keys(toKinds)) if (toKinds[field] === 'register') registers[field] = to[field];
+  for (const field of Object.keys(toKinds)) {
+    if (toKinds[field] === 'register') registers[field] = to[field];
+  }
   const patches = [];
   // A record that was not there: the registers written, the rest made again.
   if (from === null) {
@@ -95,19 +105,24 @@ const diffViews = (
   }
   const fields = new Set(Object.keys(toKinds));
   for (const field of Object.keys(fromKinds)) fields.add(field);
+  // The removals, ahead of everything made.
+  const unsets = [];
   for (const field of fields) {
     const was = fromKinds[field];
     const now = toKinds[field];
     const value = to[field];
     const previous = from[field];
-    // Gone: removed — or, loosely, emptied when the kind allows it. Another
-    // kind now: removed, then made again from nothing.
+    // Gone: removed — or, loosely, emptied when the kind allows it.
     if (now === undefined && (exact || was === 'register')) {
-      patches.push({ action: 'unset', field });
+      unsets.push({ action: 'unset', field });
       continue;
     }
-    if (was !== undefined && now !== undefined && was !== now) {
-      patches.push({ action: 'unset', field });
+    // Another kind now, or not there before: what it held is removed and the
+    // field made again from nothing, as the kind it is — a register by its
+    // `put` (an unset alone left the value unwritten), a counter that reads 0
+    // by an `inc` of 0.
+    if (now !== undefined && was !== now) {
+      if (was !== undefined) unsets.push({ action: 'unset', field });
       const made = recreate(field, now, value, plugins, context);
       for (let i = 0; i < made.length; i++) patches.push(made[i]);
       continue;
@@ -122,9 +137,13 @@ const diffViews = (
       const before = asKeys(previous ?? []);
       const after = asKeys(value ?? []);
       const added = [];
-      for (const entry of after) if (!before.has(entry[0])) added.push(entry[1]);
+      for (const entry of after) {
+        if (!before.has(entry[0])) added.push(entry[1]);
+      }
       const removed = [];
-      for (const entry of before) if (!after.has(entry[0])) removed.push(entry[1]);
+      for (const entry of before) {
+        if (!after.has(entry[0])) removed.push(entry[1]);
+      }
       if (added.length > 0) patches.push({ action: 'add', field, elements: added });
       if (removed.length > 0) patches.push({ action: 'remove', field, elements: removed });
     } else {
@@ -135,7 +154,7 @@ const diffViews = (
       }
     }
   }
-  return patches;
+  return unsets.length === 0 ? patches : unsets.concat(patches);
 };
 
 const isField = (value) => isPath(value);
@@ -143,10 +162,19 @@ const isField = (value) => isPath(value);
 // `treeMove`, `treeRemove`) come from the registry.
 const ACTIONS = new Set(['put', 'unset', 'write', 'inc', 'add', 'remove', 'delete', 'purge']);
 
+// A caller's list without its holes: what a check that skipped them hands the write path, which copies it as JSON
+// (a hole would come back as a null).
+const dense = (list) => {
+  const out = [];
+  for (let i = 0; i < list.length; i++) if (i in list) out.push(list[i]);
+  return out;
+};
+
 // Exactly the tags a remove revokes: `[[element, { origin: addTs }]]`.
 const isRemovals = (list) => {
   if (!Array.isArray(list)) return false;
   for (let i = 0; i < list.length; i++) {
+    if (!(i in list)) continue; // a hole, skipped as the `every` this loop replaced skipped it
     const pair = list[i];
     if (!Array.isArray(pair) || pair.length !== 2 || !isJsonValue(pair[0]) || !isPlainObject(pair[1])) return false;
     const tags = pair[1];
@@ -163,18 +191,18 @@ const isRemovals = (list) => {
  * A patch as the op the write path takes: `[type, payload]`, checked as the
  * method of the same name checks its arguments (src/args.js). A patch of the
  * wrong shape is a TypeError — it is the caller's data; one of a plugin's
- * action with no plugin registered is PLUGIN_MISSING.
+ * action with no plugin registered is ALX_ERR_PLUGIN_MISSING.
  */
 const realize = (patch, plugins = EMPTY) => {
-  if (patch === null || typeof patch !== 'object') throw new TypeError('applyPatches(): a patch is an object');
+  if (patch === null || typeof patch !== 'object') throw new ArgumentError('applyPatches(): a patch is an object');
   const { action, field } = patch;
   const mod = typeof action === 'string' ? own(plugins.byAction, action) : undefined;
   if (!ACTIONS.has(action) && mod === undefined) {
     if (typeof action === 'string' && own(HOME, action) !== undefined) throw missing(`a ${action} patch`, HOME[action]);
-    throw new TypeError(`applyPatches(): unknown action ${action}`);
+    throw new ArgumentError(`applyPatches(): unknown action ${action}`);
   }
-  const named = action !== 'write' && action !== 'delete' && action !== 'purge';
-  if (named && !isField(field)) throw new TypeError(`applyPatches(): ${action} needs a field`);
+  const isNamed = action !== 'write' && action !== 'delete' && action !== 'purge';
+  if (isNamed && !isField(field)) throw new ArgumentError(`applyPatches(): ${action} needs a field`);
   const method = 'applyPatches';
   if (mod !== undefined) return mod.realize(action, patch, method);
   switch (action) {
@@ -183,19 +211,19 @@ const realize = (patch, plugins = EMPTY) => {
     case 'unset':
       return ['unset', { value: fieldNames(method, field) }];
     case 'write':
-      if (!isPlainObject(patch.data)) throw new TypeError('applyPatches(): write needs data: a plain object');
+      if (!isPlainObject(patch.data)) throw new ArgumentError('applyPatches(): write needs data: a plain object');
       return ['write', { data: patch.data }];
     case 'inc':
-      if (!Number.isFinite(patch.value)) throw new TypeError('applyPatches(): inc needs a finite value');
+      if (!Number.isFinite(patch.value)) throw new ArgumentError('applyPatches(): inc needs a finite value');
       return ['inc', { key: field, value: patch.value }];
     case 'add':
       return ['add', { key: field, value: setElements(method, field, patch.elements) }];
     case 'remove': {
       if (patch.removals !== undefined) {
         if (!isRemovals(patch.removals)) {
-          throw new TypeError('applyPatches(): remove needs removals as [[element, { origin: addTs }]]');
+          throw new ArgumentError('applyPatches(): remove needs removals as [[element, { origin: addTs }]]');
         }
-        return ['remove', { key: field, value: [], removals: patch.removals }];
+        return ['remove', { key: field, value: [], removals: dense(patch.removals) }];
       }
       const payload = { key: field, value: setElements(method, field, patch.elements) };
       if (patch.own === true) payload.own = true;

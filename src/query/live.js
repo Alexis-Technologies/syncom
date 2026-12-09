@@ -18,9 +18,10 @@
 // change costs one copy, not one per row, and a subscriber may tell a row
 // that moved by its identity. `count` mode keeps the matching ids alone and
 // emits the number when it moves. One listener of the catalog, however many
-// subscribers. Requires shape.js only: it ships to the browser.
+// subscribers. Requires shape.js and errors.js only: it ships to the browser.
 
 const { deepEqual } = require('../shape.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const noop = () => {};
 
@@ -55,10 +56,10 @@ class Live {
   #count = -1;
   #unsubscribe = null;
   #pending = new Set();
-  #reducing = false;
-  #rerun = false;
-  #ran = false;
-  #stopped = false;
+  #isReducing = false;
+  #shouldRerun = false;
+  #hasRun = false;
+  #isStopped = false;
   #onStop;
 
   /**
@@ -83,13 +84,13 @@ class Live {
 
   /** Calls `listener` with the rows (or the count) now and when they change; answers the function that takes it off. */
   subscribe(listener, onError = null) {
-    if (this.#stopped) throw new TypeError('watch(): this live query was stopped');
+    if (this.#isStopped) throw new ArgumentError('watch(): this live query was stopped');
     const entry = { listener, onError };
     this.#subscribers.set(entry, true);
     if (this.#unsubscribe === null) {
       this.#unsubscribe = this.#source.subscribe(this.#spec.entity, (changed, id) => this.#hear(changed, id));
       queueMicrotask(() => this.#run());
-    } else if (this.#ran) queueMicrotask(() => this.#tell(entry));
+    } else if (this.#hasRun) queueMicrotask(() => this.#tell(entry));
     return () => {
       if (!this.#subscribers.delete(entry) || this.#subscribers.size > 0) return;
       this.#stop();
@@ -97,7 +98,7 @@ class Live {
   }
 
   #stop() {
-    this.#stopped = true;
+    this.#isStopped = true;
     this.#unsubscribe?.();
     this.#unsubscribe = null;
     this.#onStop();
@@ -107,50 +108,50 @@ class Live {
   // that change meanwhile with it; one that leaves a covered row as it was
   // changed nothing a covered cursor reads.
   #hear(changed, id) {
-    if (this.#stopped) return;
+    if (this.#isStopped) return;
     if (changed === false && this.#spec.covered) return;
-    if (this.#spec.textual) this.#rerun = true;
+    if (this.#spec.textual) this.#shouldRerun = true;
     else this.#pending.add(id);
-    if (!this.#reducing) queueMicrotask(() => this.#reduce());
+    if (!this.#isReducing) queueMicrotask(() => this.#reduce());
   }
 
   async #reduce() {
-    if (this.#reducing || this.#stopped) return;
-    this.#reducing = true;
+    if (this.#isReducing || this.#isStopped) return;
+    this.#isReducing = true;
     try {
-      let moved = false;
+      let hasMoved = false;
       // Before the first run, nothing is kept: the run reads everything.
-      if (!this.#ran) this.#rerun = true;
-      while (!this.#stopped && (this.#pending.size > 0 || this.#rerun)) {
+      if (!this.#hasRun) this.#shouldRerun = true;
+      while (!this.#isStopped && (this.#pending.size > 0 || this.#shouldRerun)) {
         const { otel } = this.#source;
-        if (this.#rerun) {
-          this.#rerun = false;
+        if (this.#shouldRerun) {
+          this.#shouldRerun = false;
           this.#pending.clear();
-          if (otel?.enabled && this.#ran) otel.recordQueryLive('rerun');
+          if (otel?.enabled && this.#hasRun) otel.recordQueryLive('rerun');
           await this.#load();
-          moved = true;
+          hasMoved = true;
           continue;
         }
         const ids = [...this.#pending];
         this.#pending.clear();
-        for (let i = 0; i < ids.length && !this.#rerun; i++) {
+        for (let i = 0; i < ids.length && !this.#shouldRerun; i++) {
           if (otel?.enabled) otel.recordQueryLive('reduce');
           const row = await this.#spec.rowOf(ids[i]);
-          if (this.#mode === 'count') moved = this.#counted(ids[i], row) || moved;
-          else moved = this.#placed(ids[i], row) || moved;
+          if (this.#mode === 'count') hasMoved = this.#counted(ids[i], row) || hasMoved;
+          else hasMoved = this.#placed(ids[i], row) || hasMoved;
         }
       }
-      if (moved && !this.#stopped) await this.#emit();
+      if (hasMoved && !this.#isStopped) await this.#emit();
     } catch (error) {
       this.#fail(error);
     } finally {
-      this.#reducing = false;
-      if (!this.#stopped && (this.#pending.size > 0 || this.#rerun)) queueMicrotask(() => this.#reduce());
+      this.#isReducing = false;
+      if (!this.#isStopped && (this.#pending.size > 0 || this.#shouldRerun)) queueMicrotask(() => this.#reduce());
     }
   }
 
   #run() {
-    if (!this.#reducing) this.#reduce();
+    if (!this.#isReducing) this.#reduce();
   }
 
   // The cursor run whole: what is kept replaced by it.
@@ -170,14 +171,14 @@ class Live {
       this.#identity.set(row.id, identity);
       this.#ids.add(row.id);
     }
-    this.#ran = true;
+    this.#hasRun = true;
   }
 
   // Count mode: the id in or out of the matching set.
   #counted(id, row) {
-    const matches = row !== null && this.#spec.matches(row);
-    if (matches === this.#ids.has(id)) return false;
-    if (matches) this.#ids.add(id);
+    const isMatching = row !== null && this.#spec.matches(row);
+    if (isMatching === this.#ids.has(id)) return false;
+    if (isMatching) this.#ids.add(id);
     else this.#ids.delete(id);
     return true;
   }
@@ -187,11 +188,11 @@ class Live {
   #placed(id, row) {
     const { wanted, compare } = this.#spec;
     const rows = this.#rows;
-    const matches = row !== null && this.#spec.matches(row);
+    const isMatching = row !== null && this.#spec.matches(row);
     const was = this.#index.get(id);
-    const full = rows.length >= wanted;
+    const isFull = rows.length >= wanted;
     if (was === undefined) {
-      if (!matches) return false;
+      if (!isMatching) return false;
       const at = placeOf(rows, row, compare);
       // Beyond a full window: not among the rows kept.
       if (at >= wanted) return false;
@@ -206,35 +207,35 @@ class Live {
       return true;
     }
     const from = rows.indexOf(was);
-    if (!matches) {
+    if (!isMatching) {
       rows.splice(from, 1);
       this.#index.delete(id);
       this.#identity.delete(id);
       this.#delivered.delete(id);
       // A full window lost a row: its successor beyond is not known here.
-      if (full && wanted !== Infinity) this.#rerun = true;
+      if (isFull && wanted !== Infinity) this.#shouldRerun = true;
       return true;
     }
     // The same row: the object it reads as, or — a write of the value it held makes a new one, a
     // change of a field the projection drops too — what is delivered of it.
     const { project } = this.#spec;
-    const same = this.#identity.get(id) === this.#spec.identityOf(row) || deepEqual(project(was), project(row));
-    if (!same) this.#delivered.delete(id);
+    const isSame = this.#identity.get(id) === this.#spec.identityOf(row) || deepEqual(project(was), project(row));
+    if (!isSame) this.#delivered.delete(id);
     rows.splice(from, 1);
     const at = placeOf(rows, row, compare);
-    if (at >= wanted || (full && at === rows.length)) {
+    if (at >= wanted || (isFull && at === rows.length)) {
       // Moved past the window, or to the end of a full one where a row beyond may sort before it:
       // out, and the cursor runs again for what belongs there.
       this.#index.delete(id);
       this.#identity.delete(id);
       this.#delivered.delete(id);
-      if (full) this.#rerun = true;
+      if (isFull) this.#shouldRerun = true;
       return true;
     }
     rows.splice(at, 0, row);
     this.#index.set(id, row);
     this.#identity.set(id, this.#spec.identityOf(row));
-    return !same || at !== from;
+    return !isSame || at !== from;
   }
 
   async #emit() {
@@ -270,7 +271,7 @@ class Live {
 
   // A subscriber that came after the first run hears the rows as they are.
   async #tell(entry) {
-    if (this.#stopped || !this.#subscribers.has(entry)) return;
+    if (this.#isStopped || !this.#subscribers.has(entry)) return;
     try {
       if (this.#mode === 'count') this.#call(entry, this.#ids.size);
       else this.#call(entry, await this.#out());

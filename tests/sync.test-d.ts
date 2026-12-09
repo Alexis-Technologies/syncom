@@ -1,7 +1,16 @@
 import { expectError, expectType } from 'tsd';
 import { sync as syncPlugin, SyncManager, isSyncLink } from '../src/sync/sync.js';
 import type { SyncUnitOptions } from '../src/sync/sync.js';
-import type { Plugin, SyncApi, SyncUnit, HostedPeer, Node, SchemaInfo, SharedStats } from '../src/sync/sync.js';
+import type {
+  Plugin,
+  SyncApi,
+  SyncUnit,
+  SyncProcedure,
+  HostedPeer,
+  Node,
+  SchemaInfo,
+  SharedStats,
+} from '../src/sync/sync.js';
 import { createDatabase } from '../index.js';
 
 expectType<Plugin<SyncApi>>(syncPlugin);
@@ -9,7 +18,7 @@ expectType<boolean>(isSyncLink({}));
 const storage = await createDatabase({ plugins: [syncPlugin] });
 expectType<SyncManager>(storage.sync);
 expectType<SyncUnitOptions['authorizeWrite'] | null>(storage.sync.authorizeWrite);
-// What a REWOUND host may move of this node's own streams: on proof, or on its word.
+// What a ALX_ERR_REWOUND host may move of this node's own streams: on proof, or on its word.
 expectType<SyncManager>((await createDatabase({ plugins: [syncPlugin], sync: { rewind: 'adopt' } })).sync);
 expectError(createDatabase({ plugins: [syncPlugin], sync: { rewind: 'trust' } }));
 // The core alone has no sync property in its type.
@@ -24,6 +33,7 @@ expectError(sync.addNode({ url: 'ws://a', type: 'uplink' }));
 expectError(sync.addNode({ token: 't' }));
 expectType<Promise<void>>(sync.start());
 expectType<Promise<void>>(sync.stop());
+expectType<Promise<void>>(sync.close());
 expectType<Promise<SyncManager>>(new SyncManager(storage));
 
 expectType<boolean>(sync.started);
@@ -31,6 +41,7 @@ expectType<Promise<void>>(sync.enableNode('ws://a', false));
 expectType<Promise<Array<{ url: string; pushed: number }>>>(sync.sync());
 expectType<number>(sync.peers()[0].pending);
 expectType<boolean>(sync.peers()[0].caughtUp);
+expectType<boolean>(sync.peers()[0].bootstrapping);
 expectType<'both' | 'pull' | 'push'>(sync.peers()[0].direction);
 expectType<Promise<void>>(sync.addNode({ url: 'ws://a', direction: 'pull' }));
 expectError(sync.addNode({ url: 'ws://a', direction: 'sideways' }));
@@ -41,6 +52,9 @@ expectType<SyncUnit>(sync.unit({ allow: { push: false } }));
 expectType<SyncUnit>(sync.unit({ query: { regex: 'safe' }, limits: { rowsPerQuery: Infinity } }));
 expectType<SyncUnit>(sync.unit({ query: true }));
 expectType<SyncUnit>(sync.unit({ allow: { blob: 'any' } }));
+expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
+expectType<SyncProcedure>(sync.unit().blobPut);
+expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
 expectType<Promise<Uint8Array>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
 expectError(sync.unit({ query: { regex: 'maybe' } }));
@@ -104,6 +118,8 @@ storage.sync.on('error', (error) => {
 expectType<boolean>(storage.sync.peers()[0].behind);
 
 expectType<HostedPeer[]>(storage.sync.hosted());
+expectType<Array<{ node: string; connections: number }>>(storage.sync.sessions());
+expectType<SyncProcedure>(storage.sync.unit().blob);
 expectType<string | null>(storage.sync.hosted()[0].cursor);
 expectType<number | null | string>(storage.sync.peers()[0].lastError!.code);
 

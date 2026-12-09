@@ -26,6 +26,13 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 // How many values a `$in` may hold for the index to scan it value by value.
 const MAX_IN = 16;
 
+// The values of a caller's `$in` list, its holes skipped as the predicate skips them (src/query/cursor.js).
+const present = (list) => {
+  const out = [];
+  for (let i = 0; i < list.length; i++) if (i in list) out.push(list[i]);
+  return out;
+};
+
 // The conjuncts of a query — its top level and every `$and` branch, which
 // hold together: per field, one equality value (the first), one `$in` list,
 // the range bounds, and whether anything else tests it; `other` for what no
@@ -34,7 +41,7 @@ const conjuncts = (query, out) => {
   for (const key of Object.keys(query)) {
     const value = query[key];
     if (key === '$and') {
-      for (let i = 0; i < value.length; i++) conjuncts(value[i], out);
+      for (let i = 0; i < value.length; i++) if (i in value) conjuncts(value[i], out);
       continue;
     }
     if (key === '$text') continue;
@@ -60,7 +67,7 @@ const conjuncts = (query, out) => {
         if (field.upper === null) field.upper = { value: value[op], inclusive: op === '$lte' };
         else field.more++;
       } else if (op === '$in') {
-        if (field.in === null && Array.isArray(value[op])) field.in = value[op];
+        if (field.in === null && Array.isArray(value[op])) field.in = present(value[op]);
         else field.more++;
       } else if (op !== '$options') field.more++;
     }
@@ -75,7 +82,9 @@ const ordered = (value) => {
 };
 
 const allOrdered = (values) => {
-  for (let i = 0; i < values.length; i++) if (!ordered(values[i])) return false;
+  for (let i = 0; i < values.length; i++) {
+    if (!ordered(values[i])) return false;
+  }
   return true;
 };
 
@@ -94,8 +103,8 @@ const fit = (index, fields, order) => {
   let listed = null;
   if (k < index.length) {
     const field = fields.get(index[k]);
-    const few = field !== undefined && field.eq === undefined && field.in !== null && field.in.length <= MAX_IN;
-    if (few && field.in.length > 0 && allOrdered(field.in)) listed = { field: index[k], values: field.in };
+    const isFew = field !== undefined && field.eq === undefined && field.in !== null && field.in.length <= MAX_IN;
+    if (isFew && field.in.length > 0 && allOrdered(field.in)) listed = { field: index[k], values: field.in };
   }
   // The field a range may bound: the one after the prefix, or after the `$in`.
   const at = listed === null ? k : k + 1;
@@ -103,9 +112,9 @@ const fit = (index, fields, order) => {
   if (at < index.length) {
     const field = fields.get(index[at]);
     if (field !== undefined && (field.lower !== null || field.upper !== null)) {
-      const okLower = field.lower === null || ordered(field.lower.value);
-      const okUpper = field.upper === null || ordered(field.upper.value);
-      if (okLower && okUpper) range = { field: index[at], lower: field.lower, upper: field.upper };
+      const isLowerOk = field.lower === null || ordered(field.lower.value);
+      const isUpperOk = field.upper === null || ordered(field.upper.value);
+      if (isLowerOk && isUpperOk) range = { field: index[at], lower: field.lower, upper: field.upper };
     }
   }
   // The sort is the index's where the order's keys are the index's fields from the prefix on (the `$in`
@@ -113,21 +122,21 @@ const fit = (index, fields, order) => {
   // order equal keys by itself, not by id, which is the result's order within equal keys; an order within
   // the prefix alone is no order (every key is equal there). No order: the index serves a whole-key match
   // in id order, which is the result's — not a `$in`, whose sub-scans come value by value.
-  let sortedByIndex = false;
-  let desc = false;
-  if (order.length === 0) sortedByIndex = k === index.length && listed === null;
+  let isSortedByIndex = false;
+  let isDesc = false;
+  if (order.length === 0) isSortedByIndex = k === index.length && listed === null;
   else {
     let i = 0;
     while (i < order.length && k + i < index.length && order[i].field === index[k + i]) {
-      if (i === 0) desc = order[i].desc;
-      else if (order[i].desc !== desc) break;
+      if (i === 0) isDesc = order[i].desc;
+      else if (order[i].desc !== isDesc) break;
       i++;
     }
-    sortedByIndex = i === order.length && k + i === index.length;
-    if (!sortedByIndex) desc = false;
+    isSortedByIndex = i === order.length && k + i === index.length;
+    if (!isSortedByIndex) isDesc = false;
   }
-  const usable = k > 0 || listed !== null || range !== null || (sortedByIndex && order.length > 0);
-  return { prefix, in: listed, range, sortedByIndex, desc, k, usable };
+  const isUsable = k > 0 || listed !== null || range !== null || (isSortedByIndex && order.length > 0);
+  return { prefix, in: listed, range, sortedByIndex: isSortedByIndex, desc: isDesc, k, usable: isUsable };
 };
 
 // The smallest of the posting lists named: how many records a narrowing would leave at most.
@@ -186,7 +195,9 @@ const plan = ({
   const uses = { equalities: [], ranges: [], order: [] };
   // The indexed fields the query holds an equality or a `$in` on: what narrows a scan, or the posting lists.
   const narrowing = [];
-  for (const [field, test] of found.fields) {
+  for (const entry of found.fields) {
+    const field = entry[0];
+    const test = entry[1];
     if (test.eq !== undefined || test.in !== null) uses.equalities.push(field);
     if (test.lower !== null || test.upper !== null) uses.ranges.push(field);
     if (indexed.has(field) && (test.eq !== undefined || test.in !== null)) {
@@ -205,16 +216,16 @@ const plan = ({
     const candidate = fit(indexes[i], found.fields, order);
     if (!candidate.usable) continue;
     // The sort alone: only for a finite window, and where no indexed equality could narrow instead.
-    const sortOnly = candidate.k === 0 && candidate.in === null && candidate.range === null;
-    if (sortOnly && (wanted === Infinity || narrowing.length > 0)) continue;
+    const isSortOnly = candidate.k === 0 && candidate.in === null && candidate.range === null;
+    if (isSortOnly && (wanted === Infinity || narrowing.length > 0)) continue;
     candidate.index = indexes[i];
     // The equalities this index leaves to the posting lists.
     const rest = [];
-    for (let n = 0; n < narrowing.length; n++) {
-      const field = narrowing[n].field;
+    for (let j = 0; j < narrowing.length; j++) {
+      const field = narrowing[j].field;
       const at = indexes[i].indexOf(field);
-      const decided = (at >= 0 && at < candidate.k) || (candidate.in !== null && candidate.in.field === field);
-      if (!decided) rest.push(narrowing[n]);
+      const isDecided = (at >= 0 && at < candidate.k) || (candidate.in !== null && candidate.in.field === field);
+      if (!isDecided) rest.push(narrowing[j]);
     }
     candidate.narrow = rest;
     // The records read before the predicate: the scan's entries, no more than the narrowest posting list,
@@ -258,20 +269,22 @@ const plan = ({
     // equalities, where nothing else tests those fields; the rest is the predicate's.
     let left = found.other;
     const narrowed = new Set();
-    for (let n = 0; n < best.narrow.length; n++) narrowed.add(best.narrow[n].field);
-    for (const [field, test] of found.fields) {
+    for (let i = 0; i < best.narrow.length; i++) narrowed.add(best.narrow[i].field);
+    for (const entry of found.fields) {
+      const field = entry[0];
+      const test = entry[1];
       const at = best.index.indexOf(field);
-      const plain = test.lower === null && test.upper === null && test.more === 0;
-      const byPrefix = at >= 0 && at < best.prefix.length && test.in === null && plain;
-      const byIn = best.in !== null && best.in.field === field && test.eq === undefined && plain;
-      const byRange =
+      const isPlain = test.lower === null && test.upper === null && test.more === 0;
+      const isByPrefix = at >= 0 && at < best.prefix.length && test.in === null && isPlain;
+      const isByIn = best.in !== null && best.in.field === field && test.eq === undefined && isPlain;
+      const isByRange =
         best.range !== null &&
         best.range.field === field &&
         test.eq === undefined &&
         test.in === null &&
         test.more === 0;
-      const byNarrow = narrowed.has(field) && plain && (test.eq === undefined) !== (test.in === null);
-      if (!byPrefix && !byIn && !byRange && !byNarrow) left++;
+      const isByNarrow = narrowed.has(field) && isPlain && (test.eq === undefined) !== (test.in === null);
+      if (!isByPrefix && !isByIn && !isByRange && !isByNarrow) left++;
     }
     made.residual = left > 0;
     return made;

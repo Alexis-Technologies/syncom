@@ -11,13 +11,14 @@
 const { transact, rehearse } = require('./commit.js');
 const { isAlive, kindsOf } = require('./ops.js');
 const { decompose } = require('./compose.js');
-const { ancestorsOf, under } = require('./paths.js');
+const { ancestorsOf, isUnder } = require('./paths.js');
 const { diffViews, realize } = require('./patch.js');
 const { traced } = require('./telemetry/writer.js');
 const { asJson, isRecordId, invalidId } = require('./shape.js');
-const { SyncomError } = require('./errors.js');
+const { SyncomError, ArgumentError } = require('./errors.js');
 
-const sealed = (id, rest = '') => new SyncomError('ENCRYPTED', `Record ${id} is encrypted here${rest}`);
+const sealed = (id, rest = '') =>
+  new SyncomError(`Record ${id} is encrypted here${rest}`, { code: 'ALX_ERR_ENCRYPTED' });
 
 // What an entry reads as, the way `get()` hands a record out: an encrypted
 // one as its data, a live one through the lens, a tombstone or none as null.
@@ -49,33 +50,40 @@ const runOps = async (core, id, ops, { actor, source, message }) => {
     core,
     async (tx) => {
       let made = 0;
-      for (const [type, payload] of ops) if ((await tx.commit(type, id, payload, { actor })) !== null) made++;
+      for (const entry of ops) {
+        const type = entry[0];
+        const payload = entry[1];
+        if ((await tx.commit(type, id, payload, { actor })) !== null) made++;
+      }
       return made;
     },
     { actor, source, message },
   );
   if (done !== null) await done;
-  let purged = false;
-  let gone = false;
+  let isPurged = false;
+  let isGone = false;
   for (let i = 0; i < ops.length; i++) {
     const type = ops[i][0];
     if (type === 'purge') {
-      purged = true;
-      gone = true;
+      isPurged = true;
+      isGone = true;
       break;
     }
-    if (type === 'delete') gone = true;
+    if (type === 'delete') isGone = true;
   }
-  if (purged) await core.scrub(id);
-  if (gone) core.forget(id);
+  if (isPurged) await core.scrub(id);
+  if (isGone) core.forget(id);
   return count;
 };
 
 const applyPatches = async (core, id, patches, { actor, source = null, message } = {}) => {
   if (!isRecordId(id)) throw invalidId(id);
-  if (!Array.isArray(patches)) throw new TypeError('applyPatches() takes an array of patches');
+  if (!Array.isArray(patches)) throw new ArgumentError('applyPatches() takes an array of patches');
   const ops = [];
-  for (let i = 0; i < patches.length; i++) ops.push(realize(patches[i], core.plugins));
+  for (let i = 0; i < patches.length; i++) {
+    // A hole of the caller's list is no patch, as the `map` this loop replaced skipped it.
+    if (i in patches) ops.push(realize(patches[i], core.plugins));
+  }
   const apply = () => runOps(core, id, ops, { actor, source, message });
   const { otel } = core;
   if (!otel.enabled) return core.run(apply);
@@ -99,7 +107,7 @@ const applyPatches = async (core, id, patches, { actor, source = null, message }
  * id. A peer's op stamped
  * before the rewrite and arriving after it is dropped by the reset, as
  * with any whole-record write. Resolves to how many ops it took; `0` for
- * a record that is not there, `ENCRYPTED` for an encrypted one.
+ * a record that is not there, `ALX_ERR_ENCRYPTED` for an encrypted one.
  */
 const compact = async (core, id, { actor, source = null, message } = {}) => {
   if (!isRecordId(id)) throw invalidId(id);
@@ -111,7 +119,9 @@ const compact = async (core, id, { actor, source = null, message } = {}) => {
   // The reading in the op model's terms: flat, every path a field; a field
   // under a member that is not shown is unreachable and goes with the rewrite.
   const view = decompose(await core.view(id, entry), entry, plugins);
-  for (const field of Object.keys(kinds)) if (!Object.hasOwn(view, field)) delete kinds[field];
+  for (const field of Object.keys(kinds)) {
+    if (!Object.hasOwn(view, field)) delete kinds[field];
+  }
   const patches = diffViews(null, {}, view, kinds, { plugins, context: { to: { entry } } });
   // What a plugin lays after the field is made again (a text's marks).
   for (const field of Object.keys(kinds)) {
@@ -130,11 +140,11 @@ const compact = async (core, id, { actor, source = null, message } = {}) => {
   const depthOf = (field) => {
     if (field === undefined) return 0;
     let depth = 0;
-    let member = false;
+    let isMember = false;
     for (const prefix of ancestorsOf(field)) {
-      if (member) member = false;
+      if (isMember) isMember = false;
       else if (nests(prefix)) {
-        member = true;
+        isMember = true;
         depth++;
       }
     }
@@ -151,7 +161,7 @@ const compact = async (core, id, { actor, source = null, message } = {}) => {
         const from = renames[i][0];
         const to = renames[i][1];
         if (field === from) return to;
-        if (under(field, from)) return `${to}${field.slice(from.length)}`;
+        if (isUnder(field, from)) return `${to}${field.slice(from.length)}`;
       }
       return field;
     };

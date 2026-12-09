@@ -3,9 +3,10 @@
 // The update operators as a pure expansion (src/operators.js): every operator
 // against the calls it means over a record, by the kind of each field.
 
-const test = require('node:test');
-const assert = require('node:assert');
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
 const { isOperators, expand } = require('../src/operators.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const kinds = {
   hits: 'counter',
@@ -19,16 +20,16 @@ const kinds = {
 const kindAt = (field) => kinds[field];
 const view = { hits: 3, tags: ['a'], list: [1, 2, 3], body: 'ab', arr: [1, 2], n: 5, s: 'm', nested: { a: 1 } };
 
-test('update operators', async (t) => {
-  await t.test('isOperators(): every key an operator, or none; mixed is a TypeError', () => {
+describe('update operators', () => {
+  it('should answer isOperators() for every key an operator or none, mixed being a TypeError', () => {
     assert.strictEqual(isOperators({ $set: { a: 1 }, $inc: { b: 1 } }), true);
     assert.strictEqual(isOperators({ a: 1, 'b/c': 2 }), false);
     assert.strictEqual(isOperators({}), false);
-    assert.throws(() => isOperators({ $set: { a: 1 }, b: 2 }), TypeError);
+    assert.throws(() => isOperators({ $set: { a: 1 }, b: 2 }), INVALID_ARGUMENT);
     assert.throws(() => expand({ $nope: {} }, view, kindAt), /unknown operator/);
   });
 
-  await t.test('each operator goes by the kind of its field, and the rest is a rewrite of a register', () => {
+  it('should apply each operator by the kind of its field, the rest a rewrite of a register', () => {
     assert.deepStrictEqual(expand({ $inc: { hits: 2, fresh: 1 } }, view, kindAt), [
       ['inc', 'hits', 2],
       ['inc', 'fresh', 1],
@@ -77,7 +78,7 @@ test('update operators', async (t) => {
       ['splice', 'list', 2, 1],
       ['update', { arr: [2] }],
     ]);
-    assert.throws(() => expand({ $pop: { list: 2 } }, view, kindAt), TypeError);
+    assert.throws(() => expand({ $pop: { list: 2 } }, view, kindAt), INVALID_ARGUMENT);
     // $min/$max write only where the comparison holds; a type apart is a TypeError.
     assert.deepStrictEqual(expand({ $min: { s: 'a' }, $max: { n: 7, fresh: 1 } }, view, kindAt), [
       ['update', { s: 'a', n: 7, fresh: 1 }],
@@ -85,8 +86,8 @@ test('update operators', async (t) => {
     assert.deepStrictEqual(expand({ $min: { n: 7 } }, view, kindAt), []);
     assert.deepStrictEqual(expand({ $min: { n: 5 } }, view, kindAt), []);
     assert.deepStrictEqual(expand({ $max: { n: 5 } }, view, kindAt), []);
-    assert.throws(() => expand({ $min: { n: 'x' } }, view, kindAt), TypeError);
-    assert.throws(() => expand({ $max: { nested: 1 } }, view, kindAt), TypeError);
+    assert.throws(() => expand({ $min: { n: 'x' } }, view, kindAt), INVALID_ARGUMENT);
+    assert.throws(() => expand({ $max: { nested: 1 } }, view, kindAt), INVALID_ARGUMENT);
     // $rename is an unset and a set; a field that is not there renames nothing; $unset takes names or an object.
     assert.deepStrictEqual(expand({ $rename: { s: 't', nope: 'x' } }, view, kindAt), [
       ['unset', ['s']],
@@ -98,10 +99,10 @@ test('update operators', async (t) => {
       ['update', { 'nested/b': 2, z: null }],
     ]);
     // The arguments are checked as the methods check them.
-    assert.throws(() => expand({ $set: 5 }, view, kindAt), TypeError);
-    assert.throws(() => expand({ $inc: { n: 'x' } }, view, kindAt), TypeError);
-    assert.throws(() => expand({ $set: JSON.parse('{"__proto__":1}') }, view, kindAt), TypeError);
-    assert.throws(() => expand({ $addToSet: { tags: { $each: 'x' } } }, view, kindAt), TypeError);
-    assert.throws(() => expand({ $set: { a: () => 1 } }, view, kindAt), TypeError);
+    assert.throws(() => expand({ $set: 5 }, view, kindAt), INVALID_ARGUMENT);
+    assert.throws(() => expand({ $inc: { n: 'x' } }, view, kindAt), INVALID_ARGUMENT);
+    assert.throws(() => expand({ $set: JSON.parse('{"__proto__":1}') }, view, kindAt), INVALID_ARGUMENT);
+    assert.throws(() => expand({ $addToSet: { tags: { $each: 'x' } } }, view, kindAt), INVALID_ARGUMENT);
+    assert.throws(() => expand({ $set: { a: () => 1 } }, view, kindAt), INVALID_ARGUMENT);
   });
 });

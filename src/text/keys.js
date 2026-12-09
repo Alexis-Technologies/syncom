@@ -34,17 +34,19 @@ const MAX_MARKS = 1 << 16;
 // characters are not). Canonical digits only, or one element would have
 // two names.
 const hasControl = (value) => {
-  for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) < 32) return true;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) < 32) return true;
+  }
   return false;
 };
 const isOrigin = (value) =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('@') && !hasControl(value);
 const digits = (text, max) => {
-  const n = text.length;
-  if (n === 0 || n > 16 || (n > 1 && text.charCodeAt(0) === 48)) return false;
-  for (let i = 0; i < n; i++) {
-    const c = text.charCodeAt(i);
-    if (c < 48 || c > 57) return false;
+  const length = text.length;
+  if (length === 0 || length > 16 || (length > 1 && text.charCodeAt(0) === 48)) return false;
+  for (let i = 0; i < length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
   }
   return Number(text) <= max;
 };
@@ -94,7 +96,10 @@ const keysOf = (object) => (object && typeof object === 'object' ? Object.keys(o
 const isStamp = (value) => Number.isSafeInteger(value) && value > 0;
 const JSON_TYPES = new Set(['string', 'number', 'boolean', 'object']);
 const isJson = (value) => value === null || JSON_TYPES.has(typeof value);
-const byOrigin = (a, b) => (a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : a.ts - b.ts);
+const byOrigin = (a, b) => {
+  if (a.origin < b.origin) return -1;
+  return a.origin > b.origin ? 1 : a.ts - b.ts;
+};
 const minStamp = (a, b) => (a === null || compareClock(b, a) < 0 ? b : a);
 // The older of a stamp and `[ts, origin]`: the stamp itself while it is not newer.
 const olderOf = (a, ts, origin) => (a === null || ts < a[0] || (ts === a[0] && origin < a[1]) ? [ts, origin] : a);
@@ -109,7 +114,8 @@ const MANY = 1;
 const OFF = 2;
 // What an `off` leaves for a mark not here yet: no anchors, no key, no value, switched off.
 const PLACEHOLDER = [HEAD, HEAD, '', null, OFF];
-const isPlaceholder = (m) => m[0] === HEAD && m[1] === HEAD && m[2] === '' && m[3] === null && (m[4] & OFF) !== 0;
+const isPlaceholder = (mark) =>
+  mark[0] === HEAD && mark[1] === HEAD && mark[2] === '' && mark[3] === null && (mark[4] & OFF) !== 0;
 // Whether run `key` is stamped below `base` (the reset rule's test).
 const below = (key, base) => {
   const parsed = parseRun(key);

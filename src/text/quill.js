@@ -10,8 +10,11 @@
 // THIRD_PARTY_NOTICES.md). No requires.
 
 const lengthOf = (op) => op.delete ?? op.retain ?? (typeof op.insert === 'string' ? op.insert.length : 1);
-const typeOf = (op) =>
-  op === undefined ? 'retain' : op.delete !== undefined ? 'delete' : op.retain !== undefined ? 'retain' : 'insert';
+const typeOf = (op) => {
+  if (op === undefined) return 'retain';
+  if (op.delete !== undefined) return 'delete';
+  return op.retain !== undefined ? 'retain' : 'insert';
+};
 
 // Two attribute sets alike whatever the order of their keys: `{ a, b }` and
 // `{ b, a }` are one style (JSON.stringify told them apart, so two ops of
@@ -29,7 +32,7 @@ const sameAttributes = (a, b) => {
   return true;
 };
 
-// Hands a delta out in pieces: `next(n)` is the next op cut to `n` units,
+// Hands a delta out in pieces: `next(length)` is the next op cut to `length` units,
 // `{ retain: Infinity }` once the delta is spent.
 const iterate = (ops) => {
   let i = 0;
@@ -88,9 +91,13 @@ const chop = (ops) => {
 // The attributes of a retain composed over an insert's or a retain's: the
 // later ones win, a null one removes (kept over a retain: it says so).
 const composeAttributes = (a, b, keepNull) => {
-  const out = { ...(b ?? {}) };
-  if (a !== undefined) for (const key of Object.keys(a)) if (out[key] === undefined) out[key] = a[key];
-  if (!keepNull) for (const key of Object.keys(out)) if (out[key] === null) delete out[key];
+  const out = { ...b };
+  if (a !== undefined) {
+    for (const key of Object.keys(a)) if (out[key] === undefined) out[key] = a[key];
+  }
+  if (!keepNull) {
+    for (const key of Object.keys(out)) if (out[key] === null) delete out[key];
+  }
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
@@ -134,7 +141,9 @@ const compose = (a, b) => {
 const transformAttributes = (a, b, priority) => {
   if (a === undefined || b === undefined || !priority) return b;
   const out = {};
-  for (const key of Object.keys(b)) if (a[key] === undefined) out[key] = b[key];
+  for (const key of Object.keys(b)) {
+    if (a[key] === undefined) out[key] = b[key];
+  }
   return Object.keys(out).length > 0 ? out : undefined;
 };
 
@@ -172,13 +181,13 @@ const transform = (a, b, priority = false) => {
 
 /** Where `index` is once `delta` has applied; with `priority`, an insert at the index itself stays behind it. */
 const transformIndex = (index, delta, priority = false) => {
-  const it = iterate(delta);
+  const iterator = iterate(delta);
   let offset = 0;
   let at = index;
-  while (it.hasNext() && offset <= at) {
-    const length = it.peekLength();
-    const type = it.peekType();
-    it.next();
+  while (iterator.hasNext() && offset <= at) {
+    const length = iterator.peekLength();
+    const type = iterator.peekType();
+    iterator.next();
     if (type === 'delete') {
       at -= Math.min(length, at - offset);
       continue;

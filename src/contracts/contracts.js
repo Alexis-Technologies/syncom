@@ -34,19 +34,19 @@ class DataReader {
 class SmartContract {
   #storage;
   #chain;
-  #proc;
+  #procedure;
 
-  constructor(name, proc, { storage, chain }) {
+  constructor(name, procedure, { storage, chain }) {
     this.name = name;
     this.#storage = storage;
     this.#chain = chain;
-    this.#proc = proc;
+    this.#procedure = procedure;
   }
 
   async execute(args) {
     const reader = new DataReader(this.#storage);
     try {
-      const result = await this.#proc(reader, args);
+      const result = await this.#procedure(reader, args);
       await this.#storage.saveData(args.id, result);
       return result;
     } catch (error) {
@@ -58,8 +58,8 @@ class SmartContract {
     }
   }
 
-  static async save(name, chain, proc) {
-    const source = proc.toString();
+  static async save(name, chain, procedure) {
+    const source = procedure.toString();
     const block = { type: 'smart contract', name, source };
     const hash = await chain.addBlock(block);
     return hash;
@@ -67,13 +67,13 @@ class SmartContract {
 
   static async load(hash, { storage, chain }) {
     const block = await chain.readBlock(hash);
-    if (!block) throw new SyncomError('BLOCK_NOT_FOUND', 'Block not found', { hash });
+    if (!block) throw new SyncomError('Block not found', { code: 'ALX_ERR_BLOCK_NOT_FOUND', hash });
     if (block.data.type !== 'smart contract') {
-      throw new SyncomError('NOT_CONTRACT', 'Not a smart contract block', { hash });
+      throw new SyncomError('Not a smart contract block', { code: 'ALX_ERR_NOT_CONTRACT', hash });
     }
     const { name, source } = block.data;
-    const proc = deserializeFunction(source);
-    const contract = new SmartContract(name, proc, { storage, chain });
+    const procedure = deserializeFunction(source);
+    const contract = new SmartContract(name, procedure, { storage, chain });
     return contract;
   }
 }

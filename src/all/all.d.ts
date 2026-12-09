@@ -2,7 +2,7 @@
 // registered — the lists, the texts and the trees; signed ops under the
 // node's key, the chain, the sealing of records. The types of the core and
 // of those subpaths (`export *`) plus a Database that has every plugin's
-// methods, an `open()` that returns it, and `applyOp`/`mergeEntry` that fold
+// methods, an `createDatabase()` that returns it, and `applyOp`/`mergeEntry` that fold
 // under the same registry.
 
 import type {

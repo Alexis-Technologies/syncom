@@ -14,7 +14,7 @@
 // The `telemetry` plugin builds the writer from `createDatabase({ telemetry })` —
 // `{ api }` or `{ tracer, meter }` — and hands it to the core, which records
 // through the contract of src/telemetry/writer.js (DISABLED, `traced`). Without the
-// plugin `createDatabase({ telemetry: { api } })` is PLUGIN_MISSING; a writer given as
+// plugin `createDatabase({ telemetry: { api } })` is ALX_ERR_PLUGIN_MISSING; a writer given as
 // it is the core takes without the plugin. Every recording path is
 // contained — a tracer, meter, span or instrument that throws must never
 // break a write.
@@ -58,23 +58,23 @@ const resolveTracerAndMeter = (telemetry) => {
 // detached.
 const startSpanWith = (tracer, name, options, handle, fn) => {
   if (hasMethod(tracer, 'startActiveSpan')) {
-    let invoked = false;
-    let value;
+    let isInvoked = false;
+    let value = undefined;
     try {
       tracer.startActiveSpan(name, options, (span) => {
-        if (invoked) return value;
+        if (isInvoked) return value;
         handle.span = span ?? null;
-        invoked = true;
+        isInvoked = true;
         value = fn(handle);
         return value;
       });
     } catch (error) {
       // An error thrown by `fn` itself must propagate untouched; only a
       // tracer that broke BEFORE running the callback is swallowed.
-      if (invoked) throw error;
+      if (isInvoked) throw error;
       return fn(handle);
     }
-    return invoked ? value : fn(handle);
+    return isInvoked ? value : fn(handle);
   }
   try {
     handle.span = hasMethod(tracer, 'startSpan') ? tracer.startSpan(name, options) : null;
@@ -92,7 +92,7 @@ const recordSpanError = (handle, error, includeIdentity) => {
     // A message such as "Record <id> is invalid" is identity too: without
     // it, the status says what kind of failure, not whose.
     if (includeIdentity) span.recordException?.(error);
-    const message = includeIdentity ? error?.message : String(error?.code ?? error?.name ?? 'error');
+    const message = includeIdentity ? error?.message : `${error?.code ?? error?.name ?? 'error'}`;
     span.setStatus?.({ code: SPAN_STATUS_ERROR, message });
     if (error?.name) span.setAttribute?.('error.type', error.name);
   } catch {
@@ -144,6 +144,18 @@ const OUTCOME_REFUSED = Object.freeze({ 'syncom.outcome': 'refused' });
 const SEGMENT_SEALED = Object.freeze({ 'syncom.log.event': 'sealed' });
 const SEGMENT_DROPPED = Object.freeze({ 'syncom.log.event': 'dropped' });
 
+const add = (instrument, value, attributes) => {
+  try {
+    instrument?.add(value, attributes);
+  } catch {}
+};
+
+const record = (instrument, value, attributes) => {
+  try {
+    instrument?.record(value, attributes);
+  } catch {}
+};
+
 /**
  * Builds the writer once from the `telemetry` option. Idempotent on a writer:
  * Storage builds its own and hands that same object to OpLog and SyncManager.
@@ -161,7 +173,7 @@ const createTelemetry = (telemetry) => {
   }
   if (!tracer && !meter) return DISABLED;
 
-  const includeIdentity = telemetry.includeIdentity !== false;
+  const shouldIncludeIdentity = telemetry.includeIdentity !== false;
 
   let commits = null;
   let writeDuration = null;
@@ -386,7 +398,10 @@ const createTelemetry = (telemetry) => {
       if (hasMethod(meter, 'createObservableGauge')) {
         const made = [];
         for (let i = 0; i < GAUGES.length; i++) {
-          const [name, key, description] = GAUGES[i];
+          const gauge = GAUGES[i];
+          const name = gauge[0];
+          const key = gauge[1];
+          const description = gauge[2];
           const unit = key === 'log' || key === 'catalog' ? '{entry}' : '{op}';
           made.push([meter.createObservableGauge(name, { unit, description }), key]);
         }
@@ -415,17 +430,6 @@ const createTelemetry = (telemetry) => {
     }
   }
 
-  const add = (instrument, value, attributes) => {
-    try {
-      instrument?.add(value, attributes);
-    } catch {}
-  };
-  const record = (instrument, value, attributes) => {
-    try {
-      instrument?.record(value, attributes);
-    } catch {}
-  };
-
   return contained({
     enabled: true,
 
@@ -439,16 +443,18 @@ const createTelemetry = (telemetry) => {
     withSpan(name, attributes, fn) {
       const handle = { span: null, error: false };
       if (!tracer) return fn(handle);
-      if (!includeIdentity) for (const key of IDENTITY_KEYS) delete attributes[key];
+      if (!shouldIncludeIdentity) {
+        for (const key of IDENTITY_KEYS) delete attributes[key];
+      }
       return startSpanWith(tracer, name, { attributes }, handle, fn);
     },
 
     recordError(handle, error) {
-      recordSpanError(handle, error, includeIdentity);
+      recordSpanError(handle, error, shouldIncludeIdentity);
     },
 
     endSpan(handle, attributes) {
-      endSpanHandle(handle, attributes, includeIdentity);
+      endSpanHandle(handle, attributes, shouldIncludeIdentity);
     },
 
     // `path`: through the queue, or made at once (src/commit.js commitAtOnce — counted, never spanned); a
@@ -466,9 +472,9 @@ const createTelemetry = (telemetry) => {
       if (skipped > 0) add(opsReceived, skipped, OUTCOME_SKIPPED);
       if (result.duplicates > 0) add(opsReceived, result.duplicates, OUTCOME_DUPLICATE);
       if (result.gaps > 0) add(opsReceived, result.gaps, OUTCOME_GAP);
-      const refused =
+      const refusedOps =
         (result.forged ?? 0) + (result.unsigned ?? 0) + (result.outOfScope ?? 0) + (result.equivocations ?? 0);
-      if (refused > 0) add(opsReceived, refused, OUTCOME_REFUSED);
+      if (refusedOps > 0) add(opsReceived, refusedOps, OUTCOME_REFUSED);
       record(writeDuration, elapsed, PATH_APPLY);
     },
 
@@ -537,7 +543,7 @@ const createTelemetry = (telemetry) => {
     },
 
     recordRefusal(code, reason) {
-      add(refused, 1, { 'syncom.code': String(code), 'syncom.reason': String(reason ?? 'unknown') });
+      add(refused, 1, { 'syncom.code': `${code}`, 'syncom.reason': `${reason ?? 'unknown'}` });
     },
 
     recordPresenceRefused(reason, count) {
@@ -632,7 +638,9 @@ const createTelemetry = (telemetry) => {
      */
     gauges(read) {
       if (!gauges) return;
-      for (const [gauge, key] of gauges) {
+      for (const entry of gauges) {
+        const gauge = entry[0];
+        const key = entry[1];
         try {
           gauge.addCallback((result) => {
             try {
@@ -654,4 +662,4 @@ const telemetry = Object.freeze({
   },
 });
 
-module.exports = { telemetry, createTelemetry };
+module.exports = { createTelemetry, telemetry };

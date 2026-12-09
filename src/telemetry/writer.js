@@ -147,9 +147,9 @@ const containMethod = (given, name) => {
   const method = given[name];
   if (typeof method !== 'function') return noop;
   // Four arguments: the widest method's (`recordCommit(type, result, elapsed, path)`).
-  return (a, b, c, d) => {
+  return (first, second, third, fourth) => {
     try {
-      return method.call(given, a, b, c, d);
+      return method.call(given, first, second, third, fourth);
     } catch {
       // A writer that throws records nothing; the write goes on.
       return undefined;
@@ -167,8 +167,8 @@ const contain = (given) => {
     withSpan(name, attributes, fn) {
       // 0: not run, 1: returned `value`, 2: threw `failure`.
       let state = 0;
-      let value;
-      let failure;
+      let value = undefined;
+      let failure = null;
       const once = (handle) => {
         if (state === 0) {
           try {
@@ -224,16 +224,16 @@ const traced = (otel, name, attributes, task, after) =>
   });
 
 module.exports = {
-  writerOf,
-  isWriter,
-  contained,
-  METHODS,
-  traced,
-  now,
-  DISABLED,
-  SCOPE_NAME,
   SPAN_STATUS_ERROR,
+  SCOPE_NAME,
   IDENTITY_KEYS,
   hasMethod,
   noop,
+  now,
+  DISABLED,
+  isWriter,
+  METHODS,
+  contained,
+  writerOf,
+  traced,
 };

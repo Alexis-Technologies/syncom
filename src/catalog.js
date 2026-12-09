@@ -1,7 +1,7 @@
 'use strict';
 
 const { fsiNamespace } = require('./engine.js');
-const { SortedIndex, rankOf, compare, beforePosition } = require('./sorted.js');
+const { SortedIndex, rankOf, compare, isBeforePosition } = require('./sorted.js');
 
 // The record catalog: every live record's id, collection and indexed field
 // values, in memory, so `list()`, `hasRecord()` and a query by an indexed
@@ -58,8 +58,9 @@ const valueOf = (data, path) => {
   if (isObject(data) && Object.hasOwn(data, path)) return data[path];
   const parts = partsOf(path);
   let value = data;
+  // Own keys only: `{ constructor: { $exists: true } }` once matched every record through the prototype.
   for (let i = 0; i < parts.length; i++) {
-    if (!isObject(value)) return undefined;
+    if (!isObject(value) || !Object.hasOwn(value, parts[i])) return undefined;
     value = value[parts[i]];
   }
   return value;
@@ -76,7 +77,9 @@ const canonical = (value) => {
   }
   if (!isObject(value)) return value;
   const out = Object.create(null);
-  for (const key of Object.keys(value).sort()) out[key] = canonical(value[key]);
+  const keys = Object.keys(value);
+  keys.sort();
+  for (let i = 0; i < keys.length; i++) out[keys[i]] = canonical(value[keys[i]]);
   return out;
 };
 
@@ -85,7 +88,9 @@ const canonical = (value) => {
 const meet = (result, found) => {
   if (result === null) return found;
   const next = new Set();
-  for (const id of result) if (found.has(id)) next.add(id);
+  for (const id of result) {
+    if (found.has(id)) next.add(id);
+  }
   return next;
 };
 
@@ -124,8 +129,11 @@ const textOf = (data, fields) => {
   // down, for a list's elements that carry fields — the strings of its objects.
   const collect = (value, depth) => {
     if (typeof value === 'string') parts.push(value);
-    else if (depth > 0 && Array.isArray(value)) for (let j = 0; j < value.length; j++) collect(value[j], depth - 1);
-    else if (depth > 0 && isObject(value)) for (const key of Object.keys(value)) collect(value[key], depth - 1);
+    else if (depth > 0 && Array.isArray(value)) {
+      for (let j = 0; j < value.length; j++) collect(value[j], depth - 1);
+    } else if (depth > 0 && isObject(value)) {
+      for (const key of Object.keys(value)) collect(value[key], depth - 1);
+    }
   };
   for (let i = 0; i < fields.length; i++) collect(valueOf(data, fields[i]), 4);
   return parts.join(' ');
@@ -167,7 +175,9 @@ const post = (map, value, id, fn) => {
 // `index` ones and every field of a unique key), the unique keys, the search fields.
 const defOf = (def) => {
   const fields = new Set(def.index);
-  for (const key of def.unique) for (const field of key) fields.add(field);
+  for (const key of def.unique) {
+    for (const field of key) fields.add(field);
+  }
   const search = def.search ?? [];
   // The sorted keys kept: the declared indexes (singles as one-field keys), each with its name.
   let indexes = def.indexes ?? null;
@@ -187,38 +197,42 @@ const defOf = (def) => {
 const MAX_ENTRIES = 64;
 const keysOf = (fields, index) => {
   let tuples = [[]];
-  let multi = false;
-  let overflow = false;
+  let isMulti = false;
+  let hasOverflow = false;
   for (let i = 0; i < index.length; i++) {
     const value = valueOf(fields, index[i]);
-    const array = Array.isArray(value) && value.length > 0;
-    const elements = array && tuples.length * value.length <= MAX_ENTRIES ? value : null;
-    if (array && elements === null) overflow = true;
+    const isNonEmptyArray = Array.isArray(value) && value.length > 0;
+    const elements = isNonEmptyArray && tuples.length * value.length <= MAX_ENTRIES ? value : null;
+    if (isNonEmptyArray && elements === null) hasOverflow = true;
     const next = [];
-    for (let t = 0; t < tuples.length; t++) {
-      if (elements === null) next.push(tuples[t].concat([value]));
+    for (let j = 0; j < tuples.length; j++) {
+      if (elements === null) next.push(tuples[j].concat([value]));
       else {
-        multi = true;
-        for (let e = 0; e < elements.length; e++) next.push(tuples[t].concat([elements[e]]));
+        isMulti = true;
+        for (let k = 0; k < elements.length; k++) next.push(tuples[j].concat([elements[k]]));
       }
     }
     tuples = next;
   }
-  return { tuples, multi, overflow };
+  return { tuples, multi: isMulti, overflow: hasOverflow };
 };
 
 // The entries of `id` taken out of a bulk build's queue (a row removed before the build).
 const unqueue = (pending, id) => {
-  for (let i = pending.length - 1; i >= 0; i--) if (pending[i].id === id) pending.splice(i, 1);
+  for (let i = pending.length - 1; i >= 0; i--) {
+    if (pending[i].id === id) pending.splice(i, 1);
+  }
 };
 
 // Whether two indexed values are one: the same, or objects with one canonical text.
-const sameValue = (x, y) =>
+const isSameValue = (x, y) =>
   x === y || (typeof x === 'object' && typeof y === 'object' && x !== null && y !== null && keyOf(x) === keyOf(y));
 
 // Whether a key (a field list) names a field among `changed`.
 const touches = (fields, changed) => {
-  for (let i = 0; i < fields.length; i++) if (changed.has(fields[i])) return true;
+  for (let i = 0; i < fields.length; i++) {
+    if (changed.has(fields[i])) return true;
+  }
   return false;
 };
 
@@ -263,13 +277,13 @@ class Catalog {
   // the cap (keyed whole), `pending` the entries a bulk build sorts once.
   #keyed = new Map();
   // A bulk build under way (a load, a definition, an adoption): the sorted indexes' entries wait for one sort.
-  #bulk = false;
+  #isBulk = false;
   #watchers = new Map();
   #dirty = 0;
   // The rows put since the last save, by id (null: removed), and whether the
   // rows store holds this catalog's rows already — what a row store writes.
   #changed = new Map();
-  #loaded = false;
+  #isLoaded = false;
   #sorted = null;
   #sortedIds = new Map();
   // A collection's sealed records by type — a Set, kept by every insert and remove of a sealed row — and the sorted
@@ -299,7 +313,11 @@ class Catalog {
     this.#store = store ?? (rows === null ? fsiNamespace(fsi, `${path}/index`) : null);
     this.#text = text;
     this.#logger = logger;
-    for (const [name, def] of entities) this.#defs.set(name, defOf(def));
+    for (const entry of entities) {
+      const name = entry[0];
+      const def = entry[1];
+      this.#defs.set(name, defOf(def));
+    }
     this.#rekey();
   }
 
@@ -307,7 +325,11 @@ class Catalog {
   // collections, their indexes, unique keys and search fields.
   #rekey() {
     const shape = [];
-    for (const [name, def] of this.#defs) shape.push([name, def.index, def.indexes, def.unique, def.search]);
+    for (const entry of this.#defs) {
+      const name = entry[0];
+      const def = entry[1];
+      shape.push([name, def.index, def.indexes, def.unique, def.search]);
+    }
     // The format rides in the key: rows saved in another shape are not reused, by a file or a row store.
     this.#indexKey = keyOf([FORMAT, shape]);
   }
@@ -331,7 +353,7 @@ class Catalog {
    * (keyed whole) come last, every scan: the predicate decides.
    */
   scan(type, plan, after = null) {
-    const { index, prefix, range, desc } = plan;
+    const { index, prefix, range, desc: isDescending } = plan;
     const held = this.#keyed.get(type)?.get(index.join(','));
     if (held === undefined) return { next: () => null, sorted: true, estimate: 0 };
     if (plan.in !== undefined && plan.in !== null) return this.#scanIn(type, plan, after, held);
@@ -346,35 +368,35 @@ class Catalog {
       edges.upper === null
         ? sorted.seek(prefix, k, null, false)
         : sorted.seek(prefix.concat([edges.upper.value]), k + 1, null, !edges.upper.inclusive);
-    const exact = held.multi === 0 && held.overflow.size === 0;
+    const isExact = held.multi === 0 && held.overflow.size === 0;
     let startAt = null;
-    if (after !== null && exact) {
+    if (after !== null && isExact) {
       // The first entry past the edge. Forward, the scan begins there; backward, the rest of the edge's group
       // (the ids above the edge's) comes first, then the groups below it — or, the edge last of its group, the
       // groups below alone.
       const probe = prefix.concat(after.keys);
       const past = sorted.seek(probe, probe.length, after.id, false);
-      if (!desc) {
-        if (beforePosition(from, past)) from = past;
-      } else if (beforePosition(past, to) && sorted.holds(past, probe, probe.length)) startAt = past;
+      if (!isDescending) {
+        if (isBeforePosition(from, past)) from = past;
+      } else if (isBeforePosition(past, to) && sorted.holds(past, probe, probe.length)) startAt = past;
       else {
         const group = sorted.seek(probe, probe.length, null, true);
-        if (beforePosition(group, to)) to = group;
+        if (isBeforePosition(group, to)) to = group;
       }
     }
     const estimate = Math.max(0, sorted.ordinal(to) - sorted.ordinal(from));
-    const iterator = sorted.iterate(from, to, desc, startAt);
+    const iterator = sorted.iterate(from, to, isDescending, startAt);
     // An array keyed per element lists a row once per element in range, and a row keyed whole may lie in the
     // range as well: each id once.
-    const seen = exact ? null : new Set();
-    const overflow = exact ? null : [...held.overflow];
-    let o = 0;
+    const seen = isExact ? null : new Set();
+    const overflow = isExact ? null : [...held.overflow];
+    let overflowIndex = 0;
     const next = () => {
       for (;;) {
         let id = iterator.next();
         if (id === null) {
-          if (overflow === null || o >= overflow.length) return null;
-          id = overflow[o++];
+          if (overflow === null || overflowIndex >= overflow.length) return null;
+          id = overflow[overflowIndex++];
         }
         if (seen !== null) {
           if (seen.has(id)) continue;
@@ -383,31 +405,31 @@ class Catalog {
         return id;
       }
     };
-    return { next, sorted: exact, estimate };
+    return { next, sorted: isExact, estimate };
   }
 
   // A `$in` on the field after the prefix: one sub-scan per value, in key order (the values descending for
   // `desc`), concatenated. A page's edge falls in one of them — the value its first key holds — the values before
   // it are skipped whole, the ones after come whole.
   #scanIn(type, plan, after, held) {
-    const { index, prefix, range, desc } = plan;
-    const values = plan.in.values.slice().sort(compare);
-    if (desc) values.reverse();
+    const { index, prefix, range, desc: isDescending } = plan;
+    const values = plan.in.values.toSorted(compare);
+    if (isDescending) values.reverse();
     const parts = [];
     let estimate = 0;
     for (let i = 0; i < values.length; i++) {
       let edge = null;
       if (after !== null) {
         const order = compare(values[i], after.keys[0]);
-        if (desc ? order > 0 : order < 0) continue;
+        if (isDescending ? order > 0 : order < 0) continue;
         if (order === 0) edge = { keys: after.keys.slice(1), id: after.id };
       }
-      const part = this.scan(type, { index, prefix: prefix.concat([values[i]]), range, desc }, edge);
+      const part = this.scan(type, { index, prefix: prefix.concat([values[i]]), range, desc: isDescending }, edge);
       estimate += part.estimate;
       parts.push(part);
     }
-    const exact = held.multi === 0 && held.overflow.size === 0;
-    const seen = exact ? null : new Set();
+    const isExact = held.multi === 0 && held.overflow.size === 0;
+    const seen = isExact ? null : new Set();
     let i = 0;
     const next = () => {
       for (;;) {
@@ -424,7 +446,7 @@ class Catalog {
         return id;
       }
     };
-    return { next, sorted: exact, estimate };
+    return { next, sorted: isExact, estimate };
   }
 
   /** How many entries a plan's scan would walk: a bound on the rows it yields, exact where it comes sorted. */
@@ -448,7 +470,9 @@ class Catalog {
     if (list === undefined) return out;
     for (let i = 0; i < values.length; i++) {
       const held = list.get(keyOf(values[i]));
-      if (held !== undefined) for (const id of held) out.add(id);
+      if (held !== undefined) {
+        for (const id of held) out.add(id);
+      }
     }
     return out;
   }
@@ -467,7 +491,7 @@ class Catalog {
       for (let i = 0; i < def.indexes.length; i++) {
         const key = def.indexes[i];
         const held = { fields: key, sorted: new SortedIndex(key.length), multi: 0, overflow: new Set(), pending: null };
-        if (this.#bulk) held.pending = [];
+        if (this.#isBulk) held.pending = [];
         byIndex.set(key.join(','), held);
       }
       this.#keyed.set(type, byIndex);
@@ -485,24 +509,26 @@ class Catalog {
       if (into) held.overflow.add(id);
       else held.overflow.delete(id);
     }
-    for (let t = 0; t < tuples.length; t++) {
+    for (let i = 0; i < tuples.length; i++) {
       if (!into) {
-        if (!held.sorted.remove(tuples[t], id) && held.pending !== null) unqueue(held.pending, id);
-      } else if (held.pending !== null) held.pending.push({ keys: tuples[t], id });
-      else held.sorted.insert(tuples[t], id);
+        if (!held.sorted.remove(tuples[i], id) && held.pending !== null) unqueue(held.pending, id);
+      } else if (held.pending !== null) held.pending.push({ keys: tuples[i], id });
+      else held.sorted.insert(tuples[i], id);
     }
   }
 
   // A bulk build begun: every sorted index queues what comes until `#endBulk` sorts it once.
   #beginBulk() {
-    this.#bulk = true;
+    this.#isBulk = true;
     for (const byIndex of this.#keyed.values()) {
-      for (const held of byIndex.values()) if (held.pending === null) held.pending = [];
+      for (const held of byIndex.values()) {
+        if (held.pending === null) held.pending = [];
+      }
     }
   }
 
   #endBulk() {
-    this.#bulk = false;
+    this.#isBulk = false;
     for (const byIndex of this.#keyed.values()) {
       for (const held of byIndex.values()) {
         if (held.pending === null) continue;
@@ -537,7 +563,11 @@ class Catalog {
     else this.#defs.set(name, defOf(def));
     if (index === null) this.#text.delete(name);
     else this.#text.set(name, index);
-    for (const [id, pending] of this.#textPending) if (pending.type === name) this.#textPending.delete(id);
+    for (const entry of this.#textPending) {
+      const id = entry[0];
+      const pending = entry[1];
+      if (pending.type === name) this.#textPending.delete(id);
+    }
     // The bare rows back, their sorted indexes built once (the caller indexes the records again).
     this.#beginBulk();
     for (let i = 0; i < ids.length; i++) {
@@ -564,7 +594,9 @@ class Catalog {
 
   #flushText() {
     if (this.#textPending.size === 0) return;
-    for (const [id, { type, text }] of this.#textPending) {
+    for (const entry of this.#textPending) {
+      const id = entry[0];
+      const { type, text } = entry[1];
       const index = this.#text.get(type);
       try {
         if (text === null) index.remove(id);
@@ -623,7 +655,9 @@ class Catalog {
     if (!def) return;
     // The type's structures may be gone already (`define` takes them whole, then the rows).
     const eq = this.#eq.get(row.type);
-    if (eq !== undefined) for (const field of Object.keys(row.fields)) post(eq.get(field), row.fields[field], id, drop);
+    if (eq !== undefined) {
+      for (const field of Object.keys(row.fields)) post(eq.get(field), row.fields[field], id, drop);
+    }
     const unique = this.#unique.get(row.type);
     if (unique !== undefined) {
       for (const key of def.unique) {
@@ -696,11 +730,12 @@ class Catalog {
   put(id, view) {
     const was = this.#rows.get(id);
     const before = was && !was.gone ? was.type : null;
-    const gone = view !== null && view.gone === true;
+    const isGone = view !== null && view.gone === true;
     // A tombstone's view may name no collection (its data is empty): the row keeps the one it had — unless the
     // record was purged, which erases the collection with it.
-    const kept = gone && view.purged !== true && was !== undefined ? was.type : null;
-    const type = view === null ? null : typeof view.type === 'string' ? view.type : kept;
+    const kept = isGone && view.purged !== true && was !== undefined ? was.type : null;
+    let type = null;
+    if (view !== null) type = typeof view.type === 'string' ? view.type : kept;
     // A result of the collection the record was of, or joins, is of before this put — a no-op put too: the record
     // may read as another where the row does not say.
     if (before !== null) this.#bump(before);
@@ -708,11 +743,11 @@ class Catalog {
     let row = null;
     if (view !== null) {
       row = { type, v: view.v ?? null, encrypted: view.encrypted === true, fields: {} };
-      if (gone) {
+      if (isGone) {
         row.gone = true;
         if (Array.isArray(view.deleted)) row.deleted = view.deleted;
       }
-      const def = type === null || gone ? undefined : this.#defs.get(type);
+      const def = type === null || isGone ? undefined : this.#defs.get(type);
       if (def && !row.encrypted) {
         for (const field of def.fields) {
           const value = valueOf(view.data, field);
@@ -733,22 +768,21 @@ class Catalog {
     }
     // A live row of the collection it was of, changed: only what reads a changed field is kept up — the postings,
     // the unique keys and the sorted indexes of those fields; the sorted id lists stay (the id set did not move).
-    const live = was !== undefined && row !== null && !was.gone && !row.gone && !was.encrypted && !row.encrypted;
-    const same = live && type !== null && type === was.type ? this.#defs.get(type) : undefined;
+    const isLiveRow = was !== undefined && row !== null && !was.gone && !row.gone && !was.encrypted && !row.encrypted;
+    const same = isLiveRow && type !== null && type === was.type ? this.#defs.get(type) : undefined;
     if (same !== undefined) {
       this.#update(id, was, row, same);
       this.#dirty++;
       this.#changed.set(id, row);
-      this.#wake(type, true, id, 'update');
-      return;
+      return void this.#wake(type, true, id, 'update');
     }
     this.#remove(id);
     this.#dirty++;
     this.#changed.set(id, row);
     // The collection the record was of hears an update, or its leaving (gone,
     // or of another collection now); the one it joins hears an insert.
-    if (before !== null) this.#wake(before, true, id, !gone && type === before ? 'update' : 'remove');
-    if (!gone && type !== null && type !== before) this.#wake(type, true, id, 'insert');
+    if (before !== null) this.#wake(before, true, id, !isGone && type === before ? 'update' : 'remove');
+    if (!isGone && type !== null && type !== before) this.#wake(type, true, id, 'insert');
     if (row !== null) this.#insert(id, row);
   }
 
@@ -759,9 +793,11 @@ class Catalog {
     this.#rows.set(id, row);
     const changed = new Set();
     for (const field of Object.keys(was.fields)) {
-      if (!sameValue(was.fields[field], row.fields[field])) changed.add(field);
+      if (!isSameValue(was.fields[field], row.fields[field])) changed.add(field);
     }
-    for (const field of Object.keys(row.fields)) if (!Object.hasOwn(was.fields, field)) changed.add(field);
+    for (const field of Object.keys(row.fields)) {
+      if (!Object.hasOwn(was.fields, field)) changed.add(field);
+    }
     const eq = this.#eq.get(row.type);
     for (const field of changed) {
       const list = eq.get(field);
@@ -805,7 +841,11 @@ class Catalog {
 
   /** Every id with a file — live, encrypted or a tombstone — sorted, cached until the next put. */
   all() {
-    this.#sorted ??= [...this.#rows.keys()].sort();
+    if (this.#sorted === null) {
+      const sorted = [...this.#rows.keys()];
+      sorted.sort();
+      this.#sorted = sorted;
+    }
     return this.#sorted;
   }
 
@@ -833,7 +873,10 @@ class Catalog {
 
   #wake(type, changed, id, action) {
     const fns = this.#watchers.get(type);
-    if (fns) for (const fn of [...fns]) fn(changed, id, action);
+    if (!fns) return;
+    // A copy: a watcher may unsubscribe, or subscribe another, while it is called.
+    const called = [...fns];
+    for (const fn of called) fn(changed, id, action);
   }
 
   row(id) {
@@ -849,10 +892,16 @@ class Catalog {
     const key = type === undefined ? ALL : type;
     let sorted = this.#sortedIds.get(key);
     if (sorted !== undefined) return sorted;
-    if (type !== undefined) sorted = [...(this.#byType.get(type) ?? [])].sort();
-    else {
+    if (type !== undefined) {
+      sorted = [...(this.#byType.get(type) ?? [])];
+      sorted.sort();
+    } else {
       sorted = [];
-      for (const [id, row] of this.#rows) if (!row.gone) sorted.push(id);
+      for (const entry of this.#rows) {
+        const id = entry[0];
+        const row = entry[1];
+        if (!row.gone) sorted.push(id);
+      }
       sorted.sort();
     }
     this.#sortedIds.set(key, sorted);
@@ -869,7 +918,8 @@ class Catalog {
     if (set === undefined) return EMPTY;
     let sorted = this.#sealedSorted.get(type);
     if (sorted !== undefined) return sorted;
-    sorted = [...set].sort();
+    sorted = [...set];
+    sorted.sort();
     this.#sealedSorted.set(type, sorted);
     return sorted;
   }
@@ -897,7 +947,9 @@ class Catalog {
   // A fresh Set in the index's order: never the index's own structures.
   #ranked(index, text) {
     const found = new Set();
-    for (const hit of index.query(text)) if (isObject(hit) && typeof hit.id === 'string') found.add(hit.id);
+    for (const hit of index.query(text)) {
+      if (isObject(hit) && typeof hit.id === 'string') found.add(hit.id);
+    }
     return found;
   }
 
@@ -907,33 +959,40 @@ class Catalog {
       const condition = query[key];
       if (key === '$and') {
         if (!Array.isArray(condition)) continue;
-        for (const sub of condition) {
-          const found = isObject(sub) && !Array.isArray(sub) ? this.#narrow(eq, sub) : null;
+        for (let i = 0; i < condition.length; i++) {
+          const sub = condition[i];
+          const found = i in condition && isObject(sub) && !Array.isArray(sub) ? this.#narrow(eq, sub) : null;
           if (found !== null) result = meet(result, found);
         }
       } else if (key === '$or') {
-        // One branch that cannot narrow is the whole collection.
+        // One branch that cannot narrow is the whole collection; a hole of the caller's list is no branch, as the
+        // predicate skips it (src/query/cursor.js).
         if (!Array.isArray(condition) || condition.length === 0) continue;
         const union = new Set();
-        let whole = false;
-        for (const sub of condition) {
+        let isWhole = false;
+        for (let i = 0; i < condition.length; i++) {
+          if (!(i in condition)) continue;
+          const sub = condition[i];
           const found = isObject(sub) && !Array.isArray(sub) ? this.#narrow(eq, sub) : null;
           if (found === null) {
-            whole = true;
+            isWhole = true;
             break;
           }
           for (const id of found) union.add(id);
         }
-        if (!whole) result = meet(result, union);
+        if (!isWhole) result = meet(result, union);
       } else if (eq.has(key)) {
-        let values;
+        let values = null;
         if (!isObject(condition) || Array.isArray(condition)) values = [condition];
         else if (Object.hasOwn(condition, '$eq')) values = [condition.$eq];
         else if (Array.isArray(condition.$in)) values = condition.$in;
         else continue;
         const posting = eq.get(key);
         const found = new Set();
-        for (const value of values) for (const id of posting.get(keyOf(value)) ?? []) found.add(id);
+        for (let i = 0; i < values.length; i++) {
+          if (!(i in values)) continue; // a hole of a caller's $in is no value, as the predicate skips it
+          for (const id of posting.get(keyOf(values[i])) ?? []) found.add(id);
+        }
         result = meet(result, found);
       }
       if (result !== null && result.size === 0) break;
@@ -977,10 +1036,12 @@ class Catalog {
 
   /** Takes rows as `rows()` hands them out — a copy of another catalog, under the same definitions. */
   adopt(rows) {
-    this.#loaded = false;
+    this.#isLoaded = false;
     this.#floor = ++this.#generation;
     this.#beginBulk();
-    for (const [id, row] of rows) {
+    for (const entry of rows) {
+      const id = entry[0];
+      const row = entry[1];
       this.#remove(id);
       this.#insert(id, row);
       this.#dirty++;
@@ -1002,21 +1063,27 @@ class Catalog {
     } catch {
       return null;
     }
-    const usable =
+    const isUsable =
       isObject(parsed) &&
       parsed.format === FORMAT &&
       (!strict || parsed.indexes === this.#indexKey) &&
       typeof parsed.stamp === 'string' &&
       Array.isArray(parsed.rows);
-    if (!usable) return null;
+    if (!isUsable) return null;
     this.#beginBulk();
     for (const row of parsed.rows) {
       if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
-      const [id, type, v, encrypted, fields, gone, seventh] = row;
+      const id = row[0];
+      const type = row[1];
+      const version = row[2];
+      const encrypted = row[3];
+      const fields = row[4];
+      const gone = row[5];
+      const seventh = row[6];
       this.#remove(id);
       const loaded = {
         type: typeof type === 'string' ? type : null,
-        v: v ?? null,
+        v: version ?? null,
         encrypted: encrypted === true,
         fields: isObject(fields) ? fields : {},
       };
@@ -1045,14 +1112,16 @@ class Catalog {
     const rows = saved.rows;
     this.#beginBulk();
     for (let i = 0; i < rows.length; i++) {
-      const [id, row] = rows[i];
+      const pair = rows[i];
+      const id = pair[0];
+      const row = pair[1];
       this.#remove(id);
       this.#insert(id, row);
     }
     this.#endBulk();
     this.#dirty = 0;
     this.#changed.clear();
-    this.#loaded = true;
+    this.#isLoaded = true;
     return { stamp: saved.stamp };
   }
 
@@ -1062,18 +1131,24 @@ class Catalog {
       const changed = this.#changed;
       this.#changed = new Map();
       try {
-        await this.#rowStore.save(this.#indexKey, stamp, { all: () => this.rows(), changed, whole: !this.#loaded });
+        await this.#rowStore.save(this.#indexKey, stamp, { all: () => this.rows(), changed, whole: !this.#isLoaded });
       } catch (error) {
         // What this save carried is still to save: back under what changed since.
-        for (const [id, row] of changed) if (!this.#changed.has(id)) this.#changed.set(id, row);
+        for (const entry of changed) {
+          const id = entry[0];
+          const row = entry[1];
+          if (!this.#changed.has(id)) this.#changed.set(id, row);
+        }
         throw error;
       }
-      this.#loaded = true;
+      this.#isLoaded = true;
       this.#dirty -= saved;
       return;
     }
     const rows = [];
-    for (const [id, row] of this.#rows) {
+    for (const entry of this.#rows) {
+      const id = entry[0];
+      const row = entry[1];
       const cells = [id, row.type, row.v, row.encrypted, row.fields];
       if (row.gone) {
         cells.push(true);
@@ -1088,4 +1163,4 @@ class Catalog {
   }
 }
 
-module.exports = { Catalog, valueOf, textOf, isTextIndex, rankOf, compare };
+module.exports = { rankOf, compare, valueOf, textOf, isTextIndex, Catalog };

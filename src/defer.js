@@ -23,7 +23,7 @@ class DeferredWindow {
   #slots = new Map();
   #positions = 0;
   #timer = null;
-  #flushing = false;
+  #isFlushing = false;
   #cost = 0;
 
   /**
@@ -70,9 +70,11 @@ class DeferredWindow {
     if (slot === undefined) this.#slots.set(id, (slot = { entry, positions: [] }));
     else slot.entry = entry;
     if (typeof positions === 'number') slot.positions.push(positions);
-    else for (let i = 0; i < positions.length; i++) slot.positions.push(positions[i]);
+    else {
+      for (let i = 0; i < positions.length; i++) slot.positions.push(positions[i]);
+    }
     this.#positions += typeof positions === 'number' ? 1 : positions.length;
-    if (this.#flushing) return;
+    if (this.#isFlushing) return;
     if (this.#slots.size >= DEFER_RECORDS || this.#positions >= DEFER_POSITIONS) {
       void this.flush().catch(() => {});
       return;
@@ -86,7 +88,7 @@ class DeferredWindow {
       clearTimeout(this.#timer);
       this.#timer = null;
     }
-    this.#flushing = true;
+    this.#isFlushing = true;
     return this.#host.landing(() => this.#land());
   }
 
@@ -98,7 +100,9 @@ class DeferredWindow {
   settle(id, toSeq) {
     const slot = this.#slots.get(id);
     if (slot === undefined) return;
-    for (let i = 0; i < slot.positions.length; i++) if (!(slot.positions[i] <= toSeq)) return;
+    for (let i = 0; i < slot.positions.length; i++) {
+      if (!(slot.positions[i] <= toSeq)) return;
+    }
     this.#slots.delete(id);
     // Its positions wait no more: the count the overflow flush reads goes down with them.
     this.#positions -= slot.positions.length;
@@ -121,14 +125,14 @@ class DeferredWindow {
   async #land() {
     try {
       if (this.#slots.size > 0) {
-        const started = Date.now();
+        const startedMs = Date.now();
         const records = this.#slots.size;
         await this.#landSlots();
-        this.#cost = Date.now() - started;
+        this.#cost = Date.now() - startedMs;
         this.#host.recordFlush(this.#cost, records);
       }
     } finally {
-      this.#flushing = false;
+      this.#isFlushing = false;
       if (this.#slots.size > 0) this.#arm();
     }
   }
@@ -143,7 +147,9 @@ class DeferredWindow {
     const positions = [];
     let from = Infinity;
     let to = -Infinity;
-    for (const [id, slot] of pending) {
+    for (const pair of pending) {
+      const id = pair[0];
+      const slot = pair[1];
       touched.set(id, slot.entry);
       for (const position of slot.positions) {
         positions.push(position);
@@ -158,4 +164,4 @@ class DeferredWindow {
   }
 }
 
-module.exports = { DeferredWindow, DEFER_RECORDS, DEFER_POSITIONS };
+module.exports = { DEFER_RECORDS, DEFER_POSITIONS, DeferredWindow };

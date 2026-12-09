@@ -9,7 +9,7 @@
 // (the validated record folded into a local op, a verdict on a peer's), the
 // catalog's indexes, `schemaInfo` for hello, `migrate()` and `check()`.
 // Without the plugin `createDatabase({ schema })` and `createDatabase({ validator })` are
-// PLUGIN_MISSING, as are `migrate()` and `check()`; records are untyped.
+// ALX_ERR_PLUGIN_MISSING, as are `migrate()` and `check()`; records are untyped.
 // The hook the core takes: `schema` — the normalized definitions plus
 // `view`, the lens as a function (null without migrations or validators to
 // read through), and `load()`, the version file read and written once the
@@ -18,22 +18,24 @@
 
 const { normalizeSchema, defineEntity } = require('./define.js');
 const { createLens } = require('./lens.js');
-const { loadVersion, migrate, check } = require('./api.js');
+const { loadVersion, migrate, migrateRecord, check } = require('./api.js');
 const { ValidationError } = require('../errors.js');
 
 const schema = Object.freeze({
   name: 'schema',
-  setup(ctx) {
-    const { options, logger } = ctx;
+  setup(context) {
+    const { options, logger } = context;
     const given = options.schema ?? null;
     const normalized = normalizeSchema(given, { validator: options.validator });
     const view = given === null ? null : createLens(normalized, logger);
-    const load = () => loadVersion(ctx, normalized);
+    const load = () => loadVersion(context, normalized);
     // A collection defined after the open (`addCollections`): normalized as the schema's were.
     const define = (name, def, names) => defineEntity(name, def, options.validator, names);
-    return { schema: { ...normalized, given, view, load, define } };
+    // A record of an older version that a local write is about to change, migrated first (src/commit.js).
+    const upgrade = given === null ? null : migrateRecord;
+    return { schema: { ...normalized, given, view, load, define, upgrade } };
   },
   methods: { migrate, check },
 });
 
-module.exports = { schema, ValidationError };
+module.exports = { ValidationError, schema };

@@ -19,8 +19,11 @@ const { installMockOpfs } = require('./mock-opfs.js');
 const ROOT = path.join(__dirname, '..', '..');
 const pkg = require('../../package.json');
 
-const installBrowserGlobals = () => {
+// A browser has Web Locks: the halves lock a path through them, as in every browser OPFS runs in (a lock file
+// there would need an exclusive create OPFS lacks). `{ locks: false }` leaves them out.
+const installBrowserGlobals = ({ locks = true } = {}) => {
   const opfs = installMockOpfs();
+  const webLocks = locks ? installMockLocks() : null;
   const prevCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
   Object.defineProperty(globalThis, 'crypto', {
     value: webcrypto,
@@ -35,9 +38,13 @@ const installBrowserGlobals = () => {
     globalThis.atob = (s) => Buffer.from(s, 'base64').toString('latin1');
   }
   const uninstall = () => {
+    webLocks?.uninstall();
     opfs.uninstall();
-    if (prevCrypto) Object.defineProperty(globalThis, 'crypto', prevCrypto);
-    else delete globalThis.crypto;
+    if (prevCrypto) {
+      Object.defineProperty(globalThis, 'crypto', prevCrypto);
+    } else {
+      delete globalThis.crypto;
+    }
   };
   return { opfs, uninstall };
 };
@@ -52,13 +59,17 @@ const installBrowserGlobals = () => {
 // functions), so `installBrowserGlobals()` may come before or after.
 let primed = false;
 const prime = () => {
-  if (primed) return;
+  if (primed) {
+    return;
+  }
   primed = true;
   for (const [from, to] of Object.entries(pkg.browser)) {
     // Only the split leaves are primed; the barrel itself is required LAST,
     // once every twin is in place — requiring it first would load the whole
     // graph with the node halves before the loop reached them.
-    if (!from.startsWith('./src/') || from === './src/index.js') continue;
+    if (!from.startsWith('./src/') || from === './src/index.js') {
+      continue;
+    }
     const nodePath = path.join(ROOT, from);
     if (require.cache[nodePath]) {
       throw new Error(`browser-env: ${from} was loaded before the priming — call prime() before requiring the suite`);
@@ -99,10 +110,20 @@ const requireBrowserAll = () => {
 const installMockLocks = () => {
   const held = new Map();
   const request = async (name, options, callback) => {
-    if (typeof options === 'function') [options, callback] = [{}, options];
+    if (typeof options === 'function') {
+      [options, callback] = [{}, options];
+    }
     while (held.has(name)) {
-      if (options.ifAvailable) return callback(null);
-      await held.get(name);
+      if (options.ifAvailable) {
+        return callback(null);
+      }
+      // A wait ends with its signal, as the platform's: the request rejects with the signal's reason.
+      const signal = options.signal;
+      if (signal?.aborted) throw signal.reason;
+      const aborted = new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      await Promise.race([held.get(name), aborted]);
     }
     let release = null;
     held.set(name, new Promise((resolve) => (release = resolve)));
@@ -113,14 +134,20 @@ const installMockLocks = () => {
       release();
     }
   };
+  const previous = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
   globalThis.navigator.locks = { request, held: () => [...held.keys()] };
   // What tells src/lock.js it is in a browser (Node has navigator.locks too).
   const hadSelf = Object.hasOwn(globalThis, 'self');
-  if (!hadSelf) globalThis.self = globalThis;
+  if (!hadSelf) {
+    globalThis.self = globalThis;
+  }
   return {
     uninstall: () => {
-      delete globalThis.navigator.locks;
-      if (!hadSelf) delete globalThis.self;
+      if (previous === undefined) delete globalThis.navigator.locks;
+      else Object.defineProperty(globalThis.navigator, 'locks', previous);
+      if (!hadSelf) {
+        delete globalThis.self;
+      }
     },
   };
 };

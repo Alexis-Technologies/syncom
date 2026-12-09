@@ -133,10 +133,11 @@ expectError(syncom.createDatabase({ schema: { entities: { P: { index: 'orgId' } 
 expectError(syncom.createDatabase({ schema: { entities: { P: { uniqe: ['slug'] } } } }));
 expectError(syncom.createDatabase({ validator: {} }));
 expectType<Promise<unknown>>(storage.check('Project', { title: 'a' }));
-const validationError = new syncom.ValidationError('Project', [
-  { path: ['title'], message: 'is required', code: 'required' },
-]);
-expectType<'VALIDATION_FAILED'>(validationError.code);
+const validationError = new syncom.ValidationError('Project failed validation at title: is required', {
+  entity: 'Project',
+  issues: [{ path: ['title'], message: 'is required', code: 'required' }],
+});
+expectType<'ALX_ERR_VALIDATION_FAILED'>(validationError.code);
 expectType<string | null>(validationError.entity);
 expectType<syncom.ValidationIssue[]>(validationError.issues);
 expectAssignable<Error>(validationError);
@@ -217,13 +218,15 @@ expectAssignable<syncom.TreeBlock>({ k: 'tree', ts: 1, moves: {} });
 expectError<syncom.TreeBlock>({ ts: 1, moves: {} });
 expectAssignable<syncom.TreeNode[]>([{ id: 'n1', children: [] }]);
 expectAssignable<syncom.FieldKind>('tree');
-expectAssignable<syncom.SyncomErrorCode>('CYCLE');
+expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_CYCLE');
 expectType<Promise<void>>(storage.delete('id', { actor: 'u2' }));
 expectType<Promise<void>>(storage.purge('id', { actor: 'u2' }));
 expectType<Promise<number>>(log.scrub('id'));
 expectType<Promise<number>>(log.scrub(['id', 'other']));
 expectType<true | undefined>(log.held()[0].scrubbed);
 expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'purge', id: 'r' });
+expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 2, ts: 2, type: 'purge', id: 'r', scrubbed: true, withheld: true });
+expectError<syncom.SyncOp>({ origin: 'a', seq: 2, ts: 2, type: 'purge', id: 'r', withheld: false });
 expectType<syncom.ClockStamp | null | undefined>(entry.meta.purged);
 expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'add', id: 'r', key: 't', value: ['x', 1] });
 expectAssignable<syncom.SyncOp>({
@@ -320,6 +323,21 @@ storage.on('change', (op, via) => {
 declare const entry: syncom.Entry;
 const applied = syncom.applyOp(null, { origin: 'a', seq: 1, ts: 1, type: 'set', id: 'r', data: { x: 1 }, v: 2 });
 expectType<number | undefined>(applied.entry.meta.v);
+// The version is a register of its own: the stamp of the `write` or `version` op that decided it rides beside it.
+expectType<syncom.ClockStamp | undefined>(applied.entry.meta.vs);
+expectAssignable<syncom.SyncOp>({
+  origin: 'a',
+  seq: 2,
+  ts: 2,
+  type: 'version',
+  id: 'r',
+  v: 2,
+  value: ['title'],
+  data: { name: 'x' },
+});
+expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 3, ts: 3, type: 'version', id: 'r', v: 2 });
+expectAssignable<syncom.SyncOpType>('version');
+expectError<syncom.SyncOpType>('migrate');
 expectType<syncom.Entry>(applied.entry);
 expectType<boolean>(applied.changed);
 expectType<syncom.Entry | null>(syncom.mergeEntry(entry, null));
@@ -339,6 +357,10 @@ declare const log: syncom.OpLog;
 expectType<syncom.LogEntry[] | null>(log.since(undefined, { scopes: ['*'], limit: 10 }));
 expectType<Promise<syncom.LogEntry[]>>(log.append([]));
 expectAssignable<StorageOptions>({ logger: false, sync: { scope: () => 'docs', retention: { ops: 10 } } });
+// `'all'` keeps every op (src/log.js reads it as no bound).
+expectAssignable<StorageOptions>({ sync: { retention: 'all' } });
+expectAssignable<syncom.OpLogOptions>({ retention: 'all' });
+expectType<Promise<syncom.OpLog>>(new syncom.OpLog('base', { retention: 'all' }));
 expectError(syncom.createDatabase({ sync: { scope: 'docs' } }));
 
 // telemetry — structural, so a real SDK fits without importing @opentelemetry/api.
@@ -360,21 +382,55 @@ declare const telemetryStorage: Database;
 expectType<unknown>(telemetryStorage.telemetry);
 
 // hooks
-const hookError = new syncom.HookError('beforeWrite', new Error('x'));
-expectType<'HOOK_FAILED'>(hookError.code);
+const hookError = new syncom.HookError('The beforeWrite hook failed: x', {
+  hook: 'beforeWrite',
+  cause: new Error('x'),
+});
+expectType<'ALX_ERR_HOOK_FAILED'>(hookError.code);
 expectType<string>(hookError.hook);
 expectType<unknown>(hookError.cause);
 expectAssignable<SyncomError>(hookError);
 expectAssignable<SyncomError>(validationError);
 
 // errors: operational ones carry a code from the union
-const coded = new syncom.SyncomError('NOT_FOUND', 'Record x not found', { cause: new Error('y'), id: 'x' });
+// every class takes (message, options): the code and the fields in the options, as `cause` is
+const coded = new syncom.SyncomError('Record x not found', {
+  code: 'ALX_ERR_NOT_FOUND',
+  cause: new Error('y'),
+  id: 'x',
+});
 expectType<SyncomErrorCode>(coded.code);
 expectAssignable<Error>(coded);
-expectAssignable<SyncomErrorCode>('LOCKED');
-expectAssignable<SyncomErrorCode>('IDENTITY_MISMATCH');
-expectAssignable<SyncomErrorCode>('BAD_SIGNATURE');
-expectAssignable<SyncomErrorCode>('UNSIGNED');
+expectError(new syncom.SyncomError('Record x not found'));
+expectError(new syncom.SyncomError('ALX_ERR_NOT_FOUND', 'Record x not found'));
+expectAssignable<syncom.SyncomErrorOptions>({ code: 'ALX_ERR_CLOSED', path: 'db' });
+expectAssignable<SyncomErrorCode>('ALX_ERR_LOCKED');
+expectAssignable<SyncomErrorCode>('ALX_ERR_BLOB_UPLOAD_FAILED');
+expectAssignable<SyncomErrorCode>('ALX_ERR_IDENTITY_MISMATCH');
+expectAssignable<SyncomErrorCode>('ALX_ERR_BAD_SIGNATURE');
+expectAssignable<SyncomErrorCode>('ALX_ERR_UNSIGNED');
+
+// errors: a wrong argument is an ArgumentError, a value of data a DataError — TypeErrors both, with a code
+const wrong = new syncom.ArgumentError('createDatabase(): path is a string');
+expectAssignable<TypeError>(wrong);
+expectType<'ALX_ERR_INVALID_ARGUMENT'>(wrong.code);
+expectType<'ArgumentError'>(wrong.name);
+const outOfRange = new syncom.ArgumentRangeError('between(): the bounds are not in order');
+expectAssignable<RangeError>(outOfRange);
+expectType<'ALX_ERR_INVALID_ARGUMENT'>(outOfRange.code);
+const badId = new syncom.DataError('Invalid record id', {
+  code: 'ALX_ERR_INVALID_ID',
+  details: { entity: 'Task', field: 'key' },
+});
+expectAssignable<TypeError>(badId);
+expectType<syncom.DataErrorCode>(badId.code);
+expectType<syncom.DataErrorDetails | null>(badId.details);
+expectError(new syncom.DataError('not a data code', { code: 'ALX_ERR_NOT_FOUND' }));
+expectAssignable<syncom.DataErrorOptions>({ code: 'ALX_ERR_NO_CHAIN' });
+expectAssignable<syncom.ErrorCode>('ALX_ERR_INVALID_ARGUMENT');
+expectAssignable<syncom.ErrorCode>('ALX_ERR_INVALID_ID');
+expectAssignable<syncom.ErrorCode>('ALX_ERR_NOT_FOUND');
+expectNotAssignable<syncom.ErrorCode>('NOT_FOUND');
 expectAssignable<StorageOptions>({ sync: { signatures: 'require' } });
 expectAssignable<StorageOptions>({ sync: { signatures: false } });
 expectError(syncom.createDatabase({ sync: { signatures: 'yes' } }));
@@ -392,7 +448,7 @@ expectAssignable<syncom.SyncOp>({
   digest: 'd',
   nonce: 'n',
 });
-expectError(new syncom.SyncomError('NOT_A_CODE', 'x'));
+expectError(new syncom.SyncomError('x', { code: 'NOT_A_CODE' }));
 expectAssignable<Error>(hookError);
 expectAssignable<StorageOptions>({
   hooks: {
@@ -428,6 +484,33 @@ expectError(syncom.createDatabase({ hooks: { beforeWrite: 'x' } }));
 expectError(syncom.createDatabase({ hooks: { beforeWrite: () => 'not an object' } }));
 expectType<Promise<syncom.ApplyRemoteResult>>(storage.applyRemote([], { peer: { url: null, node: 'n' } }));
 storage.applyRemote([]).then((result) => expectType<number>(result.skipped));
+// A link's `send` (presence) is optional; the host's events ride on `on`/`off` beside the link's own.
+declare const someLink: syncom.SyncLink;
+expectType<void | undefined>(someLink.send?.('syncom/presence', { node: 'a' }));
+someLink.on('syncom/revoke', () => {});
+someLink.off('syncom/presence', () => {});
+expectError(someLink.on('message', () => {}));
+// A binary link's streams: one read (`stream`), one written in pieces (`createStream`) — both optional.
+expectType<AsyncIterable<Uint8Array | string> | undefined>(someLink.stream?.('s1'));
+const upload = someLink.createStream?.('syncom/blobPut', 3);
+expectType<syncom.SyncLinkWritable | undefined>(upload);
+if (upload !== undefined) {
+  expectType<Promise<boolean>>(upload.writeAll(new Uint8Array(3)));
+  expectType<Promise<boolean>>(upload.writeAll(new Uint8Array(3), 1024));
+  expectType<boolean>(upload.closed);
+  expectType<string>(upload.id);
+  expectError(upload.write(new Uint8Array(3)));
+  upload.end();
+  upload.terminate();
+}
+expectAssignable<syncom.SyncLink>({
+  call: async () => null,
+  subscribe: () => ({ unsubscribe() {} }),
+  send: (event: string, data: unknown) => void [event, data],
+  on: () => {},
+  off: () => {},
+  close: () => {},
+});
 expectAssignable<StorageOptions>({
   sync: {
     connect: async () => ({}) as syncom.SyncLink,
@@ -454,9 +537,10 @@ storage.once('apply', (batch) => {
   expectType<syncom.SyncOp[]>(batch.ops);
 });
 storage.on('error', (error) => {
-  if (error.code === 'UNPERSISTED') return void expectType<string[]>(error.ids);
-  if (error.code === 'LEASE_LOST' || error.code === 'FOLLOW_LOST') return void expectType<string>(error.path);
-  if (error.code === 'EQUIVOCATION') {
+  if (error.code === 'ALX_ERR_UNPERSISTED') return void expectType<string[]>(error.ids);
+  if (error.code === 'ALX_ERR_LEASE_LOST' || error.code === 'ALX_ERR_FOLLOW_LOST')
+    return void expectType<string>(error.path);
+  if (error.code === 'ALX_ERR_EQUIVOCATION') {
     expectType<'seq' | 'chain'>(error.reason);
     expectType<string>(error.held);
     expectType<string | null>(error.received);
@@ -467,7 +551,7 @@ storage.on('error', (error) => {
   expectType<syncom.ValidationIssue[] | undefined>(error.issues);
   expectType<syncom.RefusalReason | undefined>(error.rejected?.[0]?.reason);
   expectType<number | undefined>(error.count);
-  if (error.code === 'BAD_SIGNATURE' || error.code === 'UNSIGNED') expectType<syncom.SyncOp>(error.op);
+  if (error.code === 'ALX_ERR_BAD_SIGNATURE' || error.code === 'ALX_ERR_UNSIGNED') expectType<syncom.SyncOp>(error.op);
 });
 storage.applyRemote([]).then((result) => {
   expectType<number>(result.unsigned);
@@ -554,9 +638,16 @@ storage.applyRemote([], { bound: ['Doc'] }).then((result) => {
 expectError(storage.applyRemote([], { bound: 'Doc' }));
 storage.on('error', (error) => {
   expectAssignable<SyncomError>(error);
-  if (error.code === 'UNPERSISTED' || error.code === 'EQUIVOCATION') return;
-  if (error.code === 'LEASE_LOST' || error.code === 'FOLLOW_LOST') return;
-  expectType<'OP_REFUSED' | 'OP_INVALID' | 'OP_UNREADABLE' | 'SKEW' | 'BAD_SIGNATURE' | 'UNSIGNED'>(error.code);
+  if (error.code === 'ALX_ERR_UNPERSISTED' || error.code === 'ALX_ERR_EQUIVOCATION') return;
+  if (error.code === 'ALX_ERR_LEASE_LOST' || error.code === 'ALX_ERR_FOLLOW_LOST') return;
+  expectType<
+    | 'ALX_ERR_OP_REFUSED'
+    | 'ALX_ERR_OP_INVALID'
+    | 'ALX_ERR_OP_UNREADABLE'
+    | 'ALX_ERR_SKEW'
+    | 'ALX_ERR_BAD_SIGNATURE'
+    | 'ALX_ERR_UNSIGNED'
+  >(error.code);
   expectType<string>(error.op.origin);
 });
 expectAssignable<Fsi>({
@@ -584,7 +675,7 @@ expectAssignable<StorageOptions>({ chain: false });
 expectError(syncom.createDatabase({ chain: 'no' }));
 expectType<number>(log.seqOf('origin@scope'));
 // The per-stream hash chain: fingerprints, heads, the op's link.
-expectAssignable<SyncomErrorCode>('EQUIVOCATION');
+expectAssignable<SyncomErrorCode>('ALX_ERR_EQUIVOCATION');
 expectType<string | undefined>(log.fingerprintOf('origin@scope', 3));
 expectType<[number, string] | undefined>(log.headOf('origin'));
 log.adoptHeads({ origin: [3, `${'f'.repeat(42)}A`] });
@@ -595,7 +686,7 @@ expectType<string | undefined>(({} as syncom.LogEntry).fp);
 // E5b: introspection
 expectType<syncom.StorageStats>(storage.stats());
 expectType<Promise<{ ops: number; alive: boolean }>>(storage.repair('r1'));
-expectAssignable<SyncomErrorCode>('UNRECOVERABLE');
+expectAssignable<SyncomErrorCode>('ALX_ERR_UNRECOVERABLE');
 expectType<{ entries: syncom.LogEntry[]; last: number | null } | null>(log.read('e.1', { scopes: ['a'], limit: 5 }));
 expectType<syncom.LogEntry[] | null>(log.since('e.1'));
 expectType<syncom.LogEntry[]>(log.entriesOf('r1'));
@@ -627,9 +718,9 @@ storage.on('lease', (event) => {
   expectType<'renewed' | 'late' | 'lost'>(event.state);
   expectType<string>(event.path);
 });
-expectAssignable<syncom.SyncomErrorCode>('READ_ONLY');
-expectAssignable<syncom.SyncomErrorCode>('LEASE_LOST');
-expectAssignable<syncom.SyncomErrorCode>('FOLLOW_LOST');
+expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_READ_ONLY');
+expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_LEASE_LOST');
+expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_FOLLOW_LOST');
 engineDb.changes?.subscribe((message) => expectType<Error | undefined>(message.error));
 expectType<{ tail: string } | null>(storage.stats().chain);
 expectType<{ count: number; corrupt: boolean } | null>(storage.stats().tags);
@@ -665,12 +756,12 @@ expectType<Promise<RecordData | null>>(posts.get('id', { at: 'epoch.5' }));
 expectType<Promise<RecordData | null>>(posts.get('id', { at: { tag: 'v1' } }));
 expectAssignable<syncom.ReadContext>({ id: 'x', at: 'epoch.1' });
 expectAssignable<syncom.ReadContext>({ id: 'x', history: true });
-expectAssignable<syncom.SyncomErrorCode>('HISTORY_GONE');
-expectAssignable<syncom.TypedErrorCode>('INVALID_VERSION');
-expectNotAssignable<syncom.SyncomErrorCode>('INVALID_VERSION');
-expectAssignable<syncom.TypedErrorCode>('PRESENCE_SIZE');
-expectAssignable<syncom.SyncomErrorCode>('TAG_EXISTS');
-expectAssignable<syncom.SyncomErrorCode>('TAG_NOT_FOUND');
+expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_HISTORY_GONE');
+expectAssignable<syncom.DataErrorCode>('ALX_ERR_INVALID_VERSION');
+expectNotAssignable<syncom.SyncomErrorCode>('ALX_ERR_INVALID_VERSION');
+expectAssignable<syncom.DataErrorCode>('ALX_ERR_PRESENCE_SIZE');
+expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_TAG_EXISTS');
+expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_TAG_NOT_FOUND');
 declare const version: syncom.HistoryVersion;
 expectType<string[]>(version.fields);
 expectType<true | undefined>(version.scrubbed);
@@ -766,6 +857,8 @@ storage.on('commit', (event) => {
   expectType<number>(event.seq);
   expectType<Record<string, unknown> | null>(event.before);
   expectType<{ [field: string]: syncom.FieldKind }>(event.kinds);
+  // The kind `before` held a field as, where the op changed it.
+  expectType<{ [field: string]: syncom.FieldKind } | undefined>(event.was);
 });
 expectType<() => void>(log.pin((entry) => entry.seq > 1));
 expectError(log.pin(null));
@@ -774,10 +867,14 @@ expectType<syncom.SyncomCollectionConstructor>(syncom.Database.Collection);
 expectType<number>(storage.listenerCount('change'));
 expectType<(keyof syncom.StorageEvents)[]>(storage.eventNames());
 expectType<Promise<syncom.SyncOp>>(storage.toPromise('change'));
+expectType<Promise<syncom.SyncOp>>(storage.toPromise('change', { signal: AbortSignal.timeout(1000) }));
+expectError(storage.toPromise('change', { signal: 'soon' }));
 storage.clear('change');
 
 // E7a: lock knobs, the listener cap, exclusive create
 expectAssignable<StorageOptions>({ lock: { mode: 'wait', timeout: 5000, poll: 50, staleAfter: 60_000 } });
+expectAssignable<StorageOptions>({ lock: { mode: 'wait', signal: AbortSignal.timeout(5000) } });
+expectError(syncom.createDatabase({ lock: { mode: 'wait', signal: 'soon' } }));
 expectError(syncom.createDatabase({ lock: { mode: 'maybe' } }));
 expectAssignable<StorageOptions>({ maxListeners: 20 });
 expectError(syncom.createDatabase({ maxListeners: 'many' }));
@@ -808,8 +905,8 @@ expectType<number>(typedLog.pins);
 expectType<syncom.ApplyResult>(syncom.applyOp(null, {} as syncom.SyncOp, { pendingMax: 10 }));
 declare const typedStorage: syncom.Database;
 typedStorage.on('error', (error) => {
-  if (error.code === 'UNPERSISTED') expectType<string[]>(error.ids);
-  else if (error.code === 'LEASE_LOST' || error.code === 'FOLLOW_LOST') expectType<string>(error.path);
+  if (error.code === 'ALX_ERR_UNPERSISTED') expectType<string[]>(error.ids);
+  else if (error.code === 'ALX_ERR_LEASE_LOST' || error.code === 'ALX_ERR_FOLLOW_LOST') expectType<string>(error.path);
   else expectType<syncom.SyncOp>(error.op);
 });
 declare const removal: syncom.WriteContext;
@@ -824,6 +921,14 @@ declare const somePlugin: syncom.Plugin<{ fly(): Promise<void> }>;
 const flown = await syncom.createDatabase({ plugins: [somePlugin] });
 expectType<Promise<void>>(flown.fly());
 expectType<Promise<string>>(flown.insert({}));
+// Several plugins: each one's methods are read on its own, so a plugin that adds none keeps the others'.
+declare const bare: syncom.Plugin;
+declare const otherPlugin: syncom.Plugin<{ swim(): Promise<void> }>;
+const mixed = await syncom.createDatabase({ plugins: [bare, somePlugin, otherPlugin] });
+expectType<Promise<void>>(mixed.fly());
+expectType<Promise<void>>(mixed.swim());
+expectType<Promise<void>>((await new syncom.Database({ plugins: [bare, somePlugin] })).fly());
+expectError((await syncom.createDatabase({ plugins: [bare] })).fly());
 
 // E9.3: typed records — from the entity's Standard Schema (`~standard.types`), or from `Schema<Shapes>`.
 interface Post {
@@ -1060,10 +1165,10 @@ storage.document<Post>('id').then((record) => {
   const reference = null as unknown as Reference;
   expectType<string>(reference.id);
   expectType<Promise<syncom.SyncomDocument<RecordData> | null>>(reference.document());
-  const code: syncom.SyncomErrorCode = 'EXISTS';
-  const inTx: syncom.SyncomErrorCode = 'IN_TRANSACTION';
-  expectType<'EXISTS'>(code);
-  expectType<'IN_TRANSACTION'>(inTx);
+  const code: syncom.SyncomErrorCode = 'ALX_ERR_EXISTS';
+  const inTx: syncom.SyncomErrorCode = 'ALX_ERR_IN_TRANSACTION';
+  expectType<'ALX_ERR_EXISTS'>(code);
+  expectType<'ALX_ERR_IN_TRANSACTION'>(inTx);
 }
 
 // The engine contract: an fsi becomes the files engine.
@@ -1082,4 +1187,17 @@ storage.document<Post>('id').then((record) => {
   expectType<syncom.Engine>(viaEngine.engine);
   expectType<Fsi | null>(viaEngine.fsi);
   expectError(syncom.createDatabase({ engine: {} }));
+  // The platform's backend whole: node:fs, its three optional functions there; a files engine built by hand honours
+  // `durable` at open.
+  expectType<Promise<void>>(syncom.defaultFsi.sync('dir', 'file'));
+  expectType<Promise<void>>(syncom.defaultFsi.create('dir', 'file', 'text'));
+  expectType<Promise<void>>(syncom.defaultFsi.append('dir', 'file', 'text'));
+  expectType<Promise<void>>(syncom.defaultFsi.forget('dir'));
+  expectType<Promise<void>>(
+    syncom.defaultFsi.write('dir', 'file', 'text', { atomic: true, durable: true, mode: 0o600 }),
+  );
+  expectError(syncom.defaultFsi.write('dir', 'file', 'text', { durable: 'yes' }));
+  const spied: Fsi = { ...syncom.defaultFsi, sync: async () => {} };
+  expectType<Promise<syncom.EngineDb>>(syncom.filesEngine(spied).open('app', { durable: true }));
+  expectError((syncom.defaultFsi.read = syncom.read));
 }

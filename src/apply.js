@@ -10,14 +10,14 @@
 // what Storage lends its write paths — see Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, latestClock, settleMeta } = require('./ops.js');
+const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
 const { keyScope, opKey } = require('./vector.js');
-const { headerText, scrubOp } = require('./header.js');
+const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
 const { ENTRIES } = require('./symbols.js');
-const { inScope } = require('./scope.js');
+const { isInScope } = require('./scope.js');
 const { traced, now } = require('./telemetry/writer.js');
-const { isPlainObject, VALIDATED, wellFormed, VERDICT } = require('./shape.js');
+const { isPlainObject, VALIDATED, isWellFormed, VERDICT } = require('./shape.js');
 const { SyncomError } = require('./errors.js');
 
 const { OK, FORGED } = VERDICT;
@@ -48,11 +48,14 @@ const VERIFY_CHUNK = 64;
 // of the peer that pushed the page, on a host: the records it may write.
 // `authorize`, on a host: `({ op, peer, current, after }) => boolean`, asked
 // of every op before it is applied — false refuses it (logged skipped and
-// scrubbed, relayed as a no-op, named in `refused` for the pusher).
-const openBatch = (
-  core,
-  { via = null, scopes = null, peer = null, adoptFrom = null, bound = null, authorize = null } = {},
-) => {
+// withheld, relayed as a no-op, named in `refused` for the pusher).
+const openBatch = (core, options = {}) => {
+  const via = options.via ?? null;
+  const scopes = options.scopes ?? null;
+  const peer = options.peer ?? null;
+  const adoptFrom = options.adoptFrom ?? null;
+  const bound = options.bound ?? null;
+  const authorize = options.authorize ?? null;
   const at = Date.now();
   return {
     core,
@@ -96,7 +99,7 @@ const openBatch = (
 
 // One op's verdict, contained: a check that throws — synchronously or not —
 // is a signature that does not check, FORGED for that op alone. A throw out
-// of the page would fail it whole (PAGE_FAILED, then STUCK): one hostile op
+// of the page would fail it whole (ALX_ERR_PAGE_FAILED, then ALX_ERR_STUCK): one hostile op
 // would stop the stream it rides on.
 const verdictOf = async (core, op, signatures) => {
   try {
@@ -129,7 +132,7 @@ const checkPage = async (batch, ops) => {
   const { signatures, core } = batch;
   // No signing plugin: nothing to check against — a peer's signature rides
   // along unread, the 'verify' semantics for an unsigned op.
-  const verifying = signatures !== false && core.verify !== null;
+  const isVerifying = signatures !== false && core.verify !== null;
   const verdicts = [];
   const fps = [];
   const headers = [];
@@ -141,13 +144,13 @@ const checkPage = async (batch, ops) => {
       verdicts.push(OK);
       fps.push(null);
       headers.push(null);
-      if (!wellFormed(op)) continue;
+      if (!isWellFormed(op)) continue;
       const header = headerOf(op);
       if (header === null) continue;
       // The fingerprint at once on both platforms (LOG-12); the header kept for the log line.
       headers[i] = header;
       fps[i] = hashText(header);
-      if (!verifying || (op.sig === undefined && signatures !== 'require')) continue;
+      if (!isVerifying || (op.sig === undefined && signatures !== 'require')) continue;
       pending.push(verdictOf(core, op, signatures).then((verdict) => void (verdicts[i] = verdict)));
     }
     if (pending.length > 0) await Promise.all(pending);
@@ -177,14 +180,14 @@ const reportSignatures = (batch) => {
     const count = batch.forged;
     core.logger.warn({ event: 'sync.op.forged', origin: op.origin, seq: op.seq, count });
     const message = `Op ${op.origin}:${op.seq} does not verify against its origin (${count} in this page)`;
-    core.emit('error', new SyncomError('BAD_SIGNATURE', message, { op, count }));
+    core.emit('error', new SyncomError(message, { code: 'ALX_ERR_BAD_SIGNATURE', op, count }));
   }
   if (batch.unsigned > 0) {
     const op = batch.firstUnsigned;
     const count = batch.unsigned;
     core.logger.warn({ event: 'sync.op.unsigned', origin: op.origin, seq: op.seq, count });
     const message = `Op ${op.origin}:${op.seq} carries no signature; sync.signatures is 'require' (${count} in this page)`;
-    core.emit('error', new SyncomError('UNSIGNED', message, { op, count }));
+    core.emit('error', new SyncomError(message, { code: 'ALX_ERR_UNSIGNED', op, count }));
   }
 };
 
@@ -193,7 +196,9 @@ const reportSignatures = (batch) => {
 // relays — so the metric counts each, and the warn and the `error` event
 // come once per page, with the count and the kinds.
 const onlyKinds = (rejected) => {
-  for (let i = 0; i < rejected.length; i++) if (rejected[i].reason !== 'kind') return false;
+  for (let i = 0; i < rejected.length; i++) {
+    if (rejected[i].reason !== 'kind') return false;
+  }
   return true;
 };
 const refuseKind = (batch, op, rejected) => {
@@ -209,7 +214,7 @@ const reportKinds = (batch) => {
   const kinds = [...names];
   core.logger.warn({ event: 'sync.op.rejected', id: op.id, rejected, count, kinds });
   const message = `Refused ${count} op${count > 1 ? 's' : ''} of a kind this node runs no plugin for (${kinds.join(', ')})`;
-  core.emit('error', new SyncomError('OP_REFUSED', message, { op, rejected, count, kinds }));
+  core.emit('error', new SyncomError(message, { code: 'ALX_ERR_OP_REFUSED', op, rejected, count, kinds }));
 };
 
 // The fingerprint this node holds for the op at `seq` of the stream `key`:
@@ -267,8 +272,8 @@ const adopt = (batch, op) => {
     const seq = op.vector[key];
     if (key === '__proto__' || key === core.nodeId || key.startsWith(own)) continue;
     const scope = keyScope(key);
-    const taken = scope === null || inScope(scope, batch.scopes);
-    if (taken && Number.isSafeInteger(seq) && seq > 0 && seqIn(batch, key) < seq) {
+    const isTaken = scope === null || isInScope(scope, batch.scopes);
+    if (isTaken && Number.isSafeInteger(seq) && seq > 0 && seqIn(batch, key) < seq) {
       vector[key] = seq;
       (batch.adopted ??= {})[key] = seq;
     }
@@ -300,7 +305,7 @@ const reportEquivocations = (batch) => {
     reason === 'chain'
       ? `Op ${op.origin}:${op.seq} does not follow the op this node holds at seq ${op.seq - 1} (${count} in this page)`
       : `Op ${op.origin}:${op.seq} is not the op this node holds at that seq (${count} in this page)`;
-  core.emit('error', new SyncomError('EQUIVOCATION', message, { op, ...fields }));
+  core.emit('error', new SyncomError(message, { code: 'ALX_ERR_EQUIVOCATION', op, ...fields }));
 };
 
 // The newest stamp a merge's meta holds — a peer's whole meta, every stamp
@@ -321,7 +326,7 @@ const skewed = (batch, op, ts) => {
   core.otel.recordMalformed();
   batch.malformed++;
   const message = `Op ${op.origin}:${op.seq} carries a stamp ${ahead} ms ahead of this node (maxSkew ${core.maxSkew})`;
-  core.emit('error', new SyncomError('SKEW', message, { op }));
+  core.emit('error', new SyncomError(message, { code: 'ALX_ERR_SKEW', op }));
   return false;
 };
 
@@ -384,7 +389,7 @@ const currentOf = async (batch, op) => {
     return batch.touched.get(op.id) ?? (await core.current(op.id));
   } catch (error) {
     const message = `Record ${op.id} is unreadable here; op ${op.origin}:${op.seq} skipped`;
-    const reported = new SyncomError('OP_UNREADABLE', message, { cause: error, op });
+    const reported = new SyncomError(message, { code: 'ALX_ERR_OP_UNREADABLE', cause: error, op });
     report(batch, { event: 'sync.op.unreadable', id: op.id, err: error }, 'unreadable', reported);
     skip(batch, op);
     return undefined;
@@ -397,7 +402,7 @@ const dataAfter = (op, current) => {
   const data = current?.data ?? {};
   if (!isPlainObject(op.data)) return data;
   if (op.type === 'write' || op.type === 'merge') return op.data;
-  if (op.type === 'set') return { ...data, ...op.data };
+  if (op.type === 'set' || op.type === 'version') return { ...data, ...op.data };
   return data;
 };
 
@@ -405,15 +410,15 @@ const dataAfter = (op, current) => {
 // op declares is the peer's claim (src/sync/hosting.js holds it to the grant);
 // the record's own, before the op and after it, is what this node's
 // `sync.scope` makes of the data. Outside the grant — or a scope function
-// that throws on it — the op is refused like a forged one: not logged, not
-// relayed, a gap in its stream. Relaying it as skipped would hand the write
-// to every peer of the declared scope.
+// that throws on it — the op is refused as a rule refuses one: logged and
+// relayed withheld (`refuse`), never with its payload, which would hand the
+// write to every peer of the declared scope — and no gap in its stream.
 const outOfBounds = (batch, op, current) => {
   const { core, bound } = batch;
   if (bound === null) return false;
   try {
-    if (current && !inScope(core.scopeOf(op.id, current.data), bound)) return true;
-    return !inScope(core.scopeOf(op.id, dataAfter(op, current)), bound);
+    if (current && !isInScope(core.scopeOf(op.id, current.data), bound)) return true;
+    return !isInScope(core.scopeOf(op.id, dataAfter(op, current)), bound);
   } catch (error) {
     core.logger.warn({ event: 'sync.op.scope', id: op.id, err: error });
     return true;
@@ -463,21 +468,39 @@ const reportLost = (batch, op, entry, lost) => {
 // What a record reads as for a hook: its data while alive, else null.
 const visibleOf = (entry) => (entry && isAlive(entry) ? entry.data : null);
 
-// `authorizeWrite` said no: the op scrubbed, skipped, and reported with the record as it is here.
+// Refused on a host — by its rule (`reason: 'rule'`) or as outside the pusher's scopes (`'scope'`): the op logged as
+// a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its stream goes
+// on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is told by it,
+// never reverted again (the pusher's log may have compacted the op by then). `current` — the record as it is here —
+// for a rule's refusal alone: a record outside the grant is one the pusher may not read. With it `kinds`, its
+// fields that are no registers: a reading does not tell a counter's sum from a number, and the pusher's revert
+// makes each field what it is here.
+const refuse = (batch, op, reason, current) => {
+  withholdOp(op);
+  (batch.stripped ??= new Set()).add(op);
+  skip(batch, op);
+  const actor = typeof op.actor === 'string' ? op.actor : null;
+  const refusal = { origin: op.origin, seq: op.seq, scope: op.scope ?? null, id: op.id, actor, reason };
+  if (current !== undefined) {
+    refusal.current = visibleOf(current);
+    if (refusal.current !== null) {
+      const kinds = kindsOf(current, batch.core.plugins);
+      for (const field of Object.keys(kinds)) {
+        if (kinds[field] !== 'register') (refusal.kinds ??= {})[field] = kinds[field];
+      }
+    }
+  }
+  (batch.refused ??= []).push(refusal);
+};
+
+// `authorizeWrite` said no: refused, reported with the record as it is here.
 const refused = async (batch, op, current) => {
   const { core } = batch;
   const after = applyOp(current, op, core.limits).entry;
   const verdict = await batch.authorize({ op, peer: batch.peer, current: visibleOf(current), after: visibleOf(after) });
   if (verdict !== false) return false;
   core.otel.recordRejected('rule');
-  scrubOp(op);
-  (batch.stripped ??= new Set()).add(op);
-  skip(batch, op);
-  const scope = op.scope ?? null;
-  // The actor rides along: a revert the rule refuses too is told by it, never reverted again (the pusher's log may
-  // have compacted the op by then).
-  const actor = typeof op.actor === 'string' ? op.actor : null;
-  (batch.refused ??= []).push({ origin: op.origin, seq: op.seq, scope, id: op.id, current: visibleOf(current), actor });
+  refuse(batch, op, 'rule', current);
   return true;
 };
 
@@ -487,26 +510,26 @@ const applyOne = async (batch, op) => {
   // From a newer schema version than this node runs: applied as it is
   // (registers are forward-tolerant; the validator does not know the
   // shape), or held in the log until this node runs that version.
-  const ahead = core.version !== null && Number.isInteger(op.v) && op.v > core.version;
+  const isAhead = core.version !== null && Number.isInteger(op.v) && op.v > core.version;
   // Checked before anything else may log the op, a held one included.
   if (batch.bound !== null) {
     const current = await currentOf(batch, op);
     if (current === undefined) return;
     if (outOfBounds(batch, op, current)) {
       batch.outOfScope++;
-      return;
+      return void refuse(batch, op, 'scope');
     }
   }
-  if (ahead && core.ahead === 'hold') {
+  if (isAhead && core.ahead === 'hold') {
     skip(batch, op);
     (batch.held ??= new Map()).set(op, op.v);
-    core.emit('schema', { kind: 'ahead', op, held: true });
-    return;
+    return void core.emit('schema', { kind: 'ahead', op, held: true });
   }
-  // An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host's `authorizeWrite`,
-  // landed on a purged record — is a header alone: logged and relayed as one (skipped, scrubbed), applied
-  // nowhere, a gap for no one. A purge carries nothing a scrub could take: it applies as it is.
-  if (op.scrubbed === true && op.type !== 'purge') {
+  // An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host (its rule, a record
+  // outside the pusher's scopes), landed on a purged record — is a header alone: logged and relayed as one
+  // (skipped, scrubbed), applied nowhere, a gap for no one. A purge carries nothing a scrub could take: its own
+  // scrub applies as it is; a withheld one (refused, or said no to) purges nothing either.
+  if (op.scrubbed === true && (op.type !== 'purge' || op.withheld === true)) {
     // The flag is the peer's word; the payload goes all the same — never logged or relayed with one.
     scrubOp(op);
     (batch.stripped ??= new Set()).add(op);
@@ -519,7 +542,12 @@ const applyOne = async (batch, op) => {
   // it after the append rewrote log files on any peer's say, and the
   // payload went on to every peer this node relays to. A merge is the purge
   // stamp's way across, and a purge has no payload.
-  if (current?.meta?.purged != null && op.type !== 'purge' && op.type !== 'merge') {
+  if (
+    current?.meta?.purged !== undefined &&
+    current.meta.purged !== null &&
+    op.type !== 'purge' &&
+    op.type !== 'merge'
+  ) {
     scrubOp(op);
     (batch.stripped ??= new Set()).add(op);
     return void skip(batch, op);
@@ -530,8 +558,7 @@ const applyOne = async (batch, op) => {
     // applies what this node did not — and no rule is asked of it (a sealed
     // entry has no meta an op could be tried over).
     core.logger.warn({ event: 'sync.op.encrypted', id: op.id });
-    skip(batch, op);
-    return;
+    return void skip(batch, op);
   }
   // The host's rule on what a peer may write, asked before anything else may apply the op: refused, the op is
   // logged as a scrub leaves it — skipped and scrubbed, a no-op for every node behind this one, no gap in its
@@ -552,19 +579,19 @@ const applyOne = async (batch, op) => {
   if (rejected.length > 0) {
     if (onlyKinds(rejected)) refuseKind(batch, op, rejected);
     else {
-      const error = new SyncomError('OP_REFUSED', `Refused op on ${op.id}`, { op, rejected });
+      const error = new SyncomError(`Refused op on ${op.id}`, { code: 'ALX_ERR_OP_REFUSED', op, rejected });
       report(batch, { event: 'sync.op.rejected', id: op.id, rejected }, rejected[0].reason, error);
     }
   }
   // Invalid under this node's schema: skipped like a beforeApply `false` —
   // logged, relayed, replay-safe — and reported.
-  const invalid = changed && !ahead ? await core.invalid(op, entry) : null;
+  const invalid = changed && !isAhead ? await core.invalid(op, entry) : null;
   if (invalid) {
-    const error = new SyncomError('OP_INVALID', `Invalid op on ${op.id}`, { op, ...invalid });
+    const error = new SyncomError(`Invalid op on ${op.id}`, { code: 'ALX_ERR_OP_INVALID', op, ...invalid });
     report(batch, { event: 'sync.op.invalid', id: op.id, ...invalid }, 'validation', error);
     return void skip(batch, op);
   }
-  if (ahead) core.emit('schema', { kind: 'ahead', op, held: false });
+  if (isAhead) core.emit('schema', { kind: 'ahead', op, held: false });
   accept(batch, op);
   core.otel.recordLag(op.ts);
   // A purge, and anything that lands on a purged record, is scrubbed from
@@ -602,13 +629,13 @@ const persist = async (batch) => {
   const first = entries[0].seq;
   const last = entries[entries.length - 1].seq;
   if (batch.adopted) await core.log.advance(batch.adopted);
-  let landed = true;
+  let hasLanded = true;
   if (touched.size > 0) {
-    landed = await core.persist(touched, first, last);
+    hasLanded = await core.persist(touched, first, last);
     core.saveCatalog();
   }
   // Unapplied, a batch whose records did not land is replayed at the next open.
-  if (landed) core.log.applied(first, last);
+  if (hasLanded) core.log.applied(first, last);
   if (batch.purged) {
     // The purged ids together: every log file holding one of them rewritten once.
     const purged = [];
@@ -624,7 +651,9 @@ const announce = async (batch, result) => {
   try {
     await core.hook('afterApply', { via, peer, ops: accepted, ...result });
   } finally {
-    for (const [id, entry] of touched) {
+    for (const pair of touched) {
+      const id = pair[0];
+      const entry = pair[1];
       core.refresh(id, isAlive(entry) ? entry.data : null, batch.deltas.get(id), null, entry);
     }
     core.emit('apply', { via, peer, ops: accepted, ...result });
@@ -691,7 +720,7 @@ const applyRemote = async (core, ops, options) => {
 
 const tracedApply = async (core, ops, options) => {
   const { otel } = core;
-  const started = now();
+  const startedMs = now();
   let result = null;
   try {
     const attributes = { 'syncom.ops.count': ops.length };
@@ -700,21 +729,21 @@ const tracedApply = async (core, ops, options) => {
       'syncom.apply',
       attributes,
       () => applyRemote(core, ops, options),
-      (r) => ({
-        'syncom.ops.applied': r.applied,
-        'syncom.ops.skipped': r.skipped,
-        'syncom.ops.duplicates': r.duplicates,
-        'syncom.ops.gaps': r.gaps,
-        'syncom.ops.malformed': r.malformed,
-        'syncom.ops.unsigned': r.unsigned,
-        'syncom.ops.forged': r.forged,
-        'syncom.ops.out_of_scope': r.outOfScope,
-        'syncom.ops.equivocations': r.equivocations,
+      (counts) => ({
+        'syncom.ops.applied': counts.applied,
+        'syncom.ops.skipped': counts.skipped,
+        'syncom.ops.duplicates': counts.duplicates,
+        'syncom.ops.gaps': counts.gaps,
+        'syncom.ops.malformed': counts.malformed,
+        'syncom.ops.unsigned': counts.unsigned,
+        'syncom.ops.forged': counts.forged,
+        'syncom.ops.out_of_scope': counts.outOfScope,
+        'syncom.ops.equivocations': counts.equivocations,
       }),
     );
     return result;
   } finally {
-    otel.recordApply(result ?? NOTHING, now() - started);
+    otel.recordApply(result ?? NOTHING, now() - startedMs);
   }
 };
 
@@ -724,4 +753,4 @@ const applyBatch = (core, ops, options = {}) => {
   return tracedApply(core, ops, options);
 };
 
-module.exports = { applyBatch, checkPage };
+module.exports = { checkPage, applyBatch };
