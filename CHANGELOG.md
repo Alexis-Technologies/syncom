@@ -2953,6 +2953,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The S3 blobs store is tested through the real AWS SDK against a real S3 API.** `tests/s3.service.test.js` runs
+  the contract suite of a blobs store, the absences and the refusal, a body in the network's own chunks, a list of
+  1001 objects over two pages and a database's attachments end to end — when `S3_BUCKET` is set (`S3_ENDPOINT`,
+  `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`). CI starts the Versity S3 Gateway (`versity/versitygw`,
+  pinned, over a directory) for it in the `test` job: an S3 API that checks signatures. MinIO was the plan; its
+  image was refused by Docker Hub and by Quay. The thresholds are met without the service: the store's own tests
+  run over the SDK in memory.
 - **The suite and the examples run on wrpc 3.1.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the
   two wrpc test files and every example of `docs/examples/` pass unchanged — the adapter requires nothing of wrpc,
   and nothing here read an error's `name`, a 2.x string code or an async `verifyClient`, which 3.0 changed. What the
