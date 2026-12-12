@@ -159,6 +159,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `TypeError`; the list the digests alone), keeps the engine's name, and removes the store's blobs before the
   engine's database. `memoryBlobs()` is the store in memory; `Blobs`, `BlobStore` and `BlobsEngine` are the types.
   The door of every store moved from `src/blobs.js` to `src/blobs/door.js`.
+- **`atRest(store)` seals a blobs store of its own, and `rotateAtRest` takes `wrap`.** A store given to `atRest`
+  comes back with every blob sealed at the place the engine wrapper seals an engine's own, so the two compose either
+  way round and open each other's bytes. It is what the files engine beside a store needs: `atRest(fsi)` seals what
+  the backend holds, the store is not the backend's, and without `atRest(store)` its blobs would lie in the clear.
+  `rotateAtRest(…, { wrap })` lays the caller's wrapper over the sealed source and target before the copy
+  (`wrap(engine, side)`, `side` `'from'` or `'to'`), so a store composed outside the sealed engine goes to the new
+  path under the new key. The `/encryption` budget is 11.05 KB (it was 10.8; 11.013 KB measured, 219 bytes of it)
+  and `/all` 189.9 KB (it was 189.7; 189.897 KB measured): the encryption block is one of `/all`'s.
 
 - **Connectors: `@alexify/syncom/connector`.** `replicate(db, { name, collection, pull, push })` keeps one
   collection in step with a backend of its own through two handlers: `pull(checkpoint, batchSize)` — the

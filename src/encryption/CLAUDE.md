@@ -6,14 +6,16 @@ Encrypted records are local. The rules of the core — the op model, the write p
 
 ```
 src/encryption/encryption.js  @alexify/syncom/encryption — the sealing plugin (encrypted: true) over src/encryption/{rsa,rsa.browser}.js,
-                          and atRest(fsi | engine, …), the AES-256-GCM wrapper of a backend or an engine (the cipher, createCipher:
-                          seal/open for text, sealBytes/openBytes for a blob); rotateAtRest(engine | { fsi, filesEngine }, { path, from,
-                          to, into }) — the at-rest key rotated by a copy (engines/copy.js), the source fenced with moved.json (ALX_ERR_MOVED)
+                          and atRest(fsi | engine | store, …), the AES-256-GCM wrapper of a backend, an engine or a blobs store of
+                          its own (the cipher, createCipher: seal/open for text, sealBytes/openBytes for a blob); rotateAtRest(engine |
+                          { fsi, filesEngine }, { path, from, to, into, wrap }) — the at-rest key rotated by a copy (engines/copy.js),
+                          the source fenced with moved.json (ALX_ERR_MOVED)
 src/encryption/at-rest-engine.js  atRestEngine(engine, cipher): the engine contract over an engine, every value a ciphertext bound to
                           its place — records as text, pieces, copies, kv, the log's entries and index (its floor in the clear);
                           indexes off; a blob's bytes sealed as bytes (iv ‖ ciphertext) at the blob's place (the digest a name, in
-                          the clear; a cipher of text alone seals them as base64 text); estimate passed through; the files engine
-                          refused (wrap its backend) — requires engine.js, blobs/door.js, errors.js, crypto/pem.js only
+                          the clear; a cipher of text alone seals them as base64 text) — sealedBlobs, a store of its own sealed by the
+                          same function; estimate passed through; the files engine refused (wrap its backend) — requires engine.js,
+                          blobs/door.js, errors.js, crypto/pem.js only
 ```
 
 ## Rules
@@ -48,3 +50,13 @@ src/encryption/at-rest-engine.js  atRestEngine(engine, cipher): the engine contr
   the leftovers away first; the same engine and path is refused (a TypeError), as `copyEngine` refuses a target that
   is its source; `moved.json` and `copy.json` are never copied. A sealed record's pair (`encrypted: true`, the `keys/`
   namespace) is not rotated: a new pair is a new node.
+- **A blobs store of its own is sealed as an engine's own is — and has to be asked.** `atRest(store)` answers a
+  store whose every keyspace is `sealedBlobs` over the store's: the function the engine wrapper lays over an
+  engine's own blobs, the same place (`<n>:<path>/blobs/<digest>`), so `atRest(blobsEngine(E, S))` and
+  `blobsEngine(E, atRest(S))` keep the same bytes and each opens what the other sealed. The order is the caller's:
+  the wrapper outside seals everything, records and blobs; inside, each side is sealed by its own `atRest` or not at
+  all. The files engine is the case that bites — it is sealed at its BACKEND, a store beside it is no part of the
+  backend, and `blobsEngine(filesEngine(atRest(fsi)), store)` keeps every blob in the clear until the store is
+  `atRest(store)` too. A rotation meets the same seam: `rotateAtRest` copies through the engine it is given, so a
+  store the caller composed outside the sealed engine is named with `wrap(engine, side)` — laid over the source
+  (`'from'`) and the target (`'to'`) before the copy — or the copy carries no blob of it to the new path.

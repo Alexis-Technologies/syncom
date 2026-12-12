@@ -10,11 +10,11 @@
 // two paths shared, each of them would take the other's. `open` makes no round trip: a database is opened to be
 // probed, dropped and copied too. A store has no `capabilities`: that is what tells it from an engine, which has
 // the same `name`, `open` and `remove`.
-// `blobsDoor` is what the wrapper (./engine.js) lays over the blobs a store answered: every key a digest and every
-// blob a Uint8Array within the cap before the store sees them (./door.js), and the list the digests alone, in
-// order — a bucket's prefix may hold what is none of a database's. Requires door.js and argument-errors.js only.
+// A store checks no key and no blob: the wrapper (./engine.js) is the door of whatever store it is given. The
+// at-rest wrapper of the encryption subpath tells a store by its `open` and checks the rest by hand rather than
+// require this module: nothing of this zone rides in a database that only seals a record.
+// Requires argument-errors.js only.
 
-const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 const STORE_METHODS = ['open', 'remove'];
@@ -53,25 +53,4 @@ const checkBlobs = (blobs, label) => {
   return blobs;
 };
 
-// The door over a store's blobs: what `db.blobs` is under the wrapper.
-const blobsDoor = (blobs) =>
-  Object.freeze({
-    get: async (digest) => blobs.get(checkDigest(digest, 'blobs.get')),
-    has: async (digest) => blobs.has(checkDigest(digest, 'blobs.has')),
-    list: async () => {
-      const listed = await blobs.list();
-      const digests = [];
-      for (let i = 0; i < listed.length; i++) {
-        if (isDigest(listed[i])) digests.push(listed[i]);
-      }
-      digests.sort();
-      return digests;
-    },
-    put: async (digest, bytes) => {
-      checkDigest(digest, 'blobs.put');
-      return blobs.put(digest, checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES));
-    },
-    remove: async (digest) => blobs.remove(checkDigest(digest, 'blobs.remove')),
-  });
-
-module.exports = { isBlobStore, checkBlobStore, checkBlobs, blobsDoor };
+module.exports = { isBlobStore, checkBlobStore, checkBlobs };

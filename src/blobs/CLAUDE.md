@@ -11,11 +11,12 @@ src/blobs/door.js         the door of every blobs store: MAX_BLOB_BYTES (64 MiB,
                           (a Uint8Array within the cap, ALX_ERR_BLOB_TOO_LARGE past it) — the engines', attachments' and fetchBlob's;
                           apart from engine.js, which every block bundles — requires argument-errors.js only
 src/blobs/store.js        the contract of a separate store — isBlobStore, checkBlobStore (a name, open(path), remove(path), and no
-                          capabilities: an engine has those), checkBlobs (what open answered: the five functions) — and blobsDoor, what
-                          the wrapper lays over a store's blobs — requires door.js, argument-errors.js only
+                          capabilities: an engine has those), checkBlobs (what open answered: the five functions) —
+                          requires argument-errors.js only
 src/blobs/engine.js       blobsEngine(engine, store): the engine contract with `db.blobs` the store's keyspace of the database's path
-                          behind the door, `capabilities.blobs` true, the engine's name kept, remove(path) the store's first —
-                          requires engine.js, store.js, argument-errors.js only
+                          behind blobsDoor (the wrapper's own: a digest, a Uint8Array within the cap, the list the digests alone),
+                          `capabilities.blobs` true, the engine's name kept, remove(path) the store's first —
+                          requires engine.js, door.js, store.js, argument-errors.js only
 src/blobs/memory.js       memoryBlobs(): the store in memory, a Map of digests to bytes a path; `paths`, `size(path)` — no requires
 ```
 
@@ -55,3 +56,8 @@ src/blobs/memory.js       memoryBlobs(): the store in memory, a Map of digests t
   wrapper do. A member added to the engine contract is added in all three, or a wrapped database loses it silently.
   The engine's own blobs store, where it has one, is left unread: what it held before the wrapper is not the wrapped
   database's, and a move is a copy (`copyEngine`: both ends through the contract).
+- **Nothing outside this zone requires the contract's checks to tell a store.** `atRest(store)` of the encryption
+  subpath tells a store from a backend by its `open` and checks its `name` and `remove` by hand
+  (src/encryption/encryption.js `atRestStore`): the encryption block is one of `/all`'s, and a require of this zone
+  there was 250 bytes in every bundle that seals a record (measured). A member added to the store's contract is
+  added to that check too.

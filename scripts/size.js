@@ -592,7 +592,9 @@ const ENTRIES = [
   // private fields, which a minifier keeps) (189.633 KB measured). 189.65, raised by measure.
   // 189.7 with `peers()` telling `bootstrapping`, what `settle()` waits out (a CI fix, 2026-11-29) (189.650 KB
   // measured, a byte past 189.65). 189.7, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.7 },
+  // 189.9 with atRest over a blobs store of its own and rotateAtRest's `wrap`, which the encryption block carries
+  // (2026-12-12) (189.897 KB measured, 253 B of it). 189.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -712,7 +714,10 @@ const ENTRIES = [
     // 10.8 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
     // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (10.795 KB measured). 10.8,
     // raised by measure.
-    budget: 10.8,
+    // 11.013 (10.799 before) with atRest over a blobs store of its own — the sealing of a store's keyspace — and
+    // rotateAtRest's `wrap` (2026-12-12; 481 B as first written, 219 B once a store is told from a backend by its
+    // `open` and checked by hand, nothing of the blobs zone required). 11.05, raised by measure.
+    budget: 11.05,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).

@@ -56,6 +56,29 @@ const placeOf = (path) => {
   };
 };
 
+// A blobs store with its bytes sealed: iv ‖ ciphertext at the blob's place — `<n>:<path>/blobs/<digest>`, the size
+// its own; the digest stays a name. A blob that is not the key's — another key, never sealed, moved from another
+// place — is ALX_ERR_DECRYPT_FAILED `key`. What the engine wrapper below lays over an engine's own store, and
+// `atRest(store)` over a store of its own (src/blobs): the same place either way, so the same bytes.
+const sealedBlobs = (blobs, path, sealBytes, openBytes) => {
+  const blobKey = placeOf(path).blob;
+  return {
+    get: async (digest) => {
+      const stored = await blobs.get(checkDigest(digest, 'blobs.get'));
+      if (stored === null) return null;
+      return openBytes(blobKey(digest), stored);
+    },
+    has: async (digest) => blobs.has(checkDigest(digest, 'blobs.has')),
+    list: () => blobs.list(),
+    put: async (digest, bytes) => {
+      checkDigest(digest, 'blobs.put');
+      checkBlobBytes(bytes, 'blobs.put');
+      return blobs.put(digest, await sealBytes(blobKey(digest), bytes));
+    },
+    remove: async (digest) => blobs.remove(checkDigest(digest, 'blobs.remove')),
+  };
+};
+
 /**
  * An engine whose every value is encrypted at rest under one key —
  * `atRest(engine, options)` from the encryption subpath makes one with the
@@ -90,7 +113,6 @@ const atRestEngine = (engine, cipher) => {
       copy: copyKey,
       kv: kvKey,
       log: logKey,
-      blob: blobKey,
       index: INDEX,
     } = placeOf(db.path);
     const kv = {
@@ -317,25 +339,7 @@ const atRestEngine = (engine, cipher) => {
     const wrapped = { path: db.path, capabilities, kv, records, pieces, copies, log, write, close: () => db.close() };
     if (db.changes !== undefined) wrapped.changes = db.changes;
     if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
-    if (db.blobs !== undefined) {
-      // An attachment's bytes: sealed as bytes at the blob's place (iv ‖ ciphertext, the size its own); the digest
-      // stays a name. A blob that is not the key's — another key, never sealed — is ALX_ERR_DECRYPT_FAILED `key`.
-      wrapped.blobs = {
-        get: async (digest) => {
-          const stored = await db.blobs.get(checkDigest(digest, 'blobs.get'));
-          if (stored === null) return null;
-          return openBytes(blobKey(digest), stored);
-        },
-        has: async (digest) => db.blobs.has(checkDigest(digest, 'blobs.has')),
-        list: () => db.blobs.list(),
-        put: async (digest, bytes) => {
-          checkDigest(digest, 'blobs.put');
-          checkBlobBytes(bytes, 'blobs.put');
-          return db.blobs.put(digest, await sealBytes(blobKey(digest), bytes));
-        },
-        remove: async (digest) => db.blobs.remove(checkDigest(digest, 'blobs.remove')),
-      };
-    }
+    if (db.blobs !== undefined) wrapped.blobs = sealedBlobs(db.blobs, db.path, sealBytes, openBytes);
     if (typeof db.lock === 'function') wrapped.lock = (options) => db.lock(options);
     return Object.freeze(wrapped);
   };
@@ -353,4 +357,4 @@ const atRestEngine = (engine, cipher) => {
   return Object.freeze(engineAtRest);
 };
 
-module.exports = { atRestEngine };
+module.exports = { sealedBlobs, atRestEngine };

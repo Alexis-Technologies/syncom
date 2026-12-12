@@ -9,11 +9,13 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const syncom = require('../src/all/all.js');
-const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
+const { blobsEngine, memoryBlobs, isBlobStore } = require('../src/blobs/blobs.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { idbEngine } = require('../src/idb/idb.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
-const { atRest } = require('../src/encryption/encryption.js');
+const { atRest, rotateAtRest } = require('../src/encryption/encryption.js');
+const { memory } = require('../src/memory/memory.js');
+const { filesEngine } = require('../src/files/files.js');
 const { copyEngine, serveEngine, remoteEngine } = require('../src/engines/engines.js');
 const { openShared } = require('../src/shared/shared.js');
 const { branch, drop } = require('../src/branch/branch.js');
@@ -27,6 +29,7 @@ const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { runEngineTests } = require('./suites/engine.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 require('./utils/quiet-sqlite.js');
 const { sqliteEngine } = require('../src/sqlite/sqlite.js');
@@ -355,5 +358,127 @@ describe('every path to a blob, over a store of its own', () => {
     same(await (await openStore.open('half')).get(digest), plain);
     assert.strictEqual((await (await inner.open('half')).records.raw(other)).includes('a sealed record'), false);
     same((await halfSealed.attachments.get(other, 'a.txt')).bytes, plain);
+  });
+
+  it('should seal a store’s blobs under atRest(store), at the place the engine wrapper seals them: the files engine beside a store keeps no blob in the clear', async (t2) => {
+    const plain = bytesOf('sealed in the store');
+    const digest = await hashBytes(plain);
+    // The files engine is sealed at its backend, and its backend is not the store: its blobs lie there in the clear.
+    const clear = memoryBlobs();
+    const bare = await openOver(t2, blobsEngine(filesEngine(atRest(memory(), { key: KEY })), clear), 'files');
+    const bareId = await bare.insert({ title: 'files beside a store' });
+    await bare.attachments.put(bareId, 'a.txt', plain);
+    same(await (await clear.open('files')).get(digest), plain);
+    await bare.close();
+    // atRest(store) seals them: iv ‖ ciphertext, 28 more, under the plain digest.
+    const held = memoryBlobs();
+    const sealing = atRest(held, { key: KEY });
+    assert.strictEqual(sealing.name, 'at-rest:memory');
+    assert.strictEqual(isBlobStore(sealing), true);
+    assert.strictEqual(Object.isFrozen(sealing), true);
+    const db = await openOver(t2, blobsEngine(filesEngine(atRest(memory(), { key: KEY })), sealing), 'files');
+    const id = await db.insert({ title: 'files beside a sealed store' });
+    await db.attachments.put(id, 'a.txt', plain);
+    const stored = await (await held.open('files')).get(digest);
+    assert.strictEqual(stored.length, plain.length + 28);
+    same((await db.attachments.get(id, 'a.txt')).bytes, plain);
+    assert.deepStrictEqual(await db[DB].blobs.list(), [digest]);
+    assert.strictEqual(await db[DB].blobs.has(digest), true);
+    // The place is the engine wrapper's: what atRest(blobsEngine(E, S)) sealed, atRest(S) opens at the same path.
+    const shared = memoryBlobs();
+    const outer = await openOver(t2, atRest(blobsEngine(syncom.memoryEngine(), shared), { key: KEY }), 'same');
+    const outerId = await outer.insert({ title: 'sealed by the engine wrapper' });
+    await outer.attachments.put(outerId, 'a.txt', plain);
+    await outer.close();
+    same(await (await atRest(shared, { key: KEY }).open('same')).get(digest), plain);
+    assert.strictEqual(await (await atRest(shared, { key: KEY }).open('same')).get('f'.repeat(64)), null);
+    // Another key, or the same bytes moved to another path's keyspace, do not open.
+    const otherKey = atRest(shared, { key: new Uint8Array(32).fill(8) });
+    await assert.rejects(async () => (await otherKey.open('same')).get(digest), { code: 'ALX_ERR_DECRYPT_FAILED' });
+    await (await shared.open('moved')).put(digest, await (await shared.open('same')).get(digest));
+    await assert.rejects(async () => (await atRest(shared, { key: KEY }).open('moved')).get(digest), {
+      code: 'ALX_ERR_DECRYPT_FAILED',
+    });
+    // A key that is no digest and a blob past the plain cap stop at the sealed store's own door.
+    const sealedBlobs = await atRest(shared, { key: KEY }).open('same');
+    await assert.rejects(() => sealedBlobs.put('x', plain), INVALID_ARGUMENT);
+    await assert.rejects(() => sealedBlobs.get('x'), INVALID_ARGUMENT);
+    await assert.rejects(() => sealedBlobs.has('x'), INVALID_ARGUMENT);
+    await assert.rejects(() => sealedBlobs.remove('x'), INVALID_ARGUMENT);
+    await sealedBlobs.remove(digest);
+    assert.strictEqual(shared.size('same'), 0);
+    // The rest of the store is the store's: its removal, its close, its destroy and a keyspace's close.
+    const closed = [];
+    const closing = {
+      name: 'closing',
+      open: async (path) => ({ ...(await shared.open(path)), close: async () => void closed.push('blobs') }),
+      remove: async (path) => void closed.push(`remove ${path}`),
+      close: async () => void closed.push('store'),
+      destroy: async () => void closed.push('destroy'),
+    };
+    const wrapped = atRest(closing, { key: KEY });
+    await (await wrapped.open('same')).close();
+    await wrapped.remove('same');
+    await wrapped.close();
+    await wrapped.destroy();
+    assert.deepStrictEqual(closed, ['blobs', 'remove same', 'store', 'destroy']);
+    assert.strictEqual(typeof atRest(memoryBlobs(), { key: KEY }).close, 'undefined');
+    // What has `open` is taken for a store, and held to the rest of one.
+    assert.throws(() => atRest({ open: async () => ({}) }, { key: KEY }), INVALID_ARGUMENT);
+    assert.throws(() => atRest({ name: '', open() {}, remove() {} }, { key: KEY }), INVALID_ARGUMENT);
+    assert.throws(() => atRest({ name: 'half', open() {} }, { key: KEY }), INVALID_ARGUMENT);
+    assert.strictEqual(typeof (await atRest(memoryBlobs(), { key: KEY }).open('p')).close, 'undefined');
+  });
+
+  it('should carry a store’s blobs to the new path when the at-rest key is rotated with wrap, sealed under the new key', async (t2) => {
+    const plain = bytesOf('rotated with its store');
+    const digest = await hashBytes(plain);
+    const from = { key: KEY };
+    const to = { key: new Uint8Array(32).fill(9) };
+    const store = memoryBlobs();
+    const inner = syncom.memoryEngine();
+    // A database sealed at rest whose blobs lie, sealed, in a store of their own.
+    const engineOf = (options) => blobsEngine(atRest(inner, options), atRest(store, options));
+    const db = await openOver(t2, engineOf(from), 'old');
+    const id = await db.insert({ title: 'rotated' });
+    await db.attachments.put(id, 'a.txt', plain);
+    await db.close();
+    const sides = [];
+    const counts = await rotateAtRest(inner, {
+      path: 'old',
+      from,
+      to,
+      into: { path: 'new' },
+      wrap: (engine, side) => {
+        sides.push(side);
+        return blobsEngine(engine, atRest(store, side === 'from' ? from : to));
+      },
+    });
+    assert.deepStrictEqual(sides, ['from', 'to']);
+    assert.strictEqual(counts.blobs, 1);
+    assert.strictEqual(store.size('new'), 1);
+    const rotated = await openOver(t2, engineOf(to), 'new');
+    same((await rotated.attachments.get(id, 'a.txt')).bytes, plain);
+    // Sealed under the new key at the new place: the old key opens nothing there.
+    await assert.rejects(async () => (await atRest(store, from).open('new')).get(digest), {
+      code: 'ALX_ERR_DECRYPT_FAILED',
+    });
+    // The source is fenced, as after any rotation, and its blobs are still its keyspace's until it is dropped.
+    await assert.rejects(() => openOver(t2, engineOf(from), 'old'), { code: 'ALX_ERR_MOVED' });
+    assert.strictEqual(store.size('old'), 1);
+    // Without wrap the copy knows of no store: nothing of it reaches the new path.
+    const alone = memoryBlobs();
+    const aloneInner = syncom.memoryEngine();
+    const first = await openOver(t2, blobsEngine(atRest(aloneInner, from), atRest(alone, from)), 'old');
+    const firstId = await first.insert({ title: 'rotated without its store' });
+    await first.attachments.put(firstId, 'a.txt', plain);
+    await first.close();
+    const without = await rotateAtRest(aloneInner, { path: 'old', from, to, into: { path: 'new' } });
+    assert.strictEqual(without.blobs, 0);
+    assert.strictEqual(alone.size('new'), 0);
+    await assert.rejects(
+      () => rotateAtRest(inner, { path: 'new', from: to, to: from, into: { path: 'next' }, wrap: 'a store' }),
+      INVALID_ARGUMENT,
+    );
   });
 });

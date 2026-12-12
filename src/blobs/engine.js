@@ -11,11 +11,36 @@
 // store's blobs FIRST and the engine's database after: cut short, the database is still there to be removed again —
 // the other way round nothing would say that blobs were left. The engine's own blobs store, where it has one, is
 // left unread: what it held before the wrapper is not the wrapped database's (`copyEngine` moves it).
-// Requires engine.js, store.js and argument-errors.js only.
+// `blobsDoor` is what the wrapper lays over the blobs a store answered: every key a digest and every blob a
+// Uint8Array within the cap before the store sees them (./door.js), and the list the digests alone, in order — a
+// bucket's prefix may hold what is none of a database's.
+// Requires engine.js, door.js, store.js and argument-errors.js only.
 
 const { checkEngine, checkEngineDb, capabilitiesOf } = require('../engine.js');
-const { checkBlobStore, checkBlobs, blobsDoor } = require('./store.js');
+const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
+const { checkBlobStore, checkBlobs } = require('./store.js');
 const { ArgumentError } = require('../argument-errors.js');
+
+// The door over a store's blobs: what `db.blobs` is under the wrapper.
+const blobsDoor = (blobs) =>
+  Object.freeze({
+    get: async (digest) => blobs.get(checkDigest(digest, 'blobs.get')),
+    has: async (digest) => blobs.has(checkDigest(digest, 'blobs.has')),
+    list: async () => {
+      const listed = await blobs.list();
+      const digests = [];
+      for (let i = 0; i < listed.length; i++) {
+        if (isDigest(listed[i])) digests.push(listed[i]);
+      }
+      digests.sort();
+      return digests;
+    },
+    put: async (digest, bytes) => {
+      checkDigest(digest, 'blobs.put');
+      return blobs.put(digest, checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES));
+    },
+    remove: async (digest) => blobs.remove(checkDigest(digest, 'blobs.remove')),
+  });
 
 // Both closed, each whatever the other did: the first failure is the one thrown.
 const closeBoth = async (closeEngine, closeStore) => {

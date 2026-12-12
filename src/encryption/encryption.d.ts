@@ -10,6 +10,7 @@
 // return promises (encryption.browser.d.ts).
 
 import type { Plugin, Fsi, KeyPair, EngineDb, Engine } from '../../index.js';
+import type { BlobStore } from '../blobs/blobs.js';
 
 export type { Plugin, Fsi, KeyPair };
 
@@ -37,13 +38,21 @@ export declare function atRest(fsi: Fsi, options: AtRestOptions): Fsi;
  * `capabilities.indexes` is false (the core's catalog is saved sealed); the files engine is wrapped at its backend.
  */
 export declare function atRest(engine: Engine, options: AtRestOptions): Engine;
+/**
+ * A blobs store of its own (`@alexify/syncom/blobs`) whose every blob is sealed at rest under one key, at the place
+ * an engine under the wrapper would keep it — give it to `blobsEngine(engine, store)`. What the files engine beside a
+ * store needs: `atRest(fsi)` seals what the backend holds, and the store is not the backend's.
+ */
+export declare function atRest(store: BlobStore, options: AtRestOptions): BlobStore;
 
 /**
  * The at-rest key rotated by a copy: the database at `path`, sealed under `from`, copied whole into `into` (`{ path }`
  * on the same engine or backend, `{ engine }`, `{ fsi }`, or a path with either) sealed under `to` — the same node;
  * never in place. Over a backend (the files engine, wrapped at its backend) give `{ fsi, filesEngine }`: the files
  * engine's factory, `filesEngine` of the main entry. The source is then fenced (`moved.json`): `createDatabase` there
- * is `ALX_ERR_MOVED` until `dropDatabase` takes it. Answers what `copyEngine` answers.
+ * is `ALX_ERR_MOVED` until `dropDatabase` takes it. Answers what `copyEngine` answers. `wrap(engine, side)` answers
+ * the engine the copy reads (`'from'`) or writes (`'to'`) through, laid over the sealed one: a database that keeps
+ * its blobs in a store of their own names it there, and the copy carries them to the new path.
  */
 export declare function rotateAtRest(
   engine: Engine,
@@ -53,6 +62,7 @@ export declare function rotateAtRest(
     to: AtRestOptions;
     into: { path?: string; engine?: Engine };
     batch?: number;
+    wrap?: (engine: Engine, side: 'from' | 'to') => Engine;
   },
 ): Promise<import('../engines/engines.js').CopyEngineResult>;
 export declare function rotateAtRest(
@@ -63,6 +73,7 @@ export declare function rotateAtRest(
     to: AtRestOptions;
     into: { path?: string; fsi?: Fsi };
     batch?: number;
+    wrap?: (engine: Engine, side: 'from' | 'to') => Engine;
   },
 ): Promise<import('../engines/engines.js').CopyEngineResult>;
 export declare function generateKeys(): Promise<KeyPair>;
