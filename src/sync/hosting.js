@@ -26,7 +26,7 @@ const { SIGNER, SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64 } = require('../crypto/pem.js');
 const { streams, sendLater, collect } = require('./chunks.js');
-const { isDigest, MAX_BLOB_BYTES } = require('../blobs.js');
+const { isDigest, MAX_BLOB_BYTES } = require('../blobs/door.js');
 const { ArgumentError } = require('../argument-errors.js');
 const {
   coded,

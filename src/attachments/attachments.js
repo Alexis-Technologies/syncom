@@ -21,11 +21,11 @@
 // one (`validEntry`: a digest, a type, a length within MAX_BLOB_BYTES, an
 // encoding the plugin knows — a peer writes registers too, and a digest is a
 // key of the store): `ALX_ERR_ATTACHMENT_INVALID` from `get`/`has`, skipped by `list`.
-// Requires errors.js, blobs.js, symbols.js, crypto/digest.js only: the id is
+// Requires errors.js, blobs/door.js, symbols.js, crypto/digest.js only: the id is
 // checked where it enters the core (`get`, `update`, `unset`), as every id is.
 
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { isDigest, checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs.js');
+const { isDigest, checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');
 const { SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { traced } = require('../telemetry/writer.js');

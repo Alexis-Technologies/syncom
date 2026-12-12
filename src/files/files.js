@@ -13,7 +13,7 @@
 
 const { checkFsi, withSync } = require('../backend.js');
 const { capabilitiesOf, checkKvKey, isKvKey, isKvNamespace, unreadableRecord } = require('../engine.js');
-const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
+const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
 const { DIRS, tagDirs } = require('../layout.js');
 const { checkWriteSet } = require('../write-set.js');

@@ -1481,7 +1481,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `'session'` by default; `election: { follower: true }` never leads (the SharedWorker recipe: the worker leads);
   followers run over `shared` engines — never SQLite; the log events are `tabs.*`.
 - **Blobs: a digest at every door, bytes as the register says, the stores' promises, `sweep()` (review №7, E7).**
-  `src/blobs.js` holds the one cap (`MAX_BLOB_BYTES`, `ALX_ERR_BLOB_TOO_LARGE`) and the one check (`isDigest`): every
+  `src/blobs/door.js` holds the one cap (`MAX_BLOB_BYTES`, `ALX_ERR_BLOB_TOO_LARGE`) and the one check (`isDigest`): every
   engine's blobs store refuses a key that is no digest, a register is believed only as far as it is one
   (`ALX_ERR_ATTACHMENT_INVALID`), the bytes read are what the register says or `ALX_ERR_BLOB_MISMATCH` (an inflating stops at the
   register's length), a fetched blob is kept once (`sync.blob.keep.failed` where the store refuses). SQLite's

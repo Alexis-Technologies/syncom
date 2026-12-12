@@ -13,9 +13,9 @@
 // by a push, and one that fails is logged (`sync.uploads.failed`), never thrown. `waiting` — this node lacks the
 // bytes — is not stored: the blobs store says it again at the first upload after an open. A file of its own, not a
 // field of the node's registry entry (src/sync/registry.js): that one is rewritten at every page received, and a
-// relay may hold a thousand of these for long. Requires blobs.js only.
+// relay may hold a thousand of these for long. Requires blobs/door.js only.
 
-const { isDigest } = require('../blobs.js');
+const { isDigest } = require('../blobs/door.js');
 
 const UPLOADS_FILE = 'uploads.json';
 const UPLOADS_VERSION = 1;

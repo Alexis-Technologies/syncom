@@ -40,7 +40,7 @@ const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../crypto/pem.js');
 const { sendAll, collect } = require('./chunks.js');
-const { isDigest, MAX_BLOB_BYTES } = require('../blobs.js');
+const { isDigest, MAX_BLOB_BYTES } = require('../blobs/door.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
 const MAX_PAGE_RETRIES = 3;

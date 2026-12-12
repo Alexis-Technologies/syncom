@@ -32,7 +32,7 @@
 // port is the platform's (worker_threads, a browser's MessageChannel).
 
 const { checkEngine, checkEngineDb, capabilitiesOf, isKvKey, isKvNamespace } = require('../engine.js');
-const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
+const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { checkWriteSet } = require('../write-set.js');
 const { isRecordId } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');

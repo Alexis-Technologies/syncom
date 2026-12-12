@@ -35,7 +35,7 @@
 // index (`{ p, id: { $gt } }` sorted by `id` over `{ p: 1, id: 1 }`).
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
-const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
+const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
 const { randomText } = require('../random.js');

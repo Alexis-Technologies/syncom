@@ -18,11 +18,11 @@
 // ciphertext at the blob's place, the size its own (a cipher of text alone
 // seals them as base64 text) — and the files engine is not wrapped this way:
 // its journal reads the ops it writes, so it is the backend that is wrapped
-// there — `filesEngine(atRest(fsi))`. Requires engine.js, blobs.js, errors.js
+// there — `filesEngine(atRest(fsi))`. Requires engine.js, blobs/door.js, errors.js
 // and crypto/pem.js only; the cipher is handed in.
 
 const { checkEngine, capabilitiesOf, unreadableRecord } = require('../engine.js');
-const { checkDigest, checkBlobBytes } = require('../blobs.js');
+const { checkDigest, checkBlobBytes } = require('../blobs/door.js');
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 

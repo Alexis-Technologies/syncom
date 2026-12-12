@@ -9,7 +9,7 @@ src/sync/sync.js          @alexify/syncom/sync — the sync plugin: `open(ctx)` 
 src/sync/manager.js       SyncManager — the dialing side; `unit()` delegates to hosting.js
 src/sync/registry.js      NodeRegistry — the dialed nodes on disk (remote/<url>.json), saves coalesced per node — no requires
 src/sync/uploads.js       UploadQueue — the attachments each dialed node waits for the bytes of, on disk (`uploads.json` of the root
-                          kv: `[digest, id, name]` per node, oldest first, MAX_UPLOADS a node), saves coalesced — requires blobs.js only
+                          kv: `[digest, id, name]` per node, oldest first, MAX_UPLOADS a node), saves coalesced — requires blobs/door.js only
 src/sync/hosting.js       createUnit — the hosting side: hello/greet, push and the bytes a push names (blobPut), snapshot, the two feeds
                           (changes, sharedChanges), the presence event and the unit itself; the rules and the reads below
 src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the peer of a call (peerOf: greeted,
@@ -19,7 +19,7 @@ src/sync/rules.js         what the procedures stand on: a refusal on the wire (c
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
                           walkScoped, greeted/ungreet for a hello carried by the call) and blob (blobNamed: served by the record that names
                           it; blobPut's door too; namedBlobs: the registers an op's data names — what a dialer uploads and a forwarding
-                          hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs.js and argument-errors.js only
+                          hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs/door.js and argument-errors.js only
 src/sync/chunks.js        a blob's bytes over a link's stream: streams (a host's client that carries binary streams), sendAll (the
                           transport's own writeAll, wrpc ≥ 3.1, then the end) and collect (the pieces read to the size announced, no
                           further) — both halves use both — no requires

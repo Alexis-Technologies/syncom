@@ -8,7 +8,7 @@ Bytes beside a record: in the engine's blobs store by digest, named on the recor
 src/attachments/attachments.js @alexify/syncom/attachments — attachments({ compression }): the plugin, db.attachments (put, get, has, list, remove)
                           over the engine's blobs store and the record's `_attachments/<name>` register; the bytes fetched through
                           sync.fetchBlob where this node lacks them; prepare() and field() for a follower of /shared; sweep(), the
-                          mark-and-sweep over the store (a span); stats() — requires errors.js, blobs.js, symbols.js, crypto/digest.js, telemetry/writer.js only
+                          mark-and-sweep over the store (a span); stats() — requires errors.js, blobs/door.js, symbols.js, crypto/digest.js, telemetry/writer.js only
 ```
 
 ## Rules
@@ -40,7 +40,7 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
   hash is the digest (`sync.blob.mismatch` otherwise, the next peer asked); the host answers a wrpc stream where
   the connection carries one — the bytes as bytes, in pieces of 64 KiB each written as the transport takes it
   (src/sync/chunks.js; the rule is src/sync/CLAUDE.md's), an empty blob a stream of no bytes — base64 on a text
-  transport (`toBase64` of crypto/pem.js — the one base64), and 404 `BLOB_NOT_FOUND` for what it lacks; a peer's answer past MAX_BLOB_BYTES (64 MiB, `src/blobs.js` — the one cap, every
+  transport (`toBase64` of crypto/pem.js — the one base64), and 404 `BLOB_NOT_FOUND` for what it lacks; a peer's answer past MAX_BLOB_BYTES (64 MiB, `src/blobs/door.js` — the one cap, every
   store's `put` and `attachments.put` refuse past it as `ALX_ERR_BLOB_TOO_LARGE`) is refused. A register is a peer's word:
   `#entry` takes it only where `validEntry` holds (`isDigest` — 64 lowercase hex, never a path: a digest is the files
   engine's file name — a `type`, a safe `length` within the cap, a known `encoding`), `ALX_ERR_ATTACHMENT_INVALID` from

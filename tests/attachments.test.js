@@ -14,7 +14,7 @@ const { atRest } = require('../src/encryption/encryption.js');
 const { copyEngine } = require('../src/engines/copy.js');
 const { DB } = require('../src/symbols.js');
 const { hashBytes } = require('../src/crypto/digest.js');
-const { MAX_BLOB_BYTES } = require('../src/blobs.js');
+const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
 const { memory } = require('../src/memory/memory.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 

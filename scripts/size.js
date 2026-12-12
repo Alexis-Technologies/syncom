@@ -282,7 +282,7 @@ const ENTRIES = [
     entry: 'src/engines/engines.js',
     platform: 'browser',
     // 10.1 with the blobs store proxied and copied (sync-parity plan, S4). 10.5, raised by name.
-    // 10.6 with the blobs' door (src/blobs.js) at the served store and a copy refused into a target without blobs
+    // 10.6 with the blobs' door (src/blobs/door.js) at the served store and a copy refused into a target without blobs
     // (ALX_ERR_BLOBS_UNSUPPORTED; review №7, E7.1/E7.3; 2026-11-07). 11, raised by name.
     // 11.0 (at the line) with the served store taking the seal's bytes past the cap (MAX_STORED_BYTES; review №7, E12;
     // 2026-11-07). 11.25, raised by name.
@@ -537,7 +537,7 @@ const ENTRIES = [
   // name.
   // 178.0 with the hosting side split into hosting.js, rules.js and reads.js (review №7, E11.1; 2026-11-07). 178.5, raised
   // by name.
-  // 174.2 with the blobs' door (src/blobs.js) at every store, the engines' estimate(), isQuotaError's walk of the cause
+  // 174.2 with the blobs' door (src/blobs/door.js) at every store, the engines' estimate(), isQuotaError's walk of the cause
   // (review №7, E7.1–E7.3; 2026-11-07). 174.5, raised by name.
   // 174.8 with the at-rest blobs as bytes, the copy's mark and the moved source's fence (review №7, E7.4; 2026-11-07).
   // 175, raised by name.
@@ -760,7 +760,7 @@ const ENTRIES = [
   // (review №7, E3.4; 2026-11-07). 30, raised by name.
   // 30.3 with prove gating the presence, the blob served by record, beforeSend on hosted pages (review №7, E3.5;
   // 2026-11-07). 31, raised by name.
-  // 31.1 with the blobs' door (src/blobs.js) the dialer's fetchBlob checks a digest by (review №7, E7.1 merged;
+  // 31.1 with the blobs' door (src/blobs/door.js) the dialer's fetchBlob checks a digest by (review №7, E7.1 merged;
   // 2026-11-07). 31.5, raised by name.
   // 31.5 (at the line) with proveMessage the protocol's and the blobs' MAX_STORED_BYTES (review №7, E11–E12; 2026-11-07).
   // 31.75, raised by name.

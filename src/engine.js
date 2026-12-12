@@ -52,7 +52,7 @@ const CAPABILITIES = Object.freeze({
   // Several instances may open one database at once (read-only followers).
   shared: false,
   // A `blobs` store for attachments: `get(digest)`, `has`, `list()`, `put(digest, bytes)`, `remove` — bytes by their
-  // SHA-256; every store checks the digest and the bytes at its door (src/blobs.js: checkDigest, checkBlobBytes
+  // SHA-256; every store checks the digest and the bytes at its door (src/blobs/door.js: checkDigest, checkBlobBytes
   // within MAX_BLOB_BYTES) before the medium sees them.
   blobs: false,
   // The log's medium appends a line to a journal (a file per group otherwise).

@@ -52,7 +52,7 @@ const coded = (message, code, reason) => {
   return error;
 };
 
-// `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it; MAX_BLOB_BYTES, src/blobs.js,
+// `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it; MAX_BLOB_BYTES, src/blobs/door.js,
 // bounds it whatever it says — 413 `BLOB_TOO_LARGE`).
 const LIMIT_KEYS = new Set(['opsPerPush', 'bytesPerPush', 'opsPerSecond', 'rowsPerQuery', 'bytesPerBlob']);
 

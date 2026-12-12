@@ -15,7 +15,7 @@
 // bundles, carries none of it. `checkBlobBytes` takes the caller's `typed`
 // (src/errors.js) for ALX_ERR_BLOB_TOO_LARGE: a size is data. Requires argument-errors.js only.
 
-const { ArgumentError, DataError } = require('./argument-errors.js');
+const { ArgumentError, DataError } = require('../argument-errors.js');
 
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
 // What sealing a blob adds (src/encryption/encryption.js sealBytes: a 12-byte iv, a 16-byte tag).

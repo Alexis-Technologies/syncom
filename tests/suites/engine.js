@@ -8,7 +8,7 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
 const { isEngine, checkEngineDb } = require('../../src/engine.js');
-const { MAX_STORED_BYTES } = require('../../src/blobs.js');
+const { MAX_STORED_BYTES } = require('../../src/blobs/door.js');
 
 const stored = (data, meta = { clock: {}, base: 0, deleted: 0 }, extra = {}) => ({
   data,

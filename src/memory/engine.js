@@ -10,7 +10,7 @@
 // Requires engine.js and errors.js only.
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
-const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
+const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
 const CAPABILITIES = capabilitiesOf({
