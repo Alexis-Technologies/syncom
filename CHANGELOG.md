@@ -1475,6 +1475,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `blob_parts (p, id, n)` the bytes, a mebibyte a row. `blob_parts` is the one table with rowids — measured, 64 MiB
   of parts are read in 12 ms from it against 53 ms `WITHOUT ROWID`, and written a third faster. A file made before
   this is deleted, not upgraded.
+- **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
+  members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
+  checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A
+  database opened `readOnly` reads a blob whole or in pieces and refuses a session and a collect
+  (`ALX_ERR_READ_ONLY`). Budgets, by measure: the main entry 81.5 → 81.55 KB (81.547; 73 B, `readonly.js`), `/all`
+  191.35 → 191.45 (191.418), `/blobs` 2.65 → 5.45 (5.441: about 950 B the door's stream members, about 1 850 B the
+  store in memory over heads and parts).
 - **The MongoDB engine's blobs are heads and parts over two collections.** `blobs` `[p, digest]` holds a head and
   the new `blobParts` `[p, id, n]` the bytes, 4 MiB a document (15 before, under the digest). The head is laid with
   `$setOnInsert`, never over another, and two writers laying one digest's head at once are one of them answered

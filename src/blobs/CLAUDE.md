@@ -16,8 +16,10 @@ src/blobs/store.js        the contract of a separate store — isBlobStore, chec
 src/blobs/engine.js       blobsEngine(engine, store): the engine contract with `db.blobs` the store's keyspace of the database's path
                           behind blobsDoor (the wrapper's own: a digest, a Uint8Array within the cap, the list the digests alone),
                           `capabilities.blobs` true, the engine's name kept, remove(path) the store's first —
-                          requires engine.js, door.js, store.js, argument-errors.js only
-src/blobs/memory.js       memoryBlobs(): the store in memory, a Map of digests to bytes a path; `paths`, `size(path)` — no requires
+                          requires engine.js, door.js, store.js, stream.js, bounds.js,
+                          argument-errors.js only
+src/blobs/memory.js       memoryBlobs(): the store in memory, heads and parts in Maps a path, the stream members over chunked.js;
+                          `paths`, `size(path)` — requires chunked.js only
 src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams), and
                           streamed(blobs): the same members over a keyspace that has the whole ones alone — requires door.js,
                           bounds.js and argument-errors.js only
@@ -52,7 +54,12 @@ src/blobs/pipe.js         keep(blobs, chunks, { digest, length }): a stream coun
   `MAX_STORED_BYTES`) before the store sees them, as each engine's own store does at its own door, and answers the
   list as the digests alone, sorted: a bucket's prefix may hold what is none of a database's, and a sweep removes
   what it is shown. A store checks nothing of this itself; a copy in and a copy out are still the store's to make
-  (`tests/suites/engine.js` holds a wrapped engine to it).
+  (`tests/suites/engine.js` holds a wrapped engine to it). Where the store's keyspace streams, the door hands the
+  stream members on under the same rule (`streamDoor`, `sessionDoor`): a key and a range checked before the store
+  is asked, a session's chunk a Uint8Array, its bytes counted against the STORE's `maxBytes`, a digest at the
+  commit, and nothing after the session is over — not even an abort, which reaches the store once. A keyspace with
+  a part of the stream members is refused at `open`; one with none is handed on whole, and whoever streams asks
+  `streamed()` for the view.
 - **The engine keeps its name.** The core asks the files engine BY NAME — its volume's room
   (src/database.js `quota()`), a served log's seal (src/engines/remote.js), the at-rest wrapper's refusal
   (src/encryption/at-rest-engine.js) — so the wrapper answers `inner.name`, never a name of its own: files beside a

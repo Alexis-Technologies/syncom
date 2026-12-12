@@ -32,8 +32,10 @@ export type BlobsEngine = Engine & { readonly blobStore: BlobStore; close(): Pro
  * `engine` with the blobs of its every database in `store`, and every other byte where the engine keeps it:
  * `capabilities.blobs` is true whatever the engine's own, the engine keeps its `name`, and `remove(path)` takes the
  * store's blobs first. Every key is checked to be a digest and every blob to be a `Uint8Array` within the cap before
- * the store sees them, and the list is the digests alone, in order. An engine wrapped already, or an engine given
- * where the store goes, is a `TypeError`.
+ * the store sees them, and the list is the digests alone, in order. Where the store's keyspace has the stream
+ * members, so has the database's `blobs`, held to the same door: a session's chunks are `Uint8Array`s within the
+ * store's `maxBytes`, its commit names a digest. An engine wrapped already, an engine given where the store goes,
+ * or a keyspace with a part of the stream members, is a `TypeError`.
  */
 export function blobsEngine(engine: Engine, store: BlobStore): BlobsEngine;
 
@@ -48,5 +50,8 @@ export type MemoryBlobs = BlobStore & {
   size(path: string): number;
 };
 
-/** A blobs store in memory: a keyspace a path, every blob a copy in and a copy out; nothing survives the process. */
+/**
+ * A blobs store in memory: a keyspace a path, every blob a copy in and a copy out, the stream members too (parts of
+ * a mebibyte); nothing survives the process.
+ */
 export function memoryBlobs(): MemoryBlobs;

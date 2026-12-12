@@ -13,17 +13,64 @@
 // left unread: what it held before the wrapper is not the wrapped database's (`copyEngine` moves it).
 // `blobsDoor` is what the wrapper lays over the blobs a store answered: every key a digest and every blob a
 // Uint8Array within the cap before the store sees them (./door.js), and the list the digests alone, in order — a
-// bucket's prefix may hold what is none of a database's.
-// Requires engine.js, door.js, store.js and argument-errors.js only.
+// bucket's prefix may hold what is none of a database's. Where the store's keyspace streams (./stream.js), so does
+// the door, and a session is held to the same: every chunk a Uint8Array, no more of them than the store takes for
+// one blob, a digest at the commit, nothing after the session is over.
+// Requires engine.js, door.js, store.js, stream.js, bounds.js and argument-errors.js only.
 
 const { checkEngine, checkEngineDb, capabilitiesOf } = require('../engine.js');
 const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
 const { checkBlobStore, checkBlobs } = require('./store.js');
+const { hasStreams } = require('./stream.js');
+const { rangeOf, tooLarge, sessionOver } = require('./bounds.js');
 const { ArgumentError } = require('../argument-errors.js');
+
+const SESSION = 'blobs.write()';
+
+// The door over a store's session: what a store is spared checking.
+const sessionDoor = (session, maxBytes) => {
+  let size = 0;
+  let isOver = false;
+  return {
+    async write(chunk) {
+      if (isOver) throw sessionOver(SESSION);
+      if (!(chunk instanceof Uint8Array)) throw new ArgumentError(`${SESSION}: a chunk is a Uint8Array`);
+      size += chunk.length;
+      if (size > maxBytes) throw tooLarge(SESSION, size, maxBytes);
+      return session.write(chunk);
+    },
+    async commit(digest) {
+      if (isOver) throw sessionOver(SESSION);
+      checkDigest(digest, SESSION);
+      isOver = true;
+      return session.commit(digest);
+    },
+    async abort() {
+      if (isOver) return undefined;
+      isOver = true;
+      return session.abort();
+    },
+  };
+};
+
+// The stream members of the door, over a store's keyspace that has them.
+const streamDoor = (blobs) => ({
+  maxBytes: blobs.maxBytes,
+  size: async (digest) => blobs.size(checkDigest(digest, 'blobs.size')),
+  read: async (digest, range) => {
+    checkDigest(digest, 'blobs.read');
+    // Held to a range's shape here; where it falls in the blob is the store's to say.
+    rangeOf(range, 0, 'blobs.read()');
+    return blobs.read(digest, range);
+  },
+  write: async (options) => sessionDoor(await blobs.write(options), blobs.maxBytes),
+  collect: async (options) => blobs.collect(options),
+});
 
 // The door over a store's blobs: what `db.blobs` is under the wrapper.
 const blobsDoor = (blobs) =>
   Object.freeze({
+    ...(hasStreams(blobs, 'blobsEngine()') ? streamDoor(blobs) : null),
     get: async (digest) => blobs.get(checkDigest(digest, 'blobs.get')),
     has: async (digest) => blobs.has(checkDigest(digest, 'blobs.has')),
     list: async () => {

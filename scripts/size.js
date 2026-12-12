@@ -240,7 +240,9 @@ const ENTRIES = [
   // raised by measure.
   // 81.5 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
   // private fields, which a minifier keeps) (81.476 KB measured). 81.5, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.5 },
+  // 81.55 with a read-only database reading a blob in pieces: readonly.js hands on a keyspace's size and read and
+  // refuses its sessions (2026-12-12) (81.547 KB measured, 73 B of it). 81.55, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.55 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -265,8 +267,8 @@ const ENTRIES = [
   // 2 was the file store alone. The engine over object stores (src/idb/engine.js: seven stores, key ranges, one transaction per
   // write set, the log's rows, a BroadcastChannel; engines plan, E3). 6, raised by name.
   // 7.6 with the engine's blobs as heads and parts — an eighth store, `blobParts` — so that a blob passes the engine
-  // a part at a time (src/blobs/chunked.js with its sessions, ranges and collect, bounds.js; 2026-12-12) (7.572 KB
-  // measured, 1 636 B of it). 7.6, raised by measure.
+  // a part at a time (src/blobs/chunked.js with its sessions, ranges and collect, bounds.js; 2026-12-12) (7.568 KB
+  // measured, 1 632 B of it). 7.6, raised by measure.
   { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 7.6 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
@@ -307,7 +309,10 @@ const ENTRIES = [
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
   // 2026-12-12). A subpath of its own, not `/engines`: that row is at its line, and a wrapper is no port.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 2.65 },
+  // 5.45 with the stream members: the door hands on a store's size, read, write and collect with its checks (stream.js,
+  // bounds.js: about 950 B), and the store in memory streams — heads and parts over chunked.js, which brings
+  // errors.js and random.js (about 1 850 B) (2026-12-12) (5.441 KB measured). 5.45, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.45 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -604,7 +609,9 @@ const ENTRIES = [
   // 191.35 with the memory engine's blobs as heads and parts: a blob passes it in pieces (src/blobs/chunked.js with
   // its sessions, ranges and collect, bounds.js, random.js; 2026-12-12) (191.348 KB measured, 1 485 B of it). 191.35,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 191.35 },
+  // 191.45 with a read-only database reading a blob in pieces (readonly.js; 2026-12-12) (191.418 KB measured, 72 B of
+  // it). 191.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 191.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

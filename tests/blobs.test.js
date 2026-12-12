@@ -12,6 +12,8 @@ const { memory } = require('../src/memory/memory.js');
 const { filesEngine } = require('../src/files/files.js');
 const { runEngineTests } = require('./suites/engine.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
+const { runBlobStreamTests, bytesOf, pattern } = require('./suites/blobs.js');
+const { hasStreams, streamed } = require('../src/blobs/stream.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 let n = 0;
@@ -30,6 +32,135 @@ describe('a blobs store of its own', () => {
 
   describe('the engine contract over blobsEngine(filesEngine(memory()), memoryBlobs())', () => {
     runEngineTests({ create: () => blobsEngine(filesEngine(memory()), memoryBlobs()), root: vroot });
+  });
+
+  describe('the stream members of a keyspace of memoryBlobs(), in parts of a mebibyte', () => {
+    runBlobStreamTests({ open: async () => memoryBlobs().open(await vroot()), ages: 1024 * 1024 + 1 });
+  });
+
+  describe('the stream members through the door of blobsEngine(memoryEngine(), memoryBlobs())', () => {
+    runBlobStreamTests({
+      open: async () => (await blobsEngine(memoryEngine(), memoryBlobs()).open(await vroot())).blobs,
+      ages: 1024 * 1024 + 1,
+    });
+  });
+
+  it('should lay the door over a store’s stream members: a key, a range, a chunk and a session checked before the store sees them, the cap the store’s', async () => {
+    // A store whose keyspace streams with a cap of ten bytes, recording what reaches it.
+    const inner = await memoryBlobs().open('/held');
+    const reached = [];
+    const session = { aborted: 0, committed: 0 };
+    const store = {
+      name: 'recording',
+      remove: async () => {},
+      open: async () => ({
+        get: inner.get,
+        has: inner.has,
+        list: inner.list,
+        put: inner.put,
+        remove: inner.remove,
+        maxBytes: 10,
+        async size(digest) {
+          reached.push(['size', digest]);
+          return inner.size(digest);
+        },
+        async read(digest, range) {
+          reached.push(['read', digest]);
+          return inner.read(digest, range);
+        },
+        async collect(options) {
+          reached.push(['collect', options]);
+          return 7;
+        },
+        async write(options) {
+          reached.push(['write', options]);
+          const real = await inner.write(options);
+          return {
+            async write(chunk) {
+              reached.push(['chunk', chunk.length]);
+              return real.write(chunk);
+            },
+            async commit(digest) {
+              session.committed++;
+              return real.commit(digest);
+            },
+            async abort() {
+              session.aborted++;
+              return real.abort();
+            },
+          };
+        },
+      }),
+    };
+    const { blobs } = await blobsEngine(memoryEngine(), store).open(await vroot());
+    assert.strictEqual(hasStreams(blobs), true);
+    assert.strictEqual(blobs.maxBytes, 10, 'the cap is the store’s');
+    assert.ok(Object.isFrozen(blobs));
+    for (const call of [
+      () => blobs.size('nope'),
+      () => blobs.read('A'.repeat(64)),
+      () => blobs.read(A, { start: -1 }),
+      () => blobs.read(A, { start: 3, end: 2 }),
+    ]) {
+      await assert.rejects(call, INVALID_ARGUMENT);
+    }
+    assert.deepStrictEqual(reached, [], 'none of them reached the store');
+    const writing = await blobs.write({ digest: A, length: 4 });
+    await assert.rejects(() => writing.write('text'), INVALID_ARGUMENT);
+    await assert.rejects(() => writing.write([1, 2]), INVALID_ARGUMENT);
+    await assert.rejects(() => writing.commit('nope'), INVALID_ARGUMENT);
+    await writing.write(pattern(10));
+    await assert.rejects(() => writing.write(pattern(1)), {
+      name: 'DataError',
+      code: 'ALX_ERR_BLOB_TOO_LARGE',
+      details: { length: 11, max: 10 },
+    });
+    assert.deepStrictEqual(reached, [
+      ['write', { digest: A, length: 4 }],
+      ['chunk', 10],
+    ]);
+    await writing.commit(A);
+    // Over: nothing more reaches the store's session, an abort least of all.
+    await assert.rejects(() => writing.write(pattern(1)), INVALID_ARGUMENT);
+    await assert.rejects(() => writing.commit(A), INVALID_ARGUMENT);
+    await writing.abort();
+    assert.deepStrictEqual(session, { aborted: 0, committed: 1 });
+    assert.strictEqual(await blobs.size(A), 10);
+    assert.deepStrictEqual(await bytesOf(await blobs.read(A, { start: 8 })), [...pattern(10).subarray(8)]);
+    assert.strictEqual(await blobs.collect({ olderThan: 5 }), 7);
+    assert.deepStrictEqual(reached.at(-1), ['collect', { olderThan: 5 }]);
+    // An abort reaches the store once, whatever is called after it.
+    const dropped = await blobs.write();
+    await dropped.write(pattern(2));
+    await dropped.abort();
+    await dropped.abort();
+    await assert.rejects(() => dropped.commit(B), INVALID_ARGUMENT);
+    assert.deepStrictEqual(session, { aborted: 1, committed: 1 });
+  });
+
+  it('should hand on a store’s whole members alone where its keyspace does not stream, and refuse a keyspace with a part of the stream members', async () => {
+    const inner = await memoryBlobs().open('/whole');
+    const whole = { get: inner.get, has: inner.has, list: inner.list, put: inner.put, remove: inner.remove };
+    const plain = { name: 'whole', open: async () => whole, remove: async () => {} };
+    const { blobs } = await blobsEngine(memoryEngine(), plain).open(await vroot());
+    assert.strictEqual(hasStreams(blobs), false);
+    assert.deepStrictEqual(Object.keys(blobs).sort(), ['get', 'has', 'list', 'put', 'remove']);
+    // Whoever streams asks for the view: a session gathered and put whole, through the door.
+    const view = streamed(blobs);
+    const session = await view.write();
+    await session.write(pattern(5));
+    await session.commit(A);
+    assert.deepStrictEqual([...(await inner.get(A))], [...pattern(5)]);
+    const half = {
+      name: 'half',
+      open: async () => ({ ...whole, read: inner.read, maxBytes: 5 }),
+      remove: async () => {},
+    };
+    const elsewhere = await vroot();
+    await assert.rejects(() => blobsEngine(memoryEngine(), half).open(elsewhere), {
+      ...INVALID_ARGUMENT,
+      message: /^blobsEngine\(\): size, read, write, collect and maxBytes come together/,
+    });
   });
 
   it('should tell a blobs store by its name, open and remove — and from an engine by the capabilities it lacks', () => {

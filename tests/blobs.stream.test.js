@@ -10,13 +10,21 @@ const crypto = require('node:crypto');
 const { streamed, hasStreams } = require('../src/blobs/stream.js');
 const { rangeOf } = require('../src/blobs/bounds.js');
 const { keep } = require('../src/blobs/pipe.js');
-const { memoryBlobs } = require('../src/blobs/memory.js');
 const { MAX_STORED_BYTES } = require('../src/blobs/door.js');
 const { runBlobStreamTests, bytesOf } = require('./suites/blobs.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
-let n = 0;
-const whole = async () => await memoryBlobs().open(`/stream-${++n}`);
+// A keyspace with the whole members alone, over a Map: what `streamed()` gives the stream members to.
+const whole = async () => {
+  const held = new Map();
+  return {
+    get: async (digest) => held.get(digest)?.slice() ?? null,
+    has: async (digest) => held.has(digest),
+    list: async () => [...held.keys()].sort(),
+    put: async (digest, bytes) => void held.set(digest, bytes.slice()),
+    remove: async (digest) => void held.delete(digest),
+  };
+};
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const PARTS = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5]), new Uint8Array([6])];
 const BYTES = new Uint8Array([1, 2, 3, 4, 5, 6]);

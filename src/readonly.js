@@ -78,13 +78,22 @@ const readOnlyDb = (db, refuse) => {
   if (db.changes !== undefined) wrapped.changes = db.changes;
   if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
   if (db.blobs !== undefined) {
-    wrapped.blobs = {
+    const blobs = {
       get: (digest) => db.blobs.get(digest),
       has: (digest) => db.blobs.has(digest),
       list: () => db.blobs.list(),
       put: no('blobs.put'),
       remove: no('blobs.remove'),
     };
+    // A keyspace that streams is read in pieces here too; a session and a collect are writes.
+    if (typeof db.blobs.read === 'function') {
+      blobs.maxBytes = db.blobs.maxBytes;
+      blobs.size = (digest) => db.blobs.size(digest);
+      blobs.read = (digest, range) => db.blobs.read(digest, range);
+      blobs.write = no('blobs.write');
+      blobs.collect = no('blobs.collect');
+    }
+    wrapped.blobs = blobs;
   }
   return Object.freeze(wrapped);
 };

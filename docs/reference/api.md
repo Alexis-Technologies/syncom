@@ -1368,7 +1368,7 @@ A node that pushes a register uploads the bytes it holds to the host that took t
 | Export | Notes |
 | --- | --- |
 | `blobsEngine(engine, store)` → an engine with `blobStore` | `engine` with the blobs of its every database kept in `store` and every other byte where the engine keeps it: `capabilities.blobs` true whatever the engine's own, the engine's `name` kept, the engine's own blobs store left unread. Every reader of a blob goes through `db.blobs`, so the attachments plugin, a sync host, a follower, the at-rest and read-only wrappers, a served engine and `copyEngine` reach the store unchanged. A key that is no digest or a blob that is no `Uint8Array` within the cap never reaches the store; `list()` is the digests alone, sorted. `remove(path)` removes the store's blobs first, then the engine's database; `close()` and `destroy()` reach both. What is no engine, no store, an engine where the store goes or an engine wrapped already is a `TypeError` |
-| `memoryBlobs()` → a store | The store in memory: a keyspace for every path, a copy in and a copy out, nothing kept past the process; `paths` (in order) and `size(path)` say what it holds |
+| `memoryBlobs()` → a store | The store in memory: a keyspace for every path, a copy in and a copy out, the [stream members](./engines#the-stream-members) in parts of a mebibyte, nothing kept past the process; `paths` (in order) and `size(path)` say what it holds |
 | `isBlobStore(value)` | Whether `value` has a `name`, `open(path)` and `remove(path)` — and no `capabilities`, which an engine has |
 
 ## S3 (subpath)
