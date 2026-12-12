@@ -69,18 +69,18 @@ follower can also [host other nodes](./server-scaling) when the instances share 
 
 ## Where attachments go
 
-The bytes of [attachments](./attachments) go to the `blobs` collection in parts of 15 MiB, so the 16 MiB limit of
-a MongoDB document does not bound an attachment; the bound is 64 MiB, as on every engine. They are then part of
-the database's volume, its backups and its replication. To keep them out of MongoDB, give them an
-[attachment store](./attachments-store) such as an [S3 bucket](./attachments-s3): the records stay here and the
-`blobs` collection stays empty.
+The bytes of [attachments](./attachments) go to the `blobParts` collection in parts of 4 MiB, under a head in
+`blobs`, so the 16 MiB limit of a MongoDB document does not bound an attachment; the bound is 64 MiB, as on every
+engine. They are then part of the database's volume, its backups and its replication. To keep them out of
+MongoDB, give them an [attachment store](./attachments-store) such as an [S3 bucket](./attachments-s3): the
+records stay here and the two collections stay empty.
 
 ## Limitations
 
 - **Node.js only**, with the official driver 6.0 or later.
 - **Change streams and transactions need a replica set.** A standalone server has neither: no followers, and
   writes that land in order rather than whole.
-- **One MongoDB database per engine.** Every syncom database of the engine shares its eight collections (plus
+- **One MongoDB database per engine.** Every syncom database of the engine shares its nine collections (plus
   `locks`), separated by path. `engine.destroy()` drops the MongoDB database with all of them.
 - **No size report.** `db.quota()` answers nulls: the server's disk is the server's.
 

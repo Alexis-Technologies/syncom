@@ -178,7 +178,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   adds fields to a new object (`ServerSideEncryption`, `StorageClass`). A blob that is not there is `null`/`false`;
   whatever else the service refuses is the new `ALX_ERR_BLOB_STORE_FAILED` (`statusCode`, `reason`, `operation`, `key`,
   `retry`, `attempts`, `cause`); a whole read is bounded by the cap of a blob. Under it a blob is still a whole
-  `Uint8Array` of 64 MiB at most — what MongoDB's own blobs store already took, in parts of 15 MiB: a document's
+  `Uint8Array` of 64 MiB at most — what MongoDB's own blobs store already took, in parts: a document's
   16 MiB never bounded an attachment. The package keywords gain `s3` and `aws`; `@aws-sdk/client-s3` is a
   devDependency, for the types and the tests.
 - **`atRest(store)` seals a blobs store of its own, and `rotateAtRest` takes `wrap`.** A store given to `atRest`
@@ -1475,6 +1475,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `blob_parts (p, id, n)` the bytes, a mebibyte a row. `blob_parts` is the one table with rowids — measured, 64 MiB
   of parts are read in 12 ms from it against 53 ms `WITHOUT ROWID`, and written a third faster. A file made before
   this is deleted, not upgraded.
+- **The MongoDB engine's blobs are heads and parts over two collections.** `blobs` `[p, digest]` holds a head and
+  the new `blobParts` `[p, id, n]` the bytes, 4 MiB a document (15 before, under the digest). The head is laid with
+  `$setOnInsert`, never over another, and two writers laying one digest's head at once are one of them answered
+  "it is there", not a lost lease. Measured against a server, 60 MiB a part a round trip: 4 MiB parts write in 506
+  ms and read in 179, 15 MiB in 479 and 165, 1 MiB in 604 and 192 — a quarter of the memory in hand for 6% of the
+  time. A database made before this is dropped, not migrated.
 - **`src/` follows the conventions of alexiskills 1.1, with no change of behaviour.** Strict comparisons only
   (`== null` became `x === undefined || x === null` at its 10 sites; esbuild folds the pair back); a call followed by
   a bare `return` is `return void call()` (31); no array destructuring (164 sites read by index, 81 of them in

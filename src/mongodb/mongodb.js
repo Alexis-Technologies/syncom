@@ -35,12 +35,12 @@
 // index (`{ p, id: { $gt } }` sorted by `id` over `{ p: 1, id: 1 }`).
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
-const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
+const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
 const { randomText } = require('../random.js');
 
-const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs'];
+const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blobParts'];
 // A lease per database path: `{ _id: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.
 const LOCKS = 'locks';
 const DEFAULT_LEASE = 30_000;
@@ -52,7 +52,8 @@ const INDEXES = {
   log: { p: 1, seq: 1 },
   meta: { p: 1, key: 1 },
   catalog: { p: 1, id: 1 },
-  blobs: { p: 1, digest: 1, n: 1 },
+  blobs: { p: 1, digest: 1 },
+  blobParts: { p: 1, id: 1, n: 1 },
 };
 const DUPLICATE = 11000;
 // A duplicate key as the driver reports it: the code on the error, or on the first write error of a bulk.
@@ -78,9 +79,9 @@ const parsed = (id, text) => {
 
 // The `_id` of a document: its key as JSON, the path first.
 const keyOf = (parts) => JSON.stringify(parts);
-// A blob's part: a document holds 16 MiB at most, so a blob goes in parts of BLOB_CHUNK bytes — `[p, digest, n]`,
-// n ≥ 1 the parts, n = 0 the head `{ parts, length }` written last, so a put cut short leaves no blob.
-const BLOB_CHUNK = 15 * 1024 * 1024;
+// A blob's part: a document of `blobParts`, `[p, id, n]`, under the id its head in `blobs` names. A document holds
+// 16 MiB at most; a part is what a stream of a blob holds in hand at a time.
+const BLOB_PART = 4 * 1024 * 1024;
 // The key back from an `_id`, or null for one that is no key of ours.
 const partsOf = (_id) => {
   if (typeof _id !== 'string' || _id[0] !== '[') return null;
@@ -378,52 +379,57 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         ),
     };
 
-    const blobs = {
-      get: async (digest) => {
-        checkDigest(digest, 'blobs.get');
-        const head = await one(collections.blobs, keyOf([path, digest, 0]), { _id: 0, parts: 1, length: 1 });
-        if (head === null) return null;
-        const docs = await many(
-          collections.blobs,
-          { p: path, digest, n: { $gte: 1 } },
-          { sort: { n: 1 }, projection: { _id: 0, n: 1, b: 1 } },
-        );
-        const out = new Uint8Array(head.length);
-        let at = 0;
-        for (let i = 0; i < docs.length; i++) {
-          const part = bytesOf(docs[i].b);
-          if (part === null || at + part.length > out.length) return null;
-          out.set(part, at);
-          at += part.length;
-        }
-        // Fewer parts than the head names: a blob removed under the read — none.
-        return docs.length === head.parts && at === head.length ? out : null;
-      },
-      has: async (digest) =>
-        (await one(collections.blobs, keyOf([path, checkDigest(digest, 'blobs.has'), 0]), { _id: 1 })) !== null,
-      list: async () =>
-        sorted(await many(collections.blobs, { p: path, n: 0 }, { projection: { _id: 0, digest: 1 } }), 'digest'),
-      put: async (digest, bytes) => {
-        checkDigest(digest, 'blobs.put');
-        const whole = checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES);
-        const ops = [];
-        let part = 0;
-        for (let from = 0; from < whole.length; from += BLOB_CHUNK) {
-          part++;
-          ops.push(
-            put(keyOf([path, digest, part]), { p: path, digest, n: part, b: whole.slice(from, from + BLOB_CHUNK) }),
-          );
-        }
-        ops.push(put(keyOf([path, digest, 0]), { p: path, digest, n: 0, parts: part, length: whole.length }));
-        return fenced((session) => bulk(collections.blobs, ops, session));
-      },
-      remove: async (digest) => {
-        checkDigest(digest, 'blobs.remove');
-        return fenced((session) =>
-          bulk(collections.blobs, [{ deleteMany: { filter: { p: path, digest, ...fence() } } }], session),
-        );
-      },
+    // Attachments' bytes: a head a document of `blobs` by digest, the bytes in documents of `blobParts` under the
+    // head's id (src/blobs/chunked.js), every statement fenced like any other of this handle.
+    const headKey = (digest) => keyOf([path, digest]);
+    const headOf = async (digest) => {
+      const doc = await one(collections.blobs, headKey(digest), { _id: 0, id: 1, size: 1, count: 1 });
+      return doc === null ? null : { id: doc.id, size: doc.size, count: doc.count };
     };
+    const blobs = chunkedBlobs({
+      partSize: BLOB_PART,
+      head: headOf,
+      heads: async () => {
+        const docs = await many(collections.blobs, { p: path }, { projection: { _id: 0, digest: 1, id: 1 } });
+        const named = [];
+        for (let i = 0; i < docs.length; i++) named.push([docs[i].digest, docs[i].id]);
+        return named;
+      },
+      // `$setOnInsert` alone: a head that is there is never written over, whoever laid it and under which lease.
+      putHead: async (digest, head) => {
+        const fields = { p: path, digest, id: head.id, size: head.size, count: head.count, gen };
+        try {
+          return await fenced(async (session) => {
+            const options = session === undefined ? { upsert: true } : { upsert: true, session };
+            const laid = await collections.blobs.updateOne({ _id: headKey(digest) }, { $setOnInsert: fields }, options);
+            return laid.upsertedCount === 1;
+          });
+        } catch (error) {
+          // Two writers laying one digest's head at once: the filter names no generation, so a duplicate here is
+          // the other's head, not a newer lease's.
+          if (error?.code === 'ALX_ERR_LEASE_LOST' && isDuplicate(error.cause)) return false;
+          throw error;
+        }
+      },
+      removeHead: async (digest) => {
+        const head = await headOf(digest);
+        if (head !== null) await fenced((session) => bulk(collections.blobs, [deleteOf(headKey(digest))], session));
+        return head;
+      },
+      part: async (id, index) =>
+        bytesOf((await one(collections.blobParts, keyOf([path, id, index]), { _id: 0, b: 1 }))?.b),
+      putPart: (id, index, bytes) =>
+        fenced((session) =>
+          bulk(collections.blobParts, [put(keyOf([path, id, index]), { p: path, id, n: index, b: bytes })], session),
+        ),
+      removeParts: (id) =>
+        fenced((session) =>
+          bulk(collections.blobParts, [{ deleteMany: { filter: { p: path, id, ...fence() } } }], session),
+        ),
+      // Every id that has a part has a first one.
+      partIds: async () =>
+        sorted(await many(collections.blobParts, { p: path, n: 0 }, { projection: { _id: 0, id: 1 } }), 'id'),
+    });
 
     const meta = async (key) => {
       const doc = await one(collections.meta, keyOf([path, key]), { _id: 0, v: 1 });

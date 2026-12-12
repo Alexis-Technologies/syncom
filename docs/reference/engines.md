@@ -165,8 +165,9 @@ before the record names it, and the same bytes are the same blob. A store need n
 a `put` of one may leave the stored bytes as they are, so that a reader of a blob never has it rewritten under it.
 To replace what a digest holds, remove it first.
 
-The memory, IndexedDB and SQLite engines keep a blob as a head and its bytes in parts of a mebibyte, and have the
-stream members below. The other engines' stores hold a blob whole.
+The memory, IndexedDB, SQLite and MongoDB engines keep a blob as a head and its bytes in parts (a mebibyte; four
+in MongoDB), and have the stream members below. The files engine's store, and a served engine's, hold a blob
+whole.
 
 #### The stream members
 
@@ -412,14 +413,16 @@ given). `engine.close()` closes a connection the engine opened (the next call op
 | `changes` | `true` | The deployment has change streams (a replica set): `db.changes`; `false` for a standalone server |
 
 Node only; the driver is the application's, which connects and closes it (`engine.close()` does nothing,
-`engine.destroy()` drops the MongoDB database). Eight collections, `kv`, `records` (the record's JSON),
+`engine.destroy()` drops the MongoDB database). Nine collections, `kv`, `records` (the record's JSON),
 `pieces`, `copies`, `log` (a document per entry with its group's first and last seq), `meta`, `catalog` (a
-document per record's row) and `blobs`, plus `locks` (a lease document per path). A document's `_id` is its
+document per record's row), `blobs` and `blobParts`, plus `locks` (a lease document per path). A document's `_id` is its
 key as JSON, the key's fields flat beside it over an index per collection. A write set is a bulk write per
 collection, in one session transaction under `transactions: true`, in the files engine's order otherwise with
 every put an upsert; a log group is one ordered bulk write that first wipes every document at or past its
-first seq. A blob is kept in parts of 15 MiB (`[p, digest, n]`), its head (`n: 0`, `parts`, `length`) written
-last, so a put cut short leaves no blob. `db.changes` watches `records` alone, matched to the path on the
+first seq. A blob is a head in `blobs` (`[p, digest]`: the id of its parts, its size, how many parts) and its
+bytes in `blobParts` (`[p, id, n]`), 4 MiB a document, so a document's 16 MiB never bounds a blob. The head is
+laid with `$setOnInsert`, never over another, and last: a put cut short leaves no blob. The blobs store has the
+[stream members](#the-stream-members): a blob passes the engine a part a round trip. `db.changes` watches `records` alone, matched to the path on the
 server, under `fullDocument: 'updateLookup'`; a document carries its writer's token, and what carries this
 instance's is dropped. There is no `estimate()`: `db.quota()` answers nulls. `remove(path)` deletes the path's
 documents and its lease document. The lease is described under
