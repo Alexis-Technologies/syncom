@@ -597,8 +597,8 @@ themselves.
 | `ALX_ERR_TARGET_NOT_EMPTY` | `copyEngine()` (`@alexify/syncom/engines`) when the target engine already holds a database at `path` (`node.json`, or a record) | `path` |
 | `ALX_ERR_MOVED` | `createDatabase()` of a directory whose database `rotateAtRest()` copied elsewhere: `moved.json` in its root namespace names where (`to: { path, engine }`), and the directory opens nowhere until `dropDatabase()` takes it — the same node never writes in two places; `copyEngine()`/`rotateAtRest()` of such a source the same (`path`, `to`) | `path`, `to` |
 | `ALX_ERR_BLOBS_UNSUPPORTED` | `copyEngine()` (and `rotateAtRest()`) when the target engine has no blobs store while the source holds blobs — refused before anything is written, never a copy whose registers name bytes nowhere; `sync.fetchBlob()` on a node whose engine keeps no blobs: there is nowhere to fetch a blob into (`fetchBytes()` answers the bytes) | `engine`, `blobs` |
-| `ALX_ERR_BLOB_STORE_FAILED` | a blobs store over a service (`s3Blobs()`, `@alexify/syncom/s3`) — so `db.attachments.put()`, `get()`, `has()`, `sweep()`, a hub's `syncom/blobPut` and `syncom/blob`, `copyEngine()` and `dropDatabase()` over it: the service refused what was asked, or did not answer. `reason` is the service's own word (an AWS SDK error's `name`: `AccessDenied`, `NoSuchBucket`, `SlowDown`…), `'response'` for an answer that was wrong (a list page that says there is more and not where), `'unknown'` for an error of no name; `operation` is `get`, `has`, `list`, `put` or `remove`, `key` the object's key; `retry` says whether asking again may help — no answer at all, a 5xx, a 429, what the client marks retryable. A blob that is not there is no failure (`null`, `false`) | `statusCode`, `reason`, `operation`, `key`, `retry`, `attempts`, `cause` |
-| `ALX_ERR_BLOB_SESSION_EXPIRED` | `commit(digest)` of a blob's write session (an engine's `blobs.write()`) more than 12 hours after the session began: from then on `collect()` may take its parts away, so nothing is committed and what it wrote is removed. Whoever was writing the stream starts again | `age`, `max` |
+| `ALX_ERR_BLOB_STORE_FAILED` | a blobs store over a service (`s3Blobs()`, `@alexify/syncom/s3`) — so `db.attachments.put()`, `get()`, `has()`, `sweep()`, a hub's `syncom/blobPut` and `syncom/blob`, `copyEngine()` and `dropDatabase()` over it: the service refused what was asked, or did not answer. `reason` is the service's own word (an AWS SDK error's `name`: `AccessDenied`, `NoSuchBucket`, `SlowDown`…), `'response'` for an answer that was wrong (a list page that says there is more and not where), `'unknown'` for an error of no name; `operation` is `get`, `has`, `list`, `put`, `remove`, `size`, `read`, `write` (a session's upload, its commit) or `abort`, `key` the object's key; `retry` says whether asking again may help — no answer at all, a 5xx, a 429, what the client marks retryable. A blob that is not there is no failure (`null`, `false`) | `statusCode`, `reason`, `operation`, `key`, `retry`, `attempts`, `cause` |
+| `ALX_ERR_BLOB_SESSION_EXPIRED` | `commit(digest)` of a blob's write session (an engine's `blobs.write()`, the S3 store's) more than 12 hours after the session began: from then on `collect()` may take its parts away, so nothing is committed and what it wrote is removed. Whoever was writing the stream starts again | `age`, `max` |
 | `ALX_ERR_SCHEMA_MISMATCH` | `importJSON()` (`@alexify/syncom/dump`) of a dump made under another schema hash than this database runs, without `force` | `expected`, `given` |
 | `ALX_ERR_PIPELINE_FAILED` | the database's `error` event when a pipeline's handler threw (`@alexify/syncom/pipeline`): the pipeline stopped before the turn, its checkpoint stays, `start()` hands the turn over again | `pipeline`, `eventId`, `cause` |
 | `ALX_ERR_REPLICATION_FAILED` | a connector's `error` event (`@alexify/syncom/connector`): a pull or push handler threw, or the landing of what it answered failed (`direction`), tried again after `retryIn` ms (`retryTime` doubled per failure in a row up to `maxRetryTime`, with jitter); `start()` on a canceled connector, `reSync()` on one not active (`direction` null) | `direction`, `connector`, `cause`, `retryIn` |
@@ -1381,19 +1381,42 @@ syncom requires nothing of the SDK and keeps no credential.
 | Option | Notes |
 | --- | --- |
 | `client` | An `S3Client` of `@aws-sdk/client-s3` — anything with `send(command)`. Its region, endpoint (an S3-compatible service is an endpoint), credentials, retries, timeouts and request handler are its own: the store has no option for any of them and never retries |
-| `sdk` | The `@aws-sdk/client-s3` module, or an object with `PutObjectCommand`, `GetObjectCommand`, `HeadObjectCommand`, `DeleteObjectCommand` and `ListObjectsV2Command` — checked when the store is made |
+| `sdk` | The `@aws-sdk/client-s3` module, or an object with the eleven command classes the store makes — `PutObjectCommand`, `GetObjectCommand`, `HeadObjectCommand`, `DeleteObjectCommand`, `ListObjectsV2Command`, `CreateMultipartUploadCommand`, `UploadPartCommand`, `CompleteMultipartUploadCommand`, `AbortMultipartUploadCommand`, `ListMultipartUploadsCommand` and `CopyObjectCommand` — each checked when the store is made |
 | `bucket` | The bucket's name |
 | `prefix` | What every key begins with: segments of letters, digits, `.`, `_` and `-`, with or without a closing `/`; none by default |
-| `input` | Fields added to the command that makes an object: `ServerSideEncryption`, `SSEKMSKeyId`, `StorageClass`… The store's own (the bucket, the key, the body, its length, its type) are laid over them |
+| `input` | Fields added to the command that makes an object — a `PutObject`, the beginning of a multipart upload, the copy of a finished stream: `ServerSideEncryption`, `SSEKMSKeyId`, `StorageClass`… The store's own (the bucket, the key, the body, its length, its type) are laid over them |
+| `maxBytes` | What one blob may be as a stream: 5 GiB (5 368 709 120) by default, and at most — what one `CopyObject` copies. The keyspace's `maxBytes` |
+| `partSize` | The bytes of a part of a multipart upload: 8 MiB by default, 5 MiB at least (S3's floor for every part but the last) |
+| `concurrency` | How many parts of one stream are on their way at once: 4 by default, 1 to 64. A session's `write` resolves at once while a slot is free and waits for one when none is; a session holds `(concurrency + 1) × partSize` bytes at most |
 
 A database's blobs lie under `<prefix>blobs/<path>/<digest>`, the path as one segment: its letters, digits and `-`
 as they are, every other byte of its UTF-8 as `_XX` (`./data/app` is `_2E_2Fdata_2Fapp`), so no path's keys begin
 with another's. A key is 1024 bytes at most, and a path that leaves no room for a digest is a `TypeError` at `open`.
 Each object is `application/octet-stream`, the stored bytes and no `Content-Encoding`. `open(path)` makes no round
-trip; `remove(path)` removes every object under the path's keys, eight at a time. A blob that is not there is
-`null` to a read and `false` to `has` — where a bucket that is not there reads the same, a HEAD having no body to
-say why. Whatever else the service refuses is `ALX_ERR_BLOB_STORE_FAILED`, and a whole read of an object past the cap
-of a blob is `ALX_ERR_BLOB_TOO_LARGE`; a wrong option is a `TypeError`.
+trip; `remove(path)` removes every object under the path's keys, eight at a time, and what its streams left: the
+objects under `<prefix>uploads/<path>/` and every multipart upload still on its way to either. A blob that is not
+there is `null` to a read and `false` to `has` — where a bucket that is not there reads the same, a HEAD having no
+body to say why. Whatever else the service refuses is `ALX_ERR_BLOB_STORE_FAILED`, and a whole read of an object past
+the cap of a blob is `ALX_ERR_BLOB_TOO_LARGE`; a wrong option is a `TypeError`.
+
+The keyspace has the [stream members](./engines#the-stream-members). A write session copies its chunks into a
+buffer. A stream that never fills a part is one `PutObject` at the commit; one that does is a multipart upload — a
+part sent the moment it is full, the rest at the commit, then completed — which shows nothing to a read, a HEAD or a
+list until then. Where the digest was said when the session began (`write({ digest })`: a peer's upload, a copy
+between engines) the upload is at the blob's own key. Where it is known only at the commit, the upload is at
+`<prefix>uploads/<path>/<session id>` and its object is copied under the digest (`CopyObject`) and removed; a
+session's id is `<its time, base 36>-<ten random characters>`. An abort, and a commit that fails, wait for the parts
+on their way and abort the upload: nothing of the session is left. A commit under another digest than the session
+was opened for is a `TypeError`, and one later than 12 hours after the session began is
+`ALX_ERR_BLOB_SESSION_EXPIRED`. `size(digest)` is a HEAD. `read(digest, { start, end })` is one `GetObject` —
+with `Range: bytes=<start>-<end − 1>` where a range was asked — whose body is handed on as it comes and let go of
+where the reader stops; the size is the answer's (`ContentLength`, or the total of `ContentRange`), and a HEAD asks
+for it apart only for a range of no bytes, for a range that begins at the blob's end or past it (the service's
+`InvalidRange`), and where the answer does not say it (a header a browser was not shown — the body is then believed
+to be the range only if its length is the range's, `ALX_ERR_BLOB_STORE_FAILED` `reason: 'response'` otherwise).
+`collect({ olderThan })` aborts the multipart uploads under both prefixes that the service says began more than
+`olderThan` ago (a day by default, never less than the 12 hours a session may commit in) and removes the objects
+left under `uploads/` by sessions of that age; it answers how many.
 
 ## Testing (subpath)
 

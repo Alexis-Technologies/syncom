@@ -8,39 +8,60 @@ export type { BlobStore } from '../blobs/blobs.js';
 
 /** What the store asks of the client: the `send` of an `S3Client` of `@aws-sdk/client-s3`. */
 export interface S3ClientLike {
-  // The SDK types `send` per command; the store makes five of them and reads each answer by its field names.
+  // The SDK types `send` per command; the store makes eleven of them and reads each answer by its field names.
   send(command: any, ...rest: any[]): Promise<any>;
 }
 
 /** A command class of `@aws-sdk/client-s3`: made with its input. */
 export type S3CommandClass = new (input: any) => object;
 
-/** The command classes the store makes: the `@aws-sdk/client-s3` module itself, or an object with these five. */
+/** The command classes the store makes: the `@aws-sdk/client-s3` module itself, or an object with these eleven. */
 export interface S3Sdk {
   PutObjectCommand: S3CommandClass;
   GetObjectCommand: S3CommandClass;
   HeadObjectCommand: S3CommandClass;
   DeleteObjectCommand: S3CommandClass;
   ListObjectsV2Command: S3CommandClass;
+  /** A stream is a multipart upload: begun, sent a part at a time, completed — or aborted. */
+  CreateMultipartUploadCommand: S3CommandClass;
+  UploadPartCommand: S3CommandClass;
+  CompleteMultipartUploadCommand: S3CommandClass;
+  AbortMultipartUploadCommand: S3CommandClass;
+  /** What `collect()` and `remove(path)` find the uploads nobody finished with. */
+  ListMultipartUploadsCommand: S3CommandClass;
+  /** How a stream whose digest was not known until its end lands under it. */
+  CopyObjectCommand: S3CommandClass;
 }
 
 export interface S3BlobsOptions {
   /** The application's `S3Client`: its region, endpoint, credentials, retries and request handler are its own. */
   client: S3ClientLike;
-  /** `@aws-sdk/client-s3`, or an object with the five command classes (what a bundler keeps tree-shaken). */
+  /** `@aws-sdk/client-s3`, or an object with the eleven command classes (what a bundler keeps tree-shaken). */
   sdk: S3Sdk;
   bucket: string;
   /** What every key begins with — segments of letters, digits, `.`, `_` and `-`; none by default. */
   prefix?: string;
   /** Fields added to the command that makes an object: `ServerSideEncryption`, `SSEKMSKeyId`, `StorageClass`… */
   input?: Record<string, unknown>;
+  /** What one blob may be as a stream, in bytes: 5 GiB by default, and at most (one CopyObject's reach). */
+  maxBytes?: number;
+  /** The bytes of a part of a multipart upload: 8 MiB by default, 5 MiB at least (S3's own floor). */
+  partSize?: number;
+  /**
+   * How many parts of one stream are on their way at once: 4 by default, 1 to 64. A session holds
+   * `(concurrency + 1) * partSize` bytes at most.
+   */
+  concurrency?: number;
 }
 
 /**
  * A blobs store over a bucket: a database's blobs lie under `<prefix>blobs/<path as one segment>/<digest>`, each an
  * `application/octet-stream` of the stored bytes. A blob that is not there is `null`/`false`; whatever else the
  * service refuses is `ALX_ERR_BLOB_STORE_FAILED` (`statusCode`, `reason` — the SDK error's name —, `operation`, `key`,
- * `retry`, `attempts`, `cause`); an object past the cap of a blob under a digest's key is `ALX_ERR_BLOB_TOO_LARGE`.
+ * `retry`, `attempts`, `cause`); an object past the cap of a whole blob under a digest's key is
+ * `ALX_ERR_BLOB_TOO_LARGE`. The keyspace streams: a blob up to `maxBytes` goes in as a multipart upload — to the
+ * blob's own key where its digest is known, under `<prefix>uploads/` and copied where it is not — and comes out as
+ * one GetObject, ranged where a range was asked; `collect()` aborts the uploads nobody finished.
  * A wrong option is a `TypeError`. The store has no `close()`: the client is the application's.
  */
 export function s3Blobs(options: S3BlobsOptions): BlobStore;

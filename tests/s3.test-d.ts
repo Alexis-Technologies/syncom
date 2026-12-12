@@ -15,18 +15,49 @@ const store = s3Blobs({ client, sdk, bucket: 'bucket' });
 expectType<BlobStore>(store);
 await createDatabase({ engine: blobsEngine(memoryEngine(), store) });
 
-// The five command classes alone are an sdk; the prefix and the fields of a new object are optional.
-const { PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command } = sdk;
-const five = { PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command };
+// The eleven command classes alone are an sdk; the prefix, the fields of a new object and how a stream is taken
+// are optional.
+const {
+  PutObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  DeleteObjectCommand,
+  ListObjectsV2Command,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
+  ListMultipartUploadsCommand,
+  CopyObjectCommand,
+} = sdk;
+const whole = { PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command };
+const eleven = {
+  ...whole,
+  CreateMultipartUploadCommand,
+  UploadPartCommand,
+  CompleteMultipartUploadCommand,
+  AbortMultipartUploadCommand,
+  ListMultipartUploadsCommand,
+  CopyObjectCommand,
+};
 expectAssignable<S3BlobsOptions>({
   client,
-  sdk: five,
+  sdk: eleven,
   bucket: 'bucket',
   prefix: 'attachments',
   input: { ServerSideEncryption: 'aws:kms', StorageClass: 'STANDARD_IA' },
+  maxBytes: 1024 * 1024 * 1024,
+  partSize: 16 * 1024 * 1024,
+  concurrency: 8,
 });
+// The store's keyspace streams.
+const blobs = await store.open('db');
+expectType<number | undefined>(blobs.maxBytes);
 
 expectError(s3Blobs({ client, sdk }));
 expectError(s3Blobs({ client, bucket: 'bucket' }));
 expectError(s3Blobs({ client: {}, sdk, bucket: 'bucket' }));
 expectError(s3Blobs({ client, sdk: { PutObjectCommand }, bucket: 'bucket' }));
+// The commands of a stream are asked of the sdk too.
+expectError(s3Blobs({ client, sdk: whole, bucket: 'bucket' }));
+expectError(s3Blobs({ client, sdk, bucket: 'bucket', partSize: '8 MiB' }));

@@ -7,9 +7,13 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const syncom = require('../src/all/all.js');
 const { s3Blobs } = require('../src/s3/s3.js');
-const { pathKey, keyspaceOf, bytesOf } = require('../src/s3/store.js');
+const { pathKey, keyspaceOf, uploadsOf, bytesOf } = require('../src/s3/store.js');
+const session = require('../src/s3/session.js');
+const chunked = require('../src/blobs/chunked.js');
+const { keep } = require('../src/blobs/pipe.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
@@ -21,6 +25,7 @@ const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
+const { runBlobStreamTests, bytesOf: readOf, pattern } = require('./suites/blobs.js');
 const { runEngineTests } = require('./suites/engine.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
@@ -37,6 +42,32 @@ const fresh = (options = {}, storeOptions = {}) => {
   return { fake, store };
 };
 const FAILED = { name: 'SyncomError', code: 'ALX_ERR_BLOB_STORE_FAILED' };
+const MIB = 1024 * 1024;
+// The smallest part S3 takes: what the stream tests cut a stream by.
+const PART = 5 * MIB;
+const HOUR = 3600 * 1000;
+const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+// The keyspace of a fresh store behind the wrapper's door, as a database reaches it, with where its keys lie.
+const through = async (options = {}, storeOptions = {}) => {
+  const { fake, store } = fresh(options, { partSize: PART, ...storeOptions });
+  const path = await vroot();
+  const { blobs } = await blobsEngine(syncom.memoryEngine(), store).open(path);
+  return { fake, store, blobs, path, under: keyspaceOf('', path), uploads: uploadsOf('', path) };
+};
+// What was asked of the bucket, by the commands' names — the probes of a test (a HEAD, a list) left out.
+const asked = (fake, ...without) => {
+  const names = [];
+  for (const { command } of fake.sent) {
+    if (!without.includes(command)) names.push(command.replace(/Command$/, ''));
+  }
+  return names;
+};
+// A session fed `bytes` a megabyte at a time.
+const fed = async (blobs, bytes, options) => {
+  const made = await blobs.write(options);
+  for (let at = 0; at < bytes.length; at += 1_000_000) await made.write(bytes.subarray(at, at + 1_000_000));
+  return made;
+};
 
 describe('the blobs store over S3', () => {
   describe('the store contract, a body a web stream, a list in pages of two', () => {
@@ -162,12 +193,41 @@ describe('the blobs store over S3', () => {
     assert.throws(() => s3Blobs({ ...base, client: {} }), INVALID_ARGUMENT);
     assert.throws(() => s3Blobs({ ...base, sdk: null }), { ...INVALID_ARGUMENT, message: /sdk must be/ });
     assert.throws(() => s3Blobs({ ...base, sdk: 'aws' }), INVALID_ARGUMENT);
-    for (const name of ['PutObjectCommand', 'GetObjectCommand', 'HeadObjectCommand', 'DeleteObjectCommand']) {
+    const classes = [
+      'PutObjectCommand',
+      'GetObjectCommand',
+      'HeadObjectCommand',
+      'DeleteObjectCommand',
+      'ListObjectsV2Command',
+      'CreateMultipartUploadCommand',
+      'UploadPartCommand',
+      'CompleteMultipartUploadCommand',
+      'AbortMultipartUploadCommand',
+      'ListMultipartUploadsCommand',
+      'CopyObjectCommand',
+    ];
+    for (const name of classes) {
       assert.throws(() => s3Blobs({ ...base, sdk: { ...sdk, [name]: undefined } }), {
         ...INVALID_ARGUMENT,
         message: new RegExp(`sdk\\.${name} must be a command class`),
       });
     }
+    // The eleven classes are all a store asks of the sdk.
+    const picked = Object.fromEntries(classes.map((name) => [name, sdk[name]]));
+    assert.strictEqual(s3Blobs({ ...base, sdk: picked }).name, 's3');
+    // How a stream is taken, held to what S3 takes: a part 5 MiB at least, a blob 5 GiB at most.
+    for (const maxBytes of [0, -1, 1.5, '1', 5 * 1024 * MIB + 1, null]) {
+      assert.throws(() => s3Blobs({ ...base, maxBytes }), { ...INVALID_ARGUMENT, message: /maxBytes/ });
+    }
+    for (const partSize of [0, PART - 1, 1.5, '8', 5 * 1024 * MIB + 1, null]) {
+      assert.throws(() => s3Blobs({ ...base, partSize }), { ...INVALID_ARGUMENT, message: /partSize/ });
+    }
+    for (const concurrency of [0, -1, 1.5, '4', 65, null]) {
+      assert.throws(() => s3Blobs({ ...base, concurrency }), { ...INVALID_ARGUMENT, message: /concurrency/ });
+    }
+    const sized = await s3Blobs({ ...base, maxBytes: 1, partSize: PART, concurrency: 64 }).open('sized');
+    assert.strictEqual(sized.maxBytes, 1);
+    assert.strictEqual((await s3Blobs(base).open('sized')).maxBytes, 5 * 1024 * MIB, '5 GiB where nothing is said');
     assert.throws(() => s3Blobs({ ...base, sdk: { ...sdk, ListObjectsV2Command: {} } }), INVALID_ARGUMENT);
     assert.throws(() => s3Blobs({ ...base, bucket: '' }), { ...INVALID_ARGUMENT, message: /bucket/ });
     assert.throws(() => s3Blobs({ ...base, bucket: 7 }), INVALID_ARGUMENT);
@@ -393,6 +453,17 @@ describe('the blobs store over S3', () => {
       });
     assert.strictEqual(await bytesOf(endless(), 3 * megabyte.length), null);
     assert.strictEqual(isCancelled, true, 'the reader let go of the stream');
+    // A body that is an async iterable and no more is let go of by its iterator's return.
+    let isReturned = false;
+    const iterable = (async function* iterable() {
+      try {
+        for (;;) yield megabyte;
+      } finally {
+        isReturned = true;
+      }
+    })();
+    assert.strictEqual(await bytesOf(iterable, 3 * megabyte.length), null);
+    assert.strictEqual(isReturned, true);
     assert.ok(pulled <= 6, `${pulled} chunks pulled for a bound of three`);
     same(await bytesOf(new Blob([new Uint8Array([4, 5])]).stream(), 2), [4, 5]);
     assert.strictEqual(await bytesOf(new Blob([new Uint8Array([4, 5, 6])]).stream(), 2), null);
@@ -411,5 +482,561 @@ describe('the blobs store over S3', () => {
       return answer;
     };
     await assert.rejects(() => blobs.get(A), { ...FAILED, operation: 'get', reason: 'ECONNRESET', retry: true });
+  });
+});
+
+describe('the blobs store over S3 as a stream', () => {
+  describe('the stream contract through the door, a body a web stream', () => {
+    runBlobStreamTests({ open: async () => (await through({ body: 'web', chunk: 1000 })).blobs, ages: PART + 1 });
+  });
+
+  describe('the stream contract through the door, a body a Node.js stream', () => {
+    runBlobStreamTests({ open: async () => (await through({ body: 'node', chunk: 4096 })).blobs, ages: PART + 1 });
+  });
+
+  describe('the stream contract through the door, a body the SDK’s mixin alone, under a prefix', () => {
+    runBlobStreamTests({
+      open: async () => (await through({ body: 'mixin' }, { prefix: 'app/files' })).blobs,
+      ages: PART + 1,
+    });
+  });
+
+  it('should put a stream that never fills a part as one object at its commit, under its digest, with the input given', async () => {
+    const { fake, blobs, under } = await through({}, { input: { ServerSideEncryption: 'AES256' } });
+    const bytes = pattern(70_000);
+    const made = await blobs.write();
+    await made.write(bytes.subarray(0, 10));
+    await made.write(bytes.subarray(10));
+    assert.deepStrictEqual(fake.sent, [], 'nothing is asked of the bucket before the commit');
+    await made.commit(sha(bytes));
+    assert.deepStrictEqual(asked(fake), ['PutObject']);
+    const { Key, ContentLength, ContentType, ContentEncoding, ServerSideEncryption } = fake.sent[0].input;
+    assert.deepStrictEqual(
+      { Key, ContentLength, ContentType, ContentEncoding, ServerSideEncryption },
+      {
+        Key: under + sha(bytes),
+        ContentLength: 70_000,
+        ContentType: 'application/octet-stream',
+        ContentEncoding: undefined,
+        ServerSideEncryption: 'AES256',
+      },
+    );
+    same(fake.objects().get(under + sha(bytes)).bytes, bytes);
+    // The same of a stream whose digest was said: one object, no upload begun.
+    fake.sent.length = 0;
+    const other = pattern(PART - 1, 3);
+    await (await fed(blobs, other, { digest: sha(other), length: other.length })).commit(sha(other));
+    assert.deepStrictEqual(asked(fake), ['PutObject']);
+    assert.strictEqual(fake.uploads().size, 0);
+  });
+
+  it('should send a stream whose digest is known as a multipart upload at the blob’s own key — parts of partSize, the last what is left, completed in order — and show nothing of it before', async () => {
+    const { fake, blobs, under } = await through({}, { input: { StorageClass: 'STANDARD_IA' } });
+    const bytes = pattern(2 * PART + 1234, 5);
+    const digest = sha(bytes);
+    const made = await fed(blobs, bytes, { digest, length: bytes.length });
+    assert.strictEqual(await blobs.has(digest), false);
+    assert.strictEqual(await blobs.size(digest), null);
+    assert.deepStrictEqual(await blobs.list(), []);
+    assert.strictEqual(fake.uploads().size, 1, 'an upload on its way, nothing an object yet');
+    assert.strictEqual(fake.objects().size, 0);
+    await made.commit(digest);
+    assert.deepStrictEqual(asked(fake, 'HeadObjectCommand', 'ListObjectsV2Command'), [
+      'CreateMultipartUpload',
+      'UploadPart',
+      'UploadPart',
+      'UploadPart',
+      'CompleteMultipartUpload',
+    ]);
+    const of = (name) => fake.sent.filter(({ command }) => command === name).map(({ input }) => input);
+    const [begun] = of('CreateMultipartUploadCommand');
+    assert.deepStrictEqual(
+      { Key: begun.Key, ContentType: begun.ContentType, StorageClass: begun.StorageClass },
+      { Key: under + digest, ContentType: 'application/octet-stream', StorageClass: 'STANDARD_IA' },
+    );
+    const parts = of('UploadPartCommand').sort((a, b) => a.PartNumber - b.PartNumber);
+    assert.deepStrictEqual(
+      parts.map((part) => [part.Key, part.PartNumber, part.ContentLength, part.Body.length]),
+      [
+        [under + digest, 1, PART, PART],
+        [under + digest, 2, PART, PART],
+        [under + digest, 3, 1234, 1234],
+      ],
+    );
+    const [done] = of('CompleteMultipartUploadCommand');
+    assert.deepStrictEqual(
+      done.MultipartUpload.Parts.map((part) => [part.PartNumber, typeof part.ETag]),
+      [
+        [1, 'string'],
+        [2, 'string'],
+        [3, 'string'],
+      ],
+    );
+    assert.strictEqual(fake.uploads().size, 0);
+    assert.strictEqual(Buffer.compare(Buffer.from(fake.objects().get(under + digest).bytes), Buffer.from(bytes)), 0);
+    assert.strictEqual(await blobs.size(digest), bytes.length);
+    // Read back across the parts' seams.
+    for (const [start, end] of [
+      [PART - 2, PART + 2],
+      [2 * PART - 1, 2 * PART + 1234],
+    ]) {
+      assert.deepStrictEqual(await readOf(await blobs.read(digest, { start, end })), [...bytes.subarray(start, end)]);
+    }
+    // A stream of whole parts and nothing over completes with no empty part.
+    const even = pattern(2 * PART, 9);
+    fake.sent.length = 0;
+    await (await fed(blobs, even, { digest: sha(even) })).commit(sha(even));
+    assert.deepStrictEqual(asked(fake), [
+      'CreateMultipartUpload',
+      'UploadPart',
+      'UploadPart',
+      'CompleteMultipartUpload',
+    ]);
+    assert.strictEqual(await blobs.size(sha(even)), 2 * PART);
+  });
+
+  it('should send a stream whose digest is not known yet to a key of its own under uploads/, copy it under its digest at the commit and take the upload’s object away', async () => {
+    const { fake, blobs, under, uploads } = await through({}, { input: { ServerSideEncryption: 'aws:kms' } });
+    const bytes = pattern(PART + 77, 2);
+    const digest = sha(bytes);
+    const before = Date.now();
+    const made = await fed(blobs, bytes);
+    const [[, flying]] = [...fake.uploads()];
+    assert.ok(flying.Key.startsWith(uploads), flying.Key);
+    const id = flying.Key.slice(uploads.length);
+    assert.match(id, /^[0-9a-z]{8,9}-[0-9a-z]{10}$/, 'a session’s id: its time and a random text');
+    assert.ok(session.timeOf(id) >= before && session.timeOf(id) <= Date.now());
+    assert.deepStrictEqual(await blobs.list(), [], 'an upload is no blob');
+    await made.commit(digest);
+    assert.deepStrictEqual(asked(fake, 'ListObjectsV2Command'), [
+      'CreateMultipartUpload',
+      'UploadPart',
+      'UploadPart',
+      'CompleteMultipartUpload',
+      'CopyObject',
+      'DeleteObject',
+    ]);
+    const copy = fake.sent.find(({ command }) => command === 'CopyObjectCommand').input;
+    assert.deepStrictEqual(
+      { Key: copy.Key, CopySource: copy.CopySource, ServerSideEncryption: copy.ServerSideEncryption },
+      { Key: under + digest, CopySource: `bucket/${flying.Key}`, ServerSideEncryption: 'aws:kms' },
+    );
+    assert.deepStrictEqual([...fake.objects().keys()], [under + digest], 'the blob, and nothing left of the upload');
+    const kept = fake.objects().get(under + digest);
+    assert.strictEqual(kept.input.ContentType, 'application/octet-stream');
+    assert.strictEqual(Buffer.compare(Buffer.from(kept.bytes), Buffer.from(bytes)), 0);
+    // The one writer of a stream does the same: hashed on the way, committed under what the bytes are.
+    const more = pattern(PART + 5, 8);
+    const chunks = [more.subarray(0, PART), more.subarray(PART)];
+    assert.deepStrictEqual(await keep(blobs, chunks), { outcome: 'kept', size: PART + 5, digest: sha(more) });
+    assert.strictEqual(await blobs.size(sha(more)), PART + 5);
+    assert.strictEqual(fake.objects().size, 2);
+  });
+
+  it('should take a chunk while a slot is free and make the writer wait only when every slot is taken: concurrency parts on their way at most', async () => {
+    const { fake, blobs } = await through({}, { concurrency: 2 });
+    // Every UploadPart waits at a gate of its own.
+    const gates = [];
+    let peak = 0;
+    let waiting = 0;
+    fake.hold((command) => {
+      if (command !== 'UploadPartCommand') return undefined;
+      peak = Math.max(peak, ++waiting);
+      return new Promise((resolve) => {
+        gates.push(() => {
+          waiting--;
+          resolve();
+        });
+      });
+    });
+    const part = pattern(PART, 1);
+    const digest = sha(Buffer.concat([part, part, part, part]));
+    const made = await blobs.write({ digest });
+    // The first part goes and the writer is free at once: a slot is left.
+    await made.write(part);
+    await waitUntil(() => gates.length === 1);
+    // The second takes the last slot: the writer waits until a part landed.
+    let isTaken = false;
+    const second = (async () => {
+      await made.write(part);
+      isTaken = true;
+    })();
+    await waitUntil(() => gates.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.strictEqual(isTaken, false, 'both slots taken: the write waits');
+    gates[0]();
+    await second;
+    // And so on — a part that landed is no slot for the next two: never more than two on their way.
+    let isThird = false;
+    const third = (async () => {
+      await made.write(part);
+      isThird = true;
+    })();
+    await waitUntil(() => gates.length === 3);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.strictEqual(isThird, false, 'the second and the third on their way: the write waits again');
+    gates[1]();
+    await third;
+    const fourth = made.write(part);
+    await waitUntil(() => gates.length === 4);
+    gates[2]();
+    await fourth;
+    gates[3]();
+    await made.commit(digest);
+    assert.strictEqual(peak, 2);
+    assert.strictEqual(await blobs.size(digest), 4 * PART);
+  });
+
+  it('should fail a session by the part the bucket refused — at the next write or the commit — and leave nothing of it: the parts on their way waited for, the upload aborted', async () => {
+    const { fake, blobs } = await through();
+    fake.fail((command, input) =>
+      command === 'UploadPartCommand' && input.PartNumber === 2 ? serviceError('SlowDown', 503) : null,
+    );
+    const bytes = pattern(3 * PART + 9, 4);
+    const made = await blobs.write({ digest: sha(bytes) });
+    await assert.rejects(
+      async () => {
+        for (let at = 0; at < bytes.length; at += PART) await made.write(bytes.subarray(at, at + PART));
+        await made.commit(sha(bytes));
+      },
+      { ...FAILED, operation: 'write', reason: 'SlowDown', statusCode: 503, retry: true },
+    );
+    await made.abort();
+    assert.ok(asked(fake).includes('AbortMultipartUpload'));
+    assert.strictEqual(fake.uploads().size, 0);
+    assert.strictEqual(fake.objects().size, 0);
+    await made.abort();
+    // The one writer of a stream tells it as the store's failure, the session gone.
+    const answer = await keep(blobs, [bytes.subarray(0, PART), bytes.subarray(PART)], { digest: sha(bytes) });
+    assert.deepStrictEqual([answer.outcome, answer.error.code], ['store', 'ALX_ERR_BLOB_STORE_FAILED']);
+    assert.strictEqual(fake.uploads().size, 0);
+    // The last part goes with the commit: refused, it is the commit's failure and the upload is aborted by it.
+    fake.fail((command, input) =>
+      command === 'UploadPartCommand' && input.PartNumber === 2 ? serviceError('SlowDown', 503) : null,
+    );
+    fake.sent.length = 0;
+    const tail = await fed(blobs, bytes.subarray(0, PART + 7), { digest: A });
+    await assert.rejects(tail.commit(A), { ...FAILED, operation: 'write', reason: 'SlowDown' });
+    assert.deepStrictEqual(asked(fake), ['CreateMultipartUpload', 'UploadPart', 'UploadPart', 'AbortMultipartUpload']);
+    assert.strictEqual(fake.uploads().size, 0);
+    // An upload the bucket would not begin fails the same way, and there is none to abort.
+    fake.fail((command) => (command === 'CreateMultipartUploadCommand' ? serviceError('AccessDenied', 403) : null));
+    fake.sent.length = 0;
+    const refused = await blobs.write();
+    await assert.rejects(
+      async () => {
+        await refused.write(bytes.subarray(0, PART));
+        await refused.commit(sha(bytes));
+      },
+      { ...FAILED, operation: 'write', reason: 'AccessDenied', retry: false },
+    );
+    await refused.abort();
+    assert.ok(!asked(fake).includes('AbortMultipartUpload'));
+  });
+
+  it('should leave nothing where a commit fails: an upload that would not complete aborted, a copy that failed taking the upload’s object with it; an object the commit could not take away is collect’s', async (t) => {
+    const { fake, blobs, under, uploads } = await through();
+    const bytes = pattern(PART + 3, 6);
+    const digest = sha(bytes);
+    // The upload does not complete.
+    fake.fail((command) => (command === 'CompleteMultipartUploadCommand' ? serviceError('InternalError', 500) : null));
+    const first = await fed(blobs, bytes, { digest });
+    await assert.rejects(first.commit(digest), { ...FAILED, operation: 'write', reason: 'InternalError', retry: true });
+    assert.strictEqual(fake.uploads().size, 0, 'aborted');
+    assert.strictEqual(fake.objects().size, 0);
+    await assert.rejects(first.write(new Uint8Array(1)), INVALID_ARGUMENT);
+    // It completes under uploads/ and the copy fails: the upload's object goes with the failure.
+    fake.fail((command) => (command === 'CopyObjectCommand' ? serviceError('AccessDenied', 403) : null));
+    const second = await fed(blobs, bytes);
+    await assert.rejects(second.commit(digest), { ...FAILED, operation: 'write', key: under + digest });
+    assert.strictEqual(fake.objects().size, 0);
+    assert.strictEqual(fake.uploads().size, 0);
+    // The copy lands and the upload's object cannot be taken away: the blob is there, the commit no failure.
+    fake.fail((command) => (command === 'DeleteObjectCommand' ? serviceError('SlowDown', 503) : null));
+    const third = await fed(blobs, bytes);
+    await third.commit(digest);
+    assert.strictEqual(await blobs.size(digest), bytes.length);
+    const left = [...fake.objects().keys()].filter((key) => key.startsWith(uploads));
+    assert.strictEqual(left.length, 1);
+    fake.fail(null);
+    assert.strictEqual(await blobs.collect(), 0, 'not while a session of its age may still commit');
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * HOUR });
+    assert.strictEqual(await blobs.collect(), 1);
+    assert.deepStrictEqual([...fake.objects().keys()], [under + digest]);
+  });
+
+  it('should refuse a commit under another digest than the session was opened for, one later than a session may commit, and a stream past maxBytes — each leaving nothing', async (t) => {
+    const { fake, blobs } = await through({}, { maxBytes: PART + 10 });
+    assert.strictEqual(blobs.maxBytes, PART + 10);
+    const bytes = pattern(PART + 3, 7);
+    const other = await fed(blobs, bytes, { digest: A });
+    await assert.rejects(other.commit(B), { ...INVALID_ARGUMENT, message: /another digest/ });
+    assert.strictEqual(fake.uploads().size, 0);
+    assert.strictEqual(fake.objects().size, 0);
+    // One byte past what the store takes for a blob.
+    const long = await blobs.write();
+    await long.write(pattern(PART + 10));
+    await assert.rejects(long.write(new Uint8Array(1)), (error) => {
+      assert.deepStrictEqual(
+        [error.name, error.code, error.details],
+        ['DataError', 'ALX_ERR_BLOB_TOO_LARGE', { length: PART + 11, max: PART + 10 }],
+      );
+      return true;
+    });
+    await long.abort();
+    assert.strictEqual(fake.uploads().size, 0);
+    // The time a session may commit in is every keyspace's: the same twelve hours, the same day before a collect.
+    assert.strictEqual(session.COMMIT_WITHIN, chunked.COMMIT_WITHIN);
+    assert.strictEqual(session.COLLECT_AFTER, chunked.COLLECT_AFTER);
+    const late = await fed(blobs, bytes, { digest: sha(bytes) });
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 12 * HOUR + 1000 });
+    await assert.rejects(late.commit(sha(bytes)), (error) => {
+      assert.deepStrictEqual(
+        [error.code, error.max, error.age > 12 * HOUR],
+        ['ALX_ERR_BLOB_SESSION_EXPIRED', 12 * HOUR, true],
+      );
+      return true;
+    });
+    assert.strictEqual(fake.uploads().size, 0);
+    assert.strictEqual(fake.objects().size, 0);
+  });
+
+  it('should read a blob with one GetObject — ranged where a range was asked — and ask for the size apart only where the answer does not say it', async () => {
+    const { fake, blobs, under } = await through({ chunk: 1000 });
+    const bytes = pattern(5000);
+    await blobs.put(A, bytes);
+    const read = async (range) => {
+      fake.sent.length = 0;
+      const reading = await blobs.read(A, range);
+      return { size: reading.size, bytes: await readOf(reading), sent: fake.sent.map(({ input }) => input.Range) };
+    };
+    const names = () => asked(fake);
+    assert.deepStrictEqual(await read(), { size: 5000, bytes: [...bytes], sent: [undefined] });
+    assert.deepStrictEqual(names(), ['GetObject']);
+    assert.deepStrictEqual(await read({ start: 5, end: 10 }), {
+      size: 5000,
+      bytes: [...bytes.subarray(5, 10)],
+      sent: ['bytes=5-9'],
+    });
+    assert.deepStrictEqual((await read({ start: 4990 })).sent, ['bytes=4990-']);
+    assert.deepStrictEqual((await read({ end: 3 })).sent, ['bytes=0-2']);
+    assert.deepStrictEqual(names(), ['GetObject']);
+    // A range that ends past the blob is cut by the service; one that begins at its end is no failure.
+    assert.deepStrictEqual(await read({ start: 4999, end: 9000 }), {
+      size: 5000,
+      bytes: [bytes[4999]],
+      sent: ['bytes=4999-8999'],
+    });
+    assert.deepStrictEqual((await read({ start: 5000 })).bytes, []);
+    assert.deepStrictEqual(names(), ['GetObject', 'HeadObject']);
+    // A range of no bytes asks for none.
+    assert.deepStrictEqual(await read({ start: 7, end: 7 }), { size: 5000, bytes: [], sent: [undefined] });
+    assert.deepStrictEqual(names(), ['HeadObject']);
+    // A blob that is not there, whole or by any range.
+    for (const range of [undefined, { start: 1, end: 2 }, { start: 3, end: 3 }, { start: 9000 }]) {
+      assert.strictEqual(await blobs.read(B, range), null);
+    }
+    // An answer that does not say how large the blob is — a header a browser was not shown: the size by a HEAD.
+    fake.hide('ContentRange');
+    assert.deepStrictEqual(await read({ start: 10, end: 20 }), {
+      size: 5000,
+      bytes: [...bytes.subarray(10, 20)],
+      sent: ['bytes=10-19', undefined],
+    });
+    assert.deepStrictEqual(names(), ['GetObject', 'HeadObject']);
+    fake.hide('ContentLength');
+    assert.deepStrictEqual((await read()).size, 5000);
+    assert.deepStrictEqual(names(), ['GetObject', 'HeadObject']);
+    // And a body that cannot be told to be the range asked for is refused, its connection let go of.
+    fake.hide('ContentRange');
+    fake.announce((length) => length + 1);
+    const released = fake.bodies.released;
+    await assert.rejects(blobs.read(A, { start: 10, end: 20 }), {
+      ...FAILED,
+      operation: 'read',
+      key: under + A,
+      reason: 'response',
+      retry: false,
+    });
+    assert.strictEqual(fake.bodies.released, released + 1);
+  });
+
+  // A read's body let go of, in a form the client hands one over.
+  const letsGo = (body) => async () => {
+    const { fake, blobs, under } = await through({ body, chunk: 1000 });
+    await blobs.put(A, pattern(50_000));
+    const settled = () => new Promise((resolve) => setImmediate(resolve));
+    // A reader that leaves after a chunk.
+    for await (const chunk of (await blobs.read(A)).chunks) {
+      assert.ok(chunk.length > 0);
+      break;
+    }
+    await settled();
+    assert.deepStrictEqual(fake.bodies, { opened: 1, released: 1 });
+    // A reading nobody reads, let go of by its iterator's return.
+    const unread = await blobs.read(A, { start: 10 });
+    await unread.chunks[Symbol.asyncIterator]().return();
+    await settled();
+    assert.deepStrictEqual(fake.bodies, { opened: 2, released: 2 });
+    // Read to its end, a body is let go of by nobody.
+    assert.strictEqual((await readOf(await blobs.read(A))).length, 50_000);
+    await settled();
+    assert.deepStrictEqual(fake.bodies, { opened: 3, released: 2 });
+    // A body that breaks on its way: the store's failure, at the chunk it broke under.
+    const { send } = fake.client;
+    fake.client.send = async (command) => {
+      const answer = await send(command);
+      if (answer.Body === undefined) return answer;
+      let pulled = 0;
+      answer.Body = new ReadableStream({
+        pull(controller) {
+          if (pulled++ === 0) controller.enqueue(new Uint8Array(10));
+          else controller.error(Object.assign(new Error('connection reset'), { name: 'ECONNRESET' }));
+        },
+      });
+      return answer;
+    };
+    const broken = await blobs.read(A);
+    const iterator = broken.chunks[Symbol.asyncIterator]();
+    assert.strictEqual((await iterator.next()).value.length, 10);
+    await assert.rejects(iterator.next(), { ...FAILED, operation: 'read', key: under + A, reason: 'ECONNRESET' });
+    assert.deepStrictEqual(await iterator.next(), { done: true, value: undefined });
+  };
+
+  it(
+    'should let go of a read’s body where its reader stops, or never begins, and tell a body that broke on its way with its key — a web stream',
+    letsGo('web'),
+  );
+
+  it(
+    'should let go of a read’s body where its reader stops, or never begins, and tell a body that broke on its way with its key — a Node.js stream',
+    letsGo('node'),
+  );
+
+  it('should collect the uploads nobody finished — a digest’s own and a stream’s under uploads/, page by page — once they are a day old, and no other path’s', async (t) => {
+    const { fake, store, blobs, path, under, uploads } = await through({ pageSize: 1 });
+    const elsewhere = await store.open(`${path}/nested`);
+    const bytes = pattern(PART + 1);
+    // Three sessions of this path left where they were, and one of another path.
+    await fed(blobs, bytes, { digest: A });
+    await fed(blobs, bytes, { digest: B });
+    await fed(blobs, bytes);
+    await fed(elsewhere, bytes, { digest: A });
+    await blobs.put('c'.repeat(64), new Uint8Array([1]));
+    assert.strictEqual(fake.uploads().size, 4);
+    assert.strictEqual(await blobs.collect(), 0);
+    assert.strictEqual(await blobs.collect({ olderThan: 0 }), 0, 'never under the time a session may commit in');
+    await assert.rejects(blobs.collect({ olderThan: -1 }), INVALID_ARGUMENT);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * HOUR });
+    // One begun now is no one's to take.
+    const young = await fed(blobs, bytes);
+    fake.sent.length = 0;
+    assert.strictEqual(await blobs.collect(), 3);
+    const lists = fake.sent
+      .filter(({ command }) => command === 'ListMultipartUploadsCommand')
+      .map(({ input }) => input);
+    assert.ok(lists.length >= 4, `${lists.length} pages of uploads`);
+    assert.ok(lists.every((input) => input.Prefix === under || input.Prefix === uploads));
+    assert.ok(lists.some((input) => typeof input.KeyMarker === 'string' && typeof input.UploadIdMarker === 'string'));
+    const left = [...fake.uploads().values()].map((upload) => upload.Key);
+    assert.strictEqual(left.length, 2, 'the young one and the other path’s');
+    assert.ok(left.some((key) => key.startsWith(uploads)));
+    assert.ok(left.some((key) => key.startsWith(keyspaceOf('', `${path}/nested`))));
+    assert.deepStrictEqual(await blobs.list(), ['c'.repeat(64)], 'a blob is no session');
+    assert.strictEqual(await blobs.collect(), 0);
+    // The young one commits all the same.
+    await young.commit(sha(bytes));
+    assert.strictEqual(await blobs.size(sha(bytes)), bytes.length);
+    // A list of uploads that says there is more without saying where is refused, never asked for ever.
+    const { send } = fake.client;
+    fake.client.send = async (command) => {
+      const answer = await send(command);
+      if (command.constructor.name === 'ListMultipartUploadsCommand') {
+        answer.IsTruncated = true;
+        delete answer.NextKeyMarker;
+      }
+      return answer;
+    };
+    await assert.rejects(blobs.collect(), { ...FAILED, operation: 'list', reason: 'response', retry: false });
+  });
+
+  it('should take a path’s uploads on their way and what its streams left under uploads/ away with remove(path), and no other path’s', async () => {
+    const { fake, store, blobs, path, uploads } = await through();
+    const elsewhere = await store.open(`${path}-sibling`);
+    const bytes = pattern(PART + 1);
+    await fed(blobs, bytes, { digest: A });
+    await fed(blobs, bytes);
+    await fed(elsewhere, bytes);
+    await blobs.put(B, new Uint8Array([1]));
+    await elsewhere.put(B, new Uint8Array([2]));
+    // An object a commit completed under uploads/ and never carried on.
+    fake.objects().set(`${uploads}leftover`, { bytes: new Uint8Array([9]), input: {}, modified: new Date() });
+    await store.remove(path);
+    assert.deepStrictEqual(
+      [...fake.uploads().values()].map((upload) => upload.Key.startsWith(uploadsOf('', `${path}-sibling`))),
+      [true],
+    );
+    assert.deepStrictEqual([...fake.objects().keys()], [keyspaceOf('', `${path}-sibling`) + B]);
+    await store.remove(path);
+  });
+
+  it('should keep a database’s large attachment in the bucket as a stream: put in parts, read by a range, taken by a hub from a peer in parts and served to another', async (t2) => {
+    const { fake, store } = fresh({}, { partSize: PART });
+    const open = (path, engine, options = {}) =>
+      syncom.createDatabase({ engine, path, logger: false, defer: 0, plugins: [attachments()], ...options });
+    const hub = await open('stream-hub', blobsEngine(syncom.memoryEngine(), store));
+    t2.after(() => hub.close().catch(() => {}));
+    const unit = hub.sync.unit({ access: 'public', limits: { bytesPerBlob: Infinity } });
+    const dial = (path) =>
+      open(path, syncom.memoryEngine(), {
+        sync: { connect: () => new MemoryLink(unit, { streams: true }), autoStart: false },
+      });
+    const film = pattern(2 * PART + 500, 11);
+    const chunks = async function* chunksOfFilm() {
+      for (let at = 0; at < film.length; at += 300_000) yield film.subarray(at, at + 300_000);
+    };
+    // The hub's own put of a stream: its digest known at the end — uploaded apart, copied under it.
+    const local = await hub.insert({ title: 'the hub’s own film' });
+    const entry = await hub.attachments.put(local, 'film.bin', chunks(), { type: 'video/mp4' });
+    assert.strictEqual(entry.digest, sha(film));
+    assert.ok(asked(fake).includes('CopyObject'));
+    assert.ok(!asked(fake).includes('PutObject'), 'never one object of the whole');
+    fake.sent.length = 0;
+    const part = await hub.attachments.stream(local, 'film.bin', { start: PART - 3, end: PART + 3 });
+    assert.deepStrictEqual(await readOf({ chunks: part.bytes }), [...film.subarray(PART - 3, PART + 3)]);
+    assert.deepStrictEqual(
+      fake.sent.map(({ command, input }) => [command, input.Range]),
+      [['GetObjectCommand', `bytes=${PART - 3}-${PART + 2}`]],
+    );
+    // A peer's upload: the digest is the register's, so the parts go to the blob's own key and nothing is copied.
+    const device = await dial('stream-device');
+    t2.after(() => device.close().catch(() => {}));
+    await device.sync.addNode({ url: 'mem://hub' });
+    await device.sync.start();
+    await device.sync.awaitInitialReplication();
+    const other = pattern(PART + 9, 12);
+    const id = await device.insert({ title: 'a peer’s film' });
+    fake.sent.length = 0;
+    await device.attachments.put(id, 'peer.bin', [other]);
+    await waitUntil(() => hub.attachments.has(id, 'peer.bin'));
+    assert.deepStrictEqual(asked(fake, 'HeadObjectCommand'), [
+      'CreateMultipartUpload',
+      'UploadPart',
+      'UploadPart',
+      'CompleteMultipartUpload',
+    ]);
+    // And served to another peer from the bucket, a chunk at a time.
+    const reader = await dial('stream-reader');
+    t2.after(() => reader.close().catch(() => {}));
+    await reader.sync.addNode({ url: 'mem://hub' });
+    await reader.sync.start();
+    await reader.sync.awaitInitialReplication();
+    await waitUntil(() => reader.hasRecord(id));
+    const fetched = await reader.attachments.stream(id, 'peer.bin');
+    assert.strictEqual(sha(Buffer.from(await readOf({ chunks: fetched.bytes }))), sha(other));
+    // A sweep collects the sessions nobody finished with it.
+    fake.sent.length = 0;
+    await hub.attachments.sweep();
+    assert.ok(asked(fake).includes('ListMultipartUploads'));
   });
 });

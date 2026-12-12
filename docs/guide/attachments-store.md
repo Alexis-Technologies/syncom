@@ -95,8 +95,10 @@ database after, so a drop cut short can be run again. A drop through the bare en
 
 ## Limitations
 
-- **An attachment is at most 64 MiB**, whatever the store could hold. The bytes of one attachment are in memory
-  whole on their way in and out.
+- **A store with these five functions takes 64 MiB per attachment**, whatever it could hold: a blob is in memory
+  whole on its way in and out. A store that also has the [stream members](../reference/engines#the-stream-members),
+  as `memoryBlobs()` and [the S3 store](./attachments-s3#store-large-files) do, takes a
+  [stream](./attachments#attach-a-large-file) a part at a time, as large as it says it takes.
 - **Wrapping moves nothing.** The wrapper never reads the engine's own blob store. Attachments stored before you
   wrapped the engine stay there, unread; to move them, copy the database into a wrapped engine with `copyEngine()`
   ([storage migration](./migration-storage)).

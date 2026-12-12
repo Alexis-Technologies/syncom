@@ -47,12 +47,20 @@ different nodes; and `settle()` ignores `@~` vector keys, because a node's
 bootstrap stream never reaches the node it bootstrapped from.
 
 The S3 blobs store runs over the AWS SDK in memory (`tests/utils/fake-aws-sdk.js`: the command classes, the outputs
-and the errors in the SDK's shapes; `NotImplemented` for a command it lacks, so a call the store adds is added there
-first), and every blobs store is held to one contract suite (`tests/suites/blob-store.js`). What the fake says of
+and the errors in the SDK's shapes — a ranged GetObject's 206 and `ContentRange`, `InvalidRange`, a multipart upload
+hidden until it is completed with `EntityTooSmall` for a part under 5 MiB, the upload list's markers, a copy;
+`NotImplemented` for a command it lacks, so a call the store adds is added there first; `hold()` keeps a command
+waiting, `hide()` leaves a field out of an answer, `bodies` counts the bodies let go of), and every blobs store is
+held to one contract suite (`tests/suites/blob-store.js`), every keyspace that streams to another
+(`tests/suites/blobs.js`, through the wrapper's door for a store — the door is what spares a store its checks). A
+multipart test needs a part of S3's 5 MiB: the stream tests cut by `PART`. What the fake says of
 the SDK is an assumption until `tests/s3.service.test.js` holds the store to a real S3 API through the real client:
 it runs when `S3_BUCKET` is set (`S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` say where and
 as whom), in CI against the Versity S3 Gateway (`versity/versitygw`, a `docker run` step: it checks signatures;
 MinIO's image was refused by Docker Hub and by Quay on 2026-12-12), under a prefix of its own that it removes.
+A session's age cannot be made against a real service — the service says when an upload began, and a request
+signed a day ahead is refused — so the stream suite runs there with `ages: 0` and `collect` is held to its age by
+one test that moves this process's `Date` on and sets the client's `systemClockOffset` back by as much.
 `tests/utils/real-s3.js` makes that client and the bucket where it is absent — two files of one run may both find
 it so — and the example of the S3 page (`docs/examples/attachments-s3.mjs`) runs through it under the same variables.
 

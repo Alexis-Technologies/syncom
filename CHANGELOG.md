@@ -1533,6 +1533,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   keeps a blob whole it is read and put whole, as before. The bytes are not hashed again. Budgets, by measure:
   `/engines` 12.15 → 12.3 KB (12.288; 179 B), `/encryption` 11.05 → 11.2 (11.169; 160 B) and `/dump` 8 → 8.15
   (8.117; 170 B), which carry the copy, and `/all` 194.3 → 194.5 (194.461; 165 B).
+- **The S3 store streams: a blob up to 5 GiB, as a multipart upload and a ranged read.** `s3Blobs()`'s keyspace has
+  the stream members. A write session sends a stream a part at a time — `partSize` bytes (8 MiB by default, S3's
+  5 MiB at least), `concurrency` parts on their way at once (4): a chunk is taken at once while a slot is free, so a
+  hub's reader is not kept waiting for the bucket a part at a time — as a multipart upload that shows nothing until
+  it is completed: at the blob's own key where the digest is known (a peer's upload), under
+  `<prefix>uploads/<path>/` and copied under its digest where it is known only at the end (a local put of a
+  stream). A stream that never fills a part is one `PutObject`. A read is one `GetObject`, ranged where a range
+  was asked, its body handed on as it comes and let go of where the reader stops. `collect()` — and so
+  `db.attachments.sweep()` — aborts the uploads nobody finished once they are a day old and removes what they left;
+  `remove(path)` takes a path's uploads with it. New options `maxBytes` (5 GiB by default and at most), `partSize`
+  and `concurrency`. **`sdk` now needs eleven command classes** — the five, and `CreateMultipartUploadCommand`,
+  `UploadPartCommand`, `CompleteMultipartUploadCommand`, `AbortMultipartUploadCommand`,
+  `ListMultipartUploadsCommand`, `CopyObjectCommand` — and the client's policy `s3:AbortMultipartUpload` on
+  `blobs/*` and `uploads/*` and `s3:ListBucketMultipartUploads` on the bucket. Held to a real S3 API through the
+  real SDK (the stream contract, a multipart upload both ways, ranges, the upload list, `collect` by the service's
+  clock). Budget, by measure: `/s3` 3.25 → 5.8 KB (5.764; 2 578 B).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

@@ -211,8 +211,9 @@ the engine's database after. `memoryBlobs()` is the store in memory, with `paths
 A store's keyspace may have the [stream members](#the-stream-members), all of them or none; a part of them is a
 `TypeError` at `open`. The wrapper hands them on behind the same door: a key and a range are checked before the
 store is asked, a session's chunk is a `Uint8Array`, its bytes are counted against the store's own `maxBytes`, its
-commit names a digest, and nothing reaches the store's session once it is over. `memoryBlobs()` has them, in parts
-of a mebibyte. A read-only database (`readOnly: true`) reads a blob whole or in pieces and refuses `put`, `remove`,
+commit names a digest, and nothing reaches the store's session once it is over — so a store's session checks none
+of that itself, and an abort reaches it once and never after a commit: a commit that fails cleans up after itself.
+`memoryBlobs()` has them, in parts of a mebibyte, and [`s3Blobs()`](./api#s3-subpath) as multipart uploads. A read-only database (`readOnly: true`) reads a blob whole or in pieces and refuses `put`, `remove`,
 `write` and `collect` with `ALX_ERR_READ_ONLY`.
 
 ### catalog, changes, lock, estimate

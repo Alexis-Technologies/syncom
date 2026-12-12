@@ -46,6 +46,29 @@ The record and its `_attachments` entry are in MongoDB. The bytes are one object
 records is one object. Each object is `application/octet-stream`. The attachment's name and media type are on the
 record, not on the object.
 
+## Store large files
+
+Hand `put()` a [stream](./attachments#attach-a-large-file) and the store sends it as a multipart upload: the
+server holds a part of the file at a time, never the file, and `stream()` reads it back with one request, or one
+ranged request where you ask for a range.
+
+<<< @/examples/attachments-s3.mjs#stream
+
+Three options decide how a stream is taken. `partSize` is the size of a part, 8 MiB by default and 5 MiB at least,
+which is S3's own floor. `concurrency` is how many parts of one stream are on their way to the bucket at once, 4 by
+default; the server reads the next chunk of the stream while a slot is free and waits when none is, so one upload
+holds `(concurrency + 1) × partSize` bytes at most, 40 MiB with the defaults. `maxBytes` is the largest attachment
+the store takes, 5 GiB by default and at most. A stream that fits in one part is a single `PutObject`.
+
+A multipart upload shows nothing until it is completed, so nobody reads half a file. When the digest is known
+before the bytes arrive, which is the case for an upload from a device and for a copy between engines, the parts go
+straight to the object's final key. When it is not, which is the case for a stream your own code hands to `put()`,
+they go to `<prefix>uploads/<path>/<a session id>` and the finished object is copied to its key by digest.
+
+An upload that never finishes, because the process died or the device went away, keeps its parts in the bucket
+and you pay for them. `db.attachments.sweep()` aborts the ones that are more than a day old. Add a lifecycle rule
+that aborts incomplete multipart uploads after a few days as well, so they go even where nobody sweeps.
+
 ## Where each node keeps its bytes
 
 Only the node that opens with the store talks to S3, and that is usually the server. A phone or a browser keeps
@@ -54,13 +77,13 @@ them in the bucket, and a download is the same road back: the server reads the o
 that asked.
 
 So the devices need no AWS credential and the bucket needs no CORS rule and no public access. Every attachment
-passes through the server, whole. [Attachments](./attachments#how-the-bytes-travel) describes the road between a
+passes through the server, a part at a time where the connection carries a stream. [Attachments](./attachments#how-the-bytes-travel) describes the road between a
 node and its server.
 
 ## Give the client the permissions it needs
 
-The store sends five requests: it puts, gets, heads and deletes an object, and lists the keys of a database. A
-policy for the bucket and prefix of this page:
+The store puts, gets, heads, copies and deletes objects, sends a stream as a multipart upload, and lists the keys
+and the unfinished uploads of a database. A policy for the bucket and prefix of this page:
 
 ```json
 {
@@ -68,21 +91,26 @@ policy for the bucket and prefix of this page:
   "Statement": [
     {
       "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::my-app-attachments/prod/blobs/*"
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
+      "Resource": [
+        "arn:aws:s3:::my-app-attachments/prod/blobs/*",
+        "arn:aws:s3:::my-app-attachments/prod/uploads/*"
+      ]
     },
     {
       "Effect": "Allow",
-      "Action": "s3:ListBucket",
+      "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
       "Resource": "arn:aws:s3:::my-app-attachments"
     }
   ]
 }
 ```
 
-`s3:ListBucket` is there for two reasons. `sweep()` and `dropDatabase()` list the keys. And without it S3 answers
-403 instead of 404 for an object that does not exist, so the store cannot tell "not here" from "not allowed" and
-reports every absent attachment as a failure.
+`s3:PutObject` covers a multipart upload and the copy of a finished stream to its key; `s3:GetObject` covers the
+copy's source. `s3:ListBucket` is there for two reasons. `sweep()` and `dropDatabase()` list the keys. And without
+it S3 answers 403 instead of 404 for an object that does not exist, so the store cannot tell "not here" from "not
+allowed" and reports every absent attachment as a failure. `s3:ListBucketMultipartUploads` is what `sweep()` and
+`dropDatabase()` find the unfinished uploads with.
 
 ## Set the prefix, the encryption and the storage class
 
@@ -109,7 +137,7 @@ checksum headers needs `requestChecksumCalculation: 'WHEN_REQUIRED'` on the clie
 
 ## Keep the bundle small
 
-The store needs five command classes, not the whole SDK. Where a bundler builds your server or a serverless
+The store needs eleven command classes, not the whole SDK. Where a bundler builds your server or a serverless
 function, hand it only those:
 
 <<< @/examples/attachments-s3-connect.mjs#commands
@@ -133,20 +161,22 @@ that upload alone: the device keeps the bytes and sends them again with a later 
 S3 encrypts objects at rest under its own keys or a KMS key you name in `input`. To keep the bucket from ever
 holding the plain bytes, wrap the store in `atRest()` with a key of yours, as
 [Attachment store](./attachments-store#encrypt-the-bytes-in-the-store) shows: `atRest(s3Blobs(…), { key })`. The
-objects are then ciphertext, 28 bytes longer than the files.
+objects are then ciphertext, 28 bytes longer than the files. A store wrapped this way seals each attachment whole,
+so it takes 64 MiB per attachment, not a stream of gigabytes.
 
 ## Remove a database's files
 
 <<< @/examples/attachments-s3.mjs#drop
 
-`dropDatabase()` through the wrapped engine deletes every object under the database's keys, then the database.
-Between drops, `db.attachments.sweep()` deletes the objects no record names any more. Both list the database's
-keys first, a thousand per request.
+`dropDatabase()` through the wrapped engine deletes every object under the database's keys, aborts its unfinished
+uploads, then removes the database. Between drops, `db.attachments.sweep()` deletes the objects no record names
+any more. Both list the database's keys first, a thousand per request.
 
 ## Limitations
 
-- **An attachment is at most 64 MiB.** Each is one `PutObject` and one `GetObject`, held whole in the server's
-  memory on its way.
+- **A stream is at most 5 GiB.** That is what one `CopyObject` copies, and a stream whose digest is not known in
+  advance ends with one. Bytes handed to `put()` whole, and what `get()` returns, are at most 64 MiB, as on every
+  store.
 - **The bytes pass through the server.** There are no presigned URLs: a device never uploads to the bucket or
   downloads from it directly.
 - **The objects are private and named by digest.** They carry no file name and no media type, so the bucket is not

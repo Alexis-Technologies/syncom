@@ -318,7 +318,11 @@ const ENTRIES = [
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
-  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 3.25 },
+  // 5.8 with the stream members: a write session as a multipart upload (session.js: the part's buffer, the parts on
+  // their way, the commit by one PutObject or by Complete and a copy; about 1.2 KB with random.js), a ranged read
+  // whose body is let go of, `collect`, the uploads listed and aborted, six more commands (2026-12-12) (5.764 KB
+  // measured, 2 578 B of it). 5.8, raised by measure.
+  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 5.8 },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
   { label: 'search — browser (@alexify/syncom/search)', entry: 'src/search/search.js', platform: 'browser', budget: 2 },

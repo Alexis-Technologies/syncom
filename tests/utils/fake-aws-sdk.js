@@ -3,11 +3,18 @@
 // The AWS SDK v3 S3 client in memory — as much of it as `s3Blobs` (src/s3/s3.js) uses: the command classes, each
 // keeping its `input` as the SDK's do, and a client whose `send(command)` answers in the SDK's shapes — the output
 // fields by their names, a `Body` in each of the three forms the SDK hands over, an error with its `name` and
-// `$metadata`. It answers `NotImplemented` for a command it does not know, so a call the store adds is added here
+// `$metadata`. A ranged GetObject answers 206 with `ContentRange`, and `InvalidRange` (416) where the range begins
+// at the object's end or past it; a multipart upload shows nothing until it is completed, holds every part but the
+// last to `minPart` bytes (`EntityTooSmall`), and is listed with the time it began; a CopyObject copies the bytes
+// and what the source was made with. The shapes are the real SDK's against a real S3 API, as probed (2026-12-12). It answers `NotImplemented` for a command it does not know, so a call the store adds is added here
 // first, as `tests/utils/fake-mongo.js` asks of the MongoDB engine. What the fake says of the SDK is what the test
 // against a real S3 API holds it to (tests/s3.service.test.js).
 
 const { Readable } = require('node:stream');
+const crypto = require('node:crypto');
+
+const RANGE = /^bytes=(\d+)-(\d*)$/;
+const etagOf = (bytes) => `"${crypto.createHash('md5').update(bytes).digest('hex')}"`;
 
 // An SDK error: its `name` the service's code, `$metadata` the status and how often it was tried.
 const serviceError = (name, status, extra = {}) => {
@@ -19,16 +26,28 @@ const serviceError = (name, status, extra = {}) => {
 };
 
 /**
- * `createFakeS3({ buckets, pageSize, body, chunk })` → `{ sdk, client, objects(bucket), sent, fail, announce }`.
- * `body` is the form a GetObject's `Body` takes: `'web'` (a ReadableStream), `'node'` (a Readable) or `'mixin'`
- * (only `transformToByteArray()`); `chunk` how many bytes a chunk of it holds.
+ * `createFakeS3({ buckets, pageSize, body, chunk, minPart })` → `{ sdk, client, objects(bucket), uploads(bucket),
+ * sent, bodies, fail, hold, announce, hide }`. `body` is the form a GetObject's `Body` takes: `'web'` (a
+ * ReadableStream), `'node'` (a Readable) or `'mixin'` (only `transformToByteArray()`); `chunk` how many bytes a
+ * chunk of it holds; `pageSize` how many keys or uploads a page of a list holds; `minPart` what every part of a
+ * multipart upload but its last must be (S3's 5 MiB).
  */
-const createFakeS3 = ({ buckets = ['bucket'], pageSize = 1000, body = 'web', chunk = 65536 } = {}) => {
+const createFakeS3 = (options = {}) => {
+  const { buckets = ['bucket'], pageSize = 1000, body = 'web', chunk = 65536, minPart = 5 * 1024 * 1024 } = options;
   const held = new Map();
-  for (const name of buckets) held.set(name, new Map());
+  const flying = new Map();
+  for (const name of buckets) {
+    held.set(name, new Map());
+    flying.set(name, new Map());
+  }
   const sent = [];
+  // The bodies handed out: how many, and how many of them were let go of before their end.
+  const bodies = { opened: 0, released: 0 };
   let failure = null;
+  let held2 = null;
   let announced = null;
+  let hidden = [];
+  let uploadCount = 0;
 
   class Command {
     constructor(input) {
@@ -40,6 +59,12 @@ const createFakeS3 = ({ buckets = ['bucket'], pageSize = 1000, body = 'web', chu
   class HeadObjectCommand extends Command {}
   class DeleteObjectCommand extends Command {}
   class ListObjectsV2Command extends Command {}
+  class CreateMultipartUploadCommand extends Command {}
+  class UploadPartCommand extends Command {}
+  class CompleteMultipartUploadCommand extends Command {}
+  class AbortMultipartUploadCommand extends Command {}
+  class ListMultipartUploadsCommand extends Command {}
+  class CopyObjectCommand extends Command {}
   // A command of the real SDK the store does not make: what the fake answers to it is told below.
   class GetBucketLocationCommand extends Command {}
 
@@ -50,14 +75,33 @@ const createFakeS3 = ({ buckets = ['bucket'], pageSize = 1000, body = 'web', chu
   };
   const bodyOf = (bytes) => {
     if (body === 'mixin') return { transformToByteArray: async () => bytes.slice() };
+    bodies.opened++;
     const chunks = chunksOf(bytes);
-    if (body === 'node') return Readable.from(chunks, { objectMode: false });
+    if (body === 'node') {
+      const readable = Readable.from(chunks, { objectMode: false });
+      readable.once('close', () => {
+        if (!readable.readableEnded) bodies.released++;
+      });
+      return readable;
+    }
     return new ReadableStream({
       pull(controller) {
         if (chunks.length === 0) controller.close();
         else controller.enqueue(chunks.shift());
       },
+      cancel() {
+        bodies.released++;
+      },
     });
+  };
+  const uploadsOf = (bucket) => {
+    objectsOf(bucket);
+    return flying.get(bucket);
+  };
+  const uploadOf = (Bucket, Key, UploadId) => {
+    const upload = uploadsOf(Bucket).get(UploadId);
+    if (upload === undefined || upload.Key !== Key) throw serviceError('NoSuchUpload', 404);
+    return upload;
   };
 
   const objectsOf = (bucket) => {
@@ -72,15 +116,29 @@ const createFakeS3 = ({ buckets = ['bucket'], pageSize = 1000, body = 'web', chu
       if (!(Body instanceof Uint8Array)) throw serviceError('InvalidRequest', 400);
       if (rest.ContentLength !== Body.length) throw serviceError('IncompleteBody', 400);
       // A copy, as the service keeps what was sent and not the sender's buffer.
-      objects.set(Key, { bytes: Body.slice(), input: rest });
+      objects.set(Key, { bytes: Body.slice(), input: rest, modified: new Date() });
       return {};
     },
-    GetObjectCommand({ Bucket, Key }) {
+    GetObjectCommand({ Bucket, Key, Range }) {
       const object = objectsOf(Bucket).get(Key);
       if (object === undefined) throw serviceError('NoSuchKey', 404);
-      const answer = { Body: bodyOf(object.bytes), ContentType: object.input.ContentType };
-      const length = announced === null ? object.bytes.length : announced(object.bytes.length);
+      let bytes = object.bytes;
+      const answer = { ContentType: object.input.ContentType, AcceptRanges: 'bytes' };
+      if (Range !== undefined) {
+        const match = RANGE.exec(Range);
+        if (match === null) throw serviceError('InvalidArgument', 400);
+        const start = Number(match[1]);
+        // A range that begins at the object's end or past it — any range of an object of no bytes.
+        if (start >= bytes.length) throw serviceError('InvalidRange', 416);
+        const end = match[2] === '' ? bytes.length : Math.min(Number(match[2]) + 1, bytes.length);
+        answer.ContentRange = `bytes ${start}-${end - 1}/${bytes.length}`;
+        answer.$metadata = { httpStatusCode: 206, attempts: 1 };
+        bytes = bytes.subarray(start, end);
+      }
+      answer.Body = bodyOf(bytes);
+      const length = announced === null ? bytes.length : announced(bytes.length);
       if (length !== undefined) answer.ContentLength = length;
+      for (const name of hidden) delete answer[name];
       return answer;
     },
     HeadObjectCommand({ Bucket, Key }) {
@@ -102,10 +160,84 @@ const createFakeS3 = ({ buckets = ['bucket'], pageSize = 1000, body = 'web', chu
       // The SDK leaves `Contents` out of an empty page.
       if (page.length > 0) {
         const objects = held.get(Bucket);
-        answer.Contents = page.map((key) => ({ Key: key, Size: objects.get(key).bytes.length }));
+        answer.Contents = page.map((key) => ({
+          Key: key,
+          Size: objects.get(key).bytes.length,
+          LastModified: objects.get(key).modified,
+        }));
       }
       if (answer.IsTruncated) answer.NextContinuationToken = page.at(-1);
       return answer;
+    },
+    CreateMultipartUploadCommand({ Bucket, Key, ...rest }) {
+      const UploadId = `upload-${++uploadCount}`;
+      uploadsOf(Bucket).set(UploadId, { Key, input: rest, parts: new Map(), Initiated: new Date() });
+      return { Bucket, Key, UploadId };
+    },
+    UploadPartCommand({ Bucket, Key, UploadId, PartNumber, Body, ContentLength }) {
+      const upload = uploadOf(Bucket, Key, UploadId);
+      if (!(Body instanceof Uint8Array) || !Number.isInteger(PartNumber) || PartNumber < 1) {
+        throw serviceError('InvalidRequest', 400);
+      }
+      if (ContentLength !== Body.length) throw serviceError('IncompleteBody', 400);
+      const bytes = Body.slice();
+      upload.parts.set(PartNumber, { bytes, ETag: etagOf(bytes) });
+      return { ETag: etagOf(bytes) };
+    },
+    CompleteMultipartUploadCommand({ Bucket, Key, UploadId, MultipartUpload }) {
+      const upload = uploadOf(Bucket, Key, UploadId);
+      const named = MultipartUpload?.Parts ?? [];
+      if (named.length === 0) throw serviceError('MalformedXML', 400);
+      const pieces = [];
+      for (let i = 0; i < named.length; i++) {
+        const part = upload.parts.get(named[i]?.PartNumber);
+        if (i > 0 && named[i].PartNumber <= named[i - 1].PartNumber) throw serviceError('InvalidPartOrder', 400);
+        if (part === undefined || part.ETag !== named[i].ETag) throw serviceError('InvalidPart', 400);
+        if (i < named.length - 1 && part.bytes.length < minPart) throw serviceError('EntityTooSmall', 400);
+        pieces.push(part.bytes);
+      }
+      const bytes = new Uint8Array(Buffer.concat(pieces));
+      objectsOf(Bucket).set(Key, { bytes, input: upload.input, modified: new Date() });
+      uploadsOf(Bucket).delete(UploadId);
+      return { Bucket, Key, ETag: `${etagOf(bytes).slice(0, -1)}-${named.length}"` };
+    },
+    AbortMultipartUploadCommand({ Bucket, Key, UploadId }) {
+      uploadOf(Bucket, Key, UploadId);
+      uploadsOf(Bucket).delete(UploadId);
+      return {};
+    },
+    ListMultipartUploadsCommand({ Bucket, Prefix = '', KeyMarker, UploadIdMarker }) {
+      const all = [...uploadsOf(Bucket)]
+        .map(([UploadId, upload]) => ({ Key: upload.Key, UploadId, Initiated: upload.Initiated }))
+        .filter((upload) => upload.Key.startsWith(Prefix))
+        .sort((a, b) => {
+          if (a.Key === b.Key) return a.UploadId.localeCompare(b.UploadId);
+          return a.Key < b.Key ? -1 : 1;
+        });
+      const isAfter = (upload) =>
+        upload.Key > KeyMarker || (upload.Key === KeyMarker && upload.UploadId > (UploadIdMarker ?? ''));
+      const rest = KeyMarker === undefined ? all : all.filter(isAfter);
+      const page = rest.slice(0, pageSize);
+      const answer = { Bucket, Prefix, IsTruncated: page.length < rest.length };
+      // The SDK leaves `Uploads` out of an empty page.
+      if (page.length > 0) {
+        answer.Uploads = page;
+        answer.NextKeyMarker = page.at(-1).Key;
+        answer.NextUploadIdMarker = page.at(-1).UploadId;
+      }
+      return answer;
+    },
+    CopyObjectCommand({ Bucket, Key, CopySource, ...rest }) {
+      const slash = String(CopySource).indexOf('/');
+      const from = held.get(String(CopySource).slice(0, slash))?.get(String(CopySource).slice(slash + 1));
+      if (from === undefined) throw serviceError('NoSuchKey', 404);
+      // The metadata is the source's (the default directive); what the command says of the new object is its own.
+      objectsOf(Bucket).set(Key, {
+        bytes: from.bytes.slice(),
+        input: { ...from.input, ...rest },
+        modified: new Date(),
+      });
+      return { CopyObjectResult: { ETag: etagOf(from.bytes) } };
     },
   };
 
@@ -113,6 +245,7 @@ const createFakeS3 = ({ buckets = ['bucket'], pageSize = 1000, body = 'web', chu
     async send(command) {
       const name = command?.constructor?.name;
       sent.push({ command: name, input: command?.input });
+      if (held2 !== null) await held2(name, command.input);
       if (failure !== null) {
         const thrown = failure(name, command.input);
         if (thrown !== null && thrown !== undefined) throw thrown;
@@ -130,13 +263,31 @@ const createFakeS3 = ({ buckets = ['bucket'], pageSize = 1000, body = 'web', chu
       HeadObjectCommand,
       DeleteObjectCommand,
       ListObjectsV2Command,
+      CreateMultipartUploadCommand,
+      UploadPartCommand,
+      CompleteMultipartUploadCommand,
+      AbortMultipartUploadCommand,
+      ListMultipartUploadsCommand,
+      CopyObjectCommand,
       GetBucketLocationCommand,
     },
     client,
-    /** The objects of a bucket: a Map of key to `{ bytes, input }`. */
+    /** The objects of a bucket: a Map of key to `{ bytes, input, modified }`. */
     objects: (bucket = 'bucket') => held.get(bucket),
+    /** The multipart uploads in flight in a bucket: a Map of upload id to `{ Key, input, parts, Initiated }`. */
+    uploads: (bucket = 'bucket') => flying.get(bucket),
     /** Every command sent, in order: `{ command, input }`. */
     sent,
+    /** The bodies handed out and those let go of before their end: `{ opened, released }`. */
+    bodies,
+    /** `wait(command, input)` answers a promise the command waits for before it is handled; null takes it away. */
+    hold(wait) {
+      held2 = wait;
+    },
+    /** The fields a GetObject's answer leaves out, as a browser does of a header it was not shown. */
+    hide(...names) {
+      hidden = names;
+    },
     /** `rule(command, input)` answers an error to throw for that command, or nothing; null takes the rule away. */
     fail(rule) {
       failure = rule;

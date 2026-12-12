@@ -202,8 +202,9 @@ Bytes you hand to `put()` whole are at most 64 MiB, and so is what `get()` retur
 with `ALX_ERR_BLOB_TOO_LARGE` before anything is stored, and `get()` of a larger attachment rejects the same way:
 read it with `stream()`. A [stream](#attach-a-large-file) is as large as the blob store takes for one blob. The
 memory, IndexedDB, SQLite and MongoDB engines keep a blob in parts and take 5 GiB; the 16 MiB limit of a MongoDB
-document is not a bound there. The files engine keeps each blob as one file and takes 64 MiB, and so does an
-attachment [store](./attachments-store) that keeps a blob whole. A stream past the limit is refused with
+document is not a bound there. [The S3 store](./attachments-s3#store-large-files) takes 5 GiB as well, as a
+multipart upload. The files engine keeps each blob as one file and takes 64 MiB, and so does an attachment
+[store](./attachments-store) that keeps a blob whole. A stream past the limit is refused with
 `ALX_ERR_BLOB_TOO_LARGE` and keeps nothing.
 
 In a browser the digest of a stream is computed in JavaScript on the page's thread, in slices that let the page

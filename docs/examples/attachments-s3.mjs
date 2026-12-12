@@ -48,6 +48,29 @@ assert.deepEqual(
   listed.Contents.map((object) => object.Key),
   [`${prefix}blobs/board/${entry.digest}`],
 );
+// #region stream
+import { Readable } from 'node:stream';
+
+// A file of 12 MiB as it would arrive: the body of an upload, a file read from disk.
+const megabyte = new Uint8Array(1024 * 1024).fill(7);
+const upload = Readable.from(Array.from({ length: 12 }, () => megabyte));
+
+const recording = await db.attachments.put(task, 'standup.webm', upload, { type: 'video/webm' });
+console.log(recording.length); // 12582912: sent as a multipart upload, 8 MiB a part
+
+const part = await db.attachments.stream(task, 'standup.webm', { start: 0, end: 16 });
+for await (const chunk of part.bytes) console.log(chunk.length); // 16: one ranged request
+// #endregion stream
+assert.equal(recording.length, 12 * 1024 * 1024);
+assert.equal((await db.attachments.list(task)).length, 2);
+{
+  let read = 0;
+  for await (const chunk of (await db.attachments.stream(task, 'standup.webm')).bytes) read += chunk.length;
+  assert.equal(read, 12 * 1024 * 1024);
+}
+await db.attachments.remove(task, 'standup.webm');
+await db.attachments.sweep();
+
 // The record and its `_attachments` entry are in MongoDB; of the bytes it holds nothing.
 await db.flush();
 assert.equal(await mongo.db('board').collection('blobs').countDocuments({}), 0);

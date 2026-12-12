@@ -5,11 +5,18 @@ A store for the attachments' bytes in a bucket, asked through the application's 
 ## Layout
 
 ```
-src/s3/s3.js              @alexify/syncom/s3 — s3Blobs({ client, sdk, bucket, prefix, input }): the options checked, one command
-                          a call through client.send, a blob absent as null/false, a list read page by page, remove(path) eight
-                          objects at a time — requires store.js, failure.js, blobs/door.js, argument-errors.js only
-src/s3/store.js           what the store is whoever asks the service: pathKey and keyspaceOf (the layout of the keys), bytesOf (a
-                          body read whole within a bound, in each form a client hands one over) — no requires
+src/s3/s3.js              @alexify/syncom/s3 — s3Blobs({ client, sdk, bucket, prefix, input, maxBytes, partSize, concurrency }): the
+                          options checked, one command a call through client.send, a blob absent as null/false, a list read page by
+                          page; the stream members — size (a HEAD), read (one GetObject, ranged), write (./session.js), collect —
+                          and remove(path), eight objects at a time, the uploads on their way aborted — requires store.js,
+                          session.js, failure.js, blobs/door.js, argument-errors.js only
+src/s3/session.js         a write session: the bytes copied into a part's buffer, a stream that fills none one PutObject at the
+                          commit, one that does a multipart upload with `concurrency` parts on their way — at the blob's key where
+                          the digest is known, under uploads/ and copied where it is not; nothing left of an abort or a failed
+                          commit; COMMIT_WITHIN, COLLECT_AFTER, timeOf — requires random.js, errors.js only
+src/s3/store.js           what the store is whoever asks the service: pathKey, keyspaceOf and uploadsOf (the layout of the keys),
+                          bytesOf (a body read whole within a bound, in each form a client hands one over), chunksOver (a body as
+                          the chunks of a stream read, let go of by its iterator's return) — no requires
 src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STORE_FAILED — requires errors.js only
 ```
 
@@ -22,7 +29,8 @@ src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STOR
   endpoint, a retry, a timeout and the request handler are the client's, set where it was made, so the store has no
   option for any of them and never retries. An S3-compatible service is the client's `endpoint`. The SDK is
   Apache-2.0: read as a specification, never copied.
-- **The layout of the keys is a stored format, version 1.** `<prefix>blobs/<pathKey>/<digest>`. `pathKey` keeps
+- **The layout of the keys is a stored format, version 1.** `<prefix>blobs/<pathKey>/<digest>`, and
+  `<prefix>uploads/<pathKey>/<session id>` for a stream on its way whose digest is not known. `pathKey` keeps
   letters, digits and `-` and writes every other byte of the path's UTF-8 as `_XX`: injective, with no `/` — so the
   keyspace of `a` is never a prefix of the one of `a/b`, which a list and `remove(path)` rely on — and with no `.`,
   which a URL library folds. The kind (`blobs/`) comes first, so one lifecycle rule or one bucket policy names every
@@ -45,6 +53,48 @@ src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STOR
 - **The store checks no key and no blob.** The wrapper is the door (src/blobs/engine.js): it hands this store digests
   and `Uint8Array`s within the cap, and filters the list to digests — so `list()` here answers every name under the
   keyspace as it is, and `remove(path)` removes every object under it, a database's blob or not.
+- **A stream is a multipart upload, and where it lands depends on when its digest is known.** `write({ digest })` —
+  a peer's upload, a fetch, a copy between engines — goes to the blob's OWN key: an upload shows nothing to a read,
+  a HEAD or a list until it is completed (probed against a real S3 API), which is the contract's "nothing of a
+  session before its commit" for free. `write()` with no digest — a local put of a stream, hashed as it goes by —
+  goes to `<prefix>uploads/<pathKey>/<session id>`, a SIBLING of the blobs' keyspace and never inside it, and the
+  completed object is carried under its digest by ONE CopyObject and removed (a copy that fails takes the upload's
+  object with it; a removal that fails after the copy is no failure of the commit — the blob is there, and the
+  object is `collect`'s). One CopyObject copies 5 GiB, which is why `maxBytes` is 5 GiB at most; UploadPartCopy is
+  not written. A stream that never fills a part is one PutObject at the commit, under its digest whichever way. The
+  store hashes NOTHING and passes no checksum of the digest: under the at-rest wrapper it is handed ciphertext.
+- **A session does not keep its reader waiting for the bucket.** A chunk is copied into the part's buffer (it is the
+  writer's again once `write` resolved — the buffer of a stream whose length nobody said begins at 64 KiB and
+  doubles up to a part, a part's worth from the second part on) and a part is SENT the moment it is full, in the
+  background: `write` resolves at once while fewer than `concurrency` parts are on their way and waits for one of
+  them (`Promise.race(flying)`) only when every slot is taken. A reader that stands still loses its stream (wrpc's
+  `streamIdleTimeout`), so a hub may be slower to store than to read by `concurrency` parts and no more. A send
+  never rejects: what fails is kept as the session's failure and thrown by the next `write` or by the commit. What
+  a session holds is `(concurrency + 1) * partSize`.
+- **Nothing of a session that did not commit is left, and the session sees to it itself.** `drop` waits for the
+  parts on their way, then aborts the upload — `NoSuchUpload` is as gone as asked. The wrapper's door
+  (`sessionDoor`, src/blobs/engine.js) marks a session over BEFORE it calls the store's commit, so an abort never
+  follows a commit that failed: the commit's own `catch` drops. The same door spares the session its other checks
+  — a chunk a Uint8Array, the bytes within `maxBytes`, no write after the end, one abort — and none of them is
+  repeated here. A commit under another digest than the session was opened for drops and is an ArgumentError;
+  one later than `COMMIT_WITHIN` drops and is `ALX_ERR_BLOB_SESSION_EXPIRED`.
+- **`collect` judges an upload by the service's clock and what it left by its id's.** The uploads on their way under
+  BOTH prefixes (`ListMultipartUploads`, by `KeyMarker` and `UploadIdMarker`) are aborted where `Initiated` is older
+  than asked — never under `COMMIT_WITHIN` — and an object left under `uploads/` is removed by the time in its key
+  (`timeOf`). `remove(path)` takes both keyspaces and every upload on its way to either, whatever its age.
+  `COMMIT_WITHIN`, `COLLECT_AFTER` and the id's shape are src/blobs/chunked.js's, KEPT HERE A SECOND TIME so the
+  store's bundle carries no engine's keyspace (a module of their own cost every engine's bundle about 100 B,
+  measured): tests/s3.test.js holds the two equal.
+- **A read is one GetObject, and a body is a connection.** Whole, the size is the answer's `ContentLength`; ranged
+  (`Range: bytes=<start>-<end − 1>`), the total of its `ContentRange`. A HEAD asks for the size apart in three
+  cases only: a range of no bytes (no GetObject at all), a range that begins at the blob's end or past it — S3
+  answers `InvalidRange` (416), for any range of an empty object too — and an answer that does not say it (a
+  browser shows `Content-Length` and not `Content-Range` unless the bucket's CORS exposes it); in the last the body
+  is believed to be the range only where its own length is the range's, `storeFailed(…, 'response')` otherwise, a
+  service that ignored the range being the alternative. The chunks are `chunksOver(body)`: an iterable with a REAL
+  `return()` that cancels the body even where nothing was read of it — a generator's `return()` before its first
+  `next()` runs no `finally` — which a reader that leaves early (`for await … break`) and
+  `db.attachments.stream()` on a size mismatch both rely on.
 - **The fake SDK is held to the real one.** `tests/utils/fake-aws-sdk.js` answers in the SDK's shapes and
   `NotImplemented` for a command it does not know: a command the store adds is added there first. What the fake
   says of the SDK is an assumption until `tests/s3.service.test.js` runs the same suite through the real client
