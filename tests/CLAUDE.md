@@ -53,6 +53,8 @@ the SDK is an assumption until `tests/s3.service.test.js` holds the store to a r
 it runs when `S3_BUCKET` is set (`S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` say where and
 as whom), in CI against the Versity S3 Gateway (`versity/versitygw`, a `docker run` step: it checks signatures;
 MinIO's image was refused by Docker Hub and by Quay on 2026-12-12), under a prefix of its own that it removes.
+`tests/utils/real-s3.js` makes that client and the bucket where it is absent — two files of one run may both find
+it so — and the example of the S3 page (`docs/examples/attachments-s3.mjs`) runs through it under the same variables.
 
 Coverage thresholds (95/95/90/95) are enforced in CI. They currently pass with
 headroom; do not lower them to land a change.

@@ -111,6 +111,18 @@ These are the areas where a report matters most, roughly in order:
   and refused otherwise. Traversal out of the storage directory through an id
   that passes that check, or through a name the check does not cover, is in
   scope. (`src/idb.js` keys by `[dir, name]` and has no path semantics.)
+- **A store for attachments** (`src/blobs/`, `src/s3/`, the
+  `@alexify/syncom/blobs` and `/s3` subpaths). A blobs store keeps the bytes of
+  attachments by their SHA-256, a keyspace per database. The S3 store asks the
+  service only through the AWS SDK client the application hands in: the
+  credentials, the region and the endpoint are that client's, and syncom reads
+  and stores none of them. In scope: a credential, a request header or a
+  signed URL in an error's message or fields (`ALX_ERR_BLOB_STORE_FAILED`), a
+  log line or a telemetry event; a path or a digest that makes a key outside
+  its database's keyspace (`<prefix>blobs/<path>/`), so that one database
+  lists, reads or removes another's objects; and bytes a node keeps or hands
+  on under a digest they do not hash to. The SDK's own error rides on the
+  failure as its `cause`, as it came: what that object carries is the SDK's.
 
 ## Not in scope
 
@@ -127,6 +139,11 @@ These are the areas where a report matters most, roughly in order:
   `telemetry.includeIdentity` is on (the default): documented behaviour.
 - Anything requiring an attacker to already have write access to the storage
   directory, except where it defeats `validate` (see Chain integrity above).
+- A bucket's own policy, its encryption and who else may read it. `atRest()`
+  over an engine does not reach a blobs store of its own; a store left
+  unwrapped holds the attachments in the clear, which is documented behaviour.
+  Two databases opened at the same path through one store and prefix share a
+  keyspace, and a sweep of either removes the other's blobs: documented too.
 
 ## Supported versions
 

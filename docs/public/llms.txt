@@ -61,6 +61,8 @@ is no conflict handler. One API in Node.js and the browser.
 - [Worker](https://syncomjs.vercel.app/guide/storage-worker): Run a database's storage engine in a Web Worker or a Node.js worker thread and open the database from the main thread over the worker's port.
 - [SharedWorker](https://syncomjs.vercel.app/guide/storage-shared-worker): Run one database for every tab of your app in a SharedWorker, with each tab reading the same IndexedDB and writing through the worker.
 - [Memory over disk](https://syncomjs.vercel.app/guide/storage-layered): Stack a memory layer over the disk with layered(), so reads come from memory and writes reach the disk either before or after they resolve.
+- [Attachment store](https://syncomjs.vercel.app/guide/attachments-store): Keep the bytes of attachments in a store of their own with blobsEngine(), so records stay in the engine and files go to a bucket, a directory or a store you write.
+- [Attachments in S3](https://syncomjs.vercel.app/guide/attachments-s3): Keep the bytes of attachments in an S3 bucket with s3Blobs() over your own AWS SDK client, while the records stay in MongoDB or any other engine.
 - [Electron](https://syncomjs.vercel.app/guide/electron): Keep the storage of an Electron app in the main process and open the database in a window over MessageChannelMain, with the remote engine.
 - [Faster open](https://syncomjs.vercel.app/guide/open-cost): Why syncom has no meta optimizer like RxDB's, what opening a database loads, which options make it faster, and how to measure an open.
 - [Key compression](https://syncomjs.vercel.app/guide/key-compression): Why syncom does not shorten field names on disk like RxDB's key compression, and how to make data smaller instead.

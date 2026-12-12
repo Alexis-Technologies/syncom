@@ -80,6 +80,8 @@ writes nothing, which only a storage several instances may open at once can serv
 - **Answer reads from memory, keep the disk.** [`layered()`](./storage-layered) puts a memory layer over the
   disk.
 - **Encrypt everything at rest.** [`atRest()`](./encryption) wraps any backend or engine.
+- **Keep attachments out of the database.** [`blobsEngine()`](./attachments-store) keeps their bytes in a store of
+  their own, such as an [S3 bucket](./attachments-s3), under any engine.
 - **Keep storage work off the main thread.** [Worker](./storage-worker) serves an engine from a worker.
 - **Share a database between tabs.** [Leader election](./leader-election) runs one writer and lets the other
   tabs write through it.

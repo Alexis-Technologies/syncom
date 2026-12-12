@@ -71,6 +71,10 @@ files engine, which is what a `path` opens by default, is wrapped at its backend
 its log reads back what it appends. Each value is bound to its place, so a ciphertext copied over another record's
 place, or into another database of the same engine, does not open.
 
+An [attachment store](./attachments-store) is not part of the engine, so `atRest()` over the engine does not
+reach it. Wrap the store as well, `atRest(store, { key })`, or the attachments lie there in the clear;
+[the store's page](./attachments-store#encrypt-the-bytes-in-the-store) shows both wrappers together.
+
 A file that is not the key's is refused with `ALX_ERR_DECRYPT_FAILED` and a `reason`: `'key'` for another key or a
 ciphertext cut short, `'plain'` for a file that was never encrypted, `'torn'` for one whose text is damaged. The
 first such file fails `createDatabase()`.

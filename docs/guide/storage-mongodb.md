@@ -67,6 +67,14 @@ queries. When the stream ends it reports `ALX_ERR_FOLLOW_LOST`, subscribes again
 follower can also [host other nodes](./server-scaling) when the instances share a log:
 `mongoSharedLog()` from the same subpath is that log, kept in two more collections.
 
+## Where attachments go
+
+The bytes of [attachments](./attachments) go to the `blobs` collection in parts of 15 MiB, so the 16 MiB limit of
+a MongoDB document does not bound an attachment; the bound is 64 MiB, as on every engine. They are then part of
+the database's volume, its backups and its replication. To keep them out of MongoDB, give them an
+[attachment store](./attachments-store) such as an [S3 bucket](./attachments-s3): the records stay here and the
+`blobs` collection stays empty.
+
 ## Limitations
 
 - **Node.js only**, with the official driver 6.0 or later.

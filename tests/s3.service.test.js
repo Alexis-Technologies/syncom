@@ -14,6 +14,7 @@ const { s3Blobs } = require('../src/s3/s3.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
+const { openRealS3, removeUnder } = require('./utils/real-s3.js');
 
 const bucket = process.env.S3_BUCKET;
 // Everything this run writes lies under a prefix of its own, removed at the end.
@@ -28,40 +29,13 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
   const store = () => s3Blobs({ client, sdk, bucket, prefix });
 
   before(async () => {
-    sdk = require('@aws-sdk/client-s3');
-    const options = { region: process.env.S3_REGION ?? 'us-east-1' };
-    if (process.env.S3_ENDPOINT) {
-      options.endpoint = process.env.S3_ENDPOINT;
-      options.forcePathStyle = true;
-    }
-    if (process.env.S3_ACCESS_KEY_ID) {
-      options.credentials = {
-        accessKeyId: process.env.S3_ACCESS_KEY_ID,
-        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-      };
-    }
-    client = new sdk.S3Client(options);
-    // A fresh server holds no bucket: made here where it is not there.
-    try {
-      await client.send(new sdk.HeadBucketCommand({ Bucket: bucket }));
-    } catch {
-      await client.send(new sdk.CreateBucketCommand({ Bucket: bucket }));
-    }
+    ({ sdk, client } = await openRealS3());
   });
 
   after(async () => {
     if (client === null) return;
     // Every object under this run's prefix, whatever a failed test left.
-    let token;
-    do {
-      const page = await client.send(
-        new sdk.ListObjectsV2Command({ Bucket: bucket, Prefix: `${prefix}/`, ContinuationToken: token }),
-      );
-      for (const object of page.Contents ?? []) {
-        await client.send(new sdk.DeleteObjectCommand({ Bucket: bucket, Key: object.Key }));
-      }
-      token = page.IsTruncated ? page.NextContinuationToken : undefined;
-    } while (token !== undefined);
+    await removeUnder({ sdk, client, bucket }, `${prefix}/`);
     client.destroy();
   });
 

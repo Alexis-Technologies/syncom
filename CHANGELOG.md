@@ -2945,6 +2945,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **Two guide pages for a store of the attachments' bytes.** [Attachment store](docs/guide/attachments-store.md):
+  `blobsEngine(engine, store)`, what reaches the store, a store of your own over a directory, `atRest(store)`, the
+  drop — and its limits (64 MiB an attachment, nothing moved by the wrapper, a keyspace by path alone).
+  [Attachments in S3](docs/guide/attachments-s3.md): the client, the store, MongoDB beside it, the IAM actions the
+  store needs (and why `s3:ListBucket` is one), `prefix` and `input`, an S3-compatible endpoint, the five commands
+  alone for a bundler, `ALX_ERR_BLOB_STORE_FAILED`. Every block is a file the suite runs
+  (`docs/examples/attachments-store.mjs`, `attachments-s3.mjs` — through the real SDK against the S3 API of
+  `S3_BUCKET` where it is set, `tests/utils/real-s3.js`). Attachments, MongoDB, Encryption and Storage link them,
+  and the MongoDB page says in words that a document's 16 MiB never bounded an attachment (a blob lies in parts).
+- **A recipe for what a server lets its clients attach** (Attachments, "Limit what a server accepts";
+  `docs/examples/attachments-rules.mjs`): `authorizeWrite` over the record as the write would leave it — an entry is
+  the field `_attachments/<name>` or a value of `_attachments` written whole, so a rule over the op's own keys
+  misses one — and `limits.bytesPerBlob` for the bytes.
 - **The error codes are `ALX_ERR_*` on every page** (the reference table, the guides, the examples), and the Errors
   page and the reference say what an `ArgumentError` and a `DataError` are.
 - **CONTRIBUTING.md** says Node.js ≥ 24 (what `engines` says), how a test is written (`describe`, `it('should …')`,

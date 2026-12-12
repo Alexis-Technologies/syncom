@@ -20,6 +20,10 @@ The plugin is not part of `@alexify/syncom/all`, so add it yourself:
 Every engine that ships with syncom has a blob store: memory, files, IndexedDB, SQLite and MongoDB. An engine
 without one is refused when the database opens.
 
+The bytes do not have to live in the engine. An [attachment store](./attachments-store) keeps them somewhere of
+their own while the records stay where they are, and [Attachments in S3](./attachments-s3) is that store over a
+bucket. Nothing on this page changes with one.
+
 ## Attach bytes to a record
 
 `put(id, name, bytes, { type })` stores the bytes and names them on the record:
@@ -93,6 +97,29 @@ before the bytes went up, the next start uploads them as soon as it connects, wi
 tablet's disk; an app opens the same `path` over its real engine. An upload the host refused is not kept: a
 restart does not ask again.
 
+## Limit what a server accepts
+
+A server decides what its clients may attach with two things it already has: the
+[write rule](./replication-server#decide-what-a-node-may-write) of its unit and the unit's limits. An attachment's
+entry is a field of the record, so the rule sees it like any other write:
+
+<<< @/examples/attachments-rules.mjs#rule
+
+The rule is handed the record as the write would leave it, with every path a field of its own: an entry is the
+field `_attachments/<name>`, or one value of `_attachments` where a client wrote the whole field at once. Reading
+the record rather than the op covers both, and every kind of write. It also means the rule holds for what the
+record already carries, so loosen it for files the server attaches itself.
+
+The rule refuses the entry, and `limits.bytesPerBlob` bounds the bytes of any one upload. A server takes bytes only
+for an entry a record of its own names, so bytes whose entry was refused are refused as well. The client hears
+the refusal and is set back to what the server holds:
+
+<<< @/examples/attachments-rules.mjs#refused
+
+`type` and `length` in an entry are what the client says they are. The server checks the bytes against the digest
+and the limit; it does not look inside a file to see whether a `.png` is an image. Do that in your own code
+where it matters, on the bytes the server holds.
+
 ## How the bytes travel
 
 Over a connection that carries binary streams, the bytes cross as bytes. That is every
@@ -137,7 +164,9 @@ inflate it. Compression pays off for text, CSV and JSON; images and video are co
 
 ## Limits
 
-An attachment is at most 64 MiB; a larger `put()` is refused with `ALX_ERR_BLOB_TOO_LARGE` before anything is stored. An
+An attachment is at most 64 MiB, on every engine and in every [store](./attachments-store); a larger `put()` is
+refused with `ALX_ERR_BLOB_TOO_LARGE` before anything is stored. The 16 MiB limit of a MongoDB document is not that
+bound: the MongoDB engine keeps a blob in parts. An
 [encrypted](./encryption) record takes no attachments (`put()` rejects with `ALX_ERR_ENCRYPTED`): the blob store holds
 bytes in the clear, which the record's key does not cover. To encrypt the bytes on disk, wrap the engine in
 encryption at rest, which seals blobs as it seals records.
