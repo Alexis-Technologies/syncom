@@ -1680,7 +1680,7 @@
         },
         "sqlite": {
           "mark": "✅",
-          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): eight tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
+          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): nine tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
           "source": "src/sqlite/sqlite.js; docs/guide/storage-sqlite.md; docs/guide/storage-expo.md"
         },
         "expoFs": {

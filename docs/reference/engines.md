@@ -165,8 +165,8 @@ before the record names it, and the same bytes are the same blob. A store need n
 a `put` of one may leave the stored bytes as they are, so that a reader of a blob never has it rewritten under it.
 To replace what a digest holds, remove it first.
 
-The memory and IndexedDB engines keep a blob as a head and its bytes in parts of a mebibyte, and have the stream
-members below. The other engines' stores hold a blob whole.
+The memory, IndexedDB and SQLite engines keep a blob as a head and its bytes in parts of a mebibyte, and have the
+stream members below. The other engines' stores hold a blob whole.
 
 #### The stream members
 
@@ -383,10 +383,12 @@ driver of a few lines over it ([Expo](../guide/storage-expo)). `node:fs/promises
 required inside `estimate()` and `destroy()`, so a bundler that resolves every `require` ahead of time must
 leave them out.
 
-Eight tables, every primary key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, id)`
+Nine tables, every primary key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, id)`
 (the record's JSON), `pieces (p, id, name)`, `copies (p, tag, id)`, `log (p, seq)` (the entry and its group's
 first seq), `meta (p, key)` (the log's index and segments, the catalog's indexes and stamp), `catalog (p, id)`
-(a row per record) and `blobs (p, digest)` (a BLOB). A write set and a log group are one `BEGIN IMMEDIATE`
+(a row per record), `blobs (p, digest)` (a blob's head: the id of its parts, its size, how many parts) and
+`blob_parts (p, id, n)` (its bytes, a mebibyte a row; the one table with rowids). The blobs store has the
+[stream members](#the-stream-members): a blob passes the engine a part at a time, a statement each. A write set and a log group are one `BEGIN IMMEDIATE`
 transaction each, rolled back whole when a statement or the `COMMIT` fails. Every statement of every database
 of the engine goes through one lane on one connection: a database that must not wait on the others gets an
 engine of its own. A connection the engine opens gets `journal_mode = WAL` for a file, `synchronous = NORMAL`

@@ -8,8 +8,9 @@ The engine over SQLite, Node only. The engine contract and the rules of the core
 src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, database, driver, durable }): the engine over one SQLite database
                           — kv (p, ns, key), records (p, id) as JSON text, pieces (p, id, name), copies (p, tag, id), log (p, seq) with
                           the group's first seq, meta (p, key) for the log's index and segments and the catalog's head, catalog (p, id) a row
-                          per record; one transaction per write set and per log group, a statement per listing, every statement
-                          through one lane — requires engine.js, blobs/door.js, errors.js only
+                          per record, blobs (p, digest) a blob's head and blob_parts (p, id, n) its bytes; one transaction per write
+                          set and per log group, a statement per listing, every statement through one lane — requires engine.js,
+                          blobs/chunked.js, errors.js only
 ```
 
 ## Rules
@@ -40,8 +41,13 @@ src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, databa
   it but `durable`. `destroy()` deletes the file with its `-wal`/`-shm`. `durable: true` on any database sets `PRAGMA
 synchronous = FULL` for the connection; a connection the engine opened gets `journal_mode = WAL` for a file,
   `synchronous = NORMAL` and a `busy_timeout`.
-- **A blob is a BLOB row.** `blobs (p, digest, bytes)` keeps an attachment's bytes as the driver's binary (`node:sqlite`
-  answers a Uint8Array; an injected driver must take and answer one), outside the write set and the lane's transaction;
-  `blobs` is in `TABLES`, so `remove(path)` sweeps them with the rest (a new database at the path never holds old bytes),
-  and `has` is `SELECT 1 … LIMIT 1` — never the bytes. `estimate()` is `page_count × page_size` (the file, every database
+- **A blob is a head row and its bytes rows of `blob_parts`.** `blobs` is `chunkedBlobs` (src/blobs/chunked.js) over
+  two tables: `blobs (p, digest)` → `id, size, count`, and `blob_parts (p, id, n)` → a BLOB of `BLOB_PART` (1 MiB) as
+  the driver's binary (`node:sqlite` answers a Uint8Array; an injected driver must take and answer one). A blob
+  passes the engine a part at a time, a statement each, outside the write set; a head is looked for and laid in one
+  transaction on the lane, never over another. `blob_parts` is the one table WITH rowids: a megabyte a row is no row
+  for a key's own tree — 64 MiB of parts read in 53 ms WITHOUT ROWID against 12 with, and written a third slower
+  (measured, 2026-12-12; a part of 256 KiB changed nothing). Both are in `TABLES`, so `remove(path)` sweeps them with
+  the rest (a new database at the path never holds old bytes), and `has` reads a head — never a part.
+  `estimate()` is `page_count × page_size` (the file, every database
   in it) and the free space of the file's volume (`statfs`; none for `:memory:` or a connection given).

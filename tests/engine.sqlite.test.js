@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createDatabase } = require('../src/all/all.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
+const { runBlobStreamTests, bytesOf, pattern } = require('./suites/blobs.js');
 
 require('./utils/quiet-sqlite.js');
 const { DatabaseSync } = require('node:sqlite');
@@ -68,10 +69,67 @@ const asyncDriver = {
 };
 
 describe('SQLite engine', () => {
+  describe('the stream members of its blobs, in parts of a mebibyte', () => {
+    runBlobStreamTests({
+      open: async () => (await sqliteEngine().open(await vroot(), { logger: null })).blobs,
+      ages: 1024 * 1024 + 1,
+    });
+  });
+
+  it('should keep a blob as a head row and its bytes as rows of blob_parts under the head’s id, a path its own, a session’s rows named by no head', async () => {
+    const database = new DatabaseSync(':memory:');
+    const engine = sqliteEngine({ database });
+    const one = await engine.open('/one', { logger: null });
+    const two = await engine.open('/two', { logger: null });
+    const a = 'a'.repeat(64);
+    const whole = pattern(2_500_000);
+    await one.blobs.put(a, whole);
+    await two.blobs.put(a, pattern(10, 5));
+    const heads = database.prepare('SELECT p, digest, id, size, count FROM blobs ORDER BY p').all();
+    assert.deepStrictEqual(
+      heads.map((row) => [row.p, row.digest, row.size, row.count]),
+      [
+        ['/one', a, 2_500_000, 3],
+        ['/two', a, 10, 1],
+      ],
+    );
+    assert.notStrictEqual(heads[0].id, a, 'never under the digest');
+    const parts = () =>
+      database.prepare('SELECT p, id, n, length(bytes) AS size FROM blob_parts ORDER BY p, id, n').all();
+    assert.deepStrictEqual(
+      parts().map((row) => [row.p, row.id, row.n, row.size]),
+      [
+        ['/one', heads[0].id, 0, 1024 * 1024],
+        ['/one', heads[0].id, 1, 1024 * 1024],
+        ['/one', heads[0].id, 2, 2_500_000 - 2 * 1024 * 1024],
+        ['/two', heads[1].id, 0, 10],
+      ],
+    );
+    // The parts lie in a table with rowids: a megabyte a row is no row for a key's own tree.
+    const made = database.prepare("SELECT sql FROM sqlite_master WHERE name = 'blob_parts'").get().sql;
+    assert.doesNotMatch(made, /WITHOUT ROWID/);
+    const session = await one.blobs.write();
+    await session.write(pattern(1024 * 1024 + 5));
+    assert.strictEqual(parts().length, 5);
+    assert.deepStrictEqual(await one.blobs.list(), [a]);
+    await session.abort();
+    assert.strictEqual(parts().length, 4);
+    assert.deepStrictEqual(await bytesOf(await one.blobs.read(a, { start: 1024 * 1024 - 2, end: 1024 * 1024 + 2 })), [
+      ...whole.subarray(1024 * 1024 - 2, 1024 * 1024 + 2),
+    ]);
+    await engine.remove('/one');
+    assert.deepStrictEqual(
+      parts().map((row) => row.p),
+      ['/two'],
+    );
+    assert.deepStrictEqual([...(await two.blobs.get(a))], [...pattern(10, 5)]);
+    database.close();
+  });
+
   runEngineTests({ create: () => sqliteEngine(), root: vroot });
 
   it('should take the blobs with the rest on remove(path), has() reading no bytes', async () => {
-    // A driver that records every statement prepared: what `has` asks the file for.
+    // A driver that records every statement run: what `has` asks the file for.
     const prepared = [];
     const driver = {
       open(file) {
@@ -79,8 +137,14 @@ describe('SQLite engine', () => {
         return {
           exec: (sql) => conn.exec(sql),
           prepare(sql) {
-            prepared.push(sql);
-            return conn.prepare(sql);
+            const statement = conn.prepare(sql);
+            const recorded =
+              (method) =>
+              (...params) => {
+                prepared.push(sql);
+                return statement[method](...params);
+              };
+            return { run: recorded('run'), get: recorded('get'), all: recorded('all') };
           },
           close: () => conn.close(),
         };
@@ -96,11 +160,11 @@ describe('SQLite engine', () => {
     prepared.length = 0;
     assert.strictEqual(await db.blobs.has(digest), true);
     assert.strictEqual(await db.blobs.has('a'.repeat(64)), false);
-    const asked = prepared.filter((sql) => /blobs/.test(sql));
-    assert.ok(asked.length >= 1);
+    const asked = prepared.filter((sql) => /blob/.test(sql));
+    assert.strictEqual(asked.length, 2, 'a statement a call');
     assert.ok(
-      asked.every((sql) => !/\bbytes\b/.test(sql)),
-      `has() selects no bytes: ${asked.join(' | ')}`,
+      asked.every((sql) => !/\bbytes\b|blob_parts/.test(sql)),
+      `has() reads a head and no part: ${asked.join(' | ')}`,
     );
     // The room: the file's pages, nothing of a volume for :memory:.
     const room = await db.estimate();
