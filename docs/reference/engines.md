@@ -549,8 +549,8 @@ through; there is no `append` (a file is one ciphertext), so the log writes a fi
 (memory, IndexedDB, SQLite, MongoDB) every value is sealed (a record as one text, its pieces, a tag's copies,
 the kv texts, each log entry and the log's index) and the keys stay in the clear (ids, seqs, tag names, kv
 keys, the index's `floor`); each value is bound to its place and to the database's path, so a ciphertext
-moved to another path of the engine does not open. A blob is sealed as bytes, 28 over its own size, its digest
-a name. The wrapped engine keeps no index of its own (`indexes` false). The files engine is wrapped at its
+moved to another path of the engine does not open. A blob is sealed as bytes, in segments ([below](#a-blob-at-rest)),
+its digest a name. The wrapped engine keeps no index of its own (`indexes` false). The files engine is wrapped at its
 backend, `filesEngine(atRest(fsi, options))`, never as an engine.
 
 What it does not hide or prevent: the names of files and keys and their sizes, and an older ciphertext put
@@ -587,6 +587,31 @@ crash), and the served side lets go of what the port held (its leases, subscript
 `timeout` ms (30 000 by default, 0 waits for good) fails the same with `reason: 'timeout'`. A blob's bytes cross
 moved (the transfer list), not copied. `engine.stats()` is `{ inflight, oldestMs, calls, failures,
 closed }`. See [Worker](../guide/storage-worker) and [Remote engine](../guide/storage-remote).
+
+### A blob at rest
+
+Under `atRest()` — over an engine, or over a [store of its own](#a-store-of-their-own) — a blob is stored as
+
+```
+segment 0 ‖ segment 1 ‖ … ‖ the last segment ‖ the blob's key, sealed
+```
+
+Every blob has a key of its own, 32 random bytes. A segment is a mebibyte of the blob, the last what is left (a blob
+of no bytes has one segment of none), encrypted with AES-256-GCM under that key: 16 bytes of tag longer. Its nonce
+is seven zero bytes, the segment's index as 32 bits, and one byte that is 1 for the last segment and 0 for any
+other, so a segment that was moved, repeated, left out or cut off the end does not open. The blob's key follows the
+segments, sealed under the wrapper's key with the blob's place (`<n>:<path>/blobs/<digest>`) as the additional
+data, in 60 bytes (a 12-byte iv, the key, a 16-byte tag). It lies at the end because a stream's digest is known only
+once its last byte went. A blob of `n` bytes is therefore `n + 16 × max(1, ⌈n / 1 MiB⌉) + 60` bytes at rest, and a
+blob at the 64 MiB cap of a whole blob 1 084 bytes more, which is what an engine's store takes (`MAX_STORED_BYTES`).
+
+A blob that was moved to another digest, another path or another key, cut, reordered or never sealed is
+`ALX_ERR_DECRYPT_FAILED` with `reason: 'key'`, told where the read reaches it: a range that keeps clear of a damaged
+segment reads. Where the keyspace under the wrapper has the [stream members](#the-stream-members), the sealed one
+has them too. A write session seals a segment once the next byte shows it is not the last and lays the key at the
+commit; its `maxBytes` is the keyspace's less what sealing adds. A read asks the keyspace three times: for the
+size, for the key off the end, and for the segments its range lies in and no others. A cipher handed to the engine
+wrapper by hand has `sealBytes` and `openBytes` beside `seal` and `open`; one of text alone is a `TypeError`.
 
 ## Copying a database between engines
 

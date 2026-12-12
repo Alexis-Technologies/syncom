@@ -7,7 +7,7 @@ The door every blobs store stands behind, the contract of a store for the attach
 ```
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine, memoryBlobs, isBlobStore — requires engine.js, memory.js, store.js only
 src/blobs/door.js         the door of every blobs store: MAX_BLOB_BYTES (64 MiB, the one cap on plain bytes; a store takes
-                          MAX_STORED_BYTES, the seal's 28 more), isDigest/checkDigest (SHA-256 as 64 lowercase hex), checkBlobBytes
+                          MAX_STORED_BYTES, what the at-rest seal adds to a blob at the cap more), isDigest/checkDigest (SHA-256 as 64 lowercase hex), checkBlobBytes
                           (a Uint8Array within the cap, ALX_ERR_BLOB_TOO_LARGE past it) — the engines', attachments' and fetchBlob's;
                           apart from engine.js, which every block bundles — requires argument-errors.js only
 src/blobs/store.js        the contract of a separate store — isBlobStore, checkBlobStore (a name, open(path), remove(path), and no

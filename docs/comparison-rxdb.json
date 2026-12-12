@@ -2794,8 +2794,8 @@
         },
         "encAttachments": {
           "mark": "✅",
-          "text": "the at-rest wrapper seals a blob as bytes — iv ‖ ciphertext bound to the blob's place, the size its own — as it seals a record's text; the digest stays a name; `rotateAtRest` re-seals the blobs under the new key with the rest; `atRest(store)` seals a blobs store of its own the same way",
-          "source": "src/encryption/at-rest-engine.js (sealedBlobs); src/encryption/encryption.js (sealBytes, openBytes, atRestStore, rotateAtRest); tests/attachments.test.js; tests/blobs.engine.test.js",
+          "text": "the at-rest wrapper seals a blob as bytes — in segments of a mebibyte under a key of the blob's own, that key sealed at the blob's place — so a large one is encrypted as it is written and decrypted as it is read, whole or by a range; the digest stays a name; `rotateAtRest` re-seals the blobs under the new key with the rest; `atRest(store)` seals a blobs store of its own the same way",
+          "source": "src/encryption/sealed-blobs.js (sealedKeyspace); src/encryption/at-rest-engine.js (sealedBlobs); src/encryption/encryption.js (sealBytes, openBytes, atRestStore, rotateAtRest); tests/encryption.blobs.test.js; tests/blobs.engine.test.js",
           "detail": "A blob of a record that is not sealed lies in the clear without the at-rest wrapper, and attachments.put on a sealed record is refused (ALX_ERR_ENCRYPTED): the register's key does not cover the bytes."
         },
         "encExport": {

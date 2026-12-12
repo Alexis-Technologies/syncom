@@ -8,7 +8,8 @@
 // MAX_BLOB_BYTES (64 MiB): what a peer may be asked for over `syncom/blob`,
 // what every door that takes PLAIN bytes takes (attachments.put, fetchBlob, the
 // at-rest wrapper's put) — the one cap, here; a store under the wrapper holds
-// the sealed bytes, SEAL_OVERHEAD (an AES-GCM iv and tag) more, so an engine's
+// the sealed bytes, SEAL_OVERHEAD more (what `sealedLength` of
+// src/encryption/sealed-blobs.js adds to a blob at the cap), so an engine's
 // store takes MAX_STORED_BYTES, and a blob at the cap is stored at rest. Required by the engines, the
 // at-rest wrapper, the served store, the attachments plugin and the dialer's
 // `fetchBlob`; a module of its own so that engine.js, which every block
@@ -18,8 +19,10 @@
 const { ArgumentError, DataError } = require('../argument-errors.js');
 
 const MAX_BLOB_BYTES = 64 * 1024 * 1024;
-// What sealing a blob adds (src/encryption/encryption.js sealBytes: a 12-byte iv, a 16-byte tag).
-const SEAL_OVERHEAD = 28;
+// What sealing a blob at the cap adds: the tag of each of its 64 segments of a mebibyte, 16 bytes, and its key
+// sealed, 60 — a number here and no function, so the door carries none of the format; tests/encryption.blobs.test.js
+// holds it to `sealedLength(MAX_BLOB_BYTES)`.
+const SEAL_OVERHEAD = 64 * 16 + 60;
 const MAX_STORED_BYTES = MAX_BLOB_BYTES + SEAL_OVERHEAD;
 const DIGEST = /^[0-9a-f]{64}$/;
 

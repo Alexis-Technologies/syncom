@@ -167,8 +167,10 @@ that upload alone: the device keeps the bytes and sends them again with a later 
 S3 encrypts objects at rest under its own keys or a KMS key you name in `input`. To keep the bucket from ever
 holding the plain bytes, wrap the store in `atRest()` with a key of yours, as
 [Attachment store](./attachments-store#encrypt-the-bytes-in-the-store) shows: `atRest(s3Blobs(…), { key })`. The
-objects are then ciphertext, 28 bytes longer than the files. A store wrapped this way seals each attachment whole,
-so it takes 64 MiB per attachment, not a stream of gigabytes.
+objects are then ciphertext, a little longer than the files. A stream is sealed a mebibyte at a time on its way
+into the multipart upload, so a large attachment is never held whole for it. Reading a sealed attachment takes
+three requests where a plain one takes one: its size, its key off the end of the object, then the part you asked
+for.
 
 ## Remove a database's files
 

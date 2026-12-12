@@ -81,8 +81,10 @@ its bytes are in the clear:
 
 <<< @/examples/attachments-store.mjs#sealed
 
-The two keys can be the same or different. A sealed blob is 28 bytes longer than the original and still named by
-the digest of the original, so a store never checks bytes against their name. To change the key later,
+The two keys can be the same or different. A sealed blob is a little longer than the original (16 bytes per
+mebibyte and 60 for its key) and still named by the digest of the original, so a store never checks bytes against
+their name. Where the store streams, the sealed one does too: a large attachment is encrypted a mebibyte at a time
+on its way in and decrypted the same way on its way out. To change the key later,
 `rotateAtRest()` takes a `wrap` function that puts the store back around each side of the copy; the
 [reference](../reference/api#engines-and-backends) has its shape.
 

@@ -12,10 +12,14 @@ src/encryption/encryption.js  @alexify/syncom/encryption — the sealing plugin 
                           the source fenced with moved.json (ALX_ERR_MOVED)
 src/encryption/at-rest-engine.js  atRestEngine(engine, cipher): the engine contract over an engine, every value a ciphertext bound to
                           its place — records as text, pieces, copies, kv, the log's entries and index (its floor in the clear);
-                          indexes off; a blob's bytes sealed as bytes (iv ‖ ciphertext) at the blob's place (the digest a name, in
-                          the clear; a cipher of text alone seals them as base64 text) — sealedBlobs, a store of its own sealed by the
-                          same function; estimate passed through; the files engine refused (wrap its backend) — requires engine.js,
-                          blobs/door.js, errors.js, crypto/pem.js only
+                          indexes off; a blob sealed at the blob's place (the digest a name, in the clear) — sealedBlobs, a store
+                          of its own sealed by the same function; a cipher of text alone refused; estimate passed through; the
+                          files engine refused (wrap its backend) — requires engine.js, sealed-blobs.js, errors.js only
+src/encryption/sealed-blobs.js  sealedKeyspace(blobs, placeOf, sealKey, openKey): a blobs keyspace sealed in segments of a mebibyte under
+                          a key of the blob's own, the key sealed after them at the blob's place; the stream members where the
+                          keyspace under it has them (a session that seals as it is written, a read of the key and of the
+                          segments a range lies in); sealedLength, plainLength — requires blobs/door.js, blobs/bounds.js,
+                          errors.js only
 ```
 
 ## Rules
@@ -32,11 +36,29 @@ src/encryption/at-rest-engine.js  atRestEngine(engine, cipher): the engine contr
   or a log entry; say so where at-rest is promised. The keys (an id, a seq, a tag, a kv
   key) and the log index's `floor` stay in the clear: a medium tells a sealed seq from an open one by the floor. The
   engine wrapper writes a record as `text` and reads it through `raw` (a medium keeps a text that is no JSON as it
-  is), and a blob as BYTES — `sealBytes`/`openBytes` of the cipher: iv ‖ ciphertext bound to `<n>:<path>/blobs/<digest>`,
-  28 bytes over the blob's own size, never base64 (64 MiB cost 28× its size in heap as text); a blob that is not the
-  key's, never sealed or moved to another place is ALX_ERR_DECRYPT_FAILED `key` — bytes carry no prefix to tell plain from
-  sealed; a cipher of text alone (a test's) seals them as base64 text. The files engine is never wrapped this way —
-  its journal reads the ops it writes — but at its backend.
+  is), and a blob as BYTES, never base64 (64 MiB cost 28× its size in heap as text) — the next rule. The files engine
+  is never wrapped this way — its journal reads the ops it writes — but at its backend.
+- **A blob is sealed in segments, under a key of its own that is sealed at the blob's place.** src/encryption/sealed-blobs.js:
+  `segment 0 ‖ … ‖ the last ‖ the key, sealed`. A segment is a mebibyte of the blob (the last what is left; a blob of
+  no bytes has one of none), AES-256-GCM under the blob's own random key, 16 bytes longer; its nonce is its index
+  and whether it is the last (STREAM: seven zero bytes, 32 bits of index, a byte 1 or 0 — a per-blob key is what
+  lets a nonce be a counter), so a segment moved, repeated, left out or cut off the end does not open. The key is
+  sealed by the wrapper's cipher (`sealBytes`: iv ‖ ciphertext, 60 bytes for a key of 32) with the place
+  `<n>:<path>/blobs/<digest>` as additional data, and lies at the END: a stream's digest is known only once its last
+  byte went, and the place names the digest. So `sealedLength(n)` is `n + 16 * max(1, ceil(n / MiB)) + 60`, the same
+  for every blob of a length; `MAX_STORED_BYTES` of src/blobs/door.js is `sealedLength(MAX_BLOB_BYTES)`, written
+  there as a number (the door carries nothing of the format; tests/encryption.blobs.test.js holds the two equal).
+  There is ONE way in and one way out: a blob in hand is sealed by the session that seals a stream, over a session
+  that keeps what it is handed, and opened by the read that opens one, over the bytes in hand. A session seals a
+  segment only once the next byte shows it is not the last — a full segment is HELD, it may be the last — and the
+  commit seals the last and lays the key; its buffer is as long as the blob was said to be (`length`, a hint: a
+  stream that runs on grows it to a segment), so a small upload costs no mebibyte. A read is three asks of the
+  keyspace under it — the size, the key off the end, the segments the range lies in and no others — and what the
+  keyspace answers is held to the range: more, or less, is ALX_ERR_DECRYPT_FAILED, as a blob that is not the key's,
+  never sealed, cut or moved is (`key`: bytes carry no mark to tell plain from sealed), told where the read reaches
+  it. The sealed keyspace is its own door (a digest, a chunk a Uint8Array, the cap, nothing after a session's
+  end): in `atRest(blobsEngine(E, S))` nothing above it is one. A cipher handed to `atRestEngine` by hand has
+  `sealBytes`/`openBytes`: a key is sealed as bytes of one length, so a cipher of text alone is an ArgumentError.
 - **A key is rotated by a copy, never in place — and the source is fenced.** `rotateAtRest(engine, …)` is
   `copyEngine(atRest(engine, from), atRest(into.engine ?? engine, to), { path, targetPath })`; over a backend — the
   default medium, the files engine, which `atRestEngine` refuses — it is `rotateAtRest({ fsi, filesEngine }, …)`:

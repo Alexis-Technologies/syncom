@@ -89,7 +89,8 @@ const sealed = await createDatabase({
 const secret = await sealed.insert({ title: 'Sealed' });
 const entry = await sealed.attachments.put(secret, 'plan.txt', 'not in the clear', { type: 'text/plain' });
 const onDiskBytes = await readFile(`./sealed/db-vault/${entry.digest}`);
-assert.equal(onDiskBytes.length, 'not in the clear'.length + 28);
+// Sealed: a segment's tag and the blob's own key more than the text.
+assert.equal(onDiskBytes.length, 'not in the clear'.length + 16 + 60);
 assert.equal(onDiskBytes.includes('not in the clear'), false);
 assert.equal(new TextDecoder().decode((await sealed.attachments.get(secret, 'plan.txt')).bytes), 'not in the clear');
 await sealed.close();

@@ -22,9 +22,9 @@
 //   (ALX_ERR_DECRYPT_FAILED, reason 'plain' the other way round). Given an engine
 //   (memory, IndexedDB, SQLite, MongoDB), the same over its stores — every
 //   record, piece, copy, kv text and log entry a ciphertext bound to its
-//   place, a blob's bytes as bytes (iv ‖ ciphertext, no base64:
-//   `sealBytes`/`openBytes`) (./at-rest-engine.js); the files engine is
-//   wrapped at its backend.
+//   place, a blob as bytes — in segments under a key of its own, that key
+//   sealed by `sealBytes`/`openBytes` (./sealed-blobs.js; no base64) —
+//   (./at-rest-engine.js); the files engine is wrapped at its backend.
 //   Given a blobs store of its own (src/blobs), every blob sealed the same way at the
 //   same place — what the files engine beside a bucket needs: `atRest(fsi)` seals
 //   what the backend holds, and the bucket is not the backend's.

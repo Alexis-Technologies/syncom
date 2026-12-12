@@ -1549,6 +1549,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `blobs/*` and `uploads/*` and `s3:ListBucketMultipartUploads` on the bucket. Held to a real S3 API through the
   real SDK (the stream contract, a multipart upload both ways, ranges, the upload list, `collect` by the service's
   clock). Budget, by measure: `/s3` 3.25 → 5.8 KB (5.764; 2 578 B).
+- **A blob at rest is sealed in segments, and `atRest()` streams.** Under `atRest()` — over an engine, or over a
+  blobs store of its own — a blob was one AES-GCM ciphertext of the whole (iv ‖ ciphertext, 28 bytes longer), so
+  the wrapper took 64 MiB and held it whole. It is now `segment ‖ … ‖ the last segment ‖ the blob's key, sealed`:
+  every blob has a key of its own, each mebibyte is sealed under it with a nonce that says where the segment
+  stands and whether it is the last, and the key follows the segments, sealed under the wrapper's key at the
+  blob's place — at the end, because a stream's digest is known only once its last byte went. A blob of `n` bytes
+  is `n + 16 × max(1, ⌈n / 1 MiB⌉) + 60` bytes at rest (an engine's store takes 1 084 bytes over the 64 MiB of a
+  whole blob, where it took 28). Where the keyspace under the wrapper streams, the sealed one does: a session
+  seals a stream as it is written, a read asks for the key and for the segments its range lies in and no others,
+  a blob cut, reordered or moved is `ALX_ERR_DECRYPT_FAILED` where the read reaches it — so a sealed database
+  takes a stream put, serves `stream()` by a range, sends a multipart upload of ciphertext into S3
+  (`atRest(s3Blobs(…))`) and rotates its key by a copy that holds no blob whole. A cipher handed to the engine
+  wrapper by hand needs `sealBytes`/`openBytes`: one of text alone sealed a blob as base64 text and is refused.
+  Budgets, by measure: `/encryption` 11.2 → 12.7 KB (12.680; 1 547 B), `/all` 194.5 → 195.75 (195.715; 1 284 B).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

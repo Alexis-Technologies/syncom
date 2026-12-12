@@ -14,6 +14,7 @@ const { attachments } = require('../src/attachments/attachments.js');
 const { idbEngine } = require('../src/idb/idb.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { atRest, rotateAtRest } = require('../src/encryption/encryption.js');
+const { sealedLength } = require('../src/encryption/sealed-blobs.js');
 const { memory } = require('../src/memory/memory.js');
 const { filesEngine } = require('../src/files/files.js');
 const { copyEngine, serveEngine, remoteEngine } = require('../src/engines/engines.js');
@@ -338,7 +339,8 @@ describe('every path to a blob, over a store of its own', () => {
   it('should seal the blobs in the store under atRest over the wrapper, and leave them plain under the wrapper over atRest', async (t2) => {
     const plain = bytesOf('sealed or not');
     const digest = await hashBytes(plain);
-    // atRest(blobsEngine(E, S)): what reaches the store is the sealed bytes, 28 more, under the plain digest.
+    // atRest(blobsEngine(E, S)): what reaches the store is the sealed bytes — a segment's tag and the blob's key
+    // more — under the plain digest.
     const sealedStore = memoryBlobs();
     const sealing = atRest(blobsEngine(syncom.memoryEngine(), sealedStore), { key: KEY });
     const sealed = await openOver(t2, sealing, 'vault');
@@ -346,8 +348,8 @@ describe('every path to a blob, over a store of its own', () => {
     const entry = await sealed.attachments.put(id, 'a.txt', plain);
     assert.strictEqual(entry.digest, digest);
     const stored = await (await sealedStore.open('vault')).get(digest);
-    assert.strictEqual(stored.length, plain.length + 28);
-    assert.notDeepStrictEqual([...stored.subarray(12, 12 + plain.length)], [...plain]);
+    assert.strictEqual(stored.length, sealedLength(plain.length));
+    assert.notDeepStrictEqual([...stored.subarray(0, plain.length)], [...plain]);
     same((await sealed.attachments.get(id, 'a.txt')).bytes, plain);
     // blobsEngine(atRest(E), S): the records are sealed where the engine keeps them, the blobs are the store's, plain.
     const openStore = memoryBlobs();
@@ -380,7 +382,7 @@ describe('every path to a blob, over a store of its own', () => {
     const id = await db.insert({ title: 'files beside a sealed store' });
     await db.attachments.put(id, 'a.txt', plain);
     const stored = await (await held.open('files')).get(digest);
-    assert.strictEqual(stored.length, plain.length + 28);
+    assert.strictEqual(stored.length, sealedLength(plain.length));
     same((await db.attachments.get(id, 'a.txt')).bytes, plain);
     assert.deepStrictEqual(await db[DB].blobs.list(), [digest]);
     assert.strictEqual(await db[DB].blobs.has(digest), true);

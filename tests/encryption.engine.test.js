@@ -102,7 +102,7 @@ describe('an engine encrypted at rest', () => {
     });
   });
 
-  it('should keep a blob at rest as iv and ciphertext bytes bound to its place: no base64, the size its own, the digest still a name', async () => {
+  it('should keep a blob at rest as sealed bytes bound to its place: no base64, the size the format’s, the digest still a name', async () => {
     const inner = memoryEngine();
     const sealed = await atRest(inner, { key: KEY }).open('/blobs', { logger: null });
     const plain = await inner.open('/blobs');
@@ -111,7 +111,7 @@ describe('an engine encrypted at rest', () => {
     for (let i = 0; i < bytes.length; i++) bytes[i] = i & 255;
     await sealed.blobs.put(digest, bytes);
     const raw = await plain.blobs.get(digest);
-    assert.strictEqual(raw.length, 1000 + 12 + 16, 'the iv, the ciphertext, the tag — and nothing of base64');
+    assert.strictEqual(raw.length, 1000 + 16 + 60, 'a segment and its tag, the blob’s key sealed — nothing of base64');
     assert.notStrictEqual(new TextDecoder().decode(raw.subarray(0, 5)), PREFIX);
     let high = 0;
     for (let i = 0; i < raw.length; i++) if (raw[i] > 127) high++;

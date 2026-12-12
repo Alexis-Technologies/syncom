@@ -626,7 +626,9 @@ const ENTRIES = [
   // 194.5 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
   // both stream (engines/copy.js `copyBlob`; 2026-12-12) (194.461 KB measured, 165 B of it; 194.300 before, with
   // `keep`'s `before`). 194.5, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 194.5 },
+  // 195.75 with a blob sealed at rest in segments, which the encryption block carries (2026-12-12) (195.715 KB
+  // measured, 1 284 B of it). 195.75, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 195.75 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -752,7 +754,11 @@ const ENTRIES = [
     // 11.2 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
     // both stream (engines/copy.js `copyBlob`; 2026-12-12) (11.169 KB measured, 160 B of it). 11.2, raised
     // by measure.
-    budget: 11.2,
+    // 12.7 with a blob sealed in segments (sealed-blobs.js: a key a blob, a segment a mebibyte, the stream members
+    // of the sealed keyspace — a session that seals as it is written, a read of the key and of the segments a range
+    // lies in — with blobs/bounds.js; the whole seal and the base64 fallback gone; 2026-12-12) (12.680 KB measured,
+    // 1 547 B of it). 12.7, raised by measure.
+    budget: 12.7,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).

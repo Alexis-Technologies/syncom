@@ -1406,6 +1406,9 @@ describe('Attachments', () => {
 
   it('should seal the bytes at rest at the blob’s place and read them back whole; copyEngine carries the blobs', async (t2) => {
     const inner = syncom.memoryEngine();
+    // A cipher of a test's: a text marked with its place, and bytes — a blob's key — behind 28 bytes of the SHA-256
+    // of the place, as long as the shipped cipher makes them (an iv and a tag).
+    const markOf = async (name) => Buffer.from(await hashBytes(bytesOf(name)), 'hex').subarray(0, 28);
     const cipher = {
       seal: async (name, text) => `sealed:${name}:${text}`,
       open: async (name, text) => {
@@ -1413,7 +1416,17 @@ describe('Attachments', () => {
         if (!text.startsWith(prefix)) throw new Error('not sealed here');
         return text.slice(prefix.length);
       },
+      sealBytes: async (name, bytes) => new Uint8Array(Buffer.concat([await markOf(name), bytes])),
+      openBytes: async (name, stored) => {
+        if (!(await markOf(name)).equals(Buffer.from(stored.subarray(0, 28)))) throw new Error('not sealed here');
+        return stored.slice(28);
+      },
     };
+    // A cipher of text alone seals no blob: refused when the engine is wrapped.
+    assert.throws(() => atRestEngine(inner, { seal: cipher.seal, open: cipher.open }), {
+      name: 'ArgumentError',
+      message: /sealBytes/,
+    });
     const sealed = atRestEngine(inner, cipher);
     const db = await syncom.createDatabase({
       engine: sealed,
@@ -1426,11 +1439,12 @@ describe('Attachments', () => {
     const id = await db.insert({ title: 'sealed' });
     const entry = await db.attachments.put(id, 'secret.txt', bytesOf('top secret'));
     same((await db.attachments.get(id, 'secret.txt')).bytes, bytesOf('top secret'));
-    // What the inner engine holds is the ciphertext's bytes, bound to the blob's place.
+    // What the inner engine holds is the blob sealed under a key of its own — a segment and its tag — and that key
+    // after it, sealed by the cipher at the blob's place.
     const raw = await (await inner.open('rest')).blobs.get(entry.digest);
-    const text = new TextDecoder().decode(raw);
-    assert.match(text, /^sealed:4:rest\/blobs\//);
-    assert.ok(!text.includes('top secret'));
+    assert.strictEqual(raw.length, 10 + 16 + 60);
+    assert.ok(!Buffer.from(raw).includes('top secret'));
+    assert.ok(Buffer.from(raw.subarray(26, 54)).equals(await markOf(`4:rest/blobs/${entry.digest}`)));
     // A copy to another engine carries the blobs as they are stored.
     await db.close();
     const target = syncom.memoryEngine();
