@@ -366,6 +366,7 @@ describe('createTelemetry: what enables it', () => {
       assert.strictEqual(total, bytes.length * expected, `${direction} bytes`);
     }
     // The store's bytes swapped under the register: a mismatch, counted.
+    await c1[DB].blobs.remove(entry.digest);
     await c1[DB].blobs.put(entry.digest, new Uint8Array(3));
     await assert.rejects(c1.attachments.get(first, 'f.txt'), { code: 'ALX_ERR_BLOB_MISMATCH' });
     assert.strictEqual(

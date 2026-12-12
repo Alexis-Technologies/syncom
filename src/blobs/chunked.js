@@ -21,10 +21,10 @@
 // one process or in several: a session may commit for COMMIT_WITHIN (12 hours) from its start, and `collect` takes
 // parts no head names only once they are older than that — a day by default, never less than those 12 hours.
 // The keyspace is its own door: every key a digest, every chunk a Uint8Array, a whole blob within the cap.
-// Requires door.js, stream.js, random.js and errors.js only.
+// Requires door.js, bounds.js, random.js and errors.js only.
 
 const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
-const { rangeOf, tooLarge, sessionOver } = require('./stream.js');
+const { rangeOf, tooLarge, sessionOver } = require('./bounds.js');
 const { randomText } = require('../random.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
@@ -34,6 +34,9 @@ const COMMIT_WITHIN = 12 * HOUR;
 const COLLECT_AFTER = 24 * HOUR;
 // What one blob may be through a session, where the engine says nothing else.
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024 * 1024;
+
+// What a session's refusals are named by.
+const SESSION = 'blobs.write()';
 
 const newId = () => `${Date.now().toString(36)}-${randomText(10)}`;
 // A time in base 36 is eight characters until 2059, nine after.
@@ -83,10 +86,10 @@ const sessionOf = (medium, maxBytes) => {
   };
   return {
     async write(chunk) {
-      if (isOver) throw sessionOver('blobs.write().write()');
-      if (!(chunk instanceof Uint8Array)) throw new ArgumentError('blobs.write().write(): a chunk is a Uint8Array');
+      if (isOver) throw sessionOver(SESSION);
+      if (!(chunk instanceof Uint8Array)) throw new ArgumentError(`${SESSION}: a chunk is a Uint8Array`);
       size += chunk.length;
-      if (size > maxBytes) throw tooLarge('blobs.write().write()', size, maxBytes);
+      if (size > maxBytes) throw tooLarge(SESSION, size, maxBytes);
       for (let at = 0; at < chunk.length;) {
         // A whole part of the chunk goes as it is, past the buffer: one copy, the medium's own.
         if (filled === 0 && chunk.length - at >= partSize) {
@@ -103,14 +106,16 @@ const sessionOf = (medium, maxBytes) => {
       }
     },
     async commit(digest) {
-      if (isOver) throw sessionOver('blobs.write().commit()');
-      checkDigest(digest, 'blobs.write().commit()');
+      if (isOver) throw sessionOver(SESSION);
+      checkDigest(digest, SESSION);
       const age = Date.now() - started;
       if (age > COMMIT_WITHIN) {
         await drop();
-        const hours = Math.round(age / HOUR);
-        const message = `A blob's write session may commit for ${COMMIT_WITHIN / HOUR} hours; this one began ${hours} hours ago`;
-        throw new SyncomError(message, { code: 'ALX_ERR_BLOB_SESSION_EXPIRED', age, max: COMMIT_WITHIN });
+        throw new SyncomError(`${SESSION}: a session commits within 12 hours of its start`, {
+          code: 'ALX_ERR_BLOB_SESSION_EXPIRED',
+          age,
+          max: COMMIT_WITHIN,
+        });
       }
       if (filled > 0) await flush();
       isOver = true;
@@ -126,7 +131,7 @@ const sessionOf = (medium, maxBytes) => {
 // The parts no head names that are older than a session may be: taken away, and how many ids they were.
 const collected = async (medium, olderThan) => {
   if (typeof olderThan !== 'number' || !(olderThan >= 0)) {
-    throw new ArgumentError('blobs.collect(): olderThan is a number of milliseconds, 0 or more');
+    throw new ArgumentError('blobs.collect(): olderThan is milliseconds, 0 or more');
   }
   // Never under the time a session may still commit in: its parts would go from under its head.
   const before = Date.now() - Math.max(olderThan, COMMIT_WITHIN);

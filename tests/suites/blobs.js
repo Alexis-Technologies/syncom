@@ -1,8 +1,8 @@
 'use strict';
 
 // The stream members of a blobs keyspace as a test (src/blobs/stream.js): run against every keyspace that streams
-// — the view over a whole store, an engine's own in parts, the wrapper over a store, a bucket. `open()` answers a
-// fresh keyspace with the stream members; `ages` says that a session nobody finished lies in the medium and is
+// — the view over a whole store, an engine's own in parts, the wrapper over a store, a bucket. `open(t)` answers a
+// fresh keyspace with the stream members (`t` the test, for what must be closed after it); `ages` says that a session nobody finished lies in the medium and is
 // judged by this process's clock — it is how many bytes make a session lay something there (more than a part) — so
 // `collect` has something to take away once the test moved the clock; 0 where a session holds nothing in the
 // medium. A keyspace is asked as the door asks it: every key a digest, every chunk a Uint8Array.
@@ -37,14 +37,14 @@ const written = async (blobs, digest, chunks) => {
 };
 
 const runBlobStreamTests = ({ open, ages = 0 }) => {
-  it('should have the stream members together: maxBytes, size, read, write and collect', async () => {
-    const blobs = await open();
+  it('should have the stream members together: maxBytes, size, read, write and collect', async (t) => {
+    const blobs = await open(t);
     assert.ok(Number.isSafeInteger(blobs.maxBytes) && blobs.maxBytes > 0);
     for (const name of ['size', 'read', 'write', 'collect']) assert.strictEqual(typeof blobs[name], 'function');
   });
 
-  it('should keep what a session wrote under the digest its commit names: the size, a read of the whole and of any range, get, has and list', async () => {
-    const blobs = await open();
+  it('should keep what a session wrote under the digest its commit names: the size, a read of the whole and of any range, get, has and list', async (t) => {
+    const blobs = await open(t);
     const whole = pattern(70_006);
     await written(blobs, A, [whole.subarray(0, 1), whole.subarray(1, 70_001), whole.subarray(70_001)]);
     assert.strictEqual(await blobs.size(A), 70_006);
@@ -72,8 +72,8 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     }
   });
 
-  it('should show nothing of a session before its commit, and nothing ever of one that was aborted', async () => {
-    const blobs = await open();
+  it('should show nothing of a session before its commit, and nothing ever of one that was aborted', async (t) => {
+    const blobs = await open(t);
     const session = await blobs.write({ digest: A, length: 6 });
     await session.write(new Uint8Array([1, 2, 3]));
     await session.write(new Uint8Array([4, 5, 6]));
@@ -96,8 +96,8 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     assert.deepStrictEqual([...(await blobs.get(A))], [9]);
   });
 
-  it('should take a chunk when write resolved and hand every reader bytes of its own', async () => {
-    const blobs = await open();
+  it('should take a chunk when write resolved and hand every reader bytes of its own', async (t) => {
+    const blobs = await open(t);
     const session = await blobs.write();
     const chunk = new Uint8Array([1, 2, 3]);
     await session.write(chunk);
@@ -110,8 +110,8 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     assert.deepStrictEqual(await bytesOf(await blobs.read(A)), [1, 2, 3, 9, 9, 9]);
   });
 
-  it('should answer null for the size and a read of a digest that is not there, and keep a blob of no bytes', async () => {
-    const blobs = await open();
+  it('should answer null for the size and a read of a digest that is not there, and keep a blob of no bytes', async (t) => {
+    const blobs = await open(t);
     assert.strictEqual(await blobs.size(A), null);
     assert.strictEqual(await blobs.read(A), null);
     assert.strictEqual(await blobs.read(A, { start: 1, end: 2 }), null);
@@ -124,8 +124,8 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     assert.deepStrictEqual([...(await blobs.get(A))], []);
   });
 
-  it('should let two sessions name one digest — neither commit a failure, the blob there once — and end a session at its commit', async () => {
-    const blobs = await open();
+  it('should let two sessions name one digest — neither commit a failure, the blob there once — and end a session at its commit', async (t) => {
+    const blobs = await open(t);
     const first = await blobs.write({ digest: A });
     const second = await blobs.write({ digest: A });
     await first.write(new Uint8Array([1, 2]));
@@ -141,8 +141,8 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     assert.deepStrictEqual(await bytesOf(await blobs.read(A)), [1, 2]);
   });
 
-  it('should keep the whole and the stream members one store: a put is read as a stream, a session’s blob removed like any other', async () => {
-    const blobs = await open();
+  it('should keep the whole and the stream members one store: a put is read as a stream, a session’s blob removed like any other', async (t) => {
+    const blobs = await open(t);
     await blobs.put(A, pattern(1000, 7));
     assert.strictEqual(await blobs.size(A), 1000);
     assert.deepStrictEqual(await bytesOf(await blobs.read(A, { start: 990 })), [...pattern(1000, 7).subarray(990)]);
@@ -155,8 +155,8 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     await blobs.remove(B);
   });
 
-  it('should refuse a range that is none', async () => {
-    const blobs = await open();
+  it('should refuse a range that is none', async (t) => {
+    const blobs = await open(t);
     await written(blobs, A, [new Uint8Array([1, 2, 3])]);
     for (const range of [
       { start: -1 },
@@ -171,7 +171,7 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
   });
 
   it('should take away a session nobody finished once it is too old to commit, and nothing else', async (t) => {
-    const blobs = await open();
+    const blobs = await open(t);
     await written(blobs, A, [new Uint8Array([1])]);
     const left = await blobs.write({ digest: B });
     await left.write(pattern(Math.max(ages, 2)));

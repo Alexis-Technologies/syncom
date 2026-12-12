@@ -20,10 +20,11 @@
 // `streamed(blobs)` is the same members over a keyspace that has only the whole ones — the files engine's, a served
 // engine's: a session gathers its chunks and puts them at the commit, a read gets the blob and hands out the range,
 // so the cap stays the whole blob's (MAX_STORED_BYTES) and its memory the blob. A reader and a writer of a stream
-// ask `streamed(db.blobs)` and know one shape. Requires door.js and argument-errors.js only.
+// ask `streamed(db.blobs)` and know one shape. Requires door.js, bounds.js and argument-errors.js only.
 
-const { ArgumentError, DataError } = require('../argument-errors.js');
+const { ArgumentError } = require('../argument-errors.js');
 const { MAX_STORED_BYTES } = require('./door.js');
+const { rangeOf, tooLarge, sessionOver } = require('./bounds.js');
 
 const STREAM_METHODS = ['size', 'read', 'write', 'collect'];
 
@@ -40,42 +41,19 @@ const hasStreams = (blobs, label = 'blobs') => {
   return true;
 };
 
-const isBound = (value) => Number.isSafeInteger(value) && value >= 0;
-
-/** The bounds of a read as a slice's: `[start, end)` within `size`. */
-const rangeOf = (range, size, label) => {
-  const start = range?.start ?? 0;
-  const end = range?.end;
-  if (!isBound(start) || (end !== undefined && (!isBound(end) || end < start))) {
-    throw new ArgumentError(`${label}: a range is { start, end } with 0 <= start <= end, in whole bytes`);
-  }
-  const from = Math.min(start, size);
-  return [from, end === undefined ? size : Math.max(from, Math.min(end, size))];
-};
-
-/** What a session says of more bytes than the keyspace takes for one blob. */
-const tooLarge = (label, length, max) =>
-  new DataError(`${label}: a blob of ${length} bytes or more is past the cap (${max})`, {
-    code: 'ALX_ERR_BLOB_TOO_LARGE',
-    details: { length, max },
-  });
-
-/** What a session says of a call after it was committed or aborted. */
-const sessionOver = (label) => new ArgumentError(`${label}: the session is over`);
-
 // A session over a whole `put`: the chunks gathered, laid together at the commit.
 const gathered = (blobs) => {
   let chunks = [];
   let size = 0;
   return {
     async write(chunk) {
-      if (chunks === null) throw sessionOver('blobs.write().write()');
+      if (chunks === null) throw sessionOver('blobs.write()');
       size += chunk.length;
-      if (size > MAX_STORED_BYTES) throw tooLarge('blobs.write().write()', size, MAX_STORED_BYTES);
+      if (size > MAX_STORED_BYTES) throw tooLarge('blobs.write()', size, MAX_STORED_BYTES);
       chunks.push(chunk.slice());
     },
     async commit(digest) {
-      if (chunks === null) throw sessionOver('blobs.write().commit()');
+      if (chunks === null) throw sessionOver('blobs.write()');
       const parts = chunks;
       chunks = null;
       let bytes = parts.length === 1 ? parts[0] : null;
@@ -126,4 +104,4 @@ const streamed = (blobs) => {
   return Object.freeze(view);
 };
 
-module.exports = { STREAM_METHODS, hasStreams, rangeOf, tooLarge, sessionOver, streamed };
+module.exports = { STREAM_METHODS, hasStreams, streamed };

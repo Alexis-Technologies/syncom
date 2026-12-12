@@ -7,7 +7,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { streamed, hasStreams, rangeOf } = require('../src/blobs/stream.js');
+const { streamed, hasStreams } = require('../src/blobs/stream.js');
+const { rangeOf } = require('../src/blobs/bounds.js');
 const { keep } = require('../src/blobs/pipe.js');
 const { memoryBlobs } = require('../src/blobs/memory.js');
 const { MAX_STORED_BYTES } = require('../src/blobs/door.js');

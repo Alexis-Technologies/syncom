@@ -161,7 +161,9 @@ Attachments' bytes by their SHA-256: `get(digest)` → a `Uint8Array` or `null`,
 (`checkDigest`: 64 lowercase hex characters, a `TypeError` otherwise) and takes a `Uint8Array` of at most
 `MAX_STORED_BYTES`: `MAX_BLOB_BYTES` (64 MiB, the cap on plain bytes at every door that takes them) plus the 28
 bytes the at-rest seal adds; past it, `ALX_ERR_BLOB_TOO_LARGE`. Blobs are outside the write set: a blob is written
-before the record names it, and the same bytes are the same blob.
+before the record names it, and the same bytes are the same blob. A store need not write a digest it holds again:
+a `put` of one may leave the stored bytes as they are, so that a reader of a blob never has it rewritten under it.
+To replace what a digest holds, remove it first.
 
 #### The stream members
 

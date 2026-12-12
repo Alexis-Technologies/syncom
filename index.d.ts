@@ -165,7 +165,7 @@ export interface Blobs {
   has(digest: string): Promise<boolean>;
   /** Every digest held, in order. */
   list(): Promise<string[]>;
-  /** Whole or not at all; the same bytes again are the same blob. */
+  /** Whole or not at all; the same bytes again are the same blob, and a store may leave a digest it holds as it is. */
   put(digest: string, bytes: Uint8Array): Promise<void>;
   /** A digest that is not there is removed already. */
   remove(digest: string): Promise<void>;

@@ -598,7 +598,10 @@ const ENTRIES = [
   // measured, a byte past 189.65). 189.7, raised by measure.
   // 189.9 with atRest over a blobs store of its own and rotateAtRest's `wrap`, which the encryption block carries
   // (2026-12-12) (189.897 KB measured, 253 B of it). 189.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.9 },
+  // 191.35 with the memory engine's blobs as heads and parts: a blob passes it in pieces (src/blobs/chunked.js with
+  // its sessions, ranges and collect, bounds.js, random.js; 2026-12-12) (191.348 KB measured, 1 485 B of it). 191.35,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 191.35 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -738,7 +741,11 @@ const ENTRIES = [
     // 4.0 (at the line) with a SyncomError's fields guarded (review №7, E11.3; 2026-11-07). 4.25, raised by name.
     // 4.3 with the case-safe file names of the files engine and the files the log does not replay written whole (the
     // alexiskills review, E1; 2026-11-28) (4.274 KB measured). 4.3, raised by measure.
-    budget: 4.3,
+    // 5.9 with its blobs as heads and parts, so that a blob passes the engine in pieces: sessions nothing sees until
+    // their commit, ranges, the collecting of what nobody finished (src/blobs/chunked.js, bounds.js, random.js;
+    // 2026-12-12) (5.887 KB measured, 1 649 B of it; 2 141 B before the stream view was left out of the engine's
+    // bundle and the messages shortened). 5.9, raised by measure.
+    budget: 5.9,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.
@@ -1082,7 +1089,9 @@ const ENTRIES = [
   // 8.05 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
   // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (8.003 KB measured). 8.05,
   // raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 8.05 },
+  // 9.6 with the memory engine's blobs as heads and parts (src/blobs/chunked.js; 2026-12-12) (9.573 KB measured,
+  // 1 578 B of it). 9.6, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 9.6 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

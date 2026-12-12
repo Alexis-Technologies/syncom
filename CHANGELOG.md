@@ -1460,6 +1460,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **The memory engine's blobs are heads and parts: a blob passes it in pieces.** `memoryEngine()`'s blobs store has
+  the stream members (parts of 1 MiB under an id of their own, `maxBytes` 5 GiB through a session; a whole `get` and
+  `put` stay within 64 MiB), over the shared `chunkedBlobs`. A blob is never written over: a `put` of a digest the
+  store holds leaves it as it is, so a reader never has a blob rewritten under it — to replace what a digest holds,
+  remove it first (the reference says so of every store; two tests that planted other bytes with a second `put`
+  remove first now). Budgets, by measure: `/memory` 4.3 → 5.9 KB (5.887; 1 649 B, after the stream view was left
+  out of an engine's bundle), `/all` 189.9 → 191.35 (191.348), `testing` 8.05 → 9.6 (9.573).
 - **`src/` follows the conventions of alexiskills 1.1, with no change of behaviour.** Strict comparisons only
   (`== null` became `x === undefined || x === null` at its 10 sites; esbuild folds the pair back); a call followed by
   a bare `return` is `return void call()` (31); no array destructuring (164 sites read by index, 81 of them in

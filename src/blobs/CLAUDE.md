@@ -18,11 +18,13 @@ src/blobs/engine.js       blobsEngine(engine, store): the engine contract with `
                           `capabilities.blobs` true, the engine's name kept, remove(path) the store's first —
                           requires engine.js, door.js, store.js, argument-errors.js only
 src/blobs/memory.js       memoryBlobs(): the store in memory, a Map of digests to bytes a path; `paths`, `size(path)` — no requires
-src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams), a read's
-                          range as a slice's bounds (rangeOf), and streamed(blobs): the same members over a keyspace that has the whole
-                          ones alone — requires door.js and argument-errors.js only
+src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams), and
+                          streamed(blobs): the same members over a keyspace that has the whole ones alone — requires door.js,
+                          bounds.js and argument-errors.js only
+src/blobs/bounds.js       what every keyspace that streams answers with: a read's range as a slice's bounds (rangeOf), a blob past
+                          the cap (tooLarge), a session that is over (sessionOver) — requires argument-errors.js only
 src/blobs/chunked.js      chunkedBlobs(medium, { maxBytes }): a keyspace that streams over a medium of heads and parts (nine members) —
-                          what an engine's own store is; sessions, ranges and collect written once — requires door.js, stream.js,
+                          what an engine's own store is; sessions, ranges and collect written once — requires door.js, bounds.js,
                           random.js and errors.js only
 src/blobs/pipe.js         keep(blobs, chunks, { digest, length }): a stream counted, hashed and written into a session, committed only
                           if it is what it was said to be; kept | short | long | mismatch | stalled | store, never a throw — requires

@@ -426,7 +426,9 @@ describe('Attachments', () => {
     const any = new MemoryLink(a.sync.unit({ access: 'public', allow: { blob: 'any' } }));
     await any.call('syncom/hello', { node: 'probe-3', version: 1 });
     assert.strictEqual((await any.call('syncom/blob', { digest: entry.digest })).size, 5000);
-    // A peer answering the wrong bytes under the digest is not believed.
+    // A peer answering the wrong bytes under the digest is not believed. A blob is never written over: what a
+    // digest holds is taken away before other bytes are laid under it.
+    await a[DB].blobs.remove(entry.digest);
     await a[DB].blobs.put(entry.digest, new Uint8Array([1, 2, 3]));
     const warnings = [];
     const quiet = await createStorage(t2, 'D', {
