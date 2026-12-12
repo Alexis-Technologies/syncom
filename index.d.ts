@@ -741,6 +741,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_PROMOTE_FAILED'
   | 'ALX_ERR_BLOB_NOT_FOUND'
   | 'ALX_ERR_BLOB_UPLOAD_FAILED'
+  | 'ALX_ERR_DIRECT_FAILED'
   | 'ALX_ERR_BLOB_MISMATCH'
   | 'ALX_ERR_ATTACHMENT_INVALID'
   | 'ALX_ERR_FOLLOW_LOST'
@@ -1520,6 +1521,28 @@ export interface SyncOptions {
    * log alone, or `{ log, topic, inbox }`. See SharedLog.
    */
   sharedLog?: SharedLog | SharedLogOptions;
+  /**
+   * Whether this node asks the hosts it dials for a URL in place of a blob's bytes, and asks that URL itself with
+   * the platform's `fetch` — a download from where the host's store keeps the blob, the bytes passing through no
+   * host. `true` is both ways (`get` a download, `put` an upload) at the defaults; off by default. A URL is asked
+   * only where it is `https:` or of an origin named in `origins`, followed nowhere, sent no cookies, and given up
+   * once no byte moved for `timeout` ms (30 000); one that does not give the bytes is said (`sync.direct.failed`),
+   * the bytes then go over the link, and that host is asked for no URL until its next hello.
+   */
+  direct?: boolean | SyncDirectOptions;
+}
+
+export interface SyncDirectOptions {
+  /** Ask for a URL to download from. On by default. */
+  get?: boolean;
+  /** Ask for a URL to upload to. On by default. */
+  put?: boolean;
+  /** The `fetch` the URLs are asked with: the platform's by default. */
+  fetch?: (input: any, init?: any) => Promise<any>;
+  /** Origins a URL may be of beside any `https:` one, each as `new URL(x).origin` says it: `'http://127.0.0.1:9000'`. */
+  origins?: string[];
+  /** Milliseconds a transfer may stand without a byte moving. 30 000 by default. */
+  timeout?: number;
 }
 
 export interface SharedLogOptions {

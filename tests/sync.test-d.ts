@@ -20,6 +20,13 @@ expectType<SyncManager>(storage.sync);
 expectType<SyncUnitOptions['authorizeWrite'] | null>(storage.sync.authorizeWrite);
 // What a ALX_ERR_REWOUND host may move of this node's own streams: on proof, or on its word.
 expectType<SyncManager>((await createDatabase({ plugins: [syncPlugin], sync: { rewind: 'adopt' } })).sync);
+// A URL in place of the bytes: asked for by a dialer, answered by a host whose store signs.
+await createDatabase({ plugins: [syncPlugin], sync: { direct: true } });
+await createDatabase({
+  plugins: [syncPlugin],
+  sync: { direct: { get: true, put: false, origins: ['http://127.0.0.1:9000'], timeout: 5000, fetch } },
+});
+expectError(createDatabase({ plugins: [syncPlugin], sync: { direct: { origins: 'https://a.example' } } }));
 expectError(createDatabase({ plugins: [syncPlugin], sync: { rewind: 'trust' } }));
 // The core alone has no sync property in its type.
 expectError((await createDatabase()).sync);
@@ -56,9 +63,13 @@ expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
 expectType<SyncProcedure>(sync.unit().blobPut);
 expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
+sync.unit({ direct: true });
+sync.unit({ direct: { get: true, put: false, expires: 30, maxExpires: 600 } });
+expectError(sync.unit({ direct: { expires: '60' } }));
 expectType<Promise<{ size: number; via: string }>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
 sync.on('transfer', (event) => {
   expectType<'upload' | 'download'>(event.direction);
+  expectType<'link' | 'direct'>(event.via);
   expectType<string>(event.url);
   expectType<string | null>(event.attachment);
   expectType<number>(event.bytes);

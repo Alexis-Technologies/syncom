@@ -37,6 +37,7 @@ const {
   refuseOps,
   normalizeAllow,
   normalizeLimits,
+  normalizeDirect,
   limit,
   grant,
   challengeOf,
@@ -828,6 +829,13 @@ const createUnit = (
   }
   const limits = normalizeLimits(options.limits);
   const allow = normalizeAllow(options.allow);
+  const direct = normalizeDirect(options.direct);
+  // A URL is the store's to sign: a host over a store that signs none says so when it is made, not at a peer's call.
+  if (direct !== null && storage[SOURCE].blobStore()?.presign === undefined) {
+    throw new ArgumentError(
+      'unit({ direct }): the blobs store of this database signs no URLs — s3Blobs({ presigner })',
+    );
+  }
   if (meta !== undefined && (typeof meta !== 'object' || meta === null || Array.isArray(meta))) {
     throw new ArgumentError('unit({ meta }): meta must be an object');
   }
@@ -844,6 +852,8 @@ const createUnit = (
     sessions,
     revoked,
     scopeOf: scopeOf ?? (() => GLOBAL_SCOPE),
+    // Whether a URL is answered in place of the bytes, and for how long one is good (null: never).
+    direct,
     // Bytes a peer uploaded, kept: the manager's to send on (src/sync/manager.js #blobLanded).
     landed: landed ?? (() => {}),
     authorize,

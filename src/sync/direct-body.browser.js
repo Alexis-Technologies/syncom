@@ -1,0 +1,23 @@
+'use strict';
+
+// The body of a direct upload (./direct.js) in a browser: a Blob of the blob's chunks. A browser's fetch sends no
+// stream with a length it was told — `content-length` is not a script's to set, and a stream goes without one, which
+// a URL signed for an exact length refuses — so the bytes are laid together first, and a blob past what a page
+// should hold at once has NO direct body: null, and the caller sends it as a stream of the link's instead.
+// No requires.
+
+// What a whole blob may be (src/blobs/door.js MAX_BLOB_BYTES): what a page holds of one at once.
+const MAX_BODY = 64 * 1024 * 1024;
+
+/** `{ body, headers }` for a PUT of `reading` (`{ size, chunks }`), or null past MAX_BODY; `moved()` at every chunk. */
+const bodyOf = async ({ size, chunks }, moved) => {
+  if (size > MAX_BODY) return null;
+  const parts = [];
+  for await (const chunk of chunks) {
+    moved();
+    parts.push(chunk);
+  }
+  return { body: new Blob(parts), headers: {} };
+};
+
+module.exports = { MAX_BODY, bodyOf };

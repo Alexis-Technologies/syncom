@@ -86,6 +86,37 @@ const normalizeLimits = (limits) => {
   return normalized;
 };
 
+// `unit({ direct })`: whether this host answers a URL its blobs store signed in place of the bytes — for a download
+// (`get`), for an upload (`put`) — and for how long a URL is good: `expires` seconds for a transfer (60), `maxExpires`
+// at most for a link a reader asked for (`attachments.url({ expires })`; 3600). `true` is both ways at the defaults;
+// null is no URL at all. A week is what a signature may last.
+const DIRECT_KEYS = new Set(['get', 'put', 'expires', 'maxExpires']);
+const DEFAULT_EXPIRES = 60;
+const DEFAULT_MAX_EXPIRES = 3600;
+const WEEK = 604_800;
+const isSeconds = (value) => Number.isInteger(value) && value >= 1 && value <= WEEK;
+const normalizeDirect = (direct) => {
+  if (direct === undefined || direct === null || direct === false) return null;
+  const given = direct === true ? {} : direct;
+  if (typeof given !== 'object') {
+    throw new ArgumentError('unit({ direct }): direct is true, false or { get, put, expires, maxExpires }');
+  }
+  for (const key of Object.keys(given)) {
+    if (!DIRECT_KEYS.has(key)) throw new ArgumentError(`unit({ direct }): unknown option '${key}'`);
+  }
+  const { get = true, put = true, expires = DEFAULT_EXPIRES } = given;
+  const { maxExpires = Math.max(DEFAULT_MAX_EXPIRES, expires) } = given;
+  if (typeof get !== 'boolean' || typeof put !== 'boolean') {
+    throw new ArgumentError('unit({ direct }): get and put are booleans');
+  }
+  if (!isSeconds(expires) || !isSeconds(maxExpires) || expires > maxExpires) {
+    throw new ArgumentError(
+      `unit({ direct }): expires and maxExpires are whole seconds, 1 to ${WEEK} (a week), expires within maxExpires`,
+    );
+  }
+  return get || put ? { get, put, expires, maxExpires } : null;
+};
+
 // The scopes a read may cover: what hello granted, narrowed to what the
 // call asks for. No list asked is the grant (`'*'`: everything); an empty
 // list asks for no scope, whatever the grant — the global records alone,
@@ -304,6 +335,7 @@ module.exports = {
   normalizeAllow,
   coded,
   normalizeLimits,
+  normalizeDirect,
   grant,
   limit,
   refuse,

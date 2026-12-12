@@ -472,7 +472,8 @@ describe('a blob going up beside the pushes', () => {
     const id = await dialer.insert({ title: 'with a film' });
     const entry = await dialer.attachments.put(id, 'film.bin', bytes);
     await dialer.sync.awaitInSync();
-    const of = { url: 'mem://host', digest: entry.digest, id, attachment: 'film.bin', size: bytes.length };
+    // (`via`: over the link — a stream, or the call's own base64 — and not by a URL the host signed.)
+    const of = { url: 'mem://host', digest: entry.digest, id, attachment: 'film.bin', via: 'link', size: bytes.length };
     assert.deepStrictEqual(told, [
       { direction: 'upload', ...of, bytes: 16 * 65_536 },
       { direction: 'upload', ...of, bytes: 32 * 65_536 },

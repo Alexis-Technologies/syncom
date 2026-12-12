@@ -786,6 +786,9 @@ between a push's answer and the write of its entries loses those entries.
 → { digest, id, name }
 ← { id, size, digest }                 (a wrpc stream of the bytes, where the transport carries one)
 ← { digest, size, base64 }             (the bytes themselves otherwise)
+
+→ { digest, id, name, direct: true }
+← { digest, size, url, expires }       (a URL the host's store signed, where the host answers them)
 ```
 
 An attachment's bytes by their SHA-256 (hex, 64 characters), named by the record `id` and the attachment `name`
@@ -801,6 +804,19 @@ fetches into its store (`sync.fetchBlob`) counts and hashes the chunks as they l
 of the store, committed under the digest only when the count and the hash say so. On a text transport (SSE) the
 host answers base64 in the answer itself, one message, for a blob of 4 MiB at most; a larger one is 413
 `NEEDS_STREAM`, served over a binary stream alone.
+
+A dialer that asks for a URL (`sync.direct`) adds `direct: true`. A host that answers them (`unit({ direct })`,
+over a blobs store that signs: `s3Blobs({ presigner })`) then answers `url` in place of the bytes — a GET the store
+signed, good until `expires` (a time in milliseconds; `direct.expires` seconds from the answer, 60 by default) —
+with the `size` its store says the blob is, through the same door as the bytes and no further: the 404 of a blob
+that is not named or not there is the same 404. A host that does not answer them, whose store holds no such blob by
+its own word or cannot sign now (`sync.blob.sign.failed`) answers the bytes as above, so `direct: true` asks and
+never requires. The dialer takes a URL only as the answer to a call that asked for one (unasked it is a bad
+answer, and the next peer's turn) and asks it with the platform's `fetch`: `https:` or an origin of
+`sync.direct.origins` alone, no user or password in it, `redirect: 'error'`, `credentials: 'omit'`, given up once no
+byte moved for `timeout` ms. What comes back is counted and hashed like any other download. A URL that does not
+give the bytes — refused, another status than 200, a body cut or stalled — is `sync.direct.failed`: the same host
+is asked once more without `direct`, and for no URL again until its next hello.
 
 A dialer asks its peers in turn, and what it makes of an answer decides whether the next is asked. An answer with
 no `size`, a stream the transport failed on its way (cut short, idle too long, let go of by the host), 404, 403 and

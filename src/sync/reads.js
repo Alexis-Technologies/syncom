@@ -255,6 +255,26 @@ const blobNamed = async (host, state, digest, id, name) => {
   }
 };
 
+// `{ digest, size, url, expires }`: the blob as a URL its store signed, good until `expires` (a time in
+// milliseconds), or null where the store signs none now — it holds no such blob by its own word, or the signing
+// failed (said: `sync.blob.sign.failed`) — and the bytes are served the usual way. The store is the seam's
+// (`blobStore()`): a follower's own, past the wrapper that refuses its writes.
+const signedBlob = async (host, digest) => {
+  const presign = host.storage[SOURCE].blobStore()?.presign;
+  if (presign === undefined) return null;
+  const { expires } = host.direct;
+  try {
+    const there = await presign.check(digest);
+    if (there === null) return null;
+    const { url } = await presign.get(digest, { expiresIn: expires });
+    host.otel.recordBlob('served', 'direct', 0);
+    return { digest, size: there.size, url, expires: Date.now() + expires * 1000 };
+  } catch (error) {
+    host.logger.warn({ event: 'sync.blob.sign.failed', digest, err: error });
+    return null;
+  }
+};
+
 // What a host answers inline, as base64 in the call's own answer, where the connection carries no stream: a third
 // larger on the wire and one message whole, in this host's memory and the peer's. Past it a blob is served over a
 // binary stream alone (413 `NEEDS_STREAM`): the peer dials a transport that has one.
@@ -272,6 +292,13 @@ const blob = (host) => async (context, args) => {
   const notFound = () => refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node);
   if (host.allow.blob === 'named' && !(await blobNamed(host, state, digest, args.id, args.name))) throw notFound();
   const store = host.storage[DB]?.blobs;
+  // A URL in place of the bytes, where the peer asked for one and this host answers them (`unit({ direct })`): what
+  // the store says lies under the digest, then its signature on a read of it — the bytes never pass through here.
+  // Through the same door as the bytes, and no further: a store that cannot say or sign serves them the usual way.
+  if (args.direct === true && host.direct !== null && host.direct.get) {
+    const signed = await signedBlob(host, digest);
+    if (signed !== null) return signed;
+  }
   // The blob as a reading: its size at once, its bytes as they are asked for — a part at a time where the store
   // keeps it in parts, so a host serves a blob it never holds whole.
   const reading = store === undefined ? null : await streamed(store).read(digest);

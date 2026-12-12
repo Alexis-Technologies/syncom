@@ -23,6 +23,12 @@ src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, 
 src/sync/chunks.js        a blob's bytes over a link's stream: streams (a host's client that carries binary streams); pump (a blob's
                           read written a chunk at a time, each when the transport took the one before; pumpLater, a tick on) and drain
                           (a stream handed on as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no requires
+src/sync/direct.js        a blob's bytes straight to and from a URL a host signed (`sync.direct`): normalizeDirect (the dialer's
+                          option), directGet and directPut over the platform's fetch — the URL held to https or a named origin,
+                          followed nowhere, sent no cookies, given up when no byte moves; ALX_ERR_DIRECT_FAILED — requires
+                          direct-body.js and errors.js only
+src/sync/direct-body.js   the body of a direct upload as this platform's fetch sends one: a stream of the chunks with the length
+                          said (Node.js); src/sync/direct-body.browser.js: a Blob, none past 64 MiB — no requires
 src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, ATTACHMENTS_FIELD, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
                           agree on — no requires
 src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports
@@ -256,6 +262,24 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   (`ungreet`) — a persistent socket greeted by a read holds no state a session knows of, so its next push or
   subscription is 428 — no room joined, no session remembered, no presence handed — and a host without `query`
   mounts no such procedure (wrpc answers Not Found, never `QUERY_DISABLED`).
+- **A URL is a request this node makes, so a host's answer is held to what a URL may be.** Under `sync.direct` a
+  dialer adds `direct: true` to `syncom/blob`, and a host that answers URLs (`unit({ direct })`, refused when the
+  unit is made over a store without `presign`) answers `{ digest, size, url, expires }` in place of the bytes
+  (`signedBlob` in reads.js): AFTER the door — `peerOf`, `allow.blob`, `blobNamed` — and through the store's own
+  `check`, so the 404 of a blob that is not named or not there stays the one 404, and a store that cannot sign now
+  (`sync.blob.sign.failed`) serves the bytes the usual way: `direct: true` asks, it never requires. The store is
+  the seam's `blobStore()`, a follower's own too. The dialer (`#askForBlob`, `#blobSource`) takes a URL ONLY as
+  the answer to a call that asked for one — unasked it is `ALX_ERR_BAD_PAGE` and the next peer's turn, a dialer
+  that could ask it included — and asks it through src/sync/direct.js, which is the whole policy: `https:` or an
+  origin of `origins`, no user or password, `redirect: 'error'`, `credentials: 'omit'`, an upload a PUT whose
+  headers are a type or the store's own (`x-amz-*`), and an idle timer (`timeout`, rearmed at every chunk — a
+  blob of gigabytes has no total time). Nothing trusts the bytes: a download goes through `keep` like any other.
+  A URL that does not give the bytes is `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect` says it
+  (`sync.direct.failed`), sets `peer.direct` false until the next hello, and the SAME peer is asked once more
+  without `direct` — a bucket that is down takes no download with it. Bytes behind a URL that are not the digest
+  are a mismatch like any other, and the next peer's turn. `transfer` says `via: 'direct'`. The body of an upload
+  is the platform's split (direct-body.js: a stream with its length said, which Node's fetch sends as told;
+  direct-body.browser.js: a Blob, and none past 64 MiB — a page's fetch sends no stream with a length).
 - **Reconnect/backoff/resume belong to the link.** `SyncManager` re-runs only
   `hello` + `push` on `reconnect`; a refused restored subscription (428 "say
   hello first" — wrpc gives a reconnect a NEW server-side client) triggers a

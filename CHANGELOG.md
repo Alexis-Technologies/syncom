@@ -1573,6 +1573,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `blobsEngine` hands `presign` on behind its door; `atRest(store)` does not. Nothing uses it yet: the host and
   the dialer follow. devDependency `@aws-sdk/s3-request-presigner`, for the tests and the types alone. Budgets, by
   measure: `/s3` 5.8 → 6.7 KB (6.654; 912 B), `/blobs` 5.45 → 5.55 (5.549; 110 B).
+- **A blob comes down by a URL its host signed.** `createDatabase({ sync: { direct } })` — `true`, or `{ get, put,
+  fetch, origins, timeout }` — makes a dialer ask `syncom/blob` with `direct: true`, and `unit({ direct })` —
+  `true`, or `{ get, put, expires, maxExpires }`, over a blobs store that signs (`s3Blobs({ presigner })`; a
+  `TypeError` over one that does not) — makes a host answer `{ digest, size, url, expires }` in place of the
+  bytes: the dialer fetches the URL itself, and the bytes pass through no host. Off by default on both sides. The
+  host answers through the same door as the bytes and serves them as before to a peer that asked for no URL, or
+  where its store cannot sign. The dialer takes a URL only as the answer to a call that asked for one, asks it
+  only where it is `https:` or of an origin named, follows it nowhere, sends no cookies, gives up once no byte
+  moves, and counts and hashes what comes back like any other download; a URL that does not give the bytes is
+  `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
+  The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
+  → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

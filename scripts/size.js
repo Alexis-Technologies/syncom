@@ -633,7 +633,9 @@ const ENTRIES = [
   // `keep`'s `before`). 194.5, raised by measure.
   // 195.75 with a blob sealed at rest in segments, which the encryption block carries (2026-12-12) (195.715 KB
   // measured, 1 284 B of it). 195.75, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 195.75 },
+  // 197.65 with a download by a URL the host signed, which the sync block carries (2026-12-12) (197.605 KB
+  // measured, 1 936 B of it). 197.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 197.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -862,7 +864,11 @@ const ENTRIES = [
   // measured, 539 B of it). 38.8, raised by measure.
   // 39.05 with the bytes going up on a chain of their own beside the pushes, and the `transfer` event that counts
   // them (2026-12-12) (39.023 KB measured, 248 B of it). 39.05, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 39.05 },
+  // 40.95 with a download by a URL the host signed (direct.js: the dialer's option, the URL's policy, a request
+  // given up when no byte moves, the PUT's half with direct-body.browser.js; the host's option and its signed
+  // answer; the peer asked again over the link where a URL fails; 2026-12-12) (40.938 KB measured, 1 945 B of
+  // it). 40.95, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 40.95 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

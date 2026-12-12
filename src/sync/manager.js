@@ -24,6 +24,7 @@ const { packOps, unpackOps } = require('./wire.js');
 const { vectorAdvance, vectorMerge, keyScope, opKey } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
+const { normalizeDirect, directGet } = require('./direct.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
 const { notify, runHook, normalizeHooks } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
@@ -155,6 +156,8 @@ class SyncManager extends Emitter {
   #uploads;
   // The blobs being fetched into this node's store, by digest: whoever asks for one meanwhile waits for it.
   #fetching = new Map();
+  // `sync.direct` (src/sync/direct.js): whether this node asks a host for a URL in place of the bytes; null: never.
+  #direct = null;
   #otel;
   #hooks;
   #maxOutbox = DEFAULT_MAX_OUTBOX;
@@ -200,6 +203,7 @@ class SyncManager extends Emitter {
     }
     this.#otel = writerOf(storage.telemetry);
     this.#sharedOptions = normalizeShared(this.#options.sharedLog);
+    this.#direct = normalizeDirect(this.#options.direct);
     // The registry lives where the storage does: over its backend.
     this.#registry = new NodeRegistry(storage[DB].kv, storage.logger);
     this.#uploads = new UploadQueue(storage[DB].kv, storage.logger, () => storage.readOnly);
@@ -707,6 +711,9 @@ class SyncManager extends Emitter {
       uploads: this.#uploads.of(node.url),
       // The host said "not yet" to one of them (a hub that forwarded the register): asked again at its next lull.
       deferred: false,
+      // A URL this host answered did not give or take the bytes (src/sync/direct.js): none is asked of it again
+      // until the next hello — the bytes go over the link.
+      direct: true,
       // A relay that failed: what the host lacks is pushed from the vector
       // at the next sign of life on the link (see #recover), backed off by
       // timestamp after a failed recovery.
@@ -903,8 +910,9 @@ class SyncManager extends Emitter {
     const schema = schemaOf(answer.schema);
     peer.remote = { id: answer.node, vector: answer.vector ?? {}, epoch: answer.epoch, kinds: kindsOf(answer.kinds) };
     peer.ref.node = answer.node;
-    // Greeted anew: what the host refused for good before is asked again.
+    // Greeted anew: what the host refused for good before is asked again, and a URL may be asked of it again.
     peer.terminal = false;
+    peer.direct = true;
     node.remote = { id: answer.node, epoch: answer.epoch, schema };
     // The host asks for proof of this node's key before it takes or hands anything: the challenge signed.
     if (typeof answer.challenge === 'string') await this.#prove(peer, answer);
@@ -1309,7 +1317,7 @@ class SyncManager extends Emitter {
         const probe = await peer.link.call('syncom/blobPut', { ...args, size: reading.size });
         if (probe?.have !== true) {
           size = reading.size;
-          const told = { direction: 'upload', url, digest, id, attachment: name };
+          const told = { direction: 'upload', url, digest, id, attachment: name, via: 'link' };
           if (probe?.stream === true && typeof peer.link.createStream === 'function') {
             const chunks = this.#counted(reading.chunks, told, size);
             await this.#streamUp(peer.link, args, { size, chunks });
@@ -1741,16 +1749,24 @@ class SyncManager extends Emitter {
     for (const peer of this.#peers.values()) {
       if (!peer.connected || peer.link === null) continue;
       asked++;
-      let answer = null;
-      try {
-        answer = await peer.link.call('syncom/blob', args);
-      } catch (error) {
-        cause = error;
-        continue;
+      // A URL is asked for where this node asks for them and the peer's last one did not fail; one that does not
+      // give the bytes is this peer asked once more, for the bytes themselves.
+      let isDirect = this.#direct !== null && this.#direct.get && peer.direct;
+      for (;;) {
+        let answer = null;
+        try {
+          answer = await peer.link.call('syncom/blob', isDirect ? { ...args, direct: true } : args);
+        } catch (error) {
+          cause = error;
+          break;
+        }
+        const taken = await take(peer, answer, isDirect);
+        if (taken.done !== undefined) return taken.done;
+        cause = taken.next;
+        if (!isDirect || cause?.code !== 'ALX_ERR_DIRECT_FAILED') break;
+        isDirect = false;
+        this.#noDirect(peer, digest, cause);
       }
-      const taken = await take(peer, answer);
-      if (taken.done !== undefined) return taken.done;
-      cause = taken.next;
     }
     this.#otel.recordBlob('fetched', 'missing', 0);
     const fields = { digest, asked, cause };
@@ -1761,6 +1777,20 @@ class SyncManager extends Emitter {
     throw new SyncomError(`No connected peer holds blob ${digest} (${asked} asked)`, {
       code: 'ALX_ERR_BLOB_NOT_FOUND',
       ...fields,
+    });
+  }
+
+  // A URL this peer answered that did not give or take the bytes: said, and no URL asked of it until its next hello.
+  #noDirect(peer, digest, error) {
+    peer.direct = false;
+    const { reason, statusCode } = error;
+    this.#storage.logger.warn({
+      event: 'sync.direct.failed',
+      url: peer.node.url,
+      digest,
+      reason,
+      statusCode,
+      err: error,
     });
   }
 
@@ -1791,10 +1821,10 @@ class SyncManager extends Emitter {
     const running = this.#fetching.get(digest);
     if (running !== undefined) return running;
     const view = streamed(store);
-    const fetching = this.#askForBlob('fetchBlob', digest, named, async (peer, answer) => {
+    const fetching = this.#askForBlob('fetchBlob', digest, named, async (peer, answer, isDirect) => {
       let source = null;
       try {
-        source = this.#blobSource(peer.link, answer, view.maxBytes);
+        source = await this.#blobSource(peer.link, answer, view.maxBytes, isDirect);
       } catch (error) {
         if (error?.code === 'ALX_ERR_BLOB_TOO_LARGE') throw error;
         return { next: error };
@@ -1805,6 +1835,7 @@ class SyncManager extends Emitter {
         digest,
         id: named.id ?? null,
         attachment: named.name ?? null,
+        via: source.via,
       };
       const chunks = this.#counted(source.chunks, told, source.size);
       const kept = await keep(view, chunks, { digest, length: source.size });
@@ -1833,11 +1864,11 @@ class SyncManager extends Emitter {
    * blob is `fetchBlob`'s. None has them: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`).
    */
   fetchBytes(digest, named = {}) {
-    return this.#askForBlob('fetchBytes', digest, named, async (peer, answer) => {
+    return this.#askForBlob('fetchBytes', digest, named, async (peer, answer, isDirect) => {
       let bytes = null;
       let size = 0;
       try {
-        const source = this.#blobSource(peer.link, answer, MAX_BLOB_BYTES);
+        const source = await this.#blobSource(peer.link, answer, MAX_BLOB_BYTES, isDirect);
         ({ size } = source);
         bytes = await collect(source.chunks, size);
       } catch (error) {
@@ -1862,10 +1893,12 @@ class SyncManager extends Emitter {
     });
   }
 
-  // A blob as a host answers it, as a source of chunks and the size it says: the pieces of a stream as they come,
-  // or the bytes of the answer's own base64. Past `max` — what this node can take — it is `ALX_ERR_BLOB_TOO_LARGE`,
-  // and a stream the host had announced is let go of, which stops its writer.
-  #blobSource(link, answer, max) {
+  // A blob as a host answers it, as a source of chunks, the size it says and how the bytes come (`via`): the
+  // pieces of a stream as they come, the bytes of the answer's own base64 — or, where this node asked for one
+  // (`isDirect`), what lies behind a URL the host signed (src/sync/direct.js), which is never taken unasked. Past
+  // `max` — what this node can take — it is `ALX_ERR_BLOB_TOO_LARGE`, and a stream the host had announced is let go
+  // of, which stops its writer.
+  async #blobSource(link, answer, max, isDirect) {
     if (answer === null || typeof answer !== 'object') {
       throw new SyncomError('A blob answer that is no object', { code: 'ALX_ERR_BAD_PAGE' });
     }
@@ -1874,10 +1907,18 @@ class SyncManager extends Emitter {
         code: 'ALX_ERR_BLOB_TOO_LARGE',
         details: { length, max },
       });
+    if (typeof answer.url === 'string') {
+      if (!isDirect) throw new SyncomError('A URL this node did not ask for', { code: 'ALX_ERR_BAD_PAGE' });
+      if (!Number.isSafeInteger(answer.size) || answer.size < 0) {
+        throw new SyncomError('A blob behind a URL, of no size', { code: 'ALX_ERR_BAD_PAGE' });
+      }
+      if (answer.size > max) throw tooLarge(answer.size);
+      return { ...(await directGet(this.#direct, answer)), via: 'direct' };
+    }
     if (typeof answer.base64 === 'string') {
       if (answer.base64.length > (max / 3) * 4 + 4) throw tooLarge(Math.floor((answer.base64.length / 4) * 3));
       const bytes = fromBase64(answer.base64);
-      return { size: bytes.length, chunks: [bytes] };
+      return { size: bytes.length, chunks: [bytes], via: 'link' };
     }
     if (typeof link.stream !== 'function') {
       throw new SyncomError('The host streamed a blob but the link cannot read streams', {
@@ -1894,7 +1935,7 @@ class SyncManager extends Emitter {
       readable.terminate?.();
       throw tooLarge(size);
     }
-    return { size, chunks: drain(readable) };
+    return { size, chunks: drain(readable), via: 'link' };
   }
 
   // A streamed page: NDJSON, one `{ id, data, meta }` per line, parsed line

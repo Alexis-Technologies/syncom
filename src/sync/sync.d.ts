@@ -140,6 +140,13 @@ export interface SyncUnitOptions {
    * a pattern runs on this host's event loop).
    */
   query?: boolean | { regex?: false | true | 'safe' };
+  /**
+   * Whether this host answers a URL its blobs store signed in place of a blob's bytes, to a peer that asks for one
+   * (`sync.direct`): the peer then downloads from where the store keeps the blob, and the bytes pass through no
+   * host. `true` is both ways at the defaults; off by default. A `TypeError` where the store signs no URLs
+   * (`s3Blobs({ presigner })` does). Through the same door as the bytes: a peer is told nothing more.
+   */
+  direct?: boolean | UnitDirectOptions;
 }
 
 export interface SyncLimits {
@@ -159,6 +166,17 @@ export interface SyncLimits {
    * never more than the host's blobs store takes for one blob — `Infinity` leaves that cap alone.
    */
   bytesPerBlob?: number;
+}
+
+export interface UnitDirectOptions {
+  /** Answer a URL to download from. On by default. */
+  get?: boolean;
+  /** Answer a URL to upload to. On by default. */
+  put?: boolean;
+  /** Seconds a URL for a transfer is good for: 60 by default, 1 to 604 800 (a week). */
+  expires?: number;
+  /** The most seconds a URL a reader asked for may be good for: an hour by default, never less than `expires`. */
+  maxExpires?: number;
 }
 
 export interface SyncProcedure {
@@ -220,7 +238,8 @@ export interface SyncEvents {
   /**
    * How far a blob's bytes are on their way to a peer (`upload`) or from one into this node's store (`download`, a
    * `fetchBlob`): `bytes` of `size`, told once a mebibyte at most and once more when the last went. `id` and
-   * `attachment` name the record and the attachment where the transfer was named by them.
+   * `attachment` name the record and the attachment where the transfer was named by them; `url` is the peer's
+   * whichever way the bytes go.
    */
   transfer: (event: {
     direction: 'upload' | 'download';
@@ -228,6 +247,8 @@ export interface SyncEvents {
     digest: string;
     id: string | null;
     attachment: string | null;
+    /** How the bytes go: over the link, or straight to or from a URL the host signed (`sync.direct`). */
+    via: 'link' | 'direct';
     bytes: number;
     size: number;
   }) => void;

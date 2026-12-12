@@ -56,6 +56,7 @@ export type {
   RecordEvents,
   SharedLog,
   SharedLogOptions,
+  SyncDirectOptions,
   SharedLogEntry,
   SharedLogRead,
   Collections,
