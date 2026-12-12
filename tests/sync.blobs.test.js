@@ -393,6 +393,120 @@ describe('a blob’s bytes between a node and its host', () => {
   });
 });
 
+describe('a blob going up beside the pushes', () => {
+  it('should send the bytes on a chain of their own: a write made while a large blob goes up reaches the host before the blob does, and awaitInSync waits for the bytes', async (t) => {
+    const bytes = pattern(3 * MIB);
+    // A host whose store holds an upload at its first chunk until the test lets it through.
+    const { store } = recording();
+    let release = null;
+    let reached = null;
+    const held = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const gated = {
+      ...store,
+      async open(path) {
+        const blobs = await store.open(path);
+        return {
+          ...blobs,
+          async write(options) {
+            const session = await blobs.write(options);
+            return {
+              ...session,
+              async write(chunk) {
+                reached();
+                await gate;
+                return session.write(chunk);
+              },
+            };
+          },
+        };
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), gated));
+    const dialer = await open(t, syncom.memoryEngine(), {
+      sync: {
+        connect: () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true }),
+        autoStart: false,
+      },
+    });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'with a film' });
+    const entry = await dialer.attachments.put(id, 'film.bin', bytes);
+    await held;
+    // The upload is under way and held. A write made now is pushed, taken and acknowledged all the same.
+    const meanwhile = await dialer.insert({ title: 'written meanwhile' });
+    await dialer.sync.awaitDocumentPushed(meanwhile);
+    assert.strictEqual(await host.hasRecord(meanwhile), true);
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
+    // Not in sync while bytes go up, and the peer is listed with something pending.
+    let isInSync = false;
+    const inSync = (async () => {
+      await dialer.sync.awaitInSync();
+      isInSync = true;
+    })();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.strictEqual(isInSync, false);
+    assert.strictEqual(dialer.sync.peers()[0].pending, 1);
+    release();
+    await inSync;
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), true);
+    assert.strictEqual(dialer.sync.peers()[0].pending, 0);
+  });
+
+  it('should tell a transfer’s progress to whoever listens — once a mebibyte at most, and at its end — in both directions, over a stream and over a text link', async (t) => {
+    const bytes = pattern(3 * MIB + 17);
+    const host = await open(t, syncom.memoryEngine());
+    const connect = (streams) => () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams });
+    const dialer = await open(t, syncom.memoryEngine(), { sync: { connect: connect(true), autoStart: false } });
+    const told = [];
+    dialer.sync.on('transfer', (event) => told.push(event));
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'with a film' });
+    const entry = await dialer.attachments.put(id, 'film.bin', bytes);
+    await dialer.sync.awaitInSync();
+    const of = { url: 'mem://host', digest: entry.digest, id, attachment: 'film.bin', size: bytes.length };
+    assert.deepStrictEqual(told, [
+      { direction: 'upload', ...of, bytes: 16 * 65_536 },
+      { direction: 'upload', ...of, bytes: 32 * 65_536 },
+      { direction: 'upload', ...of, bytes: 48 * 65_536 },
+      { direction: 'upload', ...of, bytes: bytes.length },
+    ]);
+    // Down again, into the store: the same count of the same bytes, the other way.
+    told.length = 0;
+    await dialer[DB].blobs.remove(entry.digest);
+    await dialer.sync.fetchBlob(entry.digest, { id, name: 'film.bin' });
+    assert.deepStrictEqual(
+      told.map((event) => [event.direction, event.bytes, event.id, event.attachment, event.size]),
+      [1, 2, 3]
+        .map((step) => ['download', step * 16 * 65_536, id, 'film.bin', bytes.length])
+        .concat([['download', bytes.length, id, 'film.bin', bytes.length]]),
+    );
+    // Over a text link the bytes are one message: one word, at its end. A blob of no bytes is told once too.
+    const texting = await open(t, syncom.memoryEngine(), { sync: { connect: connect(false), autoStart: false } });
+    const words = [];
+    texting.sync.on('transfer', (event) => words.push([event.direction, event.attachment, event.bytes, event.size]));
+    await texting.sync.addNode({ url: 'mem://host' });
+    await texting.sync.start();
+    await texting.sync.awaitInitialReplication();
+    const note = await texting.insert({ title: 'small' });
+    await texting.attachments.put(note, 'small.bin', pattern(5000));
+    await texting.attachments.put(note, 'empty.bin', new Uint8Array(0));
+    await texting.sync.awaitInSync();
+    assert.deepStrictEqual(words.sort(), [
+      ['upload', 'empty.bin', 0, 0],
+      ['upload', 'small.bin', 5000, 5000],
+    ]);
+  });
+});
+
 describe('a blob fetched from a peer', () => {
   const NAME = 'f';
   const ID = 'shared-record';

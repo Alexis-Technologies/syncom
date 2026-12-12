@@ -760,7 +760,8 @@ lost is no follower: it writes nothing more, a blob neither, and says so for goo
 
 The dialer keeps, per host, the attachments a page the host took names (every `_attachments/<name>` entry a
 pushed op sets, by digest, 1 024 at most; none of an op the host refused; a page a hub forwarded is noted like any
-other) and uploads the bytes it holds after the page, on the push chain: a probe, then the bytes. Bytes it lacks — a
+other) and uploads the bytes it holds after the page, on a chain of their own beside the pushes — a large upload holds no op
+back: a probe, then the bytes. Bytes it lacks — a
 relay that never read them — wait until they land here (an upload from a node behind it, a `fetchBlob`), then go up. A
 refusal (400, 403, 404, 413) is final; a failure on the way — a link that went down with chunks still to send
 fails the call (503) — is tried again at the next push, a reconnect's included. Both are the manager's `error` event, `ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `id`, `attachment`, `cause`,

@@ -1500,6 +1500,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   connection without a stream a host answers at most 4 MiB inline, as base64, and 413 `NEEDS_STREAM` past it (it
   answered whatever the transport's message limit let through). Budgets, by measure: `/sync` 38.3 → 38.8 KB
   (38.781), `/all` 193.55 → 194.05 (194.042).
+- **The bytes go up beside the pushes, and a transfer tells its progress.** An upload ran on its peer's push chain,
+  so every op to that peer waited behind the bytes; it runs on a chain of its own now, one pass at a time a peer.
+  `awaitInSync()` still waits for the bytes and `peers()[i].pending` counts them. The sync manager's new `transfer`
+  event says how far a blob is on its way — `{ direction: 'upload' | 'download', url, digest, id, attachment, bytes,
+  size }`, once a mebibyte at most and once more at the end — and costs nothing while nobody listens. Budgets, by
+  measure: `/sync` 38.8 → 39.05 KB (39.023), `/all` 194.05 → 194.3 (194.281).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

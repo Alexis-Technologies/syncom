@@ -157,7 +157,12 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   bytes through the same door (404 `NOT_NAMED`; `allow.push`, a blobs store, `limits.bytesPerBlob` and
   the cap, the digest hashed over the bytes) and hands what it kept to `landed` — the manager uploads it on to the
   hosts that wait for it (`#blobLanded`); the dialer uploads what a page the host took names after the page, on the
-  push chain (`#noteUploads`, `#upload`), never as a push of its own. A hub that cannot write is one of two, and
+  peer's chain for bytes (`#noteUploads`, `#uploadSoon` → `#upload`), never as a push of its own and never ON the
+  push chain: `peer.sending` runs one pass at a time beside `peer.pushing`, so a gigabyte going up holds no op of
+  this node back (it was awaited inside `#sendPages` once, and every push to that peer waited behind the bytes).
+  `peer.uploading` counts the passes running or waiting: `awaitInSync` and `peers().pending` see them, so "in sync"
+  still means the bytes went. The `transfer` event (`#counted`: the chunks counted as the next is asked for, told
+  once a `TRANSFER_STEP` and at the end, built only while something listens) is progress, never completion. A hub that cannot write is one of two, and
   the seam says which (`storage[SOURCE].blobStore()`: the engine's own store, undefined where it keeps none, NULL
   once the lease was lost — never `storage.readOnly`, which is true of both): a FOLLOWER takes the bytes into the
   engine's store — the one its writer reads, a blob content-addressed and outside every write set, no lock, no op —
@@ -170,7 +175,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   `#blobLanded`: a writer that dials relayed the register before the bytes were in its store). A hub whose LEASE
   WAS LOST writes nothing more and refuses for good (403 `READ_ONLY`, final at the dialer — never 503, which the
   dialer tried again at every push for ever). The dialer notes a forwarded page like any other; 425 leaves the entry
-  and reports nothing (`peer.deferred`), and the host's next IDLE page asks again (`#receive`, on the push chain) —
+  and reports nothing (`peer.deferred`), and the host's next IDLE page asks again (`#receive`, on the chain for bytes) —
   which is why `sharedChanges` resets `idle` on the peer's own op: the lull after an echo is told, though the echo
   makes no page. No timer and no count on the dialer: the wait is the host's to end. What waits is the NODE's, not the peer's, and
   on disk (src/sync/uploads.js: `uploads.json` of the root kv, written when an entry is noted and when one goes —

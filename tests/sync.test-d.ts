@@ -57,6 +57,13 @@ expectType<SyncProcedure>(sync.unit().blobPut);
 expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
 expectType<Promise<{ size: number; via: string }>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+sync.on('transfer', (event) => {
+  expectType<'upload' | 'download'>(event.direction);
+  expectType<string>(event.url);
+  expectType<string | null>(event.attachment);
+  expectType<number>(event.bytes);
+  expectType<number>(event.size);
+});
 expectType<Promise<Uint8Array>>(sync.fetchBytes('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
 expectError(sync.unit({ query: { regex: 'maybe' } }));
 expectError(sync.unit({ allow: { hello: false } }));

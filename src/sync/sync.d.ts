@@ -48,7 +48,7 @@ export interface PeerView {
   subscribed: boolean;
   cursor: string | null;
   lastSync: number | null;
-  /** Ops waiting in the outbox, plus one while a push is in flight. */
+  /** Ops waiting in the outbox, plus one while a push is in flight or an attachment's bytes are going up. */
   pending: number;
   /**
    * A push to this peer failed (or its outbox overflowed `sync.maxOutbox`):
@@ -217,6 +217,20 @@ export interface SyncEvents {
     equivocations?: number;
   }) => void;
   bootstrap: (event: { url: string; records: number }) => void;
+  /**
+   * How far a blob's bytes are on their way to a peer (`upload`) or from one into this node's store (`download`, a
+   * `fetchBlob`): `bytes` of `size`, told once a mebibyte at most and once more when the last went. `id` and
+   * `attachment` name the record and the attachment where the transfer was named by them.
+   */
+  transfer: (event: {
+    direction: 'upload' | 'download';
+    url: string;
+    digest: string;
+    id: string | null;
+    attachment: string | null;
+    bytes: number;
+    size: number;
+  }) => void;
   /**
    * Hosting side: ops of a peer this node would not take — outside the
    * scopes its hello granted (`scope`), signed but not by their origin
