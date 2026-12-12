@@ -11,11 +11,11 @@ src/engines/remote.js     serveEngine(engine, port, { allow }) answers the contr
                           and connectEngine(port, { timeout }) are the engine on the other side: a message per call, the log store's
                           getters kept from the last answer, change events, a lease's loss and its life (`leaseEvent`) pushed, the
                           port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats() — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
-src/engines/copy.js       copyEngine(from, to, { path, batch }): the database at a path copied — kv (not the lock; the identity last),
-                          the blobs (a read piped into a session where both engines stream), records with their pieces, a tag's
+src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock; the identity last),
+                          the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
-                          taken away again — requires engine.js, errors.js, lock.js, crypto/keys.js only
+                          taken away again — requires engine.js, errors.js, lock.js, crypto/keys.js, crypto/hasher.js only
 ```
 
 ## Rules
@@ -55,10 +55,16 @@ src/engines/copy.js       copyEngine(from, to, { path, batch }): the database at
   blobs are copied one by one where both engines keep them (`counts.blobs`), each HELD WHOLE BY NEITHER where both
   keyspaces stream (`copyBlob`: the source's `read` written into a session of the target a chunk at a time, a chunk
   read only when the one before it was written, the leases checked at every chunk — a blob may outlast one — the
-  bytes counted against the size the read said and committed only if they are that many, `ALX_ERR_BLOB_MISMATCH`
-  `reason: 'length'` otherwise; whatever fails, the session is aborted) and read and put whole where either side keeps
-  a blob whole — so a blob past 64 MiB into such a target is the source's own `ALX_ERR_BLOB_TOO_LARGE`, and the copy's
-  failure. The bytes are NOT hashed: a copy carries what the source holds, as it carries the records without
-  walking the chain — bytes are believed where they enter a node (a put, a fetch, an upload). A target WITHOUT a blobs store while the
+  bytes counted against the size the read said and HASHED as they go by (`createHasher`, awaited: the browser's
+  is asynchronous), committed only if they are that many and their SHA-256 is the digest, `ALX_ERR_BLOB_MISMATCH`
+  `reason: 'length'` or `'digest'` otherwise; whatever fails, the session is aborted) and read, hashed and put whole
+  where either side keeps a blob whole — so a blob past 64 MiB into such a target is the source's own
+  `ALX_ERR_BLOB_TOO_LARGE`, and the copy's failure. The bytes ARE hashed, by the user's decision (2026-12-12; it was
+  a count alone before): a copy is the last time anybody reads every byte, and where bytes that rotted would
+  become the target's for good. What a copy hashes is what the keyspace hands it, so it holds only where that is
+  the blob's own bytes: an engine copied from UNDER its at-rest wrapper holds ciphertext under a plain blob's
+  digest, and such a copy says `blobs: 'carry'` (counted alone) — `rotateAtRest` never needs it, it copies through
+  `atRest()` on both sides. The hasher costs each bundle that carries the copy about a kilobyte (`/engines`,
+  `/encryption`, `/dump`). A target WITHOUT a blobs store while the
   source holds blobs is `ALX_ERR_BLOBS_UNSUPPORTED` (`engine`, `blobs`), refused after the emptiness check and before anything
   is written — a copy that silently dropped every blob would leave registers naming bytes nowhere.

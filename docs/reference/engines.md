@@ -621,7 +621,7 @@ wrapper by hand has `sealBytes` and `openBytes` beside `seal` and `open`; one of
 
 ## Copying a database between engines
 
-`copyEngine(from, to, { path, targetPath, batch })` from `@alexify/syncom/engines` copies the database at `path`
+`copyEngine(from, to, { path, targetPath, batch, blobs })` from `@alexify/syncom/engines` copies the database at `path`
 (to `targetPath` on the target, `path` by default; the same engine and path is a `TypeError`): every record
 with its pieces, every tag's copies, every kv text of `KV_NAMESPACES` and the tags' namespaces (never
 `lock.json`, `copy.json` or `moved.json`), the attachments' blobs, and the op log with its index (the sealed
@@ -637,10 +637,15 @@ answers `{ records, pieces, copies, kv, entries, blobs }`.
 
 A blob is copied as a stream where both engines' blobs [stream](#the-stream-members): the source's `read` is
 written into a session of the target a chunk at a time, so neither engine holds the blob whole and a blob may be as
-large as the target takes. The bytes are counted against the size the read said and committed only if they are that
-many (`ALX_ERR_BLOB_MISMATCH`, `reason: 'length'`, otherwise); they are not hashed again, as a record is not checked
-against the chain on its way. Where either side keeps a blob whole (the files engine, the at-rest wrapper) the blob
-is read and put whole, and one past 64 MiB fails the copy with `ALX_ERR_BLOB_TOO_LARGE`. Two copies of one node are two writers of one
+large as the target takes. The bytes are counted against the size the read said and hashed as they go by, and the
+blob is committed only if they are that many and their SHA-256 is its digest (`ALX_ERR_BLOB_MISMATCH`, `reason:
+'length'` or `'digest'`, otherwise: the copy fails and what it wrote is taken away). A copy is the last time
+anybody reads every byte, and where bytes that rotted in the source would become the target's for good. Where
+either side keeps a blob whole (the files engine, the at-rest wrapper) the blob is read, hashed and put whole, and
+one past 64 MiB fails the copy with `ALX_ERR_BLOB_TOO_LARGE`. `blobs: 'carry'` copies the bytes as they are,
+counted alone: an engine copied from UNDER its `atRest()` wrapper holds ciphertext under a plain blob's digest, so
+such a copy says so, or goes through `atRest()` on both sides, where the bytes a copy reads are the blob's own
+(`rotateAtRest()` does). Two copies of one node are two writers of one
 stream: once the copy is done, open the database through the new engine only, and remove it from the old one.
 See [Storage migration](../guide/migration-storage).
 

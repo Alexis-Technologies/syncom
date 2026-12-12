@@ -51,6 +51,13 @@ the target engine cannot keep attachment bytes while the source holds some, the 
 (`ALX_ERR_BLOBS_UNSUPPORTED`) rather than leaving records that name bytes nowhere. Every engine that ships with syncom
 keeps them.
 
+A copy also checks every attachment as it goes: the bytes are hashed while they are copied, and a file whose bytes
+no longer match its SHA-256 fails the copy with `ALX_ERR_BLOB_MISMATCH` instead of landing in the new storage. Fix or
+remove that attachment in the source and copy again. One case needs a word from you. A database
+[encrypted at rest](./encryption) holds ciphertext under each attachment's name, so copy it through `atRest()` on
+both engines, where the copy reads the real bytes. To move the ciphertext as it is, without the key, pass
+`blobs: 'carry'`: the bytes are then counted and not hashed.
+
 Never open the source and the copy at the same time and let both sync: they are one node, and two instances
 writing as one node fork its history. Peers detect that and refuse the second one's ops.
 

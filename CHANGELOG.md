@@ -1585,6 +1585,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
   The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
   → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
+- **`copyEngine()` hashes every blob it copies.** A blob is committed in the target only where its bytes are its
+  digest's — hashed chunk by chunk where both engines stream, whole where one keeps a blob whole — and a blob that
+  is not fails the copy (`ALX_ERR_BLOB_MISMATCH`, `reason: 'digest'`), which is taken away: bytes that rotted in the
+  source do not become the target's. It was a count of the bytes alone. `rotateAtRest()` and
+  `migrateStorage({ mode: 'copy' })` copy the same way. `blobs: 'carry'` (on `copyEngine` and `migrateStorage`)
+  copies the bytes as they are, for an engine copied from under its `atRest()` wrapper, whose blobs are ciphertext
+  under a plain digest; through the wrapper on both sides nothing needs saying. Budgets, by measure — the price of
+  a SHA-256 of bytes in pieces in each bundle that carries the copy: `/engines` 12.3 → 13.35 KB (13.305; 1 039 B),
+  `/encryption` 12.7 → 13.7 (13.697; 1 042 B), `/dump` 8.15 → 9.15 (9.143; 1 050 B), `/all` 199.3 → 199.45
+  (199.446; 163 B).
 - **Docs: public attachments on the S3 page.** "Make an attachment public": `publicUrl` and the mark, the bucket
   policy that opens `public/` alone, a CDN in front, taking a publication back (and why that is close to
   irreversible), the server's own rule; `docs/examples/attachments-s3-public.mjs` runs it against an S3 API where

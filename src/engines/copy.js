@@ -13,12 +13,13 @@
 // a source moved elsewhere by rotateAtRest (`moved.json`) is refused (ALX_ERR_MOVED).
 // The log's sealed entries go as one segment, `batch` entries a group; the
 // open groups as they were. Requires
-// engine.js, errors.js, lock.js and crypto/keys.js (the keys' file mode) only. A
+// engine.js, errors.js, lock.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
 const { checkEngine, checkEngineDb, kvNamespace, KV_NAMESPACES } = require('../engine.js');
 const { KEY_FILE_MODE } = require('../crypto/keys.js');
+const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { acquireLock, LOCK_FILE } = require('./../lock.js');
 
@@ -153,16 +154,30 @@ const kvPuts = async (source, ns, { identity }) => {
 
 // One blob from a keyspace into another, false where the source holds it no more. Where both stream it is held
 // whole by neither: the source's read is written into a session of the target a chunk at a time — each read only when
-// the one before it was written — counted against the size the read said, and committed under the digest only if the
-// count is that size (ALX_ERR_BLOB_MISMATCH otherwise: a read that ended short or ran on); whatever fails, the
-// session is aborted and nothing of the blob is left. The bytes are NOT hashed: a copy carries what the source
-// holds, as it carries the records — bytes are believed where they enter a node. Where either side keeps a blob
-// whole it is read and put whole, so a blob too large for that side is its own refusal (ALX_ERR_BLOB_TOO_LARGE).
-const copyBlob = async (source, target, digest, check) => {
+// the one before it was written — counted against the size the read said and HASHED as it goes by, and committed
+// under the digest only if the count is that size and the hash is the digest (ALX_ERR_BLOB_MISMATCH otherwise,
+// `reason` `'length'` — a read that ended short or ran on — or `'digest'`); whatever fails, the session is aborted
+// and nothing of the blob is left. A copy is where bytes that rotted in the source would become the target's for
+// good, and the last time anybody reads them all: so it is held to the name they go by. `hasher` is null where the
+// caller said the bytes are not the digest's own (`blobs: 'carry'`: an engine copied from under its at-rest
+// wrapper holds ciphertext under a plain blob's digest) — then they are counted alone. Where either side keeps a
+// blob whole it is read, hashed and put whole, so a blob too large for that side is its own refusal
+// (ALX_ERR_BLOB_TOO_LARGE).
+const mismatch = (digest, reason, message) =>
+  new SyncomError(`copyEngine(): blob ${digest} ${message}`, { code: 'ALX_ERR_BLOB_MISMATCH', digest, reason });
+const NOT_ITS_BYTES =
+  "is not the bytes its digest names — an engine sealed at rest is copied through atRest(), or with blobs: 'carry'";
+
+const copyBlob = async (source, target, digest, check, hasher) => {
   if (typeof source.read !== 'function' || typeof target.write !== 'function') {
     const bytes = await source.get(digest);
-    if (bytes !== null) await target.put(digest, bytes);
-    return bytes !== null;
+    if (bytes === null) return false;
+    if (hasher !== null) {
+      await hasher.update(bytes);
+      if (hasher.digest() !== digest) throw mismatch(digest, 'digest', NOT_ITS_BYTES);
+    }
+    await target.put(digest, bytes);
+    return true;
   }
   const reading = await source.read(digest);
   if (reading === null) return false;
@@ -173,15 +188,12 @@ const copyBlob = async (source, target, digest, check) => {
       // The leases, at every chunk: a blob may take longer than a lease lasts.
       check();
       size += chunk.length;
+      // Hashed before it is handed on: a chunk is its session's once written.
+      if (hasher !== null) await hasher.update(chunk);
       await session.write(chunk);
     }
-    if (size !== reading.size) {
-      throw new SyncomError(`copyEngine(): blob ${digest} read as ${size} bytes of ${reading.size}`, {
-        code: 'ALX_ERR_BLOB_MISMATCH',
-        digest,
-        reason: 'length',
-      });
-    }
+    if (size !== reading.size) throw mismatch(digest, 'length', `read as ${size} bytes of ${reading.size}`);
+    if (hasher !== null && hasher.digest() !== digest) throw mismatch(digest, 'digest', NOT_ITS_BYTES);
     await session.commit(digest);
   } catch (error) {
     await session.abort().catch(() => {});
@@ -191,11 +203,13 @@ const copyBlob = async (source, target, digest, check) => {
 };
 
 /**
- * `copyEngine(from, to, { path, targetPath, batch })` — the database at `path` copied
+ * `copyEngine(from, to, { path, targetPath, batch, blobs })` — the database at `path` copied
  * from one engine to another (at `targetPath` there, `path` by default), `batch` records (or log entries) per write set
- * (500). Answers what was copied: `{ records, pieces, copies, kv, entries, blobs }`.
+ * (500). A blob is hashed as it is copied and kept only where it is its digest's bytes (`blobs: 'verify'`, the
+ * default); `'carry'` copies the bytes as they are, counted alone — for an engine whose blobs are sealed below it.
+ * Answers what was copied: `{ records, pieces, copies, kv, entries, blobs }`.
  */
-const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {}) => {
+const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blobs = 'verify' } = {}) => {
   checkEngine(from, 'copyEngine(from)');
   checkEngine(to, 'copyEngine(to)');
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('copyEngine(): path');
@@ -204,6 +218,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
     throw new ArgumentError('copyEngine(): the target is the source — another engine, or targetPath');
   }
   if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('copyEngine(): batch must be a positive integer');
+  if (blobs !== 'verify' && blobs !== 'carry') throw new ArgumentError("copyEngine(): blobs is 'verify' or 'carry'");
   const source = checkEngineDb(await from.open(path, {}), 'copyEngine(from)');
   let target = checkEngineDb(await to.open(targetPath, {}), 'copyEngine(to)');
   const held = [];
@@ -267,7 +282,8 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
       const digests = await source.blobs.list();
       for (let i = 0; i < digests.length; i++) {
         check();
-        if (await copyBlob(source.blobs, target.blobs, digests[i], check)) counts.blobs++;
+        const hasher = blobs === 'verify' ? createHasher() : null;
+        if (await copyBlob(source.blobs, target.blobs, digests[i], check, hasher)) counts.blobs++;
       }
     }
     // The records with their pieces, `batch` per write set, in id order.
