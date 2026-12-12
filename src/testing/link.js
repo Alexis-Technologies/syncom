@@ -28,7 +28,7 @@ const closedError = () => Object.assign(new Error('Connection closed'), { code: 
 
 // wrpc's pair of one binary stream, in process: what `write` takes — a copy — the readable's iteration hands on. A
 // writable is an emitter (`drain`, `close`) with `closed`, `error`, `write`, `writeAll`, `end()` and `terminate()`;
-// a readable is async-iterable with `terminate()`, which stops its writer as wrpc 2.1 does: `closed`, `close`
+// a readable is async-iterable with `terminate()`, which stops its writer as wrpc does: `closed`, `close`
 // announced, `error` with code 499, `write` false. `tooBig(length)` is the link's `maxMessage`: true once it took the
 // link down.
 const pipe = (id, tooBig) => {

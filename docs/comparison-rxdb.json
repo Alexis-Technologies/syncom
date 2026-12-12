@@ -2494,7 +2494,7 @@
           "mark": "✅",
           "text": "wrpc `WrpcPeer`/`PeerLink` and `PeerHost` (`@alexify/wrpc/webrtc`)",
           "source": "docs/guide/replication-webrtc.md; tests/wrpc.integration.test.js:225-410",
-          "detail": "The tests run over a fake data-channel pair at the raw-channel level; a full `WrpcPeer` needs an RTC adapter and is checked by hand (CLAUDE.md). wrpc fragments every message to 16 KiB, or to the negotiated `maxMessageSize` (@alexify/wrpc@2.0.1 src/webrtc/framing.js)."
+          "detail": "The tests run over a fake data-channel pair at the raw-channel level; a full `WrpcPeer` needs an RTC adapter and is checked by hand (CLAUDE.md). wrpc fragments every message to 16 KiB, or to the negotiated `maxMessageSize` (@alexify/wrpc@3.1.0 src/webrtc/framing.js)."
         },
         "signaling": {
           "mark": "✅",
@@ -2509,7 +2509,7 @@
         "ice": {
           "mark": "",
           "text": "your `iceServers`; wrpc sets none",
-          "source": "@alexify/wrpc@2.0.1 src/webrtc/peer.js:138; docs/guide/replication-webrtc.md"
+          "source": "@alexify/wrpc@3.1.0 src/webrtc/peer.js:141; docs/guide/replication-webrtc.md"
         },
         "websocket": {
           "mark": "✅",
@@ -2746,7 +2746,7 @@
         "adapters": {
           "mark": "✅",
           "text": "any wrpc host (MIT): its own `Server`, `uws`, `fastify`, `express`",
-          "source": "@alexify/wrpc@2.0.1 package.json (exports), express.d.ts, fastify.d.ts",
+          "source": "@alexify/wrpc@3.1.0 package.json (exports), src/adapters/express.d.ts, src/adapters/fastify.d.ts",
           "detail": "syncom's own tests run on wrpc's `Server` only (tests/wrpc.integration.test.js:37-44)."
         },
         "endpoints": {

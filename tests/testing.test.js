@@ -209,7 +209,7 @@ describe('@alexify/syncom/testing', () => {
     const first = await read(readable, 2);
     assert.deepStrictEqual(first, [Uint8Array.of(0), Uint8Array.of(1)]);
     await drained;
-    // The reader lets go and its writer hears it, as over wrpc 2.1: closed, `close` once, a 499, nothing more taken.
+    // The reader lets go and its writer hears it, as over wrpc: closed, `close` once, a 499, nothing more taken.
     let heard = 0;
     paced.once('close', () => heard++);
     readable.terminate();

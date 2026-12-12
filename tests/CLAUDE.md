@@ -41,7 +41,7 @@ step), the recipes of `docs/guide/replication-websocket.md` and `docs/guide/repl
 `syncom/query`, two hubs over a `MemoryBroker`'s log (`@alexify/wrpc/broker`),
 each skipped when its subpath is absent — plus syncom over a fake WebRTC data channel
 (`tests/utils/fake-channel.js`) attached to an `RpcServer` and to a
-`PeerHost`, and skips when `@alexify/wrpc` (2.x) is not installed. Two things bite there: two nodes'
+`PeerHost`, and skips when `@alexify/wrpc` (3.x) is not installed. Two things bite there: two nodes'
 clocks are independent, so "later" needs a `tick()` between writes on
 different nodes; and `settle()` ignores `@~` vector keys, because a node's
 bootstrap stream never reaches the node it bootstrapped from.

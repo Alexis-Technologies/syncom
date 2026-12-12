@@ -2,8 +2,9 @@
 
 // A blob's bytes as they cross a link: a stream of the transport's (wrpc's binary streams — a writable on one end,
 // a readable the other end iterates), never one message of the whole and never base64 where the transport carries
-// bytes. The pieces are the transport's own: `writeAll` (wrpc 2.1) writes 64 KiB at a time, each when the transport
-// takes it, and stops once the transport closed or the reader let go. Both halves use both functions: the host
+// bytes. The pieces are the transport's own: `writeAll` (wrpc 3.1 or later) writes 64 KiB at a time, each when the
+// transport takes it — a WebSocket by what its socket holds unsent, a carrier that cannot pause by the limit its
+// receiver says — and stops once the transport closed or the reader let go. Both halves use both functions: the host
 // sends a download and collects an upload, the dialer the other way round. No requires.
 
 const encoder = new TextEncoder();

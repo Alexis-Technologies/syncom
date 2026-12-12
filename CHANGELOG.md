@@ -2913,6 +2913,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The suite and the examples run on wrpc 3.1.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the
+  two wrpc test files and every example of `docs/examples/` pass unchanged — the adapter requires nothing of wrpc,
+  and nothing here read an error's `name`, a 2.x string code or an async `verifyClient`, which 3.0 changed. What the
+  guide and the reference ask of a wrpc install is 3.1 or later on both ends: from it a stream's writer is held back
+  on every transport (a WebSocket's client by what its socket holds unsent, a connection that cannot be paused by
+  the limit its receiver says), where under 2.x a whole upload sat in the socket's buffer. The WebSocket guide names
+  the four wrpc options that bound an attachment's stream (`maxStreamBuffer`, `streamIdleTimeout`,
+  `streamHoldTimeout`, `maxOutboundStreams`).
 - **Every binding of `src/` is a word** (the alexiskills review, E15; js-conventions, "Naming"). About 600 one-letter
   and abbreviated names took the full one by what they hold — `src/text/` and `src/tree/moves.js` most of them (`s`
   → `state`, `n` → `node`, `m` → `move`, `st` → `state`, `seg` → `segment`, `d` → `drafted`), the module aliases

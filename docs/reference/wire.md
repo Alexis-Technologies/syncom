@@ -712,7 +712,7 @@ announces a stream of the transport's (a wrpc binary stream — the link's [`cre
 (`stream` its id) at once, and writes the bytes into it with the writable's `writeAll`: chunks of 64 KiB, each as
 the transport takes it. An empty blob is a stream of no bytes like any other. The host reads the chunks as they
 land, `size` bytes and no further, and answers when it has them; it lets go of the stream whatever it answers
-(`readable.terminate()`), which wrpc 2.1 tells the caller, whose writer stops: a refusal, or bytes the host held
+(`readable.terminate()`), which wrpc tells the caller, whose writer stops: a refusal, or bytes the host held
 already, leaves the rest unsent and nothing waiting. No message holds the whole blob, so a transport's message
 limit (16 MiB on most of wrpc's engines) does not bound an attachment, and nothing is encoded. `base64` in the call
 is the form for a link without streams (a text-only transport such as SSE, an in-process link); there the
@@ -1219,7 +1219,7 @@ ops alone.
 `stream` and `createStream` are the transport's binary streams, wrpc's as they
 are (`client.getStream`, `client.createStream`): what a host announced — a
 [snapshot page](#snapshot), a [blob](#blob) — is read as its chunks, and an
-attachment's bytes go up through a writable (`SyncLinkWritable`, a wrpc 2.1
+attachment's bytes go up through a writable (`SyncLinkWritable`, a wrpc 3.1
 writable's shape: `id`, `writeAll(bytes)` writing chunks of 64 KiB as the
 transport takes them and resolving false once the transport closed or the
 reader let go of the stream, `closed`, `error`, `end()`, `terminate()`)

@@ -1142,7 +1142,7 @@ describe('Attachments', () => {
     const mismatch = { code: 400, reason: 'BLOB_MISMATCH' };
     await assert.rejects(send(peer, { ...named, size }, [bytesOf('forged!!!')]), mismatch);
     await assert.rejects(send(peer, { ...named, size: 0 }, []), mismatch);
-    // No record of the peer's names it: refused before a byte is read, and the writer is told to stop (wrpc 2.1).
+    // No record of the peer's names it: refused before a byte is read, and the writer is told to stop (wrpc).
     const unnamed = send(peer, { ...named, name: 'g', size }, [], { end: false });
     await assert.rejects(unnamed, { code: 404, reason: 'NOT_NAMED' });
     assert.strictEqual(unnamed.stream.closed, true, 'the host let go of the stream');

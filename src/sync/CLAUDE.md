@@ -21,7 +21,7 @@ src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, 
                           it; blobPut's door too; namedBlobs: the registers an op's data names — what a dialer uploads and a forwarding
                           hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs.js and argument-errors.js only
 src/sync/chunks.js        a blob's bytes over a link's stream: streams (a host's client that carries binary streams), sendAll (the
-                          transport's own writeAll, wrpc ≥ 2.1, then the end) and collect (the pieces read to the size announced, no
+                          transport's own writeAll, wrpc ≥ 3.1, then the end) and collect (the pieces read to the size announced, no
                           further) — both halves use both — no requires
 src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, ATTACHMENTS_FIELD, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
                           agree on — no requires
@@ -182,7 +182,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   open, `#blobLanded` clears it on every node's entry — a link that is down takes the bytes up at its next push — and
   an entry named again is looked at again (`note`). A blob's bytes cross as BYTES, IN PIECES, where
   the transport carries a stream (src/sync/chunks.js over wrpc's binary streams — nothing of a transport is written
-  here; the pieces, the pacing and the stop are wrpc's, 2.1 or later): a download is the host's `client.createStream`
+  here; the pieces, the pacing and the stop are wrpc's, 3.1 or later): a download is the host's `client.createStream`
   written through the writable's own `writeAll` (`sendAll`: 64 KiB pieces, each as the transport takes it, false once
   the transport closed or the reader let go), and an upload the link's `createStream` — announced, then the `blobPut`
   call naming it (`stream`, `size`), then the pieces (`#streamUp`) — which the probe's answer allows (`stream: true`:

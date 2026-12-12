@@ -148,7 +148,7 @@ describe('docs paths', () => {
 
   // A matrix cell's `source` is what it was decided from: a path of this
   // repository there exists. A segment that names another package
-  // (`@alexify/wrpc@2.0.1 src/…`) is that package's path, not ours.
+  // (`@alexify/wrpc@3.1.0 src/…`) is that package's path, not ours.
   it('should find every path the syncom column of a comparison matrix cites', () => {
     const missing = [];
     const pattern = /(?<![\w./@-])((?:src|tests|docs|bench|scripts)\/[\w./-]*\w|[\w-]+\.(?:md|json))(?::[\d,-]+)?/g;

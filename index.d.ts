@@ -2161,7 +2161,7 @@ export interface SyncLink {
 export type SyncLinkEvent = 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke';
 
 /**
- * The writing end of a link's stream — a wrpc (2.1 or later) writable's shape. `writeAll` writes every byte in
+ * The writing end of a link's stream — a wrpc (3.1 or later) writable's shape. `writeAll` writes every byte in
  * pieces, each when the transport takes it, and resolves false once the transport closed or the reader let go of
  * the stream (`closed` is then true, and `error` says why where the reader did). `end()` closes it, `terminate()`
  * cuts it short.

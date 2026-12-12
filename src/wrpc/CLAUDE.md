@@ -19,8 +19,10 @@ src/wrpc/wrpc.js          the @alexify/syncom/wrpc subpath
 - **Streams are wrpc's.** The link's `stream(id)` and `createStream(name, size)` are the client's `getStream` and
   `createStream`, handed over as they are: a WrpcReadable the engine iterates (a snapshot page, a blob), a
   WrpcWritable it writes a blob's bytes into with the writable's own `writeAll` (src/sync/chunks.js `sendAll`:
-  `writeAll`, `end`, `closed`), which takes wrpc 2.1 or later. Chunking, pacing, the frames and the stop are wrpc's:
-  `writeAll` writes 64 KiB at a time as the transport takes it (its WebRTC framing splits a chunk further by itself),
+  `writeAll`, `end`, `closed`), which takes wrpc 3.1 or later. Chunking, pacing, the frames and the stop are wrpc's:
+  `writeAll` writes 64 KiB at a time as the transport takes it (its WebRTC framing splits a chunk further by itself;
+  3.1 holds a writer back on every carrier — a WebSocket's client by what the socket holds unsent, one that cannot
+  be paused by the limit its receiver says — where 2.x let a whole upload sit in a socket's buffer),
   and a reader that lets go — `readable.terminate()` — stops its writer across the wire. Nothing here buffers,
   encodes, re-frames or keeps a stop of its own, and bytes never go as base64 where wrpc carries a stream.
 - **wrpc is injected, never required.** Nothing under `src/` may
