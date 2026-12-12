@@ -33,15 +33,16 @@ const { namedBlobs } = require('./reads.js');
 const { NodeRegistry } = require('./registry.js');
 const { UploadQueue } = require('./uploads.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { isWellFormed, VERDICT, isPlainObject } = require('../shape.js');
 const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../crypto/pem.js');
-const { pump, collect } = require('./chunks.js');
+const { pump, drain, collect } = require('./chunks.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../blobs/door.js');
 const { streamed } = require('../blobs/stream.js');
+const { keep } = require('../blobs/pipe.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
 const MAX_PAGE_RETRIES = 3;
@@ -150,6 +151,8 @@ class SyncManager extends Emitter {
   #registry;
   // The attachments each node waits for the bytes of, on disk too (src/sync/uploads.js): a restart takes them up.
   #uploads;
+  // The blobs being fetched into this node's store, by digest: whoever asks for one meanwhile waits for it.
+  #fetching = new Map();
   #otel;
   #hooks;
   #maxOutbox = DEFAULT_MAX_OUTBOX;
@@ -1666,17 +1669,16 @@ class SyncManager extends Emitter {
     return { pages, records: total };
   }
 
-  /**
-   * The bytes of an attachment's blob asked of the peers this node dials, by digest (`syncom/blob`): the first
-   * connected peer that holds them answers — a stream where the transport carries one, base64 otherwise — the
-   * bytes are checked against the digest and kept in this node's blobs store. None has them: `ALX_ERR_BLOB_NOT_FOUND`
-   * (`digest`, `asked`). Past `MAX_BLOB_BYTES` a peer's answer is refused.
-   */
-  async fetchBlob(digest, { id, name } = {}) {
-    if (!isDigest(digest)) throw new ArgumentError('fetchBlob() takes a digest: SHA-256 as hex');
+  // Every connected peer asked in turn for a blob (`syncom/blob`), until `take(peer, answer)` made something of an
+  // answer: `{ done }` is the fetch's own answer, `{ next }` why this peer's was no good — the next one is asked. A
+  // peer that does not answer (404: not there; 403: not served; 413: no stream on this link for a blob that needs
+  // one; a transport's failure) is passed the same way. What `take` THROWS ends the fetch: this node's own trouble,
+  // which no other peer mends. None: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`, `cause` the last reason).
+  async #askForBlob(label, digest, { id, name }, take) {
+    if (!isDigest(digest)) throw new ArgumentError(`${label}() takes a digest: SHA-256 as hex`);
     const isNamed = typeof id === 'string' && typeof name === 'string';
     if ((id !== undefined || name !== undefined) && !isNamed) {
-      throw new ArgumentError('fetchBlob(digest, { id, name }): the record id and the attachment name are strings');
+      throw new ArgumentError(`${label}(digest, { id, name }): the record id and the attachment name are strings`);
     }
     // Named, a host serves the digest to a peer whose scopes hold the record naming it (allow.blob 'named', the
     // default); by digest alone only a host with allow.blob 'any' answers.
@@ -1686,33 +1688,16 @@ class SyncManager extends Emitter {
     for (const peer of this.#peers.values()) {
       if (!peer.connected || peer.link === null) continue;
       asked++;
-      let bytes = null;
+      let answer = null;
       try {
-        const answer = await peer.link.call('syncom/blob', args);
-        bytes = await this.#readBlob(peer.link, answer);
+        answer = await peer.link.call('syncom/blob', args);
       } catch (error) {
-        // Not there (404), not served (403), a transport's failure: the next peer.
         cause = error;
         continue;
       }
-      if ((await hashBytes(bytes)) !== digest) {
-        this.#storage.logger.warn({ event: 'sync.blob.mismatch', url: peer.node.url, node: peer.ref.node, digest });
-        this.#otel.recordBlob('fetched', 'mismatch', 0);
-        continue;
-      }
-      const store = this.#storage[DB]?.blobs;
-      if (store !== undefined) {
-        try {
-          await store.put(digest, bytes);
-          // Kept: what this node pushed the register of goes on to the hosts that wait for it.
-          this.#blobLanded(digest);
-        } catch (error) {
-          // Kept next time: the checked bytes are answered all the same.
-          this.#storage.logger.warn({ event: 'sync.blob.keep.failed', digest, err: error });
-        }
-      }
-      if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', bytes.length);
-      return bytes;
+      const taken = await take(peer, answer);
+      if (taken.done !== undefined) return taken.done;
+      cause = taken.next;
     }
     this.#otel.recordBlob('fetched', 'missing', 0);
     const fields = { digest, asked, cause };
@@ -1726,17 +1711,112 @@ class SyncManager extends Emitter {
     });
   }
 
-  // A blob as a host answers it: the bytes of a stream — `size` of them, in pieces — or base64 in the answer itself;
-  // bounded by MAX_BLOB_BYTES.
-  async #readBlob(link, answer) {
+  // A peer's answer that was bytes, and not the digest's: said, counted, and the next peer asked.
+  #mismatched(peer, digest) {
+    this.#storage.logger.warn({ event: 'sync.blob.mismatch', url: peer.node.url, node: peer.ref.node, digest });
+    this.#otel.recordBlob('fetched', 'mismatch', 0);
+    return { next: null };
+  }
+
+  /**
+   * A blob fetched from the peers this node dials INTO its blobs store, by digest (`syncom/blob`), and held whole by
+   * neither end: the first connected peer that holds it answers a stream where the transport carries one, and its
+   * pieces are counted, hashed and written into a session of the store as they come (`keep`), committed only if
+   * they are the digest's. Resolves to `{ size, via }`: the blob's bytes and the url of the peer they came from.
+   * Bytes that are wrong are `sync.blob.mismatch` and the next peer's turn; a stream that broke on its way is no
+   * word on the bytes, and the next peer's turn too. A blob larger than this node's store takes is
+   * `ALX_ERR_BLOB_TOO_LARGE`, and a failure of the store is thrown as it is: no other peer mends either. None holds
+   * it: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`). Whoever asks for a digest while it is being fetched waits for
+   * that one transfer.
+   */
+  fetchBlob(digest, named = {}) {
+    const store = this.#storage[DB]?.blobs;
+    if (store === undefined) {
+      const message = 'fetchBlob() keeps the blob in this node’s blobs store, and its engine has none: fetchBytes()';
+      return Promise.reject(new SyncomError(message, { code: 'ALX_ERR_BLOBS_UNSUPPORTED', blobs: 1 }));
+    }
+    const running = this.#fetching.get(digest);
+    if (running !== undefined) return running;
+    const view = streamed(store);
+    const fetching = this.#askForBlob('fetchBlob', digest, named, async (peer, answer) => {
+      let source = null;
+      try {
+        source = this.#blobSource(peer.link, answer, view.maxBytes);
+      } catch (error) {
+        if (error?.code === 'ALX_ERR_BLOB_TOO_LARGE') throw error;
+        return { next: error };
+      }
+      const kept = await keep(view, source.chunks, { digest, length: source.size });
+      if (kept.outcome === 'kept') {
+        // Kept: what this node pushed the register of goes on to the hosts that wait for it.
+        this.#blobLanded(digest);
+        if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', kept.size);
+        return { done: { size: kept.size, via: peer.node.url } };
+      }
+      // This node's own store: nothing a peer mends.
+      if (kept.outcome === 'store') throw kept.error;
+      // The stream broke on its way: no word on the bytes.
+      if (kept.outcome === 'stalled') return { next: kept.error };
+      return this.#mismatched(peer, digest);
+    }).finally(() => this.#fetching.delete(digest));
+    // The same transfer for whoever asks meanwhile; a digest that is none is refused before any is noted.
+    if (isDigest(digest)) this.#fetching.set(digest, fetching);
+    return fetching;
+  }
+
+  /**
+   * The bytes of a blob asked of the peers this node dials, by digest (`syncom/blob`), WHOLE: what a reader that
+   * wants a Uint8Array asks (`db.attachments.get`). The first connected peer that holds them answers, the bytes are
+   * checked against the digest and kept in this node's blobs store where it has one (a store that refuses is
+   * `sync.blob.keep.failed`, and the checked bytes are answered all the same). Within `MAX_BLOB_BYTES`: a larger
+   * blob is `fetchBlob`'s. None has them: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`).
+   */
+  fetchBytes(digest, named = {}) {
+    return this.#askForBlob('fetchBytes', digest, named, async (peer, answer) => {
+      let bytes = null;
+      let size = 0;
+      try {
+        const source = this.#blobSource(peer.link, answer, MAX_BLOB_BYTES);
+        ({ size } = source);
+        bytes = await collect(source.chunks, size);
+      } catch (error) {
+        if (error?.code === 'ALX_ERR_BLOB_TOO_LARGE') throw error;
+        return { next: error };
+      }
+      if (bytes === null || bytes.length !== size || (await hashBytes(bytes)) !== digest) {
+        return this.#mismatched(peer, digest);
+      }
+      const store = this.#storage[DB]?.blobs;
+      if (store !== undefined) {
+        try {
+          await store.put(digest, bytes);
+          this.#blobLanded(digest);
+        } catch (error) {
+          // Kept next time: the checked bytes are answered all the same.
+          this.#storage.logger.warn({ event: 'sync.blob.keep.failed', digest, err: error });
+        }
+      }
+      if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', bytes.length);
+      return { done: bytes };
+    });
+  }
+
+  // A blob as a host answers it, as a source of chunks and the size it says: the pieces of a stream as they come,
+  // or the bytes of the answer's own base64. Past `max` — what this node can take — it is `ALX_ERR_BLOB_TOO_LARGE`,
+  // and a stream the host had announced is let go of, which stops its writer.
+  #blobSource(link, answer, max) {
     if (answer === null || typeof answer !== 'object') {
       throw new SyncomError('A blob answer that is no object', { code: 'ALX_ERR_BAD_PAGE' });
     }
+    const tooLarge = (length) =>
+      new DataError(`A blob of ${length} bytes is past what this node takes (${max})`, {
+        code: 'ALX_ERR_BLOB_TOO_LARGE',
+        details: { length, max },
+      });
     if (typeof answer.base64 === 'string') {
-      if (answer.base64.length > (MAX_BLOB_BYTES / 3) * 4 + 4) {
-        throw new SyncomError('A blob past MAX_BLOB_BYTES', { code: 'ALX_ERR_BAD_PAGE' });
-      }
-      return fromBase64(answer.base64);
+      if (answer.base64.length > (max / 3) * 4 + 4) throw tooLarge(Math.floor((answer.base64.length / 4) * 3));
+      const bytes = fromBase64(answer.base64);
+      return { size: bytes.length, chunks: [bytes] };
     }
     if (typeof link.stream !== 'function') {
       throw new SyncomError('The host streamed a blob but the link cannot read streams', {
@@ -1744,15 +1824,16 @@ class SyncManager extends Emitter {
       });
     }
     const { size } = answer;
-    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BLOB_BYTES) {
-      throw new SyncomError('A streamed blob of no size, or past MAX_BLOB_BYTES', { code: 'ALX_ERR_BAD_PAGE' });
+    const readable = link.stream(answer.id);
+    if (!Number.isSafeInteger(size) || size < 0) {
+      readable.terminate?.();
+      throw new SyncomError('A streamed blob of no size', { code: 'ALX_ERR_BAD_PAGE' });
     }
-    // The size announced, and not a byte further: the pieces as the host wrote them.
-    const bytes = await collect(link.stream(answer.id), size);
-    if (bytes === null || bytes.length !== size) {
-      throw new SyncomError('A streamed blob that is not the size it announced', { code: 'ALX_ERR_BAD_PAGE' });
+    if (size > max) {
+      readable.terminate?.();
+      throw tooLarge(size);
     }
-    return bytes;
+    return { size, chunks: drain(readable) };
   }
 
   // A streamed page: NDJSON, one `{ id, data, meta }` per line, parsed line

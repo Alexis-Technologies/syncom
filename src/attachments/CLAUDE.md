@@ -7,7 +7,7 @@ Bytes beside a record: in the engine's blobs store by digest, named on the recor
 ```
 src/attachments/attachments.js @alexify/syncom/attachments — attachments({ compression }): the plugin, db.attachments (put, get, has, list, remove)
                           over the engine's blobs store and the record's `_attachments/<name>` register; the bytes fetched through
-                          sync.fetchBlob where this node lacks them; prepare() and field() for a follower of /shared; sweep(), the
+                          sync.fetchBytes where this node lacks them; prepare() and field() for a follower of /shared; sweep(), the
                           mark-and-sweep over the store (a span); stats() — requires errors.js, blobs/door.js, symbols.js, crypto/digest.js, telemetry/writer.js only
 ```
 
@@ -34,7 +34,7 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
   `put` is `ALX_ERR_ENCRYPTED` before the blob is stored — the store holds bytes the record's key does not cover. Nothing of a
   blob is an op, and a peer's op never carries bytes.
 - **Bytes are believed by digest alone, and a register only as far as it is one.** A node that reads a register whose
-  bytes it lacks asks the connected peers (`sync.fetchBlob(digest, { id, name })`, `syncom/blob { digest, id, name }` — a
+  bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { id, name })`, `syncom/blob { digest, id, name }` — a
   host serves a digest only where a live record in the peer's scopes names it, src/sync/reads.js `blobNamed`; a digest
   alone only under `allow.blob: 'any'`), hashes what it got and keeps it only when the
   hash is the digest (`sync.blob.mismatch` otherwise, the next peer asked); the host answers a wrpc stream where
@@ -48,8 +48,9 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
   own door too (`checkDigest`). The bytes read are what the register says or `ALX_ERR_BLOB_MISMATCH` (`#mismatch`: a plain
   blob of another `length`, a compressed one that inflates past `length` — `inflate` counts the chunks and cancels the
   reader there, nothing inflated whole on a register's word — or to another length). A fetched blob is kept ONCE: the
-  dialer's `fetchBlob` puts it (a store that refuses is `sync.blob.keep.failed`, the bytes answered all the same), the
-  plugin never puts what it fetched. `get(id, name, { fetch: false })` asks nobody. The bytes never come DOWN ahead of
+  dialer's `fetchBytes` puts it (a store that refuses is `sync.blob.keep.failed`, the bytes answered all the same), the
+  plugin never puts what it fetched. `fetchBytes` is the WHOLE fetch, for a reader that answers a Uint8Array;
+  `sync.fetchBlob` fetches into the store in pieces and answers `{ size, via }` (src/sync/CLAUDE.md). `get(id, name, { fetch: false })` asks nobody. The bytes never come DOWN ahead of
   a read — an attachment reaches a dialer when it reads it — and go UP with a push: the dialer uploads the bytes of
   the registers a page the host took names (`syncom/blobPut`, src/sync/manager.js `#noteUploads`/`#upload`, a probe
   first so they cross once, then a stream of the link's in the same pieces — `#streamUp` — or base64 in the call

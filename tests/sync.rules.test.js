@@ -1113,7 +1113,8 @@ describe('Rules on the host and on the dialer', () => {
     const named = await h2.insert({ $type: 'A', [`${FIELD}/f`]: register });
     await settle([h2, c]);
     const fetched = await c.sync.fetchBlob(digest, { id: named, name: 'f' });
-    assert.strictEqual(fetched.length, 64);
+    assert.deepStrictEqual(fetched, { size: 64, via: 'mem://H2' });
+    assert.strictEqual((await c.sync.fetchBytes(digest, { id: named, name: 'f' })).length, 64);
     await assert.rejects(() => c.sync.fetchBlob(digest), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
     await assert.rejects(() => c.sync.fetchBlob(digest, { id: named }), { name: 'ArgumentError' });
   });

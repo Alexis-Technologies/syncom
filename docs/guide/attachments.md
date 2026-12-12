@@ -176,10 +176,11 @@ attachment once while it is online.
 
 Over a text-only transport an attachment has to fit in one message as base64. With wrpc's Server-Sent Events
 transport that is the HTTP body limit, 10 MiB by default, so about 7 MiB of bytes; dial over a WebSocket when
-attachments may be larger. Over a stream a host writes an upload into its store as it arrives and holds no
-attachment whole, where its store keeps blobs in parts (every engine but the files engine); a download is still
-read whole on both ends. `limits.bytesPerBlob` on the [unit](./replication-server) sets what a host accepts for
-one upload, 64 MiB unless you say otherwise.
+attachments may be larger. A host answers at most 4 MiB inline over a text-only transport; a larger attachment is
+served over a stream alone. Over a stream neither side holds an attachment whole on its way: a host reads and
+writes its store a part at a time, where the store keeps blobs in parts (every engine but the files engine).
+`get()` still answers the bytes whole. `limits.bytesPerBlob` on the [unit](./replication-server) sets what a host
+accepts for one upload, 64 MiB unless you say otherwise.
 
 They go up only with the push of the entry that names them, from a node that holds them. What a node still has
 to upload is saved with its database, 1,024 attachments per host at most. Past that the oldest is dropped; a read

@@ -437,7 +437,7 @@ class Attachments {
   }
 
   // The bytes asked of the peers, through the sync plugin where it runs: checked by digest and kept there (once —
-  // `fetchBlob` puts them into this node's store; a store that refuses is its warning), answered here.
+  // `fetchBytes` puts them into this node's store; a store that refuses is its warning), answered here.
   async #fetch(digest, id, name) {
     let sync = null;
     try {
@@ -445,10 +445,10 @@ class Attachments {
     } catch {
       // No sync plugin: nobody to ask.
     }
-    if (sync === null || typeof sync.fetchBlob !== 'function') throw this.#missing(id, name, digest);
+    if (sync === null || typeof sync.fetchBytes !== 'function') throw this.#missing(id, name, digest);
     try {
       // Named: a host serves a blob to a peer that names a record in its scopes holding the digest.
-      return await sync.fetchBlob(digest, { id, name });
+      return await sync.fetchBytes(digest, { id, name });
     } catch (error) {
       if (error?.code !== 'ALX_ERR_BLOB_NOT_FOUND') throw error;
       throw this.#missing(id, name, digest);

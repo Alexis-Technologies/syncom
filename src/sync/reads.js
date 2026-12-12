@@ -14,8 +14,9 @@ const { isInScope } = require('../scope.js');
 const { isPlainObject, own } = require('../shape.js');
 const { CURSOR, DB, SOURCE } = require('../symbols.js');
 const { toBase64 } = require('../crypto/pem.js');
-const { streams, sendLater } = require('./chunks.js');
+const { streams, pumpLater, collect } = require('./chunks.js');
 const { isDigest } = require('../blobs/door.js');
+const { streamed } = require('../blobs/stream.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 // `unit({ query })`: false (the default: no `query`, no `count` mounted), true, or `{ regex }` — whether a `$regex`
@@ -254,6 +255,11 @@ const blobNamed = async (host, state, digest, id, name) => {
   }
 };
 
+// What a host answers inline, as base64 in the call's own answer, where the connection carries no stream: a third
+// larger on the wire and one message whole, in this host's memory and the peer's. Past it a blob is served over a
+// binary stream alone (413 `NEEDS_STREAM`): the peer dials a transport that has one.
+const MAX_INLINE_BLOB = 4 * 1024 * 1024;
+
 const blob = (host) => async (context, args) => {
   const state = peerOf(host, context, 'blob');
   if (host.allow.blob === false) {
@@ -266,17 +272,27 @@ const blob = (host) => async (context, args) => {
   const notFound = () => refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node);
   if (host.allow.blob === 'named' && !(await blobNamed(host, state, digest, args.id, args.name))) throw notFound();
   const store = host.storage[DB]?.blobs;
-  const bytes = store === undefined ? null : await store.get(digest);
-  if (bytes === null) throw notFound();
-  host.otel.recordBlob('served', 'ok', bytes.length);
+  // The blob as a reading: its size at once, its bytes as they are asked for — a part at a time where the store
+  // keeps it in parts, so a host serves a blob it never holds whole.
+  const reading = store === undefined ? null : await streamed(store).read(digest);
+  if (reading === null) throw notFound();
+  const { size } = reading;
   const client = context?.client;
   if (streams(client)) {
-    const stream = client.createStream('syncom/blob', bytes.length);
+    host.otel.recordBlob('served', 'ok', size);
+    const stream = client.createStream('syncom/blob', size);
     // The opening packet is out; a piece written in this tick would race the caller's chance to attach a consumer.
-    sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
-    return { id: stream.id, size: bytes.length, digest };
+    // A part is read only when the transport took the one before: a slow reader holds the store's reads back.
+    pumpLater(stream, reading.chunks, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
+    return { id: stream.id, size, digest };
   }
-  return { digest, size: bytes.length, base64: toBase64(bytes) };
+  // No stream on this connection: the bytes in the answer itself, one message — within what one message should be.
+  if (size > MAX_INLINE_BLOB) {
+    const message = `A blob of ${size} bytes is served over a binary stream alone`;
+    throw refuseCall(host, 'blob', message, 413, 'NEEDS_STREAM', state.node);
+  }
+  host.otel.recordBlob('served', 'ok', size);
+  return { digest, size, base64: toBase64(await collect(reading.chunks, size)) };
 };
 
 const count = (host) => async (context, args) => {

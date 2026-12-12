@@ -57,6 +57,17 @@ const pump = async (stream, chunks) => {
   return true;
 };
 
+// `pump` on the next microtask, as `sendLater` sends: a failure — the source's, the transport's — lets go of the
+// stream, which tells its reader (wrpc: terminated by its sender), and is handed to `onError`.
+const pumpLater = (stream, chunks, onError) => {
+  queueMicrotask(() => {
+    pump(stream, chunks).catch((error) => {
+      stream.terminate?.();
+      onError(error);
+    });
+  });
+};
+
 /** A readable of the transport's as chunks of bytes, as they come: a text chunk is its UTF-8. */
 const drain = async function* drain(readable) {
   for await (const chunk of readable) yield typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
@@ -87,4 +98,4 @@ const collect = async (chunks, size) => {
   return out;
 };
 
-module.exports = { streams, sendAll, sendLater, pump, drain, collect };
+module.exports = { streams, sendAll, sendLater, pump, pumpLater, drain, collect };

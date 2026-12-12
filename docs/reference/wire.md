@@ -794,11 +794,20 @@ where a live record in the caller's scopes names it under that name — a record
 scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing of what the host holds is told, and
 a revoke, a purge, a forget follow the record; under `'any'` the digest alone serves (a capability: a trusted
 mesh's). The host answers a stream on a binary-capable transport — `size` bytes written in chunks of 64 KiB, each
-as the transport takes it, never one message of the whole, none for an empty blob — and base64 on a text one (SSE);
-the dialer reads `size` bytes and no further (an answer with no `size`, one past 64 MiB, or a stream that is not
-the size it said is no blob: the next peer is asked) and checks the bytes against the digest before it keeps them. 404 `BLOB_NOT_FOUND` where the host holds none (or has no blobs
-store), 403 `NOT_SERVED` where `allow.blob` is off, 400 `BAD_DIGEST` for what is no digest, 428 `HELLO_FIRST` before
-a hello, 403 `UNPROVEN` under `prove`.
+as the transport takes it, never one message of the whole, none for an empty blob. Neither end holds the blob: the
+host reads its store a part at a time, a part only when the transport took the one before, and a dialer that
+fetches into its store (`sync.fetchBlob`) counts and hashes the chunks as they land and writes each into a session
+of the store, committed under the digest only when the count and the hash say so. On a text transport (SSE) the
+host answers base64 in the answer itself, one message, for a blob of 4 MiB at most; a larger one is 413
+`NEEDS_STREAM`, served over a binary stream alone.
+
+A dialer asks its peers in turn, and what it makes of an answer decides whether the next is asked. An answer with
+no `size`, a stream the transport failed on its way (cut short, idle too long, let go of by the host), 404, 403 and
+413 are no word on the bytes: the next peer is asked. Bytes that are not the digest, or not the size the answer
+said, are `sync.blob.mismatch`, and the next peer is asked too. A blob larger than the dialer's own store takes
+(`ALX_ERR_BLOB_TOO_LARGE`) and a failure of that store end the fetch: no other peer mends either. 404
+`BLOB_NOT_FOUND` where the host holds none (or has no blobs store), 403 `NOT_SERVED` where `allow.blob` is off, 400
+`BAD_DIGEST` for what is no digest, 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.
 
 ### `query` and `count`
 
@@ -1399,6 +1408,7 @@ a snapshot buys nothing an op could not:
 | The fold's walk up from a move's parent (`MAX_WALK`) | 512 ancestors | the move is moot, like one that would make a cycle — the same on every node |
 | A tree field's moves (`MAX_MOVES`), every node's together | 65 536 | `ALX_ERR_OP_REFUSED` `detail: 'moves'`; a snapshot block past it is not taken; a join keeps the oldest in the fold's order |
 | Ops per push, bytes per push, ops per second | `unit({ limits })`, none by default | 413, 429 |
+| A blob a host answers inline, as base64, where the connection carries no stream | 4 MiB | 413 `NEEDS_STREAM` |
 | Bytes one `blobPut` carries | the lower of `unit({ limits: { bytesPerBlob } })` (64 MiB where it says nothing) and what the host's store takes for one blob | 413 `BYTES_PER_BLOB`, `BLOB_TOO_LARGE` |
 | Records per snapshot page, ops per `changes` page | `unit({ pageSize })`, 500 | — |
 | Presence state | 16 KiB, 64 keys, 8 deep; a stamp no more than 60 s ahead; 1 024 entries per update; 20 updates a second (kept across a repeated hello) | refused — by the receiver and by the host, which keeps and relays nothing it would refuse |

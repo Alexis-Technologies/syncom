@@ -22,5 +22,6 @@ expectType<number>(counts.puts);
 expectType<number>(counts.pending);
 expectType<Uint8Array>((await db.attachments.prepare('a', new Uint8Array(1))).stored);
 expectType<'_attachments'>(FIELD);
-expectType<Uint8Array>(await db.sync.fetchBlob('a'.repeat(64)));
+expectType<Uint8Array>(await db.sync.fetchBytes('a'.repeat(64)));
+expectType<{ size: number; via: string }>(await db.sync.fetchBlob('a'.repeat(64)));
 db.sync.unit({ allow: { blob: false } });

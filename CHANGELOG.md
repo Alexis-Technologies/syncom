@@ -1490,6 +1490,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   413). A download is still read whole; that follows. Budgets, by measure: `/sync` 35.85 → 38.3 KB (38.255; 2 472
   B: the checked stream writer, the stream view, SHA-256 in pieces, the answers), `/all` 191.45 → 193.55 (193.541),
   `testing` 9.6 → 9.95 (9.907).
+- **A download is held whole by neither end, and `sync.fetchBlob` fetches into the store.** A host serves a blob from
+  its store's read, a part at a time, and `fetchBlob(digest, { id, name })` writes the stream into a session of this
+  node's blobs store, committed only if it is the digest's. **It now resolves to `{ size, via }`** — the blob's
+  bytes and the url of the peer they came from — not to the bytes: the new `sync.fetchBytes()` is the whole fetch,
+  and what `db.attachments.get()` asks. One transfer serves everyone who asks for a digest meanwhile. A stream that
+  broke on its way is the next peer's turn and no longer counted as a mismatch; a blob larger than this node's
+  store takes is `ALX_ERR_BLOB_TOO_LARGE` and a failure of its store is thrown as it is, no other peer asked. Over a
+  connection without a stream a host answers at most 4 MiB inline, as base64, and 413 `NEEDS_STREAM` past it (it
+  answered whatever the transport's message limit let through). Budgets, by measure: `/sync` 38.3 → 38.8 KB
+  (38.781), `/all` 193.55 → 194.05 (194.042).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

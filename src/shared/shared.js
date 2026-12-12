@@ -202,8 +202,8 @@ const fetchBlob = async (db, params) => {
   const digest = params[0];
   const id = params[1];
   const name = params[2];
-  const bytes = await db.sync.fetchBlob(digest, { id, name });
-  return { length: bytes.length };
+  const { size } = await db.sync.fetchBlob(digest, { id, name });
+  return { length: size };
 };
 const PROCEDURE = Object.freeze({ collection: collectionWrite, local: localWrite, fetchBlob });
 

@@ -392,3 +392,224 @@ describe('a blob’s bytes between a node and its host', () => {
     await waitUntil(() => host[DB].blobs.has(entry.digest));
   });
 });
+
+describe('a blob fetched from a peer', () => {
+  const NAME = 'f';
+  const ID = 'shared-record';
+  // A host that holds the record ID naming `bytes` under NAME, and the bytes — over `engine`.
+  const holding = async (t, bytes, { engine = syncom.memoryEngine(), held = bytes } = {}) => {
+    const host = await open(t, engine);
+    const digest = await hashBytes(bytes);
+    await host.set(ID, { [`${FIELD}/${NAME}`]: { digest, type: 'application/octet-stream', length: bytes.length } });
+    if (held !== null) await host[DB].blobs.put(digest, held);
+    return host;
+  };
+  // A node that dials every host of `hosts` (a Map of url to database), each over a link with `hazards(url)`.
+  const dialing = async (t, hosts, { engine = syncom.memoryEngine(), hazards = () => ({}), logger = false } = {}) => {
+    const links = new Map();
+    const dialer = await open(t, engine, {
+      logger,
+      sync: {
+        connect: (node) => {
+          const unit = hosts.get(node.url).sync.unit({ access: 'public' });
+          const link = new MemoryLink(unit, { streams: true, ...hazards(node.url) });
+          links.set(node.url, link);
+          return link;
+        },
+        autoStart: false,
+      },
+    });
+    for (const url of hosts.keys()) await dialer.sync.addNode({ url });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    await waitUntil(() => dialer.hasRecord(ID));
+    return { dialer, links };
+  };
+  const asked = (link) => link.calls.filter((method) => method === 'syncom/blob').length;
+  const named = { id: ID, name: NAME };
+
+  it('should serve a blob from the host’s store a part at a time and write it into a session of the dialer’s: neither end holds it, and one transfer serves everyone who asks meanwhile', async (t) => {
+    const bytes = pattern(3 * MIB + 17);
+    const digest = await hashBytes(bytes);
+    const hostSide = recording();
+    const host = await holding(t, bytes, { engine: blobsEngine(syncom.memoryEngine(), hostSide.store) });
+    const dialSide = recording();
+    const { dialer, links } = await dialing(t, new Map([['mem://h', host]]), {
+      engine: blobsEngine(syncom.memoryEngine(), dialSide.store),
+    });
+    hostSide.seen.gets = 0;
+    const [one, two] = await Promise.all([dialer.sync.fetchBlob(digest, named), dialer.sync.fetchBlob(digest, named)]);
+    assert.deepStrictEqual(one, { size: bytes.length, via: 'mem://h' });
+    assert.strictEqual(two, one, 'the same transfer');
+    assert.strictEqual(asked(links.get('mem://h')), 1);
+    assert.ok(Buffer.from(await dialer[DB].blobs.get(digest)).equals(Buffer.from(bytes)));
+    // The host read its store as a stream, never whole; the dialer wrote one session, in the link's pieces.
+    assert.deepStrictEqual([hostSide.seen.reads, hostSide.seen.gets], [1, 0]);
+    assert.deepStrictEqual([dialSide.seen.sessions, dialSide.seen.puts, dialSide.seen.aborted], [1, 0, 0]);
+    assert.strictEqual(Math.max(...dialSide.seen.chunks), 65_536);
+    // Fetched, the next one who asks is a new transfer: nothing is remembered past its end.
+    await dialer[DB].blobs.remove(digest);
+    assert.deepStrictEqual(await dialer.sync.fetchBlob(digest, named), one);
+    assert.strictEqual(asked(links.get('mem://h')), 2);
+  });
+
+  it('should ask the next peer when a stream breaks on its way or the bytes are wrong — a broken stream never called a mismatch — and keep nothing of either', async (t) => {
+    const bytes = pattern(400_000);
+    const digest = await hashBytes(bytes);
+    const warned = [];
+    const logger = { warn: (event) => warned.push(event), error: () => {}, info: () => {}, debug: () => {} };
+    // Three hosts in the order they are asked: one whose stream the transport fails, one that holds other bytes
+    // under the digest, one that is right.
+    const hosts = new Map([
+      ['mem://stalls', await holding(t, bytes)],
+      ['mem://lies', await holding(t, bytes, { held: pattern(400_000, 9) })],
+      ['mem://right', await holding(t, bytes)],
+    ]);
+    const dialSide = recording();
+    const { dialer, links } = await dialing(t, hosts, {
+      engine: blobsEngine(syncom.memoryEngine(), dialSide.store),
+      logger,
+      hazards: (url) =>
+        url === 'mem://stalls' ? { failStream: ({ received }) => (received > 200_000 ? 408 : undefined) } : {},
+    });
+    assert.deepStrictEqual(await dialer.sync.fetchBlob(digest, named), { size: 400_000, via: 'mem://right' });
+    assert.deepStrictEqual([...links.values()].map(asked), [1, 1, 1]);
+    const mismatches = warned.filter((event) => event.event === 'sync.blob.mismatch');
+    assert.deepStrictEqual(
+      mismatches.map((event) => event.url),
+      ['mem://lies'],
+      'the stream that broke said nothing of the bytes',
+    );
+    assert.deepStrictEqual([dialSide.seen.sessions, dialSide.seen.aborted], [3, 2]);
+    assert.strictEqual(dialSide.inner.size(dialer[DB].path), 1);
+    assert.ok(Buffer.from(await dialer[DB].blobs.get(digest)).equals(Buffer.from(bytes)));
+    // None of the two that failed: not found, the last reason kept.
+    await dialer[DB].blobs.remove(digest);
+    await hosts.get('mem://right')[DB].blobs.remove(digest);
+    await assert.rejects(dialer.sync.fetchBlob(digest, named), (error) => {
+      assert.deepStrictEqual([error.code, error.asked, error.cause.code], ['ALX_ERR_BLOB_NOT_FOUND', 3, 404]);
+      return true;
+    });
+  });
+
+  it('should answer a blob past four mebibytes over a text link with 413 NEEDS_STREAM, and one within it inline', async (t) => {
+    const large = pattern(4 * MIB + 1);
+    const hostSide = recording();
+    const host = await holding(t, large, { engine: blobsEngine(syncom.memoryEngine(), hostSide.store) });
+    const fits = pattern(4 * MIB, 3);
+    const fitsDigest = await hashBytes(fits);
+    await host.update(ID, {
+      [`${FIELD}/fits`]: { digest: fitsDigest, type: 'application/octet-stream', length: fits.length },
+    });
+    await host[DB].blobs.put(fitsDigest, fits);
+    const { dialer } = await dialing(t, new Map([['mem://text', host]]), { hazards: () => ({ streams: false }) });
+    await waitUntil(async () => (await dialer.get(ID))?._attachments?.fits !== undefined);
+    hostSide.seen.gets = 0;
+    await assert.rejects(dialer.sync.fetchBlob(await hashBytes(large), named), (error) => {
+      assert.deepStrictEqual(
+        [error.code, error.cause.code, error.cause.reason],
+        ['ALX_ERR_BLOB_NOT_FOUND', 413, 'NEEDS_STREAM'],
+      );
+      return true;
+    });
+    assert.strictEqual(hostSide.seen.gets, 0, 'refused by its size, never read whole');
+    assert.deepStrictEqual(await dialer.sync.fetchBlob(fitsDigest, { id: ID, name: 'fits' }), {
+      size: 4 * MIB,
+      via: 'mem://text',
+    });
+  });
+
+  it('should refuse a blob larger than this node’s store takes, and throw this node’s own store’s failure: no other peer is asked for either', async (t) => {
+    const bytes = pattern(300_000);
+    const digest = await hashBytes(bytes);
+    const hosts = new Map([
+      ['mem://one', await holding(t, bytes)],
+      ['mem://two', await holding(t, bytes)],
+    ]);
+    // A store that takes a thousand bytes a blob.
+    const small = recording();
+    const capped = {
+      ...small.store,
+      open: async (path) => ({ ...(await small.store.open(path)), maxBytes: 1000 }),
+    };
+    const first = await dialing(t, hosts, { engine: blobsEngine(syncom.memoryEngine(), capped) });
+    await assert.rejects(first.dialer.sync.fetchBlob(digest, named), {
+      name: 'DataError',
+      code: 'ALX_ERR_BLOB_TOO_LARGE',
+      details: { length: 300_000, max: 1000 },
+    });
+    assert.deepStrictEqual([...first.links.values()].map(asked), [1, 0]);
+    assert.strictEqual(small.seen.sessions, 0, 'refused by the size the host said');
+    // A store that fails under the fetch.
+    const flaky = recording();
+    const failing = {
+      ...flaky.store,
+      async open(path) {
+        const blobs = await flaky.store.open(path);
+        return {
+          ...blobs,
+          async write(options) {
+            const session = await blobs.write(options);
+            return {
+              ...session,
+              async write() {
+                throw Object.assign(new Error('the disk is full'), { code: 'ENOSPC' });
+              },
+            };
+          },
+        };
+      },
+    };
+    const second = await dialing(t, hosts, { engine: blobsEngine(syncom.memoryEngine(), failing) });
+    await assert.rejects(second.dialer.sync.fetchBlob(digest, named), { code: 'ENOSPC' });
+    assert.deepStrictEqual([...second.links.values()].map(asked), [1, 0]);
+    assert.strictEqual(flaky.seen.aborted, 1);
+  });
+
+  it('should fetch a blob whole with fetchBytes, kept in the store where there is one, and refuse fetchBlob on a node whose engine keeps no blobs', async (t) => {
+    const bytes = pattern(100_000);
+    const digest = await hashBytes(bytes);
+    const hosts = new Map([['mem://h', await holding(t, bytes)]]);
+    const { dialer } = await dialing(t, hosts);
+    const fetched = await dialer.sync.fetchBytes(digest, named);
+    assert.ok(fetched instanceof Uint8Array && Buffer.from(fetched).equals(Buffer.from(bytes)));
+    assert.strictEqual(await dialer[DB].blobs.has(digest), true);
+    for (const fetch of ['fetchBlob', 'fetchBytes']) {
+      await assert.rejects(dialer.sync[fetch]('nope'), {
+        name: 'ArgumentError',
+        message: new RegExp(`^${fetch}\\(\\) takes a digest`),
+      });
+      await assert.rejects(dialer.sync[fetch](digest, { id: ID }), { name: 'ArgumentError' });
+    }
+    // An engine without a blobs store: the bytes are answered whole, and there is nowhere to fetch a blob into.
+    const plain = syncom.memoryEngine();
+    const without = Object.freeze({
+      name: 'no-blobs',
+      capabilities: Object.freeze({ ...plain.capabilities, blobs: false }),
+      open: async (path, options) => {
+        const { blobs, ...rest } = await plain.open(path, options);
+        return Object.freeze(rest);
+      },
+      remove: (path) => plain.remove(path),
+    });
+    const bare = await syncom.createDatabase({
+      engine: without,
+      path: 'bare',
+      logger: false,
+      sync: {
+        connect: () => new MemoryLink(hosts.get('mem://h').sync.unit({ access: 'public' }), { streams: true }),
+        autoStart: false,
+      },
+    });
+    t.after(() => bare.close().catch(() => {}));
+    await bare.sync.addNode({ url: 'mem://h' });
+    await bare.sync.start();
+    await bare.sync.awaitInitialReplication();
+    await waitUntil(() => bare.hasRecord(ID));
+    assert.strictEqual((await bare.sync.fetchBytes(digest, named)).length, 100_000);
+    await assert.rejects(bare.sync.fetchBlob(digest, named), {
+      name: 'SyncomError',
+      code: 'ALX_ERR_BLOBS_UNSUPPORTED',
+    });
+  });
+});

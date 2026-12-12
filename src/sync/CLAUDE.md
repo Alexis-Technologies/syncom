@@ -19,10 +19,10 @@ src/sync/rules.js         what the procedures stand on: a refusal on the wire (c
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
                           walkScoped, greeted/ungreet for a hello carried by the call) and blob (blobNamed: served by the record that names
                           it; blobPut's door too; namedBlobs: the registers an op's data names — what a dialer uploads and a forwarding
-                          hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs/door.js and argument-errors.js only
+                          hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs/door.js, blobs/stream.js and argument-errors.js only
 src/sync/chunks.js        a blob's bytes over a link's stream: streams (a host's client that carries binary streams); pump (a blob's
-                          read written a chunk at a time, each when the transport took the one before) and drain (a stream handed on
-                          as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no requires
+                          read written a chunk at a time, each when the transport took the one before; pumpLater, a tick on) and drain
+                          (a stream handed on as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no requires
 src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, ATTACHMENTS_FIELD, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
                           agree on — no requires
 src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports
@@ -207,7 +207,20 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   `blobPut` reads): a store that takes gigabytes does not open a host to them unasked.
   The host lets go of the stream whatever it answers (`terminate()` in a `finally`), which wrpc tells the dialer:
   its writer stops, so a refusal or bytes the host holds already leave the rest unsent — syncom keeps no stop of its
-  own. Base64 in the call is what remains where no stream goes (a text-only transport — SSE — a `MemoryLink` without
+  own. A DOWNLOAD is the same the other way: the host's `blob` asks `streamed(store).read()` and pumps the store's
+  chunks into the stream it announced, a tick on (`pumpLater`: the caller attaches its reader first), a read failing
+  under it letting go of the stream — the reader hears wrpc's 499; and the dialer's `fetchBlob` hands the stream to
+  `keep` over ITS store and answers `{ size, via }`. What `keep` answers there means something else than at a
+  host, and the map is `fetchBlob`'s: `stalled` (the stream broke — never `sync.blob.mismatch`) and bytes that are
+  wrong (`short`, `long`, `mismatch`: warned) are both THE NEXT PEER'S TURN, while what is this node's own — its
+  store failing (`store`, thrown as it is), a blob larger than its store takes (`ALX_ERR_BLOB_TOO_LARGE`, by the size
+  the host said, the announced stream let go of) — ends the fetch: no other peer mends it (`#askForBlob`: `take`
+  answers `{ done }` or `{ next }`, and what it throws is the fetch's). One transfer a digest (`#fetching`): whoever
+  asks meanwhile waits for it. `fetchBytes` is the WHOLE fetch — collected, hashed, put, the bytes answered even
+  where the put failed — for a reader that answers a Uint8Array (`db.attachments.get`), within MAX_BLOB_BYTES. Over
+  a connection without a stream a host answers base64 inline up to `MAX_INLINE_BLOB` (4 MiB; reads.js) and 413
+  `NEEDS_STREAM` past it — the size known from the reading, the blob never read whole to be refused.
+  Base64 in the call is what remains where no stream goes (a text-only transport — SSE — a `MemoryLink` without
   `streams`). One message of the whole blob — the base64 call, or the download as one chunk — was what a transport's
   message limit refused (16 MiB on wrpc's uWebSockets.js engine, under permessage-deflate and over WebTransport and
   WebRTC; a blob may be 64 MiB) and what nothing paced. A `beforeSend`

@@ -642,7 +642,7 @@ describe('Shared database', () => {
       asked = { digest, ...named };
       const blobs = (await engine.open('blobs')).blobs;
       await blobs.put(digest, new Uint8Array([9]));
-      return new Uint8Array([9]);
+      return { size: 1, via: 'mem://elsewhere' };
     };
     t2.after(() => {
       sync.fetchBlob = fetchBlob;

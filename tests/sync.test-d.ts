@@ -56,7 +56,8 @@ expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
 expectType<SyncProcedure>(sync.unit().blobPut);
 expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
-expectType<Promise<Uint8Array>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+expectType<Promise<{ size: number; via: string }>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+expectType<Promise<Uint8Array>>(sync.fetchBytes('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
 expectError(sync.unit({ query: { regex: 'maybe' } }));
 expectError(sync.unit({ allow: { hello: false } }));
 // The shared log as this hub stands to it, or null without one.

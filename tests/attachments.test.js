@@ -293,7 +293,7 @@ describe('Attachments', () => {
       reason: 'length',
     });
     assert.strictEqual((await zipped.attachments.get(zid, 'zeros.bin')).bytes.length, big.length);
-    // Fetched once: the dialer's fetchBlob keeps the bytes, the plugin does not put them again; a store that refuses
+    // Fetched once: the dialer's fetchBytes keeps the bytes, the plugin does not put them again; a store that refuses
     // them is a warning, the bytes answered all the same.
     const inner = syncom.memoryEngine();
     const puts = [];
@@ -336,7 +336,7 @@ describe('Attachments', () => {
     const second = await a.attachments.put(rid, 'two.bin', new Uint8Array(3000).fill(2));
     await settle([a, b]);
     assert.strictEqual((await b.attachments.get(rid, 'one.bin')).bytes.length, 3000);
-    assert.deepStrictEqual(puts, [first.digest], 'kept once, by fetchBlob');
+    assert.deepStrictEqual(puts, [first.digest], 'kept once, by fetchBytes');
     assert.strictEqual(await b.attachments.has(rid, 'one.bin'), true);
     refuse = true;
     const got = await b.attachments.get(rid, 'two.bin');
@@ -1118,14 +1118,20 @@ describe('Attachments', () => {
     const named = { id: held, name: 'kept.bin' };
     for (const size of [kept.length + 1, kept.length - 1, 'many', -1]) {
       answer = (page) => ({ ...page, size });
-      await assert.rejects(reader.sync.fetchBlob(kept.digest, named), (error) => {
-        assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
-        assert.strictEqual(error.cause.code, 'ALX_ERR_BAD_PAGE', String(size));
-        return true;
-      });
+      // A size that is none is no answer; a size that is not the stream's is bytes that are not what was said.
+      const isSize = Number.isSafeInteger(size) && size >= 0;
+      for (const fetch of ['fetchBytes', 'fetchBlob']) {
+        await assert.rejects(reader.sync[fetch](kept.digest, named), (error) => {
+          assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
+          assert.strictEqual(error.cause?.code ?? null, isSize ? null : 'ALX_ERR_BAD_PAGE', `${fetch} ${size}`);
+          return true;
+        });
+      }
+      assert.strictEqual(await reader[DB].blobs.has(kept.digest), false, 'nothing of it was kept');
     }
     answer = (page) => page;
-    assert.strictEqual((await reader.sync.fetchBlob(kept.digest, named)).length, 70_000);
+    assert.strictEqual((await reader.sync.fetchBytes(kept.digest, named)).length, 70_000);
+    assert.deepStrictEqual(await reader.sync.fetchBlob(kept.digest, named), { size: 70_000, via: 'mem://T' });
   });
 
   it('should read the pieces of syncom/blobPut over a stream to the size announced and no further; a stream missing, short, long, forged, unnamed or past the limit is refused and let go, its writer told', async (t2) => {
