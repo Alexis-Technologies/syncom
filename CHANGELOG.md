@@ -1563,6 +1563,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   (`atRest(s3Blobs(…))`) and rotates its key by a copy that holds no blob whole. A cipher handed to the engine
   wrapper by hand needs `sealBytes`/`openBytes`: one of text alone sealed a blob as base64 text and is refused.
   Budgets, by measure: `/encryption` 11.2 → 12.7 KB (12.680; 1 547 B), `/all` 194.5 → 195.75 (195.715; 1 284 B).
+- **The S3 store signs URLs where it is given a presigner.** `s3Blobs({ presigner })` takes `getSignedUrl` of
+  `@aws-sdk/s3-request-presigner` — the application's, as the client is — and its keyspace then has `presign`:
+  `put(digest, { length, expiresIn })` (a URL for one upload of exactly those bytes, with the headers the uploader
+  sends), `get(digest, { expiresIn, type, encoding, disposition })` and `check(digest)` (the size and the SHA-256
+  of what was uploaded). The upload is held to its body by signed HEADERS: the presigner moves a checksum into the
+  query by default, where a service takes any bytes (a PUT of other bytes answered 200 against a real S3 API), so
+  the store tells it not to and refuses a URL that came back signed without the length or the checksum.
+  `blobsEngine` hands `presign` on behind its door; `atRest(store)` does not. Nothing uses it yet: the host and
+  the dialer follow. devDependency `@aws-sdk/s3-request-presigner`, for the tests and the types alone. Budgets, by
+  measure: `/s3` 5.8 → 6.7 KB (6.654; 912 B), `/blobs` 5.45 → 5.55 (5.549; 110 B).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

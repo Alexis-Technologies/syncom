@@ -52,7 +52,15 @@ export interface S3BlobsOptions {
    * `(concurrency + 1) * partSize` bytes at most.
    */
   concurrency?: number;
+  /**
+   * `getSignedUrl` of `@aws-sdk/s3-request-presigner`: with it the store's keyspace has `presign` — URLs a peer may
+   * PUT a blob to and GET one from, signed with the client's credentials. Without it the store signs nothing.
+   */
+  presigner?: S3Presigner;
 }
+
+/** `getSignedUrl` of `@aws-sdk/s3-request-presigner`: a URL for a command, good for `expiresIn` seconds. */
+export type S3Presigner = (client: any, command: any, options?: any) => Promise<string>;
 
 /**
  * A blobs store over a bucket: a database's blobs lie under `<prefix>blobs/<path as one segment>/<digest>`, each an

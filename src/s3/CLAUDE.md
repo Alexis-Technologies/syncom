@@ -8,8 +8,12 @@ A store for the attachments' bytes in a bucket, asked through the application's 
 src/s3/s3.js              @alexify/syncom/s3 — s3Blobs({ client, sdk, bucket, prefix, input, maxBytes, partSize, concurrency }): the
                           options checked, one command a call through client.send, a blob absent as null/false, a list read page by
                           page; the stream members — size (a HEAD), read (one GetObject, ranged), write (./session.js), collect —
-                          and remove(path), eight objects at a time, the uploads on their way aborted — requires store.js,
-                          session.js, failure.js, blobs/door.js, argument-errors.js only
+                          and remove(path), eight objects at a time, the uploads on their way aborted; `presign` where a
+                          presigner was given — requires store.js, session.js, presign.js, failure.js, blobs/door.js,
+                          argument-errors.js only
+src/s3/presign.js         the keyspace's `presign`: put (a URL for one PutObject held to the blob's length and SHA-256 as signed
+                          headers, and the headers the uploader must send), get (a URL that says what the response is), check
+                          (the size and the SHA-256 the service kept) — requires session.js, failure.js only
 src/s3/session.js         a write session: the bytes copied into a part's buffer, a stream that fills none one PutObject at the
                           commit, one that does a multipart upload with `concurrency` parts on their way — at the blob's key where
                           the digest is known, under uploads/ and copied where it is not; nothing left of an abort or a failed
@@ -95,6 +99,22 @@ src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STOR
   `return()` that cancels the body even where nothing was read of it — a generator's `return()` before its first
   `next()` runs no `finally` — which a reader that leaves early (`for await … break`) and
   `db.attachments.stream()` on a size mismatch both rely on.
+- **A URL is signed by the application's presigner, and a PUT is held to its body by HEADERS.** `presigner` is
+  `getSignedUrl` of `@aws-sdk/s3-request-presigner`, handed in as the client is: nothing under `src/` signs. The
+  presigner moves every `x-amz-*` header into the query unless told not to, and a checksum in the query is a note
+  the service does not hold the body to — a PUT of OTHER bytes was taken with 200 (probed against a real S3 API,
+  2026-12-12). So `presign.put` signs with `unhoistableHeaders: { x-amz-checksum-sha256 }` and `signableHeaders: {
+content-type }` (the presigner leaves the type unsigned by default), and REFUSES a URL whose `X-Amz-SignedHeaders`
+  lacks the length or the checksum: an older presigner, or one that is none, must not make this store hand out a
+  URL that takes any body. Held in headers: other bytes are `BadDigest` (400), another length, checksum or type no
+  signature (403). The uploader has to send every signed header as it was signed, so the answer carries them: the
+  type and the checksum, which this module knows, and whatever of `input` the service takes as a header alone —
+  the presigner never moves `x-amz-server-side-encryption*` — read off the command through its own middleware
+  stack (`build` step: the request as the client's serializer wrote it), never by a table of the SDK's names kept
+  here; a signed header nobody can tell the uploader is a refusal too. Those values reach whoever uploads: a KMS
+  key's id among them. The digest goes as the checksum because a presigned upload is PLAIN bytes — which is why
+  `atRest(store)` hands on no `presign`. `check` asks a HEAD with `ChecksumMode: 'ENABLED'` and answers the SHA-256
+  only where it is of the whole object (not `COMPOSITE`, 44 characters of base64): a multipart upload has none.
 - **The fake SDK is held to the real one.** `tests/utils/fake-aws-sdk.js` answers in the SDK's shapes and
   `NotImplemented` for a command it does not know: a command the store adds is added there first. What the fake
   says of the SDK is an assumption until `tests/s3.service.test.js` runs the same suite through the real client

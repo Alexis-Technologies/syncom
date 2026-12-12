@@ -51,6 +51,11 @@ src/blobs/pipe.js         keep(blobs, chunks, { digest, length, before }): a str
   shared one keyspace between two paths would lose a database's blobs to each of those. `open` makes no round trip
   — a database is opened to be probed, copied and dropped — and a store has NO `capabilities`: an engine has the
   same `name`, `open` and `remove`, and that member is what `isBlobStore` tells them apart by.
+- **A keyspace may sign URLs, and the door hands that on.** `presign` — `put`, `get`, `check`, all three or an
+  ArgumentError at `open` — is what a keyspace over a bucket has where its store was given a presigner
+  (src/s3/CLAUDE.md); `blobsDoor` hands it on frozen, every digest checked before the store signs anything for
+  it. The sealed keyspace (`atRest(store)`) does not: a URL to ciphertext is of no use to a peer, and a peer's
+  plain upload would lie in the clear.
 - **The wrapper is the door.** `blobsDoor` checks every key (`checkDigest`) and every blob (`checkBlobBytes` within
   `MAX_STORED_BYTES`) before the store sees them, as each engine's own store does at its own door, and answers the
   list as the digests alone, sorted: a bucket's prefix may hold what is none of a database's, and a sweep removes

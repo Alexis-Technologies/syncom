@@ -1387,6 +1387,7 @@ syncom requires nothing of the SDK and keeps no credential.
 | `input` | Fields added to the command that makes an object — a `PutObject`, the beginning of a multipart upload, the copy of a finished stream: `ServerSideEncryption`, `SSEKMSKeyId`, `StorageClass`… The store's own (the bucket, the key, the body, its length, its type) are laid over them |
 | `maxBytes` | What one blob may be as a stream: 5 GiB (5 368 709 120) by default, and at most — what one `CopyObject` copies. The keyspace's `maxBytes` |
 | `partSize` | The bytes of a part of a multipart upload: 8 MiB by default, 5 MiB at least (S3's floor for every part but the last) |
+| `presigner` | `getSignedUrl` of `@aws-sdk/s3-request-presigner`, the application's as the client is: with it the keyspace has `presign`, without it the store signs nothing |
 | `concurrency` | How many parts of one stream are on their way at once: 4 by default, 1 to 64. A session's `write` resolves at once while a slot is free and waits for one when none is; a session holds `(concurrency + 1) × partSize` bytes at most |
 
 A database's blobs lie under `<prefix>blobs/<path>/<digest>`, the path as one segment: its letters, digits and `-`
@@ -1417,6 +1418,22 @@ to be the range only if its length is the range's, `ALX_ERR_BLOB_STORE_FAILED` `
 `collect({ olderThan })` aborts the multipart uploads under both prefixes that the service says began more than
 `olderThan` ago (a day by default, never less than the 12 hours a session may commit in) and removes the objects
 left under `uploads/` by sessions of that age; it answers how many.
+
+With a `presigner` the keyspace has `presign`: URLs a peer may upload a blob to and download one from, signed with
+the client's credentials, the bytes never passing through the node that signed. `presign.put(digest, { length,
+expiresIn })` → `{ url, method: 'PUT', headers }` is one `PutObject` of exactly `length` bytes whose SHA-256 is the
+digest. The length and the checksum are signed as HEADERS: the presigner is told to keep `x-amz-checksum-sha256`
+out of the query (`unhoistableHeaders`), where a service takes any body, and to sign the type; a URL that comes
+back signed without the length or the checksum is refused (`ALX_ERR_BLOB_STORE_FAILED`, `operation: 'presign'`,
+`reason: 'response'`) and never handed out. Another body is the service's `BadDigest` (400), another length,
+checksum or type no signature (403). `headers` is what the uploader sends as it was signed: `content-type`,
+`x-amz-checksum-sha256`, and what the store's `input` adds that the service takes as a header alone (the
+`x-amz-server-side-encryption*` headers) — so those fields of `input` are told to whoever uploads.
+`presign.get(digest, { expiresIn, type, encoding, disposition })` → `{ url }` is one `GetObject`, the response's
+type, encoding and disposition said by the URL where they are given. `presign.check(digest)` → `{ size, sha256 }`
+or `null` is a HEAD that asks for the checksum: `sha256` as hex where the service kept one of the whole object (an
+upload through `presign.put` has one), `null` where it did not (a multipart upload). `expiresIn` is seconds, a week
+(604 800) at most. A store wrapped in `atRest()` has no `presign`: what lies in the bucket is ciphertext.
 
 ## Testing (subpath)
 

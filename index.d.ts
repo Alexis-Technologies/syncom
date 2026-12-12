@@ -129,6 +129,28 @@ export interface EngineLease {
 }
 
 /** The bounds of a blob's read, a slice's: `start` 0 and `end` the blob's size by default, in whole bytes. */
+/**
+ * URLs a peer may PUT a blob to and GET one from, the bytes never passing through this node: what a keyspace over a
+ * bucket has where its store was given a presigner (`s3Blobs({ presigner })`), and no other.
+ */
+export interface BlobPresign {
+  /**
+   * A URL for one upload of exactly `length` bytes that hash to `digest`, good for `expiresIn` seconds, and the
+   * headers the uploader must send as they were signed.
+   */
+  put(
+    digest: string,
+    options: { length: number; expiresIn: number },
+  ): Promise<{ url: string; method: string; headers: Record<string, string> }>;
+  /** A URL the blob is read from, good for `expiresIn` seconds; `type`, `encoding` and `disposition` are what the response says. */
+  get(
+    digest: string,
+    options: { expiresIn: number; type?: string; encoding?: string; disposition?: string },
+  ): Promise<{ url: string }>;
+  /** What lies under the digest: its size and — where the service kept one of the whole — its SHA-256 as hex; null where nothing does. */
+  check(digest: string): Promise<{ size: number; sha256: string | null } | null>;
+}
+
 export interface BlobRange {
   start?: number;
   end?: number;
@@ -175,6 +197,8 @@ export interface Blobs {
   size?(digest: string): Promise<number | null>;
   /** The bytes of `[start, end)`, or `null` where the blob is not there: an end past the size is the size. */
   read?(digest: string, range?: BlobRange): Promise<BlobReading | null>;
+  /** URLs for a peer's own upload and download, where the keyspace signs them. */
+  readonly presign?: BlobPresign;
   /** A session; `digest` and `length` say what is coming where the writer knows. */
   write?(options?: { digest?: string; length?: number }): Promise<BlobSession>;
   /** Takes away the sessions nobody finished that began more than `olderThan` ms ago (a day by default); how many. */

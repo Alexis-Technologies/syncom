@@ -133,6 +133,74 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
     assert.deepStrictEqual((await blobs.list()).sort(), [digest, sha(other)].sort());
   });
 
+  it('should sign a PUT the service holds to the blob’s length and SHA-256, a GET that says what the response is and expires, and tell what was uploaded', async () => {
+    // The real presigner, signing with the real client's credentials; the URLs asked with this platform's fetch.
+    const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+    const { blobs } = await through({ presigner: getSignedUrl });
+    const bytes = pattern(100_000, 9);
+    const digest = sha(bytes);
+    const put = await blobs.presign.put(digest, { length: bytes.length, expiresIn: 60 });
+    assert.strictEqual(put.method, 'PUT');
+    assert.deepStrictEqual(Object.keys(put.headers).sort(), ['content-type', 'x-amz-checksum-sha256']);
+    const signed = new URL(put.url).searchParams;
+    assert.strictEqual(signed.get('X-Amz-SignedHeaders'), 'content-length;content-type;host;x-amz-checksum-sha256');
+    assert.strictEqual(signed.get('X-Amz-Expires'), '60');
+    const upload = async (body, headers = put.headers) => {
+      const answer = await fetch(put.url, { method: put.method, headers, body, duplex: 'half' });
+      await answer.arrayBuffer();
+      return answer.status;
+    };
+    // Other bytes of the same length, another length, no checksum, another type: none is taken.
+    const other = bytes.slice();
+    other[7] ^= 1;
+    assert.strictEqual(await upload(other), 400, 'other bytes are not the checksum signed for');
+    assert.strictEqual(await upload(new Uint8Array(bytes.length + 1)), 403, 'another length is no signature');
+    assert.strictEqual(await upload(bytes, { 'content-type': put.headers['content-type'] }), 403);
+    assert.strictEqual(await upload(bytes, { ...put.headers, 'content-type': 'text/html' }), 403);
+    assert.strictEqual(await blobs.presign.check(digest), null);
+    assert.strictEqual(await blobs.has(digest), false);
+    // The blob itself, as a stream whose length is said: taken, and there for every reader of the store.
+    const chunks = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, 40_000));
+        controller.enqueue(bytes.subarray(40_000));
+        controller.close();
+      },
+    });
+    assert.strictEqual(await upload(chunks, { ...put.headers, 'content-length': String(bytes.length) }), 200);
+    assert.deepStrictEqual(await blobs.presign.check(digest), { size: bytes.length, sha256: digest });
+    assert.strictEqual(Buffer.compare(Buffer.from(await blobs.get(digest)), Buffer.from(bytes)), 0);
+    // A GET: the response as the URL says it, a range of it, and nothing once it expired.
+    const get = await blobs.presign.get(digest, {
+      expiresIn: 60,
+      type: 'image/png',
+      disposition: 'attachment; filename="a.png"',
+    });
+    const got = await fetch(get.url);
+    assert.deepStrictEqual(
+      [got.status, got.headers.get('content-type'), got.headers.get('content-disposition')],
+      [200, 'image/png', 'attachment; filename="a.png"'],
+    );
+    assert.strictEqual(sha(new Uint8Array(await got.arrayBuffer())), digest);
+    const ranged = await fetch(get.url, { headers: { range: 'bytes=10-19' } });
+    assert.deepStrictEqual([ranged.status, ranged.headers.get('content-range')], [206, `bytes 10-19/${bytes.length}`]);
+    assert.deepStrictEqual([...new Uint8Array(await ranged.arrayBuffer())], [...bytes.subarray(10, 20)]);
+    const plain = await fetch((await blobs.presign.get(digest, { expiresIn: 60 })).url);
+    assert.strictEqual(plain.headers.get('content-type'), 'application/octet-stream');
+    await plain.arrayBuffer();
+    const brief = await blobs.presign.get(digest, { expiresIn: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    const late = await fetch(brief.url);
+    await late.arrayBuffer();
+    assert.strictEqual(late.status, 403, 'a URL is good for as long as it was signed for');
+    // A blob a multipart upload made has no SHA-256 of the whole for the service to tell.
+    const large = pattern(PART + 1, 10);
+    const session = await blobs.write({ digest: sha(large) });
+    await session.write(large);
+    await session.commit(sha(large));
+    assert.deepStrictEqual(await blobs.presign.check(sha(large)), { size: PART + 1, sha256: null });
+  });
+
   it('should abort an upload a session let go of, and take a path’s uploads on their way away with remove(path)', async () => {
     const { kept, blobs, path, under, uploads } = await through();
     const bytes = pattern(PART + 1, 5);

@@ -1,7 +1,7 @@
 'use strict';
 
 // A blobs store over S3 (@alexify/syncom/s3): `s3Blobs({ client, sdk, bucket, prefix, input, maxBytes, partSize,
-// concurrency })` keeps the attachments' bytes of every database that opens through it in a bucket — give it to `blobsEngine(engine, store)`
+// concurrency, presigner })` keeps the attachments' bytes of every database that opens through it in a bucket — give it to `blobsEngine(engine, store)`
 // (@alexify/syncom/blobs). The service is asked through the application's own AWS SDK v3 client, handed in as the
 // MongoDB engine is handed its driver: `client` is an `S3Client` (anything with `send(command)`), `sdk` the
 // `@aws-sdk/client-s3` module, or an object with the command classes this module makes (COMMANDS). Nothing of the
@@ -23,11 +23,15 @@
 // comes, the size told from the answer itself (`ContentLength`, or the total of `ContentRange`) and asked for apart
 // (a HEAD) only where the answer does not say it or the range lies past the blob's end; `collect` aborts the uploads
 // nobody finished and takes away what they left under `uploads/`, by the time the service says each began.
+// Given a `presigner` — `getSignedUrl` of `@aws-sdk/s3-request-presigner`, the application's as the client is — the
+// keyspace has `presign` (./presign.js): URLs a peer may PUT a blob to and GET one from, the bytes never passing
+// through this node. Without one it has none, and nothing here signs.
 // No key and no blob is checked here: the wrapper is the door of whatever store it is given (src/blobs/engine.js).
-// Requires store.js, session.js, failure.js, door.js and argument-errors.js only.
+// Requires store.js, session.js, presign.js, failure.js, door.js and argument-errors.js only.
 
 const { keyspaceOf, uploadsOf, bytesOf, chunksOver, NO_CHUNKS } = require('./store.js');
 const { COLLECT_AFTER, COMMIT_WITHIN, BINARY, timeOf, isNoSuchUpload, sessionOf } = require('./session.js');
+const { presignOf } = require('./presign.js');
 const { storeFailed } = require('./failure.js');
 const { MAX_STORED_BYTES } = require('../blobs/door.js');
 const { ArgumentError, DataError } = require('../argument-errors.js');
@@ -108,9 +112,12 @@ const checkSizes = ({ maxBytes, partSize, concurrency }) => {
 };
 
 // The options of the store, held to what they are; answers the prefix as the keys begin with it.
-const checkOptions = ({ client, sdk, bucket, prefix, input }) => {
+const checkOptions = ({ client, sdk, bucket, prefix, input, presigner }) => {
   if (client === null || typeof client !== 'object' || typeof client.send !== 'function') {
     throw new ArgumentError("s3Blobs(): client must be an S3Client of '@aws-sdk/client-s3' (send)");
+  }
+  if (presigner !== undefined && typeof presigner !== 'function') {
+    throw new ArgumentError("s3Blobs(): presigner must be getSignedUrl of '@aws-sdk/s3-request-presigner'");
   }
   if (sdk === null || (typeof sdk !== 'object' && typeof sdk !== 'function')) {
     throw new ArgumentError("s3Blobs(): sdk must be the '@aws-sdk/client-s3' module, or an object of its commands");
@@ -298,6 +305,7 @@ const wholeUnder = (under, asked) => {
 const blobsUnder = (under, uploads, asked) => {
   const { sdk, bucket, ask, maxBytes } = asked;
   return {
+    ...(asked.presigner === undefined ? null : { presign: presignOf(asked, under) }),
     maxBytes,
     size: (digest) => sizeAt(asked, under + digest),
     read: (digest, range) => readAt(asked, under + digest, range),
@@ -333,9 +341,9 @@ const blobsUnder = (under, uploads, asked) => {
 
 /** A blobs store over a bucket, asked through an AWS SDK v3 client the application made. */
 const s3Blobs = (options = {}) => {
-  const { client, sdk, bucket, prefix = '', input = {} } = options;
+  const { client, sdk, bucket, prefix = '', input = {}, presigner } = options;
   const { maxBytes = MAX_OBJECT, partSize = DEFAULT_PART, concurrency = DEFAULT_CONCURRENCY } = options;
-  const root = checkOptions({ client, sdk, bucket, prefix, input });
+  const root = checkOptions({ client, sdk, bucket, prefix, input, presigner });
   checkSizes({ maxBytes, partSize, concurrency });
 
   // One command sent. What `isAbsent` tells is no failure: the thing asked for is not there, and null says so.
@@ -361,7 +369,7 @@ const s3Blobs = (options = {}) => {
     return under;
   };
 
-  const asked = { sdk, bucket, input, ask, maxBytes, partSize, concurrency };
+  const asked = { sdk, client, bucket, input, ask, maxBytes, partSize, concurrency, presigner };
   // No round trip: a database is opened to be probed, copied and dropped too.
   const open = async (path) => blobsUnder(keyspace(path, 'open()'), uploadsOf(root, path), asked);
 

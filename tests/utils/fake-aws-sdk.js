@@ -6,7 +6,11 @@
 // `$metadata`. A ranged GetObject answers 206 with `ContentRange`, and `InvalidRange` (416) where the range begins
 // at the object's end or past it; a multipart upload shows nothing until it is completed, holds every part but the
 // last to `minPart` bytes (`EntityTooSmall`), and is listed with the time it began; a CopyObject copies the bytes
-// and what the source was made with. The shapes are the real SDK's against a real S3 API, as probed (2026-12-12). It answers `NotImplemented` for a command it does not know, so a call the store adds is added here
+// and what the source was made with. `presigner` is `getSignedUrl` of `@aws-sdk/s3-request-presigner` as it signs: a
+// URL whose `X-Amz-SignedHeaders` names the host, the length, every `x-amz-server-side-encryption*` header and what
+// it was told to leave a header (`unhoistableHeaders`), the type only where told to sign it (`signableHeaders`),
+// every other `x-amz-*` header moved into the query — and the command's own middleware shown the request as it was
+// serialized. The shapes are the real SDK's against a real S3 API, as probed (2026-12-12). It answers `NotImplemented` for a command it does not know, so a call the store adds is added here
 // first, as `tests/utils/fake-mongo.js` asks of the MongoDB engine. What the fake says of the SDK is what the test
 // against a real S3 API holds it to (tests/s3.service.test.js).
 
@@ -15,6 +19,22 @@ const crypto = require('node:crypto');
 
 const RANGE = /^bytes=(\d+)-(\d*)$/;
 const etagOf = (bytes) => `"${crypto.createHash('md5').update(bytes).digest('hex')}"`;
+const sha256Of = (bytes) => crypto.createHash('sha256').update(bytes).digest('base64');
+// The headers a command's input is serialized as: the fields the store and its `input` name.
+const HEADERS = {
+  ContentLength: 'content-length',
+  ContentType: 'content-type',
+  ChecksumSHA256: 'x-amz-checksum-sha256',
+  ServerSideEncryption: 'x-amz-server-side-encryption',
+  SSEKMSKeyId: 'x-amz-server-side-encryption-aws-kms-key-id',
+  StorageClass: 'x-amz-storage-class',
+};
+const RESPONSE = {
+  ResponseContentType: 'response-content-type',
+  ResponseContentEncoding: 'response-content-encoding',
+  ResponseContentDisposition: 'response-content-disposition',
+};
+const WEEK = 604800;
 
 // An SDK error: its `name` the service's code, `$metadata` the status and how often it was tried.
 const serviceError = (name, status, extra = {}) => {
@@ -52,6 +72,9 @@ const createFakeS3 = (options = {}) => {
   class Command {
     constructor(input) {
       this.input = input;
+      // The SDK's commands carry a middleware stack: what is added to it sees the request as it was serialized.
+      const added = [];
+      this.middlewareStack = { added, add: (middleware) => void added.push(middleware) };
     }
   }
   class PutObjectCommand extends Command {}
@@ -115,6 +138,9 @@ const createFakeS3 = (options = {}) => {
       const objects = objectsOf(Bucket);
       if (!(Body instanceof Uint8Array)) throw serviceError('InvalidRequest', 400);
       if (rest.ContentLength !== Body.length) throw serviceError('IncompleteBody', 400);
+      if (rest.ChecksumSHA256 !== undefined && rest.ChecksumSHA256 !== sha256Of(Body)) {
+        throw serviceError('BadDigest', 400);
+      }
       // A copy, as the service keeps what was sent and not the sender's buffer.
       objects.set(Key, { bytes: Body.slice(), input: rest, modified: new Date() });
       return {};
@@ -141,11 +167,18 @@ const createFakeS3 = (options = {}) => {
       for (const name of hidden) delete answer[name];
       return answer;
     },
-    HeadObjectCommand({ Bucket, Key }) {
+    HeadObjectCommand({ Bucket, Key, ChecksumMode }) {
       const objects = held.get(Bucket);
       // A HEAD has no body: an absent bucket and an absent key are the same 404.
       if (objects === undefined || !objects.has(Key)) throw serviceError('NotFound', 404);
-      return { ContentLength: objects.get(Key).bytes.length, ContentType: objects.get(Key).input.ContentType };
+      const object = objects.get(Key);
+      const answer = { ContentLength: object.bytes.length, ContentType: object.input.ContentType };
+      // The checksum an object was put with, told where it is asked for: of the whole object for one PUT.
+      if (ChecksumMode === 'ENABLED' && object.input.ChecksumSHA256 !== undefined) {
+        answer.ChecksumSHA256 = object.input.ChecksumSHA256;
+        answer.ChecksumType = object.input.ChecksumType ?? 'FULL_OBJECT';
+      }
+      return answer;
     },
     DeleteObjectCommand({ Bucket, Key }) {
       objectsOf(Bucket).delete(Key);
@@ -256,7 +289,47 @@ const createFakeS3 = (options = {}) => {
     },
   };
 
+  // What was asked to be signed, in order: `{ command, input, options }`.
+  const signed = [];
+  const presigner = async (given, command, signing = {}) => {
+    const name = command?.constructor?.name;
+    const { input } = command;
+    signed.push({ command: name, input, options: signing });
+    const { expiresIn = 900, unhoistableHeaders = new Set(), signableHeaders = new Set() } = signing;
+    if (expiresIn > WEEK) {
+      throw new Error('Signature version 4 presigned URLs must have an expiration date less than one week in future');
+    }
+    const headers = { host: `${input.Bucket}.s3.fake` };
+    for (const [field, header] of Object.entries(HEADERS)) {
+      if (input[field] !== undefined) headers[header] = String(input[field]);
+    }
+    for (const middleware of command.middlewareStack.added) {
+      await middleware(async () => ({}))({ request: { headers } });
+    }
+    const names = [];
+    const query = new URLSearchParams();
+    for (const [header, value] of Object.entries(headers)) {
+      const isKept =
+        header === 'host' ||
+        header === 'content-length' ||
+        header.startsWith('x-amz-server-side-encryption') ||
+        unhoistableHeaders.has(header) ||
+        (header === 'content-type' && signableHeaders.has(header));
+      if (isKept) names.push(header);
+      else if (header.startsWith('x-amz-')) query.set(header, value);
+    }
+    for (const [field, parameter] of Object.entries(RESPONSE)) {
+      if (input[field] !== undefined) query.set(parameter, input[field]);
+    }
+    query.set('X-Amz-Expires', String(expiresIn));
+    query.set('X-Amz-SignedHeaders', names.sort().join(';'));
+    query.set('X-Amz-Signature', 'fake');
+    return `https://${input.Bucket}.s3.fake/${input.Key}?${query}`;
+  };
+
   return {
+    presigner,
+    signed,
     sdk: {
       PutObjectCommand,
       GetObjectCommand,

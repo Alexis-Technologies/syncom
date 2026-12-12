@@ -213,7 +213,10 @@ A store's keyspace may have the [stream members](#the-stream-members), all of th
 store is asked, a session's chunk is a `Uint8Array`, its bytes are counted against the store's own `maxBytes`, its
 commit names a digest, and nothing reaches the store's session once it is over — so a store's session checks none
 of that itself, and an abort reaches it once and never after a commit: a commit that fails cleans up after itself.
-`memoryBlobs()` has them, in parts of a mebibyte, and [`s3Blobs()`](./api#s3-subpath) as multipart uploads. A read-only database (`readOnly: true`) reads a blob whole or in pieces and refuses `put`, `remove`,
+`memoryBlobs()` has them, in parts of a mebibyte, and [`s3Blobs()`](./api#s3-subpath) as multipart uploads. A
+keyspace may also have `presign` — `put`, `get` and `check`, all three, as `s3Blobs({ presigner })` does: URLs for
+a peer's own upload and download. The wrapper hands it on with every digest checked before anything is signed for
+it; `atRest(store)` does not, since a peer could not read what it seals. A read-only database (`readOnly: true`) reads a blob whole or in pieces and refuses `put`, `remove`,
 `write` and `collect` with `ALX_ERR_READ_ONLY`.
 
 ### catalog, changes, lock, estimate

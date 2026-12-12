@@ -16,6 +16,7 @@ const chunked = require('../src/blobs/chunked.js');
 const { keep } = require('../src/blobs/pipe.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { attachments } = require('../src/attachments/attachments.js');
+const { atRest } = require('../src/encryption/encryption.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { MAX_STORED_BYTES } = require('../src/blobs/door.js');
 const { hashBytes } = require('../src/crypto/digest.js');
@@ -978,6 +979,181 @@ describe('the blobs store over S3 as a stream', () => {
     );
     assert.deepStrictEqual([...fake.objects().keys()], [keyspaceOf('', `${path}-sibling`) + B]);
     await store.remove(path);
+  });
+
+  it('should sign URLs for a blob only where the store was given a presigner: a PUT held to the blob’s length and SHA-256 as headers, a GET that says what the response is, a check of what lies there', async () => {
+    assert.strictEqual((await through()).blobs.presign, undefined, 'no presigner, no presign');
+    assert.throws(() => fresh({}, { presigner: 'getSignedUrl' }), {
+      ...INVALID_ARGUMENT,
+      message: /presigner must be/,
+    });
+    const fake = createFakeS3();
+    const input = { ServerSideEncryption: 'aws:kms', SSEKMSKeyId: 'key-1', StorageClass: 'STANDARD_IA' };
+    const store = s3Blobs({ client: fake.client, sdk: fake.sdk, bucket: 'bucket', presigner: fake.presigner, input });
+    const path = await vroot();
+    const { blobs } = await blobsEngine(syncom.memoryEngine(), store).open(path);
+    const under = keyspaceOf('', path);
+    assert.deepStrictEqual(Object.keys(blobs.presign).sort(), ['check', 'get', 'put']);
+    assert.strictEqual(Object.isFrozen(blobs.presign), true);
+    const bytes = pattern(1000, 3);
+    const digest = sha(bytes);
+    const sum = crypto.createHash('sha256').update(bytes).digest('base64');
+    // A PUT: the client the store was given, a PutObject of the length and the checksum, the checksum kept a header.
+    const put = await blobs.presign.put(digest, { length: 1000, expiresIn: 60 });
+    const [{ command, input: sent, options }] = fake.signed;
+    assert.strictEqual(command, 'PutObjectCommand');
+    assert.deepStrictEqual(
+      { ...sent },
+      {
+        ...input,
+        Bucket: 'bucket',
+        Key: under + digest,
+        ContentLength: 1000,
+        ContentType: 'application/octet-stream',
+        ChecksumSHA256: sum,
+      },
+    );
+    assert.strictEqual(sent.Body, undefined, 'no body is signed for: the uploader has it');
+    assert.strictEqual(options.expiresIn, 60);
+    assert.deepStrictEqual([...options.unhoistableHeaders], ['x-amz-checksum-sha256']);
+    assert.deepStrictEqual([...options.signableHeaders], ['content-type']);
+    assert.strictEqual(put.method, 'PUT');
+    const url = new URL(put.url);
+    assert.strictEqual(url.pathname, `/${under}${digest}`);
+    assert.strictEqual(
+      url.searchParams.get('X-Amz-SignedHeaders'),
+      'content-length;content-type;host;x-amz-checksum-sha256;x-amz-server-side-encryption;x-amz-server-side-encryption-aws-kms-key-id',
+    );
+    assert.strictEqual(
+      url.searchParams.get('x-amz-storage-class'),
+      'STANDARD_IA',
+      'what the service takes in the query',
+    );
+    // What the uploader must send as it was signed: the type, the checksum, and what the input adds as a header.
+    assert.deepStrictEqual(put.headers, {
+      'content-type': 'application/octet-stream',
+      'x-amz-checksum-sha256': sum,
+      'x-amz-server-side-encryption': 'aws:kms',
+      'x-amz-server-side-encryption-aws-kms-key-id': 'key-1',
+    });
+    // A GET: the response said by the URL where it is asked for, an octet-stream of its own otherwise.
+    fake.signed.length = 0;
+    const plain = await blobs.presign.get(digest, { expiresIn: 30 });
+    assert.deepStrictEqual({ ...fake.signed[0].input }, { Bucket: 'bucket', Key: under + digest });
+    assert.deepStrictEqual(fake.signed[0].options, { expiresIn: 30 });
+    assert.strictEqual(new URL(plain.url).pathname, `/${under}${digest}`);
+    const said = await blobs.presign.get(digest, {
+      expiresIn: 30,
+      type: 'image/png',
+      encoding: 'gzip',
+      disposition: 'attachment',
+    });
+    assert.deepStrictEqual(
+      { ...fake.signed[1].input },
+      {
+        Bucket: 'bucket',
+        Key: under + digest,
+        ResponseContentType: 'image/png',
+        ResponseContentEncoding: 'gzip',
+        ResponseContentDisposition: 'attachment',
+      },
+    );
+    assert.strictEqual(new URL(said.url).searchParams.get('response-content-type'), 'image/png');
+    // A check: nothing there; one object put with its checksum; one a multipart upload made.
+    assert.strictEqual(await blobs.presign.check(digest), null);
+    const object = { Bucket: 'bucket', Key: under + digest, Body: bytes, ContentLength: 1000, ChecksumSHA256: sum };
+    await fake.client.send(new fake.sdk.PutObjectCommand(object));
+    assert.deepStrictEqual(await blobs.presign.check(digest), { size: 1000, sha256: digest });
+    assert.strictEqual(fake.sent.at(-1).input.ChecksumMode, 'ENABLED');
+    const large = pattern(PART + 1, 4);
+    await (await fed(blobs, large, { digest: sha(large) })).commit(sha(large));
+    assert.deepStrictEqual(await blobs.presign.check(sha(large)), { size: PART + 1, sha256: null });
+    // A checksum of parts is none of the whole.
+    fake.objects().get(under + digest).input.ChecksumType = 'COMPOSITE';
+    assert.deepStrictEqual(await blobs.presign.check(digest), { size: 1000, sha256: null });
+    // The door holds a digest to being one before anything is signed for it.
+    fake.signed.length = 0;
+    for (const call of [
+      () => blobs.presign.put('../etc/passwd', { length: 1, expiresIn: 60 }),
+      () => blobs.presign.get('A'.repeat(64), { expiresIn: 60 }),
+      () => blobs.presign.check('x'),
+    ]) {
+      await assert.rejects(call, INVALID_ARGUMENT);
+    }
+    assert.deepStrictEqual(fake.signed, []);
+  });
+
+  it('should hand out no URL that does not hold its body to the length and the checksum, nor one whose headers nobody can tell, and say a presigner’s failure as the store’s', async () => {
+    const fake = createFakeS3();
+    const make = (presigner, input = {}) =>
+      blobsEngine(
+        syncom.memoryEngine(),
+        s3Blobs({ client: fake.client, sdk: fake.sdk, bucket: 'bucket', presigner, input }),
+      ).open('/signing');
+    const asking = { length: 10, expiresIn: 60 };
+    const refused = { ...FAILED, operation: 'presign', reason: 'response', retry: false };
+    // A presigner that moves the checksum into the query — where the service takes any body — or signs no length.
+    const hoisting = (client, command, options) => fake.presigner(client, command, { expiresIn: options.expiresIn });
+    await assert.rejects((await make(hoisting)).blobs.presign.put(A, asking), refused);
+    const lengthless = async (client, command, options) => {
+      const url = new URL(await fake.presigner(client, command, options));
+      url.searchParams.set('X-Amz-SignedHeaders', 'host;x-amz-checksum-sha256');
+      return String(url);
+    };
+    await assert.rejects((await make(lengthless)).blobs.presign.put(A, asking), refused);
+    // A header the URL was signed with that the command never wrote: the uploader could not send it.
+    const adding = async (client, command, options) => {
+      const url = new URL(await fake.presigner(client, command, options));
+      url.searchParams.set('X-Amz-SignedHeaders', `${url.searchParams.get('X-Amz-SignedHeaders')};x-amz-meta-owner`);
+      return String(url);
+    };
+    await assert.rejects((await make(adding)).blobs.presign.put(A, asking), refused);
+    // A presigner that fails, or answers what is no URL: the store's failure, the presigner's error its cause.
+    const broken = new Error('no credentials');
+    broken.name = 'CredentialsProviderError';
+    const failing = async () => {
+      throw broken;
+    };
+    for (const call of ['put', 'get']) {
+      await assert.rejects((await make(failing)).blobs.presign[call](A, asking), (error) => {
+        assert.deepStrictEqual(
+          [error.code, error.operation, error.reason, error.cause],
+          ['ALX_ERR_BLOB_STORE_FAILED', 'presign', 'CredentialsProviderError', broken],
+        );
+        assert.ok(!error.message.includes('X-Amz'), 'nothing of a URL in the message');
+        return true;
+      });
+    }
+    await assert.rejects((await make(async () => null)).blobs.presign.get(A, asking), {
+      ...FAILED,
+      operation: 'presign',
+    });
+    // A week is what a signature may last: past it the presigner refuses, and so does the store.
+    await assert.rejects((await make(fake.presigner)).blobs.presign.get(A, { expiresIn: 604_801 }), {
+      ...FAILED,
+      operation: 'presign',
+    });
+    // A store sealed at rest signs nothing: what lies in the bucket is ciphertext a peer could not read.
+    const sealed = atRest(
+      s3Blobs({ client: fake.client, sdk: fake.sdk, bucket: 'bucket', presigner: fake.presigner }),
+      {
+        key: new Uint8Array(32).fill(1),
+      },
+    );
+    assert.strictEqual((await blobsEngine(syncom.memoryEngine(), sealed).open('/sealed')).blobs.presign, undefined);
+    // A keyspace whose presign is not all three is refused at the door.
+    const partial = {
+      name: 'partial',
+      remove: async () => {},
+      open: async () => ({
+        ...(await s3Blobs({ client: fake.client, sdk: fake.sdk, bucket: 'bucket' }).open('/p')),
+        presign: { put: async () => ({}) },
+      }),
+    };
+    await assert.rejects(blobsEngine(syncom.memoryEngine(), partial).open('/p'), {
+      ...INVALID_ARGUMENT,
+      message: /presign is put, get and check/,
+    });
   });
 
   it('should keep a database’s large attachment in the bucket as a stream: put in parts, read by a range, taken by a hub from a peer in parts and served to another', async (t2) => {

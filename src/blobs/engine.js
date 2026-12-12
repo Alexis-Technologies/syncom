@@ -67,10 +67,27 @@ const streamDoor = (blobs) => ({
   collect: async (options) => blobs.collect(options),
 });
 
+// The `presign` of the door, over a store's keyspace that signs URLs for its blobs (a bucket's): a digest checked
+// before the store signs anything for it. All three or none.
+const presignDoor = ({ presign }) => {
+  if (presign === undefined) return null;
+  if (typeof presign?.put !== 'function' || typeof presign.get !== 'function' || typeof presign.check !== 'function') {
+    throw new ArgumentError('blobsEngine(): presign is put, get and check together');
+  }
+  return {
+    presign: Object.freeze({
+      put: async (digest, options) => presign.put(checkDigest(digest, 'blobs.presign.put'), options),
+      get: async (digest, options) => presign.get(checkDigest(digest, 'blobs.presign.get'), options),
+      check: async (digest) => presign.check(checkDigest(digest, 'blobs.presign.check')),
+    }),
+  };
+};
+
 // The door over a store's blobs: what `db.blobs` is under the wrapper.
 const blobsDoor = (blobs) =>
   Object.freeze({
     ...(hasStreams(blobs, 'blobsEngine()') ? streamDoor(blobs) : null),
+    ...presignDoor(blobs),
     get: async (digest) => blobs.get(checkDigest(digest, 'blobs.get')),
     has: async (digest) => blobs.has(checkDigest(digest, 'blobs.has')),
     list: async () => {

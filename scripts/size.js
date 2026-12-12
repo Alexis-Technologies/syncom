@@ -314,7 +314,9 @@ const ENTRIES = [
   // 5.45 with the stream members: the door hands on a store's size, read, write and collect with its checks (stream.js,
   // bounds.js: about 950 B), and the store in memory streams — heads and parts over chunked.js, which brings
   // errors.js and random.js (about 1 850 B) (2026-12-12) (5.441 KB measured). 5.45, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.45 },
+  // 5.55 with the door handing on a keyspace's `presign`, a digest checked before anything is signed for it
+  // (2026-12-12) (5.549 KB measured, 110 B of it). 5.55, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.55 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -322,7 +324,10 @@ const ENTRIES = [
   // their way, the commit by one PutObject or by Complete and a copy; about 1.2 KB with random.js), a ranged read
   // whose body is let go of, `collect`, the uploads listed and aborted, six more commands (2026-12-12) (5.764 KB
   // measured, 2 578 B of it). 5.8, raised by measure.
-  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 5.8 },
+  // 6.7 with `presign` (presign.js: a PUT signed with the blob's length and SHA-256 as headers, the headers the
+  // uploader must send read off the command, a GET, a check of what was uploaded; 2026-12-12) (6.654 KB measured,
+  // 912 B of it). 6.7, raised by measure.
+  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 6.7 },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
   { label: 'search — browser (@alexify/syncom/search)', entry: 'src/search/search.js', platform: 'browser', budget: 2 },

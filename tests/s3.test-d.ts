@@ -2,7 +2,9 @@ import { expectAssignable, expectError, expectType } from 'tsd';
 import * as sdk from '@aws-sdk/client-s3';
 import { S3Client } from '@aws-sdk/client-s3';
 import { s3Blobs } from '../src/s3/s3.js';
-import type { BlobStore, S3BlobsOptions, S3ClientLike, S3Sdk } from '../src/s3/s3.js';
+import type { BlobStore, S3BlobsOptions, S3ClientLike, S3Presigner, S3Sdk } from '../src/s3/s3.js';
+import type { BlobPresign } from '../src/blobs/blobs.js';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { blobsEngine } from '../src/blobs/blobs.js';
 import { memoryEngine } from '../src/memory/memory.js';
 import { createDatabase } from '../index.js';
@@ -53,6 +55,16 @@ expectAssignable<S3BlobsOptions>({
 // The store's keyspace streams.
 const blobs = await store.open('db');
 expectType<number | undefined>(blobs.maxBytes);
+// The presigner is the SDK's own function; with it a keyspace signs URLs.
+expectAssignable<S3Presigner>(getSignedUrl);
+const signing = await s3Blobs({ client, sdk, bucket: 'bucket', presigner: getSignedUrl }).open('db');
+expectType<BlobPresign | undefined>(signing.presign);
+if (signing.presign !== undefined) {
+  const put = await signing.presign.put('a'.repeat(64), { length: 10, expiresIn: 60 });
+  expectType<{ url: string; method: string; headers: Record<string, string> }>(put);
+  expectType<{ size: number; sha256: string | null } | null>(await signing.presign.check('a'.repeat(64)));
+}
+expectError(s3Blobs({ client, sdk, bucket: 'bucket', presigner: 'getSignedUrl' }));
 
 expectError(s3Blobs({ client, sdk }));
 expectError(s3Blobs({ client, bucket: 'bucket' }));
