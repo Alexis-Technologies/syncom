@@ -1019,11 +1019,14 @@ const ENTRIES = [
   // name.
   // 5.95 with the error classes of alexiskills 1.2 (2026-11-27): the code and the fields in the options,
   // `(message, { code, ...fields })`, at every construction (5.903 KB measured). 5.95, raised by name.
+  // 5.973 (5.920 before) with a sweep that keeps the blob of a put landing while it runs: the store listed first,
+  // the marks of a running sweep a put adds to, a removal in flight a put waits for (2026-12-12; 82 B as first
+  // written, 54 B once the puts marked the sweep themselves). 6, raised by measure.
   {
     label: 'attachments — browser (@alexify/syncom/attachments)',
     entry: 'src/attachments/attachments.js',
     platform: 'browser',
-    budget: 5.95,
+    budget: 6,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

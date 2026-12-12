@@ -14,9 +14,10 @@
 // compressed through CompressionStream where the platform has it — the
 // digest is the stored bytes', `encoding` on the register — and `get()`
 // inflates. A removed name leaves its bytes in the store (another record,
-// another name may share them) until `sweep()` — mark-and-sweep over the live
-// records' registers, the tags' copies and the puts in flight, then every
-// other digest of the store removed. A register is believed only as far as it is
+// another name may share them) until `sweep()` — mark-and-sweep: the store
+// listed first, then the live records' registers and the tags' copies marked,
+// then every other digest listed removed — never one a put holds in flight or
+// named while the sweep ran. A register is believed only as far as it is
 // one (`validEntry`: a digest, a type, a length within MAX_BLOB_BYTES, an
 // encoding the plugin knows — a peer writes registers too, and a digest is a
 // key of the store): `ALX_ERR_ATTACHMENT_INVALID` from `get`/`has`, skipped by `list`.
@@ -143,6 +144,11 @@ class Attachments {
   #warned = new Set();
   // The digests of the puts in flight — between the blob's put and the register's landing — and how many each.
   #pending = new Map();
+  // The sweeps running now, each as its marks: a put that ends under one adds its digest itself — landed once the
+  // sweep had read its record, it is named by no mark of the scan and in flight no more as its blob is reached.
+  #sweeps = new Set();
+  // The removals a sweep has in flight, by digest: a put of those very bytes waits for its own, then stores them anew.
+  #removing = new Map();
   // The counts `stats()` answers.
   #stats = { puts: 0, gets: 0, fetched: 0, mismatches: 0, missing: 0, sweeps: 0 };
   constructor(storage, db, encoding, logger) {
@@ -224,12 +230,18 @@ class Attachments {
     // In flight: a sweep meanwhile keeps the blob the register is about to name.
     this.#pending.set(entry.digest, (this.#pending.get(entry.digest) ?? 0) + 1);
     try {
+      // A sweep that found these bytes unnamed is removing them now (it looked before this put was in flight): the
+      // put waits for that removal and stores them after it — put first, the removal would take what the register names.
+      // A removal that failed is the sweep's to tell: the bytes are stored all the same.
+      await this.#removing.get(entry.digest)?.catch(() => {});
       await this.#blobs.put(entry.digest, stored);
       await this.#storage.update(id, { [field]: entry });
     } finally {
       const left = this.#pending.get(entry.digest) - 1;
       if (left === 0) this.#pending.delete(entry.digest);
       else this.#pending.set(entry.digest, left);
+      // Ended under a sweep: marked in it, whatever its scan had read by then.
+      for (const marked of this.#sweeps) marked.add(entry.digest);
     }
     this.#stats.puts++;
     const otel = this.#otel();
@@ -239,7 +251,8 @@ class Attachments {
 
   /**
    * Mark-and-sweep over the blobs store: every digest a live record's register names, a tag's copy names (`tags`, on by
-   * default; the pending copies among them) or a put in flight holds is kept, every other blob removed. Answers `{
+   * default; the pending copies among them) or a put holds — in flight, or ended while the sweep ran — is kept, every
+   * other blob the store held as the sweep began removed. Answers `{
    * blobs, marked, removed, pending }`; `dryRun` counts and removes nothing. The log is not marked: a `restore()` or
    * `applyPatches()` that brings a swept register back names bytes a peer may still hold (fetched on the read), else
    * `ALX_ERR_BLOB_NOT_FOUND`. The writer's alone: `ALX_ERR_READ_ONLY` on a follower, `ALX_ERR_CLOSED` after close.
@@ -257,9 +270,8 @@ class Attachments {
     }));
   }
 
-  async #sweep(seam, dryRun, tags) {
-    const started = Date.now();
-    const marked = new Set();
+  // Every digest a live record's register names and, with `tags`, a tag's copy names, added to `marked`.
+  async #mark(seam, tags, marked) {
     // The live records, a page at a time: a row that is gone names nothing.
     const ids = seam.all();
     let page = [];
@@ -275,50 +287,74 @@ class Attachments {
       if (page.length >= SWEEP_PAGE) await markPage();
     }
     if (page.length > 0) await markPage();
+    if (!tags) return;
     // A tag's copies: the records as they were, their registers too (a sealed copy reads as none here).
-    if (tags) {
-      const names = [PENDING_TAG];
-      const text = await this.#db.kv.get('', TAGS_FILE);
-      if (text !== null) {
-        let parsed = null;
+    const names = [PENDING_TAG];
+    const text = await this.#db.kv.get('', TAGS_FILE);
+    if (text !== null) {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        // Unreadable tags are none: nothing of them to keep.
+      }
+      const held = Array.isArray(parsed?.tags) ? parsed.tags : [];
+      for (let i = 0; i < held.length; i++) {
+        if (typeof held[i]?.name === 'string') names.push(held[i].name);
+      }
+    }
+    for (let i = 0; i < names.length; i++) {
+      const copied = await this.#db.copies.ids(names[i]);
+      for (let k = 0; k < copied.length; k++) {
+        const raw = await this.#db.copies.get(names[i], copied[k]);
+        if (raw === null) continue;
+        let stored = null;
         try {
-          parsed = JSON.parse(text);
+          stored = JSON.parse(raw);
         } catch {
-          // Unreadable tags are none: nothing of them to keep.
+          // A copy that does not read names nothing.
         }
-        const held = Array.isArray(parsed?.tags) ? parsed.tags : [];
-        for (let i = 0; i < held.length; i++) {
-          if (typeof held[i]?.name === 'string') names.push(held[i].name);
-        }
-      }
-      for (let i = 0; i < names.length; i++) {
-        const copied = await this.#db.copies.ids(names[i]);
-        for (let k = 0; k < copied.length; k++) {
-          const raw = await this.#db.copies.get(names[i], copied[k]);
-          if (raw === null) continue;
-          let stored = null;
-          try {
-            stored = JSON.parse(raw);
-          } catch {
-            // A copy that does not read names nothing.
-          }
-          if (stored !== null && stored.encrypted !== true) markOf(stored.data, marked);
-        }
+        if (stored !== null && stored.encrypted !== true) markOf(stored.data, marked);
       }
     }
-    for (const digest of this.#pending.keys()) marked.add(digest);
-    // The sweep: what the store holds and nothing names.
-    const digests = await this.#blobs.list();
-    let removed = 0;
-    for (let i = 0; i < digests.length; i++) {
-      if (marked.has(digests[i])) continue;
-      if (!dryRun) await this.#blobs.remove(digests[i]);
-      removed++;
+  }
+
+  // The store is listed FIRST and the records read after it: a blob a put stores from here on is no candidate, and
+  // a register that lands before its record is read is marked by the scan. What the scan cannot see is a put that
+  // ends once its record was read — it marks its digest itself, the marks being in `#sweeps` — and one still in
+  // flight as its blob is reached, asked of `#pending` there and then. (Marks taken first and the list last, a put
+  // that began and landed in between was listed, unmarked, in flight no more — and its blob removed under the
+  // register that named it.)
+  async #sweep(seam, dryRun, tags) {
+    const started = Date.now();
+    const marked = new Set();
+    this.#sweeps.add(marked);
+    try {
+      const digests = await this.#blobs.list();
+      await this.#mark(seam, tags, marked);
+      let removed = 0;
+      for (let i = 0; i < digests.length; i++) {
+        const digest = digests[i];
+        if (marked.has(digest) || this.#pending.has(digest)) continue;
+        removed++;
+        if (dryRun) continue;
+        // In flight under its digest until it is done: a put of these bytes that begins meanwhile waits for it.
+        const removal = this.#blobs.remove(digest);
+        this.#removing.set(digest, removal);
+        try {
+          await removal;
+        } finally {
+          this.#removing.delete(digest);
+        }
+      }
+      for (const digest of this.#pending.keys()) marked.add(digest);
+      const result = { blobs: digests.length, marked: marked.size, removed, pending: this.#pending.size };
+      this.#stats.sweeps++;
+      this.#logger.info({ event: 'attachments.sweep', ...result, dryRun, ms: Date.now() - started });
+      return result;
+    } finally {
+      this.#sweeps.delete(marked);
     }
-    const result = { blobs: digests.length, marked: marked.size, removed, pending: this.#pending.size };
-    this.#stats.sweeps++;
-    this.#logger.info({ event: 'attachments.sweep', ...result, dryRun, ms: Date.now() - started });
-    return result;
   }
 
   /**

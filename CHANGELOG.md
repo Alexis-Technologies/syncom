@@ -1856,6 +1856,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A sweep no longer removes the bytes of an attachment put while it ran.** `attachments.sweep()` took its marks
+  first and listed the store last: a `put()` that began and landed in between — its record read already, in flight
+  no more — was listed, named by no mark, and its blob was removed under the register that named it; the next read
+  was `ALX_ERR_BLOB_NOT_FOUND`, or a fetch from a peer that still held the bytes. The store is listed first now and
+  the records read after it; a put that ends while a sweep runs is kept by that sweep, a put in flight is asked as
+  each blob is reached, and a put of bytes the sweep is removing waits for the removal and stores them anew. Within
+  one instance: a put on another tab or another hub stays invisible to a sweep, as the guide says. The
+  `/attachments` budget is 6 KB (it was 5.95): 5.973 KB measured, 54 bytes of the fix.
 - **`durable: true` syncs on Windows.** `fsi.sync` opened the file read-only, and Windows flushes a file only through
   a handle that may write it: every durable write there failed with `EPERM` at the lock's `create` (the first run
   of the suite on `windows-latest` showed it). The file is opened `r+`.

@@ -1254,6 +1254,108 @@ describe('Attachments', () => {
     await assert.rejects(() => sweep.sweep(), { code: 'ALX_ERR_CLOSED' });
   });
 
+  it('should keep the blob of a put that lands while a sweep runs: as the records are read, as the store is listed, as a blob of its digest is removed; a blob stored once the sweep began is no candidate', async (t2) => {
+    // The memory engine with three places a test may step in: the read of tags.json (the sweep reads it once every
+    // live record is marked), the store's list and the store's remove — each hook runs before the store's own call.
+    const hooks = { tags: null, list: null, remove: null };
+    const inner = syncom.memoryEngine();
+    const hooked = {
+      name: inner.name,
+      capabilities: inner.capabilities,
+      open: async (path, options) => {
+        const opened = await inner.open(path, options);
+        const kv = {
+          ...opened.kv,
+          get: async (ns, key) => {
+            if (key === 'tags.json' && hooks.tags !== null) await hooks.tags();
+            return opened.kv.get(ns, key);
+          },
+        };
+        const blobs = {
+          ...opened.blobs,
+          list: async () => {
+            if (hooks.list !== null) await hooks.list();
+            return opened.blobs.list();
+          },
+          remove: async (digest) => {
+            if (hooks.remove !== null) await hooks.remove(digest);
+            return opened.blobs.remove(digest);
+          },
+        };
+        return { ...opened, kv, blobs };
+      },
+      remove: (path) => inner.remove(path),
+    };
+    const db = await syncom.createDatabase({
+      engine: hooked,
+      path: 'racing',
+      logger: false,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t2.after(() => db.close().catch(() => {}));
+    const store = db[DB].blobs;
+    const id = await db.insert({ title: 'read by the sweep before the put' });
+    await db.attachments.put(id, 'a.txt', bytesOf('there from the start'));
+    // 1. A put that begins and lands once the sweep has read its record — of bytes the store held unnamed, so the
+    //    sweep listed them: no mark of the scan names the digest, and the put is in flight no more when its blob is
+    //    reached.
+    const early = bytesOf('unnamed as the sweep began, named while the records were read');
+    await store.put(await hashBytes(early), early);
+    let scanned = null;
+    hooks.tags = async () => {
+      hooks.tags = null;
+      scanned = await db.attachments.put(id, 'b.txt', early);
+    };
+    assert.strictEqual((await db.attachments.sweep()).removed, 0);
+    assert.ok(scanned !== null, 'the put ran inside the sweep');
+    assert.strictEqual(await store.has(scanned.digest), true);
+    same((await db.attachments.get(id, 'b.txt')).bytes, early);
+    // 2. The same as the store is listed.
+    let listed = null;
+    hooks.list = async () => {
+      hooks.list = null;
+      listed = await db.attachments.put(id, 'c.txt', bytesOf('landed while the store was listed'));
+    };
+    assert.strictEqual((await db.attachments.sweep()).removed, 0);
+    assert.ok(listed !== null);
+    assert.strictEqual(await store.has(listed.digest), true);
+    same((await db.attachments.get(id, 'c.txt')).bytes, bytesOf('landed while the store was listed'));
+    // 3. Bytes the store held unnamed, named again while the sweep removes that very blob: the put waits for the
+    //    removal and stores them anew.
+    const stray = bytesOf('unnamed, then named again');
+    const strayDigest = await hashBytes(stray);
+    await store.put(strayDigest, stray);
+    let renamed = null;
+    hooks.remove = async (digest) => {
+      if (digest !== strayDigest) return;
+      hooks.remove = null;
+      renamed = db.attachments.put(id, 'd.txt', stray);
+      await waitUntil(() => db.attachments.stats().pending > 0);
+    };
+    const swept = await db.attachments.sweep();
+    assert.strictEqual(swept.removed, 1, 'the stray went: nothing named it when the sweep looked');
+    assert.ok(renamed !== null);
+    assert.strictEqual((await renamed).digest, strayDigest);
+    assert.strictEqual(await store.has(strayDigest), true, 'and came back with the put that named it');
+    same((await db.attachments.get(id, 'd.txt')).bytes, stray);
+    // 4. Another instance's put — a follower of /shared stores the blob itself and forwards the register, so no put
+    //    of this instance marks it: stored once the sweep had listed the store, the blob is no candidate, though
+    //    its register lands on a record the sweep read already.
+    let forwarded = null;
+    hooks.tags = async () => {
+      hooks.tags = null;
+      forwarded = await db.attachments.prepare('e.txt', bytesOf('stored by another instance'));
+      await store.put(forwarded.entry.digest, forwarded.stored);
+      await db.update(id, { [forwarded.field]: forwarded.entry });
+    };
+    assert.strictEqual((await db.attachments.sweep()).removed, 0);
+    assert.ok(forwarded !== null);
+    assert.strictEqual(await store.has(forwarded.entry.digest), true);
+    same((await db.attachments.get(id, 'e.txt')).bytes, bytesOf('stored by another instance'));
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 5, marked: 5, removed: 0, pending: 0 });
+  });
+
   it('should seal the bytes at rest at the blob’s place and read them back whole; copyEngine carries the blobs', async (t2) => {
     const inner = syncom.memoryEngine();
     const cipher = {
