@@ -1585,6 +1585,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
   The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
   → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
+- **Docs: direct transfers and links on the S3 page.** "Send the bytes straight to the bucket" (the presigner,
+  `unit({ direct })`, `sync.direct`, the fallback to the connection, the bucket's CORS rule), "Hand out a link to an
+  attachment" (`url()`, what a browser is let show), the permissions a signed URL needs (none of its own) and what
+  it does not promise; `docs/examples/attachments-s3-direct.mjs` runs it through the real SDK and presigner
+  against an S3 API where `S3_BUCKET` is set, and through the SDK in memory otherwise — whose `fetch` now answers
+  the URLs its presigner signs. SECURITY.md names signed URLs in scope, and what one is by design out of it.
 - **`db.attachments.url()`: a link to an attachment for a reader.** `{ url, expires, public }`, or null where the
   record names none: a URL to hand to an `<img>`, a player or a download, good for `expires` seconds. It moves no
   byte. The node's own blobs store signs it where it signs URLs and holds the blob (`s3Blobs({ presigner })`, a

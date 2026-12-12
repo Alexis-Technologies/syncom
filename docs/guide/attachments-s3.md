@@ -86,6 +86,115 @@ So the devices need no AWS credential and the bucket needs no CORS rule and no p
 passes through the server, a part at a time where the connection carries a stream. [Attachments](./attachments#how-the-bytes-travel) describes the road between a
 node and its server.
 
+## Send the bytes straight to the bucket
+
+A server that carries every video pays for the bytes twice: once in, once out. Give the store a presigner and the
+server signs short-lived URLs instead. A device then uploads to the bucket and downloads from it, and the server
+carries the records alone. It still decides everything: it signs only for a device that may read or write that
+attachment, and it checks what landed in the bucket before it accepts an upload.
+
+<div class="sc-steps">
+
+### Give the store a presigner
+
+The presigner is a function of the AWS SDK, handed in like the client:
+
+<<< @/examples/attachments-s3-connect.mjs#presigner
+
+<<< @/examples/attachments-s3-direct.mjs#store
+
+### Let the server answer URLs
+
+`direct` is off unless you turn it on. A server whose store has no presigner refuses the option when the unit is
+made.
+
+<<< @/examples/attachments-s3-direct.mjs#unit
+
+### Let the devices ask for them
+
+A device asks for URLs only with `sync.direct`. `connect` here is the test link of `@alexify/syncom/testing`; an
+app dials its [server](./replication-websocket) instead.
+
+<<< @/examples/attachments-s3-direct.mjs#device
+
+</div>
+
+Now an attachment goes around the server:
+
+<<< @/examples/attachments-s3-direct.mjs#upload
+
+The laptop pushed the record over the connection and asked the server where to send the bytes. The server signed
+one `PUT` for exactly that attachment: the URL takes a body of that length and that SHA-256 and nothing else. When
+the laptop says the upload is done, the server asks the bucket what lies under the digest and accepts it only if
+it is those bytes. A download is the same idea the other way, and the device checks the bytes against the digest
+as it keeps them:
+
+<<< @/examples/attachments-s3-direct.mjs#download
+
+A URL can fail where the connection works: a missing CORS rule, a firewall, a URL that ended. The transfer then
+goes over the connection as before, within the same call, and the device asks that server for no more URLs until
+it reconnects. The device logs it (`sync.direct.failed`), so a bucket that is misconfigured costs you bandwidth
+and shows up in the logs, and loses no file.
+
+The options that matter: `direct: { get: false }` or `{ put: false }` on either side turns one direction off;
+`expires` on the unit is how long a transfer URL is good for, 60 seconds by default; `timeout` on the device gives
+a transfer up when no byte has moved for that long, 30 seconds by default. A URL must be `https:`. For a bucket
+served over plain http, such as an S3 server on your machine, name its origin on the device:
+`direct: { origins: ['http://127.0.0.1:9000'] }`.
+
+### Let a browser reach the bucket
+
+A browser sends these requests from your app's origin, so the bucket needs a CORS rule for it. Without one the
+browser blocks the request and every transfer falls back to the connection.
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://app.example.com"],
+    "AllowedMethods": ["GET", "PUT"],
+    "AllowedHeaders": ["content-type", "x-amz-checksum-sha256"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+If the store's `input` sets server-side encryption, add the headers it sends (`x-amz-server-side-encryption`,
+`x-amz-server-side-encryption-aws-kms-key-id`) to `AllowedHeaders`: the device has to send them as they were
+signed. Name your origins; `*` lets any site that gets hold of a URL use it from a page.
+
+## Hand out a link to an attachment
+
+A record's attachment is bytes behind syncom, and an `<img>` or a `<video>` wants a URL. `url()` gives one, good
+for a while:
+
+<<< @/examples/attachments-s3-direct.mjs#link
+
+On the node that opened with the store, the store signs the link itself: for 60 seconds unless you say, for a week
+at most. On a device the server signs it, for a device whose [scopes](./partial-sync) hold the record, and for no
+longer than the unit's `direct.maxExpires` (an hour by default). The link moves no bytes through syncom: the
+reader's browser fetches them from the bucket. `url()` answers `null` when the record has no attachment of that
+name.
+
+The response carries the media type the attachment was put with, so a browser can play or show it. That type is
+what the writer of the record said it was, so syncom lets a browser show only what cannot run in your page:
+raster images, audio and video. Everything else is a download:
+
+<<< @/examples/attachments-s3-direct.mjs#unsafe
+
+An SVG or an HTML file that opened under a link your app handed out would run its author's script for whoever
+clicked. If you need to show such a file, fetch it with `get()` and render it in a sandbox of your own.
+
+When there is no one to sign, `url()` rejects:
+
+<<< @/examples/attachments-s3-direct.mjs#none
+
+That is a node whose store signs nothing and whose servers hand out no links: read the bytes with `get()` or
+`stream()` there and make an object URL from them.
+
+A link is a key. Whoever has it reads that attachment until it ends, signed in or not, and you cannot take it
+back earlier. Keep the time short and ask for a new link when the page needs one. syncom does not check the bytes
+behind a link either: a reader gets what the bucket holds.
+
 ## Give the client the permissions it needs
 
 The store puts, gets, heads, copies and deletes objects, sends a stream as a multipart upload, and lists the keys
@@ -113,7 +222,9 @@ and the unfinished uploads of a database. A policy for the bucket and prefix of 
 ```
 
 `s3:PutObject` covers a multipart upload and the copy of a finished stream to its key; `s3:GetObject` covers the
-copy's source. `s3:ListBucket` is there for two reasons. `sweep()` and `dropDatabase()` list the keys. And without
+copy's source. Signed URLs need no action of their own. A URL carries the permission of the credentials that
+signed it, for one object and one method, so the devices get no AWS credential. If the server runs on temporary
+credentials (an instance role, a web identity), a URL also ends when they do, whatever time it was signed for. `s3:ListBucket` is there for two reasons. `sweep()` and `dropDatabase()` list the keys. And without
 it S3 answers 403 instead of 404 for an object that does not exist, so the store cannot tell "not here" from "not
 allowed" and reports every absent attachment as a failure. `s3:ListBucketMultipartUploads` is what `sweep()` and
 `dropDatabase()` find the unfinished uploads with.
@@ -185,8 +296,18 @@ any more. Both list the database's keys first, a thousand per request.
 - **A stream is at most 5 GiB.** That is what one `CopyObject` copies, and a stream whose digest is not known in
   advance ends with one. Bytes handed to `put()` whole, and what `get()` returns, are at most 64 MiB, as on every
   store.
-- **The bytes pass through the server.** There are no presigned URLs: a device never uploads to the bucket or
-  downloads from it directly.
+- **The bytes pass through the server unless you turn `direct` on**, on the server and on the device.
+- **A direct upload is one `PUT`.** It takes 5 GiB at most. In a browser its body is held in memory, so a file
+  past 64 MiB goes over the connection as a stream instead.
+- **A direct upload trusts the service to check the SHA-256 header.** AWS S3 refuses a body that does not match
+  the signed checksum, and so does the gateway syncom is tested against. A service that stores the header
+  without checking it would let a device leave other bytes under a digest. Send a `PUT` with a wrong checksum to
+  yours once; if it answers 200, keep uploads on the connection with `direct: { put: false }`. Downloads stay
+  safe either way: the device hashes what it fetched.
+- **The values of `input` that travel as headers reach the devices.** A direct upload has to send them, so a
+  device learns the KMS key id you set there.
+- **The browser path is not part of the suite.** syncom's tests send direct transfers with Node's `fetch`; the
+  CORS rule above follows S3's documentation and was not run in a browser here.
 - **The objects are private and named by digest.** They carry no file name and no media type, so the bucket is not
   something to put behind a CDN or to link to.
 - **Nothing is moved for you.** Attachments a database stored before it opened with the store stay in its engine;

@@ -6,7 +6,8 @@
 // `$metadata`. A ranged GetObject answers 206 with `ContentRange`, and `InvalidRange` (416) where the range begins
 // at the object's end or past it; a multipart upload shows nothing until it is completed, holds every part but the
 // last to `minPart` bytes (`EntityTooSmall`), and is listed with the time it began; a CopyObject copies the bytes
-// and what the source was made with. `presigner` is `getSignedUrl` of `@aws-sdk/s3-request-presigner` as it signs: a
+// and what the source was made with. `fetch` answers the URLs `presigner` signs as the service's HTTP side would.
+// `presigner` is `getSignedUrl` of `@aws-sdk/s3-request-presigner` as it signs: a
 // URL whose `X-Amz-SignedHeaders` names the host, the length, every `x-amz-server-side-encryption*` header and what
 // it was told to leave a header (`unhoistableHeaders`), the type only where told to sign it (`signableHeaders`),
 // every other `x-amz-*` header moved into the query — and the command's own middleware shown the request as it was
@@ -327,8 +328,43 @@ const createFakeS3 = (options = {}) => {
     return `https://${input.Bucket}.s3.fake/${input.Key}?${query}`;
   };
 
+  // The service's HTTP side for the URLs `presigner` signs — what the platform's `fetch` is answered: a PUT held to
+  // the headers its URL signed (the length, the checksum, the type; another value is no signature, other bytes a
+  // bad digest), a GET that says of its response what the URL asks. A URL past its time is not modelled.
+  const answered = (status, content = null, headers = {}) => new Response(content, { status, headers });
+  const fetcher = async (url, init = {}) => {
+    const { hostname, pathname, searchParams: query } = new URL(url);
+    const Bucket = hostname.slice(0, -'.s3.fake'.length);
+    const Key = decodeURIComponent(pathname.slice(1));
+    if (!hostname.endsWith('.s3.fake') || query.get('X-Amz-Signature') !== 'fake') return answered(403);
+    const object = held.get(Bucket)?.get(Key);
+    if ((init.method ?? 'GET') === 'GET') {
+      if (object === undefined) return answered(404);
+      const said = { 'content-type': query.get('response-content-type') ?? object.input.ContentType };
+      const disposition = query.get('response-content-disposition');
+      if (disposition !== null) said['content-disposition'] = disposition;
+      return answered(200, object.bytes.slice(), said);
+    }
+    const given = new Headers(init.headers);
+    const names = (query.get('X-Amz-SignedHeaders') ?? '').split(';');
+    const Body = new Uint8Array(await new Response(init.body).arrayBuffer());
+    const input = { ContentLength: Body.length, ContentType: given.get('content-type') ?? undefined };
+    const checksum = given.get('x-amz-checksum-sha256');
+    if (checksum !== null) input.ChecksumSHA256 = checksum;
+    if (names.includes('x-amz-checksum-sha256') && checksum === null) return answered(403);
+    if (names.includes('content-length') && given.get('content-length') !== String(Body.length)) return answered(403);
+    try {
+      handlers.PutObjectCommand({ Bucket, Key, Body, ...input });
+    } catch (error) {
+      return answered(error.$metadata.httpStatusCode);
+    }
+    return answered(200);
+  };
+
   return {
     presigner,
+    /** `fetch` for the URLs `presigner` signs: the bucket's HTTP side, in memory. */
+    fetch: fetcher,
     signed,
     sdk: {
       PutObjectCommand,

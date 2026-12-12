@@ -123,6 +123,20 @@ These are the areas where a report matters most, roughly in order:
   lists, reads or removes another's objects; and bytes a node keeps or hands
   on under a digest they do not hash to. The SDK's own error rides on the
   failure as its `cause`, as it came: what that object carries is the SDK's.
+- **Signed URLs** (`s3Blobs({ presigner })`, `unit({ direct })`,
+  `sync.direct`, `db.attachments.url()`). A host signs a URL only after the
+  check it makes before serving or taking the bytes themselves, and takes a
+  peer's word that an upload went for nothing: it asks its store. In scope: a
+  URL signed for a peer that may not read or write that attachment; an
+  upload accepted, or another record's blob removed, on a peer's word alone;
+  a signed `PUT` that a service which enforces the signed headers takes for
+  a body of another length or SHA-256; a URL a host answered that a dialer
+  requests or hands on although it is not `https:` nor of an origin named in
+  `sync.direct.origins`, or that it follows through a redirect or sends
+  credentials to; a link whose response shows in the reader's page a type
+  other than a raster image, audio or video, or carries a header made from a
+  register's `type`; a signed URL in a log line, an error or a telemetry
+  event.
 
 ## Not in scope
 
@@ -144,6 +158,14 @@ These are the areas where a report matters most, roughly in order:
   unwrapped holds the attachments in the clear, which is documented behaviour.
   Two databases opened at the same path through one store and prefix share a
   keyspace, and a sweep of either removes the other's blobs: documented too.
+- What a signed URL is by design. Whoever holds one reads or writes that one
+  object until it ends, and it cannot be revoked earlier; syncom checks
+  nothing of the bytes a reader fetches by a link (`db.attachments.url()`).
+  A direct upload is held to its bytes by the service: one that does not
+  enforce the signed `x-amz-checksum-sha256` header accepts other bytes
+  under a digest, which is why `direct.put` is for a service that does. The
+  values of the store's `input` that the service takes as headers (a KMS key
+  id among them) are sent to the peer that uploads. All documented.
 
 ## Supported versions
 

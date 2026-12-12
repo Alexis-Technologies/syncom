@@ -20,6 +20,11 @@ const selfHosted = new sdk.S3Client({
 });
 // #endregion compatible
 
+// #region presigner
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+// #endregion presigner
+if (typeof getSignedUrl !== 'function') throw new Error('no presigner');
+
 // #region commands
 import {
   S3Client,

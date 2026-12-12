@@ -167,6 +167,18 @@ Over a text-only link the bytes travel as base64 inside one call, a third larger
 limit bounds the attachment. See [Limits](#limits). You choose neither form: the node and the host settle it per
 connection.
 
+Where the host keeps its attachments in a bucket, the bytes need not cross the connection at all: the host signs a
+URL and the node sends or fetches them there. That is off by default; see
+[Send the bytes straight to the bucket](./attachments-s3#send-the-bytes-straight-to-the-bucket).
+
+## Give a browser a link to an attachment
+
+`db.attachments.url(id, name, { expires })` answers `{ url, expires, public }`: a URL an `<img>`, a `<video>` or a
+download link can use, good for `expires` seconds. It needs someone who can sign one, which is a blob store that
+signs URLs on this node or on a server it dials. Today that is [the S3 store](./attachments-s3#hand-out-a-link-to-an-attachment),
+where the page shows it. On any other store `url()` rejects with `ALX_ERR_BLOB_URL_UNAVAILABLE`; read the bytes with
+`get()` or `stream()` and hand the browser an object URL instead.
+
 ## Remove an attachment and free the space
 
 `remove(id, name)` takes the name off the record, and that removal syncs. The bytes stay in the blob store,
