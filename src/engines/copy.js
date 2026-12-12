@@ -151,6 +151,45 @@ const kvPuts = async (source, ns, { identity }) => {
   return puts;
 };
 
+// One blob from a keyspace into another, false where the source holds it no more. Where both stream it is held
+// whole by neither: the source's read is written into a session of the target a chunk at a time — each read only when
+// the one before it was written — counted against the size the read said, and committed under the digest only if the
+// count is that size (ALX_ERR_BLOB_MISMATCH otherwise: a read that ended short or ran on); whatever fails, the
+// session is aborted and nothing of the blob is left. The bytes are NOT hashed: a copy carries what the source
+// holds, as it carries the records — bytes are believed where they enter a node. Where either side keeps a blob
+// whole it is read and put whole, so a blob too large for that side is its own refusal (ALX_ERR_BLOB_TOO_LARGE).
+const copyBlob = async (source, target, digest, check) => {
+  if (typeof source.read !== 'function' || typeof target.write !== 'function') {
+    const bytes = await source.get(digest);
+    if (bytes !== null) await target.put(digest, bytes);
+    return bytes !== null;
+  }
+  const reading = await source.read(digest);
+  if (reading === null) return false;
+  const session = await target.write({ digest, length: reading.size });
+  try {
+    let size = 0;
+    for await (const chunk of reading.chunks) {
+      // The leases, at every chunk: a blob may take longer than a lease lasts.
+      check();
+      size += chunk.length;
+      await session.write(chunk);
+    }
+    if (size !== reading.size) {
+      throw new SyncomError(`copyEngine(): blob ${digest} read as ${size} bytes of ${reading.size}`, {
+        code: 'ALX_ERR_BLOB_MISMATCH',
+        digest,
+        reason: 'length',
+      });
+    }
+    await session.commit(digest);
+  } catch (error) {
+    await session.abort().catch(() => {});
+    throw error;
+  }
+  return true;
+};
+
 /**
  * `copyEngine(from, to, { path, targetPath, batch })` — the database at `path` copied
  * from one engine to another (at `targetPath` there, `path` by default), `batch` records (or log entries) per write set
@@ -228,10 +267,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500 } = {
       const digests = await source.blobs.list();
       for (let i = 0; i < digests.length; i++) {
         check();
-        const bytes = await source.blobs.get(digests[i]);
-        if (bytes === null) continue;
-        await target.blobs.put(digests[i], bytes);
-        counts.blobs++;
+        if (await copyBlob(source.blobs, target.blobs, digests[i], check)) counts.blobs++;
       }
     }
     // The records with their pieces, `batch` per write set, in id order.

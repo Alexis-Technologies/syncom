@@ -1,8 +1,9 @@
 'use strict';
 
 // keep(blobs, chunks, { digest, length }): a stream of bytes into a blobs keyspace, kept only if it is what it was
-// said to be. The one writer of a stream every path shares — a host taking a peer's upload, a node fetching from a
-// peer, a local put of a stream, a copy between engines — so that the check is one: the bytes are counted and
+// said to be. The one writer of a stream whose bytes ENTER a node — a host taking a peer's upload, a node fetching
+// from a peer, a local put of a stream (a copy between engines moves what a node holds already, and counts alone:
+// src/engines/copy.js) — so that the check is one: the bytes are counted and
 // hashed as they go by (src/crypto/hasher.js; a store never hashes — under the at-rest wrapper it sees ciphertext),
 // written into a session of the keyspace (./stream.js) and committed under their digest when the count and the
 // hash say so. Whatever else happens, the session is aborted: nothing of a stream that was not kept is left.

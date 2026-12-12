@@ -304,7 +304,9 @@ const ENTRIES = [
     // raised by measure.
     // 12.15 with the modules in order: the functions above the classes, the exports in the order of the file (the
     // alexiskills review, E12; 2026-11-28) (12.112 KB measured). 12.15, raised by measure.
-    budget: 12.15,
+    // 12.3 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine
+    // where both stream (copy.js `copyBlob`; 2026-12-12) (12.288 KB measured, 179 B of it). 12.3, raised by measure.
+    budget: 12.3,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -617,7 +619,10 @@ const ENTRIES = [
   // measured, 513 B of it). 194.05, raised by measure.
   // 194.3 with the bytes going up on a chain of their own and the `transfer` event (2026-12-12) (194.281 KB
   // measured, 245 B of it). 194.3, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 194.3 },
+  // 194.5 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
+  // both stream (engines/copy.js `copyBlob`; 2026-12-12) (194.461 KB measured, 165 B of it; 194.300 before, with
+  // `keep`'s `before`). 194.5, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 194.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -740,7 +745,10 @@ const ENTRIES = [
     // 11.013 (10.799 before) with atRest over a blobs store of its own — the sealing of a store's keyspace — and
     // rotateAtRest's `wrap` (2026-12-12; 481 B as first written, 219 B once a store is told from a backend by its
     // `open` and checked by hand, nothing of the blobs zone required). 11.05, raised by measure.
-    budget: 11.05,
+    // 11.2 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
+    // both stream (engines/copy.js `copyBlob`; 2026-12-12) (11.169 KB measured, 160 B of it). 11.2, raised
+    // by measure.
+    budget: 11.2,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -989,7 +997,10 @@ const ENTRIES = [
   // measure.
   // 8 with the modules in order: the functions above the classes, the exports in the order of the file (the alexiskills
   // review, E12; 2026-11-28) (7.952 KB measured). 8, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 8 },
+  // 8.15 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
+  // both stream (engines/copy.js `copyBlob`; 2026-12-12) (8.117 KB measured, 170 B of it). 8.15, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 8.15 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

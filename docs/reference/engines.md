@@ -601,7 +601,14 @@ Both databases are held as `createDatabase()` holds them (a lease lost on the wa
 store while the source holds blobs is `ALX_ERR_BLOBS_UNSUPPORTED`. The copy marks its target first (`copy.json`,
 removed last), lands the identity (the keys, then `node.json`) last, and removes what it wrote when it fails;
 a target marked without an identity is a copy cut short, taken away by the next copy before it begins. It
-answers `{ records, pieces, copies, kv, entries, blobs }`. Two copies of one node are two writers of one
+answers `{ records, pieces, copies, kv, entries, blobs }`.
+
+A blob is copied as a stream where both engines' blobs [stream](#the-stream-members): the source's `read` is
+written into a session of the target a chunk at a time, so neither engine holds the blob whole and a blob may be as
+large as the target takes. The bytes are counted against the size the read said and committed only if they are that
+many (`ALX_ERR_BLOB_MISMATCH`, `reason: 'length'`, otherwise); they are not hashed again, as a record is not checked
+against the chain on its way. Where either side keeps a blob whole (the files engine, the at-rest wrapper) the blob
+is read and put whole, and one past 64 MiB fails the copy with `ALX_ERR_BLOB_TOO_LARGE`. Two copies of one node are two writers of one
 stream: once the copy is done, open the database through the new engine only, and remove it from the old one.
 See [Storage migration](../guide/migration-storage).
 

@@ -12,8 +12,9 @@ src/engines/remote.js     serveEngine(engine, port, { allow }) answers the contr
                           getters kept from the last answer, change events, a lease's loss and its life (`leaseEvent`) pushed, the
                           port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats() — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
 src/engines/copy.js       copyEngine(from, to, { path, batch }): the database at a path copied — kv (not the lock; the identity last),
-                          records with their pieces, a tag's copies, the log (sealed entries as one segment, `batch` a group; open
-                          groups as they were) and its index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
+                          the blobs (a read piped into a session where both engines stream), records with their pieces, a tag's
+                          copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
+                          index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
                           taken away again — requires engine.js, errors.js, lock.js, crypto/keys.js only
 ```
 
@@ -51,6 +52,13 @@ src/engines/copy.js       copyEngine(from, to, { path, batch }): the database at
 - **A copy may land beside its source.** `copyEngine(from, to, { path, targetPath })` opens the target at `targetPath`
   (`path` by default): the at-rest key's rotation copies a database into another path of the same engine, sealed under
   the new key; the same engine and the same path is refused (a TypeError) before anything is held. The attachments'
-  blobs are copied one by one where both engines keep them (`counts.blobs`); a target WITHOUT a blobs store while the
+  blobs are copied one by one where both engines keep them (`counts.blobs`), each HELD WHOLE BY NEITHER where both
+  keyspaces stream (`copyBlob`: the source's `read` written into a session of the target a chunk at a time, a chunk
+  read only when the one before it was written, the leases checked at every chunk — a blob may outlast one — the
+  bytes counted against the size the read said and committed only if they are that many, `ALX_ERR_BLOB_MISMATCH`
+  `reason: 'length'` otherwise; whatever fails, the session is aborted) and read and put whole where either side keeps
+  a blob whole — so a blob past 64 MiB into such a target is the source's own `ALX_ERR_BLOB_TOO_LARGE`, and the copy's
+  failure. The bytes are NOT hashed: a copy carries what the source holds, as it carries the records without
+  walking the chain — bytes are believed where they enter a node (a put, a fetch, an upload). A target WITHOUT a blobs store while the
   source holds blobs is `ALX_ERR_BLOBS_UNSUPPORTED` (`engine`, `blobs`), refused after the emptiness check and before anything
   is written — a copy that silently dropped every blob would leave registers naming bytes nowhere.

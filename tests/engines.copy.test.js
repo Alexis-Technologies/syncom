@@ -15,6 +15,7 @@ const { copyEngine } = require('../src/engines/engines.js');
 const { createMesh } = require('./utils/mesh.js');
 const { settle } = require('./utils/mesh.js');
 const { createTemp, cleanupTemp } = require('./utils/temp.js');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const nodeFsi = require('../src/fsi.js');
@@ -157,6 +158,197 @@ describe('a database copied between engines', () => {
     await source.blobs.put('a'.repeat(64), new Uint8Array([1, 2, 3]));
     const kept = await copyEngine(from, memoryEngine(), { path: 'p' });
     assert.strictEqual(kept.blobs, 1);
+  });
+
+  it('should copy a blob as a stream where both engines stream — held whole by neither, past what a whole read holds — and whole where one keeps a blob whole', async () => {
+    const MIB = 1024 * 1024;
+    const from = memoryEngine();
+    const a = await createDatabase({ ...base, path: 'p', engine: from });
+    await a.insert({ n: 1 });
+    await a.close();
+    // Two blobs laid by sessions: one of a few parts, one past the 64 MiB a whole read holds.
+    const source = await from.open('p');
+    const megabyte = new Uint8Array(MIB).map((unused, index) => (index * 31) % 251);
+    const lay = async (count) => {
+      const hash = crypto.createHash('sha256');
+      const session = await source.blobs.write();
+      for (let i = 0; i < count; i++) {
+        hash.update(megabyte);
+        await session.write(megabyte);
+      }
+      const digest = hash.digest('hex');
+      await session.commit(digest);
+      return digest;
+    };
+    const small = await lay(3);
+    const large = await lay(65);
+    // A target that tells which members of its blobs a copy called.
+    const watch = (engine, strip = []) => {
+      const calls = { get: 0, put: 0, read: 0, write: 0, chunks: 0, largest: 0 };
+      const watched = {
+        name: engine.name,
+        capabilities: engine.capabilities,
+        remove: (dir) => engine.remove(dir),
+        open: async (dir, options) => {
+          const opened = await engine.open(dir, options);
+          const blobs = { ...opened.blobs };
+          for (const name of ['get', 'put', 'read']) {
+            blobs[name] = (...args) => {
+              calls[name]++;
+              return opened.blobs[name](...args);
+            };
+          }
+          blobs.write = async (options2) => {
+            calls.write++;
+            const session = await opened.blobs.write(options2);
+            return {
+              ...session,
+              write: (chunk) => {
+                calls.chunks++;
+                calls.largest = Math.max(calls.largest, chunk.length);
+                return session.write(chunk);
+              },
+            };
+          };
+          for (const name of strip) delete blobs[name];
+          return { ...opened, blobs };
+        },
+      };
+      return { engine: watched, calls };
+    };
+    const reader = watch(from);
+    const writer = watch(memoryEngine());
+    const counts = await copyEngine(reader.engine, writer.engine, { path: 'p' });
+    assert.strictEqual(counts.blobs, 2);
+    assert.deepStrictEqual(
+      { get: reader.calls.get, read: reader.calls.read, put: writer.calls.put, write: writer.calls.write },
+      { get: 0, read: 2, put: 0, write: 2 },
+      'read into sessions: never a whole get, never a whole put',
+    );
+    assert.ok(writer.calls.chunks >= 68, `${writer.calls.chunks} chunks for 68 MiB`);
+    assert.ok(writer.calls.largest <= MIB, `no chunk past a part: ${writer.calls.largest}`);
+    const copied = await (await writer.engine.open('p')).blobs;
+    assert.deepStrictEqual(await copied.list(), [small, large].sort());
+    assert.strictEqual(await copied.size(large), 65 * MIB);
+    const tail = await copied.read(large, { start: 65 * MIB - 3 });
+    const parts = [];
+    for await (const chunk of tail.chunks) parts.push(Buffer.from(chunk));
+    assert.deepStrictEqual([...Buffer.concat(parts)], [...megabyte.subarray(MIB - 3)]);
+    // A target that keeps a blob whole takes what a whole blob may be — and the copy fails by the source's own
+    // refusal for the one that is larger, leaving the target empty.
+    const whole = watch(memoryEngine(), ['maxBytes', 'size', 'read', 'write', 'collect']);
+    await assert.rejects(copyEngine(from, whole.engine, { path: 'p' }), { code: 'ALX_ERR_BLOB_TOO_LARGE' });
+    assert.strictEqual(await (await whole.engine.open('p')).kv.has('', 'node.json'), false, 'taken away again');
+    await source.blobs.remove(large);
+    whole.calls.put = 0;
+    assert.strictEqual((await copyEngine(from, whole.engine, { path: 'p' })).blobs, 1);
+    assert.deepStrictEqual([whole.calls.put, whole.calls.write], [1, 0]);
+    assert.strictEqual((await (await whole.engine.open('p')).blobs.get(small)).length, 3 * MIB);
+    // And a source that keeps a blob whole is read whole into a target that streams.
+    const plain = watch(from, ['maxBytes', 'size', 'read', 'write', 'collect']);
+    const streaming = watch(memoryEngine());
+    assert.strictEqual((await copyEngine(plain.engine, streaming.engine, { path: 'p' })).blobs, 1);
+    assert.deepStrictEqual([plain.calls.get, streaming.calls.put, streaming.calls.write], [1, 1, 0]);
+  });
+
+  it('should commit no blob whose read ended short of its size, abort its session, and stop at the chunk after a lease was lost', async () => {
+    const MIB = 1024 * 1024;
+    const from = memoryEngine();
+    const a = await createDatabase({ ...base, path: 'p', engine: from });
+    await a.insert({ n: 1 });
+    await a.close();
+    const bytes = new Uint8Array(4 * MIB).fill(7);
+    const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+    const source = await from.open('p');
+    const session = await source.blobs.write();
+    await session.write(bytes);
+    await session.commit(digest);
+    // The source over a medium that lost the blob's last part, or whose lease goes while the blob is read.
+    const hazards = { short: false, lose: null };
+    const read = { chunks: 0 };
+    const hazardous = {
+      name: from.name,
+      capabilities: Object.freeze({ ...from.capabilities, lock: 'native' }),
+      remove: (dir) => from.remove(dir),
+      open: async (dir, options) => {
+        const opened = await from.open(dir, options);
+        let onLost = null;
+        const blobs = {
+          ...opened.blobs,
+          read: async (wanted, range) => {
+            const reading = await opened.blobs.read(wanted, range);
+            const chunks = (async function* chunks() {
+              let index = 0;
+              for await (const chunk of reading.chunks) {
+                if (hazards.short && index === 3) return;
+                read.chunks++;
+                yield chunk;
+                if (hazards.lose !== null && index === 0) onLost(hazards.lose);
+                index++;
+              }
+            })();
+            return { size: reading.size, chunks };
+          },
+        };
+        const lock = async (held) => {
+          onLost = held.onLost;
+          return { release: async () => {} };
+        };
+        return { ...opened, capabilities: Object.freeze({ ...opened.capabilities, lock: 'native' }), blobs, lock };
+      },
+    };
+    // The target tells what became of its sessions.
+    const sessions = { committed: 0, aborted: 0 };
+    const inner = memoryEngine();
+    const target = {
+      name: inner.name,
+      capabilities: inner.capabilities,
+      remove: (dir) => inner.remove(dir),
+      open: async (dir, options) => {
+        const opened = await inner.open(dir, options);
+        const write = async (options2) => {
+          const made = await opened.blobs.write(options2);
+          return {
+            write: (chunk) => made.write(chunk),
+            commit: async (name) => {
+              sessions.committed++;
+              return made.commit(name);
+            },
+            abort: async () => {
+              sessions.aborted++;
+              return made.abort();
+            },
+          };
+        };
+        return { ...opened, blobs: { ...opened.blobs, write } };
+      },
+    };
+    hazards.short = true;
+    await assert.rejects(copyEngine(hazardous, target, { path: 'p' }), (error) => {
+      assert.deepStrictEqual(
+        { code: error.code, digest: error.digest, reason: error.reason },
+        { code: 'ALX_ERR_BLOB_MISMATCH', digest, reason: 'length' },
+      );
+      assert.match(error.message, /3145728 bytes of 4194304/);
+      return true;
+    });
+    assert.deepStrictEqual(sessions, { committed: 0, aborted: 1 });
+    assert.deepStrictEqual(await (await inner.open('p')).blobs.list(), []);
+    assert.strictEqual(await (await inner.open('p')).kv.has('', 'node.json'), false, 'the copy taken away');
+    // A lease lost while a blob is read fails the copy at the next chunk, not once the blob went.
+    hazards.short = false;
+    hazards.lose = new Error('another holder took the lease');
+    read.chunks = 0;
+    await assert.rejects(copyEngine(hazardous, target, { path: 'p' }), {
+      code: 'ALX_ERR_LEASE_LOST',
+      cause: hazards.lose,
+    });
+    assert.strictEqual(read.chunks, 2, 'the chunk the loss came under, and the one the check met');
+    assert.deepStrictEqual(sessions, { committed: 0, aborted: 2 });
+    // Whole again, it copies.
+    hazards.lose = null;
+    assert.strictEqual((await copyEngine(hazardous, target, { path: 'p' })).blobs, 1);
+    assert.deepStrictEqual(sessions, { committed: 1, aborted: 2 });
   });
 
   it('should let a peer resume from its cursor against the copy: no bootstrap, the same vector', async (t2) => {

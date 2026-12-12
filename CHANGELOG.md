@@ -1526,6 +1526,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `/attachments` 6 → 9.05 KB (9.041; 3 142 B: the checked stream writer and the stream view of a keyspace about
   1.55 KB, SHA-256 of bytes in pieces 0.95 KB, the pieces' side — counted, compressed, inflated, sliced — and the
   API about 0.6 KB); `/sync` (39.039) and `/all` (194.300, at its line) within theirs.
+- **`copyEngine` copies a blob as a stream.** Where both engines' blobs stream, a blob's read is written into a
+  session of the target a chunk at a time — held whole by neither engine, as large as the target takes — counted
+  against the size the read said and committed only if it is that many bytes (`ALX_ERR_BLOB_MISMATCH`, `reason:
+  'length'`; the session aborted, the copy taken away). The leases are checked at every chunk. Where either side
+  keeps a blob whole it is read and put whole, as before. The bytes are not hashed again. Budgets, by measure:
+  `/engines` 12.15 → 12.3 KB (12.288; 179 B), `/encryption` 11.05 → 11.2 (11.169; 160 B) and `/dump` 8 → 8.15
+  (8.117; 170 B), which carry the copy, and `/all` 194.3 → 194.5 (194.461; 165 B).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A
