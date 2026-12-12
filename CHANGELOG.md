@@ -159,6 +159,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `TypeError`; the list the digests alone), keeps the engine's name, and removes the store's blobs before the
   engine's database. `memoryBlobs()` is the store in memory; `Blobs`, `BlobStore` and `BlobsEngine` are the types.
   The door of every store moved from `src/blobs.js` to `src/blobs/door.js`.
+- **A blobs store may pass a blob on in pieces: the stream members of the contract.** Beside the whole `get` and
+  `put`, a keyspace has `maxBytes`, `size(digest)`, `read(digest, { start, end })` → `{ size, chunks }`,
+  `write({ digest, length })` → a session (`write(chunk)`, `commit(digest)`, `abort()`) and `collect({ olderThan })`
+  — all of them or none (`BlobRange`, `BlobReading`, `BlobSession` in the types). Nothing of a session is seen
+  until its commit, an abort leaves no trace, and a store never hashes: whoever writes a stream counts and hashes
+  it and commits only what matches. This is the contract alone; the stores and the paths that stream follow it.
 - **The attachments' bytes in S3: `@alexify/syncom/s3`.** `s3Blobs({ client, sdk, bucket, prefix, input })` is a
   blobs store over a bucket, for `blobsEngine(engine, store)` — MongoDB for the records and S3 for the files is
   `blobsEngine(mongoEngine({ client }), s3Blobs({ … }))`. The service is asked through an AWS SDK v3 client the

@@ -1,6 +1,16 @@
 import { expectAssignable, expectError, expectType } from 'tsd';
 import { blobsEngine, memoryBlobs, isBlobStore } from '../src/blobs/blobs.js';
-import type { Blobs, BlobStore, BlobStoreDb, BlobsEngine, MemoryBlobs, Engine } from '../src/blobs/blobs.js';
+import type {
+  Blobs,
+  BlobRange,
+  BlobReading,
+  BlobSession,
+  BlobStore,
+  BlobStoreDb,
+  BlobsEngine,
+  MemoryBlobs,
+  Engine,
+} from '../src/blobs/blobs.js';
 import { memoryEngine } from '../src/memory/memory.js';
 import { createDatabase } from '../index.js';
 import type { EngineDb } from '../index.js';
@@ -32,6 +42,29 @@ expectType<Promise<void>>(keyspace.put('a'.repeat(64), new Uint8Array(1)));
 expectType<Promise<void>>(keyspace.remove('a'.repeat(64)));
 declare const opened: EngineDb;
 expectType<Blobs | undefined>(opened.blobs);
+
+// The stream members are a keyspace's or not: each is asked for before it is called.
+expectType<number | undefined>(keyspace.maxBytes);
+expectType<Blobs['size']>(keyspace.size);
+declare const streaming: Required<Blobs>;
+expectType<number>(streaming.maxBytes);
+expectType<Promise<number | null>>(streaming.size('a'.repeat(64)));
+expectType<Promise<BlobReading | null>>(streaming.read('a'.repeat(64)));
+const range: BlobRange = { start: 1, end: 5 };
+const reading = await streaming.read('a'.repeat(64), range);
+if (reading !== null) {
+  expectType<number>(reading.size);
+  expectType<AsyncIterable<Uint8Array>>(reading.chunks);
+}
+const session = await streaming.write({ digest: 'a'.repeat(64), length: 3 });
+expectType<BlobSession>(session);
+expectType<BlobSession>(await streaming.write());
+expectType<Promise<void>>(session.write(new Uint8Array(3)));
+expectType<Promise<void>>(session.commit('a'.repeat(64)));
+expectType<Promise<void>>(session.abort());
+expectType<Promise<number>>(streaming.collect({ olderThan: 0 }));
+expectError(streaming.read('a'.repeat(64), { from: 1 }));
+expectError(session.write('text'));
 
 // A store of one's own: the three members, a keyspace that may close.
 const mine: BlobStore = {

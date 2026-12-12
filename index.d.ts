@@ -128,9 +128,37 @@ export interface EngineLease {
   subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
 }
 
+/** The bounds of a blob's read, a slice's: `start` 0 and `end` the blob's size by default, in whole bytes. */
+export interface BlobRange {
+  start?: number;
+  end?: number;
+}
+
+/** What a blob's `read` answers: the size of the WHOLE blob, and the bytes of the range as they come. */
+export interface BlobReading {
+  readonly size: number;
+  /** Each chunk the reader's own. */
+  readonly chunks: AsyncIterable<Uint8Array>;
+}
+
+/**
+ * A blob being written in pieces. No reader sees any of it until `commit(digest)` names it, whole; `abort()` leaves
+ * no trace. A call on a session that was committed or aborted is a `TypeError`.
+ */
+export interface BlobSession {
+  /** The chunk is the caller's again once this resolved. */
+  write(chunk: Uint8Array): Promise<void>;
+  commit(digest: string): Promise<void>;
+  abort(): Promise<void>;
+}
+
 /**
  * The blobs of one database — attachments' bytes by their SHA-256 (hex): a copy in, a copy out. An engine's own
  * (`EngineDb.blobs`), or a keyspace of a store of their own (`@alexify/syncom/blobs`).
+ *
+ * `maxBytes`, `size`, `read`, `write` and `collect` are the stream members: a keyspace has all of them or none, and
+ * one that has them passes a blob on without holding it whole. A keyspace never hashes what it is given — under
+ * encryption at rest it holds ciphertext — so whoever writes a stream checks it against its digest.
  */
 export interface Blobs {
   get(digest: string): Promise<Uint8Array | null>;
@@ -141,6 +169,16 @@ export interface Blobs {
   put(digest: string, bytes: Uint8Array): Promise<void>;
   /** A digest that is not there is removed already. */
   remove(digest: string): Promise<void>;
+  /** How large one blob may be through `write`, in bytes. */
+  readonly maxBytes?: number;
+  /** The blob's bytes, or `null` where it is not there. */
+  size?(digest: string): Promise<number | null>;
+  /** The bytes of `[start, end)`, or `null` where the blob is not there: an end past the size is the size. */
+  read?(digest: string, range?: BlobRange): Promise<BlobReading | null>;
+  /** A session; `digest` and `length` say what is coming where the writer knows. */
+  write?(options?: { digest?: string; length?: number }): Promise<BlobSession>;
+  /** Takes away the sessions nobody finished that began more than `olderThan` ms ago (a day by default); how many. */
+  collect?(options?: { olderThan?: number }): Promise<number>;
 }
 
 /** A database as an engine opens it: a set of stores over one `path`. */

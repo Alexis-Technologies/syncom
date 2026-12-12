@@ -163,6 +163,27 @@ Attachments' bytes by their SHA-256: `get(digest)` → a `Uint8Array` or `null`,
 bytes the at-rest seal adds; past it, `ALX_ERR_BLOB_TOO_LARGE`. Blobs are outside the write set: a blob is written
 before the record names it, and the same bytes are the same blob.
 
+#### The stream members
+
+A store may also pass a blob on in pieces. It then has all of these members, or none of them:
+
+| Member | Contract |
+| --- | --- |
+| `maxBytes` | How large one blob may be through `write`: a positive safe integer |
+| `size(digest)` | The blob's bytes, or `null` where it is not there |
+| `read(digest, { start, end }?)` | `{ size, chunks }`, or `null` where the blob is not there. `size` is the whole blob's; `chunks` is an async iterable of `Uint8Array`s, each the reader's own, over `[start, end)`. The bounds are a slice's: `start` is 0 and `end` the size by default, an end past the size is the size, a start past it reads nothing. Bounds that are no whole bytes, or an end before the start, are a `TypeError` |
+| `write({ digest, length }?)` | A session: `write(chunk)`, `commit(digest)`, `abort()`. `digest` and `length` say what is coming where the writer knows it |
+| `collect({ olderThan }?)` | Takes away the sessions nobody finished that began more than `olderThan` milliseconds ago (a day by default) and resolves to how many |
+
+Nothing a session wrote is seen by `has`, `list`, `size`, `read` or `get` until `commit(digest)` names it, whole.
+`abort()` leaves no trace. A chunk is the caller's again when `write` resolved, and a call on a session that was
+committed or aborted is a `TypeError`. Two sessions may commit the same digest: neither fails and the blob is there
+once. A session past `maxBytes` rejects with `ALX_ERR_BLOB_TOO_LARGE`.
+
+A store never hashes what it is given: under encryption at rest it holds ciphertext, and a digest names the plain
+bytes. Whoever writes a stream counts and hashes it on the way and commits only what matches. A store with the
+whole members alone is read and written whole, one blob in memory at a time, within `MAX_STORED_BYTES`.
+
 #### A store of their own
 
 `blobsEngine(engine, store)` from `@alexify/syncom/blobs` answers the engine contract with `blobs` kept in `store`

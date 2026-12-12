@@ -1,0 +1,270 @@
+'use strict';
+
+// The stream members of a blobs keyspace (src/blobs/stream.js) and the checked pipe into one (src/blobs/pipe.js):
+// the contract suite over `streamed()` of a store that has the whole members alone, what makes a keyspace one that
+// streams, and every answer of `keep` — with nothing left behind by a stream that was not kept.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { streamed, hasStreams, rangeOf } = require('../src/blobs/stream.js');
+const { keep } = require('../src/blobs/pipe.js');
+const { memoryBlobs } = require('../src/blobs/memory.js');
+const { MAX_STORED_BYTES } = require('../src/blobs/door.js');
+const { runBlobStreamTests, bytesOf } = require('./suites/blobs.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
+
+let n = 0;
+const whole = async () => await memoryBlobs().open(`/stream-${++n}`);
+const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const PARTS = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5]), new Uint8Array([6])];
+const BYTES = new Uint8Array([1, 2, 3, 4, 5, 6]);
+const DIGEST = sha(BYTES);
+// A stream that tells how far it was read and whether it was let go of.
+const source = (parts, { fail = null } = {}) => {
+  const seen = { pulled: 0, released: false };
+  const chunks = (async function* stream() {
+    try {
+      for (const part of parts) {
+        seen.pulled++;
+        yield part;
+      }
+      if (fail !== null) throw fail;
+    } finally {
+      seen.released = true;
+    }
+  })();
+  return { chunks, seen };
+};
+// A streaming keyspace that fails where it is told to, and counts what its sessions did.
+const failing = async ({ open = null, write = null, commit = null, maxBytes = null } = {}) => {
+  const inner = streamed(await whole());
+  const seen = { aborted: 0, writes: 0 };
+  const blobs = {
+    ...inner,
+    maxBytes: maxBytes ?? inner.maxBytes,
+    async write(options) {
+      if (open !== null) throw open;
+      const session = await inner.write(options);
+      return {
+        async write(chunk) {
+          if (write !== null && ++seen.writes === write.at) throw write.error;
+          return session.write(chunk);
+        },
+        async commit(digest) {
+          if (commit !== null) throw commit;
+          return session.commit(digest);
+        },
+        async abort() {
+          seen.aborted++;
+          return session.abort();
+        },
+      };
+    },
+  };
+  return { blobs, seen };
+};
+
+describe('the stream members of a blobs keyspace', () => {
+  describe('the contract over streamed() of a store that has the whole members alone', () => {
+    runBlobStreamTests({ open: async () => streamed(await whole()) });
+  });
+
+  it('should tell a keyspace that streams by every stream member together, and refuse a part of them', async () => {
+    const plain = await whole();
+    assert.strictEqual(hasStreams(plain), false);
+    const view = streamed(plain);
+    assert.strictEqual(hasStreams(view), true);
+    assert.strictEqual(streamed(view), view, 'a keyspace that streams is handed back as it is');
+    assert.strictEqual(view.maxBytes, MAX_STORED_BYTES);
+    assert.ok(Object.isFrozen(view));
+    for (const lacking of ['size', 'read', 'write', 'collect']) {
+      assert.throws(() => hasStreams({ ...view, [lacking]: undefined }, 'here'), {
+        ...INVALID_ARGUMENT,
+        message: /^here: size, read, write, collect and maxBytes come together/,
+      });
+    }
+    for (const maxBytes of [undefined, 0, -1, 1.5, Infinity, '64']) {
+      assert.throws(() => hasStreams({ ...view, maxBytes }), INVALID_ARGUMENT, String(maxBytes));
+    }
+    assert.throws(() => hasStreams({ ...plain, maxBytes: 5 }), INVALID_ARGUMENT, 'a cap alone is a part too');
+    // A store's own close() is the view's.
+    let closed = 0;
+    const closing = streamed({ ...plain, close: async () => void closed++ });
+    await closing.close();
+    assert.strictEqual(closed, 1);
+    assert.strictEqual(view.close, undefined);
+  });
+
+  it('should read a range as a slice’s bounds', () => {
+    assert.deepStrictEqual(rangeOf(undefined, 10, 'r'), [0, 10]);
+    assert.deepStrictEqual(rangeOf({ start: 3 }, 10, 'r'), [3, 10]);
+    assert.deepStrictEqual(rangeOf({ end: 4 }, 10, 'r'), [0, 4]);
+    assert.deepStrictEqual(rangeOf({ start: 12, end: 20 }, 10, 'r'), [10, 10]);
+    assert.deepStrictEqual(rangeOf({ start: 0, end: 0 }, 0, 'r'), [0, 0]);
+    assert.throws(() => rangeOf({ start: 5, end: 4 }, 10, 'here'), { ...INVALID_ARGUMENT, message: /^here: a range/ });
+  });
+
+  it('should refuse more bytes than a whole store takes for one blob, in the session', async () => {
+    const view = streamed(await whole());
+    const session = await view.write();
+    const half = new Uint8Array(MAX_STORED_BYTES / 2);
+    await session.write(half);
+    await session.write(half);
+    await assert.rejects(() => session.write(new Uint8Array(1)), {
+      name: 'DataError',
+      code: 'ALX_ERR_BLOB_TOO_LARGE',
+      details: { length: MAX_STORED_BYTES + 1, max: MAX_STORED_BYTES },
+    });
+    await session.abort();
+    assert.deepStrictEqual(await view.list(), []);
+  });
+});
+
+describe('keep(): a stream into a keyspace, kept only if it is what it was said to be', () => {
+  it('should keep a stream under its digest: the one given, or the one its bytes have', async () => {
+    const blobs = streamed(await whole());
+    const given = source(PARTS);
+    assert.deepStrictEqual(await keep(blobs, given.chunks, { digest: DIGEST, length: 6 }), {
+      outcome: 'kept',
+      size: 6,
+      digest: DIGEST,
+    });
+    assert.deepStrictEqual(await bytesOf(await blobs.read(DIGEST)), [...BYTES]);
+    // No digest said, no length said: the bytes name themselves. An array is a stream too.
+    const other = [new Uint8Array([7, 7]), new Uint8Array([8])];
+    const named = await keep(blobs, other);
+    assert.deepStrictEqual(named, { outcome: 'kept', size: 3, digest: sha(new Uint8Array([7, 7, 8])) });
+    assert.deepStrictEqual(await blobs.list(), [DIGEST, named.digest].sort());
+    // A keyspace with the whole members alone is given the stream ones.
+    const plain = await whole();
+    assert.strictEqual((await keep(plain, PARTS, { digest: DIGEST })).outcome, 'kept');
+    assert.deepStrictEqual([...(await plain.get(DIGEST))], [...BYTES]);
+    // A blob of no bytes.
+    const empty = await keep(plain, [], { length: 0 });
+    assert.deepStrictEqual(empty, { outcome: 'kept', size: 0, digest: sha(new Uint8Array(0)) });
+  });
+
+  it('should keep nothing of a stream that is short, long or not the digest’s, and let go of it', async () => {
+    const { blobs, seen } = await failing();
+    const short = source(PARTS);
+    assert.deepStrictEqual(await keep(blobs, short.chunks, { digest: DIGEST, length: 7 }), {
+      outcome: 'short',
+      size: 6,
+    });
+    // Past the length said: stopped at the chunk that crossed it, the rest never read.
+    const long = source(PARTS);
+    assert.deepStrictEqual(await keep(blobs, long.chunks, { digest: DIGEST, length: 4 }), {
+      outcome: 'long',
+      size: 5,
+      limit: 4,
+    });
+    assert.strictEqual(long.seen.pulled, 2);
+    assert.strictEqual(long.seen.released, true);
+    const wrong = source(PARTS);
+    assert.deepStrictEqual(await keep(blobs, wrong.chunks, { digest: 'f'.repeat(64), length: 6 }), {
+      outcome: 'mismatch',
+      size: 6,
+      actual: DIGEST,
+    });
+    assert.strictEqual(seen.aborted, 3, 'every one of them aborted its session');
+    assert.deepStrictEqual(await blobs.list(), []);
+    assert.strictEqual(await blobs.has(DIGEST), false);
+  });
+
+  it('should hold a stream to what the keyspace takes for one blob, whatever length was said', async () => {
+    const { blobs, seen } = await failing({ maxBytes: 4 });
+    assert.deepStrictEqual(await keep(blobs, source(PARTS).chunks), { outcome: 'long', size: 5, limit: 4 });
+    assert.deepStrictEqual(await keep(blobs, source(PARTS).chunks, { length: 6 }), {
+      outcome: 'long',
+      size: 5,
+      limit: 4,
+    });
+    assert.strictEqual(seen.aborted, 2);
+    assert.strictEqual((await keep(blobs, [new Uint8Array(4)])).outcome, 'kept');
+  });
+
+  it('should tell a stream that failed from bytes that are wrong, and a store that failed from both', async () => {
+    const broken = Object.assign(new Error('the reader let go'), { code: 499 });
+    const stalled = await failing();
+    const cut = source(PARTS.slice(0, 2), { fail: broken });
+    assert.deepStrictEqual(await keep(stalled.blobs, cut.chunks, { digest: DIGEST, length: 6 }), {
+      outcome: 'stalled',
+      size: 5,
+      error: broken,
+    });
+    assert.strictEqual(stalled.seen.aborted, 1);
+    assert.deepStrictEqual(await stalled.blobs.list(), []);
+
+    const down = new Error('the bucket is down');
+    const atOpen = await failing({ open: down });
+    const unread = source(PARTS);
+    assert.deepStrictEqual(await keep(atOpen.blobs, unread.chunks, { digest: DIGEST }), {
+      outcome: 'store',
+      size: 0,
+      error: down,
+    });
+    assert.strictEqual(unread.seen.pulled, 0, 'no session, no chunk read');
+
+    const atWrite = await failing({ write: { at: 2, error: down } });
+    const half = source(PARTS);
+    assert.deepStrictEqual(await keep(atWrite.blobs, half.chunks, { digest: DIGEST }), {
+      outcome: 'store',
+      size: 5,
+      error: down,
+    });
+    assert.strictEqual(half.seen.released, true);
+    assert.strictEqual(atWrite.seen.aborted, 1);
+
+    const atCommit = await failing({ commit: down });
+    assert.deepStrictEqual(await keep(atCommit.blobs, source(PARTS).chunks, { digest: DIGEST }), {
+      outcome: 'store',
+      size: 6,
+      error: down,
+    });
+    assert.strictEqual(atCommit.seen.aborted, 1);
+    assert.deepStrictEqual(await atCommit.blobs.list(), []);
+  });
+
+  it('should read a chunk only when the one before it was written: the store holds the stream back', async () => {
+    const inner = streamed(await whole());
+    // Each write waits at a gate; the test hears a write arrive, looks, and opens its gate.
+    const gates = [];
+    let onGate = null;
+    let writes = 0;
+    const slow = {
+      ...inner,
+      async write(options) {
+        const session = await inner.write(options);
+        return {
+          ...session,
+          async write(chunk) {
+            writes++;
+            await new Promise((resolve) => {
+              gates.push(resolve);
+              onGate?.();
+            });
+            return session.write(chunk);
+          },
+        };
+      },
+    };
+    const nextGate = () =>
+      gates.length > 0
+        ? Promise.resolve(gates.shift())
+        : new Promise((resolve) => {
+            onGate = () => resolve(gates.shift());
+          });
+    const many = [];
+    for (let i = 0; i < 6; i++) many.push(new Uint8Array([i]));
+    const stream = source(many);
+    const done = keep(slow, stream.chunks);
+    for (let passed = 1; passed <= 6; passed++) {
+      const pass = await nextGate();
+      assert.strictEqual(writes, passed);
+      assert.strictEqual(stream.seen.pulled, passed, 'no chunk read ahead of the store');
+      pass();
+    }
+    assert.strictEqual((await done).outcome, 'kept');
+  });
+});

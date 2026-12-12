@@ -18,6 +18,12 @@ src/blobs/engine.js       blobsEngine(engine, store): the engine contract with `
                           `capabilities.blobs` true, the engine's name kept, remove(path) the store's first —
                           requires engine.js, door.js, store.js, argument-errors.js only
 src/blobs/memory.js       memoryBlobs(): the store in memory, a Map of digests to bytes a path; `paths`, `size(path)` — no requires
+src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams), a read's
+                          range as a slice's bounds (rangeOf), and streamed(blobs): the same members over a keyspace that has the whole
+                          ones alone — requires door.js and argument-errors.js only
+src/blobs/pipe.js         keep(blobs, chunks, { digest, length }): a stream counted, hashed and written into a session, committed only
+                          if it is what it was said to be; kept | short | long | mismatch | stalled | store, never a throw — requires
+                          stream.js and crypto/hasher.js only
 ```
 
 ## Rules
@@ -56,6 +62,19 @@ src/blobs/memory.js       memoryBlobs(): the store in memory, a Map of digests t
   wrapper do. A member added to the engine contract is added in all three, or a wrapped database loses it silently.
   The engine's own blobs store, where it has one, is left unread: what it held before the wrapper is not the wrapped
   database's, and a move is a copy (`copyEngine`: both ends through the contract).
+- **A keyspace streams with all of the stream members or with none**, and `streamed(db.blobs)` is what a reader or a
+  writer of a stream asks: the keyspace's own members where it has them, else the same over its whole `get` and
+  `put` (a session gathers and puts at the commit, so the cap and the memory stay a whole blob's). A session shows
+  NOTHING until its commit — not to `has`, `list`, `read`, `size` or `get` — and an abort leaves nothing: a host
+  serves a blob by `has`, and a half of one served would be bytes that hash to nothing. A read's range is a slice's
+  bounds and never fails for being past the end; the size it tells is the whole blob's.
+- **A store never hashes, so one writer checks: `keep`.** Under the at-rest wrapper a keyspace holds ciphertext, and
+  a digest names the plain bytes — the check cannot be a store's. Every stream into a keyspace goes through `keep`
+  (src/blobs/pipe.js), which answers what happened instead of throwing, because the answers part ways at every
+  caller: `short`, `long` and `mismatch` are a word on the BYTES (a peer is refused for good), `stalled` is the
+  stream's own failure and `store` the keyspace's (asked again) — telling a broken stream as wrong bytes dropped an
+  upload for good, the other way round retried a forgery for ever. Whatever is not `kept` is aborted, and the
+  stream let go of. A chunk is read only when the one before it was written: the store holds the sender back.
 - **Nothing outside this zone requires the contract's checks to tell a store.** `atRest(store)` of the encryption
   subpath tells a store from a backend by its `open` and checks its `name` and `remove` by hand
   (src/encryption/encryption.js `atRestStore`): the encryption block is one of `/all`'s, and a require of this zone
