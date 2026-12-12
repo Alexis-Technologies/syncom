@@ -7,6 +7,7 @@ import type {
   AttachmentSweep,
   Attachment,
   AttachmentReading,
+  AttachmentLink,
   AttachmentSource,
   AttachmentPutOptions,
   Collection,
@@ -185,7 +186,7 @@ export interface SharedCollection<R = RecordData, I = R> {
 /**
  * The attachments of the shared database: `put` from either role (the bytes into the shared store by the instance
  * that has them — in pieces where they come in pieces, never over the channel), `get` and `stream` fetching through
- * the leader.
+ * the leader, `url` the leader's.
  */
 export interface SharedAttachments {
   put(id: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
@@ -195,6 +196,8 @@ export interface SharedAttachments {
     name: string,
     options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
   ): Promise<AttachmentReading | null>;
+  /** A URL to the attachment for a reader, got by the leader: signed by its store or by a host it dials. */
+  url(id: string, name: string, options?: { expires?: number }): Promise<AttachmentLink | null>;
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
   remove(id: string, name: string): Promise<void>;
@@ -308,7 +311,7 @@ export const SharedLocal: { readonly prototype: SharedLocal };
 /**
  * The writers a follower forwards; the writers a recorded transaction may call; the readers the facade answers; a
  * collection's writers forwarded; every procedure `serve()` mounts (the writers, `transact`, `collection`, `local`,
- * `fetchBlob`) — what a SharedWorker's router names.
+ * `fetchBlob`, `blobUrl`) — what a SharedWorker's router names.
  */
 export const MUTATORS: readonly string[];
 export const TX_WRITERS: readonly string[];

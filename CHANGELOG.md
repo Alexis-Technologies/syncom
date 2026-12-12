@@ -1585,6 +1585,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
   The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
   → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
+- **`db.attachments.url()`: a link to an attachment for a reader.** `{ url, expires, public }`, or null where the
+  record names none: a URL to hand to an `<img>`, a player or a download, good for `expires` seconds. It moves no
+  byte. The node's own blobs store signs it where it signs URLs and holds the blob (`s3Blobs({ presigner })`, a
+  read-only database included: 60 seconds by default, a week at most); otherwise a host this node dials does
+  (`sync.blobLink()`, `syncom/blob` with `link: true`) — only for a peer that may read the blob, only under
+  `unit({ direct })`, for the time asked within its `direct.maxExpires` (403 `NO_LINKS`, 400 `BAD_EXPIRES`, 503
+  `SIGN_FAILED`); in a follower tab the leader gets it (`blobUrl`). Nobody signs: the new
+  `ALX_ERR_BLOB_URL_UNAVAILABLE`. The response says the register's type and the encoding of a compressed attachment,
+  with two things a register does not decide: a type that is no media type is answered as
+  `application/octet-stream`, and anything but a raster image, audio or video is a download, never shown in the
+  page that links to it. A URL a host answered is handed on only where it is `https:` or of an origin of
+  `sync.direct.origins`. Nothing checks the bytes behind a link, and it cannot be taken back before it ends.
+  Budgets, by measure: `/sync` 41.5 → 42.3 KB (42.265; 807 B), `/all` 198.15 → 199 (198.966; 848 B), `/attachments`
+  9.05 → 9.55 (9.510; 478 B), `/shared` 9.25 → 9.3 (9.284; 45 B).
 - **A blob goes up to a URL its host signed, and the host checks that it did.** Under `sync.direct` a dialer's
   `syncom/blobPut` probe says `direct: true`; a host under `unit({ direct })` answers `put: { url, method, headers,
   expires }` — signed by its store for exactly the size said and the digest's bytes, after the door of every

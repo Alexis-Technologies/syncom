@@ -742,6 +742,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_BLOB_NOT_FOUND'
   | 'ALX_ERR_BLOB_UPLOAD_FAILED'
   | 'ALX_ERR_DIRECT_FAILED'
+  | 'ALX_ERR_BLOB_URL_UNAVAILABLE'
   | 'ALX_ERR_BLOB_MISMATCH'
   | 'ALX_ERR_ATTACHMENT_INVALID'
   | 'ALX_ERR_FOLLOW_LOST'
@@ -3390,6 +3391,17 @@ export interface AttachmentPutOptions {
   onProgress?: ((progress: AttachmentProgress) => void) | null;
 }
 
+/**
+ * A URL to an attachment's bytes for a reader without this database (`db.attachments.url()`): good until `expires`,
+ * a time in milliseconds — null for a URL that does not end — and `public` where anyone may read it without a
+ * signature.
+ */
+export interface AttachmentLink {
+  url: string;
+  expires: number | null;
+  public: boolean;
+}
+
 /** `db.attachments` — the `attachments` plugin's. */
 export interface AttachmentStore {
   /**
@@ -3415,6 +3427,15 @@ export interface AttachmentStore {
     name: string,
     options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
   ): Promise<AttachmentReading | null>;
+  /**
+   * A URL to the attachment's bytes, to hand to whoever reads them without this database — an `<img>`, a player, a
+   * download — or null where the record names none. Signed by this node's blobs store where it signs URLs and holds
+   * the bytes (`s3Blobs({ presigner })`), else by a host this node dials that answers them (`unit({ direct })`);
+   * `ALX_ERR_BLOB_URL_UNAVAILABLE` where nobody does. `expires` is how many seconds it is good for: a minute by
+   * default and a week at most here; a host's own default and at most its `maxExpires` there. The response says the
+   * register's type and is a download for a type a browser may not show. Nothing checks the bytes behind a URL.
+   */
+  url(id: string, name: string, options?: { expires?: number }): Promise<AttachmentLink | null>;
   /** Whether this node holds the bytes of the attachment named. */
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;

@@ -5,6 +5,7 @@ import type {
   AttachmentEntry,
   AttachmentProgress,
   AttachmentReading,
+  AttachmentLink,
   AttachmentSource,
   AttachmentSweep,
   AttachmentStats,
@@ -58,6 +59,15 @@ if (reading !== null) {
   expectType<AsyncIterable<Uint8Array>>(reading.bytes);
 }
 await db.attachments.get('t1', 'notes.txt', { signal: controller.signal });
+const link = await db.attachments.url('t1', 'film.mp4', { expires: 300 });
+expectType<AttachmentLink | null>(link);
+if (link !== null) {
+  expectType<string>(link.url);
+  expectType<number | null>(link.expires);
+  expectType<boolean>(link.public);
+}
+expectError(db.attachments.url('t1', 'film.mp4', { expires: '300' }));
+expectError(db.attachments.url('t1'));
 const kept = await db.attachments.store('a', new Uint8Array(1), { before: async (digest) => void digest });
 expectType<{ entry: AttachmentEntry; field: string; stored: number }>(kept);
 expectType<'_attachments'>(FIELD);

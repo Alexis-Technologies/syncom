@@ -32,6 +32,8 @@ src/blobs/pipe.js         keep(blobs, chunks, { digest, length, before }): a str
                           only if it is what it was said to be; kept | short | long | mismatch | stalled | store, never a throw;
                           `before(digest)` awaited ahead of the commit (a put that a sweep may not overtake) — requires
                           stream.js and crypto/hasher.js only
+src/blobs/response.js     responseOf(entry): what a URL to an attachment says of its response — the register's type where it is a
+                          media type, its encoding, a download for all but a raster image, sound and video — no requires
 ```
 
 ## Rules

@@ -378,6 +378,17 @@ export interface SyncManager {
    */
   fetchBlob(digest: string, named?: { id: string; name: string }): Promise<{ size: number; via: string }>;
   /**
+   * A URL to a blob for a reader, asked of the connected peers (`syncom/blob` with `link: true`): the first host
+   * that answers URLs (`unit({ direct })`) signs one, good for `expires` seconds — its own default where none is
+   * asked, its `maxExpires` at most. `expires` in the answer is the time it ends, in milliseconds; `via` the url of
+   * the peer that signed. The URL is held to what one may be (`https:`, or an origin of `sync.direct.origins`);
+   * nothing checks the bytes behind it. `ALX_ERR_BLOB_URL_UNAVAILABLE` (`digest`, `asked`, `cause`) where none signs.
+   */
+  blobLink(
+    digest: string,
+    options?: { id?: string; name?: string; expires?: number },
+  ): Promise<{ url: string; expires: number | null; public: boolean; size: number; type: string; via: string }>;
+  /**
    * The bytes of a blob asked of the connected peers by digest, whole (64 MiB at most), checked and kept in this
    * node's blobs store where it has one; `ALX_ERR_BLOB_NOT_FOUND` where none holds them.
    */

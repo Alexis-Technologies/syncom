@@ -9,6 +9,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
 const syncom = require('../src/all/all.js');
 const { idbEngine } = require('../src/idb/idb.js');
@@ -32,6 +33,9 @@ const { createState } = require('../src/state/state.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { createLeaderPort, createBroadcastChannels } = require('./utils/fake-port.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { createPresignStore } = require('./utils/presign-store.js');
+const { blobsEngine } = require('../src/blobs/blobs.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const schema = { entities: { Task: {} } };
@@ -316,7 +320,7 @@ describe('Shared database', () => {
     assert.deepStrictEqual(Object.keys(a.serve()).sort(), [...PROCEDURES].sort());
     assert.deepStrictEqual(
       [...PROCEDURES].sort(),
-      [...MUTATORS, 'transact', 'collection', 'local', 'fetchBlob'].sort(),
+      [...MUTATORS, 'transact', 'collection', 'local', 'fetchBlob', 'blobUrl'].sort(),
     );
     // A follower's live document hears the leader's writes (a follower raises no transaction event: no observe).
     const doc = b.document(id);
@@ -674,6 +678,58 @@ describe('Shared database', () => {
       crossed.map(([method]) => method),
       ['fetchBlob'],
     );
+  });
+
+  it('should hand a follower the URL to an attachment that its leader got: signed by the leader’s store, or refused as the leader was', async (t2) => {
+    const signing = await createPresignStore(t2);
+    const plugins = [attachments()];
+    const { open, port } = profile(t2, { engine: blobsEngine(syncom.memoryEngine(), signing.store), path: 'links' });
+    const a = await open({ plugins });
+    const crossed = [];
+    const watched = async (info) => {
+      const channel = await port.dial(info);
+      return {
+        call: (method, payload) => {
+          crossed.push([method, payload.args]);
+          return channel.call(method, payload);
+        },
+        close: () => channel.close?.(),
+      };
+    };
+    const b = await open({ plugins, channel: watched });
+    assert.strictEqual(b.leader, false);
+    const id = await a.insert({ $type: 'Task', title: 'with a photo' });
+    const photo = new Uint8Array(300).map((unused, index) => index % 251);
+    const entry = await a.attachments.put(id, 'photo.png', photo, { type: 'image/png' });
+    await waitUntil(async () => (await b.get(id))?._attachments !== undefined);
+    crossed.length = 0;
+    const link = await b.attachments.url(id, 'photo.png', { expires: 30 });
+    assert.deepStrictEqual(crossed, [['blobUrl', [id, 'photo.png', { expires: 30 }]]]);
+    assert.deepStrictEqual([link.public, Math.abs(link.expires - Date.now() - 30_000) < 5000], [false, true]);
+    const response = await fetch(link.url);
+    assert.deepStrictEqual([response.status, response.headers.get('content-type')], [200, 'image/png']);
+    const digest = crypto
+      .createHash('sha256')
+      .update(new Uint8Array(await response.arrayBuffer()))
+      .digest('hex');
+    assert.strictEqual(digest, entry.digest);
+    // The leader's own is the same call without the channel.
+    crossed.length = 0;
+    assert.strictEqual(typeof (await a.attachments.url(id, 'photo.png')).url, 'string');
+    assert.deepStrictEqual(crossed, []);
+    // What the leader answers or refuses is the follower's answer: no such attachment, a time that is none, no signer.
+    assert.strictEqual(await b.attachments.url(id, 'no-such.png'), null);
+    assert.strictEqual(typeof (await b.attachments.url(id, 'photo.png', null)).url, 'string', 'no options at all');
+    await assert.rejects(b.attachments.url(id, 'photo.png', { expires: 0 }), INVALID_ARGUMENT);
+    await a.transact(async (tx) =>
+      tx.update(id, { '_attachments/elsewhere': { digest: 'd'.repeat(64), type: 'x', length: 2 } }),
+    );
+    await waitUntil(async () => (await b.get(id))?._attachments?.elsewhere !== undefined);
+    await assert.rejects(b.attachments.url(id, 'elsewhere'), {
+      code: 'ALX_ERR_BLOB_URL_UNAVAILABLE',
+      digest: 'd'.repeat(64),
+      asked: 0,
+    });
   });
 
   it('should write the blob of a follower’s attachments.put into the shared store and forward the register; get fetches through the leader; local.set is forwarded', async (t2) => {

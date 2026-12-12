@@ -24,7 +24,7 @@ const { packOps, unpackOps } = require('./wire.js');
 const { vectorAdvance, vectorMerge, keyScope, opKey } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
-const { normalizeDirect, directGet, directPut } = require('./direct.js');
+const { normalizeDirect, urlOf, directGet, directPut } = require('./direct.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
 const { notify, runHook, normalizeHooks } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
@@ -1902,6 +1902,51 @@ class SyncManager extends Emitter {
     // The same transfer for whoever asks meanwhile; a digest that is none is refused before any is noted.
     if (isDigest(digest)) this.#fetching.set(digest, fetching);
     return fetching;
+  }
+
+  /**
+   * A URL to a blob for a reader — to hand to a browser, a player, another program — asked of the peers this node
+   * dials (`syncom/blob { link: true }`): the first connected host that answers URLs (`unit({ direct })`) signs one,
+   * good for `expires` seconds (its own default where none is asked, its `maxExpires` at most). Resolves to `{
+   * url, expires, public, size, type, via }`: `expires` a time in milliseconds, `via` the url of the peer that
+   * signed. The URL is held to what one may be (`https:`, or an origin of `sync.direct.origins`), and NOTHING
+   * checks the bytes behind it: whoever asks it reads what that host's store holds. None signs:
+   * `ALX_ERR_BLOB_URL_UNAVAILABLE` (`digest`, `asked`, `cause`).
+   */
+  async blobLink(digest, { id, name, expires } = {}) {
+    if (!isDigest(digest)) throw new ArgumentError('blobLink() takes a digest: SHA-256 as hex');
+    if (expires !== undefined && !(Number.isInteger(expires) && expires >= 1)) {
+      throw new ArgumentError('blobLink(digest, { expires }): expires is whole seconds, 1 or more');
+    }
+    const args = { digest, link: true };
+    if (typeof id === 'string' && typeof name === 'string') {
+      args.id = id;
+      args.name = name;
+    }
+    if (expires !== undefined) args.expires = expires;
+    const origins = this.#direct === null ? new Set() : this.#direct.origins;
+    let asked = 0;
+    let cause = null;
+    for (const peer of this.#peers.values()) {
+      if (!peer.connected || peer.link === null) continue;
+      asked++;
+      try {
+        const answer = await peer.link.call('syncom/blob', args);
+        const url = String(urlOf(answer?.url, origins));
+        const { size, type, expires: until } = answer;
+        // A URL that ends says when, as a number; one that does not is a published copy's (null).
+        const ends = typeof until === 'number' ? until : null;
+        return { url, expires: ends, public: answer.public === true, size, type, via: peer.node.url };
+      } catch (error) {
+        cause = error;
+      }
+    }
+    throw new SyncomError(`No connected peer signs a URL to blob ${digest} (${asked} asked)`, {
+      code: 'ALX_ERR_BLOB_URL_UNAVAILABLE',
+      digest,
+      asked,
+      cause,
+    });
   }
 
   /**

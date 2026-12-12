@@ -7,7 +7,7 @@
 // (`greeted`, `ungreet`). Requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js,
 // blobs/door.js only.
 
-const { refuseCall, peerOf, grant } = require('./rules.js');
+const { coded, refuseCall, peerOf, grant } = require('./rules.js');
 const { ATTACHMENTS_FIELD } = require('./protocol.js');
 const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { isInScope } = require('../scope.js');
@@ -16,6 +16,7 @@ const { CURSOR, DB, SOURCE } = require('../symbols.js');
 const { toBase64 } = require('../crypto/pem.js');
 const { streams, pumpLater, collect } = require('./chunks.js');
 const { isDigest } = require('../blobs/door.js');
+const { responseOf } = require('../blobs/response.js');
 const { streamed } = require('../blobs/stream.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -232,28 +233,31 @@ const namedBlobs = (data, out) => {
   }
 };
 
-const blobNamed = async (host, state, digest, id, name) => {
-  if (typeof id !== 'string' || typeof name !== 'string') return false;
+// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door.
+const blobEntry = async (host, state, digest, id, name) => {
+  if (typeof id !== 'string' || typeof name !== 'string') return null;
   const { row, load } = host.storage[SOURCE];
   const held = row(id);
-  if (held === null || held.gone === true || held.encrypted === true) return false;
+  if (held === null || held.gone === true || held.encrypted === true) return null;
   let data = null;
   try {
     data = await load(id);
   } catch {
-    return false;
+    return null;
   }
-  if (data === null) return false;
+  if (data === null) return null;
   const named = data[ATTACHMENTS_FIELD];
   const entry = isPlainObject(named) ? own(named, name) : undefined;
-  if (!isPlainObject(entry) || entry.digest !== digest) return false;
-  if (state.scopes === null) return true;
+  if (!isPlainObject(entry) || entry.digest !== digest) return null;
+  if (state.scopes === null) return entry;
   try {
-    return isInScope(host.scopeOf(id, data), state.scopes);
+    return isInScope(host.scopeOf(id, data), state.scopes) ? entry : null;
   } catch {
-    return false;
+    return null;
   }
 };
+
+const blobNamed = async (host, state, digest, id, name) => (await blobEntry(host, state, digest, id, name)) !== null;
 
 // `{ digest, size, url, expires }`: the blob as a URL its store signed, good until `expires` (a time in
 // milliseconds), or null where the store signs none now — it holds no such blob by its own word, or the signing
@@ -275,6 +279,34 @@ const signedBlob = async (host, digest) => {
   }
 };
 
+// `{ digest, size, type, url, expires, public }`: a URL to the blob for a reader (`db.attachments.url()` on a node
+// that dials this host), signed by the store for `asked` seconds — this host's `direct.expires` where none is
+// asked, `direct.maxExpires` at most — and saying of its response what the register says (src/blobs/response.js: a
+// type a browser may not show is a download). Through the door of the bytes. A host that answers no URLs refuses
+// (403 `NO_LINKS`), as it refuses a time that is none (400 `BAD_EXPIRES`); a store that cannot sign now is 503.
+const linkedBlob = async (host, state, digest, entry, asked, notFound) => {
+  const no = (message, code, reason) => refuseCall(host, 'blob', message, code, reason, state.node);
+  const presign = host.direct !== null && host.direct.get ? host.storage[SOURCE].blobStore()?.presign : undefined;
+  if (presign === undefined) throw no('This host hands out no links', 403, 'NO_LINKS');
+  if (asked !== undefined && !(Number.isInteger(asked) && asked >= 1)) {
+    throw no('expires is whole seconds, 1 or more', 400, 'BAD_EXPIRES');
+  }
+  const seconds = Math.min(asked ?? host.direct.expires, host.direct.maxExpires);
+  const said = responseOf(entry);
+  let there = null;
+  let url = null;
+  try {
+    there = await presign.check(digest);
+    if (there !== null) ({ url } = await presign.get(digest, { expiresIn: seconds, ...said }));
+  } catch (error) {
+    host.logger.warn({ event: 'sync.blob.sign.failed', digest, err: error });
+    throw coded('This host could not sign a link now', 503, 'SIGN_FAILED');
+  }
+  if (there === null) throw notFound();
+  host.otel.recordBlob('served', 'link', 0);
+  return { digest, size: there.size, type: said.type, url, expires: Date.now() + seconds * 1000, public: false };
+};
+
 // What a host answers inline, as base64 in the call's own answer, where the connection carries no stream: a third
 // larger on the wire and one message whole, in this host's memory and the peer's. Past it a blob is served over a
 // binary stream alone (413 `NEEDS_STREAM`): the peer dials a transport that has one.
@@ -290,7 +322,10 @@ const blob = (host) => async (context, args) => {
     throw refuseCall(host, 'blob', 'blob needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST', state.node);
   }
   const notFound = () => refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node);
-  if (host.allow.blob === 'named' && !(await blobNamed(host, state, digest, args.id, args.name))) throw notFound();
+  const entry = await blobEntry(host, state, digest, args.id, args.name);
+  if (host.allow.blob === 'named' && entry === null) throw notFound();
+  // A link for a reader — a URL to hand to a browser, good for as long as was asked within what this host allows.
+  if (args.link === true) return linkedBlob(host, state, digest, entry, args.expires, notFound);
   const store = host.storage[DB]?.blobs;
   // A URL in place of the bytes, where the peer asked for one and this host answers them (`unit({ direct })`): what
   // the store says lies under the digest, then its signature on a read of it — the bytes never pass through here.

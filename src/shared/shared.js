@@ -122,7 +122,7 @@ const BULK = new Set(['bulkInsert', 'bulkUpsert', 'bulkRemove']);
 const COLLECTION_READERS = Object.freeze(['get', 'select', 'count', 'findByIds', 'distinct', 'countBy', 'document']);
 const LOCAL_WRITERS = new Set(['set', 'delete']);
 // Every procedure `serve()` mounts: the writers, the recorded transaction and the three beside them.
-const PROCEDURES = Object.freeze(MUTATORS.concat(['transact', 'collection', 'local', 'fetchBlob']));
+const PROCEDURES = Object.freeze(MUTATORS.concat(['transact', 'collection', 'local', 'fetchBlob', 'blobUrl']));
 
 const DEFAULT_GRACE = 50;
 const DEFAULT_FAILOVER = 10_000;
@@ -205,7 +205,9 @@ const fetchBlob = async (db, params) => {
   const { size } = await db.sync.fetchBlob(digest, { id, name });
   return { length: size };
 };
-const PROCEDURE = Object.freeze({ collection: collectionWrite, local: localWrite, fetchBlob });
+// A URL to an attachment, signed where the leader's store signs or by a host it dials: `[id, name, options]`.
+const blobUrl = (db, params) => db.attachments.url(params[0], params[1], params[2] ?? {});
+const PROCEDURE = Object.freeze({ collection: collectionWrite, local: localWrite, fetchBlob, blobUrl });
 
 // A bulk's verdicts as the wire carried them, the errors made again.
 const revived = (verdicts) => {
@@ -377,6 +379,10 @@ class SharedAttachments {
   stream(id, name, options = {}) {
     if (this.#shared.leader) return this.#attachments.stream(id, name, options);
     return this.#read('stream', id, name, options);
+  }
+  // A URL is the leader's to get: a follower's database signs nothing and dials nobody.
+  url(id, name, options = {}) {
+    return this.#shared[CALL]('blobUrl', [id, name, options]);
   }
   has(id, name) {
     return this.#attachments.has(id, name);
@@ -852,7 +858,7 @@ class Shared extends Emitter {
     return this.#forward(name, args);
   }
 
-  // A procedure beside the writers (`collection`, `local`, `fetchBlob`): run here where this instance leads, forwarded else.
+  // A procedure beside the writers (`collection`, `local`, `fetchBlob`, `blobUrl`): run here where this instance leads, forwarded else.
   async [CALL](name, args) {
     this.#check();
     if (this.#isLeader) return PROCEDURE[name](this.#db, args);

@@ -9,7 +9,8 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
                           remove) over the engine's blobs store and the record's `_attachments/<name>` register; the bytes fetched through
                           sync.fetchBytes (a whole read) or sync.fetchBlob (a stream) where this node lacks them; store() and field() for a
                           follower of /shared; sweep(), the mark-and-sweep over the store (a span); stats() — requires errors.js,
-                          blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js, streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only
+                          blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js, blobs/response.js, streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only;
+                          url(), a link for a reader
 src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob, a ReadableStream, an iterable of chunks as one async
                           iterable), counted (the bytes, the progress, the signal), compressed and inflated (the platform's transforms
                           over chunks), sliced (a range of an inflated stream, held to the register's length) — requires argument-errors.js only
@@ -105,3 +106,20 @@ src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob
   says — and only as far as it says (`inflate(stored, encoding, limit)`, `sliced` for a stream) — so a node without the
   option reads what a node with it wrote, and a register cannot make a node inflate past its own word. Bytes in hand
   go through the same transforms as a stream of one chunk (`wholeOf`): there is one way to compress.
+- **A link is a signature for a reader, and three things about it are not the register's to decide.** `url(id, name, {
+expires })` answers `{ url, expires, public }` and moves no byte: signed HERE where the engine's own store signs
+  and holds the blob — the seam's `blobStore()?.presign`, past the read-only wrapper, so a follower signs as its
+  writer does; `check` first, a URL to nothing is no link — else by a host this node dials
+  (`sync.blobLink` → `syncom/blob { link: true, expires? }` → `linkedBlob` in src/sync/reads.js: through the door
+  of the bytes (`blobEntry`), only under `unit({ direct })` with `get` (403 `NO_LINKS`), the time asked clamped to
+  `direct.maxExpires`, 503 `SIGN_FAILED` where the store cannot sign — there are no bytes to answer instead), and
+  in a follower tab by the leader (`blobUrl`). Nobody: `ALX_ERR_BLOB_URL_UNAVAILABLE`. What the register does not
+  decide is src/blobs/response.js, the one rule for whoever signs: (1) a `type` that is no media type is not said
+  (octet-stream) — it would be a response header of the writer's making; (2) only a raster image, sound and video
+  are SHOWN, everything else is `attachment` — an SVG or an HTML shown under a URL the application handed out is
+  its writer's script in a reader's page; (3) the URL itself, on the dialer, is held to `urlOf` of
+  src/sync/direct.js (`https:` or an origin of `sync.direct.origins`, no user or password) before it is handed on:
+  a host's word must not become a `javascript:` link. The encoding IS said (`Content-Encoding`), so a reader gets
+  the plain bytes of a compressed attachment. Nothing checks the bytes behind a link and nothing takes one back
+  before it ends: say so wherever a link is promised. `expires` in an answer is a time or null (a URL that does not
+  end), `public` true only as `true` — a host's answer is held to that shape (`blobLink`).

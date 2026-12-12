@@ -13,6 +13,7 @@ const syncom = require('../src/all/all.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { normalizeDirect, directGet, directPut } = require('../src/sync/direct.js');
+const { responseOf } = require('../src/blobs/response.js');
 const browserBody = require('../src/sync/direct-body.browser.js');
 const { DB } = require('../src/symbols.js');
 const { MemoryLink } = require('./utils/memory-link.js');
@@ -47,12 +48,13 @@ const hosting = async (t, unitOptions = { direct: true }) => {
   const signing = await createPresignStore(t);
   const warned = [];
   const logger = { info: () => {}, debug: () => {}, error: () => {}, warn: (event) => warned.push(event) };
-  const host = await open(t, blobsEngine(syncom.memoryEngine(), signing.store), { logger });
+  const engine = blobsEngine(syncom.memoryEngine(), signing.store);
+  const host = await open(t, engine, { logger });
   const unit = host.sync.unit({ access: 'public', limits: { bytesPerBlob: Infinity }, ...unitOptions });
-  return { ...signing, host, unit, warned };
+  return { ...signing, host, unit, warned, engine, path: `direct-${n}` };
 };
 // A dialer of `unit`, with the calls its link made; `streams` says whether the link carries binary streams.
-const dialing = async (t, unit, { direct, streams = false, logger = false } = {}) => {
+const dialing = async (t, unit, { direct, streams = false, logger = false, engine = syncom.memoryEngine() } = {}) => {
   const calls = [];
   const links = [];
   const connect = () => {
@@ -67,7 +69,7 @@ const dialing = async (t, unit, { direct, streams = false, logger = false } = {}
   };
   const sync = { connect, autoStart: false };
   if (direct !== undefined) sync.direct = direct;
-  const db = await open(t, syncom.memoryEngine(), { sync, logger });
+  const db = await open(t, engine, { sync, logger });
   await db.sync.addNode({ url: 'mem://host' });
   await db.sync.start();
   await db.sync.awaitInitialReplication();
@@ -673,5 +675,240 @@ describe('a direct transfer', () => {
     const reading = await db.attachments.stream(id, 'a.bin');
     assert.strictEqual(sha(await whole(reading.bytes)), entry.digest);
     assert.deepStrictEqual(asked(), [true, undefined]);
+  });
+  it('should hand out a URL to an attachment for a reader: signed by this node’s store where it signs and holds the bytes, by a host it dials otherwise, for as long as asked within what the host allows', async (t) => {
+    const { host, unit: unused, origin, requests, hazard, warned, engine, path } = await hosting(t);
+    assert.ok(unused);
+    const unit = host.sync.unit({ access: 'public', direct: { expires: 60, maxExpires: 600 } });
+    const id = await host.insert({ title: 'with a photo' });
+    const photo = pattern(5000, 3);
+    const entry = await host.attachments.put(id, 'photo.png', photo, { type: 'image/png' });
+    await host.attachments.put(id, 'page.html', '<script>alert(1)</script>', { type: 'text/html' });
+    const near = (time, seconds) => Math.abs(time - (Date.now() + seconds * 1000)) < 5000;
+    const read = async (url) => {
+      const response = await fetch(url);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return {
+        status: response.status,
+        type: response.headers.get('content-type'),
+        disposition: response.headers.get('content-disposition'),
+        digest: sha(bytes),
+      };
+    };
+    // On the node whose store signs: a minute where nothing is said, the response the register's type.
+    const local = await host.attachments.url(id, 'photo.png');
+    assert.deepStrictEqual([typeof local.url, local.public, near(local.expires, 60)], ['string', false, true]);
+    assert.deepStrictEqual(await read(local.url), {
+      status: 200,
+      type: 'image/png',
+      disposition: null,
+      digest: entry.digest,
+    });
+    assert.ok(near((await host.attachments.url(id, 'photo.png', { expires: 5 })).expires, 5));
+    // What a browser may not show is a download, whatever its register says it is.
+    const page = await read((await host.attachments.url(id, 'page.html')).url);
+    assert.deepStrictEqual([page.status, page.type, page.disposition], [200, 'text/html', 'attachment']);
+    assert.strictEqual(await host.attachments.url(id, 'no-such.png'), null);
+    assert.ok(near((await host.attachments.url(id, 'photo.png', { expires: 604_800 })).expires, 604_800), 'a week');
+    // The rule itself: shown is what cannot run in the page; a type that is no media type is not said at all.
+    const download = (type) => ({ type, disposition: 'attachment' });
+    for (const type of ['image/png', 'image/jpeg', 'image/webp', 'audio/mpeg', 'video/mp4']) {
+      assert.deepStrictEqual(responseOf({ type }), { type });
+    }
+    for (const type of ['image/svg+xml', 'text/html', 'application/pdf', 'text/plain; charset=utf-8', 'IMAGE/PNG']) {
+      assert.deepStrictEqual(responseOf({ type }), download(type));
+    }
+    for (const type of ['x', 'image/png\r\nset-cookie: a=b', 'text/html; <script>', `video/${'a'.repeat(250)}`]) {
+      assert.deepStrictEqual(responseOf({ type }), download('application/octet-stream'));
+    }
+    assert.deepStrictEqual(responseOf({ type: `video/${'a'.repeat(249)}` }), { type: `video/${'a'.repeat(249)}` });
+    assert.deepStrictEqual(responseOf(null), download('application/octet-stream'));
+    assert.deepStrictEqual(responseOf({ type: 'image/png', encoding: 'gzip' }), {
+      type: 'image/png',
+      encoding: 'gzip',
+    });
+    // A compressed attachment says its encoding, so a reader gets the plain bytes.
+    const zipping = await createPresignStore(t);
+    const zipped = await open(t, blobsEngine(syncom.memoryEngine(), zipping.store), {
+      plugins: [attachments({ compression: 'gzip' })],
+    });
+    const zid = await zipped.insert({ title: 'compressed' });
+    const text = 'the same line, again and again. '.repeat(200);
+    const kept = await zipped.attachments.put(zid, 'song.mp3', text, { type: 'audio/mpeg' });
+    assert.strictEqual(kept.encoding, 'gzip');
+    const song = await fetch((await zipped.attachments.url(zid, 'song.mp3')).url);
+    assert.deepStrictEqual(
+      [song.headers.get('content-encoding'), song.headers.get('content-type'), await song.text()],
+      ['gzip', 'audio/mpeg', text],
+    );
+    for (const expires of [0, -1, 1.5, '60', 604_801]) {
+      await assert.rejects(host.attachments.url(id, 'photo.png', { expires }), INVALID_ARGUMENT);
+    }
+    // On a node that dials it: the host signs, for a peer whose record names the blob.
+    const { db, calls } = await dialing(t, unit, { direct: { origins: [origin] } });
+    await waitUntil(async () => (await db.get(id))?._attachments?.['page.html'] !== undefined);
+    assert.strictEqual(await db.attachments.has(id, 'photo.png'), false, 'a link needs none of the bytes here');
+    requests.length = 0;
+    const link = await db.attachments.url(id, 'photo.png');
+    assert.deepStrictEqual(Object.keys(link).sort(), ['expires', 'public', 'url']);
+    assert.deepStrictEqual([link.public, near(link.expires, 60)], [false, true]);
+    assert.deepStrictEqual(
+      calls.filter(([name]) => name === 'syncom/blob'),
+      [['syncom/blob', { digest: entry.digest, link: true, id, name: 'photo.png' }]],
+    );
+    assert.deepStrictEqual(requests, [], 'signed, not fetched');
+    assert.strictEqual((await read(link.url)).digest, entry.digest);
+    assert.strictEqual(await db.attachments.has(id, 'photo.png'), false);
+    assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 30 })).expires, 30));
+    assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 6000 })).expires, 600), 'the host’s most');
+    assert.strictEqual((await read((await db.attachments.url(id, 'page.html')).url)).disposition, 'attachment');
+    // The sync manager's own: what the host said of the blob beside the URL.
+    const asked = await db.sync.blobLink(entry.digest, { id, name: 'photo.png', expires: 10 });
+    assert.deepStrictEqual(
+      [asked.size, asked.type, asked.via, asked.public, near(asked.expires, 10)],
+      [5000, 'image/png', 'mem://host', false, true],
+    );
+    await assert.rejects(db.sync.blobLink('nope'), INVALID_ARGUMENT);
+    await assert.rejects(db.sync.blobLink(entry.digest, { expires: 0 }), INVALID_ARGUMENT);
+    // Through the door of the bytes: a blob no record names, one the store lacks, a time that is none.
+    const none = { code: 'ALX_ERR_BLOB_URL_UNAVAILABLE', digest: entry.digest, asked: 1 };
+    await assert.rejects(db.sync.blobLink(entry.digest, { id, name: 'other.png' }), (error) => {
+      assert.deepStrictEqual([error.code, error.asked, error.cause.code], [none.code, 1, 404]);
+      return true;
+    });
+    await assert.rejects(db.sync.blobLink(entry.digest), { ...none }, 'by digest alone, to a host that serves by name');
+    const context = { client: { data: {} } };
+    await unit.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
+    const ask = (args) =>
+      unit.blob.handler(context, { digest: entry.digest, id, name: 'photo.png', link: true, ...args });
+    for (const expires of [0, 1.5, '60', -5]) {
+      await assert.rejects(ask({ expires }), { code: 400, reason: 'BAD_EXPIRES' });
+    }
+    hazard.sign = new Error('no credentials');
+    warned.length = 0;
+    await assert.rejects(ask({}), { code: 503, reason: 'SIGN_FAILED' });
+    assert.deepStrictEqual(
+      warned.map((event) => [event.event, event.digest, event.err?.message]),
+      [['sync.blob.sign.failed', entry.digest, 'no credentials']],
+    );
+    hazard.sign = null;
+    // A database that only reads — a follower over the same engine — signs as its writer does: a URL writes nothing.
+    const reader = await syncom.createDatabase({
+      engine,
+      path,
+      readOnly: true,
+      logger: false,
+      plugins: [attachments()],
+    });
+    t.after(() => reader.close().catch(() => {}));
+    await waitUntil(() => reader.hasRecord(id));
+    assert.strictEqual((await read((await reader.attachments.url(id, 'photo.png')).url)).digest, entry.digest);
+    // By digest alone, where the host serves so: no register says what it is, so it is a download of bytes.
+    const any = host.sync.unit({ access: 'public', direct: true, allow: { blob: 'any' } });
+    const loose = await dialing(t, any, { direct: { origins: [origin] } });
+    const bare = await read((await loose.db.sync.blobLink(entry.digest)).url);
+    assert.deepStrictEqual(bare, {
+      status: 200,
+      type: 'application/octet-stream',
+      disposition: 'attachment',
+      digest: entry.digest,
+    });
+    // A node whose own store signs but lacks the bytes asks the host: a URL to nothing is no link.
+    const signer = await createPresignStore(t);
+    const hub = await dialing(t, unit, {
+      direct: { origins: [origin] },
+      engine: blobsEngine(syncom.memoryEngine(), signer.store),
+    });
+    await waitUntil(() => hub.db.hasRecord(id));
+    const far = await hub.db.attachments.url(id, 'photo.png');
+    assert.strictEqual(new URL(far.url).origin, origin, 'the host’s store, not this node’s');
+    await hub.db.attachments.get(id, 'photo.png');
+    const own = await hub.db.attachments.url(id, 'photo.png');
+    assert.strictEqual(new URL(own.url).origin, signer.origin, 'its own, once it holds them');
+    await host.transact((tx) =>
+      tx.update(id, { '_attachments/gone.bin': { digest: 'a'.repeat(64), type: 'x', length: 1 } }),
+    );
+    await waitUntil(async () => (await db.get(id))?._attachments?.['gone.bin'] !== undefined);
+    await assert.rejects(db.attachments.url(id, 'gone.bin'), (error) => {
+      assert.deepStrictEqual([error.code, error.cause.code], ['ALX_ERR_BLOB_URL_UNAVAILABLE', 404]);
+      return true;
+    });
+  });
+
+  it('should hand out no URL where nobody signs one, nor one a host answered that is no URL to hand on', async (t) => {
+    const { host, origin } = await hosting(t);
+    const id = await host.insert({ title: 'with a photo' });
+    const entry = await host.attachments.put(id, 'photo.png', pattern(100, 1), { type: 'image/png' });
+    const unavailable = { name: 'SyncomError', code: 'ALX_ERR_BLOB_URL_UNAVAILABLE' };
+    // A host that answers no URLs, and one that answers uploads alone: asked, and refused.
+    for (const direct of [false, { get: false }]) {
+      const quiet = host.sync.unit({ access: 'public', direct });
+      const { db } = await dialing(t, quiet, { direct: { origins: [origin] } });
+      await waitUntil(() => db.hasRecord(id));
+      await assert.rejects(db.attachments.url(id, 'photo.png'), (error) => {
+        assert.deepStrictEqual(
+          [error.code, error.digest, error.asked, error.cause.code],
+          [unavailable.code, entry.digest, 1, 403],
+        );
+        return true;
+      });
+    }
+    // A node whose store signs nothing and that dials nobody, or has no sync at all.
+    const alone = await open(t, syncom.memoryEngine());
+    const own = await alone.insert({ title: 'alone' });
+    await alone.attachments.put(own, 'a.bin', pattern(10));
+    await assert.rejects(alone.attachments.url(own, 'a.bin'), { ...unavailable, asked: 0 });
+    const lean = await require('../src/index.js').createDatabase({
+      engine: syncom.memoryEngine(),
+      path: `lean-${++n}`,
+      logger: false,
+      plugins: [attachments()],
+    });
+    t.after(() => lean.close().catch(() => {}));
+    const leanId = await lean.insert({ title: 'no sync' });
+    await lean.attachments.put(leanId, 'a.bin', pattern(10));
+    await assert.rejects(lean.attachments.url(leanId, 'a.bin'), {
+      ...unavailable,
+      id: leanId,
+      attachment: 'a.bin',
+      asked: 0,
+    });
+    // A URL that is none this node hands on: not https, of no origin named — a host's word is not a reader's link.
+    const unit = host.sync.unit({ access: 'public', direct: true });
+    const wary = await dialing(t, unit, {});
+    await waitUntil(() => wary.db.hasRecord(id));
+    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), (error) => {
+      assert.deepStrictEqual(
+        [error.code, error.cause.code, error.cause.reason],
+        [unavailable.code, 'ALX_ERR_DIRECT_FAILED', 'url'],
+      );
+      return true;
+    });
+    // What a host answers is held to its shape: a URL that does not end says no time, and only `true` is public.
+    const [link] = wary.links;
+    const { call } = link;
+    let answer = { digest: entry.digest, size: 100, type: 'image/png', url: 'https://cdn.example/photo', public: true };
+    link.call = (name, args) => (name === 'syncom/blob' ? Promise.resolve(answer) : call.call(link, name, args));
+    assert.deepStrictEqual(await wary.db.attachments.url(id, 'photo.png'), {
+      url: 'https://cdn.example/photo',
+      expires: null,
+      public: true,
+    });
+    answer = { ...answer, expires: 'soon', public: 'yes' };
+    assert.deepStrictEqual(await wary.db.attachments.url(id, 'photo.png'), {
+      url: 'https://cdn.example/photo',
+      expires: null,
+      public: false,
+    });
+    answer = { ...answer, url: 'https://user:secret@cdn.example/photo' };
+    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), unavailable);
+    answer = null;
+    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), unavailable);
+    // A peer that is not connected is not asked.
+    await wary.db.sync.stop();
+    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), { ...unavailable, asked: 0, cause: null });
+    const trusting = await dialing(t, unit, { direct: { get: false, put: false, origins: [origin] } });
+    await waitUntil(() => trusting.db.hasRecord(id));
+    await assert.rejects(trusting.db.attachments.url(id, 'photo.png'), unavailable, 'no origins without sync.direct');
   });
 });

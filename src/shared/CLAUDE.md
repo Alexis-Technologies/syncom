@@ -49,9 +49,10 @@ args, retry }` (`callOf`), the token the election's — otherwise; the leader's 
   forwards them else): `collection` (`[name, method, args]`, `method` one of `COLLECTION_WRITERS` — the list of
   src/collection.js, kept here so nothing of the core is bundled, the two held equal by tests/shared.test.js;
   `insert`/`upsert`/`insertIfAbsent` answer the id, a bulk its verdicts with the errors `describe`d), `local`
-  (`[method, [key, value]]`, `set`/`delete` by the full key; `set(key, fn)` refused) and `fetchBlob` (`[digest, id,
+  (`[method, [key, value]]`, `set`/`delete` by the full key; `set(key, fn)` refused), `fetchBlob` (`[digest, id,
 name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces, `{ length }` — the fetch's `size` —
-  answered). `SharedCollection`,
+  answered) and `blobUrl` (`[id, name, options]` → the leader's `db.attachments.url`: a follower's database
+  dials nobody, so a link is always the leader's to get). `SharedCollection`,
   `SharedAttachments` and `SharedLocal` are the facade's: readers the current instance's, writers through `[CALL]`
   or `[WRITE]`, the same answer on either role; `SharedAttachments.put` writes the blob into the engine's blobs
   store through a raw handle of the engine (`[RAW_BLOBS]`, lazily, closed with the facade: a follower's database

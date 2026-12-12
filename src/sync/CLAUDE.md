@@ -19,7 +19,7 @@ src/sync/rules.js         what the procedures stand on: a refusal on the wire (c
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
                           walkScoped, greeted/ungreet for a hello carried by the call) and blob (blobNamed: served by the record that names
                           it; blobPut's door too; namedBlobs: the registers an op's data names — what a dialer uploads and a forwarding
-                          hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs/door.js, blobs/stream.js and argument-errors.js only
+                          hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs/door.js, blobs/stream.js, blobs/response.js and argument-errors.js only
 src/sync/chunks.js        a blob's bytes over a link's stream: streams (a host's client that carries binary streams); pump (a blob's
                           read written a chunk at a time, each when the transport took the one before; pumpLater, a tick on) and drain
                           (a stream handed on as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no requires
@@ -282,8 +282,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   and the store's own SHA-256 of the object, or the blob read back and hashed, decides between `have: true` (then
   `landed`) and 400 `BLOB_MISMATCH` with the object removed. Only bytes PROVEN wrong are removed, never by the
   `size` a peer says: a blob is one for every record naming its digest. The cap is held where the URL is signed.
-  The body is the platform's split (direct-body.js: a stream with its length said; the browser half a Blob, none
-  past 64 MiB). `transfer` says `via: 'direct'`.
+  The body is the platform's split (direct-body.js; the browser half a Blob, none past 64 MiB). `transfer` says
+  `via: 'direct'`. A LINK for a reader (`link: true`, `blobLink`) is src/attachments/CLAUDE.md's rule.
 - **Reconnect/backoff/resume belong to the link.** `SyncManager` re-runs only
   `hello` + `push` on `reconnect`; a refused restored subscription (428 "say
   hello first" — wrpc gives a reconnect a NEW server-side client) triggers a

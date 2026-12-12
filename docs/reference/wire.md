@@ -812,6 +812,9 @@ between a push's answer and the write of its entries loses those entries.
 
 → { digest, id, name, direct: true }
 ← { digest, size, url, expires }       (a URL the host's store signed, where the host answers them)
+
+→ { digest, id, name, link: true, expires? }
+← { digest, size, type, url, expires, public }   (a URL for a reader, not for this node)
 ```
 
 An attachment's bytes by their SHA-256 (hex, 64 characters), named by the record `id` and the attachment `name`
@@ -840,6 +843,23 @@ answer, and the next peer's turn) and asks it with the platform's `fetch`: `http
 byte moved for `timeout` ms. What comes back is counted and hashed like any other download. A URL that does not
 give the bytes — refused, another status than 200, a body cut or stalled — is `sync.direct.failed`: the same host
 is asked once more without `direct`, and for no URL again until its next hello.
+
+`link: true` asks for a URL to hand on — to a browser's `<img>`, a player, a download — which is what
+`db.attachments.url()` sends from a node whose own store signs nothing (`sync.blobLink`). The host answers through
+the door of the bytes, so only a peer that may read the blob gets a link to it, and only where it answers download
+URLs (`unit({ direct })` with `get`): 403 `NO_LINKS` otherwise. `expires` in the call is how many seconds the URL
+should be good for, a whole number of 1 or more (400 `BAD_EXPIRES`); the host's `direct.expires` where none is
+asked, and its `direct.maxExpires` (3600 by default) at most. The answer's `expires` is the time it ends, in
+milliseconds, or null for a URL that does not end; `public` says whether anyone may read it without a signature
+(false for a signed URL). The URL says of its response what the register says — the `type`, the encoding of a
+compressed attachment, so a reader gets the plain bytes — with two exceptions that a register, being its
+writer's word, must not decide: a type that is no media type is answered as `application/octet-stream`, and any
+type but a raster image (`image/png`, `jpeg`, `gif`, `webp`, `avif`, `bmp`), `audio/*` or `video/*` is a download
+(`Content-Disposition: attachment`), never shown in the page that links to it. A blob asked for by digest alone
+(`allow.blob: 'any'`) has no register and is a download of bytes. A blob the store lacks is the same 404; a store
+that cannot sign now is 503 `SIGN_FAILED` (`sync.blob.sign.failed`), there being no bytes to answer instead. The
+dialer holds the URL to what one may be (`https:`, or an origin of `sync.direct.origins`; no user or password) and
+hands it on; nothing checks the bytes behind it, and whoever holds the URL reads the blob until it ends.
 
 A dialer asks its peers in turn, and what it makes of an answer decides whether the next is asked. An answer with
 no `size`, a stream the transport failed on its way (cut short, idle too long, let go of by the host), 404, 403 and

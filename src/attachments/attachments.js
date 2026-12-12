@@ -38,12 +38,17 @@ const { streamed } = require('../blobs/stream.js');
 const { rangeOf } = require('../blobs/bounds.js');
 const { keep } = require('../blobs/pipe.js');
 const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
+const { responseOf } = require('../blobs/response.js');
 const { SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { traced } = require('../telemetry/writer.js');
 
 const FIELD = '_attachments';
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
+// How long a URL this node signs for a reader is good for where none is said, and at most: a minute, a week (what
+// a signature may last).
+const DEFAULT_LINK = 60;
+const WEEK = 604_800;
 const ENCODINGS = new Set(['gzip', 'deflate']);
 const DEFAULT_TYPE = 'application/octet-stream';
 // A sweep reads the live records this many at a time (one read of the engine each page).
@@ -507,6 +512,49 @@ class Attachments {
     const out = { bytes: signal === null ? bytes : counted(bytes, { signal }), type: entry.type, length, digest };
     if (encoding !== undefined) out.encoding = encoding;
     return out;
+  }
+
+  /**
+   * A URL to the attachment's bytes, to hand to whoever reads them without this database — a browser's `<img>`, a
+   * player, a download: `{ url, expires, public }`, or null where the record names none. Signed by this node's own
+   * blobs store where it signs URLs and holds the bytes (a store over a bucket, given a presigner), else by a host
+   * this node dials that answers them (`unit({ direct })`); nobody does, `ALX_ERR_BLOB_URL_UNAVAILABLE`. `expires`
+   * is how many seconds the URL is good for — a minute by default here, a host's own default and at most its
+   * `maxExpires` there — and the answer's `expires` the time it ends, in milliseconds. The response says the
+   * register's type, and is a download for a type a browser may not show (src/blobs/response.js). NOTHING checks
+   * the bytes behind a URL: its reader gets what the store holds.
+   */
+  async url(id, name, { expires } = {}) {
+    if (expires !== undefined && !(Number.isInteger(expires) && expires >= 1 && expires <= WEEK)) {
+      throw new ArgumentError('attachments.url(): expires is whole seconds, 1 to 604800 (a week)');
+    }
+    const entry = await this.#entry(id, name);
+    if (entry === null) return null;
+    const { digest } = entry;
+    // The engine's own store, past the wrapper that refuses a follower's writes: a signature writes nothing.
+    const presign = this.#storage[SOURCE].blobStore()?.presign;
+    if (presign !== undefined && (await presign.check(digest)) !== null) {
+      const seconds = expires ?? DEFAULT_LINK;
+      const { url } = await presign.get(digest, { expiresIn: seconds, ...responseOf(entry) });
+      return { url, expires: Date.now() + seconds * 1000, public: false };
+    }
+    let sync = null;
+    try {
+      sync = this.#storage.sync;
+    } catch {
+      // No sync plugin: nobody to ask.
+    }
+    if (sync === null) {
+      throw new SyncomError(`Nobody signs a URL to attachment ${name} of ${id}`, {
+        code: 'ALX_ERR_BLOB_URL_UNAVAILABLE',
+        id,
+        attachment: name,
+        digest,
+        asked: 0,
+      });
+    }
+    const link = await sync.blobLink(digest, { id, name, expires });
+    return { url: link.url, expires: link.expires, public: link.public };
   }
 
   /** Whether this node holds the bytes of the attachment named (not whether the record names it). */

@@ -53,6 +53,7 @@ await shared.attachments.put('t1', 'b.bin', new Blob(['in pieces']), { onProgres
 expectType<AsyncIterable<Uint8Array> | undefined>(
   (await shared.attachments.stream('t1', 'b.bin', { start: 1 }))?.bytes,
 );
+expectType<string | undefined>((await shared.attachments.url('t1', 'b.bin', { expires: 60 }))?.url);
 expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);
 expectType<SharedLocal>(shared.local.scoped('Task'));

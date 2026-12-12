@@ -67,6 +67,10 @@ sync.unit({ direct: true });
 sync.unit({ direct: { get: true, put: false, expires: 30, maxExpires: 600 } });
 expectError(sync.unit({ direct: { expires: '60' } }));
 expectType<Promise<{ size: number; via: string }>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+expectType<Promise<{ url: string; expires: number | null; public: boolean; size: number; type: string; via: string }>>(
+  sync.blobLink('a'.repeat(64), { id: 'r1', name: 'photo.bin', expires: 60 }),
+);
+expectError(sync.blobLink('a'.repeat(64), { expires: '60' }));
 sync.on('transfer', (event) => {
   expectType<'upload' | 'download'>(event.direction);
   expectType<'link' | 'direct'>(event.via);

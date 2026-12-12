@@ -70,7 +70,10 @@ const normalizeDirect = (direct) => {
   return { get, put, fetch: fetcher, origins: allowed, timeout };
 };
 
-// The URL a host answered as one this node asks, or the refusal.
+/**
+ * The URL a host answered as one this node asks — or hands on to a reader: `https:` or of an origin named, with no
+ * user and no password — or `ALX_ERR_DIRECT_FAILED` `url`.
+ */
 const urlOf = (text, origins) => {
   let url = null;
   try {
@@ -178,4 +181,4 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading) => 
   return true;
 };
 
-module.exports = { normalizeDirect, directGet, directPut };
+module.exports = { normalizeDirect, urlOf, directGet, directPut };
