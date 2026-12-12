@@ -65,6 +65,12 @@ before the bytes arrive, which is the case for an upload from a device and for a
 straight to the object's final key. When it is not, which is the case for a stream your own code hands to `put()`,
 they go to `<prefix>uploads/<path>/<a session id>` and the finished object is copied to its key by digest.
 
+While the server takes an upload from a device, the SDK client's own retries and timeouts run inside the send of
+a part. The other slots keep the device's stream moving meanwhile. If every slot waits on the bucket for longer
+than the [wrpc server's `streamIdleTimeout`](./replication-websocket#send-large-attachments-over-it), 30 seconds by
+default, the device's stream is ended and the device sends the file again with its next push. Keep the time the
+client may spend on one request under that, or raise `streamIdleTimeout` or `concurrency`.
+
 An upload that never finishes, because the process died or the device went away, keeps its parts in the bucket
 and you pay for them. `db.attachments.sweep()` aborts the ones that are more than a day old. Add a lifecycle rule
 that aborts incomplete multipart uploads after a few days as well, so they go even where nobody sweeps.

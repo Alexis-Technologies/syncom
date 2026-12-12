@@ -64,6 +64,13 @@ one test that moves this process's `Date` on and sets the client's `systemClockO
 `tests/utils/real-s3.js` makes that client and the bucket where it is absent — two files of one run may both find
 it so — and the example of the S3 page (`docs/examples/attachments-s3.mjs`) runs through it under the same variables.
 
+A blob larger than a test should hold goes through `tests/utils/hollow-store.js`: a blobs store that keeps no bytes
+— a session counts what it is handed, a read makes the bytes again from where they stand in the blob — so 256 MiB
+cross a chain of nodes (`tests/attachments.large.test.js`) and a real wrpc connection
+(`tests/wrpc.integration.test.js`) in under a second, and what is measured is what the path keeps in flight: the
+bytes a source handed out less the bytes its target took. A bound on the process's buffers is a sanity check
+beside it (garbage not yet collected is among them), never the proof.
+
 Coverage thresholds (95/95/90/95) are enforced in CI. They currently pass with
 headroom; do not lower them to land a change.
 

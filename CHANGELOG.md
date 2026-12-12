@@ -3077,6 +3077,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **A 256 MiB attachment is carried across a chain of nodes and over real wrpc 3.1, and no node holds it.**
+  `tests/attachments.large.test.js` puts it as a stream on A, lets it go up over two hubs and come down to B, over
+  stores that keep no bytes (`tests/utils/hollow-store.js`): every hop reads its source only as fast as its target
+  stores — the bytes read and not yet written stay within a block and a few pieces — and no store is asked for a
+  blob whole. `tests/wrpc.integration.test.js` does the upload on real wrpc into a store that stores slowly, over a
+  WebSocket and over a channel that cannot pause (6 MiB and 4 MiB in flight, measured), and holds a store that
+  stands still past the stream's idle timeout to its answer: wrpc ends the stream (408), the host says
+  `STREAM_STALLED`, and the bytes arrive with the dialer's next push.
 - **The S3 blobs store is tested through the real AWS SDK against a real S3 API.** `tests/s3.service.test.js` runs
   the contract suite of a blobs store, the absences and the refusal, a body in the network's own chunks, a list of
   1001 objects over two pages and a database's attachments end to end — when `S3_BUCKET` is set (`S3_ENDPOINT`,

@@ -104,6 +104,12 @@ Four options of the wrpc `Server` bound these streams, and syncom sets none of t
 | `streamHoldTimeout` | 5 min | How long a stream may stand at one limit before its sender stops it with `408` |
 | `maxOutboundStreams` | 256 | The streams one end may have open towards the other; one more is `429` |
 
+A server reads an upload only as fast as it stores it, so a slow store slows the device down instead of filling
+the server's memory. If the store stands still while the device is held back, for longer than `streamIdleTimeout`,
+wrpc ends the stream with `408`. That is no refusal of the file: the server answers that the stream stalled, the
+device reports `ALX_ERR_BLOB_UPLOAD_FAILED` with `retry: true`, and it sends the bytes again with its next push.
+Raise `streamIdleTimeout` on a server whose store may stand for longer than 30 seconds.
+
 ## What the adapter does
 
 `createWrpcLink(client)` maps the [link contract](./sync-protocol) onto the client: calls go to
