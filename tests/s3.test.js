@@ -3,7 +3,7 @@
 // The blobs store over S3 (@alexify/syncom/s3), through the AWS SDK in memory (tests/utils/fake-aws-sdk.js): the
 // store's contract in each form a GetObject's body takes, the engine contract over the wrapper, the keys and the
 // objects it makes, a database's attachments end to end beside MongoDB, the options, the pages of a list, what the
-// service refuses, and the bound of a whole read.
+// service refuses — to a database and to a hub taking a peer's upload — and the bound of a whole read.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,6 +18,8 @@ const { hashBytes } = require('../src/crypto/digest.js');
 const { DB } = require('../src/symbols.js');
 const { createFakeS3, serviceError } = require('./utils/fake-aws-sdk.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
+const { MemoryLink } = require('./utils/memory-link.js');
+const { waitUntil } = require('./utils/mesh.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { runEngineTests } = require('./suites/engine.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
@@ -304,6 +306,41 @@ describe('the blobs store over S3', () => {
       command === 'DeleteObjectCommand' && input.Key.endsWith(B) ? serviceError('AccessDenied', 403) : null,
     );
     await assert.rejects(() => store.remove('errors'), { ...FAILED, operation: 'remove', key: `blobs/errors/${B}` });
+  });
+
+  it('should leave a peer’s upload to be sent again when the hub’s bucket refuses the write: a failure of the store is no refusal of the bytes', async (t2) => {
+    const { fake, store } = fresh();
+    const open = (path, engine, options = {}) =>
+      syncom.createDatabase({ engine, path, logger: false, defer: 0, plugins: [attachments()], ...options });
+    const hub = await open('hub', blobsEngine(syncom.memoryEngine(), store));
+    t2.after(() => hub.close().catch(() => {}));
+    const unit = hub.sync.unit({ access: 'public' });
+    const device = await open('device', syncom.memoryEngine(), {
+      sync: { connect: () => new MemoryLink(unit), autoStart: false },
+    });
+    t2.after(() => device.close().catch(() => {}));
+    await device.sync.addNode({ url: 'mem://hub' });
+    await device.sync.start();
+    await device.sync.awaitInitialReplication();
+    // The bucket refuses every write, with a status a host's own refusal of an upload carries too.
+    fake.fail((command) => (command === 'PutObjectCommand' ? serviceError('AccessDenied', 403) : null));
+    const failures = [];
+    device.sync.on('error', (error) => {
+      if (error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED') failures.push(error);
+    });
+    const id = await device.insert({ title: 'with a file' });
+    await device.attachments.put(id, 'kept.txt', bytesFor('kept'));
+    await waitUntil(() => failures.length > 0);
+    assert.strictEqual(failures[0].retry, true, 'the upload is kept: the host refused nothing, its store failed');
+    assert.strictEqual(failures[0].attachment, 'kept.txt');
+    assert.strictEqual(await hub.attachments.has(id, 'kept.txt'), false);
+    assert.strictEqual(fake.objects().size, 0);
+    // The bucket takes writes again: the bytes go up with the next push, unasked.
+    fake.fail(null);
+    await device.update(id, { title: 'pushed again' });
+    await waitUntil(() => hub.attachments.has(id, 'kept.txt'));
+    same((await hub.attachments.get(id, 'kept.txt', { fetch: false })).bytes, bytesFor('kept'));
+    assert.strictEqual(fake.objects().size, 1);
   });
 
   it('should bound a whole read: an object announced past the cap is never read, and a body that runs past it is let go of', async () => {
