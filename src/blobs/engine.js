@@ -1,0 +1,108 @@
+'use strict';
+
+// blobsEngine(engine, store) (@alexify/syncom/blobs): an engine whose databases keep their attachments' bytes in a
+// store of their own, and every other byte where the engine keeps it. The wrapper answers the engine contract
+// (src/engine.js) with `capabilities.blobs` true, whatever the engine's own, and `db.blobs` the store's keyspace of
+// the database's path behind the door (./store.js). That one member is what every reader of a blob goes through —
+// the attachments plugin, a sync host's `blob` and `blobPut`, the dialer's `fetchBlob`, a follower's raw handle, the
+// at-rest and read-only wrappers, the served engine, `copyEngine` — so none of them knows of the store.
+// The engine keeps its NAME: the core asks the files engine by it (its volume's room, a served log's seal, the
+// at-rest wrapper's refusal), and files beside a bucket is what a Node.js server runs. `remove(path)` takes the
+// store's blobs FIRST and the engine's database after: cut short, the database is still there to be removed again —
+// the other way round nothing would say that blobs were left. The engine's own blobs store, where it has one, is
+// left unread: what it held before the wrapper is not the wrapped database's (`copyEngine` moves it).
+// Requires engine.js, store.js and argument-errors.js only.
+
+const { checkEngine, checkEngineDb, capabilitiesOf } = require('../engine.js');
+const { checkBlobStore, checkBlobs, blobsDoor } = require('./store.js');
+const { ArgumentError } = require('../argument-errors.js');
+
+// Both closed, each whatever the other did: the first failure is the one thrown.
+const closeBoth = async (closeEngine, closeStore) => {
+  let failure = null;
+  try {
+    await closeEngine();
+  } catch (error) {
+    failure = error;
+  }
+  try {
+    await closeStore();
+  } catch (error) {
+    failure ??= error;
+  }
+  if (failure !== null) throw failure;
+};
+
+/**
+ * `engine` with the blobs of its every database in `store`:
+ * `blobsEngine(mongoEngine({ client }), s3Blobs({ client, sdk, bucket }))`.
+ */
+const blobsEngine = (engine, store) => {
+  const inner = checkEngine(engine, 'blobsEngine()');
+  if (inner.blobStore !== undefined) {
+    throw new ArgumentError('blobsEngine(): the engine keeps its blobs in a store of their own already');
+  }
+  checkBlobStore(store, 'blobsEngine()');
+  const capabilities = capabilitiesOf({ ...inner.capabilities, blobs: true });
+
+  const open = async (path, options = {}) => {
+    const db = checkEngineDb(await inner.open(path, options), 'blobsEngine()');
+    let blobs = null;
+    try {
+      blobs = checkBlobs(await store.open(path, { logger: options.logger ?? null }), 'blobsEngine()');
+    } catch (error) {
+      // Opened for nothing: let go of, and the store's failure the one told.
+      await db.close().catch(() => {});
+      throw error;
+    }
+    const wrapped = {
+      path: db.path,
+      capabilities,
+      kv: db.kv,
+      records: db.records,
+      pieces: db.pieces,
+      copies: db.copies,
+      log: db.log,
+      blobs: blobsDoor(blobs),
+      write: (batch) => db.write(batch),
+      close: () =>
+        closeBoth(
+          () => db.close(),
+          async () => blobs.close?.(),
+        ),
+    };
+    if (db.fsi !== undefined) wrapped.fsi = db.fsi;
+    if (db.catalog !== undefined) wrapped.catalog = db.catalog;
+    if (db.changes !== undefined) wrapped.changes = db.changes;
+    if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
+    if (typeof db.lock === 'function') wrapped.lock = (lockOptions) => db.lock(lockOptions);
+    return Object.freeze(wrapped);
+  };
+
+  const wrappedEngine = {
+    name: inner.name,
+    capabilities,
+    blobStore: store,
+    open,
+    remove: async (path) => {
+      await store.remove(path);
+      await inner.remove(path);
+    },
+    close: () =>
+      closeBoth(
+        async () => inner.close?.(),
+        async () => store.close?.(),
+      ),
+  };
+  if (inner.fsi !== undefined) wrappedEngine.fsi = inner.fsi;
+  if (typeof inner.destroy === 'function') {
+    wrappedEngine.destroy = () =>
+      closeBoth(
+        () => inner.destroy(),
+        async () => store.destroy?.(),
+      );
+  }
+  return Object.freeze(wrappedEngine);
+};
+
+module.exports = { blobsEngine };

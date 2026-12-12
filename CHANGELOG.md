@@ -149,6 +149,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A store of their own for the attachments' bytes: `@alexify/syncom/blobs`.** `blobsEngine(engine, store)` wraps
+  an engine so that its databases keep their blobs in `store` and every other byte where the engine keeps it — a
+  bucket beside MongoDB, another disk beside the files. The wrapper substitutes `db.blobs`, the one member every
+  reader of a blob goes through, so the attachments plugin, a sync host's `blob` and `blobPut`, the dialer's
+  `fetchBlob`, a follower's handle, the at-rest and read-only wrappers, a served engine and `copyEngine` reach the
+  store with no change. A store is a `name`, `open(path)` → the five functions of the blobs contract, and
+  `remove(path)`: a keyspace a path. The wrapper is the door (a digest and a `Uint8Array` within the cap, or a
+  `TypeError`; the list the digests alone), keeps the engine's name, and removes the store's blobs before the
+  engine's database. `memoryBlobs()` is the store in memory; `Blobs`, `BlobStore` and `BlobsEngine` are the types.
+  The door of every store moved from `src/blobs.js` to `src/blobs/door.js`.
+
 - **Connectors: `@alexify/syncom/connector`.** `replicate(db, { name, collection, pull, push })` keeps one
   collection in step with a backend of its own through two handlers: `pull(checkpoint, batchSize)` — the
   backend's documents since a position, landed as this node's writes (one transaction a page, a document

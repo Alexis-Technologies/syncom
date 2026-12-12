@@ -28,8 +28,7 @@ src/store/store.js        the @alexify/syncom/store subpath — toStore/fromEven
 src/inspect/inspect.js    the @alexify/syncom/inspect subpath — a record's anatomy (through the [SOURCE] seam's raw `entry`) and anonymize (64 bits of SHA-256 under the salt); requires compose, shape, symbols, crypto/sha256.js and argument-errors.js only
 src/backend.js            the fsi contract (isFsi/checkFsi; sync, create and append optional), withSync — requires argument-errors.js only
 src/engine.js             the engine contract (isEngine/checkEngine/checkEngineDb, capabilitiesOf, kvNamespace/fsiNamespace) — requires argument-errors.js only
-src/blobs/door.js         the door of every blobs store: MAX_BLOB_BYTES (64 MiB, the one cap on plain bytes; a store takes MAX_STORED_BYTES, the seal's 28 more), isDigest/checkDigest (SHA-256 as 64 lowercase hex),
-                          checkBlobBytes (a Uint8Array within the cap, ALX_ERR_BLOB_TOO_LARGE past it) — the engines', attachments' and fetchBlob's; apart from engine.js, which every block bundles — requires argument-errors.js only
+src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
 src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every id admitted — requires engine.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
 src/readonly.js           readOnlyDb — an engine's database that refuses every write: what `createDatabase({ readOnly })` opens over — no requires

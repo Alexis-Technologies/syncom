@@ -16,6 +16,7 @@ export type {
   Fsi,
   Engine,
   EngineDb,
+  Blobs,
   EngineLease,
   EngineCapabilities,
   EngineWriteSet,

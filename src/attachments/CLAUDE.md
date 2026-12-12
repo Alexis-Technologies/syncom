@@ -61,7 +61,8 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
   whose lease was lost takes none, for good (403; the rule is src/sync/CLAUDE.md's). What waits is on disk
   (src/sync/uploads.js, `uploads.json` of the root kv, 1024 a node): a restart uploads it at the next hello, with
   no new write.
-- **The store is the engine's; the plugin refuses an engine without one.** Every shipped engine keeps `blobs` (memory: a Map;
+- **The store is the engine's — its own, or one a wrapper put there (`blobsEngine`, src/blobs/CLAUDE.md) — and the plugin
+  refuses an engine without one.** Every shipped engine keeps `blobs` (memory: a Map;
   IndexedDB: a seventh store; files: `blobs/<digest>` as base64 text; SQLite: a table; MongoDB: a collection) and
   says so in `capabilities.blobs`; the read-only wrapper reads them, the at-rest wrapper seals them as text at the blob's
   place (the digest a name, in the clear), the remote engine proxies them (a Uint8Array crosses the port), `copyEngine`

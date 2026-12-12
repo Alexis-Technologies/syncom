@@ -128,6 +128,21 @@ export interface EngineLease {
   subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
 }
 
+/**
+ * The blobs of one database — attachments' bytes by their SHA-256 (hex): a copy in, a copy out. An engine's own
+ * (`EngineDb.blobs`), or a keyspace of a store of their own (`@alexify/syncom/blobs`).
+ */
+export interface Blobs {
+  get(digest: string): Promise<Uint8Array | null>;
+  has(digest: string): Promise<boolean>;
+  /** Every digest held, in order. */
+  list(): Promise<string[]>;
+  /** Whole or not at all; the same bytes again are the same blob. */
+  put(digest: string, bytes: Uint8Array): Promise<void>;
+  /** A digest that is not there is removed already. */
+  remove(digest: string): Promise<void>;
+}
+
 /** A database as an engine opens it: a set of stores over one `path`. */
 export interface EngineDb {
   readonly path: string;
@@ -203,13 +218,7 @@ export interface EngineDb {
     drop(tag: string): Promise<void>;
   };
   /** Attachments' bytes by their SHA-256 (hex), where `capabilities.blobs`: a copy in, a copy out. */
-  readonly blobs?: {
-    get(digest: string): Promise<Uint8Array | null>;
-    has(digest: string): Promise<boolean>;
-    list(): Promise<string[]>;
-    put(digest: string, bytes: Uint8Array): Promise<void>;
-    remove(digest: string): Promise<void>;
-  };
+  readonly blobs?: Blobs;
   /** The op log's medium — what `OpLog` writes its groups, segments and index through; its shape is the store's (src/files/journal.js). */
   readonly log: object;
   write(batch: EngineWriteSet): Promise<void>;

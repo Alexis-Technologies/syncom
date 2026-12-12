@@ -164,6 +164,7 @@ describe('package consistency', () => {
     check('src/sqlite/sqlite.js', 'src/sqlite/sqlite.d.ts');
     check('src/mongodb/mongodb.js', 'src/mongodb/mongodb.d.ts');
     check('src/engines/engines.js', 'src/engines/engines.d.ts');
+    check('src/blobs/blobs.js', 'src/blobs/blobs.d.ts');
     check('src/search/search.js', 'src/search/search.d.ts');
     check('src/order/order.js', 'src/order/order.d.ts');
     check('src/undo/undo.js', 'src/undo/undo.d.ts');

@@ -1358,6 +1358,17 @@ in the engine's blobs store, named on it as the register `_attachments/<name>` �
 A node that pushes a register uploads the bytes it holds to the host that took the push (`syncom/blobPut`), and a hub uploads on what it receives, so a node behind a hub reads them there; a host that does not take them is `ALX_ERR_BLOB_UPLOAD_FAILED` on the manager's `error` event, never a failed push. What still has to go up is saved with the database (`uploads.json`, 1 024 attachments a host) and uploaded at the next hello, a restart's included. Both ways the bytes cross as a stream of the transport's in 64 KiB chunks where the link carries one ([`blobPut`](./wire#blobput), [`blob`](./wire#blob)), and as base64 in one call over a text-only link. `FIELD` is `'_attachments'`. The engine must have a blobs store (`capabilities.blobs`); the plugin is refused at
 `createDatabase()` otherwise. `db.sync.fetchBlob(digest, { id, name })` is the same fetch by hand: the record and the name the host serves the digest for (by digest alone only from a host with `allow.blob: 'any'`).
 
+## Blobs (subpath)
+
+`@alexify/syncom/blobs` — a store of their own for the attachments' bytes. The store's contract is in
+[Engines and backends](./engines#a-store-of-their-own).
+
+| Export | Notes |
+| --- | --- |
+| `blobsEngine(engine, store)` → an engine with `blobStore` | `engine` with the blobs of its every database kept in `store` and every other byte where the engine keeps it: `capabilities.blobs` true whatever the engine's own, the engine's `name` kept, the engine's own blobs store left unread. Every reader of a blob goes through `db.blobs`, so the attachments plugin, a sync host, a follower, the at-rest and read-only wrappers, a served engine and `copyEngine` reach the store unchanged. A key that is no digest or a blob that is no `Uint8Array` within the cap never reaches the store; `list()` is the digests alone, sorted. `remove(path)` removes the store's blobs first, then the engine's database; `close()` and `destroy()` reach both. What is no engine, no store, an engine where the store goes or an engine wrapped already is a `TypeError` |
+| `memoryBlobs()` → a store | The store in memory: a keyspace for every path, a copy in and a copy out, nothing kept past the process; `paths` (in order) and `size(path)` say what it holds |
+| `isBlobStore(value)` | Whether `value` has a `name`, `open(path)` and `remove(path)` — and no `capabilities`, which an engine has |
+
 ## Testing (subpath)
 
 `@alexify/syncom/testing` — what a test over syncom stands on, and what this repository's suite runs on — see

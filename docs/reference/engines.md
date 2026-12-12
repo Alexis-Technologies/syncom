@@ -163,6 +163,24 @@ Attachments' bytes by their SHA-256: `get(digest)` → a `Uint8Array` or `null`,
 bytes the at-rest seal adds; past it, `ALX_ERR_BLOB_TOO_LARGE`. Blobs are outside the write set: a blob is written
 before the record names it, and the same bytes are the same blob.
 
+#### A store of their own
+
+`blobsEngine(engine, store)` from `@alexify/syncom/blobs` answers the engine contract with `blobs` kept in `store`
+and every other store where `engine` keeps it. `capabilities.blobs` is true whatever the engine's own, the engine's
+own blobs store is left unread, and the wrapped engine keeps the engine's `name`. A store is three members:
+
+| Member | Contract |
+| --- | --- |
+| `name` | A non-empty string |
+| `open(path, { logger }?)` | Resolves to the blobs of the database at `path`: the five functions above, and a `close()` if the store needs one. It makes no round trip |
+| `remove(path)` | Removes every blob of the database at `path`, and no other path's |
+
+A store has no `capabilities`; that member is what tells it from an engine. Each path is a keyspace of its own:
+what one path put, no other lists, reads or removes. The wrapper checks every key and every blob before the store
+sees them, and answers `list()` as the digests alone, sorted, so a store checks nothing of that itself; handing a
+copy in and a copy out stays the store's. `remove(path)` on the wrapped engine removes the store's blobs first and
+the engine's database after. `memoryBlobs()` is the store in memory, with `paths` and `size(path)`.
+
 ### catalog, changes, lock, estimate
 
 `catalog.load()` → `{ indexes, stamp, rows }` or `null`; `catalog.save(indexes, stamp, { all, changed, whole })`

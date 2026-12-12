@@ -49,6 +49,7 @@ import * as entry44 from '@alexify/syncom/shared';
 import * as entry45 from '@alexify/syncom/attachments';
 import * as entry46 from '@alexify/syncom/testing';
 import * as entry47 from '@alexify/syncom/mcp';
+import * as entry48 from '@alexify/syncom/blobs';
 
 export const entries: object[] = [
   entry0,
@@ -99,4 +100,5 @@ export const entries: object[] = [
   entry45,
   entry46,
   entry47,
+  entry48,
 ];

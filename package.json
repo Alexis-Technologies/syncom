@@ -49,6 +49,10 @@
       "types": "./src/engines/engines.d.ts",
       "default": "./src/engines/engines.js"
     },
+    "./blobs": {
+      "types": "./src/blobs/blobs.d.ts",
+      "default": "./src/blobs/blobs.js"
+    },
     "./search": {
       "types": "./src/search/search.d.ts",
       "default": "./src/search/search.js"

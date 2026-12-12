@@ -17,6 +17,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/sqlite/CLAUDE.md](./src/sqlite/CLAUDE.md) | SQLite: the engine over one file, node:sqlite or a driver — one lane, a transaction per write set |
 | [src/mongodb/CLAUDE.md](./src/mongodb/CLAUDE.md) | MongoDB: the engine over the driver injected — upserts in order or one transaction, change streams by token |
 | [src/engines/CLAUDE.md](./src/engines/CLAUDE.md) | Engines served over a port (remoteEngine) and copied between (copyEngine): only bytes cross, a copy is the node |
+| [src/blobs/CLAUDE.md](./src/blobs/CLAUDE.md) | A blobs store of its own: the door of every store, the contract of a separate one, the engine wrapper that keeps a database's blobs in it |
 | [src/text/CLAUDE.md](./src/text/CLAUDE.md) | The list and text kinds: the sequence engine and its rope, embeds, marks, what an op may never read whole |
 | [src/tree/CLAUDE.md](./src/tree/CLAUDE.md) | The tree kind: the movable tree and its kept fold |
 | [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and the host: scopes, the feed's cursor, failed pages, reconnects, the registry |
@@ -111,17 +112,15 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
   `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
   may handle, never invent a code without its row in the table and its union.
 - **A `.d.ts` change and its `tsd` test land together** (`tests/*.test-d.ts`).
-- **Record types are phantom.** `Schema<Shapes>` (`shapes?`) and a Standard Schema's
-  `~standard.types` are read by `index.d.ts` alone — `Collections<S>` maps them to
-  `SyncomCollection<R, I>` — and nothing at run time reads `shapes`; `RecordData` is the
-  type wherever the schema says no more. A reader of a record takes `R` (`get<R>`,
-  `record<R>`) rather than returning `unknown`; a new one does the same.
+- **Record types are phantom.** `Schema<Shapes>` (`shapes?`) and a Standard Schema's `~standard.types` are read by
+  `index.d.ts` alone — `Collections<S>` maps them to `SyncomCollection<R, I>` — and nothing at run time reads `shapes`;
+  `RecordData` is the type wherever the schema says no more. A reader of a record takes `R` (`get<R>`, `record<R>`)
+  rather than returning `unknown`; a new one does the same.
 - **`tests/package/docs-paths.test.js` guards the guides.** Every `src/…` path CLAUDE.md, CONTRIBUTING.md or a
   comment in `src/` names exists, and every "no requires" / "requires X only" of a layout line above is what the
   file requires — move a file or add a require and the line moves with it.
-- **`tests/package/consistency.test.js` guards the metadata.** If it goes red
-  after you add an entry point, update `exports`, `files`, the `browser` map,
-  `scripts/size.js` `ENTRIES` and the docs keywords — the test is right.
+- **`tests/package/consistency.test.js` guards the metadata.** If it goes red after you add an entry point, update
+  `exports`, `files`, the `browser` map, `scripts/size.js` `ENTRIES` and the docs keywords — the test is right.
 - **These notes never ship.** `src/` is published whole, and a CLAUDE.md lives in almost every folder of it:
   `package.json#files` takes them back out (`!**/CLAUDE.md`), and `tests/package/pack.test.js` asks npm what the
   tarball holds — no CLAUDE.md, nothing of `.claude/`, and under `src/` only `.js` and `.d.ts`. A notes file under

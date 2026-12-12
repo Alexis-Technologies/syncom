@@ -33,6 +33,7 @@ const ENTRIES = [
   'src/chain/chain.js',
   'src/encryption/encryption.js',
   'src/memory/memory.js',
+  'src/blobs/blobs.js',
   'src/layered/layered.js',
   'src/sync/sync.js',
   'src/schema/schema.js',

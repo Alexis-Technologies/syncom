@@ -301,6 +301,10 @@ const ENTRIES = [
     // alexiskills review, E12; 2026-11-28) (12.112 KB measured). 12.15, raised by measure.
     budget: 12.15,
   },
+  // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
+  // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
+  // 2026-12-12). A subpath of its own, not `/engines`: that row is at its line, and a wrapper is no port.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 2.65 },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
   { label: 'search — browser (@alexify/syncom/search)', entry: 'src/search/search.js', platform: 'browser', budget: 2 },
