@@ -597,6 +597,7 @@ themselves.
 | `ALX_ERR_TARGET_NOT_EMPTY` | `copyEngine()` (`@alexify/syncom/engines`) when the target engine already holds a database at `path` (`node.json`, or a record) | `path` |
 | `ALX_ERR_MOVED` | `createDatabase()` of a directory whose database `rotateAtRest()` copied elsewhere: `moved.json` in its root namespace names where (`to: { path, engine }`), and the directory opens nowhere until `dropDatabase()` takes it — the same node never writes in two places; `copyEngine()`/`rotateAtRest()` of such a source the same (`path`, `to`) | `path`, `to` |
 | `ALX_ERR_BLOBS_UNSUPPORTED` | `copyEngine()` (and `rotateAtRest()`) when the target engine has no blobs store while the source holds blobs — refused before anything is written, never a copy whose registers name bytes nowhere | `engine`, `blobs` |
+| `ALX_ERR_BLOB_STORE_FAILED` | a blobs store over a service (`s3Blobs()`, `@alexify/syncom/s3`) — so `db.attachments.put()`, `get()`, `has()`, `sweep()`, a hub's `syncom/blobPut` and `syncom/blob`, `copyEngine()` and `dropDatabase()` over it: the service refused what was asked, or did not answer. `reason` is the service's own word (an AWS SDK error's `name`: `AccessDenied`, `NoSuchBucket`, `SlowDown`…), `'response'` for an answer that was wrong (a list page that says there is more and not where), `'unknown'` for an error of no name; `operation` is `get`, `has`, `list`, `put` or `remove`, `key` the object's key; `retry` says whether asking again may help — no answer at all, a 5xx, a 429, what the client marks retryable. A blob that is not there is no failure (`null`, `false`) | `statusCode`, `reason`, `operation`, `key`, `retry`, `attempts`, `cause` |
 | `ALX_ERR_SCHEMA_MISMATCH` | `importJSON()` (`@alexify/syncom/dump`) of a dump made under another schema hash than this database runs, without `force` | `expected`, `given` |
 | `ALX_ERR_PIPELINE_FAILED` | the database's `error` event when a pipeline's handler threw (`@alexify/syncom/pipeline`): the pipeline stopped before the turn, its checkpoint stays, `start()` hands the turn over again | `pipeline`, `eventId`, `cause` |
 | `ALX_ERR_REPLICATION_FAILED` | a connector's `error` event (`@alexify/syncom/connector`): a pull or push handler threw, or the landing of what it answered failed (`direction`), tried again after `retryIn` ms (`retryTime` doubled per failure in a row up to `maxRetryTime`, with jitter); `start()` on a canceled connector, `reSync()` on one not active (`direction` null) | `direction`, `connector`, `cause`, `retryIn` |
@@ -642,7 +643,7 @@ themselves.
 | `ALX_ERR_NO_CHAIN` | `validate()` under `createDatabase({ chain: false })` or without the `chain` plugin (a `TypeError`; the message says which) | — |
 | `ALX_ERR_PLUGIN_MISSING` | a method, a patch action or a local op of a kind the storage was not opened with — `splice()` without the `text` plugin — and `createDatabase()` of a directory that ran with a kind the call lacks; `createDatabase()` asking for what no registered plugin provides — `sync.signatures: 'require'` without `signing`, `chain: true` without `chain`, `encrypted: true` without `encryption` — and a per-call `{ encrypted: true }` without it; a collection's `select()`/`count()`, `update(id, delta, { ifMatch })` and `watch()` without `query`, `db.local` without `local`, `addCollections()` with a validator without `schema` (a `TypeError`; the message names the subpath) | — |
 | `ALX_ERR_LOCK_UNSUPPORTED` | `createDatabase()` with a lock (`'fail'` or `'wait'`) over a backend with no exclusive `create` and no Web Locks — the IndexedDB file store outside a browser, an fsi of your own; `lock: false` opens it (a `TypeError`) | `path` (in `details`) |
-| `ALX_ERR_BLOB_TOO_LARGE` | `db.attachments.put()`, an engine's `blobs.put()`, `serveEngine()`'s served store: a blob past `MAX_BLOB_BYTES` (the cap on plain bytes; an engine's store takes the at-rest seal's 28 bytes more, `MAX_STORED_BYTES`; 64 MiB — the one cap, `src/blobs/door.js`; what a peer may be asked for over `syncom/blob` is bounded the same) (a `TypeError`) | `length`, `max` |
+| `ALX_ERR_BLOB_TOO_LARGE` | `db.attachments.put()`, an engine's `blobs.put()`, `serveEngine()`'s served store: a blob past `MAX_BLOB_BYTES` (the cap on plain bytes; an engine's store takes the at-rest seal's 28 bytes more, `MAX_STORED_BYTES`; 64 MiB — the one cap, `src/blobs/door.js`; what a peer may be asked for over `syncom/blob` is bounded the same); a whole read, from a blobs store over a service, of an object past it under a digest's key (`length` null where the service announced none) (a `TypeError`) | `length`, `max` |
 | `ALX_ERR_PRESENCE_SIZE` | a presence `set()` whose state is past its bounds — 16 KiB, 64 keys, 8 deep (a `TypeError`) | — |
 | `ALX_ERR_INVALID_ARGUMENT` | an `ArgumentError` (a `TypeError`) or an `ArgumentRangeError` (a `RangeError`): a wrong argument, option, definition or hook result of any call | — |
 | `ALX_ERR_HOOK_FAILED` | a `HookError` | `hook`, `cause` |
@@ -1368,6 +1369,29 @@ A node that pushes a register uploads the bytes it holds to the host that took t
 | `blobsEngine(engine, store)` → an engine with `blobStore` | `engine` with the blobs of its every database kept in `store` and every other byte where the engine keeps it: `capabilities.blobs` true whatever the engine's own, the engine's `name` kept, the engine's own blobs store left unread. Every reader of a blob goes through `db.blobs`, so the attachments plugin, a sync host, a follower, the at-rest and read-only wrappers, a served engine and `copyEngine` reach the store unchanged. A key that is no digest or a blob that is no `Uint8Array` within the cap never reaches the store; `list()` is the digests alone, sorted. `remove(path)` removes the store's blobs first, then the engine's database; `close()` and `destroy()` reach both. What is no engine, no store, an engine where the store goes or an engine wrapped already is a `TypeError` |
 | `memoryBlobs()` → a store | The store in memory: a keyspace for every path, a copy in and a copy out, nothing kept past the process; `paths` (in order) and `size(path)` say what it holds |
 | `isBlobStore(value)` | Whether `value` has a `name`, `open(path)` and `remove(path)` — and no `capabilities`, which an engine has |
+
+## S3 (subpath)
+
+`@alexify/syncom/s3` — `s3Blobs(options)`, a [blobs store of its own](./engines#a-store-of-their-own) over a bucket:
+give it to `blobsEngine(engine, store)`. The service is asked through an AWS SDK v3 client the application made;
+syncom requires nothing of the SDK and keeps no credential.
+
+| Option | Notes |
+| --- | --- |
+| `client` | An `S3Client` of `@aws-sdk/client-s3` — anything with `send(command)`. Its region, endpoint (an S3-compatible service is an endpoint), credentials, retries, timeouts and request handler are its own: the store has no option for any of them and never retries |
+| `sdk` | The `@aws-sdk/client-s3` module, or an object with `PutObjectCommand`, `GetObjectCommand`, `HeadObjectCommand`, `DeleteObjectCommand` and `ListObjectsV2Command` — checked when the store is made |
+| `bucket` | The bucket's name |
+| `prefix` | What every key begins with: segments of letters, digits, `.`, `_` and `-`, with or without a closing `/`; none by default |
+| `input` | Fields added to the command that makes an object: `ServerSideEncryption`, `SSEKMSKeyId`, `StorageClass`… The store's own (the bucket, the key, the body, its length, its type) are laid over them |
+
+A database's blobs lie under `<prefix>blobs/<path>/<digest>`, the path as one segment: its letters, digits and `-`
+as they are, every other byte of its UTF-8 as `_XX` (`./data/app` is `_2E_2Fdata_2Fapp`), so no path's keys begin
+with another's. A key is 1024 bytes at most, and a path that leaves no room for a digest is a `TypeError` at `open`.
+Each object is `application/octet-stream`, the stored bytes and no `Content-Encoding`. `open(path)` makes no round
+trip; `remove(path)` removes every object under the path's keys, eight at a time. A blob that is not there is
+`null` to a read and `false` to `has` — where a bucket that is not there reads the same, a HEAD having no body to
+say why. Whatever else the service refuses is `ALX_ERR_BLOB_STORE_FAILED`, and a whole read of an object past the cap
+of a blob is `ALX_ERR_BLOB_TOO_LARGE`; a wrong option is a `TypeError`.
 
 ## Testing (subpath)
 

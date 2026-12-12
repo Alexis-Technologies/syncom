@@ -159,6 +159,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `TypeError`; the list the digests alone), keeps the engine's name, and removes the store's blobs before the
   engine's database. `memoryBlobs()` is the store in memory; `Blobs`, `BlobStore` and `BlobsEngine` are the types.
   The door of every store moved from `src/blobs.js` to `src/blobs/door.js`.
+- **The attachments' bytes in S3: `@alexify/syncom/s3`.** `s3Blobs({ client, sdk, bucket, prefix, input })` is a
+  blobs store over a bucket, for `blobsEngine(engine, store)` — MongoDB for the records and S3 for the files is
+  `blobsEngine(mongoEngine({ client }), s3Blobs({ … }))`. The service is asked through an AWS SDK v3 client the
+  application made and hands in, as the MongoDB engine takes its driver: syncom requires nothing of the SDK, has no
+  signer and no HTTP of its own, keeps no credential, and leaves the region, the endpoint (an S3-compatible service
+  is one), the retries and the request handler to the client. A database's blobs lie under
+  `<prefix>blobs/<path as one segment>/<digest>`, each an `application/octet-stream` of the stored bytes; `input`
+  adds fields to a new object (`ServerSideEncryption`, `StorageClass`). A blob that is not there is `null`/`false`;
+  whatever else the service refuses is the new `ALX_ERR_BLOB_STORE_FAILED` (`statusCode`, `reason`, `operation`, `key`,
+  `retry`, `attempts`, `cause`); a whole read is bounded by the cap of a blob. Under it a blob is still a whole
+  `Uint8Array` of 64 MiB at most — what MongoDB's own blobs store already took, in parts of 15 MiB: a document's
+  16 MiB never bounded an attachment. The package keywords gain `s3` and `aws`; `@aws-sdk/client-s3` is a
+  devDependency, for the types and the tests.
 - **`atRest(store)` seals a blobs store of its own, and `rotateAtRest` takes `wrap`.** A store given to `atRest`
   comes back with every blob sealed at the place the engine wrapper seals an engine's own, so the two compose either
   way round and open each other's bytes. It is what the files engine beside a store needs: `atRest(fsi)` seals what

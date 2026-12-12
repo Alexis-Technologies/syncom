@@ -305,6 +305,10 @@ const ENTRIES = [
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
   // 2026-12-12). A subpath of its own, not `/engines`: that row is at its line, and a wrapper is no port.
   { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 2.65 },
+  // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
+  // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
+  // HTTP of its own: the client's.
+  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 3.25 },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
   { label: 'search — browser (@alexify/syncom/search)', entry: 'src/search/search.js', platform: 'browser', budget: 2 },

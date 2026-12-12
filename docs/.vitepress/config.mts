@@ -67,6 +67,8 @@ const keywords = [
   'indexeddb',
   'sqlite',
   'mongodb',
+  's3',
+  'aws',
   'opentelemetry',
   'observability',
   'connector',

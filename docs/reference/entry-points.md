@@ -59,6 +59,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | `@alexify/syncom/mongodb` | `mongoEngine()`, the engine over MongoDB, the driver's client injected; `mongoSharedLog`; Node only | `createDatabase({ engine })` |
 | `@alexify/syncom/engines` | `serveEngine`/`remoteEngine`/`connectEngine`, an engine over a message port (a worker); `copyEngine`, a database moved between engines | functions over engines |
 | `@alexify/syncom/blobs` | `blobsEngine(engine, store)`, an engine whose databases keep their attachments' bytes in a store of their own; `memoryBlobs()`, the store in memory; `isBlobStore` | `createDatabase({ engine })` |
+| `@alexify/syncom/s3` | `s3Blobs({ client, sdk, bucket })`, the blobs store over S3: the AWS SDK v3 client injected | `blobsEngine(engine, store)` |
 | `@alexify/syncom/search` | the text index behind `$text` (`createSearch`) and the vector distances `nearest()` takes | `createDatabase({ search: createSearch() })` |
 | `@alexify/syncom/wrpc` | the wrpc link adapter (`createWrpcLink`) and the tabs' channel (`createSharedChannel`) | `sync.connect` |
 | `@alexify/syncom/contracts` | smart contracts: `SmartContract`, `DataReader`; never in the root, so a process that does not import it never runs a block's code | functions |
@@ -153,6 +154,6 @@ numbers below were measured on 2026-11-15; `pnpm size` prints the current ones w
 | `/connector/gdrive` | 2.4 KB | `/connector/onedrive` | 2.0 KB |
 | `/attachments` | 5.7 KB | `/shared` | 8.4 KB |
 | `/testing` | 7.0 KB | `/mcp` | 2.8 KB |
-| `/blobs` | 2.6 KB | | |
+| `/blobs` | 2.6 KB | `/s3` | 3.2 KB |
 
 `/sqlite` and `/mongodb` are Node only and carry no browser budget (5.8 KB and 9.5 KB bundled for Node).

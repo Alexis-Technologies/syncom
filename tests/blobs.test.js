@@ -11,6 +11,7 @@ const { memoryEngine } = require('../src/memory/engine.js');
 const { memory } = require('../src/memory/memory.js');
 const { filesEngine } = require('../src/files/files.js');
 const { runEngineTests } = require('./suites/engine.js');
+const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 let n = 0;
@@ -19,6 +20,10 @@ const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
 
 describe('a blobs store of its own', () => {
+  describe('the store contract over memoryBlobs()', () => {
+    runBlobStoreTests({ create: memoryBlobs, root: vroot });
+  });
+
   describe('the engine contract over blobsEngine(memoryEngine(), memoryBlobs())', () => {
     runEngineTests({ create: () => blobsEngine(memoryEngine(), memoryBlobs()), root: vroot });
   });

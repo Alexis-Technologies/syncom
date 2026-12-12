@@ -18,6 +18,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/mongodb/CLAUDE.md](./src/mongodb/CLAUDE.md) | MongoDB: the engine over the driver injected — upserts in order or one transaction, change streams by token |
 | [src/engines/CLAUDE.md](./src/engines/CLAUDE.md) | Engines served over a port (remoteEngine) and copied between (copyEngine): only bytes cross, a copy is the node |
 | [src/blobs/CLAUDE.md](./src/blobs/CLAUDE.md) | A blobs store of its own: the door of every store, the contract of a separate one, the engine wrapper that keeps a database's blobs in it |
+| [src/s3/CLAUDE.md](./src/s3/CLAUDE.md) | The blobs store over S3: the AWS SDK v3 client injected, the layout of the keys, a blob absent against a store's failure |
 | [src/text/CLAUDE.md](./src/text/CLAUDE.md) | The list and text kinds: the sequence engine and its rope, embeds, marks, what an op may never read whole |
 | [src/tree/CLAUDE.md](./src/tree/CLAUDE.md) | The tree kind: the movable tree and its kept fold |
 | [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and the host: scopes, the feed's cursor, failed pages, reconnects, the registry |
@@ -82,9 +83,9 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
 
 - **An adapted algorithm brings its notice.** Code or a rule taken from an MIT or BSD project is named in
   `THIRD_PARTY_NOTICES.md` (project, commit, the syncom files that carry it) with the upstream notice.
-  Nothing is copied from json-joy (AGPL-3.0), Collabs or `fugue/fugue` (Apache-2.0), nor from RxDB (Apache-2.0)
-  and its event-reduce-js (MIT) — those are read as specifications only (the live query of `src/query/live.js` is
-  the event-reduce idea written anew); the clones live in `../../open-source/local-first-alternatives/`.
+  Nothing is copied from json-joy (AGPL-3.0), Collabs or `fugue/fugue` (Apache-2.0), the AWS SDK (Apache-2.0), nor
+  from RxDB (Apache-2.0) and its event-reduce-js (MIT) — those are read as specifications only (the live query of
+  `src/query/live.js` is the event-reduce idea written anew); the clones are in `../../open-source/local-first-alternatives/`.
 - **CommonJS everywhere in `src/`.** No `import`, no `type: module`, no build. `package.json` says
   `"type": "commonjs"` and keeps saying it: Deno reads a `.js` file as an ES module without it (the `smoke-deno` job).
 - **No runtime dependencies.** Helpers go in `src/utils.js`. `scripts/size.js` fails at resolve time on any bare
