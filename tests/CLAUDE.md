@@ -50,7 +50,10 @@ The S3 blobs store runs over the AWS SDK in memory (`tests/utils/fake-aws-sdk.js
 and the errors in the SDK's shapes — a ranged GetObject's 206 and `ContentRange`, `InvalidRange`, a multipart upload
 hidden until it is completed with `EntityTooSmall` for a part under 5 MiB, the upload list's markers, a copy;
 `NotImplemented` for a command it lacks, so a call the store adds is added there first; `hold()` keeps a command
-waiting, `hide()` leaves a field out of an answer, `bodies` counts the bodies let go of), and every blobs store is
+waiting, `hide()` leaves a field out of an answer, `bodies` counts the bodies let go of; `presigner` signs as the
+SDK's does and `fetch` answers its URLs as the service's HTTP side would — a PUT held to its signed headers, an
+unsigned GET only under a prefix `allowPublic(bucket, prefix)` opened, as a bucket policy does — which is what the
+examples of the S3 page run on offline), and every blobs store is
 held to one contract suite (`tests/suites/blob-store.js`), every keyspace that streams to another
 (`tests/suites/blobs.js`, through the wrapper's door for a store — the door is what spares a store its checks). A
 multipart test needs a part of S3's 5 MiB: the stream tests cut by `PART`. What the fake says of
@@ -63,6 +66,12 @@ signed a day ahead is refused — so the stream suite runs there with `ages: 0` 
 one test that moves this process's `Date` on and sets the client's `systemClockOffset` back by as much.
 `tests/utils/real-s3.js` makes that client and the bucket where it is absent — two files of one run may both find
 it so — and the example of the S3 page (`docs/examples/attachments-s3.mjs`) runs through it under the same variables.
+
+What sync and the attachments plugin do with a store that signs or publishes is tested over
+`tests/utils/presign-store.js`: a memory store whose URLs are a server of the test process — a ticket per signed
+URL, held to its time, its length and its checksum; a public route for published copies (`publicAccess`) — with
+hazards to make it fail (`sign`, `publish`, `lose`, `status`…). The S3 store's own signing and publishing are held
+in `tests/s3.test.js` and against a real S3 API.
 
 A blob larger than a test should hold goes through `tests/utils/hollow-store.js`: a blobs store that keeps no bytes
 — a session counts what it is handed, a read makes the bytes again from where they stand in the blob — so 256 MiB
