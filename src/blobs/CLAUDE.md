@@ -21,6 +21,9 @@ src/blobs/memory.js       memoryBlobs(): the store in memory, a Map of digests t
 src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams), a read's
                           range as a slice's bounds (rangeOf), and streamed(blobs): the same members over a keyspace that has the whole
                           ones alone — requires door.js and argument-errors.js only
+src/blobs/chunked.js      chunkedBlobs(medium, { maxBytes }): a keyspace that streams over a medium of heads and parts (nine members) —
+                          what an engine's own store is; sessions, ranges and collect written once — requires door.js, stream.js,
+                          random.js and errors.js only
 src/blobs/pipe.js         keep(blobs, chunks, { digest, length }): a stream counted, hashed and written into a session, committed only
                           if it is what it was said to be; kept | short | long | mismatch | stalled | store, never a throw — requires
                           stream.js and crypto/hasher.js only
@@ -68,6 +71,17 @@ src/blobs/pipe.js         keep(blobs, chunks, { digest, length }): a stream coun
   NOTHING until its commit — not to `has`, `list`, `read`, `size` or `get` — and an abort leaves nothing: a host
   serves a blob by `has`, and a half of one served would be bytes that hash to nothing. A read's range is a slice's
   bounds and never fails for being past the end; the size it tells is the whole blob's.
+- **A blob's parts lie under an id of their own, and time keeps a commit and `collect` apart.** In `chunkedBlobs` a
+  session writes parts no head names — that is all that hides it — and its commit is ONE head laid
+  (`medium.putHead`: whole in the medium, never over another head; the first commit of a digest wins and the
+  loser's parts go). Parts under the digest would show a half-written blob to `has`. No lock joins a commit and
+  `collect`, in one process or between several over one medium: an id carries its time (`<base 36>-<random>`), a
+  session may commit for `COMMIT_WITHIN` (12 h, `ALX_ERR_BLOB_SESSION_EXPIRED` after) and `collect` never takes parts
+  younger than that, whatever `olderThan` it is given — a `collect({ olderThan: 0 })` that took a live session's
+  parts would leave a head over nothing. What a step cut short leaves (a put, a remove between its head and its
+  parts) is parts no head names: `collect`'s, a day on. A whole `get` of a blob a stream made larger than a whole
+  blob may be is `ALX_ERR_BLOB_TOO_LARGE`; one whose part is gone is not there, and a stream of it fails
+  (`ALX_ERR_BLOB_NOT_FOUND`), never ends short.
 - **A store never hashes, so one writer checks: `keep`.** Under the at-rest wrapper a keyspace holds ciphertext, and
   a digest names the plain bytes — the check cannot be a store's. Every stream into a keyspace goes through `keep`
   (src/blobs/pipe.js), which answers what happened instead of throwing, because the answers part ways at every

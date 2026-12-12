@@ -165,6 +165,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   — all of them or none (`BlobRange`, `BlobReading`, `BlobSession` in the types). Nothing of a session is seen
   until its commit, an abort leaves no trace, and a store never hashes: whoever writes a stream counts and hashes
   it and commits only what matches. This is the contract alone; the stores and the paths that stream follow it.
+  `chunkedBlobs(medium)` (`src/blobs/chunked.js`, internal) is that contract over a medium of heads and parts, for
+  the engines' own stores: a session may commit for 12 hours (`ALX_ERR_BLOB_SESSION_EXPIRED` after), and `collect`
+  takes parts no head names only once they are older than that.
 - **The attachments' bytes in S3: `@alexify/syncom/s3`.** `s3Blobs({ client, sdk, bucket, prefix, input })` is a
   blobs store over a bucket, for `blobsEngine(engine, store)` — MongoDB for the records and S3 for the files is
   `blobsEngine(mongoEngine({ client }), s3Blobs({ … }))`. The service is asked through an AWS SDK v3 client the

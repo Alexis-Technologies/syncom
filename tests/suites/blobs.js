@@ -2,9 +2,10 @@
 
 // The stream members of a blobs keyspace as a test (src/blobs/stream.js): run against every keyspace that streams
 // — the view over a whole store, an engine's own in parts, the wrapper over a store, a bucket. `open()` answers a
-// fresh keyspace with the stream members; `stored` says whether a session nobody finished lies in the medium
-// (`collect` then has something to take away). A keyspace is asked as the door asks it: every key a digest, every
-// chunk a Uint8Array.
+// fresh keyspace with the stream members; `ages` says that a session nobody finished lies in the medium and is
+// judged by this process's clock — it is how many bytes make a session lay something there (more than a part) — so
+// `collect` has something to take away once the test moved the clock; 0 where a session holds nothing in the
+// medium. A keyspace is asked as the door asks it: every key a digest, every chunk a Uint8Array.
 
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,6 +13,7 @@ const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
 const A = 'a'.repeat(64);
 const B = 'b'.repeat(64);
+const HOUR = 3600 * 1000;
 
 /** The bytes of a reading, laid together. */
 const bytesOf = async (reading) => {
@@ -34,7 +36,7 @@ const written = async (blobs, digest, chunks) => {
   await session.commit(digest);
 };
 
-const runBlobStreamTests = ({ open, stored = false }) => {
+const runBlobStreamTests = ({ open, ages = 0 }) => {
   it('should have the stream members together: maxBytes, size, read, write and collect', async () => {
     const blobs = await open();
     assert.ok(Number.isSafeInteger(blobs.maxBytes) && blobs.maxBytes > 0);
@@ -168,24 +170,29 @@ const runBlobStreamTests = ({ open, stored = false }) => {
     }
   });
 
-  it('should take away a session nobody finished when collect passes it, and nothing else', async () => {
+  it('should take away a session nobody finished once it is too old to commit, and nothing else', async (t) => {
     const blobs = await open();
     await written(blobs, A, [new Uint8Array([1])]);
     const left = await blobs.write({ digest: B });
-    await left.write(new Uint8Array([2, 3]));
-    // Nothing is older than a day: a session in flight is not collected under its writer.
+    await left.write(pattern(Math.max(ages, 2)));
+    // A session in flight is never collected from under its writer, whatever age is asked for.
     assert.strictEqual(await blobs.collect(), 0);
-    const removed = await blobs.collect({ olderThan: 0 });
-    assert.strictEqual(removed, stored ? 1 : 0);
-    assert.deepStrictEqual(await blobs.list(), [A], 'a committed blob is no session');
+    assert.strictEqual(await blobs.collect({ olderThan: 0 }), 0);
     assert.strictEqual(await blobs.has(B), false);
-    if (stored) {
-      await assert.rejects(() => left.commit(B));
-      assert.strictEqual(await blobs.has(B), false, 'a collected session commits nothing');
-      assert.strictEqual(await blobs.collect({ olderThan: 0 }), 0);
-    } else {
+    if (ages === 0) {
       await left.abort();
+      return;
     }
+    // Eleven hours on it may still commit, so nothing is taken; a day on it is no one's.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 11 * HOUR });
+    assert.strictEqual(await blobs.collect({ olderThan: 0 }), 0);
+    t.mock.timers.setTime(Date.now() + 14 * HOUR);
+    assert.strictEqual(await blobs.collect(), 1);
+    assert.deepStrictEqual(await blobs.list(), [A], 'a committed blob is no session');
+    await assert.rejects(() => left.commit(B));
+    assert.strictEqual(await blobs.has(B), false, 'a collected session commits nothing');
+    assert.deepStrictEqual([...(await blobs.get(A))], [1]);
+    assert.strictEqual(await blobs.collect(), 0);
   });
 };
 
