@@ -9,16 +9,19 @@ src/s3/s3.js              @alexify/syncom/s3 — s3Blobs({ client, sdk, bucket, 
                           options checked, one command a call through client.send, a blob absent as null/false, a list read page by
                           page; the stream members — size (a HEAD), read (one GetObject, ranged), write (./session.js), collect —
                           and remove(path), eight objects at a time, the uploads on their way aborted; `presign` where a
-                          presigner was given — requires store.js, session.js, presign.js, failure.js, blobs/door.js,
-                          argument-errors.js only
+                          presigner was given, `publication` where a `publicUrl` was — requires store.js, session.js,
+                          presign.js, publication.js, failure.js, blobs/door.js, argument-errors.js only
 src/s3/presign.js         the keyspace's `presign`: put (a URL for one PutObject held to the blob's length and SHA-256 as signed
                           headers, and the headers the uploader must send), get (a URL that says what the response is), check
                           (the size and the SHA-256 the service kept) — requires session.js, failure.js only
+src/s3/publication.js     the keyspace's `publication` (`publicUrl`): a copy of a blob under public/ that says what a browser needs
+                          (one CopyObject, the metadata replaced), its URL, whether it is there (remembered a while), its
+                          removal, the list — requires blobs/response.js only
 src/s3/session.js         a write session: the bytes copied into a part's buffer, a stream that fills none one PutObject at the
                           commit, one that does a multipart upload with `concurrency` parts on their way — at the blob's key where
                           the digest is known, under uploads/ and copied where it is not; nothing left of an abort or a failed
                           commit; COMMIT_WITHIN, COLLECT_AFTER, timeOf — requires random.js, errors.js only
-src/s3/store.js           what the store is whoever asks the service: pathKey, keyspaceOf and uploadsOf (the layout of the keys),
+src/s3/store.js           what the store is whoever asks the service: pathKey, keyspaceOf, uploadsOf and publishedOf (the layout of the keys),
                           bytesOf (a body read whole within a bound, in each form a client hands one over), chunksOver (a body as
                           the chunks of a stream read, let go of by its iterator's return) — no requires
 src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STORE_FAILED — requires errors.js only
@@ -115,6 +118,22 @@ content-type }` (the presigner leaves the type unsigned by default), and REFUSES
   key's id among them. The digest goes as the checksum because a presigned upload is PLAIN bytes — which is why
   `atRest(store)` hands on no `presign`. `check` asks a HEAD with `ChecksumMode: 'ENABLED'` and answers the SHA-256
   only where it is of the whole object (not `COMPOSITE`, 44 characters of base64): a multipart upload has none.
+- **A public blob is a COPY, and the blob's own object is never opened.** `publicUrl` gives the keyspace
+  `publication` (src/s3/publication.js): `<prefix>public/<pathKey>/<digest>` — a third sibling of `blobs/` and
+  `uploads/` (`publishedOf`), in the store's bucket or in `publicBucket` — so what an operator makes public is that
+  prefix ALONE, by a policy syncom never writes, and turning the option on opens nothing a database already keeps
+  (probed against a real S3 API, 2026-12-12: with a policy on `*/public/*` an anonymous GET of a copy is 200 and of
+  the blob's own key 403). The copy is one CopyObject with `MetadataDirective: 'REPLACE'` — without the directive
+  a copy keeps its source's metadata and the type given is ignored (probed) — and says what the rule of
+  src/blobs/response.js lets a browser be told: the type where it may be shown (or is one of `publicTypes`, the
+  operator's own word), bytes to download otherwise; the encoding; a year of immutable cache. An absent blob is
+  `null` (`NoSuchKey` on the copy), never a failure. `published` remembers a copy seen or made for `PUBLISHED_FOR`
+  (five minutes, `MAX_REMEMBERED` digests, all forgotten past the bound): a page that asks a hundred URLs is not a
+  hundred HEADs, and a copy another process took away is found gone within minutes — do not make it longer
+  without a way to forget. `remove(digest)` takes the copy BEFORE the blob (a copy with no blob behind it would be
+  read for ever), `remove(path)` every copy of the path — objects alone: no multipart upload ever goes to
+  `public/`, so a public bucket needs no `s3:ListBucketMultipartUploads`. Without `publicUrl` the other three
+  options are refused, never ignored: a `publicAccess: 'marked'` that did nothing would be read as a promise.
 - **The fake SDK is held to the real one.** `tests/utils/fake-aws-sdk.js` answers in the SDK's shapes and
   `NotImplemented` for a command it does not know: a command the store adds is added there first. What the fake
   says of the SDK is an assumption until `tests/s3.service.test.js` runs the same suite through the real client

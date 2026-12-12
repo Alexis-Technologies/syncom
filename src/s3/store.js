@@ -10,6 +10,8 @@
 // The kind comes first (`blobs/`), so one lifecycle rule or one policy names every database's blobs under a prefix.
 // A stream whose digest is not known yet is uploaded beside the blobs, never among them: `<prefix>uploads/<pathKey>/
 // <session id>` (`uploadsOf`), an object nobody lists as a blob, copied under its digest once the digest is known.
+// A blob a reader may fetch with no signature is a copy of its own, a third sibling: `<prefix>public/<pathKey>/
+// <digest>` (`publishedOf`) — the one prefix an operator opens to the world.
 //
 // `bytesOf(body, limit)`: a body as one Uint8Array, read no further than `limit` — null past it. The length a
 // service announces is its word, and what lies under a digest's key need not be a database's. A body is whatever
@@ -20,6 +22,7 @@
 
 const BLOBS = 'blobs/';
 const UPLOADS = 'uploads/';
+const PUBLISHED = 'public/';
 const HEX = '0123456789ABCDEF';
 const HEX_BASE = 16;
 const DASH = 0x2d;
@@ -44,6 +47,9 @@ const keyspaceOf = (prefix, path) => `${prefix}${BLOBS}${pathKey(path)}/`;
 
 /** What the key of every stream on its way into the database at `path` begins with, its digest not known yet. */
 const uploadsOf = (prefix, path) => `${prefix}${UPLOADS}${pathKey(path)}/`;
+
+/** What the key of every published copy of a blob of the database at `path` begins with. */
+const publishedOf = (prefix, path) => `${prefix}${PUBLISHED}${pathKey(path)}/`;
 
 // A body as a pull of chunks and a way to let go of it, whatever shape the client gave it: `next()` answers a
 // chunk, or null where there is no more; `cancel()` tells the body that no more is read.
@@ -147,4 +153,4 @@ const NO_CHUNKS = Object.freeze({
   [Symbol.asyncIterator]: () => ({ next: async () => END, return: async () => END }),
 });
 
-module.exports = { pathKey, keyspaceOf, uploadsOf, bytesOf, chunksOver, NO_CHUNKS };
+module.exports = { pathKey, keyspaceOf, uploadsOf, publishedOf, bytesOf, chunksOver, NO_CHUNKS };

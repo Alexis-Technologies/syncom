@@ -58,6 +58,13 @@ src/blobs/response.js     responseOf(entry): what a URL to an attachment says of
   (src/s3/CLAUDE.md); `blobsDoor` hands it on frozen, every digest checked before the store signs anything for
   it. The sealed keyspace (`atRest(store)`) does not: a URL to ciphertext is of no use to a peer, and a peer's
   plain upload would lie in the clear.
+- **A keyspace may keep published copies, and the door hands that on too.** `publication` — `url`, `publish`,
+  `unpublish`, `published`, `list`, all five or an ArgumentError at `open`, with `access` (`'marked'`, anything
+  else read as `'all'`) — is what a keyspace over a bucket has where its store was given `publicUrl`
+  (src/s3/CLAUDE.md). `publicationDoor` hands it on frozen: a digest checked before the store is asked, `url`
+  included (it is a key in a URL), the list the digests alone and in order (`digestsOf`, the blobs' own filter).
+  The sealed keyspace does not hand it on, and neither does `readOnlyDb`: a reader of the copies goes through
+  the seam's `blobStore()` (src/attachments/CLAUDE.md).
 - **The wrapper is the door.** `blobsDoor` checks every key (`checkDigest`) and every blob (`checkBlobBytes` within
   `MAX_STORED_BYTES`) before the store sees them, as each engine's own store does at its own door, and answers the
   list as the digests alone, sorted: a bucket's prefix may hold what is none of a database's, and a sweep removes

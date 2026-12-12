@@ -216,7 +216,10 @@ of that itself, and an abort reaches it once and never after a commit: a commit 
 `memoryBlobs()` has them, in parts of a mebibyte, and [`s3Blobs()`](./api#s3-subpath) as multipart uploads. A
 keyspace may also have `presign` — `put`, `get` and `check`, all three, as `s3Blobs({ presigner })` does: URLs for
 a peer's own upload and download. The wrapper hands it on with every digest checked before anything is signed for
-it; `atRest(store)` does not, since a peer could not read what it seals. A read-only database (`readOnly: true`) reads a blob whole or in pieces and refuses `put`, `remove`,
+it; `atRest(store)` does not, since a peer could not read what it seals. And it may have `publication` — `url`,
+`publish`, `unpublish`, `published` and `list`, all five, with `access` (`'all'` or `'marked'`), as
+`s3Blobs({ publicUrl })` does: a copy of a blob that a reader fetches with no signature. The wrapper hands it on
+the same way, the list filtered to digests; `atRest(store)` does not. A read-only database (`readOnly: true`) reads a blob whole or in pieces and refuses `put`, `remove`,
 `write` and `collect` with `ALX_ERR_READ_ONLY`.
 
 ### catalog, changes, lock, estimate

@@ -57,6 +57,22 @@ export interface S3BlobsOptions {
    * PUT a blob to and GET one from, signed with the client's credentials. Without it the store signs nothing.
    */
   presigner?: S3Presigner;
+  /**
+   * Where published copies are read, with no signature: the address of the bucket or of what serves it
+   * (`'https://cdn.example.com'`). With it the keyspace has `publication`, and a public attachment is a COPY under
+   * `<prefix>public/<path>/<digest>` that says its type — the one prefix to open to the world; the blob's own object
+   * stays private. Without it nothing is published.
+   */
+  publicUrl?: string;
+  /** Which attachments are public where no rule of a host says: `'all'` (the default) or those `'marked'` `access: 'public'`. */
+  publicAccess?: 'all' | 'marked';
+  /** A bucket of their own for the published copies; the store's bucket by default. */
+  publicBucket?: string;
+  /**
+   * Media types a browser may show under the public URL beside the default — raster images, audio and video; any
+   * other type is published as `application/octet-stream` to download.
+   */
+  publicTypes?: readonly string[];
 }
 
 /** `getSignedUrl` of `@aws-sdk/s3-request-presigner`: a URL for a command, good for `expiresIn` seconds. */

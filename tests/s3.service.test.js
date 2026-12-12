@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const syncom = require('../src/all/all.js');
 const { s3Blobs } = require('../src/s3/s3.js');
-const { keyspaceOf, uploadsOf } = require('../src/s3/store.js');
+const { keyspaceOf, uploadsOf, publishedOf } = require('../src/s3/store.js');
 const { blobsEngine } = require('../src/blobs/blobs.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
@@ -200,6 +200,80 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
     await session.write(large);
     await session.commit(sha(large));
     assert.deepStrictEqual(await blobs.presign.check(sha(large)), { size: PART + 1, sha256: null });
+  });
+
+  it('should publish a blob as a copy that says what a browser needs, readable with no signature only under public/ and only where a policy opens it', async () => {
+    // Where the copies are read: this service's own address of the bucket (path-style), AWS's otherwise.
+    const endpoint = process.env.S3_ENDPOINT;
+    const publicUrl = endpoint ? `${endpoint}/${bucket}` : `https://${bucket}.s3.amazonaws.com`;
+    const { blobs, path, under, kept } = await through({ publicUrl, publicTypes: ['application/pdf'] });
+    const copies = publishedOf(`${prefix}/`, path);
+    const { publication } = blobs;
+    const bytes = pattern(4096, 6);
+    const digest = sha(bytes);
+    await blobs.put(digest, bytes);
+    assert.strictEqual(await publication.published(digest), false);
+    assert.strictEqual(await publication.publish('e'.repeat(64), { type: 'image/png' }), null, 'no such blob');
+    assert.deepStrictEqual(await publication.publish(digest, { type: 'image/png', encoding: 'gzip' }), {
+      url: `${publicUrl}/${copies}${digest}`,
+    });
+    const said = async (key) => {
+      const head = await send('HeadObjectCommand', { Key: key });
+      const { ContentType, ContentEncoding, CacheControl, ContentDisposition, ContentLength } = head;
+      return { ContentType, ContentEncoding, CacheControl, ContentDisposition, ContentLength };
+    };
+    // The copy says the type, the encoding and a year of cache; the blob's own object is what it was.
+    assert.deepStrictEqual(await said(copies + digest), {
+      ContentType: 'image/png',
+      ContentEncoding: 'gzip',
+      CacheControl: 'public, max-age=31536000, immutable',
+      ContentDisposition: undefined,
+      ContentLength: 4096,
+    });
+    assert.strictEqual((await said(under + digest)).ContentType, 'application/octet-stream');
+    assert.strictEqual((await said(under + digest)).CacheControl, undefined);
+    assert.strictEqual(await publication.published(digest), true);
+    assert.deepStrictEqual(await publication.list(), [digest]);
+    // Published again under a type a browser may not show: bytes to download; under one the operator named: itself.
+    await publication.publish(digest, { type: 'text/html' });
+    assert.deepStrictEqual(await said(copies + digest), {
+      ContentType: 'application/octet-stream',
+      ContentEncoding: undefined,
+      CacheControl: 'public, max-age=31536000, immutable',
+      ContentDisposition: 'attachment',
+      ContentLength: 4096,
+    });
+    await publication.publish(digest, { type: 'application/pdf' });
+    assert.strictEqual((await said(copies + digest)).ContentType, 'application/pdf');
+    // Against a server of the test's own, a policy opens public/ and nothing else to a reader with no signature.
+    if (endpoint) {
+      const anonymous = (key) => fetch(`${publicUrl}/${key}`);
+      const policy = {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Principal: '*', Action: 's3:GetObject', Resource: `arn:aws:s3:::${bucket}/*/public/*` },
+        ],
+      };
+      await send('PutBucketPolicyCommand', { Policy: JSON.stringify(policy) });
+      const response = await fetch(publication.url(digest));
+      assert.deepStrictEqual(
+        [response.status, response.headers.get('content-type'), response.headers.get('cache-control')],
+        [200, 'application/pdf', 'public, max-age=31536000, immutable'],
+      );
+      assert.strictEqual(sha(new Uint8Array(await response.arrayBuffer())), digest);
+      assert.strictEqual((await anonymous(under + digest)).status, 403, 'the blob’s own object stays private');
+    }
+    // Unpublished, then published and removed with its blob, then with its path.
+    await publication.unpublish(digest);
+    assert.strictEqual(await publication.published(digest), false);
+    assert.deepStrictEqual(await keysAt(copies), []);
+    await publication.publish(digest, { type: 'image/png' });
+    await blobs.remove(digest);
+    assert.deepStrictEqual([await keysAt(copies), await keysAt(under)], [[], []]);
+    await blobs.put(digest, bytes);
+    await publication.publish(digest, { type: 'image/png' });
+    await kept.remove(path);
+    assert.deepStrictEqual([await keysAt(copies), await keysAt(under)], [[], []]);
   });
 
   it('should carry an attachment between nodes and a host through the bucket itself: sent to a URL the host signed and found there by the host, fetched by a URL it signed — over a link that carries no bytes', async (t2) => {

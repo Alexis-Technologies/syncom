@@ -10,7 +10,8 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const syncom = require('../src/all/all.js');
 const { s3Blobs } = require('../src/s3/s3.js');
-const { pathKey, keyspaceOf, uploadsOf, bytesOf } = require('../src/s3/store.js');
+const { pathKey, keyspaceOf, uploadsOf, publishedOf, bytesOf } = require('../src/s3/store.js');
+const { PUBLISHED_FOR, MAX_REMEMBERED } = require('../src/s3/publication.js');
 const session = require('../src/s3/session.js');
 const chunked = require('../src/blobs/chunked.js');
 const { keep } = require('../src/blobs/pipe.js');
@@ -1153,6 +1154,212 @@ describe('the blobs store over S3 as a stream', () => {
     await assert.rejects(blobsEngine(syncom.memoryEngine(), partial).open('/p'), {
       ...INVALID_ARGUMENT,
       message: /presign is put, get and check/,
+    });
+  });
+
+  it('should publish a blob as a copy of its own under public/ where the store has a publicUrl: what a browser needs said on the copy, the blob’s own object left as it is, the copy gone with unpublish, with the blob and with the path', async (t2) => {
+    assert.strictEqual((await through()).blobs.publication, undefined, 'no publicUrl, no publication');
+    const publicUrl = 'https://bucket.s3.fake';
+    const { fake, blobs, path, under, store } = await through({}, { publicUrl, publicTypes: ['application/pdf'] });
+    const copies = publishedOf('', path);
+    assert.strictEqual(copies, under.replace('blobs/', 'public/'));
+    fake.allowPublic('bucket', 'public/');
+    const { publication } = blobs;
+    assert.deepStrictEqual(Object.keys(publication).sort(), [
+      'access',
+      'list',
+      'publish',
+      'published',
+      'unpublish',
+      'url',
+    ]);
+    assert.strictEqual(Object.isFrozen(publication), true);
+    assert.strictEqual(publication.access, 'all');
+    const bytes = pattern(1000, 5);
+    const digest = sha(bytes);
+    await blobs.put(digest, bytes);
+    // A URL is the base, a slash and the copy's key: no request, and no word on whether the copy is there.
+    fake.sent.length = 0;
+    assert.strictEqual(publication.url(digest), `${publicUrl}/${copies}${digest}`);
+    assert.deepStrictEqual(asked(fake), []);
+    assert.strictEqual(await publication.published(digest), false);
+    assert.strictEqual((await fake.fetch(publication.url(digest))).status, 404);
+    // Published: one copy with the metadata replaced — the type, a year of immutable cache — and nothing else moved.
+    // (This process's Date stands still from here, for what a copy is remembered by.)
+    t2.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    fake.sent.length = 0;
+    assert.deepStrictEqual(await publication.publish(digest, { type: 'image/png' }), { url: publication.url(digest) });
+    assert.deepStrictEqual(asked(fake), ['CopyObject']);
+    assert.deepStrictEqual(fake.sent[0].input, {
+      Bucket: 'bucket',
+      Key: copies + digest,
+      CopySource: `bucket/${under}${digest}`,
+      MetadataDirective: 'REPLACE',
+      ContentType: 'image/png',
+      CacheControl: 'public, max-age=31536000, immutable',
+    });
+    const read = async (named) => {
+      const response = await fake.fetch(publication.url(named));
+      const headers = {};
+      for (const name of ['content-type', 'content-encoding', 'cache-control', 'content-disposition']) {
+        if (response.headers.has(name)) headers[name] = response.headers.get(name);
+      }
+      return { status: response.status, headers, digest: sha(new Uint8Array(await response.arrayBuffer())) };
+    };
+    const cached = 'public, max-age=31536000, immutable';
+    assert.deepStrictEqual(await read(digest), {
+      status: 200,
+      headers: { 'content-type': 'image/png', 'cache-control': cached },
+      digest,
+    });
+    // The blob's own object is what it was, and nobody reads it without a signature.
+    assert.strictEqual(fake.objects().get(under + digest).input.ContentType, 'application/octet-stream');
+    assert.strictEqual((await fake.fetch(`${publicUrl}/${under}${digest}`)).status, 403);
+    // Seen or made, a copy is remembered: no request for a while, then one again.
+    fake.sent.length = 0;
+    assert.strictEqual(await publication.published(digest), true);
+    assert.deepStrictEqual(asked(fake), []);
+    t2.mock.timers.tick(PUBLISHED_FOR - 1);
+    assert.strictEqual(await publication.published(digest), true);
+    assert.deepStrictEqual(asked(fake), []);
+    t2.mock.timers.tick(1);
+    assert.strictEqual(await publication.published(digest), true);
+    assert.deepStrictEqual(asked(fake), ['HeadObject']);
+    fake.sent.length = 0;
+    assert.strictEqual(await publication.published(digest), true, 'and remembered again');
+    assert.deepStrictEqual(asked(fake), []);
+    t2.mock.timers.reset();
+    // What a browser may not show is published as bytes to download — unless the operator named the type.
+    const page = pattern(64, 9);
+    await blobs.put(sha(page), page);
+    await publication.publish(sha(page), { type: 'text/html', encoding: 'gzip' });
+    assert.deepStrictEqual((await read(sha(page))).headers, {
+      'content-type': 'application/octet-stream',
+      'content-encoding': 'gzip',
+      'cache-control': cached,
+      'content-disposition': 'attachment',
+    });
+    await publication.publish(sha(page), { type: 'application/pdf' });
+    assert.deepStrictEqual((await read(sha(page))).headers, {
+      'content-type': 'application/pdf',
+      'cache-control': cached,
+    });
+    await publication.publish(sha(page));
+    assert.strictEqual((await read(sha(page))).headers['content-disposition'], 'attachment', 'no type said: bytes');
+    await publication.publish(sha(page), { type: null });
+    assert.strictEqual((await read(sha(page))).headers['content-type'], 'application/octet-stream', 'nor a type');
+    // No such blob: no copy, and null — an absent blob is an answer.
+    assert.strictEqual(await publication.publish('e'.repeat(64), { type: 'image/png' }), null);
+    assert.strictEqual(await publication.published('e'.repeat(64)), false);
+    // The list is the digests that have a copy; what else lies under the prefix is no copy.
+    fake.objects().set(`${copies}readme.txt`, { bytes: new Uint8Array(1), input: {}, modified: new Date() });
+    assert.deepStrictEqual(await publication.list(), [digest, sha(page)].sort());
+    // Through the door: a digest, or nothing is asked.
+    fake.sent.length = 0;
+    assert.throws(() => publication.url('nope'), INVALID_ARGUMENT);
+    for (const member of ['publish', 'unpublish', 'published']) {
+      await assert.rejects(publication[member]('nope'), INVALID_ARGUMENT);
+    }
+    assert.deepStrictEqual(asked(fake), []);
+    // Unpublished: the copy alone goes, and is forgotten at once.
+    await publication.unpublish(sha(page));
+    assert.strictEqual(await publication.published(sha(page)), false);
+    assert.strictEqual((await read(sha(page))).status, 404);
+    assert.strictEqual(await blobs.has(sha(page)), true);
+    // A blob that is removed takes its copy with it.
+    await blobs.remove(digest);
+    assert.strictEqual((await read(digest)).status, 404);
+    assert.strictEqual(await publication.published(digest), false);
+    // And a path that is removed takes every copy of it, and no other path’s.
+    const other = await store.open('another');
+    await other.put(digest, bytes);
+    await other.publication.publish(digest, { type: 'image/png' });
+    await blobs.put(digest, bytes);
+    await publication.publish(digest, { type: 'image/png' });
+    await store.remove(path);
+    assert.deepStrictEqual(
+      [...fake.objects().keys()].sort(),
+      [`${keyspaceOf('', 'another')}${digest}`, `${publishedOf('', 'another')}${digest}`].sort(),
+    );
+    // What is remembered is bounded: past the bound it is all forgotten, and asked for again.
+    const nth = (index) => index.toString(16).padStart(64, '0');
+    const there = { bytes: new Uint8Array(1), input: {}, modified: new Date() };
+    for (let i = 0; i < MAX_REMEMBERED; i++) fake.objects().set(`${publishedOf('', 'another')}${nth(i)}`, there);
+    for (let i = 0; i < MAX_REMEMBERED; i++) assert.strictEqual(await other.publication.published(nth(i)), true);
+    fake.sent.length = 0;
+    assert.strictEqual(await other.publication.published(nth(0)), true);
+    assert.deepStrictEqual(asked(fake), ['HeadObject'], 'the bound was reached by the copy before: forgotten');
+    for (let i = 0; i < MAX_REMEMBERED; i++) fake.objects().delete(`${publishedOf('', 'another')}${nth(i)}`);
+    // A failure of the service is the store's failure, named.
+    const refused = Object.assign(new Error('no'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
+    fake.fail((command) => (command === 'CopyObjectCommand' ? refused : undefined));
+    await assert.rejects(other.publication.publish(digest, { type: 'image/png' }), {
+      ...FAILED,
+      reason: 'AccessDenied',
+      operation: 'publish',
+    });
+    fake.fail(null);
+  });
+
+  it('should keep the published copies in another bucket where it is named, and take publicUrl, publicAccess, publicBucket and publicTypes as what they are', async () => {
+    const fake = createFakeS3({ buckets: ['bucket', 'assets'] });
+    const options = { client: fake.client, sdk: fake.sdk, bucket: 'bucket', prefix: 'prod' };
+    const base = 'https://cdn.example.com';
+    const store = s3Blobs({ ...options, publicUrl: `${base}/files/`, publicBucket: 'assets', publicAccess: 'marked' });
+    const path = await vroot();
+    const { blobs } = await blobsEngine(syncom.memoryEngine(), store).open(path);
+    const { publication } = blobs;
+    assert.strictEqual(publication.access, 'marked');
+    const bytes = pattern(300, 2);
+    const digest = sha(bytes);
+    await blobs.put(digest, bytes);
+    const copy = `${publishedOf('prod/', path)}${digest}`;
+    assert.strictEqual(copy.startsWith('prod/public/'), true);
+    assert.strictEqual(publication.url(digest), `${base}/files/${copy}`, 'one slash, whatever the base ends with');
+    await publication.publish(digest, { type: 'video/mp4' });
+    assert.deepStrictEqual([...fake.objects('assets').keys()], [copy]);
+    assert.deepStrictEqual([...fake.objects('bucket').keys()], [`${keyspaceOf('prod/', path)}${digest}`]);
+    assert.strictEqual(fake.objects('assets').get(copy).input.ContentType, 'video/mp4');
+    assert.strictEqual(await publication.published(digest), true);
+    assert.deepStrictEqual(await publication.list(), [digest]);
+    await blobs.remove(digest);
+    assert.deepStrictEqual([...fake.objects('assets').keys()], []);
+    await blobs.put(digest, bytes);
+    await publication.publish(digest, { type: 'video/mp4' });
+    await store.remove(path);
+    assert.deepStrictEqual([[...fake.objects('assets').keys()], [...fake.objects('bucket').keys()]], [[], []]);
+    // The options, held to what they are.
+    const refuses = (given, message) =>
+      assert.throws(() => s3Blobs({ ...options, ...given }), { ...INVALID_ARGUMENT, message });
+    const urls = [
+      'cdn.example.com',
+      'ftp://cdn.example.com',
+      `${base}/?a=1`,
+      `${base}/#top`,
+      'https://user@cdn.example.com',
+    ];
+    for (const publicUrl of [...urls, 42, null]) refuses({ publicUrl }, /publicUrl is where/);
+    assert.doesNotThrow(() => s3Blobs({ ...options, publicUrl: 'http://127.0.0.1:9000/assets' }));
+    refuses({ publicUrl: base, publicAccess: 'none' }, /publicAccess is 'all' or 'marked'/);
+    refuses({ publicUrl: base, publicBucket: '' }, /publicBucket must be/);
+    refuses({ publicUrl: base, publicBucket: 7 }, /publicBucket must be/);
+    refuses({ publicUrl: base, publicTypes: 'image/svg+xml' }, /publicTypes is a list/);
+    refuses({ publicUrl: base, publicTypes: ['svg'] }, /"svg" in publicTypes is no media type/);
+    refuses({ publicUrl: base, publicTypes: [7] }, /in publicTypes is no media type/);
+    // Without publicUrl none of the others means anything: said, never ignored.
+    for (const given of [{ publicAccess: 'marked' }, { publicBucket: 'assets' }, { publicTypes: ['image/svg+xml'] }]) {
+      refuses(given, /need publicUrl/);
+    }
+    assert.doesNotThrow(() => s3Blobs({ ...options, publicAccess: 'all', publicTypes: [] }));
+    // A store whose publication is not whole is refused at the door.
+    const broken = {
+      name: 'broken',
+      open: async () => ({ ...blobs, publication: { url: () => '' } }),
+      remove: async () => {},
+    };
+    await assert.rejects(blobsEngine(syncom.memoryEngine(), broken).open('x'), {
+      ...INVALID_ARGUMENT,
+      message: /publication is url, publish, unpublish, published and list together/,
     });
   });
 

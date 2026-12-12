@@ -1393,6 +1393,10 @@ syncom requires nothing of the SDK and keeps no credential.
 | `maxBytes` | What one blob may be as a stream: 5 GiB (5 368 709 120) by default, and at most — what one `CopyObject` copies. The keyspace's `maxBytes` |
 | `partSize` | The bytes of a part of a multipart upload: 8 MiB by default, 5 MiB at least (S3's floor for every part but the last) |
 | `presigner` | `getSignedUrl` of `@aws-sdk/s3-request-presigner`, the application's as the client is: with it the keyspace has `presign`, without it the store signs nothing |
+| `publicUrl` | Where published copies are read with no signature — the address of the bucket, or of what serves it (`'https://cdn.example.com'`; `https:` or `http:`, no query, no fragment, no user): with it the keyspace has `publication`, without it nothing is published and the three options below are refused |
+| `publicAccess` | Which attachments are public where no rule of a host says: `'all'` (the default) — every one — or `'marked'`, those whose register says `access: 'public'`. The keyspace's `publication.access` |
+| `publicBucket` | A bucket of their own for the published copies; the store's bucket by default |
+| `publicTypes` | Media types a browser may show under the public URL beside the default (raster images, `audio/*`, `video/*`): a list of `type/subtype`. A copy of any other type is published as `application/octet-stream` with `Content-Disposition: attachment` |
 | `concurrency` | How many parts of one stream are on their way at once: 4 by default, 1 to 64. A session's `write` resolves at once while a slot is free and waits for one when none is; a session holds `(concurrency + 1) × partSize` bytes at most |
 
 A database's blobs lie under `<prefix>blobs/<path>/<digest>`, the path as one segment: its letters, digits and `-`
@@ -1423,6 +1427,23 @@ to be the range only if its length is the range's, `ALX_ERR_BLOB_STORE_FAILED` `
 `collect({ olderThan })` aborts the multipart uploads under both prefixes that the service says began more than
 `olderThan` ago (a day by default, never less than the 12 hours a session may commit in) and removes the objects
 left under `uploads/` by sessions of that age; it answers how many.
+
+With a `publicUrl` the keyspace has `publication`: a blob a reader fetches with no signature, as a COPY of its own
+under `<prefix>public/<path>/<digest>` — in the store's bucket, or in `publicBucket` — so the one prefix an operator
+opens to the world is `public/`, and turning the option on opens no blob a database already keeps: a blob's own
+object stays a private `application/octet-stream`. `publication.publish(digest, { type, encoding })` → `{ url }`
+is one `CopyObject` with `MetadataDirective: 'REPLACE'` (without it a copy keeps its source's metadata): the copy
+says `Content-Type` — the type given where a browser may show it (a raster image, audio, video, a type of
+`publicTypes`), else `application/octet-stream` with `Content-Disposition: attachment` — `Content-Encoding` where
+`encoding` is given, and `Cache-Control: public, max-age=31536000, immutable`, a digest naming its bytes for good;
+it answers `null` where the keyspace holds no such blob, and publishing again writes the copy again (a digest has
+one copy, with the type of its last publication). `publication.url(digest)` is `publicUrl`, a slash and the copy's
+key, with no request and no word on whether the copy is there; `published(digest)` says whether it is (a HEAD,
+remembered for five minutes once the copy was seen or made, ten thousand digests at most); `unpublish(digest)`
+removes the copy and leaves the blob; `list()` answers the digests that have a copy. The keyspace's
+`remove(digest)` takes the copy first, and the store's `remove(path)` every copy of the path. A copy is one
+`CopyObject`, so 5 GiB at most. `atRest(store)` hands on no `publication`: there is nothing to read in a sealed
+blob.
 
 With a `presigner` the keyspace has `presign`: URLs a peer may upload a blob to and download one from, signed with
 the client's credentials, the bytes never passing through the node that signed. `presign.put(digest, { length,

@@ -20,6 +20,7 @@ export type {
   BlobRange,
   BlobReading,
   BlobPresign,
+  BlobPublication,
   BlobSession,
   EngineLease,
   EngineCapabilities,

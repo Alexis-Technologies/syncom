@@ -29,9 +29,10 @@
 // No key and no blob is checked here: the wrapper is the door of whatever store it is given (src/blobs/engine.js).
 // Requires store.js, session.js, presign.js, failure.js, door.js and argument-errors.js only.
 
-const { keyspaceOf, uploadsOf, bytesOf, chunksOver, NO_CHUNKS } = require('./store.js');
+const { keyspaceOf, uploadsOf, publishedOf, bytesOf, chunksOver, NO_CHUNKS } = require('./store.js');
 const { COLLECT_AFTER, COMMIT_WITHIN, BINARY, timeOf, isNoSuchUpload, sessionOf } = require('./session.js');
 const { presignOf } = require('./presign.js');
+const { publicationOf } = require('./publication.js');
 const { storeFailed } = require('./failure.js');
 const { MAX_STORED_BYTES } = require('../blobs/door.js');
 const { ArgumentError, DataError } = require('../argument-errors.js');
@@ -68,6 +69,8 @@ const DEFAULT_CONCURRENCY = 4;
 const MAX_CONCURRENCY = 64;
 // The total of a ranged answer: `bytes 5-9/20`.
 const CONTENT_RANGE = /^bytes \d+-\d+\/(\d+)$/;
+// A media type an operator may name in `publicTypes`: `type/subtype`, as a header carries one.
+const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 
 // `photos` and `photos/` are the prefix `photos/`; none is the bucket's root.
 const prefixOf = (prefix) => {
@@ -112,6 +115,47 @@ const checkSizes = ({ maxBytes, partSize, concurrency }) => {
 };
 
 // The options of the store, held to what they are; answers the prefix as the keys begin with it.
+// What `publicUrl` and its companions make of the store: null without it — and then none of them may be given.
+const publicOf = ({ publicUrl, publicAccess = 'all', publicBucket, publicTypes = [] }, bucket) => {
+  if (publicUrl === undefined) {
+    if (publicBucket !== undefined || publicAccess !== 'all' || publicTypes.length !== 0) {
+      throw new ArgumentError('s3Blobs(): publicAccess, publicBucket and publicTypes need publicUrl');
+    }
+    return null;
+  }
+  let base = null;
+  try {
+    base = new URL(publicUrl);
+  } catch {
+    // Told below.
+  }
+  const isWeb = base !== null && (base.protocol === 'https:' || base.protocol === 'http:');
+  if (typeof publicUrl !== 'string' || !isWeb || base.search !== '' || base.hash !== '' || base.username !== '') {
+    throw new ArgumentError("s3Blobs(): publicUrl is where the published copies are read: 'https://cdn.example.com'");
+  }
+  if (publicAccess !== 'all' && publicAccess !== 'marked') {
+    throw new ArgumentError("s3Blobs(): publicAccess is 'all' or 'marked'");
+  }
+  if (publicBucket !== undefined && (typeof publicBucket !== 'string' || publicBucket.length === 0)) {
+    throw new ArgumentError('s3Blobs(): publicBucket must be the name of a bucket');
+  }
+  if (!Array.isArray(publicTypes)) throw new ArgumentError('s3Blobs(): publicTypes is a list of media types');
+  const types = new Set();
+  for (let i = 0; i < publicTypes.length; i++) {
+    if (typeof publicTypes[i] !== 'string' || !MEDIA_TYPE.test(publicTypes[i])) {
+      throw new ArgumentError(`s3Blobs(): ${JSON.stringify(publicTypes[i])} in publicTypes is no media type`);
+    }
+    types.add(publicTypes[i]);
+  }
+  const text = base.href;
+  return {
+    base: text.endsWith('/') ? text.slice(0, -1) : text,
+    into: publicBucket ?? bucket,
+    access: publicAccess,
+    types,
+  };
+};
+
 const checkOptions = ({ client, sdk, bucket, prefix, input, presigner }) => {
   if (client === null || typeof client !== 'object' || typeof client.send !== 'function') {
     throw new ArgumentError("s3Blobs(): client must be an S3Client of '@aws-sdk/client-s3' (send)");
@@ -186,14 +230,9 @@ const uploadsOver = async ({ sdk, bucket, ask }, under) => {
   }
 };
 
-// Everything whose key begins with `under` gone: the uploads still on their way aborted, the objects removed.
-const emptied = async (asked, under) => {
+// Every object whose key begins with `under` removed, a few at a time.
+const removedUnder = async (asked, under) => {
   const { sdk, bucket, ask } = asked;
-  const flying = await uploadsOver(asked, under);
-  for (let i = 0; i < flying.length; i++) {
-    const { Key, UploadId } = flying[i];
-    await ask('abort', Key, new sdk.AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), isNoSuchUpload);
-  }
   const keys = await keysOf(asked, under);
   for (let from = 0; from < keys.length; from += REMOVALS_AT_ONCE) {
     const removals = [];
@@ -203,6 +242,17 @@ const emptied = async (asked, under) => {
     }
     await Promise.all(removals);
   }
+};
+
+// Everything whose key begins with `under` gone: the uploads still on their way aborted, the objects removed.
+const emptied = async (asked, under) => {
+  const { sdk, bucket, ask } = asked;
+  const flying = await uploadsOver(asked, under);
+  for (let i = 0; i < flying.length; i++) {
+    const { Key, UploadId } = flying[i];
+    await ask('abort', Key, new sdk.AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), isNoSuchUpload);
+  }
+  await removedUnder(asked, under);
 };
 
 // The size of the object at `key` by a HEAD, or null where there is none.
@@ -280,12 +330,7 @@ const wholeUnder = (under, asked) => {
       const key = under + digest;
       return (await ask('has', key, new sdk.HeadObjectCommand({ Bucket: bucket, Key: key }), isNotFound)) !== null;
     },
-    async list() {
-      const keys = await keysOf(asked, under);
-      const names = [];
-      for (let i = 0; i < keys.length; i++) names.push(keys[i].slice(under.length));
-      return names;
-    },
+    list: () => namesUnder(asked, under),
     async put(digest, bytes) {
       const key = under + digest;
       // The store's own fields last: an `input` names neither the bucket, the key, the body nor the type.
@@ -300,12 +345,33 @@ const wholeUnder = (under, asked) => {
   };
 };
 
+// The names under a prefix, the prefix taken off.
+const namesUnder = async (asked, under) => {
+  const keys = await keysOf(asked, under);
+  const names = [];
+  for (let i = 0; i < keys.length; i++) names.push(keys[i].slice(under.length));
+  return names;
+};
+
 // The blobs of one database: the keyspace over the keys that begin with `under`, the streams on their way under
 // `uploads`.
-const blobsUnder = (under, uploads, asked) => {
+const blobsUnder = (under, uploads, copies, asked) => {
   const { sdk, bucket, ask, maxBytes } = asked;
+  const whole = wholeUnder(under, asked);
+  let publication = null;
+  if (asked.open !== null) {
+    const list = (into, prefix) => namesUnder({ ...asked, bucket: into }, prefix);
+    publication = publicationOf({ sdk, bucket, ask, list }, under, copies, asked.open);
+    // A blob that goes takes its copy with it: nobody reads by a public URL what its database removed.
+    const { remove } = whole;
+    whole.remove = async (digest) => {
+      await publication.unpublish(digest);
+      await remove(digest);
+    };
+  }
   return {
     ...(asked.presigner === undefined ? null : { presign: presignOf(asked, under) }),
+    ...(publication === null ? null : { publication }),
     maxBytes,
     size: (digest) => sizeAt(asked, under + digest),
     read: (digest, range) => readAt(asked, under + digest, range),
@@ -335,7 +401,7 @@ const blobsUnder = (under, uploads, asked) => {
       }
       return taken;
     },
-    ...wholeUnder(under, asked),
+    ...whole,
   };
 };
 
@@ -345,6 +411,7 @@ const s3Blobs = (options = {}) => {
   const { maxBytes = MAX_OBJECT, partSize = DEFAULT_PART, concurrency = DEFAULT_CONCURRENCY } = options;
   const root = checkOptions({ client, sdk, bucket, prefix, input, presigner });
   checkSizes({ maxBytes, partSize, concurrency });
+  const opened = publicOf(options, bucket);
 
   // One command sent. What `isAbsent` tells is no failure: the thing asked for is not there, and null says so.
   const ask = async (operation, key, command, isAbsent = null) => {
@@ -369,15 +436,18 @@ const s3Blobs = (options = {}) => {
     return under;
   };
 
-  const asked = { sdk, client, bucket, input, ask, maxBytes, partSize, concurrency, presigner };
+  const asked = { sdk, client, bucket, input, ask, maxBytes, partSize, concurrency, presigner, open: opened };
   // No round trip: a database is opened to be probed, copied and dropped too.
-  const open = async (path) => blobsUnder(keyspace(path, 'open()'), uploadsOf(root, path), asked);
+  const open = async (path) =>
+    blobsUnder(keyspace(path, 'open()'), uploadsOf(root, path), publishedOf(root, path), asked);
 
   // Everything of the path: every object under its keyspace, a database's blob or not, what its streams left under
   // `uploads/`, and every upload still on its way to either — the path is gone.
   const remove = async (path) => {
     await emptied(asked, keyspace(path, 'remove()'));
     await emptied(asked, uploadsOf(root, path));
+    // The published copies too, wherever they lie: a database that is gone is read by no URL.
+    if (opened !== null) await removedUnder({ ...asked, bucket: opened.into }, publishedOf(root, path));
   };
 
   return Object.freeze({ name: 's3', open, remove });

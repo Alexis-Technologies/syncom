@@ -130,6 +130,29 @@ export interface EngineLease {
 
 /** The bounds of a blob's read, a slice's: `start` 0 and `end` the blob's size by default, in whole bytes. */
 /**
+ * The published copies of a keyspace's blobs: a blob a reader fetches with no signature, as a copy of its own that
+ * says what a browser needs — what a keyspace over a bucket has where its store was given `publicUrl`, and no other.
+ */
+export interface BlobPublication {
+  /** Which attachments are public where no rule of a host says: every one (`'all'`), or those marked `access: 'public'`. */
+  readonly access: 'all' | 'marked';
+  /** The URL of the blob's copy: no request, and no word on whether the copy is there. */
+  url(digest: string): string;
+  /**
+   * The copy made, or made again: `type` and `encoding` are what its response says — a type a browser may not show
+   * (anything but a raster image, audio, video and what the store's `publicTypes` name) is published as bytes to
+   * download. Null where the keyspace holds no such blob.
+   */
+  publish(digest: string, options?: { type?: string; encoding?: string }): Promise<{ url: string } | null>;
+  /** The copy removed; the blob stays. */
+  unpublish(digest: string): Promise<void>;
+  /** Whether the copy is there: remembered for a few minutes once it was seen or made. */
+  published(digest: string): Promise<boolean>;
+  /** The digests that have a copy. */
+  list(): Promise<string[]>;
+}
+
+/**
  * URLs a peer may PUT a blob to and GET one from, the bytes never passing through this node: what a keyspace over a
  * bucket has where its store was given a presigner (`s3Blobs({ presigner })`), and no other.
  */
@@ -199,6 +222,8 @@ export interface Blobs {
   read?(digest: string, range?: BlobRange): Promise<BlobReading | null>;
   /** URLs for a peer's own upload and download, where the keyspace signs them. */
   readonly presign?: BlobPresign;
+  /** The published copies of its blobs, where the keyspace keeps them. */
+  readonly publication?: BlobPublication;
   /** A session; `digest` and `length` say what is coming where the writer knows. */
   write?(options?: { digest?: string; length?: number }): Promise<BlobSession>;
   /** Takes away the sessions nobody finished that began more than `olderThan` ms ago (a day by default); how many. */

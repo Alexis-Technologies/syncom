@@ -36,6 +36,14 @@ const RESPONSE = {
   ResponseContentDisposition: 'response-content-disposition',
 };
 const WEEK = 604800;
+// What a copy takes from its source, or from the command under `MetadataDirective: 'REPLACE'`.
+const METADATA = ['ContentType', 'ContentEncoding', 'CacheControl', 'ContentDisposition'];
+const SAID = {
+  ContentType: 'content-type',
+  ContentEncoding: 'content-encoding',
+  CacheControl: 'cache-control',
+  ContentDisposition: 'content-disposition',
+};
 
 // An SDK error: its `name` the service's code, `$metadata` the status and how often it was tried.
 const serviceError = (name, status, extra = {}) => {
@@ -265,12 +273,17 @@ const createFakeS3 = (options = {}) => {
       const slash = String(CopySource).indexOf('/');
       const from = held.get(String(CopySource).slice(0, slash))?.get(String(CopySource).slice(slash + 1));
       if (from === undefined) throw serviceError('NoSuchKey', 404);
-      // The metadata is the source's (the default directive); what the command says of the new object is its own.
-      objectsOf(Bucket).set(Key, {
-        bytes: from.bytes.slice(),
-        input: { ...from.input, ...rest },
-        modified: new Date(),
-      });
+      // The metadata is the source's unless the command REPLACEs it — then it is the command's alone, and a field
+      // it does not name is gone; whatever else the command says of the new object (its encryption, its class) is
+      // the object's either way.
+      const { MetadataDirective, ...said } = rest;
+      const input = { ...from.input, ...said };
+      for (const field of METADATA) {
+        const kept = MetadataDirective === 'REPLACE' ? said[field] : from.input[field];
+        if (kept === undefined) delete input[field];
+        else input[field] = kept;
+      }
+      objectsOf(Bucket).set(Key, { bytes: from.bytes.slice(), input, modified: new Date() });
       return { CopyObjectResult: { ETag: etagOf(from.bytes) } };
     },
   };
@@ -332,12 +345,25 @@ const createFakeS3 = (options = {}) => {
   // the headers its URL signed (the length, the checksum, the type; another value is no signature, other bytes a
   // bad digest), a GET that says of its response what the URL asks. A URL past its time is not modelled.
   const answered = (status, content = null, headers = {}) => new Response(content, { status, headers });
+  // The prefixes a bucket policy lets anyone read: `{ bucket, prefix }`.
+  const opened = [];
   const fetcher = async (url, init = {}) => {
     const { hostname, pathname, searchParams: query } = new URL(url);
     const Bucket = hostname.slice(0, -'.s3.fake'.length);
     const Key = decodeURIComponent(pathname.slice(1));
-    if (!hostname.endsWith('.s3.fake') || query.get('X-Amz-Signature') !== 'fake') return answered(403);
     const object = held.get(Bucket)?.get(Key);
+    // A request with no signature: answered only under a prefix a policy opened, with what the object says of itself.
+    if (hostname.endsWith('.s3.fake') && !query.has('X-Amz-Signature')) {
+      const isOpen = opened.some((policy) => policy.bucket === Bucket && Key.startsWith(policy.prefix));
+      if (!isOpen || (init.method ?? 'GET') !== 'GET') return answered(403);
+      if (object === undefined) return answered(404);
+      const told = {};
+      for (const field of METADATA) {
+        if (object.input[field] !== undefined) told[SAID[field]] = object.input[field];
+      }
+      return answered(200, object.bytes.slice(), told);
+    }
+    if (!hostname.endsWith('.s3.fake') || query.get('X-Amz-Signature') !== 'fake') return answered(403);
     if ((init.method ?? 'GET') === 'GET') {
       if (object === undefined) return answered(404);
       const said = { 'content-type': query.get('response-content-type') ?? object.input.ContentType };
@@ -365,6 +391,10 @@ const createFakeS3 = (options = {}) => {
     presigner,
     /** `fetch` for the URLs `presigner` signs: the bucket's HTTP side, in memory. */
     fetch: fetcher,
+    /** A bucket policy: anyone may GET what lies under `prefix` of `bucket` (`https://<bucket>.s3.fake/<key>`). */
+    allowPublic(bucket, prefix) {
+      opened.push({ bucket, prefix });
+    },
     signed,
     sdk: {
       PutObjectCommand,

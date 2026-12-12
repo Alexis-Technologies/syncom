@@ -83,22 +83,48 @@ const presignDoor = ({ presign }) => {
   };
 };
 
+// What a store listed, the digests alone and in order: a bucket's prefix may hold what is no blob.
+const digestsOf = (listed) => {
+  const digests = [];
+  for (let i = 0; i < listed.length; i++) {
+    if (isDigest(listed[i])) digests.push(listed[i]);
+  }
+  digests.sort();
+  return digests;
+};
+
+// The `publication` of the door, over a store's keyspace that keeps published copies of its blobs (a bucket's
+// `publicUrl`): a digest checked before the store is asked, the list the digests alone. All of it or none.
+const PUBLICATION = ['url', 'publish', 'unpublish', 'published', 'list'];
+const publicationDoor = ({ publication }) => {
+  if (publication === undefined) return null;
+  for (let i = 0; i < PUBLICATION.length; i++) {
+    if (typeof publication?.[PUBLICATION[i]] !== 'function') {
+      throw new ArgumentError('blobsEngine(): publication is url, publish, unpublish, published and list together');
+    }
+  }
+  const named = (digest, member) => checkDigest(digest, `blobs.publication.${member}`);
+  return {
+    publication: Object.freeze({
+      access: publication.access === 'marked' ? 'marked' : 'all',
+      url: (digest) => publication.url(named(digest, 'url')),
+      publish: async (digest, options) => publication.publish(named(digest, 'publish'), options),
+      unpublish: async (digest) => publication.unpublish(named(digest, 'unpublish')),
+      published: async (digest) => publication.published(named(digest, 'published')),
+      list: async () => digestsOf(await publication.list()),
+    }),
+  };
+};
+
 // The door over a store's blobs: what `db.blobs` is under the wrapper.
 const blobsDoor = (blobs) =>
   Object.freeze({
     ...(hasStreams(blobs, 'blobsEngine()') ? streamDoor(blobs) : null),
     ...presignDoor(blobs),
+    ...publicationDoor(blobs),
     get: async (digest) => blobs.get(checkDigest(digest, 'blobs.get')),
     has: async (digest) => blobs.has(checkDigest(digest, 'blobs.has')),
-    list: async () => {
-      const listed = await blobs.list();
-      const digests = [];
-      for (let i = 0; i < listed.length; i++) {
-        if (isDigest(listed[i])) digests.push(listed[i]);
-      }
-      digests.sort();
-      return digests;
-    },
+    list: async () => digestsOf(await blobs.list()),
     put: async (digest, bytes) => {
       checkDigest(digest, 'blobs.put');
       return blobs.put(digest, checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES));

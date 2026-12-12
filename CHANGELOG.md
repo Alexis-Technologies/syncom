@@ -1585,6 +1585,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
   The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
   → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
+- **The S3 store publishes a blob as a copy of its own.** `s3Blobs({ publicUrl })` gives the keyspace
+  `publication`: `publish(digest, { type, encoding })` copies the blob to `<prefix>public/<path>/<digest>` — in the
+  store's bucket, or in `publicBucket` — with its metadata replaced, so the copy says its type (where a browser may
+  show it: a raster image, audio, video, a type of `publicTypes`; bytes to download otherwise), its encoding and a
+  year of immutable cache, and `url(digest)` is where a reader fetches it with no signature. The blob's own object
+  stays a private octet-stream: the one prefix an operator opens is `public/`, and turning the option on opens
+  nothing a database already keeps. `unpublish`, `published` (remembered five minutes) and `list` complete it; a
+  blob that is removed takes its copy with it, and so does a path. `publicAccess: 'all' | 'marked'` is the
+  keyspace's `publication.access`. `blobsEngine()` hands the member on behind its door. Held to a real S3 API,
+  with a policy that opens `public/` alone. Budgets, by measure: `/s3` 6.7 → 7.8 KB (7.771; 1 162 B), `/blobs`
+  5.55 → 5.75 (5.740; 196 B).
 - **Docs: direct transfers and links on the S3 page.** "Send the bytes straight to the bucket" (the presigner,
   `unit({ direct })`, `sync.direct`, the fallback to the connection, the bucket's CORS rule), "Hand out a link to an
   attachment" (`url()`, what a browser is let show), the permissions a signed URL needs (none of its own) and what
