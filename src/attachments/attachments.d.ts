@@ -7,17 +7,32 @@ import type {
   AttachmentStore,
   AttachmentEntry,
   Attachment,
+  AttachmentReading,
+  AttachmentSource,
+  AttachmentProgress,
+  AttachmentPutOptions,
   AttachmentSweep,
   AttachmentStats,
 } from '../../index.js';
-export type { Plugin, AttachmentStore, AttachmentEntry, Attachment, AttachmentSweep, AttachmentStats };
+export type {
+  Plugin,
+  AttachmentStore,
+  AttachmentEntry,
+  Attachment,
+  AttachmentReading,
+  AttachmentSource,
+  AttachmentProgress,
+  AttachmentPutOptions,
+  AttachmentSweep,
+  AttachmentStats,
+};
 
 export interface AttachmentsOptions {
   /** Store the bytes compressed through CompressionStream (`encoding` on the register); none by default. */
   compression?: 'gzip' | 'deflate' | null;
 }
 
-/** The plugin: `db.attachments` (`put`, `get`, `has`, `list`, `remove`, `sweep`, `stats`). */
+/** The plugin: `db.attachments` (`put`, `get`, `stream`, `has`, `list`, `remove`, `sweep`, `stats`). */
 export function attachments(options?: AttachmentsOptions): Plugin;
 /** The field the names live under on a record: `_attachments`. */
 export const FIELD: '_attachments';

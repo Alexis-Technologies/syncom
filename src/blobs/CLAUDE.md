@@ -28,8 +28,9 @@ src/blobs/bounds.js       what every keyspace that streams answers with: a read'
 src/blobs/chunked.js      chunkedBlobs(medium, { maxBytes }): a keyspace that streams over a medium of heads and parts (nine members) —
                           what an engine's own store is; sessions, ranges and collect written once — requires door.js, bounds.js,
                           random.js and errors.js only
-src/blobs/pipe.js         keep(blobs, chunks, { digest, length }): a stream counted, hashed and written into a session, committed only
-                          if it is what it was said to be; kept | short | long | mismatch | stalled | store, never a throw — requires
+src/blobs/pipe.js         keep(blobs, chunks, { digest, length, before }): a stream counted, hashed and written into a session, committed
+                          only if it is what it was said to be; kept | short | long | mismatch | stalled | store, never a throw;
+                          `before(digest)` awaited ahead of the commit (a put that a sweep may not overtake) — requires
                           stream.js and crypto/hasher.js only
 ```
 

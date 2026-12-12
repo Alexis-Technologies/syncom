@@ -601,6 +601,81 @@ describe('Shared database', () => {
     assert.strictEqual(await a.db.Task.count({}), 0);
   });
 
+  it('should store a follower’s stream into the shared store itself, in pieces, and send the leader the register alone; stream() reads it and fetches through the leader', async (t2) => {
+    const engine = syncom.memoryEngine();
+    const plugins = [attachments()];
+    const { open, port } = profile(t2, { engine, path: 'streams' });
+    const a = await open({ plugins });
+    // What crosses the follower's channel: every call, by its size as JSON.
+    const crossed = [];
+    const measured = async (info) => {
+      const channel = await port.dial(info);
+      return {
+        call: (method, payload) => {
+          crossed.push([method, JSON.stringify(payload).length]);
+          return channel.call(method, payload);
+        },
+        close: () => channel.close?.(),
+      };
+    };
+    const b = await open({ plugins, channel: measured });
+    assert.strictEqual(b.leader, false);
+    const id = await a.insert({ $type: 'Task', title: 'with a film' });
+    await waitUntil(() => b.hasRecord(id));
+    const bytes = new Uint8Array(3 * 1024 * 1024 + 5).map((unused, index) => (index * 7) % 251);
+    const told = [];
+    const entry = await b.attachments.put(id, 'film.bin', new Blob([bytes]), {
+      type: 'video/mp4',
+      onProgress: (progress) => told.push(progress),
+    });
+    assert.deepStrictEqual({ type: entry.type, length: entry.length }, { type: 'video/mp4', length: bytes.length });
+    assert.deepStrictEqual(told.at(-1), { bytes: bytes.length, size: bytes.length });
+    assert.deepStrictEqual(
+      crossed.map(([method]) => method),
+      ['update'],
+      'one call: the register',
+    );
+    assert.ok(crossed[0][1] < 1024, `${crossed[0][1]} bytes over the channel for three mebibytes`);
+    // The leader reads what the follower stored; the follower reads it as a stream, whole and by a range.
+    assert.deepStrictEqual((await a.get(id))._attachments, { 'film.bin': entry });
+    const whole = async (reading) => {
+      const parts = [];
+      for await (const chunk of reading.bytes) parts.push(Buffer.from(chunk));
+      return Buffer.concat(parts);
+    };
+    assert.ok((await whole(await a.attachments.stream(id, 'film.bin'))).equals(Buffer.from(bytes)));
+    await waitUntil(async () => (await b.get(id))?._attachments !== undefined);
+    assert.ok((await whole(await b.attachments.stream(id, 'film.bin'))).equals(Buffer.from(bytes)));
+    const part = await b.attachments.stream(id, 'film.bin', { start: 1024 * 1024, end: 1024 * 1024 + 4 });
+    assert.deepStrictEqual([...(await whole(part))], [...bytes.subarray(1024 * 1024, 1024 * 1024 + 4)]);
+    assert.strictEqual(await b.attachments.stream(id, 'no-such.bin'), null);
+    // A register whose bytes are nowhere: the follower asks the leader to fetch them into the shared store — the
+    // bytes do not come back over the channel — and reads them there.
+    const digest = 'c'.repeat(64);
+    await a.transact(async (tx) => tx.update(id, { '_attachments/elsewhere': { digest, type: 'x', length: 2 } }));
+    await waitUntil(async () => (await b.get(id))?._attachments?.elsewhere !== undefined);
+    await assert.rejects(b.attachments.stream(id, 'elsewhere', { fetch: false }), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
+    await assert.rejects(b.attachments.stream(id, 'elsewhere'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
+    const sync = a.db.sync;
+    const fetchBlob = sync.fetchBlob;
+    const asked = [];
+    sync.fetchBlob = async (wanted, named) => {
+      asked.push({ digest: wanted, ...named });
+      await (await engine.open('streams')).blobs.put(wanted, new Uint8Array([4, 2]));
+      return { size: 2, via: 'mem://elsewhere' };
+    };
+    t2.after(() => {
+      sync.fetchBlob = fetchBlob;
+    });
+    crossed.length = 0;
+    assert.deepStrictEqual([...(await whole(await b.attachments.stream(id, 'elsewhere')))], [4, 2]);
+    assert.deepStrictEqual(asked, [{ digest, id, name: 'elsewhere' }]);
+    assert.deepStrictEqual(
+      crossed.map(([method]) => method),
+      ['fetchBlob'],
+    );
+  });
+
   it('should write the blob of a follower’s attachments.put into the shared store and forward the register; get fetches through the leader; local.set is forwarded', async (t2) => {
     const engine = syncom.memoryEngine();
     const plugins = [attachments(), local];

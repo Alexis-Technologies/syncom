@@ -15,6 +15,9 @@
 //   stalled   the stream itself failed — `error` is what it threw: no word on the bytes;
 //   store     the keyspace failed, at the session, a chunk or the commit — `error` is what it threw.
 // A chunk is read only when the one before it was written: the stream is held back by the store.
+// `before(digest)` is told the digest the bytes have once they all went, and awaited BEFORE the commit: whoever
+// must have named a blob by the time it shows — a put that a sweep may not overtake — does so there. What it
+// throws ends the stream as a commit that failed would (`store`, its `error`): nothing is committed.
 // Requires stream.js and crypto/hasher.js only.
 
 const { streamed } = require('./stream.js');
@@ -25,7 +28,7 @@ const NOOP = () => {};
 // The stream let go of: its source told that no more is read.
 const release = (iterator) => Promise.resolve(iterator.return?.()).then(NOOP, NOOP);
 
-const keep = async (blobs, chunks, { digest, length } = {}) => {
+const keep = async (blobs, chunks, { digest, length, before } = {}) => {
   const store = streamed(blobs);
   const limit = length === undefined ? store.maxBytes : Math.min(length, store.maxBytes);
   let session = null;
@@ -65,6 +68,7 @@ const keep = async (blobs, chunks, { digest, length } = {}) => {
   const actual = hasher.digest();
   if (digest !== undefined && actual !== digest) return give({ outcome: 'mismatch', size, actual });
   try {
+    await before?.(actual);
     await session.commit(actual);
   } catch (error) {
     return give({ outcome: 'store', size, error });

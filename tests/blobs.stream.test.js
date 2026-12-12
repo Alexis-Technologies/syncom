@@ -235,6 +235,37 @@ describe('keep(): a stream into a keyspace, kept only if it is what it was said 
     assert.deepStrictEqual(await atCommit.blobs.list(), []);
   });
 
+  it('should tell before() the digest the bytes have, once they all went and before anything shows, and commit nothing where it throws', async () => {
+    const { blobs, seen } = await failing();
+    const order = [];
+    const before = async (digest) => {
+      order.push(['before', digest, await blobs.has(digest)]);
+    };
+    const kept = await keep(blobs, source(PARTS).chunks, { before });
+    assert.deepStrictEqual(kept, { outcome: 'kept', size: 6, digest: DIGEST });
+    assert.deepStrictEqual(order, [['before', DIGEST, false]], 'told once, the blob not there yet');
+    assert.strictEqual(await blobs.has(DIGEST), true);
+    // Not told of bytes that are wrong.
+    order.length = 0;
+    assert.strictEqual(
+      (await keep(blobs, source(PARTS).chunks, { digest: 'f'.repeat(64), before })).outcome,
+      'mismatch',
+    );
+    assert.strictEqual((await keep(blobs, source(PARTS).chunks, { length: 9, before })).outcome, 'short');
+    assert.deepStrictEqual(order, []);
+    // What it throws ends the stream as a commit that failed would: the session gone, nothing committed.
+    const refusal = new Error('the record is gone');
+    const other = [new Uint8Array([9, 9])];
+    const failed = await keep(blobs, other, {
+      before: async () => {
+        throw refusal;
+      },
+    });
+    assert.deepStrictEqual(failed, { outcome: 'store', size: 2, error: refusal });
+    assert.strictEqual(await blobs.has(sha(new Uint8Array([9, 9]))), false);
+    assert.strictEqual(seen.aborted, 3);
+  });
+
   it('should read a chunk only when the one before it was written: the store holds the stream back', async () => {
     const inner = streamed(await whole());
     // Each write waits at a gate; the test hears a write arrive, looks, and opens its gate.

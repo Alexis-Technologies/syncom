@@ -2302,7 +2302,13 @@ export interface StorageEvents {
   error: (
     error:
       | (SyncomError & {
-          code: 'ALX_ERR_OP_REFUSED' | 'ALX_ERR_OP_INVALID' | 'ALX_ERR_OP_UNREADABLE' | 'ALX_ERR_SKEW' | 'ALX_ERR_BAD_SIGNATURE' | 'ALX_ERR_UNSIGNED';
+          code:
+            | 'ALX_ERR_OP_REFUSED'
+            | 'ALX_ERR_OP_INVALID'
+            | 'ALX_ERR_OP_UNREADABLE'
+            | 'ALX_ERR_SKEW'
+            | 'ALX_ERR_BAD_SIGNATURE'
+            | 'ALX_ERR_UNSIGNED';
           op: SyncOp;
           count?: number;
           rejected?: Refusal[];
@@ -3301,28 +3307,84 @@ export interface Attachment extends AttachmentEntry {
   bytes: Uint8Array;
 }
 
+/** An attachment read as a stream: the register and the bytes a chunk at a time. `length` is the whole attachment's, whatever range was asked. */
+export interface AttachmentReading extends AttachmentEntry {
+  bytes: AsyncIterable<Uint8Array>;
+}
+
+/**
+ * What a `put` takes as an attachment's bytes. Bytes in hand — a Uint8Array, an ArrayBuffer, a view, a text
+ * (UTF-8) — are put whole, 64 MiB at most. Bytes that come in pieces — a Blob or a File (`stream()`), a
+ * ReadableStream (`getReader()`), an async iterable or an iterable of Uint8Arrays (a Node.js Readable, an upload's
+ * body) — are written into the store as they go by, held whole nowhere, as many as the store takes for one blob.
+ */
+export type AttachmentSource =
+  | Uint8Array
+  | ArrayBuffer
+  | ArrayBufferView
+  | string
+  | { stream(): { getReader(): unknown }; readonly size?: number }
+  | { getReader(): unknown }
+  | AsyncIterable<Uint8Array>
+  | Iterable<Uint8Array>;
+
+/** How far a put is: the plain bytes read so far, and how many there are where the source knows (a Blob's `size`), else null. */
+export interface AttachmentProgress {
+  bytes: number;
+  size: number | null;
+}
+
+export interface AttachmentPutOptions {
+  /** The media type the register says; `application/octet-stream` by default. */
+  type?: string;
+  /** Stops a put of bytes that come in pieces at the next chunk: it rejects with the signal's reason and keeps nothing. */
+  signal?: AbortSignal | null;
+  /** Told once a mebibyte at most while the bytes go by, and once more when the last went. */
+  onProgress?: ((progress: AttachmentProgress) => void) | null;
+}
+
 /** `db.attachments` — the `attachments` plugin's. */
 export interface AttachmentStore {
-  /** The bytes kept under the record as `name` (the engine's blobs store, by digest) and named on it. Rejects `ALX_ERR_NOT_FOUND` for a record that is not there. */
-  put(
+  /**
+   * The bytes kept under the record as `name` (the engine's blobs store, by digest) and named on it. Rejects
+   * `ALX_ERR_NOT_FOUND` for a record that is not there (before a byte is read or stored), `ALX_ERR_BLOB_TOO_LARGE` for
+   * more than the store takes (bytes in hand: 64 MiB) and with what a source that failed threw — nothing of a put
+   * that did not finish is kept.
+   */
+  put(id: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
+  /**
+   * The attachment named, its bytes WHOLE, or null; bytes this node lacks are asked of the peers it dials unless
+   * `fetch: false` — none has them, `ALX_ERR_BLOB_NOT_FOUND`. An attachment past 64 MiB is `ALX_ERR_BLOB_TOO_LARGE`:
+   * `stream()` reads it. `signal` ends the wait for a fetch.
+   */
+  get(id: string, name: string, options?: { fetch?: boolean; signal?: AbortSignal | null }): Promise<Attachment | null>;
+  /**
+   * The attachment named as a stream, or null: read from the store a part at a time, whatever its size; `start` and
+   * `end` a slice of its own bytes. Bytes this node lacks are fetched into its store first unless `fetch: false`.
+   * Held to what the register says as they go by (`ALX_ERR_BLOB_MISMATCH`); `signal` ends the stream with its reason.
+   */
+  stream(
     id: string,
     name: string,
-    bytes: Uint8Array | ArrayBuffer | string,
-    options?: { type?: string },
-  ): Promise<AttachmentEntry>;
-  /** The attachment named, or null; bytes this node lacks are asked of the peers it dials unless `fetch: false` — none has them, `ALX_ERR_BLOB_NOT_FOUND`. */
-  get(id: string, name: string, options?: { fetch?: boolean }): Promise<Attachment | null>;
+    options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
+  ): Promise<AttachmentReading | null>;
   /** Whether this node holds the bytes of the attachment named. */
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
   /** Takes the name off the record (replicated); the bytes stay in the store until a `sweep()`. */
   remove(id: string, name: string): Promise<void>;
-  /** What a `put` would store and write, without storing or writing; the register's field name. */
-  prepare(
+  /**
+   * The first half of a `put`: the bytes kept in the blobs store — `blobs`, this database's by default — and the
+   * register that names them answered, NOT written (`stored`: how many bytes the store holds of them). What writes
+   * the register itself calls it: the tabs' facade on a follower. `before(digest)` is awaited once the digest is
+   * known and before the blob shows in the store.
+   */
+  store(
     name: string,
-    bytes: Uint8Array | ArrayBuffer | string,
-    options?: { type?: string },
-  ): Promise<{ stored: Uint8Array; entry: AttachmentEntry; field: string }>;
+    bytes: AttachmentSource,
+    options?: AttachmentPutOptions & { blobs?: Blobs; before?: ((digest: string) => void | Promise<void>) | null },
+  ): Promise<{ entry: AttachmentEntry; field: string; stored: number }>;
+  /** The register's field of a name: `_attachments/<name>`. */
   field(name: string): string;
   /**
    * Mark-and-sweep over the blobs store: every digest a live record, a tag's copy (`tags`, on by default) or a put in

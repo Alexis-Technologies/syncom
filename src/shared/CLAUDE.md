@@ -56,7 +56,10 @@ name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces,
   or `[WRITE]`, the same answer on either role; `SharedAttachments.put` writes the blob into the engine's blobs
   store through a raw handle of the engine (`[RAW_BLOBS]`, lazily, closed with the facade: a follower's database
   refuses the write, a blob is content-addressed and outside the write set) and forwards the register
-  (`Attachments.prepare` makes both).
+  (`Attachments.store(name, bytes, { blobs })` keeps the bytes there and answers the register) — the bytes never
+  cross the channel, in pieces where they come in pieces: the instance that has them writes them. `get` and `stream`
+  are one `#read`: this instance's read with `fetch: false`, and on `ALX_ERR_BLOB_NOT_FOUND` the leader's `fetchBlob`,
+  then the read again.
 - **A promotion opens the leader beside the follower, then swaps.** Granted the lock, the instance opens the
   database as the leader (the follower holds no lock, so both stand; `ALX_ERR_LOCKED` — the old leader still letting go —
   is tried LOCKED_RETRIES times), checks the election still names it (two heartbeat leaders settling: the writer

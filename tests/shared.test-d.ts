@@ -49,6 +49,10 @@ await tasks.update('t1', { title: 'y' });
 expectType<number>(await tasks.count({}));
 expectType<SharedAttachments>(shared.attachments);
 expectType<string>((await shared.attachments.put('t1', 'a.txt', new Uint8Array(1))).digest);
+await shared.attachments.put('t1', 'b.bin', new Blob(['in pieces']), { onProgress: () => {} });
+expectType<AsyncIterable<Uint8Array> | undefined>(
+  (await shared.attachments.stream('t1', 'b.bin', { start: 1 }))?.bytes,
+);
 expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);
 expectType<SharedLocal>(shared.local.scoped('Task'));

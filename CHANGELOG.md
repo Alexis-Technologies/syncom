@@ -1506,6 +1506,26 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   event says how far a blob is on its way — `{ direction: 'upload' | 'download', url, digest, id, attachment, bytes,
   size }`, once a mebibyte at most and once more at the end — and costs nothing while nobody listens. Budgets, by
   measure: `/sync` 38.8 → 39.05 KB (39.023), `/all` 194.05 → 194.3 (194.281).
+- **Attachments as streams.** `db.attachments.put()` takes bytes that come in pieces — a `Blob` or a `File`, a
+  `ReadableStream`, a Node.js `Readable`, an async iterable or an iterable of `Uint8Array`s — and writes them into a
+  session of the blobs store as they go by: hashed and counted on the way, compressed on the way where the plugin
+  compresses, held whole nowhere, as large as the store takes for one blob (`ALX_ERR_BLOB_TOO_LARGE` past it). Bytes
+  in hand are put whole as before, 64 MiB at most. `{ onProgress }` is told once a mebibyte at most and at the end,
+  `{ signal }` stops a stream at its next chunk, and a put that did not finish keeps nothing and names nothing; a
+  put for a record that is not there is refused before a byte is read or stored (it stored the blob first). The
+  new `db.attachments.stream(id, name, { fetch, start, end, signal })` reads an attachment a chunk at a time, whole
+  or by a range of its own bytes, fetching what this node lacks into its store in pieces (`sync.fetchBlob`) and
+  holding the bytes to the register as they go by; `get()` takes a `signal` for its wait on a fetch and refuses an
+  attachment past 64 MiB by its register's length (`ALX_ERR_BLOB_TOO_LARGE`: `stream()` reads it). **A register's
+  `length` is no cap any more:** one that names more than 64 MiB was `ALX_ERR_ATTACHMENT_INVALID` — and unmarked by
+  a sweep. **`prepare()` is `store()`**, which keeps the bytes (in `blobs`, a handle the caller may name) and
+  answers `{ entry, field, stored }` — not the stored bytes; a follower tab of `/shared` stores a stream into the
+  shared store itself and sends the leader the register alone, and has `stream()` too. A stream put is in flight
+  for a sweep from the moment its digest is known, before its blob shows (`keep`'s new `before`), and `sweep()`
+  ends by collecting the write sessions nobody finished (`sessions` in `attachments.sweep`). Budgets, by measure:
+  `/attachments` 6 → 9.05 KB (9.041; 3 142 B: the checked stream writer and the stream view of a keyspace about
+  1.55 KB, SHA-256 of bytes in pieces 0.95 KB, the pieces' side — counted, compressed, inflated, sliced — and the
+  API about 0.6 KB); `/sync` (39.039) and `/all` (194.300, at its line) within theirs.
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

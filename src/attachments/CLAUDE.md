@@ -5,10 +5,14 @@ Bytes beside a record: in the engine's blobs store by digest, named on the recor
 ## Layout
 
 ```
-src/attachments/attachments.js @alexify/syncom/attachments — attachments({ compression }): the plugin, db.attachments (put, get, has, list, remove)
-                          over the engine's blobs store and the record's `_attachments/<name>` register; the bytes fetched through
-                          sync.fetchBytes where this node lacks them; prepare() and field() for a follower of /shared; sweep(), the
-                          mark-and-sweep over the store (a span); stats() — requires errors.js, blobs/door.js, symbols.js, crypto/digest.js, telemetry/writer.js only
+src/attachments/attachments.js @alexify/syncom/attachments — attachments({ compression }): the plugin, db.attachments (put, get, stream, has, list,
+                          remove) over the engine's blobs store and the record's `_attachments/<name>` register; the bytes fetched through
+                          sync.fetchBytes (a whole read) or sync.fetchBlob (a stream) where this node lacks them; store() and field() for a
+                          follower of /shared; sweep(), the mark-and-sweep over the store (a span); stats() — requires errors.js,
+                          blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js, streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only
+src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob, a ReadableStream, an iterable of chunks as one async
+                          iterable), counted (the bytes, the progress, the signal), compressed and inflated (the platform's transforms
+                          over chunks), sliced (a range of an inflated stream, held to the register's length) — requires argument-errors.js only
 ```
 
 ## Rules
@@ -40,10 +44,11 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
   hash is the digest (`sync.blob.mismatch` otherwise, the next peer asked); the host answers a wrpc stream where
   the connection carries one — the bytes as bytes, in pieces of 64 KiB each written as the transport takes it
   (src/sync/chunks.js; the rule is src/sync/CLAUDE.md's), an empty blob a stream of no bytes — base64 on a text
-  transport (`toBase64` of crypto/pem.js — the one base64), and 404 `BLOB_NOT_FOUND` for what it lacks; a peer's answer past MAX_BLOB_BYTES (64 MiB, `src/blobs/door.js` — the one cap, every
-  store's `put` and `attachments.put` refuse past it as `ALX_ERR_BLOB_TOO_LARGE`) is refused. A register is a peer's word:
+  transport (`toBase64` of crypto/pem.js — the one base64), and 404 `BLOB_NOT_FOUND` for what it lacks; a peer's answer past MAX_BLOB_BYTES (64 MiB, `src/blobs/door.js` — the cap of bytes held WHOLE: every
+  store's `put`, a `put` of bytes in hand and a `get` refuse past it as `ALX_ERR_BLOB_TOO_LARGE`) is refused. A register is a peer's word:
   `#entry` takes it only where `validEntry` holds (`isDigest` — 64 lowercase hex, never a path: a digest is the files
-  engine's file name — a `type`, a safe `length` within the cap, a known `encoding`), `ALX_ERR_ATTACHMENT_INVALID` from
+  engine's file name — a `type`, a `length` that is a count, a known `encoding`; the length is NO cap — a register may
+  name more than this node reads whole or its store takes, and a sweep must mark it all the same), `ALX_ERR_ATTACHMENT_INVALID` from
   `get`/`has`, left out of `list` with one `attachments.register.invalid`; every engine's store checks the digest at its
   own door too (`checkDigest`). The bytes read are what the register says or `ALX_ERR_BLOB_MISMATCH` (`#mismatch`: a plain
   blob of another `length`, a compressed one that inflates past `length` — `inflate` counts the chunks and cancels the
@@ -63,13 +68,40 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
   (src/sync/uploads.js, `uploads.json` of the root kv, 1024 a node): a restart uploads it at the next hello, with
   no new write.
 - **The store is the engine's — its own, or one a wrapper put there (`blobsEngine`, src/blobs/CLAUDE.md) — and the plugin
-  refuses an engine without one.** Every shipped engine keeps `blobs` (memory: a Map;
-  IndexedDB: a seventh store; files: `blobs/<digest>` as base64 text; SQLite: a table; MongoDB: a collection) and
+  refuses an engine without one.** Every shipped engine keeps `blobs` (memory, IndexedDB,
+  SQLite and MongoDB as heads and parts that stream — `chunkedBlobs`, src/blobs/CLAUDE.md; files: `blobs/<digest>` as
+  base64 text, whole) and
   says so in `capabilities.blobs`; the read-only wrapper reads them, the at-rest wrapper seals them as text at the blob's
   place (the digest a name, in the clear), the remote engine proxies them (a Uint8Array crosses the port), `copyEngine`
-  copies them one by one. `setup()` throws a TypeError where `db.blobs` is absent — the plugin is not in `/all`, so a
+  copies them one by one. Over a store that keeps a blob whole (`streamed`'s view of it) a stream put and `stream()`
+  work the same, within 64 MiB. `setup()` throws a TypeError where `db.blobs` is absent — the plugin is not in `/all`, so a
   database over an engine without blobs opens as before.
+- **Bytes in hand are whole; bytes that come in pieces are held whole nowhere.** `store(name, source, options)` is the
+  first half of every put — the bytes into the store, the register answered and NOT written — and parts by what it was
+  handed (`isStreamSource`): a Uint8Array, an ArrayBuffer, a view or a text is hashed at once and `put` whole (64 MiB);
+  a Blob, a ReadableStream or an iterable of chunks goes through `counted` (each chunk a Uint8Array or an
+  ArgumentError; the plain length counted into the register; `onProgress` once a `PROGRESS_STEP`; the signal asked at
+  every chunk), through `compressed` where the plugin compresses, and into `keep` (src/blobs/pipe.js) with no digest
+  and no length — so the cap is the store's `maxBytes`, `long` is `ALX_ERR_BLOB_TOO_LARGE`, and what the source or the
+  store threw is thrown as it came. Nothing of a put that did not finish is kept, and a put refused before its bytes — a
+  name that is none, a sealed record, a record that is not there or an id that is none (the core's own refusal: an
+  `update` of nothing where `has(id)` is false, which changes nothing if the record came to be meanwhile), a signal
+  aborted already — reads none: the source is the caller's still. The
+  sweep's race is closed by `keep`'s `before(digest)`, awaited once the digest is known and BEFORE the commit: `put`
+  counts itself into `#pending` and waits for `#removing` there, with no await between the two — for a stream the
+  digest is known only when the last byte went, and committed first, a removal in flight would take what the register
+  is about to name (the bytes cannot be read again). `stream(id, name, { start, end, fetch, signal })` reads through
+  `streamed(blobs).read()`: a plain blob by the range itself, its size held to the register BEFORE a byte is handed
+  out (the reading let go of, `letGo` — an object store's body is a connection); a compressed one from its start
+  through `inflated` and `sliced`, which throws the moment the bytes pass `length` (`inflated`), where they end short
+  of it (`length`), and reads no further than a range that ends before the blob does. Bytes this node lacks are
+  fetched INTO its store first (`sync.fetchBlob`) and read from there; `get` stays the whole read (`sync.fetchBytes`)
+  and refuses a register past 64 MiB by its length alone, before the store is asked. A signal ends a WAIT for a fetch
+  (`unlessAborted`: the fetch goes on — one transfer for everyone who asked, its bytes kept) and a stream at its next
+  chunk. `sweep()` ends with `streamed(blobs).collect()` — the sessions nobody finished, old enough that none may
+  still commit (src/blobs/CLAUDE.md) — counted as `sessions` in `attachments.sweep`, never in a dry run.
 - **Compression is the plugin's, said on the register.** `attachments({ compression })` stores the compressed bytes, whose
-  digest is the blob's, with `encoding` on the register and `length` the plain length; `get` inflates by what the register
-  says — and only as far as it says (`inflate(stored, encoding, limit)`) — so a node without the option reads what a node
-  with it wrote, and a register cannot make a node inflate past its own word.
+  digest is the blob's, with `encoding` on the register and `length` the plain length; a read inflates by what the register
+  says — and only as far as it says (`inflate(stored, encoding, limit)`, `sliced` for a stream) — so a node without the
+  option reads what a node with it wrote, and a register cannot make a node inflate past its own word. Bytes in hand
+  go through the same transforms as a stream of one chunk (`wholeOf`): there is one way to compress.

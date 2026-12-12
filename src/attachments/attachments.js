@@ -10,22 +10,34 @@
 // [attachments()] })` hands the core `db.attachments`: `put(id, name, bytes,
 // { type })`, `get(id, name, { fetch })`, `has`, `list(id)`, `remove(id,
 // name)` — the engine must have a `blobs` store (`capabilities.blobs`).
+// Bytes in hand are put and read whole, 64 MiB at most; bytes that come in
+// pieces — a Blob, a ReadableStream, an iterable of chunks — are written
+// into a session of the store as they go by (src/blobs/pipe.js `keep`) and
+// read back with `stream(id, name, { start, end })`, held whole nowhere and
+// as large as the store takes (./streams.js is the pieces' side of it).
 // `attachments({ compression: 'gzip' | 'deflate' })` stores the bytes
 // compressed through CompressionStream where the platform has it — the
-// digest is the stored bytes', `encoding` on the register — and `get()`
+// digest is the stored bytes', `encoding` on the register — and a read
 // inflates. A removed name leaves its bytes in the store (another record,
 // another name may share them) until `sweep()` — mark-and-sweep: the store
 // listed first, then the live records' registers and the tags' copies marked,
 // then every other digest listed removed — never one a put holds in flight or
 // named while the sweep ran. A register is believed only as far as it is
-// one (`validEntry`: a digest, a type, a length within MAX_BLOB_BYTES, an
+// one (`validEntry`: a digest, a type, a length that is a count, an
 // encoding the plugin knows — a peer writes registers too, and a digest is a
 // key of the store): `ALX_ERR_ATTACHMENT_INVALID` from `get`/`has`, skipped by `list`.
-// Requires errors.js, blobs/door.js, symbols.js, crypto/digest.js only: the id is
+// The length is no cap: a register may name more than this node reads whole
+// or its store takes, and says so where the bytes are asked for.
+// Requires errors.js, blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js,
+// streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only: the id is
 // checked where it enters the core (`get`, `update`, `unset`), as every id is.
 
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { isDigest, checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');
+const { streamed } = require('../blobs/stream.js');
+const { rangeOf } = require('../blobs/bounds.js');
+const { keep } = require('../blobs/pipe.js');
+const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
 const { SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { traced } = require('../telemetry/writer.js');
@@ -58,7 +70,6 @@ const isValidEntry = (entry) =>
   entry.type.length > 0 &&
   Number.isSafeInteger(entry.length) &&
   entry.length >= 0 &&
-  entry.length <= MAX_BLOB_BYTES &&
   (entry.encoding === undefined || ENCODINGS.has(entry.encoding));
 // The bytes as a Uint8Array: given as one, as an ArrayBuffer, or as text (UTF-8).
 const bytesOf = (value) => {
@@ -69,28 +80,26 @@ const bytesOf = (value) => {
   throw new ArgumentError('attachments: the bytes are a Uint8Array, an ArrayBuffer or a string');
 };
 
-const compress = async (bytes, encoding) => {
-  const stream = new Blob([bytes]).stream().pipeThrough(new globalThis.CompressionStream(encoding));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+// What `work()` answers, or the signal's reason the moment it aborts — nothing begun where it aborted already. The
+// wait ends, and what was asked for goes on: a fetch is one transfer for everyone who asked, and its bytes are kept
+// for the next read.
+const unlessAborted = (work, signal) => {
+  if (signal === null) return work();
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', onAbort));
+  });
 };
-// The stored bytes inflated as far as the register's `length` and no further: the chunks counted as they come, the
-// reader cancelled the moment they pass `limit` — null then. A register is a peer's word; a few KiB of gzip could
-// name a few GiB otherwise.
-const inflate = async (bytes, encoding, limit) => {
-  const stream = new Blob([bytes]).stream().pipeThrough(new globalThis.DecompressionStream(encoding));
-  const reader = stream.getReader();
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
+
+// A reading nobody reads: its source told so (an object store's response body is a connection held).
+const letGo = (chunks) => Promise.resolve(chunks[Symbol.asyncIterator]().return?.()).catch(() => {});
+
+// Chunks as one Uint8Array of `total` bytes.
+const joined = (chunks, total) => {
   const out = new Uint8Array(total);
   let at = 0;
   for (let i = 0; i < chunks.length; i++) {
@@ -99,6 +108,21 @@ const inflate = async (bytes, encoding, limit) => {
   }
   return out;
 };
+// Bytes in hand through one of the stream transforms (./streams.js), whole again — as far as `limit` and no
+// further: the chunks counted as they come, the transform let go of the moment they pass it — null then. A register
+// is a peer's word; a few KiB of gzip could name a few GiB otherwise.
+const wholeOf = async (chunks, limit = Infinity) => {
+  const parts = [];
+  let total = 0;
+  for await (const chunk of chunks) {
+    total += chunk.length;
+    if (total > limit) return null;
+    parts.push(chunk);
+  }
+  return joined(parts, total);
+};
+const compress = (bytes, encoding) => wholeOf(compressed([bytes], encoding));
+const inflate = (bytes, encoding, limit) => wholeOf(inflated([bytes], encoding), limit);
 
 // The digests a record's registers name, added to `marked`: what a sweep keeps. A reader's view nests the field
 // (`_attachments: { name: entry }`); a stored record file keeps every path apart (`'_attachments/name': entry`).
@@ -196,30 +220,62 @@ class Attachments {
   }
 
   /**
-   * What a `put` would store and write, made without storing or writing: `{ stored, entry, field }` — the bytes as
-   * the store keeps them (compressed where the plugin was told to), the register and its field name. A follower of
-   * `@alexify/syncom/shared` puts the blob into the shared store itself and forwards the register to the leader.
+   * The bytes of `source` kept in the blobs store — compressed where the plugin was told to — and the register that
+   * names them, NOT written: `{ entry, field, stored }` (`stored` how many bytes the store holds). `put` is this and
+   * the register's write; a follower of `@alexify/syncom/shared` stores into the shared store itself (`blobs`: a raw
+   * handle of the engine) and forwards the register to the leader. Bytes in hand — a Uint8Array, an ArrayBuffer, a
+   * text — are hashed at once and put whole, 64 MiB at most. Bytes that come in pieces — a Blob, a ReadableStream,
+   * an iterable of chunks — are compressed, counted and hashed as they go by and written into a session of the
+   * store, held whole nowhere, as many as the store takes for one blob; `signal` stops them and `onProgress({
+   * bytes, size })` says how far they are. `before(digest)` is awaited once the digest is known and before the blob
+   * shows.
    */
-  async prepare(name, bytes, { type = DEFAULT_TYPE } = {}) {
-    checkName(name);
+  async store(name, source, options = {}) {
+    const { type = DEFAULT_TYPE, signal = null, onProgress = null, blobs = this.#blobs, before = null } = options;
+    const field = this.field(name);
     if (typeof type !== 'string' || type.length === 0) {
       throw new ArgumentError('attachments.put(): type must be a media type');
     }
-    const plain = checkBlobBytes(bytesOf(bytes), 'attachments.put()');
-    const stored = this.#encoding === null ? plain : await compress(plain, this.#encoding);
-    const digest = await hashBytes(stored);
-    const entry = { digest, type, length: plain.length };
+    if (signal !== null && signal.aborted) throw signal.reason;
+    const entry = { digest: '', type, length: 0 };
     if (this.#encoding !== null) entry.encoding = this.#encoding;
-    return { stored, entry, field: this.field(name) };
+    if (!isStreamSource(source)) {
+      const plain = checkBlobBytes(bytesOf(source), 'attachments.put()');
+      const stored = this.#encoding === null ? plain : await compress(plain, this.#encoding);
+      entry.digest = await hashBytes(stored);
+      entry.length = plain.length;
+      if (before !== null) await before(entry.digest);
+      await blobs.put(entry.digest, stored);
+      if (onProgress !== null) onProgress({ bytes: plain.length, size: plain.length });
+      return { entry, field, stored: stored.length };
+    }
+    const size = typeof source.size === 'number' ? source.size : null;
+    const onBytes = (length) => {
+      entry.length += length;
+    };
+    const plain = counted(chunksOf(source), { signal, onProgress, onBytes, size });
+    const kept = await keep(blobs, this.#encoding === null ? plain : compressed(plain, this.#encoding), { before });
+    if (kept.outcome === 'long') {
+      throw new DataError(`attachments.put(): more than the store takes for one blob (${kept.limit} bytes)`, {
+        code: 'ALX_ERR_BLOB_TOO_LARGE',
+        details: { length: kept.size, max: kept.limit },
+      });
+    }
+    // The source's own failure — a stream that broke, the signal's reason — or the store's: thrown as it came.
+    if (kept.outcome !== 'kept') throw kept.error;
+    entry.digest = kept.digest;
+    return { entry, field, stored: kept.size };
   }
 
   /**
    * Keeps `bytes` under the record as `name`: the bytes in the engine's blobs store by their digest (compressed
-   * where the plugin was told to), the name on the record. Answers `{ digest, type, length, encoding? }`.
+   * where the plugin was told to), the name on the record. Answers `{ digest, type, length, encoding? }`. `bytes`
+   * is bytes in hand or bytes that come in pieces (`store`); `{ type, signal, onProgress }`.
    */
-  async put(id, name, bytes, options) {
-    const { stored, entry, field } = await this.prepare(name, bytes, options);
-    // A sealed record takes none: the blobs store holds bytes the record's key does not cover.
+  async put(id, name, bytes, options = {}) {
+    checkName(name);
+    // A sealed record takes none: the blobs store holds bytes the record's key does not cover. Said before a byte
+    // of a stream is read.
     const row = this.#storage[SOURCE].row(id);
     if (row !== null && row.encrypted === true) {
       throw new SyncomError(`attachments.put(): record ${id} is sealed — its bytes would lie in the clear`, {
@@ -227,26 +283,36 @@ class Attachments {
         id,
       });
     }
-    // In flight: a sweep meanwhile keeps the blob the register is about to name.
-    this.#pending.set(entry.digest, (this.#pending.get(entry.digest) ?? 0) + 1);
+    // Nor does a record that is not there, or an id that is none: refused before a byte is read or stored, by the
+    // core in its own words — an update of nothing, which changes nothing where the record came to be meanwhile.
+    if (!(await this.#storage.has(id))) await this.#storage.update(id, {});
+    let digest = null;
+    // In flight from the moment the digest is known — before the blob shows: a sweep meanwhile keeps the blob the
+    // register is about to name. And a sweep that found these bytes unnamed is removing them now (it looked before
+    // this put was in flight): the put waits for that removal and stores them after it — put first, the removal
+    // would take what the register names. A removal that failed is the sweep's to tell: the bytes are stored all the
+    // same.
+    const before = async (found) => {
+      digest = found;
+      this.#pending.set(found, (this.#pending.get(found) ?? 0) + 1);
+      await this.#removing.get(found)?.catch(() => {});
+    };
     try {
-      // A sweep that found these bytes unnamed is removing them now (it looked before this put was in flight): the
-      // put waits for that removal and stores them after it — put first, the removal would take what the register names.
-      // A removal that failed is the sweep's to tell: the bytes are stored all the same.
-      await this.#removing.get(entry.digest)?.catch(() => {});
-      await this.#blobs.put(entry.digest, stored);
+      const { entry, field, stored } = await this.store(name, bytes, { ...options, blobs: this.#blobs, before });
       await this.#storage.update(id, { [field]: entry });
+      this.#stats.puts++;
+      const otel = this.#otel();
+      if (otel.enabled) otel.recordBlob('put', 'ok', stored);
+      return entry;
     } finally {
-      const left = this.#pending.get(entry.digest) - 1;
-      if (left === 0) this.#pending.delete(entry.digest);
-      else this.#pending.set(entry.digest, left);
-      // Ended under a sweep: marked in it, whatever its scan had read by then.
-      for (const marked of this.#sweeps) marked.add(entry.digest);
+      if (digest !== null) {
+        const left = this.#pending.get(digest) - 1;
+        if (left === 0) this.#pending.delete(digest);
+        else this.#pending.set(digest, left);
+        // Ended under a sweep: marked in it, whatever its scan had read by then.
+        for (const marked of this.#sweeps) marked.add(digest);
+      }
     }
-    this.#stats.puts++;
-    const otel = this.#otel();
-    if (otel.enabled) otel.recordBlob('put', 'ok', stored.length);
-    return entry;
   }
 
   /**
@@ -349,8 +415,11 @@ class Attachments {
       }
       for (const digest of this.#pending.keys()) marked.add(digest);
       const result = { blobs: digests.length, marked: marked.size, removed, pending: this.#pending.size };
+      // What a write session left that nobody finished — an upload cut off, a put that failed halfway — is no blob
+      // and in no list: the store takes it away once it is too old to be committed.
+      const sessions = dryRun ? 0 : await streamed(this.#blobs).collect();
       this.#stats.sweeps++;
-      this.#logger.info({ event: 'attachments.sweep', ...result, dryRun, ms: Date.now() - started });
+      this.#logger.info({ event: 'attachments.sweep', ...result, sessions, dryRun, ms: Date.now() - started });
       return result;
     } finally {
       this.#sweeps.delete(marked);
@@ -362,14 +431,22 @@ class Attachments {
    * node lacks are asked of the peers it dials (`fetch: false` to skip); none has them, `ALX_ERR_BLOB_NOT_FOUND`. The
    * bytes are what the register says or ALX_ERR_BLOB_MISMATCH: a plain blob of another length (`reason: 'length'`), a
    * compressed one that inflates past `length` (`'inflated'`, the inflating stopped there) or to another length.
+   * The bytes are answered WHOLE, so an attachment past 64 MiB is `ALX_ERR_BLOB_TOO_LARGE` here: `stream()` reads it.
+   * `signal` ends the wait with its reason.
    */
-  async get(id, name, { fetch = true } = {}) {
+  async get(id, name, { fetch = true, signal = null } = {}) {
     const entry = await this.#entry(id, name);
     if (entry === null) return null;
+    if (entry.length > MAX_BLOB_BYTES) {
+      throw new DataError(`attachments.get(): ${name} of ${id} is ${entry.length} bytes — read it with stream()`, {
+        code: 'ALX_ERR_BLOB_TOO_LARGE',
+        details: { length: entry.length, max: MAX_BLOB_BYTES },
+      });
+    }
     let stored = await this.#blobs.get(entry.digest);
     if (stored === null) {
       if (fetch !== true) throw this.#missing(id, name, entry.digest);
-      stored = await this.#fetch(entry.digest, id, name);
+      stored = await unlessAborted(() => this.#fetch('fetchBytes', entry.digest, id, name), signal);
       this.#stats.fetched++;
     }
     const bytes = entry.encoding === undefined ? stored : await inflate(stored, entry.encoding, entry.length);
@@ -380,6 +457,55 @@ class Attachments {
     if (otel.enabled) otel.recordBlob('get', 'ok', bytes.length);
     const out = { bytes, type: entry.type, length: entry.length, digest: entry.digest };
     if (entry.encoding !== undefined) out.encoding = entry.encoding;
+    return out;
+  }
+
+  /**
+   * The attachment named as a stream: `{ bytes, type, length, digest, encoding? }` with `bytes` an async iterable of
+   * Uint8Arrays, or null where the record names none — read from the store a part at a time and held whole nowhere,
+   * whatever its size. `{ start, end }` is a slice of the attachment's own bytes (`length` stays the whole's). Bytes
+   * this node lacks are fetched from a peer INTO its store first, in pieces (`fetch: false` to skip; none has
+   * them, `ALX_ERR_BLOB_NOT_FOUND`). The bytes are held to what the register says as they go by: a plain blob of
+   * another size is `ALX_ERR_BLOB_MISMATCH` before a byte is read, a compressed one that inflates past `length` the
+   * moment it does, and one that ends short of it where the read reaches the end. `signal` ends the stream with
+   * its reason.
+   */
+  async stream(id, name, { fetch = true, start, end, signal = null } = {}) {
+    const entry = await this.#entry(id, name);
+    if (entry === null) return null;
+    const { digest, length, encoding } = entry;
+    const range = rangeOf({ start, end }, length, 'attachments.stream()');
+    const view = streamed(this.#blobs);
+    // A plain blob is read by the range itself; a compressed one from its start: its bytes are not the attachment's.
+    const part = encoding === undefined ? { start: range[0], end: range[1] } : undefined;
+    let reading = await view.read(digest, part);
+    if (reading === null) {
+      if (fetch !== true) throw this.#missing(id, name, digest);
+      await unlessAborted(() => this.#fetch('fetchBlob', digest, id, name), signal);
+      this.#stats.fetched++;
+      reading = await view.read(digest, part);
+      if (reading === null) throw this.#missing(id, name, digest);
+    }
+    let bytes = reading.chunks;
+    if (encoding === undefined) {
+      if (reading.size !== length) {
+        await letGo(bytes);
+        throw this.#mismatch(id, name, digest, 'length');
+      }
+    } else {
+      bytes = sliced(inflated(bytes, encoding), {
+        start: range[0],
+        end: range[1],
+        length,
+        onPast: () => this.#mismatch(id, name, digest, 'inflated'),
+        onShort: () => this.#mismatch(id, name, digest, 'length'),
+      });
+    }
+    this.#stats.gets++;
+    const otel = this.#otel();
+    if (otel.enabled) otel.recordBlob('get', 'ok', range[1] - range[0]);
+    const out = { bytes: signal === null ? bytes : counted(bytes, { signal }), type: entry.type, length, digest };
+    if (encoding !== undefined) out.encoding = encoding;
     return out;
   }
 
@@ -437,18 +563,19 @@ class Attachments {
   }
 
   // The bytes asked of the peers, through the sync plugin where it runs: checked by digest and kept there (once —
-  // `fetchBytes` puts them into this node's store; a store that refuses is its warning), answered here.
-  async #fetch(digest, id, name) {
+  // the fetch puts them into this node's store; a store that refuses a whole fetch is its warning), answered here.
+  // `fetchBytes` answers them whole, `fetchBlob` fetches them into the store in pieces.
+  async #fetch(how, digest, id, name) {
     let sync = null;
     try {
       sync = this.#storage.sync;
     } catch {
       // No sync plugin: nobody to ask.
     }
-    if (sync === null || typeof sync.fetchBytes !== 'function') throw this.#missing(id, name, digest);
+    if (sync === null || typeof sync[how] !== 'function') throw this.#missing(id, name, digest);
     try {
       // Named: a host serves a blob to a peer that names a record in its scopes holding the digest.
-      return await sync.fetchBytes(digest, { id, name });
+      return await sync[how](digest, { id, name });
     } catch (error) {
       if (error?.code !== 'ALX_ERR_BLOB_NOT_FOUND') throw error;
       throw this.#missing(id, name, digest);

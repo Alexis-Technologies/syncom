@@ -352,20 +352,31 @@ class SharedAttachments {
   async put(id, name, bytes, options = {}) {
     const shared = this.#shared;
     if (shared.leader) return shared.db.attachments.put(id, name, bytes, options);
-    const { stored, entry, field } = await this.#attachments.prepare(name, bytes, options);
+    // The bytes into the shared store through a raw handle — in pieces where they come in pieces, never over the
+    // channel — and the register forwarded.
     const blobs = await shared[RAW_BLOBS]();
-    await blobs.put(entry.digest, stored);
+    const { entry, field } = await this.#attachments.store(name, bytes, { ...options, blobs });
     await shared[WRITE]('update', [id, { [field]: entry }]);
     return entry;
   }
-  async get(id, name, { fetch = true } = {}) {
+  // A read on a follower that lacks the bytes: the leader fetches them into the shared store, and they are read here.
+  async #read(how, id, name, options) {
+    const { fetch = true } = options;
     try {
-      return await this.#attachments.get(id, name, { fetch: false });
+      return await this.#attachments[how](id, name, { ...options, fetch: false });
     } catch (error) {
       if (error?.code !== 'ALX_ERR_BLOB_NOT_FOUND' || fetch !== true || this.#shared.leader) throw error;
       await this.#shared[CALL]('fetchBlob', [error.digest, id, name]);
-      return this.#attachments.get(id, name, { fetch: false });
+      return this.#attachments[how](id, name, { ...options, fetch: false });
     }
+  }
+  get(id, name, options = {}) {
+    if (this.#shared.leader) return this.#attachments.get(id, name, options);
+    return this.#read('get', id, name, options);
+  }
+  stream(id, name, options = {}) {
+    if (this.#shared.leader) return this.#attachments.stream(id, name, options);
+    return this.#read('stream', id, name, options);
   }
   has(id, name) {
     return this.#attachments.has(id, name);

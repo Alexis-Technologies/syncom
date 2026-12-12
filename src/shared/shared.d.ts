@@ -6,6 +6,9 @@ import type {
   AttachmentEntry,
   AttachmentSweep,
   Attachment,
+  AttachmentReading,
+  AttachmentSource,
+  AttachmentPutOptions,
   Collection,
   Database,
   Document,
@@ -179,15 +182,19 @@ export interface SharedCollection<R = RecordData, I = R> {
   remove: Collection<R, I>['remove'];
 }
 
-/** The attachments of the shared database: `put` from either role (the blob into the shared store), `get` fetching through the leader. */
+/**
+ * The attachments of the shared database: `put` from either role (the bytes into the shared store by the instance
+ * that has them — in pieces where they come in pieces, never over the channel), `get` and `stream` fetching through
+ * the leader.
+ */
 export interface SharedAttachments {
-  put(
+  put(id: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
+  get(id: string, name: string, options?: { fetch?: boolean; signal?: AbortSignal | null }): Promise<Attachment | null>;
+  stream(
     id: string,
     name: string,
-    bytes: Uint8Array | ArrayBuffer | string,
-    options?: { type?: string },
-  ): Promise<AttachmentEntry>;
-  get(id: string, name: string, options?: { fetch?: boolean }): Promise<Attachment | null>;
+    options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
+  ): Promise<AttachmentReading | null>;
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
   remove(id: string, name: string): Promise<void>;

@@ -50,6 +50,38 @@ A string goes in as UTF-8 and comes back as bytes; decode it yourself:
 `get()` resolves to `null` for a name the record does not have. `list(id)` returns every attachment of the
 record, and `has(id, name)` tells you whether this node holds the bytes right now (more on that below).
 
+## Attach a large file
+
+`put()` with bytes in hand and `get()` hold the whole attachment in memory. That suits a screenshot and not a
+recording. For a large file, hand `put()` the file as a stream:
+
+<<< @/examples/attachments-stream.mjs#open
+
+<<< @/examples/attachments-stream.mjs#put
+
+The source can be a `Blob` or a `File` (what a file input gives you), a `ReadableStream` (the body of a `fetch`
+response), a Node.js `Readable` (a file, the request of an upload) or any iterable of `Uint8Array` chunks. Each
+chunk is hashed and written to the blob store as it arrives, so memory holds a chunk at a time, and the entry is
+written to the record once the last chunk is stored. `onProgress` is called at most once per mebibyte and once
+more at the end; `size` in it is the total where the source knows it, as a `Blob` does.
+
+Read a large attachment the same way, with `stream()`:
+
+<<< @/examples/attachments-stream.mjs#read
+
+`bytes` is an async iterable of chunks read from the store one part at a time. `start` and `end` cut a range out
+of the attachment, which is what an HTTP `Range` request or a video player's seek needs:
+
+<<< @/examples/attachments-stream.mjs#range
+
+An `AbortSignal` stops either direction. A `put()` that does not finish, because it was cancelled or its source
+failed, keeps nothing: no bytes in the store and no entry on the record.
+
+<<< @/examples/attachments-stream.mjs#cancel
+
+The example opens the [SQLite engine](./storage-sqlite) because it keeps a blob in parts and so takes a stream of
+any size up to its [limit](#limits). A stream works over every engine; how large it may be depends on the engine.
+
 ## Fetch the bytes from a peer on demand
 
 Here the server attaches a file and the phone syncs:
@@ -146,7 +178,8 @@ because another name or another record may hold the same digest: the same file a
 A sweep keeps every blob that a live record names, that a [version tag](./versions) still names (pass
 `{ tags: false }` to ignore tags), or that a `put()` is writing or finished writing while the sweep ran; it removes
 the rest. `{ dryRun: true }` counts without removing. Deleting or purging a record leaves its bytes for the next sweep as well. Run a sweep
-from time to time, for example next to [cleanup](./cleanup).
+from time to time, for example next to [cleanup](./cleanup). A sweep also clears what a stream left in the store
+when the process died halfway through it, once that is a day old.
 
 The log is not part of the sweep. If you restore an old version of a record whose bytes were swept, a read fetches
 them from a peer that still holds them, or rejects with `ALX_ERR_BLOB_NOT_FOUND`. In a browser with several tabs open
@@ -160,13 +193,24 @@ files: a sweep on a follower is refused with `ALX_ERR_READ_ONLY`, and a put in p
 With `compression: 'gzip'` or `'deflate'`, bytes are compressed with `CompressionStream` before they are stored.
 The digest is the digest of the stored bytes, the entry says `encoding: 'gzip'`, and `length` stays the length
 before compression. A node without the option reads what a node with it wrote, because the entry says how to
-inflate it. Compression pays off for text, CSV and JSON; images and video are compressed already.
+inflate it. A stream is compressed on its way into the store and inflated on its way out, a chunk at a time.
+Compression pays off for text, CSV and JSON; images and video are compressed already.
 
 ## Limits
 
-An attachment is at most 64 MiB, on every engine and in every [store](./attachments-store); a larger `put()` is
-refused with `ALX_ERR_BLOB_TOO_LARGE` before anything is stored. The 16 MiB limit of a MongoDB document is not that
-bound: the MongoDB engine keeps a blob in parts. An
+Bytes you hand to `put()` whole are at most 64 MiB, and so is what `get()` returns; a larger `put()` is refused
+with `ALX_ERR_BLOB_TOO_LARGE` before anything is stored, and `get()` of a larger attachment rejects the same way:
+read it with `stream()`. A [stream](#attach-a-large-file) is as large as the blob store takes for one blob. The
+memory, IndexedDB, SQLite and MongoDB engines keep a blob in parts and take 5 GiB; the 16 MiB limit of a MongoDB
+document is not a bound there. The files engine keeps each blob as one file and takes 64 MiB, and so does an
+attachment [store](./attachments-store) that keeps a blob whole. A stream past the limit is refused with
+`ALX_ERR_BLOB_TOO_LARGE` and keeps nothing.
+
+In a browser the digest of a stream is computed in JavaScript on the page's thread, in slices that let the page
+keep painting. V8 on an Apple-silicon laptop hashed about 200 MiB per second when this was measured, so a
+gigabyte takes seconds, not a blink.
+
+An
 [encrypted](./encryption) record takes no attachments (`put()` rejects with `ALX_ERR_ENCRYPTED`): the blob store holds
 bytes in the clear, which the record's key does not cover. To encrypt the bytes on disk, wrap the engine in
 encryption at rest, which seals blobs as it seals records.
@@ -179,8 +223,9 @@ transport that is the HTTP body limit, 10 MiB by default, so about 7 MiB of byte
 attachments may be larger. A host answers at most 4 MiB inline over a text-only transport; a larger attachment is
 served over a stream alone. Over a stream neither side holds an attachment whole on its way: a host reads and
 writes its store a part at a time, where the store keeps blobs in parts (every engine but the files engine).
-`get()` still answers the bytes whole. `limits.bytesPerBlob` on the [unit](./replication-server) sets what a host
-accepts for one upload, 64 MiB unless you say otherwise.
+`limits.bytesPerBlob` on the [unit](./replication-server) sets what a host accepts for one upload, 64 MiB unless
+you say otherwise: raise it on a server that should take larger files from its peers. A node that reads an
+attachment larger than its own store takes gets `ALX_ERR_BLOB_TOO_LARGE`; the entry stays on the record.
 
 They go up only with the push of the entry that names them, from a node that holds them. What a node still has
 to upload is saved with its database, 1,024 attachments per host at most. Past that the oldest is dropped; a read
@@ -197,8 +242,9 @@ to another hub, and the node asks before the record has landed there, the upload
 on the database takes no bytes at all and refuses the same way, for good, until it is restarted.
 
 A peer's entry is believed only as far as it is a valid entry. A digest that is not 64 lowercase hex characters, or
-a length past the limit, makes `get()` and `has()` reject with `ALX_ERR_ATTACHMENT_INVALID`, and bytes that do not match
-the entry's length reject with `ALX_ERR_BLOB_MISMATCH`.
+a length that is not a count of bytes, makes `get()`, `stream()` and `has()` reject with `ALX_ERR_ATTACHMENT_INVALID`,
+and bytes that do not match the entry's length reject with `ALX_ERR_BLOB_MISMATCH`. A stream checks as it goes: a
+compressed attachment that inflates past the entry's length stops there, in the middle of the read.
 
 ## Coming from RxDB
 

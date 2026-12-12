@@ -1069,11 +1069,17 @@ const ENTRIES = [
   // 5.973 (5.920 before) with a sweep that keeps the blob of a put landing while it runs: the store listed first,
   // the marks of a running sweep a put adds to, a removal in flight a put waits for (2026-12-12; 82 B as first
   // written, 54 B once the puts marked the sweep themselves). 6, raised by measure.
+  // 9.041 (5.973 before) with attachments as streams: a put of bytes that come in pieces and `stream()` bring the
+  // one checked writer of a stream (blobs/pipe.js, 0.35 KB), the stream view of a keyspace (blobs/stream.js and
+  // bounds.js, 1.2 KB), the SHA-256 of bytes in pieces (crypto/hasher.browser.js, 0.95 KB — Web Crypto hashes whole
+  // bytes alone) and the pieces' own side (./streams.js: counted, compressed, inflated, sliced; 0.6 KB after the
+  // whole compress and inflate went through it), a put refused before its bytes for a record that is not there
+  // (2026-12-12; 9.087 as first written). 9.05, raised by measure.
   {
     label: 'attachments — browser (@alexify/syncom/attachments)',
     entry: 'src/attachments/attachments.js',
     platform: 'browser',
-    budget: 6,
+    budget: 9.05,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

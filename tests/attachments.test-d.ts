@@ -1,6 +1,15 @@
-import { expectType } from 'tsd';
+import { expectError, expectType } from 'tsd';
 import { attachments, FIELD } from '../src/attachments/attachments.js';
-import type { Attachment, AttachmentEntry, AttachmentSweep, AttachmentStats } from '../src/attachments/attachments.js';
+import type {
+  Attachment,
+  AttachmentEntry,
+  AttachmentProgress,
+  AttachmentReading,
+  AttachmentSource,
+  AttachmentSweep,
+  AttachmentStats,
+} from '../src/attachments/attachments.js';
+import { Readable } from 'node:stream';
 import { createDatabase } from '../src/all/all.js';
 
 const db = await createDatabase({ path: 'data', plugins: [attachments({ compression: 'gzip' })] });
@@ -20,7 +29,37 @@ expectType<string>(db.attachments.field('notes.txt'));
 const counts: AttachmentStats = db.attachments.stats();
 expectType<number>(counts.puts);
 expectType<number>(counts.pending);
-expectType<Uint8Array>((await db.attachments.prepare('a', new Uint8Array(1))).stored);
+// Bytes that come in pieces: a Blob, a ReadableStream, a Node.js Readable, an iterable of chunks.
+const controller = new AbortController();
+const sources: AttachmentSource[] = [
+  new Blob(['a film']),
+  new Blob(['a film']).stream(),
+  Readable.from([new Uint8Array(1)]),
+  [new Uint8Array(1), new Uint8Array(2)],
+  new DataView(new ArrayBuffer(2)),
+  'a text',
+];
+expectType<AttachmentEntry>(
+  await db.attachments.put('t1', 'film.mp4', sources[0], {
+    type: 'video/mp4',
+    signal: controller.signal,
+    onProgress: (progress) => {
+      expectType<AttachmentProgress>(progress);
+      expectType<number | null>(progress.size);
+    },
+  }),
+);
+expectError(db.attachments.put('t1', 'n', 42));
+expectError(db.attachments.put('t1', 'n', ['a', 'b']));
+const reading = await db.attachments.stream('t1', 'film.mp4', { start: 0, end: 1024, signal: controller.signal });
+expectType<AttachmentReading | null>(reading);
+if (reading !== null) {
+  expectType<number>(reading.length);
+  expectType<AsyncIterable<Uint8Array>>(reading.bytes);
+}
+await db.attachments.get('t1', 'notes.txt', { signal: controller.signal });
+const kept = await db.attachments.store('a', new Uint8Array(1), { before: async (digest) => void digest });
+expectType<{ entry: AttachmentEntry; field: string; stored: number }>(kept);
 expectType<'_attachments'>(FIELD);
 expectType<Uint8Array>(await db.sync.fetchBytes('a'.repeat(64)));
 expectType<{ size: number; via: string }>(await db.sync.fetchBlob('a'.repeat(64)));

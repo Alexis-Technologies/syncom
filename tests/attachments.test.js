@@ -183,7 +183,7 @@ describe('Attachments', () => {
       upper: { digest: 'A'.repeat(64), type: 'x', length: 1 },
       notype: { digest: good.digest, type: '', length: 1 },
       negative: { digest: good.digest, type: 'x', length: -1 },
-      huge: { digest: good.digest, type: 'x', length: MAX_BLOB_BYTES + 1 },
+      unsafe: { digest: good.digest, type: 'x', length: Number.MAX_SAFE_INTEGER + 2 },
       float: { digest: good.digest, type: 'x', length: 1.5 },
       encoding: { digest: good.digest, type: 'x', length: 1, encoding: 'lz' },
       text: 'not a register',
@@ -221,6 +221,20 @@ describe('Attachments', () => {
     assert.strictEqual(invalid.length, Object.keys(bad).length, 'once each');
     assert.ok(invalid.every((w) => w.id === id && typeof w.name === 'string'));
     assert.deepStrictEqual([...(await db.attachments.get(id, 'ok.txt')).bytes], [...bytesOf('fine')]);
+    // A register may name more bytes than a whole read holds: it is a register all the same — listed, its bytes
+    // asked after — and a whole read of it is refused by the length it says, before the store is asked.
+    await db.update(id, { [`${FIELD}/large`]: { digest: good.digest, type: 'x', length: MAX_BLOB_BYTES + 1 } });
+    assert.deepStrictEqual(
+      (await db.attachments.list(id)).map((a) => a.name),
+      ['large', 'ok.txt'],
+    );
+    assert.strictEqual(await db.attachments.has(id, 'large'), true);
+    await assert.rejects(() => db.attachments.get(id, 'large'), {
+      name: 'DataError',
+      code: 'ALX_ERR_BLOB_TOO_LARGE',
+      details: { length: MAX_BLOB_BYTES + 1, max: MAX_BLOB_BYTES },
+    });
+    await db.attachments.remove(id, 'large');
     // Every engine's store refuses a key that is no digest before the medium sees it (the engine suites hold each);
     // here the files engine over the spy: a traversal reaches no read, no exists.
     const store = db[DB].blobs;
@@ -1379,8 +1393,8 @@ describe('Attachments', () => {
     let forwarded = null;
     hooks.tags = async () => {
       hooks.tags = null;
-      forwarded = await db.attachments.prepare('e.txt', bytesOf('stored by another instance'));
-      await store.put(forwarded.entry.digest, forwarded.stored);
+      // `store()` with the store named: what a follower does through its raw handle of the engine.
+      forwarded = await db.attachments.store('e.txt', bytesOf('stored by another instance'), { blobs: store });
       await db.update(id, { [forwarded.field]: forwarded.entry });
     };
     assert.strictEqual((await db.attachments.sweep()).removed, 0);
