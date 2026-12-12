@@ -20,6 +20,7 @@ const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { runBlobStreamTests, bytesOf: readOf, pattern } = require('./suites/blobs.js');
 const { openRealS3, removeUnder } = require('./utils/real-s3.js');
 const { waitUntil } = require('./utils/mesh.js');
+const { MemoryLink } = require('./utils/memory-link.js');
 
 const bucket = process.env.S3_BUCKET;
 // Everything this run writes lies under a prefix of its own, removed at the end.
@@ -199,6 +200,78 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
     await session.write(large);
     await session.commit(sha(large));
     assert.deepStrictEqual(await blobs.presign.check(sha(large)), { size: PART + 1, sha256: null });
+  });
+
+  it('should carry an attachment between nodes and a host through the bucket itself: sent to a URL the host signed and found there by the host, fetched by a URL it signed — over a link that carries no bytes', async (t2) => {
+    const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+    // A bucket of AWS is https; one of a server named by S3_ENDPOINT is an origin the dialers are told.
+    const origins = process.env.S3_ENDPOINT ? [new URL(process.env.S3_ENDPOINT).origin] : [];
+    const path = await vroot();
+    const engine = blobsEngine(syncom.memoryEngine(), store({ presigner: getSignedUrl, partSize: PART }));
+    const open = async (options) => {
+      const db = await syncom.createDatabase({ logger: false, defer: 0, plugins: [attachments()], ...options });
+      t2.after(() => db.close().catch(() => {}));
+      return db;
+    };
+    const host = await open({ engine, path });
+    t2.after(() => host.close().then(() => engine.remove(path)));
+    const unit = host.sync.unit({ access: 'public', direct: true, limits: { bytesPerBlob: Infinity } });
+    // A link with no stream: six mebibytes cross it as base64 in one call, or not at all.
+    const dial = async (name) => {
+      const calls = [];
+      const connect = () => {
+        const link = new MemoryLink(unit);
+        const { call } = link;
+        link.call = (procedure, args) => {
+          calls.push([
+            procedure,
+            Object.keys(args ?? {})
+              .sort()
+              .join(),
+          ]);
+          return call.call(link, procedure, args);
+        };
+        return link;
+      };
+      const sync = { connect, autoStart: false, direct: { origins } };
+      const db = await open({ engine: syncom.memoryEngine(), path: `${path}-${name}`, sync });
+      const failed = [];
+      db.sync.on('error', (error) => failed.push(error));
+      await db.sync.addNode({ url: 'mem://host' });
+      await db.sync.start();
+      await db.sync.awaitInitialReplication();
+      return { db, calls, failed };
+    };
+    const a = await dial('a');
+    const film = pattern(6 * MIB + 11, 12);
+    const id = await a.db.insert({ title: 'a film' });
+    const entry = await a.db.attachments.put(id, 'film.bin', [film], { type: 'video/mp4' });
+    await a.db.sync.awaitInSync();
+    assert.deepStrictEqual(
+      a.calls.filter(([procedure]) => procedure === 'syncom/blobPut'),
+      [
+        ['syncom/blobPut', 'digest,direct,id,name,size'],
+        ['syncom/blobPut', 'digest,done,id,name,size'],
+      ],
+      'a probe that asks for a URL, then the word that the bytes are there: never the bytes',
+    );
+    assert.deepStrictEqual(a.failed, []);
+    // The host found them in its bucket, by the service's own checksum.
+    const { blobs } = await engine.open(path);
+    assert.deepStrictEqual(await blobs.presign.check(entry.digest), { size: film.length, sha256: entry.digest });
+    assert.strictEqual(await host.attachments.has(id, 'film.bin'), true);
+    // Another node reads it: a URL the host signed, the bytes from the bucket, hashed as they are kept.
+    const b = await dial('b');
+    await waitUntil(() => b.db.hasRecord(id));
+    const reading = await b.db.attachments.stream(id, 'film.bin');
+    const hash = crypto.createHash('sha256');
+    for await (const chunk of reading.bytes) hash.update(chunk);
+    assert.strictEqual(hash.digest('hex'), entry.digest);
+    assert.deepStrictEqual(
+      b.calls.filter(([procedure]) => procedure === 'syncom/blob'),
+      [['syncom/blob', 'digest,direct,id,name']],
+    );
+    assert.deepStrictEqual(b.failed, []);
   });
 
   it('should abort an upload a session let go of, and take a path’s uploads on their way away with remove(path)', async () => {

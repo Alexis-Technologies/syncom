@@ -1585,6 +1585,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
   The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
   → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
+- **A blob goes up to a URL its host signed, and the host checks that it did.** Under `sync.direct` a dialer's
+  `syncom/blobPut` probe says `direct: true`; a host under `unit({ direct })` answers `put: { url, method, headers,
+  expires }` — signed by its store for exactly the size said and the digest's bytes, after the door of every
+  upload — and the dialer sends the bytes there with the platform's `fetch` and says `done: true`. That word is
+  not believed: the host asks its store what lies under the digest. Nothing is 409 `NOT_UPLOADED`, and the bytes
+  come over the link; bytes that are not the digest's, by the store's own SHA-256 or read back and hashed, are
+  removed and refused (400 `BLOB_MISMATCH`); the digest's are taken (`have: true`) and sent on by a hub. Only bytes
+  proven wrong are removed. A URL that does not take the bytes is `sync.direct.failed`: the same pass sends them
+  over the link — no upload fails for it — and that host is asked for no URL until its next hello. In Node.js the
+  body is a stream with its length said; in a browser a Blob, and a blob past 64 MiB goes as a stream of the
+  link's. Held to a real S3 API end to end: an upload and a download through the bucket, over a link that carries
+  no bytes. Budgets, by measure: `/sync` 40.95 → 41.5 KB (41.477; 551 B), `/all` 197.65 → 198.15 (198.138; 545 B).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

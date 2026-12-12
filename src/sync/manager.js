@@ -24,7 +24,7 @@ const { packOps, unpackOps } = require('./wire.js');
 const { vectorAdvance, vectorMerge, keyScope, opKey } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
-const { normalizeDirect, directGet } = require('./direct.js');
+const { normalizeDirect, directGet, directPut } = require('./direct.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
 const { notify, runHook, normalizeHooks } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
@@ -69,6 +69,9 @@ const TRANSFER_STEP = 1024 * 1024;
 // A hub that forwarded the register and whose writer has not landed it yet (`NOT_YET`): no refusal and no failure —
 // asked again at the host's next lull.
 const UPLOAD_NOT_YET = 425;
+// The host does not find the bytes where this node said it put them (`NOT_UPLOADED`): no refusal of them — they go
+// over the link.
+const UPLOAD_NOT_THERE = 409;
 
 // The hooks a manager accepts (`createDatabase({ sync: { hooks } })`).
 // `beforeSend({ op, peer })` sees every op about to go to a peer: `false`
@@ -1314,18 +1317,20 @@ class SyncManager extends Emitter {
         entry.waiting = reading === null;
         if (entry.waiting) continue;
         const args = { digest, id, name };
-        const probe = await peer.link.call('syncom/blobPut', { ...args, size: reading.size });
+        // A URL to send the bytes to is asked for where this node asks for them and the peer's last one did not fail.
+        const asking = { ...args, size: reading.size };
+        if (this.#direct !== null && this.#direct.put && peer.direct) asking.direct = true;
+        const probe = await peer.link.call('syncom/blobPut', asking);
         if (probe?.have !== true) {
           size = reading.size;
-          const told = { direction: 'upload', url, digest, id, attachment: name, via: 'link' };
-          if (probe?.stream === true && typeof peer.link.createStream === 'function') {
-            const chunks = this.#counted(reading.chunks, told, size);
-            await this.#streamUp(peer.link, args, { size, chunks });
-          } else {
-            const bytes = await collect(reading.chunks, reading.size);
-            await peer.link.call('syncom/blobPut', { ...args, base64: toBase64(bytes) });
-            this.#transferred(told, size, size);
-          }
+          const told = { direction: 'upload', url, digest, id, attachment: name };
+          await this.#sendBytes(
+            peer,
+            args,
+            asking.direct === true ? probe : { ...probe, put: undefined },
+            reading,
+            told,
+          );
         }
         this.#uploads.settle(url, digest);
         if (size > 0) this.#otel.recordBlob('uploaded', 'ok', size);
@@ -1341,6 +1346,49 @@ class SyncManager extends Emitter {
         const fields = { digest, id, attachment: name, cause: error, retry: !isFinal };
         this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_BLOB_UPLOAD_FAILED', ...fields }));
       }
+    }
+  }
+
+  // A blob's bytes to a host that lacks them: by the URL it signed, where it answered one (`probe.put`); over the
+  // link otherwise, and where the URL did not take them — read from the store anew then, what the URL's request
+  // read of the first reading being spent (a blob gone from the store meanwhile is sent by nobody).
+  async #sendBytes(peer, args, probe, reading, told) {
+    const went = probe?.put ? await this.#putDirect(peer, args, probe.put, reading, told) : false;
+    if (went === true) return;
+    const again = went === false ? reading : await streamed(this.#storage[DB].blobs).read(args.digest);
+    if (again !== null) await this.#sendUp(peer, args, probe, again, { ...told, via: 'link' });
+  }
+
+  // A blob over the link: as a stream of the link's where the host reads one (#streamUp), as base64 in the call
+  // where no stream goes.
+  async #sendUp(peer, args, probe, reading, told) {
+    const { size } = reading;
+    if (probe?.stream === true && typeof peer.link.createStream === 'function') {
+      const chunks = this.#counted(reading.chunks, told, size);
+      await this.#streamUp(peer.link, args, { size, chunks });
+      return;
+    }
+    const bytes = await collect(reading.chunks, size);
+    await peer.link.call('syncom/blobPut', { ...args, base64: toBase64(bytes) });
+    this.#transferred(told, size, size);
+  }
+
+  // A blob sent to the URL the host signed (src/sync/direct.js), and the host then told that it is there (`done`) —
+  // which it checks against what its store holds, and answers. True: it went, and the host has it. False: this
+  // platform has no body for a blob that size, and not a chunk of the reading was read. Null: the URL did not take
+  // the bytes, or the host does not find them there (409) — said, and no URL is asked of this peer until its next
+  // hello. What the host REFUSES of them is the upload's refusal, thrown like any other.
+  async #putDirect(peer, args, put, reading, told) {
+    const { size } = reading;
+    try {
+      const chunks = this.#counted(reading.chunks, { ...told, via: 'direct' }, size);
+      if (!(await directPut(this.#direct, put, { size, chunks }))) return false;
+      await peer.link.call('syncom/blobPut', { ...args, size, done: true });
+      return true;
+    } catch (error) {
+      if (error?.code !== 'ALX_ERR_DIRECT_FAILED' && error?.code !== UPLOAD_NOT_THERE) throw error;
+      this.#noDirect(peer, args.digest, error);
+      return null;
     }
   }
 

@@ -22,7 +22,8 @@ const base64Of = (hex) => Buffer.from(hex, 'hex').toString('base64');
  * `createPresignStore(t)` → `{ store, origin, inner, requests, hazard }`; the server closes with the test `t`.
  * `hazard`: `status` (the next request is answered with it), `redirect` (answered 302 to it), `hang` (never
  * answered), `cut` (a GET's body stops halfway and the connection is dropped), `other` (a GET answers other bytes
- * of the same length), `sign` (an error every `presign.put` and `presign.get` rejects with).
+ * of the same length), `sign` (an error every `presign.put` and `presign.get` rejects with), `lose` (a PUT is
+ * answered 200 and nothing of it kept).
  */
 const createPresignStore = async (t) => {
   const inner = memoryBlobs();
@@ -30,7 +31,7 @@ const createPresignStore = async (t) => {
   const tickets = new Map();
   const summed = new Set();
   const requests = [];
-  const hazard = { status: null, redirect: null, hang: false, cut: false, other: false, sign: null };
+  const hazard = { status: null, redirect: null, hang: false, cut: false, other: false, sign: null, lose: false };
   const sockets = new Set();
 
   const body = async (request) => {
@@ -57,6 +58,7 @@ const createPresignStore = async (t) => {
     const bytes = await body(request);
     seen.bytes = bytes.length;
     if (crypto.createHash('sha256').update(bytes).digest('hex') !== ticket.digest) return end(response, seen, 400);
+    if (hazard.lose) return end(response, seen, 200);
     const session = await spaces.get(ticket.path).write({ digest: ticket.digest, length: bytes.length });
     await session.write(new Uint8Array(bytes));
     await session.commit(ticket.digest);

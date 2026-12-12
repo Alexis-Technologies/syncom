@@ -695,6 +695,11 @@ new challenge.
 → { digest, id, name, stream, size }   (the bytes, as a stream of the transport's)
 → { digest, id, name, base64 }         (the bytes, where the link carries no stream)
 ← { digest, have }
+
+→ { digest, id, name, size, direct: true }     (a probe that asks for a URL to send the bytes to)
+← { digest, have, stream, put: { url, method, headers, expires } }
+→ { digest, id, name, size, done: true }       (the bytes went to that URL)
+← { digest, have: true }
 ```
 
 The bytes of an attachment whose entry the caller pushed, uploaded to the host after a push it took, so a node
@@ -722,6 +727,24 @@ limit (16 MiB on most of wrpc's engines) does not bound an attachment, and nothi
 is the form for a link without streams (a text-only transport such as SSE, an in-process link); there the
 transport's message limit bounds the attachment (10 MiB of body over wrpc's HTTP, a third of it lost to the
 encoding).
+
+**Or they do not cross the link at all.** A caller that asks for URLs (`sync.direct`) adds `direct: true` to its
+probe. A host that answers them (`unit({ direct })` with `put`, over a blobs store that signs) then adds `put` to
+its answer: a URL its store signed for one upload of exactly `size` bytes whose SHA-256 is the digest, the
+`method` (`PUT`), the `headers` to send as they were signed and the time it is good until (`expires`, in
+milliseconds). It is signed after the door of every upload — the push allowed, the record naming the digest, the
+size within what the host takes — so a peer is handed no URL it could not have sent the bytes for; a probe without
+`direct`, a host that signs no uploads and a store that cannot sign now (`sync.blobPut.sign.failed`) get the
+answer of a plain probe. The caller sends the bytes to the URL with the platform's `fetch`, held to what a URL may
+be ([`blob`](#blob)), and then says `done: true`. That word is never believed: the host asks its store what lies
+under the digest. Nothing: 409 `NOT_UPLOADED`, which is no refusal — the caller sends the bytes over the link
+instead. Bytes that are not the digest's, by the store's own SHA-256 of the object or, where it kept none, by the
+host reading the blob back and hashing it: they are removed and the answer is 400 `BLOB_MISMATCH`. The digest's
+bytes: `have: true`, and they go on to the hosts this host pushed the entry to. Only bytes proven wrong are
+removed — a blob is one for every record that names it, and the `size` a caller says removes nobody's. A URL that
+does not take the bytes is `sync.direct.failed` on the caller: the same pass sends them over the link, and no URL
+is asked of that host until its next hello. In a browser a blob past 64 MiB has no direct body and goes as a
+stream of the link's.
 
 What one blob may be is the lower of the unit's `limits.bytesPerBlob` and what the host's store takes for one blob
 (its `maxBytes`; 64 MiB where the store keeps a blob whole). Where the unit says nothing the limit is 64 MiB, so a

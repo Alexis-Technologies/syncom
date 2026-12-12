@@ -263,23 +263,27 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   subscription is 428 — no room joined, no session remembered, no presence handed — and a host without `query`
   mounts no such procedure (wrpc answers Not Found, never `QUERY_DISABLED`).
 - **A URL is a request this node makes, so a host's answer is held to what a URL may be.** Under `sync.direct` a
-  dialer adds `direct: true` to `syncom/blob`, and a host that answers URLs (`unit({ direct })`, refused when the
-  unit is made over a store without `presign`) answers `{ digest, size, url, expires }` in place of the bytes
-  (`signedBlob` in reads.js): AFTER the door — `peerOf`, `allow.blob`, `blobNamed` — and through the store's own
-  `check`, so the 404 of a blob that is not named or not there stays the one 404, and a store that cannot sign now
-  (`sync.blob.sign.failed`) serves the bytes the usual way: `direct: true` asks, it never requires. The store is
-  the seam's `blobStore()`, a follower's own too. The dialer (`#askForBlob`, `#blobSource`) takes a URL ONLY as
-  the answer to a call that asked for one — unasked it is `ALX_ERR_BAD_PAGE` and the next peer's turn, a dialer
-  that could ask it included — and asks it through src/sync/direct.js, which is the whole policy: `https:` or an
-  origin of `origins`, no user or password, `redirect: 'error'`, `credentials: 'omit'`, an upload a PUT whose
-  headers are a type or the store's own (`x-amz-*`), and an idle timer (`timeout`, rearmed at every chunk — a
-  blob of gigabytes has no total time). Nothing trusts the bytes: a download goes through `keep` like any other.
-  A URL that does not give the bytes is `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect` says it
+  dialer adds `direct: true` to `syncom/blob`, and a host that answers URLs (`unit({ direct })`, refused when made
+  over a store without `presign`) answers `{ digest, size, url, expires }` in place of the bytes (`signedBlob`,
+  reads.js) — AFTER the door and through the store's own `check`, so a blob not named or not there stays the one
+  404, and a store that cannot sign (`sync.blob.sign.failed`) serves the bytes: `direct: true` asks, never
+  requires. The store is the seam's `blobStore()`, a follower's too. The dialer takes a URL ONLY as the answer to
+  a call that asked for one (unasked: `ALX_ERR_BAD_PAGE`, the next peer's turn) and asks it through
+  src/sync/direct.js, the whole policy: `https:` or an origin of `origins`, no user or password, `redirect:
+'error'`, `credentials: 'omit'`, an upload a PUT whose headers are a type or the store's own (`x-amz-*`), an idle
+  timer rearmed at every chunk (a blob of gigabytes has no total time). Nothing trusts the bytes: a download goes
+  through `keep`. A URL that fails is `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect` says it
   (`sync.direct.failed`), sets `peer.direct` false until the next hello, and the SAME peer is asked once more
-  without `direct` — a bucket that is down takes no download with it. Bytes behind a URL that are not the digest
-  are a mismatch like any other, and the next peer's turn. `transfer` says `via: 'direct'`. The body of an upload
-  is the platform's split (direct-body.js: a stream with its length said, which Node's fetch sends as told;
-  direct-body.browser.js: a Blob, and none past 64 MiB — a page's fetch sends no stream with a length).
+  without `direct`; bytes that are not the digest are a mismatch like any other. AN UPLOAD is the same the other
+  way: `#upload`'s probe says `direct: true`, `blobPut` answers `put` (`signedPut`, for exactly `size` bytes of
+  the digest) only after ITS door, and the dialer sends the bytes (`#putDirect`) and says `done: true`. THAT WORD
+  IS NEVER BELIEVED (`uploaded`, hosting.js): nothing under the digest is 409 `NOT_UPLOADED` through `coded` — no
+  refusal; `#sendBytes` reads the blob ANEW and sends it over the link, what the URL's request read being spent —
+  and the store's own SHA-256 of the object, or the blob read back and hashed, decides between `have: true` (then
+  `landed`) and 400 `BLOB_MISMATCH` with the object removed. Only bytes PROVEN wrong are removed, never by the
+  `size` a peer says: a blob is one for every record naming its digest. The cap is held where the URL is signed.
+  The body is the platform's split (direct-body.js: a stream with its length said; the browser half a Blob, none
+  past 64 MiB). `transfer` says `via: 'direct'`.
 - **Reconnect/backoff/resume belong to the link.** `SyncManager` re-runs only
   `hello` + `push` on `reconnect`; a refused restored subscription (428 "say
   hello first" — wrpc gives a reconnect a NEW server-side client) triggers a
