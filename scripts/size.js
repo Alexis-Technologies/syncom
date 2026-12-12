@@ -264,7 +264,10 @@ const ENTRIES = [
   // entry pays nothing for it.
   // 2 was the file store alone. The engine over object stores (src/idb/engine.js: seven stores, key ranges, one transaction per
   // write set, the log's rows, a BroadcastChannel; engines plan, E3). 6, raised by name.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 6 },
+  // 7.6 with the engine's blobs as heads and parts — an eighth store, `blobParts` — so that a blob passes the engine
+  // a part at a time (src/blobs/chunked.js with its sessions, ranges and collect, bounds.js; 2026-12-12) (7.572 KB
+  // measured, 1 636 B of it). 7.6, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 7.6 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },

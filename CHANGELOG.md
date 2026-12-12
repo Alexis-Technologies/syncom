@@ -1467,6 +1467,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   remove it first (the reference says so of every store; two tests that planted other bytes with a second `put`
   remove first now). Budgets, by measure: `/memory` 4.3 → 5.9 KB (5.887; 1 649 B, after the stream view was left
   out of an engine's bundle), `/all` 189.9 → 191.35 (191.348), `testing` 8.05 → 9.6 (9.573).
+- **The IndexedDB engine's blobs are heads and parts too**, in an eighth object store: `blobs` `[p, digest]` holds a
+  head and `blobParts` `[p, id, n]` the bytes, a mebibyte a row. The database's version stays 1: nothing is
+  published, and a development database made before this is deleted, not upgraded. Budget, by measure: `/idb` 6 →
+  7.6 KB (7.572; 1 636 B).
 - **`src/` follows the conventions of alexiskills 1.1, with no change of behaviour.** Strict comparisons only
   (`== null` became `x === undefined || x === null` at its 10 sites; esbuild folds the pair back); a call followed by
   a bare `return` is `return void call()` (31); no array destructuring (164 sites read by index, 81 of them in

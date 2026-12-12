@@ -165,6 +165,9 @@ before the record names it, and the same bytes are the same blob. A store need n
 a `put` of one may leave the stored bytes as they are, so that a reader of a blob never has it rewritten under it.
 To replace what a digest holds, remove it first.
 
+The memory and IndexedDB engines keep a blob as a head and its bytes in parts of a mebibyte, and have the stream
+members below. The other engines' stores hold a blob whole.
+
 #### The stream members
 
 A store may also pass a blob on in pieces. It then has all of these members, or none of them:
@@ -347,11 +350,13 @@ survives the process.
 | `durability` | `'default'` | The transactions' durability hint: `'default'`, `'relaxed'` or `'strict'` |
 | `channel` | `globalThis.BroadcastChannel` | The constructor another instance's writes are heard through; `null` for none (`changeStream` false) |
 
-Seven object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
+Eight object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
 `records` `[p, id]` (the structured clone of the object handed in; a text that is no record kept as
 `{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, id, name]`, `copies` `[p, tag, id]`, `log` `[p, seq]` (the entry
-and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's rows) and `blobs`
-`[p, digest]`. Every key begins with the database's path, so a listing is one key range and `remove(path)` a
+and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's rows), `blobs`
+`[p, digest]` (a blob's head: the id of its parts, its size, how many parts) and `blobParts` `[p, id, n]` (its
+bytes, a mebibyte a row). The blobs store has the [stream members](#the-stream-members): a blob passes the engine
+a part at a time, each part a transaction of its own. Every key begins with the database's path, so a listing is one key range and `remove(path)` a
 range delete per store, in one transaction. A write set is one readwrite transaction over the stores it
 touches, every request queued before the first `await` and aborted whole when one throws; a log group is one
 transaction over `log`. Another instance hears every write set through a `BroadcastChannel` named

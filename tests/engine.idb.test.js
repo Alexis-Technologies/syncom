@@ -10,6 +10,7 @@ const { IDBFactory, IDBKeyRange, IDBDatabase } = require('fake-indexeddb');
 const { createDatabase } = require('../src/all/all.js');
 const { idbEngine } = require('../src/idb/idb.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
+const { runBlobStreamTests, bytesOf, pattern } = require('./suites/blobs.js');
 
 let n = 0;
 const vroot = async () => `/idb-${++n}`;
@@ -32,8 +33,79 @@ const transactions = async (fn) => {
   return count;
 };
 
+// Every row of a store of the IndexedDB database `name`, read past the engine.
+const rowsOf = (factory, name, store) =>
+  new Promise((resolve, reject) => {
+    const opening = factory.open(name);
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const reading = db.transaction([store], 'readonly').objectStore(store).getAll();
+      reading.onerror = () => reject(reading.error);
+      reading.onsuccess = () => {
+        db.close();
+        resolve(reading.result);
+      };
+    };
+  });
+
 describe('IndexedDB engine', () => {
   runEngineTests({ create: fresh, root: vroot });
+
+  describe('the stream members of its blobs, in parts of a mebibyte', () => {
+    runBlobStreamTests({ open: async () => (await fresh().open(await vroot())).blobs, ages: 1024 * 1024 + 1 });
+  });
+
+  it('should keep a blob as a head row and its bytes as rows of blobParts under the head’s id, a path its own, all of a path gone with remove(path)', async () => {
+    const factory = new IDBFactory();
+    const engine = idbEngine({ indexedDB: factory, IDBKeyRange, channel: null, name: 'parts' });
+    const one = await engine.open('/one');
+    const two = await engine.open('/two');
+    const a = 'a'.repeat(64);
+    const whole = pattern(2_500_000);
+    await one.blobs.put(a, whole);
+    await two.blobs.put(a, pattern(10, 5));
+    const heads = await rowsOf(factory, 'parts', 'blobs');
+    assert.deepStrictEqual(
+      heads.map((row) => [row.p, row.digest, row.size, row.count]),
+      [
+        ['/one', a, 2_500_000, 3],
+        ['/two', a, 10, 1],
+      ],
+    );
+    const parts = await rowsOf(factory, 'parts', 'blobParts');
+    assert.deepStrictEqual(
+      parts.map((row) => [row.p, row.id, row.n, row.bytes.length]).sort(),
+      [
+        ['/one', heads[0].id, 0, 1024 * 1024],
+        ['/one', heads[0].id, 1, 1024 * 1024],
+        ['/one', heads[0].id, 2, 2_500_000 - 2 * 1024 * 1024],
+        ['/two', heads[1].id, 0, 10],
+      ].sort(),
+    );
+    assert.notStrictEqual(heads[0].id, a, 'never under the digest');
+    // A session lays rows no head names; its abort takes them, and so does the engine's remove of the path.
+    const session = await one.blobs.write();
+    await session.write(pattern(1024 * 1024 + 5));
+    assert.strictEqual((await rowsOf(factory, 'parts', 'blobParts')).length, 5);
+    assert.deepStrictEqual(await one.blobs.list(), [a]);
+    await session.abort();
+    assert.strictEqual((await rowsOf(factory, 'parts', 'blobParts')).length, 4);
+    assert.deepStrictEqual(await bytesOf(await one.blobs.read(a, { start: 1024 * 1024 - 2, end: 1024 * 1024 + 2 })), [
+      ...whole.subarray(1024 * 1024 - 2, 1024 * 1024 + 2),
+    ]);
+    await engine.remove('/one');
+    assert.deepStrictEqual(
+      (await rowsOf(factory, 'parts', 'blobs')).map((row) => row.p),
+      ['/two'],
+    );
+    assert.deepStrictEqual(
+      (await rowsOf(factory, 'parts', 'blobParts')).map((row) => row.p),
+      ['/two'],
+    );
+    assert.deepStrictEqual([...(await two.blobs.get(a))], [...pattern(10, 5)]);
+    await engine.close();
+  });
 
   it('should report its capabilities and names: atomic write sets, exclusive create, a channel where the platform has one', () => {
     const engine = fresh();

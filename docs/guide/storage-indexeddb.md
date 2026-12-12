@@ -41,7 +41,7 @@ of them, close it and call `engine.remove(path)`, or `db.drop()` while it is ope
 `durability` is the hint IndexedDB takes for each transaction: `'relaxed'` lets the browser report a write done
 before it reaches the disk, which is faster, and `'strict'` asks it to wait. `channel: null` stops the engine
 from telling other tabs about writes; the rest of the options exist for tests. [Engines and backends](../reference/engines#indexeddb-engine)
-lists them all with the seven object stores the engine creates.
+lists them all with the eight object stores the engine creates.
 
 ## Open the same database in several tabs
 

@@ -1512,7 +1512,7 @@ server, OPFS in the browser — as those five functions, and:
 `@alexify/syncom/idb` is IndexedDB as a backend and as an engine: `createIdbFsi({ name, store,
 indexedDB }?)` returns an fsi over one object store, with a `close()` of its
 own; `idbEngine({ name, indexedDB, IDBKeyRange, durability, channel }?)` the engine over
-seven object stores (`IdbEngine`: `close()`, `destroy()`), one transaction per write set, a
+eight object stores (`IdbEngine`: `close()`, `destroy()`), one transaction per write set, a
 `BroadcastChannel` for another tab's writes (see [IndexedDB engine](./engines#indexeddb-engine)).
 The contract, every store and every shipped engine are specified in [Engines and backends](./engines).
 

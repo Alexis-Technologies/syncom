@@ -1659,7 +1659,7 @@
         },
         "indexeddb": {
           "mark": "✅",
-          "text": "`idbEngine()`: seven object stores keyed by the database's path, one readwrite transaction per write set and per log group, key ranges for listings, a `BroadcastChannel` for another tab; `createIdbFsi()`, a file store, beside it",
+          "text": "`idbEngine()`: eight object stores keyed by the database's path, one readwrite transaction per write set and per log group, key ranges for listings, a `BroadcastChannel` for another tab; `createIdbFsi()`, a file store, beside it",
           "source": "src/idb/engine.js; docs/reference/engines.md"
         },
         "opfs": {
