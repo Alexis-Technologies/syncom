@@ -1475,6 +1475,21 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `blob_parts (p, id, n)` the bytes, a mebibyte a row. `blob_parts` is the one table with rowids — measured, 64 MiB
   of parts are read in 12 ms from it against 53 ms `WITHOUT ROWID`, and written a third faster. A file made before
   this is deleted, not upgraded.
+- **An upload is held whole by neither end, and a stream that broke is told apart from bytes that are wrong.**
+  Over a binary stream a dialer reads its blobs store a part at a time and a host writes the pieces into a session
+  of its store as they arrive (`keep`), each read only when the one before it was stored — a slow store holds the
+  dialer back. `syncom/blobPut`'s probe now says the `size`, so a host refuses an upload past what it takes before a
+  byte crosses, and what it takes is the lower of `limits.bytesPerBlob` and its store's own cap: 64 MiB where the
+  unit says nothing (a store that takes gigabytes does not open a host to them unasked), the store's cap under
+  `bytesPerBlob: Infinity`. A host answers by what became of the stream: 400 `BAD_BLOB`/`BLOB_MISMATCH` for bytes
+  that are wrong — final — and the new 503 `STREAM_STALLED` (the transport failed the stream: wrpc's 408 and 413)
+  and 503 `STORE_FAILED` (the host's store failed), which the dialer tries again with its next push and the host
+  logs as `sync.blobPut.failed`, not as a refusal. Before, a store that failed under an upload was an uncaught
+  error of the call. `MemoryLink`'s streams fail as wrpc 3.1's do — 400 past the announced size or short of it,
+  499 let go of by the sender, 503 the socket gone — and the new `failStream` option breaks one on purpose (408,
+  413). A download is still read whole; that follows. Budgets, by measure: `/sync` 35.85 → 38.3 KB (38.255; 2 472
+  B: the checked stream writer, the stream view, SHA-256 in pieces, the answers), `/all` 191.45 → 193.55 (193.541),
+  `testing` 9.6 → 9.95 (9.907).
 - **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
   members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
   checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A

@@ -71,6 +71,14 @@ export interface MemoryLinkOptions {
    * past it, takes the link down (`disconnect()`), as an engine closes a socket for a message too big.
    */
   maxMessage?: number;
+  /**
+   * Under `streams`: a stream failed by the transport, as wrpc fails one. Asked at every chunk written, with the
+   * stream's id, the bytes sent so far and the size it was announced with; answer a code and the stream fails
+   * there — its reader's iteration throws an error with that code, its writer stops — as for a reader that stalled
+   * (408) or a sender too far ahead of its reader (413). A stream past its announced size or ended short of it
+   * (400), let go of by its sender (499) or cut by `disconnect()` (503) fails without being asked.
+   */
+  failStream?: (stream: { id: string; received: number; size?: number }) => number | undefined;
   /** The host's server over the links of one host; the mesh sets it. */
   server?: MeshServer | null;
 }

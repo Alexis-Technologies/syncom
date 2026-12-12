@@ -23,10 +23,10 @@ const { notify } = require('../hooks.js');
 const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
 const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js');
 const { SIGNER, SOURCE } = require('../symbols.js');
-const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64 } = require('../crypto/pem.js');
-const { streams, sendLater, collect } = require('./chunks.js');
+const { streams, sendLater, drain } = require('./chunks.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../blobs/door.js');
+const { keep: keepStream } = require('../blobs/pipe.js');
 const { ArgumentError } = require('../argument-errors.js');
 const {
   coded,
@@ -340,24 +340,62 @@ const push = (host) => async (context, args) => {
   return { vector, ...result, outOfScope: outOfScope + result.outOfScope };
 };
 
-// `syncom/blobPut { digest, id, name }` and the bytes of an attachment whose register the peer pushed — the dialer
-// uploads them after a push this host took (src/sync/manager.js #upload), so a node behind this host reads them
-// here. The bytes come as a stream of the transport's, announced before the call (`stream` its id, `size` its
-// bytes; read in the pieces the dialer writes, src/sync/chunks.js, no further than `size`, and let go of whatever
-// the answer — wrpc then tells the dialer to stop), or as `base64` in the call where the link carries no stream. Taken
-// only where a live record in the peer's scopes names the digest under that name (`blobNamed`: one 404 `NOT_NAMED`
-// for every miss, so nothing is told), within `limits.bytesPerBlob` and MAX_BLOB_BYTES (413, told by the size
-// announced before a byte is read), and when their SHA-256 is the digest (400 `BLOB_MISMATCH`); a stream that is
-// not there, or not the size it announced, is 400 `BAD_BLOB`. Without bytes it is a probe: `have` says whether this
-// host holds them, so the bytes cross once, and `stream` whether this connection carries one. A unit that takes no
-// pushes takes no bytes (403 `READ_ONLY`), nor a host without a blobs store (403 `NOT_SERVED`). A hub that cannot
-// write is one of two (the seam's `blobStore`): a FOLLOWER keeps the bytes all the same, in the engine's own store —
-// the one its writer reads; a blob is content-addressed and outside every write set, so no lock and no op is
-// involved — through this same door, which opens once it hears the record: until then a register it forwarded for
-// the peer is 425 `NOT_YET` (`shared.expects`: FORWARD_TTL long, to the node that pushed it and no other — every
-// other miss stays the one 404), so a blob is written only where the writer holds the record naming it and its
-// sweep cannot take it; a hub whose LEASE WAS LOST writes nothing more and says so for good (403 `READ_ONLY`).
-// Kept, the bytes go on to the hosts this node pushed the register to (`landed`).
+// What became of the bytes a peer sent (`keep`, src/blobs/pipe.js), as this host answers it: `[message, code,
+// reason]`. Bytes that are wrong are the peer's doing and final: not the size announced, by this host's count or by
+// the transport's (a stream cut short of its size or run past it is failed with 400, one its sender let go of with
+// 499), or not the digest. A stream that broke on its way is no word on the bytes — the reader idle too long (408),
+// the sender too far ahead of it (413: a peer whose wrpc does not pace), the connection — and neither is a store
+// that failed: 503 both, which a dialer tries again. Telling the two apart is the point: one as the other dropped
+// an upload for good, or asked for a forgery again for ever.
+const SENDERS_DOING = new Set([400, 499]);
+const answerOf = (kept) => {
+  const { outcome } = kept;
+  if (outcome === 'mismatch') return ['The bytes are not the digest', 400, 'BLOB_MISMATCH'];
+  if (outcome === 'short' || outcome === 'long' || (outcome === 'stalled' && SENDERS_DOING.has(kept.error?.code))) {
+    return ['The stream is not the size it announced', 400, 'BAD_BLOB'];
+  }
+  if (outcome === 'stalled') return ['The stream broke on its way: send the bytes again', 503, 'STREAM_STALLED'];
+  return ['This host could not store the bytes: send them again', 503, 'STORE_FAILED'];
+};
+
+// Whether a `blobPut` is one of its three forms: a probe (the size alone), a stream of that size, or base64.
+const isShaped = ({ base64, stream, size }, client) => {
+  const isSized = Number.isSafeInteger(size) && size >= 0;
+  if (stream !== undefined) return base64 === undefined && typeof stream === 'string' && isSized && streams(client);
+  if (base64 === undefined) return isSized;
+  return typeof base64 === 'string' && (size === undefined || isSized);
+};
+
+// What one blob may be on this host — the unit's own limit where it is the lower, else what the store takes — and
+// the refusal's reason past it. A unit that says nothing takes MAX_BLOB_BYTES.
+const capOf = (store, limits) => {
+  const cap = typeof store.maxBytes === 'number' ? store.maxBytes : MAX_BLOB_BYTES;
+  const own = limits.bytesPerBlob ?? MAX_BLOB_BYTES;
+  const isOwn = limits.bytesPerBlob !== undefined && own < cap;
+  return { max: Math.min(own, cap), reason: isOwn ? 'BYTES_PER_BLOB' : 'BLOB_TOO_LARGE' };
+};
+
+// `syncom/blobPut { digest, id, name, size }` and the bytes of an attachment whose register the peer pushed — the
+// dialer uploads them after a push this host took (src/sync/manager.js #upload), so a node behind this host reads
+// them here. The bytes come as a stream of the transport's, announced before the call (`stream` its id, `size` its
+// bytes), or as `base64` in the call where the link carries no stream. A stream is never held whole: its pieces are
+// counted, hashed and written into a session of the store as they come (`keep`), each read only when the one
+// before it was stored — a slow store holds the dialer back — and committed under the digest only if the count and
+// the hash say so; whatever the answer, the stream is let go of (wrpc then tells the dialer to stop) and nothing of
+// bytes that were not kept is left. Taken only where a live record in the peer's scopes names the digest under
+// that name (`blobNamed`: one 404 `NOT_NAMED` for every miss, so nothing is told) and within what this host takes
+// for one blob — `limits.bytesPerBlob` (64 MiB where the unit says nothing: a store that takes gigabytes does not
+// open a host to them unasked) and the store's own cap — 413, told by the `size` before a byte is read, which is
+// why a probe says it too. What the bytes then turn out to be is `answerOf`'s to say. Without bytes the call is a
+// probe: `have` says whether this host holds them, so the bytes cross once, and `stream` whether this connection
+// carries one. A unit that takes no pushes takes no bytes (403 `READ_ONLY`), nor a host without a blobs store (403
+// `NOT_SERVED`). A hub that cannot write is one of two (the seam's `blobStore`): a FOLLOWER keeps the bytes all the
+// same, in the engine's own store — the one its writer reads; a blob is content-addressed and outside every write
+// set, so no lock and no op is involved — through this same door, which opens once it hears the record: until then
+// a register it forwarded for the peer is 425 `NOT_YET` (`shared.expects`: FORWARD_TTL long, to the node that
+// pushed it and no other — every other miss stays the one 404), so a blob is written only where the writer holds
+// the record naming it and its sweep cannot take it; a hub whose LEASE WAS LOST writes nothing more and says so for
+// good (403 `READ_ONLY`). Kept, the bytes go on to the hosts this node pushed the register to (`landed`).
 const blobPut = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = peerOf(host, context, 'blobPut');
@@ -370,10 +408,9 @@ const blobPut = (host) => async (context, args) => {
   if (!isDigest(digest)) throw no('blobPut needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST');
   const client = context?.client;
   const isStreamed = stream !== undefined;
-  const shaped = isStreamed
-    ? base64 === undefined && typeof stream === 'string' && Number.isSafeInteger(size) && size >= 0 && streams(client)
-    : base64 === undefined || typeof base64 === 'string';
-  if (!shaped) throw no('blobPut takes the bytes as a stream of its size, or as base64', 400, 'BAD_BLOB');
+  if (!isShaped(args ?? {}, client)) {
+    throw no('blobPut takes the size of its bytes, and the bytes as a stream or as base64', 400, 'BAD_BLOB');
+  }
   let readable = null;
   if (isStreamed) {
     try {
@@ -383,12 +420,13 @@ const blobPut = (host) => async (context, args) => {
     }
   }
   try {
-    // `bytesPerBlob` where it is under the cap; told by the size announced, or by the text's length before a byte
-    // is decoded (four characters carry three bytes), then by the bytes.
-    const isOwn = limits.bytesPerBlob < MAX_BLOB_BYTES;
-    const max = isOwn ? limits.bytesPerBlob : MAX_BLOB_BYTES;
-    const past = () => no(`A blob past ${max} bytes`, 413, isOwn ? 'BYTES_PER_BLOB' : 'BLOB_TOO_LARGE');
-    if (isStreamed ? size > max : base64 !== undefined && base64.length > Math.ceil(max / 3) * 4) throw past();
+    // Told by the size said, or by the text's length before a byte is decoded (four characters carry three bytes),
+    // then by the bytes.
+    const { max, reason: pastReason } = capOf(store, limits);
+    const past = () => no(`A blob past ${max} bytes`, 413, pastReason);
+    if ((size !== undefined && size > max) || (base64 !== undefined && base64.length > Math.ceil(max / 3) * 4)) {
+      throw past();
+    }
     if (!(await blobNamed(host, state, digest, id, name))) {
       // No refusal: the course of an upload through a follower, neither logged nor counted as one.
       if (storage.readOnly && host.shared !== null && host.shared.expects(state.node, `${digest}/${id}/${name}`)) {
@@ -398,14 +436,27 @@ const blobPut = (host) => async (context, args) => {
     }
     if (await store.has(digest)) return { digest, have: true };
     if (!isStreamed && base64 === undefined) return { digest, have: false, stream: streams(client) };
-    const bytes = isStreamed ? await collect(readable, size) : fromBase64(base64);
-    if (bytes === null || (isStreamed && bytes.length !== size)) {
-      throw no('The stream is not the size it announced', 400, 'BAD_BLOB');
+    let source = null;
+    let length = size;
+    if (isStreamed) source = drain(readable);
+    else {
+      const bytes = fromBase64(base64);
+      if (bytes.length > max) throw past();
+      source = [bytes];
+      length = bytes.length;
     }
-    if (bytes.length > max) throw past();
-    if ((await hashBytes(bytes)) !== digest) throw no('The bytes are not the digest', 400, 'BLOB_MISMATCH');
-    await store.put(digest, bytes);
-    host.otel.recordBlob('received', 'ok', bytes.length);
+    const kept = await keepStream(store, source, { digest, length });
+    if (kept.outcome !== 'kept') {
+      const answer = answerOf(kept);
+      host.otel.recordBlob('received', answer[1] === 503 ? 'failed' : 'refused', 0);
+      // Not this peer's doing, and no refusal: told as a failure of the call, which its dialer makes again.
+      if (answer[1] === 503) {
+        host.logger.warn({ event: 'sync.blobPut.failed', reason: answer[2], digest, err: kept.error });
+        throw coded(answer[0], answer[1], answer[2]);
+      }
+      throw no(answer[0], answer[1], answer[2]);
+    }
+    host.otel.recordBlob('received', 'ok', kept.size);
     host.landed(digest);
     return { digest, have: true };
   } finally {

@@ -154,7 +154,10 @@ export interface SyncLimits {
    * budget ended it (500 by default; `Infinity` for none).
    */
   rowsPerQuery?: number;
-  /** The bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it); 64 MiB, the blob cap, whatever it says. */
+  /**
+   * The bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it): 64 MiB where the unit says nothing, and
+   * never more than the host's blobs store takes for one blob — `Infinity` leaves that cap alone.
+   */
   bytesPerBlob?: number;
 }
 

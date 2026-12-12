@@ -37,9 +37,15 @@ src/testing/mesh.js       createMesh(names, edges, { createStorage, link, sync, 
   as wrpc's are: the host's client and the link each announce a stream (`createStream`) the other end reads once
   (`getStream`, `stream`) — `pipe`: a copy of every chunk, `write` answering false past `HIGH` chunks unread with a
   `drain` after, wrpc's `writeAll` (pieces of 64 KiB, each when the writable takes it, false once it closed), a
-  writer's `end`/`terminate`, a reader's `terminate` that stops its writer as wrpc does (`closed`, `close`
-  announced, `error` with code 499), every stream closed with the socket — so a snapshot page and an attachment's
-  bytes cross as they do over a WebSocket. `maxMessage` is the socket's limit: a call
+  reader's `terminate` that stops its writer as wrpc does (`closed`, `close` announced, `error` with code 499),
+  every stream closed with the socket — so a snapshot page and an attachment's bytes cross as they do over a
+  WebSocket. And a stream FAILS as wrpc 3.1 fails one (read from wrpc's own streams module, written anew): what was queued
+  is let go of, the reader's iteration THROWS the error with wrpc's code and the writer stops with it — past the
+  size `createStream(name, size)` announced or ended short of it (400), let go of by its own sender (`terminate()`:
+  499), its socket gone before its end (503; a stream that had ended is still read to its end), and whatever
+  `failStream({ id, received, size })` answers a code for (408 a reader that stalled, 413 a sender too far ahead).
+  A quiet end where wrpc throws was what let a host take a cut upload for a short one: the code is what tells a
+  stream that broke from bytes that are wrong. `maxMessage` is the socket's limit: a call
   whose arguments are longer as JSON, or a chunk past it, takes the link down — what makes a test prove that bytes
   cross in pieces and never as one message.
 - **Quiet is vectors AND nothing in flight, three polls in a row.** A peer's page moves the vector at the log append

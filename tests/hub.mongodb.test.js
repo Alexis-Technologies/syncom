@@ -619,7 +619,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     // Asked by hand, with the bytes or without: the same answer.
     const probe = new MemoryLink(unit);
     await probe.call('syncom/hello', { node: 'probe', version: 1 });
-    await assert.rejects(probe.call('syncom/blobPut', { digest: entry.digest, id, name: 'f.bin' }), {
+    await assert.rejects(probe.call('syncom/blobPut', { digest: entry.digest, id, name: 'f.bin', size: 1 }), {
       code: 403,
       reason: 'READ_ONLY',
     });

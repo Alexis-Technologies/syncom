@@ -20,9 +20,9 @@ src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, 
                           walkScoped, greeted/ungreet for a hello carried by the call) and blob (blobNamed: served by the record that names
                           it; blobPut's door too; namedBlobs: the registers an op's data names — what a dialer uploads and a forwarding
                           hub waits for) — requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js, blobs/door.js and argument-errors.js only
-src/sync/chunks.js        a blob's bytes over a link's stream: streams (a host's client that carries binary streams), sendAll (the
-                          transport's own writeAll, wrpc ≥ 3.1, then the end) and collect (the pieces read to the size announced, no
-                          further) — both halves use both — no requires
+src/sync/chunks.js        a blob's bytes over a link's stream: streams (a host's client that carries binary streams); pump (a blob's
+                          read written a chunk at a time, each when the transport took the one before) and drain (a stream handed on
+                          as it comes) for a blob neither end holds; sendAll and collect for bytes held whole — no requires
 src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, ATTACHMENTS_FIELD, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
                           agree on — no requires
 src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports
@@ -178,7 +178,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   write logged): `peer.uploads` is the node's Map, so a peer dialed again — a reconnect, a restart — takes up what
   the one before left, at its hello's push, empty or not (`#serializePush` stays the one door). Not a field of the
   registry entry: that file is rewritten at every page received, and a relay holds a thousand of these for long.
-  `waiting` (this node lacks the bytes) is derived, never stored: `store.has` says it at the first pass after an
+  `waiting` (this node lacks the bytes) is derived, never stored: the store's read says it at the first pass after an
   open, `#blobLanded` clears it on every node's entry — a link that is down takes the bytes up at its next push — and
   an entry named again is looked at again (`note`). A blob's bytes cross as BYTES, IN PIECES, where
   the transport carries a stream (src/sync/chunks.js over wrpc's binary streams — nothing of a transport is written
@@ -186,9 +186,26 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   written through the writable's own `writeAll` (`sendAll`: 64 KiB pieces, each as the transport takes it, false once
   the transport closed or the reader let go), and an upload the link's `createStream` — announced, then the `blobPut`
   call naming it (`stream`, `size`), then the pieces (`#streamUp`) — which the probe's answer allows (`stream: true`:
-  a persistent, binary connection — `streams(client)`); an empty blob is a stream of no bytes like any other. The
-  reader takes the size announced and no further (`collect`: a sender that sends more is stopped there, never held),
-  and the host lets go of the stream whatever it answers (`terminate()` in a `finally`), which wrpc tells the dialer:
+  a persistent, binary connection — `streams(client)`); an empty blob is a stream of no bytes like any other. AN
+  UPLOAD IS HELD WHOLE BY NEITHER END: the dialer asks `streamed(store).read()` for the blob — its size at once,
+  which the PROBE says, so a host refuses by it (413) before a byte crosses — and pumps the store's chunks into
+  the stream, one read only when the link took the one before (`pump`); the host hands the stream to `keep`
+  (src/blobs/pipe.js: counted, hashed, written into a session of its store, committed only if it is what it was
+  said to be), a chunk read only when the one before it was stored, so a slow store holds the dialer back. What
+  `keep` answers the host maps ONCE (`answerOf` in hosting.js), and the map is the rule: bytes that are wrong are
+  the sender's doing and FINAL — `short`, `long`, `mismatch`, and a stream the transport failed with 400 (cut short
+  of its announced size, or past it) or 499 (its sender let go): 400 `BAD_BLOB`/`BLOB_MISMATCH` through
+  `refuseCall`. A stream that broke on its way is NO word on the bytes — 408 (this reader idle past wrpc's
+  `streamIdleTimeout`), 413 (the sender too far ahead: a peer whose wrpc is older than 3.1 and does not pace), the
+  connection — and neither is a store that failed: 503 `STREAM_STALLED`/`STORE_FAILED` through `coded` (no
+  refusal: `sync.blobPut.failed`, never counted as one), which the dialer tries again (`FINAL_UPLOAD` is 400, 403,
+  404, 413 and stays so — a 413 from a host is always a size). One told as the other dropped an upload for good, or
+  asked for a forgery again for ever. The dialer's own read failing under the pump lets go of the stream and throws
+  THE READ'S error — the host's 400 for a stream its sender cut is swallowed — so the upload is kept. The cap of one
+  upload is the lower of `limits.bytesPerBlob` and the store's `maxBytes` (MAX_BLOB_BYTES where the store keeps a
+  blob whole), and 64 MiB where the unit says NOTHING (`normalizeLimits` sets no default, the key's absence is what
+  `blobPut` reads): a store that takes gigabytes does not open a host to them unasked.
+  The host lets go of the stream whatever it answers (`terminate()` in a `finally`), which wrpc tells the dialer:
   its writer stops, so a refusal or bytes the host holds already leave the rest unsent — syncom keeps no stop of its
   own. Base64 in the call is what remains where no stream goes (a text-only transport — SSE — a `MemoryLink` without
   `streams`). One message of the whole blob — the base64 call, or the download as one chunk — was what a transport's

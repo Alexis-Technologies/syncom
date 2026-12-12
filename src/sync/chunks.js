@@ -4,8 +4,12 @@
 // a readable the other end iterates), never one message of the whole and never base64 where the transport carries
 // bytes. The pieces are the transport's own: `writeAll` (wrpc 3.1 or later) writes 64 KiB at a time, each when the
 // transport takes it — a WebSocket by what its socket holds unsent, a carrier that cannot pause by the limit its
-// receiver says — and stops once the transport closed or the reader let go. Both halves use both functions: the host
-// sends a download and collects an upload, the dialer the other way round. No requires.
+// receiver says — and stops once the transport closed or the reader let go. Both halves use both directions: the host
+// sends a download and takes an upload, the dialer the other way round. A blob that is read in pieces is sent in
+// pieces (`pump`: a chunk of the store is asked for only when the transport took the one before) and a stream is
+// handed on as it comes (`drain`), so neither end holds the blob; `sendAll` and `collect` are the same for bytes
+// held whole. A stream the transport failed — cut short, past the size it announced, let go of by its sender, idle
+// too long — throws from the reader's iteration, with the transport's code. No requires.
 
 const encoder = new TextEncoder();
 
@@ -40,6 +44,25 @@ const sendLater = (stream, bytes, onError) => {
 };
 
 /**
+ * Writes the chunks of `chunks` (an async iterable, a blob's read) into a writable of the transport's, each when the
+ * transport took the one before, and ends the stream once the last went. Resolves to whether all of it did: false
+ * once the transport closed or the reader let go — the source is then let go of too, and the stream left as the
+ * transport left it. A source that fails throws, for the caller to let go of the stream.
+ */
+const pump = async (stream, chunks) => {
+  for await (const chunk of chunks) {
+    if (!(await stream.writeAll(chunk))) return false;
+  }
+  stream.end();
+  return true;
+};
+
+/** A readable of the transport's as chunks of bytes, as they come: a text chunk is its UTF-8. */
+const drain = async function* drain(readable) {
+  for await (const chunk of readable) yield typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
+};
+
+/**
  * The chunks of a readable as one Uint8Array of `size` bytes, read no further than that: a sender that sends more
  * than it announced is stopped there, never held in memory. Fewer bytes than `size` — the stream ended or was cut —
  * are answered as they are, for the caller to refuse; more is `null`. A transport that fails the stream (wrpc: cut
@@ -64,4 +87,4 @@ const collect = async (chunks, size) => {
   return out;
 };
 
-module.exports = { streams, sendAll, sendLater, collect };
+module.exports = { streams, sendAll, sendLater, pump, drain, collect };

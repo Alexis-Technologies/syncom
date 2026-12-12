@@ -842,7 +842,7 @@ describe('Attachments', () => {
       ops: packOps([op(1, 'p1', { [`${FIELD}/f`]: r1 }), op(2, 'p2', { [`${FIELD}/f`]: r2 })]),
     });
     assert.strictEqual(pushed.forwarded, true);
-    const named = { digest: r1.digest, id: 'p1', name: 'f' };
+    const named = { digest: r1.digest, id: 'p1', name: 'f', size: held.length };
     const notYet = { code: 425, reason: 'NOT_YET' };
     await assert.rejects(probe.call('syncom/blobPut', named), notYet);
     await assert.rejects(probe.call('syncom/blobPut', { ...named, base64: toBase64(held) }), notYet);
@@ -860,14 +860,14 @@ describe('Attachments', () => {
     const now = Date.now;
     Date.now = () => now() + 31_000;
     try {
-      await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f' }), unnamed);
+      await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f', size: 1 }), unnamed);
       // The next page the follower forwards (an op that names nothing) lets go of every node whose registers lapsed.
       const inc = { origin: 'other', seq: 1, ts: now(), type: 'inc', id: 'p1', key: 'n', value: 1 };
       assert.strictEqual((await other.call('syncom/push', { ops: packOps([inc]) })).forwarded, true);
     } finally {
       Date.now = now;
     }
-    await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f' }), unnamed);
+    await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f', size: 1 }), unnamed);
     await assert.rejects(probe.call('syncom/blobPut', named), unnamed);
     // And bounded: of 1030 registers one node pushed in a page, the follower waits for the newest 1024.
     const bulk = new MemoryLink(units.get('F'));
@@ -876,7 +876,7 @@ describe('Attachments', () => {
     const many = {};
     for (let i = 0; i < 1030; i++) many[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
     await bulk.call('syncom/push', { ops: packOps([{ ...op(1, 'p3', many), origin: 'bulk' }]) });
-    const one = (n) => bulk.call('syncom/blobPut', { digest: digestOf(n), id: 'p3', name: `f${n}` });
+    const one = (n) => bulk.call('syncom/blobPut', { digest: digestOf(n), id: 'p3', name: `f${n}`, size: 1 });
     await assert.rejects(one(5), unnamed);
     await assert.rejects(one(6), notYet);
     await assert.rejects(one(1029), notYet);
@@ -939,9 +939,19 @@ describe('Attachments', () => {
     };
     const put = await open(['A']);
     // A probe: not held — and this link carries no stream, so the bytes would come as base64.
-    assert.deepStrictEqual(await put({ digest, id, name: 'f' }), { digest, have: false, stream: false });
-    await assert.rejects(put({ digest: 'xyz', id, name: 'f' }), { code: 400, reason: 'BAD_DIGEST' });
+    const size = bytes.length;
+    assert.deepStrictEqual(await put({ digest, id, name: 'f', size }), { digest, have: false, stream: false });
+    await assert.rejects(put({ digest: 'xyz', id, name: 'f', size }), { code: 400, reason: 'BAD_DIGEST' });
     await assert.rejects(put({ digest, id, name: 'f', base64: 7 }), { code: 400, reason: 'BAD_BLOB' });
+    // A probe says the size of what would come, so a host refuses by it before a byte crosses; one that says
+    // none, or none that is a size, is no probe.
+    for (const none of [undefined, -1, 1.5, '9', null]) {
+      await assert.rejects(put({ digest, id, name: 'f', size: none }), { code: 400, reason: 'BAD_BLOB' });
+    }
+    await assert.rejects(put({ digest, id, name: 'f', size, base64: toBase64(bytes).slice(0, 4), stream: 's1' }), {
+      code: 400,
+      reason: 'BAD_BLOB',
+    });
     // The digest under another name, another digest, no record: one answer, nothing told.
     await assert.rejects(put({ digest, id, name: 'g', base64: toBase64(bytes) }), {
       code: 404,
@@ -970,6 +980,18 @@ describe('Attachments', () => {
       code: 413,
       reason: 'BYTES_PER_BLOB',
     });
+    // By the size a probe says, before any byte: the unit's own limit, and without one 64 MiB.
+    await assert.rejects(small({ digest, id, name: 'f', size: 5 }), { code: 413, reason: 'BYTES_PER_BLOB' });
+    assert.deepStrictEqual(await small({ digest, id, name: 'f', size: 4 }), { digest, have: false, stream: false });
+    await assert.rejects(put({ digest, id, name: 'f', size: MAX_BLOB_BYTES + 1 }), {
+      code: 413,
+      reason: 'BLOB_TOO_LARGE',
+    });
+    assert.deepStrictEqual(await put({ digest, id, name: 'f', size: MAX_BLOB_BYTES }), {
+      digest,
+      have: false,
+      stream: false,
+    });
     assert.throws(() => host.sync.unit({ limits: { bytesPerBlob: 0 } }), { name: 'ArgumentError' });
     // A unit that takes no pushes takes no bytes.
     const mirror = await open(['A'], { allow: { push: false } });
@@ -981,7 +1003,7 @@ describe('Attachments', () => {
     // Taken: kept, and a probe after says so.
     assert.deepStrictEqual(await put({ digest, id, name: 'f', base64: toBase64(bytes) }), { digest, have: true });
     same(await host[DB].blobs.get(digest), bytes);
-    assert.deepStrictEqual(await put({ digest, id, name: 'f' }), { digest, have: true });
+    assert.deepStrictEqual(await put({ digest, id, name: 'f', size }), { digest, have: true });
     // Before hello there is no peer to take bytes from.
     const stranger = new MemoryLink(host.sync.unit({ access: 'public' }));
     await assert.rejects(stranger.call('syncom/blobPut', { digest, id, name: 'f' }), { code: 428 });
@@ -1130,7 +1152,11 @@ describe('Attachments', () => {
     const peer = await open(['A']);
     const size = bytes.length;
     const named = { digest, id, name: 'f' };
-    assert.deepStrictEqual(await peer.call('syncom/blobPut', named), { digest, have: false, stream: true }, 'a probe');
+    assert.deepStrictEqual(
+      await peer.call('syncom/blobPut', { ...named, size }),
+      { digest, have: false, stream: true },
+      'a probe',
+    );
     const bad = { code: 400, reason: 'BAD_BLOB' };
     // No such stream; a size that is none; the bytes both ways at once.
     await assert.rejects(peer.call('syncom/blobPut', { ...named, stream: 'nope', size }), bad);

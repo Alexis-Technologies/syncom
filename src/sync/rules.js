@@ -52,8 +52,10 @@ const coded = (message, code, reason) => {
   return error;
 };
 
-// `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it; MAX_BLOB_BYTES, src/blobs/door.js,
-// bounds it whatever it says — 413 `BLOB_TOO_LARGE`).
+// `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it). No default here: a unit
+// that says nothing takes MAX_BLOB_BYTES (src/blobs/door.js) and one that says Infinity what its store takes, and
+// `blobPut` (src/sync/hosting.js) tells the two apart by the key's absence — past the store's cap it is 413
+// `BLOB_TOO_LARGE` whatever the unit says.
 const LIMIT_KEYS = new Set(['opsPerPush', 'bytesPerPush', 'opsPerSecond', 'rowsPerQuery', 'bytesPerBlob']);
 
 // The rows one `query` answers at most, and a scoped `count` reads, when the host says nothing.

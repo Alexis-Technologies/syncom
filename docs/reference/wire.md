@@ -690,7 +690,7 @@ new challenge.
 ### `blobPut`
 
 ```
-→ { digest, id, name }                 (a probe)
+→ { digest, id, name, size }           (a probe: the size of what would come)
 ← { digest, have, stream }
 → { digest, id, name, stream, size }   (the bytes, as a stream of the transport's)
 → { digest, id, name, base64 }         (the bytes, where the link carries no stream)
@@ -702,16 +702,20 @@ behind the host reads them there ([Attachments](../guide/attachments#attach-on-a
 host takes them only where a live record in the caller's scopes names the digest under that name — the same door
 as `blob`'s: a record forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404
 `NOT_NAMED`, so nothing is told — and only when their SHA-256 is the digest (400 `BLOB_MISMATCH`). Without bytes
-the call is a probe: `have` says whether the host holds them, so they cross once, and `stream` whether this
-connection carries a binary stream (a persistent, binary transport); with them the host keeps them and answers
-`have: true` (also when it held them already — before a byte is read). Kept, the bytes go on to the hosts this host
-pushed the entry to, the same way.
+the call is a probe: `size` says how many bytes would come, so the host refuses by it before one crosses; `have`
+says whether the host holds them, so they cross once, and `stream` whether this connection carries a binary
+stream (a persistent, binary transport). With them the host keeps them and answers `have: true` (also when it held
+them already — before a byte is read). Kept, the bytes go on to the hosts this host pushed the entry to, the same
+way.
 
 **The bytes cross as bytes.** Where the probe said `stream: true` and the link has `createStream`, the caller
 announces a stream of the transport's (a wrpc binary stream — the link's [`createStream`](#the-link-contract)) of `size` bytes, sends the call naming it
 (`stream` its id) at once, and writes the bytes into it with the writable's `writeAll`: chunks of 64 KiB, each as
-the transport takes it. An empty blob is a stream of no bytes like any other. The host reads the chunks as they
-land, `size` bytes and no further, and answers when it has them; it lets go of the stream whatever it answers
+the transport takes it. An empty blob is a stream of no bytes like any other. Neither end holds the blob: the
+caller reads its store a part at a time, a part only when the link took the one before, and the host counts and
+hashes the chunks as they land and writes each into a session of its store before it reads the next, so a slow
+store holds the caller back. The session is committed under the digest only when the count and the hash say so,
+and nothing of bytes that were not kept is left in the store. The host lets go of the stream whatever it answers
 (`readable.terminate()`), which wrpc tells the caller, whose writer stops: a refusal, or bytes the host held
 already, leaves the rest unsent and nothing waiting. No message holds the whole blob, so a transport's message
 limit (16 MiB on most of wrpc's engines) does not bound an attachment, and nothing is encoded. `base64` in the call
@@ -719,13 +723,28 @@ is the form for a link without streams (a text-only transport such as SSE, an in
 transport's message limit bounds the attachment (10 MiB of body over wrpc's HTTP, a third of it lost to the
 encoding).
 
-Past `limits.bytesPerBlob` it is 413 `BYTES_PER_BLOB`, past 64 MiB (`MAX_BLOB_BYTES`, the one cap) 413
-`BLOB_TOO_LARGE` — told by the `size` announced, or by the text's length, before a byte is read or decoded; 400
-`BAD_DIGEST` for what is no digest; 400 `BAD_BLOB` for bytes that are no base64 text, for `stream` and `base64`
-together, a `size` that is no non-negative integer, a stream this connection did not announce (or cannot carry), and a
-stream that ended short of its `size` or ran past it; 403 `READ_ONLY` where the unit takes no pushes (`allow.push`
-false) and on a hub whose lease was lost, 403 `NOT_SERVED` on a host without a blobs store; 428 `HELLO_FIRST` before
-a hello, 403 `UNPROVEN` under `prove`.
+What one blob may be is the lower of the unit's `limits.bytesPerBlob` and what the host's store takes for one blob
+(its `maxBytes`; 64 MiB where the store keeps a blob whole). Where the unit says nothing the limit is 64 MiB, so a
+store that takes gigabytes does not open a host to them unasked; `bytesPerBlob: Infinity` leaves the store's cap
+alone. Past the unit's own limit it is 413 `BYTES_PER_BLOB`, past the other 413 `BLOB_TOO_LARGE` — told by the
+`size` said, or by the text's length, before a byte is read or decoded. 400 `BAD_DIGEST` is for what is no digest;
+400 `BAD_BLOB` for a call without a `size` and without `base64`, a `size` that is no non-negative integer, bytes
+that are no base64 text, `stream` and `base64` together, and a stream this connection did not announce (or cannot
+carry); 403 `READ_ONLY` where the unit takes no pushes (`allow.push` false) and on a hub whose lease was lost, 403
+`NOT_SERVED` on a host without a blobs store; 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.
+
+**A stream that broke is not bytes that are wrong.** The host answers what became of the stream, and the two kinds
+of answer part at the caller: a 400 is final, a 503 is tried again with the next push.
+
+| What happened | Answer | The caller |
+| --- | --- | --- |
+| The stream ended short of its `size` or ran past it, by the host's count or the transport's (wrpc fails such a stream with 400) | 400 `BAD_BLOB` | drops the upload |
+| The sender let go of its own stream before its end (wrpc: 499) | 400 `BAD_BLOB` | drops the upload, unless it let go because its own store failed: it then reports that failure and tries again |
+| The bytes do not hash to the digest | 400 `BLOB_MISMATCH` | drops the upload |
+| The transport failed the stream: the host did not read for too long (wrpc: 408), or the sender ran too far ahead of the reader (wrpc: 413, a peer whose wrpc is older than 3.1 and does not pace) | 503 `STREAM_STALLED` | tries again |
+| The host's store failed, at the session, a chunk or the commit | 503 `STORE_FAILED` | tries again |
+
+A 503 is no refusal: the host logs it as a failure (`sync.blobPut.failed`), not under `sync.blobPut.refused`.
 
 **A hub that cannot write** is one of two. A follower (`readOnly: true`) opens over a shared engine alone, so its
 blobs store is the one its writer reads: it takes the bytes through this same door — the record that names them,
@@ -1380,7 +1399,7 @@ a snapshot buys nothing an op could not:
 | The fold's walk up from a move's parent (`MAX_WALK`) | 512 ancestors | the move is moot, like one that would make a cycle — the same on every node |
 | A tree field's moves (`MAX_MOVES`), every node's together | 65 536 | `ALX_ERR_OP_REFUSED` `detail: 'moves'`; a snapshot block past it is not taken; a join keeps the oldest in the fold's order |
 | Ops per push, bytes per push, ops per second | `unit({ limits })`, none by default | 413, 429 |
-| Bytes one `blobPut` carries | `unit({ limits: { bytesPerBlob } })`, and 64 MiB whatever it says | 413 `BYTES_PER_BLOB`, `BLOB_TOO_LARGE` |
+| Bytes one `blobPut` carries | the lower of `unit({ limits: { bytesPerBlob } })` (64 MiB where it says nothing) and what the host's store takes for one blob | 413 `BYTES_PER_BLOB`, `BLOB_TOO_LARGE` |
 | Records per snapshot page, ops per `changes` page | `unit({ pageSize })`, 500 | — |
 | Presence state | 16 KiB, 64 keys, 8 deep; a stamp no more than 60 s ahead; 1 024 entries per update; 20 updates a second (kept across a repeated hello) | refused — by the receiver and by the host, which keeps and relays nothing it would refuse |
 | Scopes a hello asks for | 256, each a stream name or `*`, each once | `ALX_ERR_BAD_HELLO` |

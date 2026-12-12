@@ -39,8 +39,9 @@ const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../crypto/pem.js');
-const { sendAll, collect } = require('./chunks.js');
+const { pump, collect } = require('./chunks.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../blobs/door.js');
+const { streamed } = require('../blobs/stream.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
 const MAX_PAGE_RETRIES = 3;
@@ -1286,17 +1287,21 @@ class SyncManager extends Emitter {
       const { id, name } = entry;
       let size = 0;
       try {
-        entry.waiting = !(await store.has(digest));
+        // The blob as a reading: its size at once — the probe says it, so a host refuses by it before a byte
+        // crosses — and its bytes as they are asked for, a part at a time where the store keeps it in parts.
+        const reading = await streamed(store).read(digest);
+        entry.waiting = reading === null;
         if (entry.waiting) continue;
         const args = { digest, id, name };
-        const probe = await peer.link.call('syncom/blobPut', args);
+        const probe = await peer.link.call('syncom/blobPut', { ...args, size: reading.size });
         if (probe?.have !== true) {
-          const bytes = await store.get(digest);
-          if (bytes === null) continue;
-          size = bytes.length;
+          size = reading.size;
           if (probe?.stream === true && typeof peer.link.createStream === 'function') {
-            await this.#streamUp(peer.link, args, bytes);
-          } else await peer.link.call('syncom/blobPut', { digest, id, name, base64: toBase64(bytes) });
+            await this.#streamUp(peer.link, args, reading);
+          } else {
+            const bytes = await collect(reading.chunks, reading.size);
+            await peer.link.call('syncom/blobPut', { ...args, base64: toBase64(bytes) });
+          }
         }
         this.#uploads.settle(url, digest);
         if (size > 0) this.#otel.recordBlob('uploaded', 'ok', size);
@@ -1316,16 +1321,24 @@ class SyncManager extends Emitter {
   }
 
   // A blob as bytes: the stream announced, the call that names it sent at once — the host reads the pieces as they
-  // land and answers when it has them all — and the bytes written in pieces, each as the link takes it (`sendAll`,
-  // src/sync/chunks.js). A host that answers before the last piece (a refusal, the bytes landed there another way)
-  // lets go of the stream, and the transport stops the writer: the rest is not sent. A link that went with bytes on
-  // their way fails the call (503).
-  async #streamUp(link, args, bytes) {
-    const stream = link.createStream('syncom/blobPut', bytes.length);
-    const taking = link.call('syncom/blobPut', { ...args, stream: stream.id, size: bytes.length });
+  // land and answers when it has them all — and the bytes pumped from the store into the stream, a chunk read only
+  // when the link took the one before (`pump`, src/sync/chunks.js): this node holds a part of the blob, never the
+  // blob. A host that answers before the last piece (a refusal, the bytes landed there another way) lets go of the
+  // stream, and the transport stops the writer: the rest is neither read nor sent. A link that went with bytes on
+  // their way fails the call (503). A read that fails under the pump is this node's failure, not the host's word:
+  // the stream is let go of and the read's error is what is thrown — whatever the host makes of a stream cut short.
+  async #streamUp(link, args, reading) {
+    const stream = link.createStream('syncom/blobPut', reading.size);
+    const taking = link.call('syncom/blobPut', { ...args, stream: stream.id, size: reading.size });
     // Awaited once the bytes went: a refusal that comes first is no unhandled rejection meanwhile.
     taking.catch(() => {});
-    await sendAll(stream, bytes);
+    try {
+      await pump(stream, reading.chunks);
+    } catch (error) {
+      stream.terminate?.();
+      await taking.catch(() => {});
+      throw error;
+    }
     await taking;
   }
 

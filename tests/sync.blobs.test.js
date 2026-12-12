@@ -1,0 +1,394 @@
+'use strict';
+
+// A blob's bytes between a node and its host, as a stream neither end holds whole (src/sync/hosting.js `blobPut`,
+// src/sync/manager.js #upload): the pieces written into a session of the host's store as they come, the dialer's
+// store read a part at a time — and a stream that broke on its way told apart from bytes that are wrong: the first
+// is tried again, the second refused for good.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const syncom = require('../src/all/all.js');
+const { attachments, FIELD } = require('../src/attachments/attachments.js');
+const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
+const { filesEngine } = require('../src/files/files.js');
+const { memory } = require('../src/memory/memory.js');
+const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
+const { DB } = require('../src/symbols.js');
+const { hashBytes } = require('../src/crypto/digest.js');
+const { MemoryLink } = require('./utils/memory-link.js');
+const { waitUntil } = require('./utils/mesh.js');
+const { pattern } = require('./suites/blobs.js');
+
+const MIB = 1024 * 1024;
+let n = 0;
+const open = async (t, engine, options = {}) => {
+  const db = await syncom.createDatabase({
+    engine,
+    path: `sync-blobs-${++n}`,
+    logger: false,
+    defer: 0,
+    plugins: [attachments()],
+    ...options,
+  });
+  t.after(() => db.close().catch(() => {}));
+  return db;
+};
+// A host that holds a record naming `bytes` under `f`, and what a peer would send for it.
+const hosting = async (t, bytes, { engine = syncom.memoryEngine(), unit = {}, logger = false } = {}) => {
+  const host = await open(t, engine, { logger });
+  const digest = await hashBytes(bytes);
+  const id = await host.insert({ [`${FIELD}/f`]: { digest, type: 'application/octet-stream', length: bytes.length } });
+  const peer = async (hazards = {}) => {
+    const link = new MemoryLink(host.sync.unit({ access: 'public', ...unit }), { streams: true, ...hazards });
+    await link.call('syncom/hello', { node: `peer-${++n}`, version: 1 });
+    return link;
+  };
+  return { host, digest, id, named: { digest, id, name: 'f' }, peer };
+};
+// A stream announced, the call that names it, then the chunks — as the dialer does it.
+const send = (link, args, chunks, { end = true, size = args.size } = {}) => {
+  const stream = link.createStream('syncom/blobPut', size);
+  const taking = link.call('syncom/blobPut', { ...args, stream: stream.id });
+  taking.catch(() => {});
+  for (const chunk of chunks) stream.write(chunk);
+  if (end) stream.end();
+  return Object.assign(taking, { stream });
+};
+// What a store's sessions and whole puts were asked, over a store in memory.
+const recording = () => {
+  const inner = memoryBlobs();
+  const seen = { puts: 0, gets: 0, reads: 0, sessions: 0, chunks: [], aborted: 0 };
+  const store = {
+    name: 'recording',
+    remove: (path) => inner.remove(path),
+    async open(path) {
+      const blobs = await inner.open(path);
+      return {
+        ...blobs,
+        async get(digest) {
+          seen.gets++;
+          return blobs.get(digest);
+        },
+        async put(digest, bytes) {
+          seen.puts++;
+          return blobs.put(digest, bytes);
+        },
+        async read(digest, range) {
+          seen.reads++;
+          return blobs.read(digest, range);
+        },
+        async write(options) {
+          seen.sessions++;
+          const session = await blobs.write(options);
+          return {
+            async write(chunk) {
+              seen.chunks.push(chunk.length);
+              return session.write(chunk);
+            },
+            commit: (digest) => session.commit(digest),
+            async abort() {
+              seen.aborted++;
+              return session.abort();
+            },
+          };
+        },
+      };
+    },
+  };
+  return { store, seen, inner };
+};
+
+describe('a blob’s bytes between a node and its host', () => {
+  it('should write a peer’s stream into a session of the host’s store as it comes, and read the dialer’s store a part at a time: neither end holds the blob', async (t) => {
+    const bytes = pattern(3 * MIB + 17);
+    const hostSide = recording();
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), hostSide.store));
+    const dialSide = recording();
+    const dialer = await open(t, blobsEngine(syncom.memoryEngine(), dialSide.store), {
+      sync: {
+        connect: () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true }),
+        autoStart: false,
+      },
+    });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'with a film' });
+    const entry = await dialer.attachments.put(id, 'film.bin', bytes);
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+    assert.ok(Buffer.from(await host[DB].blobs.get(entry.digest)).equals(Buffer.from(bytes)));
+    // The host: one session, the pieces as the link carried them — none past 64 KiB — and no whole put.
+    assert.strictEqual(hostSide.seen.sessions, 1);
+    assert.strictEqual(hostSide.seen.puts, 0);
+    assert.strictEqual(hostSide.seen.aborted, 0);
+    assert.strictEqual(Math.max(...hostSide.seen.chunks), 65_536);
+    assert.strictEqual(
+      hostSide.seen.chunks.reduce((sum, length) => sum + length, 0),
+      bytes.length,
+    );
+    // The dialer: its own put apart, the upload read the store as a stream and never whole.
+    assert.strictEqual(dialSide.seen.reads, 1);
+    assert.strictEqual(dialSide.seen.gets, 0);
+  });
+
+  it('should answer a stream that broke on its way with 503, to be sent again, and bytes that are wrong with 400, for good — and keep nothing of either', async (t) => {
+    const bytes = pattern(200_000);
+    const warned = [];
+    const logger = { warn: (event) => warned.push(event), error: () => {}, info: () => {}, debug: () => {} };
+    const { host, digest, named, peer } = await hosting(t, bytes, { logger });
+    const size = bytes.length;
+    const empty = (await host[DB].estimate()).usage;
+    const pieces = [bytes.subarray(0, 65_536), bytes.subarray(65_536, 131_072), bytes.subarray(131_072)];
+    const stalled = { code: 503, reason: 'STREAM_STALLED' };
+    const bad = { code: 400, reason: 'BAD_BLOB' };
+    // The transport's own failures of the stream, as wrpc 3.1 words them: this reader idle too long (408), the
+    // sender too far ahead of it (413: a peer whose wrpc does not pace). No word on the bytes.
+    for (const code of [408, 413]) {
+      const link = await peer({ failStream: ({ received }) => (received > 100_000 ? code : undefined) });
+      await assert.rejects(send(link, { ...named, size }, pieces), stalled, String(code));
+    }
+    // The sender's doing: it let go of its stream, ended it short, ran it past its size, sent other bytes.
+    const cut = send(await peer(), { ...named, size }, [pieces[0]], { end: false });
+    cut.stream.terminate();
+    await assert.rejects(cut, bad);
+    await assert.rejects(send(await peer(), { ...named, size }, pieces.slice(0, 2)), bad);
+    await assert.rejects(send(await peer(), { ...named, size }, [...pieces, Uint8Array.of(1)]), bad);
+    await assert.rejects(send(await peer(), { ...named, size }, [pattern(size, 5)]), {
+      code: 400,
+      reason: 'BLOB_MISMATCH',
+    });
+    // Nothing of any of them: no blob, and no part of a session left in the store.
+    assert.strictEqual(await host[DB].blobs.has(digest), false);
+    assert.strictEqual((await host[DB].estimate()).usage, empty);
+    assert.strictEqual(await host[DB].blobs.collect({ olderThan: 0 }), 0);
+    // A failure that is not the peer's doing is logged as one; a refusal is not a failure.
+    const failed = warned.filter((event) => event.event === 'sync.blobPut.failed');
+    assert.deepStrictEqual(
+      failed.map((event) => [event.reason, event.digest, event.err.code]),
+      [
+        ['STREAM_STALLED', digest, 408],
+        ['STREAM_STALLED', digest, 413],
+      ],
+    );
+    const refused = warned.filter((event) => event.event === 'sync.blobPut.refused');
+    assert.deepStrictEqual(
+      refused.map((event) => [event.code, event.reason]),
+      [
+        [400, 'BAD_BLOB'],
+        [400, 'BAD_BLOB'],
+        [400, 'BAD_BLOB'],
+        [400, 'BLOB_MISMATCH'],
+      ],
+    );
+    // The same bytes, whole, are taken.
+    assert.deepStrictEqual(await send(await peer(), { ...named, size }, pieces), { digest, have: true });
+    assert.ok(Buffer.from(await host[DB].blobs.get(digest)).equals(Buffer.from(bytes)));
+  });
+
+  it('should answer a store that failed under an upload with 503 STORE_FAILED, the session gone, and take the bytes once it holds', async (t) => {
+    const bytes = pattern(150_000);
+    const { store, seen, inner } = recording();
+    let isDown = true;
+    const flaky = {
+      ...store,
+      async open(path) {
+        const blobs = await store.open(path);
+        return {
+          ...blobs,
+          async write(options) {
+            const session = await blobs.write(options);
+            return {
+              ...session,
+              async write(chunk) {
+                if (isDown && seen.chunks.length >= 1) {
+                  throw Object.assign(new Error('the disk is full'), { code: 'ENOSPC' });
+                }
+                return session.write(chunk);
+              },
+            };
+          },
+        };
+      },
+    };
+    const warned = [];
+    const logger = { warn: (event) => warned.push(event), error: () => {}, info: () => {}, debug: () => {} };
+    const { host, digest, named, peer } = await hosting(t, bytes, {
+      engine: blobsEngine(syncom.memoryEngine(), flaky),
+      logger,
+    });
+    const size = bytes.length;
+    const pieces = [bytes.subarray(0, 65_536), bytes.subarray(65_536, 131_072), bytes.subarray(131_072)];
+    // The sender has not ended its stream yet: the host's answer lets go of it, and the sender is told to stop.
+    const taking = send(await peer(), { ...named, size }, pieces, { end: false });
+    await assert.rejects(taking, { code: 503, reason: 'STORE_FAILED' });
+    assert.deepStrictEqual(
+      [taking.stream.closed, taking.stream.error.code],
+      [true, 499],
+      'the host let go of the stream',
+    );
+    assert.strictEqual(seen.aborted, 1);
+    assert.strictEqual(inner.size(host[DB].path), 0);
+    assert.strictEqual(warned.find((event) => event.event === 'sync.blobPut.failed').err.code, 'ENOSPC');
+    isDown = false;
+    assert.deepStrictEqual(await send(await peer(), { ...named, size }, pieces), { digest, have: true });
+  });
+
+  it('should take 64 MiB a blob where the unit says nothing, the unit’s own limit where it is lower, and what the store takes where the unit lifts it', async (t) => {
+    const bytes = pattern(10);
+    const sizes = async (setup, size) => {
+      const link = await setup.peer();
+      return link.call('syncom/blobPut', { ...setup.named, size }).then(
+        (answer) => answer.have,
+        (error) => `${error.code} ${error.reason}`,
+      );
+    };
+    // A store that takes gigabytes does not open a host to them unasked.
+    const unsaid = await hosting(t, bytes);
+    assert.strictEqual(unsaid.host[DB].blobs.maxBytes, 5 * 1024 * MIB);
+    assert.strictEqual(await sizes(unsaid, MAX_BLOB_BYTES), false);
+    assert.strictEqual(await sizes(unsaid, MAX_BLOB_BYTES + 1), '413 BLOB_TOO_LARGE');
+    const lower = await hosting(t, bytes, { unit: { limits: { bytesPerBlob: 1000 } } });
+    assert.strictEqual(await sizes(lower, 1000), false);
+    assert.strictEqual(await sizes(lower, 1001), '413 BYTES_PER_BLOB');
+    // Lifted, the store's own cap is the bound: five gibibytes in parts, a whole blob where the store keeps it whole.
+    const lifted = await hosting(t, bytes, { unit: { limits: { bytesPerBlob: Infinity } } });
+    assert.strictEqual(await sizes(lifted, 5 * 1024 * MIB), false);
+    assert.strictEqual(await sizes(lifted, 5 * 1024 * MIB + 1), '413 BLOB_TOO_LARGE');
+    const whole = await hosting(t, bytes, {
+      engine: filesEngine(memory()),
+      unit: { limits: { bytesPerBlob: Infinity } },
+    });
+    assert.strictEqual(whole.host[DB].blobs.maxBytes, undefined);
+    assert.strictEqual(await sizes(whole, MAX_BLOB_BYTES), false);
+    assert.strictEqual(await sizes(whole, MAX_BLOB_BYTES + 1), '413 BLOB_TOO_LARGE');
+    // A higher limit than the store takes is the store's cap all the same.
+    const higher = await hosting(t, bytes, { unit: { limits: { bytesPerBlob: 6 * 1024 * MIB } } });
+    assert.strictEqual(await sizes(higher, 5 * 1024 * MIB + 1), '413 BLOB_TOO_LARGE');
+  });
+
+  it('should refuse an upload past the host’s limit at the probe, by the size the dialer says: no stream is announced and no byte crosses', async (t) => {
+    const bytes = pattern(200_000);
+    const host = await open(t, syncom.memoryEngine());
+    let link = null;
+    const dialSide = recording();
+    const dialer = await open(t, blobsEngine(syncom.memoryEngine(), dialSide.store), {
+      sync: {
+        connect: () => {
+          const unit = host.sync.unit({ access: 'public', limits: { bytesPerBlob: 100_000 } });
+          link = new MemoryLink(unit, { streams: true });
+          return link;
+        },
+        autoStart: false,
+      },
+    });
+    const failures = [];
+    dialer.sync.on('error', (error) => {
+      if (error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED') failures.push(error);
+    });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'too large for this host' });
+    await dialer.attachments.put(id, 'large.bin', bytes);
+    await waitUntil(() => failures.length > 0);
+    assert.deepStrictEqual(
+      [failures[0].retry, failures[0].cause.code, failures[0].cause.reason],
+      [false, 413, 'BYTES_PER_BLOB'],
+    );
+    assert.deepStrictEqual(
+      link.calls.filter((method) => method === 'syncom/blobPut'),
+      ['syncom/blobPut'],
+      'the probe alone: the size it said was enough',
+    );
+    // A whole part of the blob was never read for it, and it is not asked again.
+    assert.strictEqual(dialSide.seen.gets, 0);
+    await dialer.update(id, { title: 'pushed again' });
+    await dialer.sync.awaitInSync();
+    assert.strictEqual(link.calls.filter((method) => method === 'syncom/blobPut').length, 1);
+    assert.strictEqual(failures.length, 1);
+  });
+
+  it('should keep an upload whose stream broke and send it again with the next push, and report it as a failure that is no refusal', async (t) => {
+    const bytes = pattern(300_000);
+    const host = await open(t, syncom.memoryEngine());
+    let breaks = 1;
+    const failStream = ({ received }) => (breaks > 0 && received > 150_000 ? ((breaks -= 1), 408) : undefined);
+    const dialer = await open(t, syncom.memoryEngine(), {
+      sync: {
+        connect: () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true, failStream }),
+        autoStart: false,
+      },
+    });
+    const failures = [];
+    dialer.sync.on('error', (error) => {
+      if (error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED') failures.push(error);
+    });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'kept' });
+    const entry = await dialer.attachments.put(id, 'kept.bin', bytes);
+    await waitUntil(() => failures.length > 0);
+    assert.deepStrictEqual(
+      [failures[0].retry, failures[0].cause.code, failures[0].cause.reason],
+      [true, 503, 'STREAM_STALLED'],
+    );
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
+    await dialer.update(id, { title: 'pushed again' });
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+    assert.ok(Buffer.from(await host[DB].blobs.get(entry.digest)).equals(Buffer.from(bytes)));
+    assert.strictEqual(failures.length, 1);
+  });
+
+  it('should let go of the stream and report the store’s own error when the dialer’s store fails under an upload, never the host’s word on a stream cut short', async (t) => {
+    const bytes = pattern(2 * MIB);
+    const host = await open(t, syncom.memoryEngine());
+    const { store } = recording();
+    let isBroken = true;
+    const broken = {
+      ...store,
+      async open(path) {
+        const blobs = await store.open(path);
+        return {
+          ...blobs,
+          async read(digest, range) {
+            const reading = await blobs.read(digest, range);
+            if (reading === null || !isBroken) return reading;
+            const chunks = (async function* torn() {
+              let handed = 0;
+              for await (const chunk of reading.chunks) {
+                if (handed++ === 1) {
+                  throw Object.assign(new Error('a part is gone'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
+                }
+                yield chunk;
+              }
+            })();
+            return { size: reading.size, chunks };
+          },
+        };
+      },
+    };
+    const dialer = await open(t, blobsEngine(syncom.memoryEngine(), broken), {
+      sync: {
+        connect: () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true }),
+        autoStart: false,
+      },
+    });
+    const failures = [];
+    dialer.sync.on('error', (error) => {
+      if (error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED') failures.push(error);
+    });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'torn' });
+    const entry = await dialer.attachments.put(id, 'torn.bin', bytes);
+    await waitUntil(() => failures.length > 0);
+    // The host answered 400 to a stream its sender let go of; the dialer knows better why, and tries again.
+    assert.deepStrictEqual([failures[0].retry, failures[0].cause.code], [true, 'ALX_ERR_BLOB_NOT_FOUND']);
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
+    isBroken = false;
+    await dialer.update(id, { title: 'whole again' });
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+  });
+});

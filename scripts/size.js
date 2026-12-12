@@ -611,7 +611,9 @@ const ENTRIES = [
   // raised by measure.
   // 191.45 with a read-only database reading a blob in pieces (readonly.js; 2026-12-12) (191.418 KB measured, 72 B of
   // it). 191.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 191.45 },
+  // 193.55 with an upload held whole by neither end, which the sync block carries (2026-12-12) (193.541 KB measured,
+  // 2 174 B of it). 193.55, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 193.55 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -822,7 +824,12 @@ const ENTRIES = [
   // alexiskills review, E7–E8; 2026-11-28) (35.754 KB measured). 35.8, raised by measure.
   // 35.85 with the default logger quiet below warn (the alexiskills review, E11; 2026-11-28) (35.806 KB measured).
   // 35.85, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.85 },
+  // 38.3 with an upload held whole by neither end: the stream of a peer's bytes counted, hashed and written into a
+  // session of the host's store (blobs/pipe.js, stream.js, bounds.js), SHA-256 of bytes that come in pieces
+  // (crypto/hasher.browser.js: the rounds a second time, 671 B), the dialer's store read a part at a time, the
+  // answers that tell a stream that broke from bytes that are wrong (2026-12-12) (38.255 KB measured, 2 472 B of
+  // it). 38.3, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 38.3 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1101,7 +1108,10 @@ const ENTRIES = [
   // raised by measure.
   // 9.6 with the memory engine's blobs as heads and parts (src/blobs/chunked.js; 2026-12-12) (9.573 KB measured,
   // 1 578 B of it). 9.6, raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 9.6 },
+  // 9.95 with the link's streams failing as wrpc 3.1's do: the size announced held, a sender's terminate and a
+  // socket gone told to the reader, `failStream` (2026-12-12) (9.907 KB measured, 342 B of it). 9.95, raised by
+  // measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 9.95 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.
