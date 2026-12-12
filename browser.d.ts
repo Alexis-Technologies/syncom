@@ -84,6 +84,7 @@ export type {
   Attachment,
   AttachmentReading,
   AttachmentLink,
+  AttachmentPublicQuery,
   AttachmentSource,
   AttachmentProgress,
   AttachmentPutOptions,

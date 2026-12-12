@@ -320,7 +320,7 @@ describe('Shared database', () => {
     assert.deepStrictEqual(Object.keys(a.serve()).sort(), [...PROCEDURES].sort());
     assert.deepStrictEqual(
       [...PROCEDURES].sort(),
-      [...MUTATORS, 'transact', 'collection', 'local', 'fetchBlob', 'blobUrl'].sort(),
+      [...MUTATORS, 'transact', 'collection', 'local', 'fetchBlob', 'attachment'].sort(),
     );
     // A follower's live document hears the leader's writes (a follower raises no transaction event: no observe).
     const doc = b.document(id);
@@ -704,7 +704,7 @@ describe('Shared database', () => {
     await waitUntil(async () => (await b.get(id))?._attachments !== undefined);
     crossed.length = 0;
     const link = await b.attachments.url(id, 'photo.png', { expires: 30 });
-    assert.deepStrictEqual(crossed, [['blobUrl', [id, 'photo.png', { expires: 30 }]]]);
+    assert.deepStrictEqual(crossed, [['attachment', ['url', id, 'photo.png', { expires: 30 }]]]);
     assert.deepStrictEqual([link.public, Math.abs(link.expires - Date.now() - 30_000) < 5000], [false, true]);
     const response = await fetch(link.url);
     assert.deepStrictEqual([response.status, response.headers.get('content-type')], [200, 'image/png']);
@@ -717,6 +717,18 @@ describe('Shared database', () => {
     crossed.length = 0;
     assert.strictEqual(typeof (await a.attachments.url(id, 'photo.png')).url, 'string');
     assert.deepStrictEqual(crossed, []);
+    // The mark that makes an attachment public is a write, the leader's too: forwarded, the register read on both.
+    crossed.length = 0;
+    assert.strictEqual((await b.attachments.publish(id, 'photo.png')).access, 'public');
+    assert.deepStrictEqual(crossed, [['attachment', ['publish', id, 'photo.png']]]);
+    assert.strictEqual((await a.get(id))._attachments['photo.png'].access, 'public');
+    assert.strictEqual((await b.attachments.unpublish(id, 'photo.png')).access, undefined);
+    assert.strictEqual((await a.get(id))._attachments['photo.png'].access, undefined);
+    assert.strictEqual((await a.attachments.publish(id, 'photo.png')).access, 'public');
+    assert.strictEqual(await b.attachments.publish(id, 'no-such.png'), null);
+    // The procedure does those three things of an attachment and nothing else of the plugin.
+    const refused = await a.serve().attachment.handler({}, { id: 'p:9', args: ['sweep', id, 'photo.png'] });
+    assert.deepStrictEqual([refused.ok, refused.error.code], [false, 'ALX_ERR_INVALID_ARGUMENT']);
     // What the leader answers or refuses is the follower's answer: no such attachment, a time that is none, no signer.
     assert.strictEqual(await b.attachments.url(id, 'no-such.png'), null);
     assert.strictEqual(typeof (await b.attachments.url(id, 'photo.png', null)).url, 'string', 'no options at all');

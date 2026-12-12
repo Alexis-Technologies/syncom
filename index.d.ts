@@ -3374,6 +3374,17 @@ export interface AttachmentEntry {
   /** The bytes' length before compression. */
   length: number;
   encoding?: 'gzip' | 'deflate';
+  /** `'public'` where the attachment is marked for a reader with no signature; absent, it is private. */
+  access?: 'public';
+}
+
+/** What a rule that says whether an attachment is public is asked with: `node` the peer that asks, null for a sweep. */
+export interface AttachmentPublicQuery {
+  id: string;
+  name: string;
+  entry: AttachmentEntry;
+  data: RecordData;
+  node: string | null;
 }
 
 export interface Attachment extends AttachmentEntry {
@@ -3410,6 +3421,8 @@ export interface AttachmentProgress {
 export interface AttachmentPutOptions {
   /** The media type the register says; `application/octet-stream` by default. */
   type?: string;
+  /** `'public'` marks the attachment for a reader with no signature (`url()` then answers a URL that does not end). */
+  access?: 'public';
   /** Stops a put of bytes that come in pieces at the next chunk: it rejects with the signal's reason and keeps nothing. */
   signal?: AbortSignal | null;
   /** Told once a mebibyte at most while the bytes go by, and once more when the last went. */
@@ -3464,6 +3477,13 @@ export interface AttachmentStore {
   /** Whether this node holds the bytes of the attachment named. */
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
+  /**
+   * Marks the attachment public — `access: 'public'` on its register, replicated — and lays its published copy now
+   * where this node's store publishes (`s3Blobs({ publicUrl })`). The register, or null where the record names none.
+   */
+  publish(id: string, name: string): Promise<AttachmentEntry | null>;
+  /** Takes the mark back (replicated); the published copy is read by whoever has its URL until a `sweep()`. */
+  unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
   /** Takes the name off the record (replicated); the bytes stay in the store until a `sweep()`. */
   remove(id: string, name: string): Promise<void>;
   /**
@@ -3481,9 +3501,15 @@ export interface AttachmentStore {
   field(name: string): string;
   /**
    * Mark-and-sweep over the blobs store: every digest a live record, a tag's copy (`tags`, on by default) or a put in
-   * flight names is kept, every other blob removed (`dryRun` counts alone). `ALX_ERR_READ_ONLY` on a follower.
+   * flight names is kept, every other blob removed (`dryRun` counts alone). `ALX_ERR_READ_ONLY` on a follower. Over
+   * a store that publishes, a copy no live register publishes is taken back too — by the store's own rule, or by
+   * `isPublic` where a host goes by one of its own (the same function as `unit({ direct: { isPublic } })`).
    */
-  sweep(options?: { dryRun?: boolean; tags?: boolean }): Promise<AttachmentSweep>;
+  sweep(options?: {
+    dryRun?: boolean;
+    tags?: boolean;
+    isPublic?: ((query: AttachmentPublicQuery) => boolean) | null;
+  }): Promise<AttachmentSweep>;
   /** The counts: puts, gets (the bytes read whole), the gets that fetched from a peer, the mismatches, the misses, the sweeps, the puts in flight. */
   stats(): AttachmentStats;
 }
@@ -3505,6 +3531,8 @@ export interface AttachmentSweep {
   marked: number;
   removed: number;
   pending: number;
+  /** The published copies taken back: those no live register publishes. Only over a store that publishes. */
+  unpublished?: number;
 }
 
 export interface LocalStore {

@@ -71,6 +71,13 @@ expectType<Promise<{ url: string; expires: number | null; public: boolean; size:
   sync.blobLink('a'.repeat(64), { id: 'r1', name: 'photo.bin', expires: 60 }),
 );
 expectError(sync.blobLink('a'.repeat(64), { expires: '60' }));
+sync.unit({
+  direct: {
+    isPublic: ({ id, name, entry, data, node }) =>
+      name === 'avatar' && entry.length < 1e6 && id !== node && data !== null,
+  },
+});
+expectError(sync.unit({ direct: { isPublic: true } }));
 sync.on('transfer', (event) => {
   expectType<'upload' | 'download'>(event.direction);
   expectType<'link' | 'direct'>(event.via);

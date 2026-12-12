@@ -137,6 +137,17 @@ These are the areas where a report matters most, roughly in order:
   other than a raster image, audio or video, or carries a header made from a
   register's `type`; a signed URL in a log line, an error or a telemetry
   event.
+- **Published copies** (`s3Blobs({ publicUrl })`, `access: 'public'`,
+  `unit({ direct: { isPublic } })`). A public attachment is a copy under
+  `<prefix>public/`, the only prefix an operator opens; the blob's own object
+  is never made readable. In scope: a copy laid for an attachment that
+  neither the store's rule (`publicAccess`) nor the host's `isPublic` makes
+  public, or against a host's rule that said no; a copy laid outside
+  `<prefix>public/<path>/`, or anything syncom does that makes an object
+  under `blobs/` or `uploads/` readable without a signature; a copy that a
+  browser is told to show although its type is neither a raster image, audio,
+  video nor one the operator named in `publicTypes`; a copy that survives a
+  `sweep()` although no live register publishes its bytes.
 
 ## Not in scope
 
@@ -166,6 +177,13 @@ These are the areas where a report matters most, roughly in order:
   under a digest, which is why `direct.put` is for a service that does. The
   values of the store's `input` that the service takes as headers (a KMS key
   id among them) are sent to the peer that uploads. All documented.
+- What a public URL is by design: permanent, unauthenticated access to those
+  bytes until the copy is removed — at the next `sweep()` after the mark is
+  gone, not at `unpublish()` — and for as long as a cache keeps them after
+  that. Under `publicAccess: 'all'` (the default with `publicUrl`) every
+  attachment a `url()` is asked for is published. A register's `access` is
+  its writer's word; a host that must not trust it decides with `isPublic`.
+  The bucket's policy and what else it opens are the operator's.
 
 ## Supported versions
 

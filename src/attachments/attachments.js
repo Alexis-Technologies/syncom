@@ -50,6 +50,8 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 const DEFAULT_LINK = 60;
 const WEEK = 604_800;
 const ENCODINGS = new Set(['gzip', 'deflate']);
+// What a register's `access` says where it says anything: a reader needs no signature.
+const PUBLIC = 'public';
 const DEFAULT_TYPE = 'application/octet-stream';
 // A sweep reads the live records this many at a time (one read of the engine each page).
 const SWEEP_PAGE = 500;
@@ -67,7 +69,7 @@ const checkName = (name) => {
   return name;
 };
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-// A register as a reader may believe it: `{ digest, type, length, encoding? }`, each field what it says.
+// A register as a reader may believe it: `{ digest, type, length, encoding?, access? }`, each field what it says.
 const isValidEntry = (entry) =>
   isPlainObject(entry) &&
   isDigest(entry.digest) &&
@@ -75,7 +77,13 @@ const isValidEntry = (entry) =>
   entry.type.length > 0 &&
   Number.isSafeInteger(entry.length) &&
   entry.length >= 0 &&
-  (entry.encoding === undefined || ENCODINGS.has(entry.encoding));
+  (entry.encoding === undefined || ENCODINGS.has(entry.encoding)) &&
+  (entry.access === undefined || entry.access === PUBLIC);
+// Whether a register is public: by the caller's rule, else by the store's own — every attachment, or those marked.
+const isShown = (publication, rule, entry, id, name, data) =>
+  rule === null
+    ? publication.access === 'all' || entry.access === PUBLIC
+    : rule({ id, name, entry, data, node: null }) === true;
 // The bytes as a Uint8Array: given as one, as an ArrayBuffer, or as text (UTF-8).
 const bytesOf = (value) => {
   if (value instanceof Uint8Array) return value;
@@ -132,16 +140,19 @@ const inflate = (bytes, encoding, limit) => wholeOf(inflated([bytes], encoding),
 // The digests a record's registers name, added to `marked`: what a sweep keeps. A reader's view nests the field
 // (`_attachments: { name: entry }`); a stored record file keeps every path apart (`'_attachments/name': entry`).
 const PREFIX = `${FIELD}/`;
-const markOf = (data, marked) => {
+const markOf = (data, marked, shown = null) => {
   if (!isPlainObject(data)) return;
+  const mark = (name, entry) => {
+    if (!isValidEntry(entry)) return;
+    marked.add(entry.digest);
+    if (shown !== null && shown.rule(name, entry, data)) shown.digests.add(entry.digest);
+  };
   const held = data[FIELD];
   if (isPlainObject(held)) {
-    for (const name of Object.keys(held)) {
-      if (isValidEntry(held[name])) marked.add(held[name].digest);
-    }
+    for (const name of Object.keys(held)) mark(name, held[name]);
   }
   for (const key of Object.keys(data)) {
-    if (key.startsWith(PREFIX) && isValidEntry(data[key])) marked.add(data[key].digest);
+    if (key.startsWith(PREFIX)) mark(key.slice(PREFIX.length), data[key]);
   }
 };
 
@@ -167,6 +178,8 @@ class Attachments {
   #storage;
   #db;
   #blobs;
+  // The sets of the sweeps under way that say which digests a live register publishes: a copy laid meanwhile joins.
+  #showing = new Set();
   #encoding;
   #logger;
   // The invalid registers warned about, once each (`<id>/<name>`).
@@ -241,9 +254,13 @@ class Attachments {
     if (typeof type !== 'string' || type.length === 0) {
       throw new ArgumentError('attachments.put(): type must be a media type');
     }
+    if (options.access !== undefined && options.access !== PUBLIC) {
+      throw new ArgumentError("attachments.put(): access is 'public', or not given");
+    }
     if (signal !== null && signal.aborted) throw signal.reason;
     const entry = { digest: '', type, length: 0 };
     if (this.#encoding !== null) entry.encoding = this.#encoding;
+    if (options.access === PUBLIC) entry.access = PUBLIC;
     if (!isStreamSource(source)) {
       const plain = checkBlobBytes(bytesOf(source), 'attachments.put()');
       const stored = this.#encoding === null ? plain : await compress(plain, this.#encoding);
@@ -305,6 +322,7 @@ class Attachments {
     try {
       const { entry, field, stored } = await this.store(name, bytes, { ...options, blobs: this.#blobs, before });
       await this.#storage.update(id, { [field]: entry });
+      await this.#lay(entry, false);
       this.#stats.puts++;
       const otel = this.#otel();
       if (otel.enabled) otel.recordBlob('put', 'ok', stored);
@@ -328,10 +346,13 @@ class Attachments {
    * `applyPatches()` that brings a swept register back names bytes a peer may still hold (fetched on the read), else
    * `ALX_ERR_BLOB_NOT_FOUND`. The writer's alone: `ALX_ERR_READ_ONLY` on a follower, `ALX_ERR_CLOSED` after close.
    */
-  async sweep({ dryRun = false, tags = true } = {}) {
+  async sweep({ dryRun = false, tags = true, isPublic = null } = {}) {
     const seam = this.#storage[SOURCE];
     seam.guard('a sweep');
-    const run = () => this.#sweep(seam, dryRun, tags);
+    if (isPublic !== null && typeof isPublic !== 'function') {
+      throw new ArgumentError('attachments.sweep(): isPublic is a function, or not given');
+    }
+    const run = () => this.#sweep(seam, dryRun, tags, isPublic);
     const { otel } = seam;
     if (!otel.enabled) return run();
     return traced(otel, 'syncom.attachments.sweep', {}, run, (result) => ({
@@ -341,14 +362,18 @@ class Attachments {
     }));
   }
 
-  // Every digest a live record's register names and, with `tags`, a tag's copy names, added to `marked`.
-  async #mark(seam, tags, marked) {
+  // Every digest a live record's register names and, with `tags`, a tag's copy names, added to `marked`; with
+  // `shown`, the digests a live record's register publishes — a tag's copy publishes none.
+  async #mark(seam, tags, marked, shown) {
     // The live records, a page at a time: a row that is gone names nothing.
     const ids = seam.all();
     let page = [];
     const markPage = async () => {
       const found = await seam.loadMany(page);
-      for (const data of found.values()) markOf(data, marked);
+      for (const [id, data] of found) {
+        const rule = shown === null ? null : (name, entry) => shown.isShown(entry, id, name, data);
+        markOf(data, marked, rule === null ? null : { rule, digests: shown.digests });
+      }
       page = [];
     };
     for (let i = 0; i < ids.length; i++) {
@@ -396,13 +421,24 @@ class Attachments {
   // flight as its blob is reached, asked of `#pending` there and then. (Marks taken first and the list last, a put
   // that began and landed in between was listed, unmarked, in flight no more — and its blob removed under the
   // register that named it.)
-  async #sweep(seam, dryRun, tags) {
+  async #sweep(seam, dryRun, tags, isPublic) {
     const started = Date.now();
     const marked = new Set();
     this.#sweeps.add(marked);
+    // The published copies, listed before the records are read as the blobs are, and what a live register publishes.
+    const publication = seam.blobStore()?.publication;
+    const shown =
+      publication === undefined
+        ? null
+        : {
+            digests: new Set(),
+            isShown: (entry, id, name, data) => isShown(publication, isPublic, entry, id, name, data),
+          };
+    if (shown !== null) this.#showing.add(shown.digests);
     try {
       const digests = await this.#blobs.list();
-      await this.#mark(seam, tags, marked);
+      const copies = shown === null ? [] : await publication.list();
+      await this.#mark(seam, tags, marked, shown);
       let removed = 0;
       for (let i = 0; i < digests.length; i++) {
         const digest = digests[i];
@@ -419,7 +455,16 @@ class Attachments {
         }
       }
       for (const digest of this.#pending.keys()) marked.add(digest);
+      // A copy no live register publishes any more is taken back: until here its URL was read by whoever had it.
+      let unpublished = 0;
+      for (let i = 0; i < copies.length; i++) {
+        if (shown.digests.has(copies[i]) || this.#pending.has(copies[i])) continue;
+        unpublished++;
+        if (!dryRun) await publication.unpublish(copies[i]);
+      }
       const result = { blobs: digests.length, marked: marked.size, removed, pending: this.#pending.size };
+      // Counted only where the store publishes: a store that does not has no copy to speak of.
+      if (shown !== null) result.unpublished = unpublished;
       // What a write session left that nobody finished — an upload cut off, a put that failed halfway — is no blob
       // and in no list: the store takes it away once it is too old to be committed.
       const sessions = dryRun ? 0 : await streamed(this.#blobs).collect();
@@ -428,7 +473,62 @@ class Attachments {
       return result;
     } finally {
       this.#sweeps.delete(marked);
+      if (shown !== null) this.#showing.delete(shown.digests);
     }
+  }
+
+  // The copy of a public attachment laid where this node's store publishes — at once (`again`: laid anew, with
+  // what the register says now) or only where none is there. Answers the copy's URL, or null: no publication
+  // here, not public by the store's own rule, or no such blob in this store. A sweep that runs meanwhile is told.
+  async #copy(entry, again) {
+    const publication = this.#storage[SOURCE].blobStore()?.publication;
+    if (publication === undefined || !isShown(publication, null, entry)) return null;
+    const { digest } = entry;
+    for (const shown of this.#showing) shown.add(digest);
+    if (!again && (await publication.published(digest))) return publication.url(digest);
+    return (await publication.publish(digest, entry)) === null ? null : publication.url(digest);
+  }
+
+  // The same after a write of this node's own, where a store that fails must not fail the write: the register
+  // landed, and the copy is laid by the first `url()` that asks.
+  async #lay(entry, again) {
+    try {
+      await this.#copy(entry, again);
+    } catch (error) {
+      this.#logger.warn({ event: 'attachments.publish.failed', digest: entry.digest, err: error });
+    }
+  }
+
+  // `publish` and `unpublish`: the register written with or without `access`, where it says otherwise.
+  async #access(id, name, access) {
+    const entry = await this.#entry(id, name);
+    if (entry === null) return null;
+    if (entry.access === access) return entry;
+    const next = { ...entry };
+    if (access === undefined) delete next.access;
+    else next.access = access;
+    await this.#storage.update(id, { [this.field(name)]: next });
+    return next;
+  }
+
+  /**
+   * Marks the attachment public — `access: 'public'` on its register, replicated — and, where this node's store
+   * publishes (`s3Blobs({ publicUrl })`), lays its copy now, with the type the register says. Answers the register,
+   * or null where the record names none. What `access` means is the publishing store's `publicAccess` and a
+   * host's `isPublic`: under `'all'` every attachment is public already.
+   */
+  async publish(id, name) {
+    const entry = await this.#access(id, name, PUBLIC);
+    if (entry !== null) await this.#lay(entry, true);
+    return entry;
+  }
+
+  /**
+   * Takes the mark back (replicated). The published copy stays, and its URL is read by whoever has it, until a
+   * `sweep()` finds that no live register publishes its bytes. Answers the register, or null.
+   */
+  unpublish(id, name) {
+    return this.#access(id, name, undefined);
   }
 
   /**
@@ -531,6 +631,9 @@ class Attachments {
     const entry = await this.#entry(id, name);
     if (entry === null) return null;
     const { digest } = entry;
+    // Public, and this node's store publishes: the copy's URL, which does not end — laid now where it is not there.
+    const open = await this.#copy(entry, false);
+    if (open !== null) return { url: open, expires: null, public: true };
     // The engine's own store, past the wrapper that refuses a follower's writes: a signature writes nothing.
     const presign = this.#storage[SOURCE].blobStore()?.presign;
     if (presign !== undefined && (await presign.check(digest)) !== null) {

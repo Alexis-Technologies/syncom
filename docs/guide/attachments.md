@@ -179,6 +179,11 @@ signs URLs on this node or on a server it dials. Today that is [the S3 store](./
 where the page shows it. On any other store `url()` rejects with `ALX_ERR_BLOB_URL_UNAVAILABLE`; read the bytes with
 `get()` or `stream()` and hand the browser an object URL instead.
 
+An attachment can also be public: `put(id, name, bytes, { access: 'public' })`, or `publish(id, name)` later, marks
+it, and over a store that publishes `url()` then answers a URL that does not end and needs no signature. See
+[Make an attachment public](./attachments-s3#make-an-attachment-public). On a store that does not publish the mark
+is kept on the record and changes nothing.
+
 ## Remove an attachment and free the space
 
 `remove(id, name)` takes the name off the record, and that removal syncs. The bytes stay in the blob store,

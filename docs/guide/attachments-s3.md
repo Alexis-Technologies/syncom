@@ -195,6 +195,81 @@ A link is a key. Whoever has it reads that attachment until it ends, signed in o
 back earlier. Keep the time short and ask for a new link when the page needs one. syncom does not check the bytes
 behind a link either: a reader gets what the bucket holds.
 
+## Make an attachment public
+
+A signed link ends, which is wrong for an avatar or a logo that every visitor loads and a CDN should cache. Give
+the store a `publicUrl` and such an attachment gets a URL that does not end and needs no signature:
+
+<<< @/examples/attachments-s3-public.mjs#store
+
+<<< @/examples/attachments-s3-public.mjs#mark
+
+`access: 'public'` is a mark on the record's attachment entry, so it replicates with the record. When the store
+sees it, it copies the object to a second key under `public/` and tells that copy its media type and a year of
+immutable caching. `url()` answers the copy's address. Anyone can fetch it:
+
+<<< @/examples/attachments-s3-public.mjs#read
+
+The attachment's own object does not change. It stays private, without a media type, under `blobs/`. That split is
+the point of the copy: you open one prefix to the world, and switching `publicUrl` on exposes nothing that is
+already in the bucket. The cost is that a public attachment is stored twice.
+
+### Open the prefix, and only the prefix
+
+syncom never changes who may read the bucket. You do, once, with a policy that names the `public/` prefix:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PublishedCopies",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::my-app-attachments/prod/public/*"
+    }
+  ]
+}
+```
+
+`publicUrl` is then the bucket's address, such as `https://my-app-attachments.s3.eu-central-1.amazonaws.com`. A
+URL is `publicUrl`, a slash and the copy's key (`prod/public/<path>/<digest>`). If you serve the bucket through a
+CDN, point the CDN at the bucket and set `publicUrl` to the CDN's address; with CloudFront and origin access
+control the bucket needs no public policy at all. To keep the copies apart from the private objects
+entirely, name a second bucket with `publicBucket`.
+
+### Take it back
+
+`unpublish()` removes the mark. The copy stays until a sweep finds that no attachment publishes those bytes any
+more:
+
+<<< @/examples/attachments-s3-public.mjs#toggle
+
+Until that sweep the old URL still works for whoever has it, and a CDN may serve it for as long as it cached it.
+Publishing is close to irreversible in practice: treat a file that was public for a minute as public.
+
+### Decide on the server
+
+The store's `publicAccess` says which attachments are public: every one (`'all'`, the default once `publicUrl` is
+set) or only those marked (`'marked'`, as on this page). A device can set the mark, so a server that should not
+trust it decides by its own rule on the [unit](./replication-server):
+
+<<< @/examples/attachments-s3-public.mjs#rule
+
+<<< @/examples/attachments-s3-public.mjs#device
+
+The rule gets the record's id, the attachment's name, its entry, the record's data and the id of the node that
+asks, and only `true` publishes. It has the last word for every device that dials this unit. The server's own
+`url()` and `sweep()` do not know the unit's rule, so pass it to the sweep or the sweep takes the copies back and
+the next link has to lay them again:
+
+<<< @/examples/attachments-s3-public.mjs#sweep
+
+A public copy is served with its own media type only where a browser cannot run it in your page: raster images,
+audio and video. Anything else is published as a download. If you publish PDFs or SVGs on a domain that holds no
+session, such as a CDN host of its own, list them in `publicTypes` to serve them as they are.
+
 ## Give the client the permissions it needs
 
 The store puts, gets, heads, copies and deletes objects, sends a stream as a multipart upload, and lists the keys
@@ -222,7 +297,9 @@ and the unfinished uploads of a database. A policy for the bucket and prefix of 
 ```
 
 `s3:PutObject` covers a multipart upload and the copy of a finished stream to its key; `s3:GetObject` covers the
-copy's source. Signed URLs need no action of their own. A URL carries the permission of the credentials that
+copy's source. With `publicUrl`, add `arn:aws:s3:::my-app-attachments/prod/public/*` to the first statement's
+resources (or the same key in `publicBucket`): a published copy is put, read back and deleted there. Signed URLs
+need no action of their own. A URL carries the permission of the credentials that
 signed it, for one object and one method, so the devices get no AWS credential. If the server runs on temporary
 credentials (an instance role, a web identity), a URL also ends when they do, whatever time it was signed for. `s3:ListBucket` is there for two reasons. `sweep()` and `dropDatabase()` list the keys. And without
 it S3 answers 403 instead of 404 for an object that does not exist, so the store cannot tell "not here" from "not
@@ -309,7 +386,12 @@ any more. Both list the database's keys first, a thousand per request.
 - **The browser path is not part of the suite.** syncom's tests send direct transfers with Node's `fetch`; the
   CORS rule above follows S3's documentation and was not run in a browser here.
 - **The objects are private and named by digest.** They carry no file name and no media type, so the bucket is not
-  something to put behind a CDN or to link to.
+  something to put behind a CDN or to link to. What a CDN serves is the [published copies](#make-an-attachment-public).
+- **A published copy is one `CopyObject`**, so a public attachment is 5 GiB at most, and it is stored twice. One
+  set of bytes has one copy: two attachments with the same bytes and different media types share the type of the
+  one published last.
+- **A public URL cannot be revoked at once.** The copy goes at the next `sweep()` after the mark is gone, and a CDN
+  keeps what it cached.
 - **Nothing is moved for you.** Attachments a database stored before it opened with the store stay in its engine;
   see [Attachment store](./attachments-store#limitations).
 - **Tested against an S3-compatible server.** syncom's suite runs the store through the real AWS SDK against a

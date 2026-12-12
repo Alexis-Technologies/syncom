@@ -10,7 +10,7 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
                           sync.fetchBytes (a whole read) or sync.fetchBlob (a stream) where this node lacks them; store() and field() for a
                           follower of /shared; sweep(), the mark-and-sweep over the store (a span); stats() — requires errors.js,
                           blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js, blobs/response.js, streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only;
-                          url(), a link for a reader
+                          url(), a link for a reader; publish() and unpublish(), the mark of a public attachment
 src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob, a ReadableStream, an iterable of chunks as one async
                           iterable), counted (the bytes, the progress, the signal), compressed and inflated (the platform's transforms
                           over chunks), sliced (a range of an inflated stream, held to the register's length) — requires argument-errors.js only
@@ -123,3 +123,24 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   the plain bytes of a compressed attachment. Nothing checks the bytes behind a link and nothing takes one back
   before it ends: say so wherever a link is promised. `expires` in an answer is a time or null (a URL that does not
   end), `public` true only as `true` — a host's answer is held to that shape (`blobLink`).
+- **Public is a mark on the register, a copy in the store, and a rule of whoever publishes — three things, kept apart.**
+  The MARK is `access: 'public'` on the register (`put(…, { access })`, `publish`/`unpublish`: an `update`, and none
+  where the register says so already); it replicates like any field and decides nothing by itself. `validEntry`
+  takes `'public'` or no `access` at all: a word the vocabulary does not have is no register. The COPY is the
+  store's (`publication`, src/s3/CLAUDE.md), reached through the seam's `blobStore()` — never `this.#blobs`: the
+  read-only wrapper hands on none. The RULE says which registers are public: a caller's function where one is
+  given (a unit's `direct.isPublic`, src/sync/reads.js `publicUrl`; `sweep({ isPublic })`), else the store's own
+  (`isShown`: `publication.access` `'all'`, or the mark) — only `true` publishes, and a unit's rule that throws
+  publishes nothing (`sync.blob.public.failed`). The copy is laid in four places and they must stay four: at a
+  local put or `publish()` (`#lay`: awaited, its failure `attachments.publish.failed` and never the write's — the
+  register landed); by a host for what it took of a peer (`publishSoon` after `landed`, both where a stream was
+  kept and where `done` was verified; in the background, only under `direct`); and LAZILY at every `url()` and
+  every `link` (`published`, else `publish`) — which is what makes the other three best-effort, and what serves a
+  register that came any other way or changed its mark. A public `url()` is `{ url, expires: null, public: true }`
+  and ignores `expires`; a blob the publishing store lacks has no copy (`publish` → null), and the link is asked
+  of whoever signs, as before. `sweep()` takes back every copy no LIVE register publishes (a tag's copy keeps a
+  blob, never a publication) — the copies listed before the records are read, as the blobs are; a copy laid
+  while it runs joins its set (`#showing`) — and says `unpublished` only over a store that publishes. Until a
+  sweep, an unpublished attachment's URL is read by whoever has it: say so wherever `unpublish` is promised. A
+  host with a rule of its own passes the same function to `sweep`, or its sweep takes back what its unit
+  publishes (the next link lays it again).

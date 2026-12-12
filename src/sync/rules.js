@@ -90,7 +90,7 @@ const normalizeLimits = (limits) => {
 // (`get`), for an upload (`put`) — and for how long a URL is good: `expires` seconds for a transfer (60), `maxExpires`
 // at most for a link a reader asked for (`attachments.url({ expires })`; 3600). `true` is both ways at the defaults;
 // null is no URL at all. A week is what a signature may last.
-const DIRECT_KEYS = new Set(['get', 'put', 'expires', 'maxExpires']);
+const DIRECT_KEYS = new Set(['get', 'put', 'expires', 'maxExpires', 'isPublic']);
 const DEFAULT_EXPIRES = 60;
 const DEFAULT_MAX_EXPIRES = 3600;
 const WEEK = 604_800;
@@ -99,7 +99,7 @@ const normalizeDirect = (direct) => {
   if (direct === undefined || direct === null || direct === false) return null;
   const given = direct === true ? {} : direct;
   if (typeof given !== 'object') {
-    throw new ArgumentError('unit({ direct }): direct is true, false or { get, put, expires, maxExpires }');
+    throw new ArgumentError('unit({ direct }): direct is true, false or { get, put, expires, maxExpires, isPublic }');
   }
   for (const key of Object.keys(given)) {
     if (!DIRECT_KEYS.has(key)) throw new ArgumentError(`unit({ direct }): unknown option '${key}'`);
@@ -114,7 +114,11 @@ const normalizeDirect = (direct) => {
       `unit({ direct }): expires and maxExpires are whole seconds, 1 to ${WEEK} (a week), expires within maxExpires`,
     );
   }
-  return get || put ? { get, put, expires, maxExpires } : null;
+  const { isPublic = null } = given;
+  if (isPublic !== null && typeof isPublic !== 'function') {
+    throw new ArgumentError('unit({ direct }): isPublic is a function');
+  }
+  return get || put ? { get, put, expires, maxExpires, isPublic } : null;
 };
 
 // The scopes a read may cover: what hello granted, narrowed to what the

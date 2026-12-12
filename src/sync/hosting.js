@@ -49,7 +49,7 @@ const {
   remember,
   handPresence,
 } = require('./rules.js');
-const { normalizeQuery, query, count, blob, blobNamed, namedBlobs } = require('./reads.js');
+const { normalizeQuery, query, count, blob, blobNamed, namedBlobs, publishSoon } = require('./reads.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
 const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf } = require('./protocol.js');
 const { parseEntry, sleep } = require('./shared.js');
@@ -485,6 +485,7 @@ const blobPut = (host) => async (context, args) => {
       if (found === 'absent') throw coded('Nothing was uploaded under that digest', 409, 'NOT_UPLOADED');
       host.otel.recordBlob('received', 'direct', size);
       host.landed(digest);
+      publishSoon(host, state, digest, id, name);
       return { digest, have: true };
     }
     if (await store.has(digest)) return { digest, have: true };
@@ -516,6 +517,7 @@ const blobPut = (host) => async (context, args) => {
     }
     host.otel.recordBlob('received', 'ok', kept.size);
     host.landed(digest);
+    publishSoon(host, state, digest, id, name);
     return { digest, have: true };
   } finally {
     // Read or not, the stream is let go of: the dialer is told to stop, what is still on its way is dropped.
@@ -887,10 +889,12 @@ const createUnit = (
   const limits = normalizeLimits(options.limits);
   const allow = normalizeAllow(options.allow);
   const direct = normalizeDirect(options.direct);
-  // A URL is the store's to sign: a host over a store that signs none says so when it is made, not at a peer's call.
-  if (direct !== null && storage[SOURCE].blobStore()?.presign === undefined) {
+  // A URL is the store's to sign or to publish: a host over a store that does neither says so when it is made, not
+  // at a peer's call.
+  const kept = storage[SOURCE].blobStore();
+  if (direct !== null && kept?.presign === undefined && kept?.publication === undefined) {
     throw new ArgumentError(
-      'unit({ direct }): the blobs store of this database signs no URLs — s3Blobs({ presigner })',
+      'unit({ direct }): the blobs store of this database signs no URLs and publishes none — s3Blobs({ presigner })',
     );
   }
   if (meta !== undefined && (typeof meta !== 'object' || meta === null || Array.isArray(meta))) {

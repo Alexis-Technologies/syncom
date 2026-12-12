@@ -51,8 +51,10 @@ args, retry }` (`callOf`), the token the election's — otherwise; the leader's 
   `insert`/`upsert`/`insertIfAbsent` answer the id, a bulk its verdicts with the errors `describe`d), `local`
   (`[method, [key, value]]`, `set`/`delete` by the full key; `set(key, fn)` refused), `fetchBlob` (`[digest, id,
 name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces, `{ length }` — the fetch's `size` —
-  answered) and `blobUrl` (`[id, name, options]` → the leader's `db.attachments.url`: a follower's database
-  dials nobody, so a link is always the leader's to get). `SharedCollection`,
+  answered) and `attachment` (`[method, id, name, options]`, `method` one of `ATTACHMENT_CALLS` — `url`,
+  `publish`, `unpublish` — → the leader's `db.attachments[method]`: a follower's database dials nobody, so a link
+  is the leader's to get, and the mark of a public attachment is a write; any other method of the plugin is an
+  ArgumentError, the procedure is no door to `sweep`). `SharedCollection`,
   `SharedAttachments` and `SharedLocal` are the facade's: readers the current instance's, writers through `[CALL]`
   or `[WRITE]`, the same answer on either role; `SharedAttachments.put` writes the blob into the engine's blobs
   store through a raw handle of the engine (`[RAW_BLOBS]`, lazily, closed with the facade: a follower's database

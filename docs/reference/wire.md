@@ -740,7 +740,8 @@ be ([`blob`](#blob)), and then says `done: true`. That word is never believed: t
 under the digest. Nothing: 409 `NOT_UPLOADED`, which is no refusal — the caller sends the bytes over the link
 instead. Bytes that are not the digest's, by the store's own SHA-256 of the object or, where it kept none, by the
 host reading the blob back and hashing it: they are removed and the answer is 400 `BLOB_MISMATCH`. The digest's
-bytes: `have: true`, and they go on to the hosts this host pushed the entry to. Only bytes proven wrong are
+bytes: `have: true`, and they go on to the hosts this host pushed the entry to; a host that publishes lays the copy of a
+public attachment then, as it does for bytes it took over the link. Only bytes proven wrong are
 removed — a blob is one for every record that names it, and the `size` a caller says removes nobody's. A URL that
 does not take the bytes is `sync.direct.failed` on the caller: the same pass sends them over the link, and no URL
 is asked of that host until its next hello. In a browser a blob past 64 MiB has no direct body and goes as a
@@ -851,7 +852,12 @@ URLs (`unit({ direct })` with `get`): 403 `NO_LINKS` otherwise. `expires` in the
 should be good for, a whole number of 1 or more (400 `BAD_EXPIRES`); the host's `direct.expires` where none is
 asked, and its `direct.maxExpires` (3600 by default) at most. The answer's `expires` is the time it ends, in
 milliseconds, or null for a URL that does not end; `public` says whether anyone may read it without a signature
-(false for a signed URL). The URL says of its response what the register says — the `type`, the encoding of a
+(false for a signed URL). An attachment that is PUBLIC — by the unit's `direct.isPublic`, or without one by the
+store's `publicAccess` and the register's `access` — over a store that publishes (`s3Blobs({ publicUrl })`) is
+answered its published copy's URL instead: `expires: null`, `public: true`, the copy laid first where it is not
+there. A copy that cannot be laid now (`sync.blob.publish.failed`) or a rule that throws
+(`sync.blob.public.failed`) leaves a signed link, where the host signs them. `size` is the attachment's own length
+where a register names it, the stored bytes otherwise. The URL says of its response what the register says — the `type`, the encoding of a
 compressed attachment, so a reader gets the plain bytes — with two exceptions that a register, being its
 writer's word, must not decide: a type that is no media type is answered as `application/octet-stream`, and any
 type but a raster image (`image/png`, `jpeg`, `gif`, `webp`, `avif`, `bmp`), `audio/*` or `video/*` is a download

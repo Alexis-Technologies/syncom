@@ -200,6 +200,9 @@ export interface SharedAttachments {
   url(id: string, name: string, options?: { expires?: number }): Promise<AttachmentLink | null>;
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
+  /** The mark that makes an attachment public, and its taking back: writes, the leader's. */
+  publish(id: string, name: string): Promise<AttachmentEntry | null>;
+  unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
   remove(id: string, name: string): Promise<void>;
   /** The leader's sweep over the shared store; `ALX_ERR_READ_ONLY` on a follower. */
   sweep(options?: { dryRun?: boolean; tags?: boolean }): Promise<AttachmentSweep>;
@@ -311,7 +314,7 @@ export const SharedLocal: { readonly prototype: SharedLocal };
 /**
  * The writers a follower forwards; the writers a recorded transaction may call; the readers the facade answers; a
  * collection's writers forwarded; every procedure `serve()` mounts (the writers, `transact`, `collection`, `local`,
- * `fetchBlob`, `blobUrl`) — what a SharedWorker's router names.
+ * `fetchBlob`, `attachment`) — what a SharedWorker's router names.
  */
 export const MUTATORS: readonly string[];
 export const TX_WRITERS: readonly string[];

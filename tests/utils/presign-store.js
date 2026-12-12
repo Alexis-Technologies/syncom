@@ -23,15 +23,28 @@ const base64Of = (hex) => Buffer.from(hex, 'hex').toString('base64');
  * `hazard`: `status` (the next request is answered with it), `redirect` (answered 302 to it), `hang` (never
  * answered), `cut` (a GET's body stops halfway and the connection is dropped), `other` (a GET answers other bytes
  * of the same length), `sign` (an error every `presign.put` and `presign.get` rejects with), `lose` (a PUT is
- * answered 200 and nothing of it kept).
+ * answered 200 and nothing of it kept), `publish` (an error every `publication.publish` rejects with).
  */
-const createPresignStore = async (t) => {
+const createPresignStore = async (t, { publicAccess = null, presigns = true } = {}) => {
   const inner = memoryBlobs();
+  // The published copies (`publicAccess`: 'all' or 'marked'; none without it): `<path>\n<digest>` → what the copy
+  // says of itself and its bytes, read with no ticket under /public/<path>/<digest>. `copied` is every publish asked.
+  const copies = new Map();
+  const copied = [];
   const spaces = new Map();
   const tickets = new Map();
   const summed = new Set();
   const requests = [];
-  const hazard = { status: null, redirect: null, hang: false, cut: false, other: false, sign: null, lose: false };
+  const hazard = {
+    status: null,
+    redirect: null,
+    hang: false,
+    cut: false,
+    other: false,
+    sign: null,
+    lose: false,
+    publish: null,
+  };
   const sockets = new Set();
 
   const body = async (request) => {
@@ -96,8 +109,21 @@ const createPresignStore = async (t) => {
     return end(response, seen, status, bytes, headers);
   };
 
+  const published = (response, seen, key) => {
+    const copy = copies.get(key);
+    if (copy === undefined) return end(response, seen, 404);
+    const headers = { 'content-type': copy.type, 'cache-control': 'public, max-age=31536000, immutable' };
+    if (copy.encoding !== undefined) headers['content-encoding'] = copy.encoding;
+    return end(response, seen, 200, copy.bytes, headers);
+  };
+
   const server = http.createServer(async (request, response) => {
-    const [, kind, token] = request.url.split('?')[0].split('/');
+    const [, kind, token, digest] = request.url.split('?')[0].split('/');
+    if (kind === 'public') {
+      const seen = { method: request.method, kind, digest, status: 0, bytes: 0 };
+      requests.push(seen);
+      return published(response, seen, `${decodeURIComponent(token)}\n${digest}`);
+    }
     const seen = { method: request.method, kind, status: 0, bytes: 0, headers: request.headers };
     requests.push(seen);
     try {
@@ -163,10 +189,36 @@ const createPresignStore = async (t) => {
           return { size, sha256: summed.has(`${path}\n${digest}`) ? digest : null };
         },
       };
-      return { ...blobs, presign };
+      const publication = {
+        access: publicAccess,
+        url: (digest) => `${origin}/public/${encodeURIComponent(path)}/${digest}`,
+        publish: async (digest, { type = BINARY, encoding } = {}) => {
+          if (hazard.publish !== null) throw hazard.publish;
+          const reading = await blobs.read(digest);
+          if (reading === null) return null;
+          const parts = [];
+          for await (const chunk of reading.chunks) parts.push(Buffer.from(chunk));
+          copied.push({ path, digest, type, encoding });
+          copies.set(`${path}\n${digest}`, { bytes: Buffer.concat(parts), type, encoding });
+          return { url: publication.url(digest) };
+        },
+        unpublish: async (digest) => void copies.delete(`${path}\n${digest}`),
+        published: async (digest) => copies.has(`${path}\n${digest}`),
+        list: async () => {
+          const digests = [];
+          for (const key of copies.keys()) {
+            if (key.startsWith(`${path}\n`)) digests.push(key.slice(path.length + 1));
+          }
+          return digests;
+        },
+      };
+      const kept = { ...blobs };
+      if (presigns) kept.presign = presign;
+      if (publicAccess !== null) kept.publication = publication;
+      return kept;
     },
   };
-  return { store, origin, inner, requests, hazard, tickets };
+  return { store, origin, inner, requests, hazard, tickets, copies, copied };
 };
 
 module.exports = { createPresignStore };

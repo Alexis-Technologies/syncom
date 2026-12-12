@@ -1585,6 +1585,24 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
   The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
   → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
+- **Docs: public attachments on the S3 page.** "Make an attachment public": `publicUrl` and the mark, the bucket
+  policy that opens `public/` alone, a CDN in front, taking a publication back (and why that is close to
+  irreversible), the server's own rule; `docs/examples/attachments-s3-public.mjs` runs it against an S3 API where
+  `S3_BUCKET` is set and through the SDK in memory otherwise. SECURITY.md names published copies in scope and
+  what a public URL is by design out of it.
+- **Public attachments.** `db.attachments.put(…, { access: 'public' })`, `publish(id, name)` and
+  `unpublish(id, name)` write the mark `access: 'public'` on the register (replicated). Over a store that publishes
+  (`s3Blobs({ publicUrl })`) an attachment is public by the store's `publicAccess` — every one, or those marked —
+  or by a host's own rule, `unit({ direct: { isPublic } })`, which has the last word; for a public attachment
+  `url()` answers `{ url, expires: null, public: true }`, the published copy's URL, on the node that publishes and
+  on a node that dials it. The copy is laid at a local put or publish, by a host for what it takes of a peer, and
+  at the first link that finds none, so a copy that could not be laid fails no write and no upload
+  (`attachments.publish.failed`, `sync.blob.publish.failed`). `sweep()` takes back every copy no live register
+  publishes (`unpublished`; `sweep({ isPublic })` for a host with a rule of its own) — until then its URL is read
+  by whoever has it. A host whose store publishes and signs nothing answers public links alone. In tabs the three
+  go through one `attachment` procedure of the leader (it replaces `blobUrl`, which was not released). Budgets, by
+  measure: `/sync` 42.3 → 42.65 KB (42.630; 374 B), `/all` 199 → 199.3 (199.287; 329 B), `/attachments` 9.55 → 10.1
+  (10.054; 557 B), `/shared` 9.3 → 9.35 (9.343; 60 B).
 - **The S3 store publishes a blob as a copy of its own.** `s3Blobs({ publicUrl })` gives the keyspace
   `publication`: `publish(digest, { type, encoding })` copies the blob to `<prefix>public/<path>/<digest>` — in the
   store's bucket, or in `publicBucket` — with its metadata replaced, so the copy says its type (where a browser may

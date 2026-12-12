@@ -54,6 +54,8 @@ expectType<AsyncIterable<Uint8Array> | undefined>(
   (await shared.attachments.stream('t1', 'b.bin', { start: 1 }))?.bytes,
 );
 expectType<string | undefined>((await shared.attachments.url('t1', 'b.bin', { expires: 60 }))?.url);
+expectType<'public' | undefined>((await shared.attachments.publish('t1', 'b.bin'))?.access);
+await shared.attachments.unpublish('t1', 'b.bin');
 expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);
 expectType<SharedLocal>(shared.local.scoped('Task'));

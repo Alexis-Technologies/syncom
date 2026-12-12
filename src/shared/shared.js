@@ -122,7 +122,7 @@ const BULK = new Set(['bulkInsert', 'bulkUpsert', 'bulkRemove']);
 const COLLECTION_READERS = Object.freeze(['get', 'select', 'count', 'findByIds', 'distinct', 'countBy', 'document']);
 const LOCAL_WRITERS = new Set(['set', 'delete']);
 // Every procedure `serve()` mounts: the writers, the recorded transaction and the three beside them.
-const PROCEDURES = Object.freeze(MUTATORS.concat(['transact', 'collection', 'local', 'fetchBlob', 'blobUrl']));
+const PROCEDURES = Object.freeze(MUTATORS.concat(['transact', 'collection', 'local', 'fetchBlob', 'attachment']));
 
 const DEFAULT_GRACE = 50;
 const DEFAULT_FAILOVER = 10_000;
@@ -205,9 +205,15 @@ const fetchBlob = async (db, params) => {
   const { size } = await db.sync.fetchBlob(digest, { id, name });
   return { length: size };
 };
-// A URL to an attachment, signed where the leader's store signs or by a host it dials: `[id, name, options]`.
-const blobUrl = (db, params) => db.attachments.url(params[0], params[1], params[2] ?? {});
-const PROCEDURE = Object.freeze({ collection: collectionWrite, local: localWrite, fetchBlob, blobUrl });
+// What of an attachment is the leader's to do: `[method, id, name, options]` — a URL to it (signed where the
+// leader's store signs or publishes, or by a host it dials), and the mark that makes it public or takes that back.
+const ATTACHMENT_CALLS = new Set(['url', 'publish', 'unpublish']);
+const attachment = (db, params) => {
+  const method = params[0];
+  if (!ATTACHMENT_CALLS.has(method)) throw new ArgumentError(`attachment: unknown call ${String(method)}`);
+  return db.attachments[method](params[1], params[2], params[3] ?? {});
+};
+const PROCEDURE = Object.freeze({ collection: collectionWrite, local: localWrite, fetchBlob, attachment });
 
 // A bulk's verdicts as the wire carried them, the errors made again.
 const revived = (verdicts) => {
@@ -380,9 +386,15 @@ class SharedAttachments {
     if (this.#shared.leader) return this.#attachments.stream(id, name, options);
     return this.#read('stream', id, name, options);
   }
-  // A URL is the leader's to get: a follower's database signs nothing and dials nobody.
+  // A URL is the leader's to get: a follower's database dials nobody. And the mark is a write, the leader's too.
   url(id, name, options = {}) {
-    return this.#shared[CALL]('blobUrl', [id, name, options]);
+    return this.#shared[CALL]('attachment', ['url', id, name, options]);
+  }
+  publish(id, name) {
+    return this.#shared[CALL]('attachment', ['publish', id, name]);
+  }
+  unpublish(id, name) {
+    return this.#shared[CALL]('attachment', ['unpublish', id, name]);
   }
   has(id, name) {
     return this.#attachments.has(id, name);
@@ -858,7 +870,7 @@ class Shared extends Emitter {
     return this.#forward(name, args);
   }
 
-  // A procedure beside the writers (`collection`, `local`, `fetchBlob`, `blobUrl`): run here where this instance leads, forwarded else.
+  // A procedure beside the writers (`collection`, `local`, `fetchBlob`, `attachment`): run here where this instance leads, forwarded else.
   async [CALL](name, args) {
     this.#check();
     if (this.#isLeader) return PROCEDURE[name](this.#db, args);

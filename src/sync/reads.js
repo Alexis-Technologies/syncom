@@ -234,7 +234,7 @@ const namedBlobs = (data, out) => {
 };
 
 // The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door.
-const blobEntry = async (host, state, digest, id, name) => {
+const blobHeld = async (host, state, digest, id, name) => {
   if (typeof id !== 'string' || typeof name !== 'string') return null;
   const { row, load } = host.storage[SOURCE];
   const held = row(id);
@@ -249,15 +249,50 @@ const blobEntry = async (host, state, digest, id, name) => {
   const named = data[ATTACHMENTS_FIELD];
   const entry = isPlainObject(named) ? own(named, name) : undefined;
   if (!isPlainObject(entry) || entry.digest !== digest) return null;
-  if (state.scopes === null) return entry;
+  if (state.scopes === null) return { entry, data };
   try {
-    return isInScope(host.scopeOf(id, data), state.scopes) ? entry : null;
+    return isInScope(host.scopeOf(id, data), state.scopes) ? { entry, data } : null;
   } catch {
     return null;
   }
 };
 
-const blobNamed = async (host, state, digest, id, name) => (await blobEntry(host, state, digest, id, name)) !== null;
+const blobNamed = async (host, state, digest, id, name) => (await blobHeld(host, state, digest, id, name)) !== null;
+
+// The published copy's URL where the attachment is public and this host's store publishes, else null: public by the
+// unit's own rule (`direct.isPublic({ id, name, entry, data, node })` — the last word, whatever the register says)
+// or, without one, by the store's (`publicAccess`: every attachment, or those marked `access: 'public'`). The copy
+// is laid where it is not there; no such blob in the store is null too. A rule that throws publishes nothing.
+const publicUrl = async (host, state, digest, id, name, { entry, data }) => {
+  const publication = host.storage[SOURCE].blobStore()?.publication;
+  if (publication === undefined) return null;
+  const rule = host.direct.isPublic;
+  let isOpen = false;
+  if (rule === null) isOpen = publication.access === 'all' || entry.access === 'public';
+  else {
+    try {
+      isOpen = rule({ id, name, entry, data, node: state.node }) === true;
+    } catch (error) {
+      host.logger.warn({ event: 'sync.blob.public.failed', digest, id, err: error });
+    }
+  }
+  if (!isOpen) return null;
+  if (!(await publication.published(digest)) && (await publication.publish(digest, entry)) === null) return null;
+  return publication.url(digest);
+};
+
+/**
+ * An upload this host took, published where its record says it is public: at once, so the first reader finds the
+ * copy there — and never the upload's failure, since a link asked for later lays what is missing (`linkedBlob`).
+ */
+const publishSoon = (host, state, digest, id, name) => {
+  if (host.direct === null) return;
+  const laid = async () => {
+    const held = await blobHeld(host, state, digest, id, name);
+    if (held !== null) await publicUrl(host, state, digest, id, name, held);
+  };
+  laid().catch((error) => host.logger.warn({ event: 'sync.blob.publish.failed', digest, id, err: error }));
+};
 
 // `{ digest, size, url, expires }`: the blob as a URL its store signed, good until `expires` (a time in
 // milliseconds), or null where the store signs none now — it holds no such blob by its own word, or the signing
@@ -284,15 +319,31 @@ const signedBlob = async (host, digest) => {
 // asked, `direct.maxExpires` at most — and saying of its response what the register says (src/blobs/response.js: a
 // type a browser may not show is a download). Through the door of the bytes. A host that answers no URLs refuses
 // (403 `NO_LINKS`), as it refuses a time that is none (400 `BAD_EXPIRES`); a store that cannot sign now is 503.
-const linkedBlob = async (host, state, digest, entry, asked, notFound) => {
+const linkedBlob = async (host, state, { digest, id, name, expires: asked }, held, notFound) => {
   const no = (message, code, reason) => refuseCall(host, 'blob', message, code, reason, state.node);
-  const presign = host.direct !== null && host.direct.get ? host.storage[SOURCE].blobStore()?.presign : undefined;
-  if (presign === undefined) throw no('This host hands out no links', 403, 'NO_LINKS');
+  if (host.direct === null || !host.direct.get) throw no('This host hands out no links', 403, 'NO_LINKS');
   if (asked !== undefined && !(Number.isInteger(asked) && asked >= 1)) {
     throw no('expires is whole seconds, 1 or more', 400, 'BAD_EXPIRES');
   }
-  const seconds = Math.min(asked ?? host.direct.expires, host.direct.maxExpires);
+  const entry = held === null ? null : held.entry;
   const said = responseOf(entry);
+  // A public attachment has a URL that does not end: its published copy's, laid now where it is not there. A copy
+  // that cannot be laid now is said, and the reader gets a signed link where this host signs them.
+  if (held !== null) {
+    let open = null;
+    try {
+      open = await publicUrl(host, state, digest, id, name, held);
+    } catch (error) {
+      host.logger.warn({ event: 'sync.blob.publish.failed', digest, id, err: error });
+    }
+    if (open !== null) {
+      host.otel.recordBlob('served', 'public', 0);
+      return { digest, size: entry.length, type: said.type, url: open, expires: null, public: true };
+    }
+  }
+  const presign = host.storage[SOURCE].blobStore()?.presign;
+  if (presign === undefined) throw no('This host hands out no links', 403, 'NO_LINKS');
+  const seconds = Math.min(asked ?? host.direct.expires, host.direct.maxExpires);
   let there = null;
   let url = null;
   try {
@@ -304,7 +355,9 @@ const linkedBlob = async (host, state, digest, entry, asked, notFound) => {
   }
   if (there === null) throw notFound();
   host.otel.recordBlob('served', 'link', 0);
-  return { digest, size: there.size, type: said.type, url, expires: Date.now() + seconds * 1000, public: false };
+  // The size a reader gets: the attachment's own length where a register says it, the stored bytes otherwise.
+  const size = entry === null ? there.size : entry.length;
+  return { digest, size, type: said.type, url, expires: Date.now() + seconds * 1000, public: false };
 };
 
 // What a host answers inline, as base64 in the call's own answer, where the connection carries no stream: a third
@@ -322,10 +375,10 @@ const blob = (host) => async (context, args) => {
     throw refuseCall(host, 'blob', 'blob needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST', state.node);
   }
   const notFound = () => refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node);
-  const entry = await blobEntry(host, state, digest, args.id, args.name);
-  if (host.allow.blob === 'named' && entry === null) throw notFound();
+  const held = await blobHeld(host, state, digest, args.id, args.name);
+  if (host.allow.blob === 'named' && held === null) throw notFound();
   // A link for a reader — a URL to hand to a browser, good for as long as was asked within what this host allows.
-  if (args.link === true) return linkedBlob(host, state, digest, entry, args.expires, notFound);
+  if (args.link === true) return linkedBlob(host, state, args, held, notFound);
   const store = host.storage[DB]?.blobs;
   // A URL in place of the bytes, where the peer asked for one and this host answers them (`unit({ direct })`): what
   // the store says lies under the digest, then its signature on a read of it — the bytes never pass through here.
@@ -389,4 +442,4 @@ const count = (host) => async (context, args) => {
  * a schema that disagrees with this node's.
  */
 
-module.exports = { normalizeQuery, query, namedBlobs, blobNamed, blob, count };
+module.exports = { normalizeQuery, query, namedBlobs, blobNamed, publishSoon, blob, count };

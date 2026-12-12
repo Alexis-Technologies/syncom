@@ -6,6 +6,7 @@ import type {
   AttachmentProgress,
   AttachmentReading,
   AttachmentLink,
+  AttachmentPublicQuery,
   AttachmentSource,
   AttachmentSweep,
   AttachmentStats,
@@ -68,6 +69,17 @@ if (link !== null) {
 }
 expectError(db.attachments.url('t1', 'film.mp4', { expires: '300' }));
 expectError(db.attachments.url('t1'));
+expectType<AttachmentEntry>(await db.attachments.put('t1', 'avatar.png', new Uint8Array(4), { access: 'public' }));
+expectError(db.attachments.put('t1', 'avatar.png', new Uint8Array(4), { access: 'private' }));
+const marked = await db.attachments.publish('t1', 'avatar.png');
+expectType<AttachmentEntry | null>(marked);
+expectType<'public' | undefined>(marked?.access);
+expectType<AttachmentEntry | null>(await db.attachments.unpublish('t1', 'avatar.png'));
+const ruled = await db.attachments.sweep({
+  isPublic: (query: AttachmentPublicQuery) => query.name === 'avatar.png' && query.node === null,
+});
+expectType<number | undefined>(ruled.unpublished);
+expectError(db.attachments.sweep({ isPublic: true }));
 const kept = await db.attachments.store('a', new Uint8Array(1), { before: async (digest) => void digest });
 expectType<{ entry: AttachmentEntry; field: string; stored: number }>(kept);
 expectType<'_attachments'>(FIELD);

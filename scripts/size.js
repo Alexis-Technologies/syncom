@@ -645,7 +645,9 @@ const ENTRIES = [
   // measured, 545 B of it). 198.15, raised by measure.
   // 199 with a link for a reader, which the sync block carries (2026-12-12) (198.966 KB measured, 848 B of it).
   // 199, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 199 },
+  // 199.3 with public attachments on a host, which the sync block carries (2026-12-12) (199.287 KB measured, 329 B
+  // of it). 199.3, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 199.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -884,7 +886,10 @@ const ENTRIES = [
   // 42.3 with a link for a reader: `syncom/blob` with `link: true` answered through the door of the bytes
   // (`linkedBlob`), the response rule of blobs/response.js, the dialer's `blobLink` (2026-12-12) (42.265 KB
   // measured, 807 B of it). 42.3, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 42.3 },
+  // 42.65 with public attachments on a host: the unit's `isPublic`, the published copy's URL as a link's answer,
+  // what a unit takes published at once (`publicUrl`, `publishSoon` in reads.js) (2026-12-12) (42.630 KB measured,
+  // 374 B of it). 42.65, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 42.65 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1129,7 +1134,10 @@ const ENTRIES = [
     platform: 'browser',
     // 9.55 with `url()`: a link signed by this node's store or asked of a host, and what its response may say
     // (blobs/response.js) (2026-12-12) (9.510 KB measured, 478 B of it). 9.55, raised by measure.
-    budget: 9.55,
+    // 10.1 with public attachments: `access` on the register, `publish`/`unpublish`, the copy laid at a put and at a
+    // `url()`, the sweep of the copies nothing publishes (2026-12-12) (10.054 KB measured, 557 B of it). 10.1,
+    // raised by measure.
+    budget: 10.1,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
@@ -1160,7 +1168,9 @@ const ENTRIES = [
     // raised by measure.
     // 9.3 with `blobUrl`: a follower's `attachments.url()` got by its leader (2026-12-12) (9.284 KB measured,
     // 45 B of it). 9.3, raised by measure.
-    budget: 9.3,
+    // 9.35 with `publish`/`unpublish` beside it: one `attachment` procedure for the three (2026-12-12) (9.343 KB
+    // measured, 60 B of it). 9.35, raised by measure.
+    budget: 9.35,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
