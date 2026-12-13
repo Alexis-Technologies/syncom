@@ -41,6 +41,29 @@ const UPLOAD_NOT_THERE = 409;
 // what a push that failed waits (src/sync/manager.js RECOVER_BACKOFF). A stamp on the entry, never a timer.
 const RETRY_BACKOFF = 1000;
 const MAX_RETRY_BACKOFF = 60_000;
+// How many uploads go to one peer at once: one at a time, in the order noted, a blob of half a gigabyte held every
+// kilobyte behind it. A host that bounds what it carries for one peer below this says so (503 `BUSY`), and is sent
+// one at a time from there on.
+const UPLOADS_AT_ONCE = 3;
+const HOST_BUSY = 503;
+const bySize = (a, b) => a.size - b.size;
+
+// `work(item)` over `items` in their order, as many at once as `slots()` says — asked again before every item, so
+// a bound that is cut while the pool runs ends the runners past it once the item each holds is done. `work` never
+// rejects, and may add to `items`.
+const pooled = async (items, slots, work) => {
+  let next = 0;
+  let live = 0;
+  const run = async () => {
+    live++;
+    while (next < items.length && live <= slots()) await work(items[next++]);
+    live--;
+  };
+  const runners = [];
+  const count = Math.min(slots(), items.length);
+  for (let i = 0; i < count; i++) runners.push(run());
+  await Promise.all(runners);
+};
 
 // What a probe says of a blob beside its name: its size where this node's store told one without the bytes — a host
 // refuses by it (413) before a byte crosses, and signs a URL for exactly it — and nothing more where it did not.
@@ -120,6 +143,8 @@ class BlobTransfers {
     }
     peer.owed = 0;
     peer.owedAt = 0;
+    // And what the last host carried for this node at once is asked of this one anew.
+    peer.slots = UPLOADS_AT_ONCE;
   }
 
   /**
@@ -247,92 +272,130 @@ class BlobTransfers {
   // The bytes this node holds of the attachments the peer waits for, uploaded (`syncom/blobPut`): a probe first, so
   // bytes the host holds never cross, then the bytes — as a stream of the link's where the host reads one (#streamUp),
   // as base64 in the call where no stream goes. Bytes this node lacks (a relay that never read them) wait — asked after
-  // no push again — until they land here (blobLanded hands their digest). A refusal is final and a transport's failure
-  // tried again at the next push; both are reported (`ALX_ERR_BLOB_UPLOAD_FAILED`), never thrown — the push stands. An
+  // no push again — until they land here (blobLanded says so on the entry). A refusal is final and a failure is OWED,
+  // tried again in its time; both are reported (`ALX_ERR_BLOB_UPLOAD_FAILED`), never thrown — the push stands. An
   // entry goes from the node's queue, and from the disk, once its bytes went up or were refused for good — never asked
   // again, a restart later neither. "Not yet" (425: a hub that forwarded the register, its writer still to land it) is
   // neither: the entry stays, nothing is reported, and the host's next lull asks again (`peer.deferred`, #receive) —
   // the host's word, FORWARD_TTL long at most, then its answer is the bytes taken or a refusal. Runs on the peer's
   // own chain for bytes (uploadSoon).
+  //
+  // A FEW AT ONCE, THE SMALLER FIRST. What may go is asked its size of this node's store, then sent
+  // `UPLOADS_AT_ONCE` at a time in the order of the sizes (the order noted among equals, and where the store tells
+  // none): one at a time in the order noted, a kilobyte landed only once the half gigabyte before it had, and every
+  // attachment cost its two round trips alone on the link. A host that carries fewer for one peer (503 `BUSY`) is no
+  // failure the first time: the entry goes back in the line and the peer is sent one at a time until it is greeted
+  // anew (`peer.slots`).
   async #upload(peer) {
     const { uploads } = peer;
     const store = this.#storage[DB]?.blobs;
     peer.deferred = false;
-    if (uploads.size === 0 || store === undefined) {
-      peer.owed = 0;
-      peer.owedAt = 0;
-      return;
-    }
-    const { url } = peer.node;
     // What stays owed after this pass — failed, and to be tried again — and the soonest any of it may be.
-    let owed = 0;
-    let owedAt = 0;
-    for (const pair of uploads) {
-      const digest = pair[0];
-      const entry = pair[1];
-      if (peer.closed || !peer.connected || peer.link === null) break;
-      // Bytes that landed since a pass last looked are looked at whatever the flag says: a pass that asked the store
-      // before they came set it since.
-      if (entry.waiting && !entry.landed) continue;
-      // Told once that it cannot go over this link: nothing changes until the peer is greeted anew.
-      if (entry.parked) continue;
-      // Its page may not have reached the host yet: asked for now, the host would say for good that nothing names it.
-      if (!entry.pushed) continue;
-      // Failed, and not its time yet: every push ends in a pass, and a blob that fails went up whole at each of
-      // them — thirty small writes were thirty sessions of four mebibytes on the host.
-      if (entry.retryAt > Date.now()) {
-        owed++;
-        if (owedAt === 0 || entry.retryAt < owedAt) owedAt = entry.retryAt;
-        continue;
+    const left = { owed: 0, owedAt: 0 };
+    const line = [];
+    if (store !== undefined) {
+      const now = Date.now();
+      for (const pair of uploads) {
+        const entry = pair[1];
+        // Bytes that landed since a pass last looked are looked at whatever the flag says: a pass that asked the
+        // store before they came set it since. Told once that it cannot go over this link, an entry waits for the
+        // next hello; one whose page may not have reached the host yet is asked for by nobody — the host would say
+        // for good that nothing names it.
+        if ((entry.waiting && !entry.landed) || entry.parked || !entry.pushed) continue;
+        // Failed, and not its time yet: every push ends in a pass, and a blob that fails went up whole at each of
+        // them — thirty small writes were thirty sessions of four mebibytes on the host.
+        if (entry.retryAt > now) this.#owes(left, entry);
+        else line.push({ digest: pair[0], entry, size: 0, error: null });
       }
-      entry.landed = false;
-      const { id, name } = entry;
-      try {
-        const sent = await this.#uploadOne(peer, store, digest, entry);
-        // This node lacks the bytes: the entry waits for them.
-        if (sent === null) continue;
-        this.#uploads.settle(url, digest);
-        if (sent > 0) this.#otel.recordBlob('uploaded', 'ok', sent);
-      } catch (error) {
-        if (error?.code === UPLOAD_NOT_YET) {
-          peer.deferred = true;
-          continue;
-        }
-        const isFinal = FINAL_UPLOAD.has(error?.code);
-        entry.attempts++;
-        if (isFinal) this.#uploads.settle(url, digest);
-        else if (error?.code === 'ALX_ERR_STREAMS_UNSUPPORTED') entry.parked = true;
-        else {
-          // Jittered (±25 %), as a push that failed is: nodes that failed together try apart.
-          const wait = Math.min(RETRY_BACKOFF * 2 ** (entry.attempts - 1), MAX_RETRY_BACKOFF);
-          entry.retryAt = Date.now() + wait * (0.75 + Math.random() / 2);
-          owed++;
-          if (owedAt === 0 || entry.retryAt < owedAt) owedAt = entry.retryAt;
-        }
-        this.#otel.recordBlob('uploaded', isFinal ? 'refused' : 'failed', 0);
-        const message = `${peer.node.url} did not take the bytes of ${id}/${name}`;
-        const fields = { digest, id, attachment: name, cause: error, retry: !isFinal, attempt: entry.attempts };
-        this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_BLOB_UPLOAD_FAILED', ...fields }));
-      }
+      const isLive = () => !peer.closed && peer.connected && peer.link !== null;
+      const slots = () => (isLive() ? peer.slots : 0);
+      // The sizes first: what the store says of each, and whether this node holds the bytes at all.
+      await pooled(line, slots, (item) => this.#sized(store, item));
+      line.sort(bySize);
+      await pooled(line, slots, (item) => this.#sent(peer, store, item, line, left));
     }
     // A pass cut short (the link went) counts what it did not reach at the next hello's.
-    peer.owed = owed;
-    peer.owedAt = owedAt;
+    peer.owed = left.owed;
+    peer.owedAt = left.owedAt;
   }
 
-  // One attachment's bytes to the peer. The PROBE first, and it opens no reading: the store is asked for the blob's
-  // size where it tells one without the bytes (a keyspace that streams) and only whether it holds the blob where a
-  // size is a whole read (a store that keeps a blob whole) — a reading is a connection held over a bucket and the
-  // blob in memory over a whole store, and most probes are answered `have: true`. The reading is opened only once
-  // the host said it lacks the bytes, and let go of on every way out. Answers the bytes sent — 0 where the host held
-  // them — or null where this node lacks them.
-  async #uploadOne(peer, store, digest, entry) {
+  #owes(left, entry) {
+    left.owed++;
+    if (left.owedAt === 0 || entry.retryAt < left.owedAt) left.owedAt = entry.retryAt;
+  }
+
+  // The size of an entry's bytes as this node's store tells it — none where a size is a whole read (a store that
+  // keeps a blob whole: it says only that it holds the blob) — and whether the bytes are here at all. A store that
+  // fails is the entry's failure, told where it is sent.
+  async #sized(store, item) {
+    const { digest, entry } = item;
+    entry.landed = false;
+    try {
+      if (hasStreams(store)) {
+        const size = await streamed(store).size(digest);
+        entry.waiting = size === null;
+        item.size = size ?? 0;
+      } else entry.waiting = !(await store.has(digest));
+    } catch (error) {
+      item.error = error;
+    }
+  }
+
+  // One entry of the line sent, and what became of it settled: gone, waiting, owed or refused.
+  async #sent(peer, store, item, line, left) {
+    const { digest, entry } = item;
+    // This node lacks the bytes: the entry waits for them.
+    if (item.error === null && entry.waiting) return;
+    const { url } = peer.node;
+    const { id, name } = entry;
+    // How many went to the peer at once when this one set out.
+    const atOnce = peer.slots;
+    try {
+      if (item.error !== null) throw item.error;
+      const sent = await this.#uploadOne(peer, store, digest, entry, hasStreams(store) ? item.size : null);
+      if (sent === null) return;
+      this.#uploads.settle(url, digest);
+      if (sent > 0) this.#otel.recordBlob('uploaded', 'ok', sent);
+    } catch (error) {
+      if (error?.code === UPLOAD_NOT_YET) {
+        peer.deferred = true;
+        return;
+      }
+      // The host carries fewer for one peer than this node sent it at once: one at a time from here on, and this
+      // one again behind the rest — no failure, the bound was this node's to find. (Sent alone and still told to
+      // wait, the host is busy with others: owed, like any failure.)
+      if (error?.code === HOST_BUSY && error.reason === 'BUSY' && atOnce > 1) {
+        peer.slots = 1;
+        line.push({ digest, entry, size: item.size, error: null });
+        return;
+      }
+      const isFinal = FINAL_UPLOAD.has(error?.code);
+      entry.attempts++;
+      if (isFinal) this.#uploads.settle(url, digest);
+      else if (error?.code === 'ALX_ERR_STREAMS_UNSUPPORTED') entry.parked = true;
+      else {
+        // Jittered (±25 %), as a push that failed is: nodes that failed together try apart.
+        const wait = Math.min(RETRY_BACKOFF * 2 ** (entry.attempts - 1), MAX_RETRY_BACKOFF);
+        entry.retryAt = Date.now() + wait * (0.75 + Math.random() / 2);
+        this.#owes(left, entry);
+      }
+      this.#otel.recordBlob('uploaded', isFinal ? 'refused' : 'failed', 0);
+      const message = `${peer.node.url} did not take the bytes of ${id}/${name}`;
+      const fields = { digest, id, attachment: name, cause: error, retry: !isFinal, attempt: entry.attempts };
+      this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_BLOB_UPLOAD_FAILED', ...fields }));
+    }
+  }
+
+  // One attachment's bytes to the peer. The PROBE first, and it opens no reading: it says the blob's `size` where the
+  // store told one without the bytes (a keyspace that streams: `#sized`) and nothing of it where a size is a whole
+  // read (a store that keeps a blob whole) — a reading is a connection held over a bucket and the blob in memory
+  // over a whole store, and most probes are answered `have: true`. The reading is opened only once the host said it
+  // lacks the bytes, and let go of on every way out. Answers the bytes sent — 0 where the host held them — or null
+  // where this node lacks them.
+  async #uploadOne(peer, store, digest, entry, size) {
     const { id, name } = entry;
     const view = streamed(store);
-    const canTellSize = hasStreams(store);
-    const size = canTellSize ? await view.size(digest) : null;
-    entry.waiting = canTellSize ? size === null : !(await store.has(digest));
-    if (entry.waiting) return null;
+    const canTellSize = size !== null;
     const args = { digest, id, name };
     // A URL to send the bytes to is asked for where this node asks for them and the peer's last one did not fail.
     const shouldAskUrl = this.#direct !== null && this.#direct.put && peer.direct;

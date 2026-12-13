@@ -1480,6 +1480,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A peer is sent three uploads at once, the smaller first (code review №8, SC-4).** Uploads went one at a time
+  a peer, in the order noted: a kilobyte landed only once the 512 MiB noted before it had, and every attachment
+  cost its two round trips alone on the link. A pass asks this node's store the size of what may go, and sends
+  three at a time in the order of the sizes. A host that carries fewer for one peer (`limits.blobsPerPeer`) answers
+  503 `BUSY` to what set out together — no failure, no `error` event: the dialer sends that peer one at a time
+  until it is greeted anew. Budgets, by measure: `/sync` 46.15 → 46.45 KB (46.432 measured, 291 B of it), `/all`
+  203.15 → 203.4 (203.369, 276 B).
 - **A blob's transfers are a zone of their own, `src/sync/blobs/` (code review №8, M-7).** The dialing side —
   what a node owes its hosts and what it fetches from them — is `BlobTransfers` (`transfers.js`), which the manager
   lends its peers and keeps three delegates of (`fetchBlob`, `fetchBytes`, `blobLink`); the host's two procedures,

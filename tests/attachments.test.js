@@ -651,6 +651,8 @@ describe('Attachments', () => {
     unnamed.sync.on('error', (error) => told.push(error));
     await unnamed.sync.start();
     await unnamed.sync.awaitInitialReplication();
+    await waitUntil(() => told.length > 0);
+    await unnamed.sync.awaitInSync();
     assert.strictEqual(told.length, 1);
     assert.deepStrictEqual(
       [told[0].code, told[0].cause.code, told[0].cause.reason, told[0].retry, told[0].attachment],

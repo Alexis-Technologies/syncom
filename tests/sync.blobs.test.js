@@ -585,6 +585,109 @@ describe('bytes that failed to go up are owed: tried again in their time, and th
   });
 });
 
+describe('a peer is sent a few uploads at once, the smaller first', () => {
+  // A host whose store says how many write sessions it holds at once and in which order blobs were committed, and
+  // holds every chunk a turn of the timers — so the uploads that run together are seen to.
+  const watching = async (t, unitOptions = {}) => {
+    const inner = memoryBlobs();
+    const seen = { atOnce: 0, most: 0, landed: [] };
+    const store = {
+      name: 'watching',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        return {
+          ...blobs,
+          async write(options) {
+            seen.atOnce++;
+            seen.most = Math.max(seen.most, seen.atOnce);
+            const session = await blobs.write(options);
+            let isOver = false;
+            const over = () => {
+              if (!isOver) seen.atOnce--;
+              isOver = true;
+            };
+            return {
+              async write(chunk) {
+                await new Promise((resolve) => setTimeout(resolve, 2));
+                return session.write(chunk);
+              },
+              async commit(digest) {
+                const committed = await session.commit(digest);
+                seen.landed.push(digest);
+                over();
+                return committed;
+              },
+              async abort() {
+                over();
+                return session.abort();
+              },
+            };
+          },
+        };
+      },
+    };
+    const busy = [];
+    const telemetry = {
+      ...DISABLED,
+      enabled: true,
+      recordBlob: (direction, result) => {
+        if (result === 'busy') busy.push(direction);
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), store), { telemetry });
+    const unit = host.sync.unit({ access: 'public', limits: { bytesPerBlob: Infinity }, ...unitOptions });
+    const reported = [];
+    const dialer = await open(t, syncom.memoryEngine(), {
+      sync: { connect: () => new MemoryLink(unit, { streams: true }), autoStart: false },
+    });
+    dialer.sync.on('error', (error) => reported.push([error.code, error.cause?.reason]));
+    await dialer.sync.addNode({ url: 'mem://host' });
+    return { host, dialer, seen, busy, reported };
+  };
+  // A record made before the node dialed, naming `sizes` blobs in that order.
+  const offline = async (dialer, sizes) => {
+    const id = await dialer.insert({ title: 'made offline' });
+    const entries = [];
+    for (let i = 0; i < sizes.length; i++) {
+      entries.push(await dialer.attachments.put(id, `f${i}.bin`, pattern(sizes[i], 20 + i)));
+    }
+    return { id, entries };
+  };
+
+  it('should send three at once and the smaller first: a kilobyte does not wait behind the megabytes noted before it', async (t) => {
+    const { host, dialer, seen, reported } = await watching(t);
+    // Noted in this order: two large, then five small. One at a time, in that order, every small one landed only
+    // once both large ones had.
+    const { entries } = await offline(dialer, [3 * MIB, 2 * MIB, 1000, 3000, 2000, 5000, 4000]);
+    await dialer.sync.start();
+    await waitUntil(() => seen.landed.length === entries.length, { timeout: 30_000 });
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual(reported, []);
+    assert.strictEqual(seen.most, 3, 'never more than three sessions at once, and three where there is work for them');
+    // The five small ones are the first five to land, and the largest is the last.
+    const order = seen.landed.map((digest) => entries.findIndex((entry) => entry.digest === digest));
+    assert.deepStrictEqual(order.slice(0, 5).sort(), [2, 3, 4, 5, 6]);
+    assert.deepStrictEqual(order.slice(5), [1, 0]);
+    for (const entry of entries) assert.strictEqual(await host[DB].blobs.has(entry.digest), true);
+  });
+
+  it('should send one at a time to a host that carries one upload a peer: told to wait once, and no failure of it', async (t) => {
+    const { host, dialer, seen, busy, reported } = await watching(t, {
+      limits: { bytesPerBlob: Infinity, blobsPerPeer: 1 },
+    });
+    const { entries } = await offline(dialer, [40_000, 30_000, 20_000, 10_000, 50_000, 60_000]);
+    await dialer.sync.start();
+    await waitUntil(() => seen.landed.length === entries.length, { timeout: 30_000 });
+    await dialer.sync.awaitInSync();
+    // The first three set out together; the host took one and told the other two to wait. No error of that: the
+    // bound was this node's to find — and it sends one at a time from there on.
+    assert.deepStrictEqual([reported, busy, seen.most], [[], ['received', 'received'], 1]);
+    for (const entry of entries) assert.strictEqual(await host[DB].blobs.has(entry.digest), true);
+    assert.deepStrictEqual(dialer.sync.peers()[0].uploads, { queued: 0, waiting: 0, failed: 0 });
+  });
+});
+
 describe('a size is a peer’s word', () => {
   it('should ask the next peer where one names a size past what this node takes, and say so only where none served the blob', async (t) => {
     const honest = await open(t, syncom.memoryEngine());

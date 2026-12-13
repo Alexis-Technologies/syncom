@@ -165,7 +165,8 @@ once, in all and for one device:
 Count a transfer as `(concurrency + 1) × partSize` of memory for an upload, and as one connection of the SDK
 client's pool for a download, which the client holds until the device has read the last byte. The AWS SDK keeps 50
 connections by default; raise `maxSockets` on its request handler, or keep `blobsAtOnce` under it. A device that
-is told to wait (503 `BUSY`) sends the bytes again after a wait, so a limit delays an upload and never loses one.
+is told to wait (503 `BUSY`) sends the bytes again — one attachment at a time from then on, where it had sent three
+at once — so a limit delays an upload and never loses one.
 [Direct transfers](#send-the-bytes-straight-to-the-bucket) take no slot: the bytes do not pass through the server.
 
 ## Send the bytes straight to the bucket

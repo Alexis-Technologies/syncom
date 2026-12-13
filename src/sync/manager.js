@@ -707,6 +707,8 @@ class SyncManager extends Emitter {
       passQueued: false,
       owed: 0,
       owedAt: 0,
+      // How many uploads go to this peer at once (set at every hello; cut to one by a host that carries fewer).
+      slots: 1,
       flushQueued: false,
       // The attachments this node pushed the registers of and the host may lack the bytes of, by digest (the record
       // and the name that named it, `waiting` while this node lacks the bytes): uploaded after a push (`#upload` there), or

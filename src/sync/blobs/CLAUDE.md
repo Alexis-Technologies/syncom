@@ -65,8 +65,15 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   (`recheck`). What is `waiting` (this node lacks the bytes) or `parked` (this link carries no stream for it) is not
   owed: no debt this node can pay over this link. `peers()[i].uploads` is `{ queued, waiting, failed }`, the error
   says `attempt`, and `syncom.uploads.pending` (a gauge the manager registers beside the database's) is the queue's
-  size. The `transfer` event (`#counted`: the chunks counted as the next is asked for, told once a `TRANSFER_STEP` and
-  at the end, built only while something listens) is progress, never completion.
+  size. A pass sends A FEW AT ONCE, THE SMALLER FIRST (`#upload`: what may go is asked its size of this node's store —
+  `#sized`, `pooled` — sorted, and sent `UPLOADS_AT_ONCE` (3) at a time, `#sent`; the order noted among equals and
+  where the store tells no size): one at a time in the order noted, a kilobyte landed only once the half gigabyte
+  before it had. A host that carries fewer for one peer (`limits.blobsPerPeer`) answers 503 `BUSY` to what set out
+  together: no failure — the bound was this node's to find — the entry goes back in the line and the peer is sent one
+  at a time until it is greeted anew (`peer.slots`, set at `recheck`); sent alone and still told to wait, the host is
+  busy with others and the upload is owed like any failure. The `transfer` event (`#counted`: the chunks counted as
+  the next is asked for, told once a `TRANSFER_STEP` and at the end, built only while something listens) is progress,
+  never completion.
 - **`landed` is told by whoever finds the bytes here, not only by whoever kept them.** `host.landed(digest)` is what
   sends a blob on — the manager's `blobLanded` to the hosts that wait for it, a follower's word to its writer
   (`SharedHub.landed`) — and `publishSoon` what lays a public copy. Both ran only where THIS call kept the bytes, so
