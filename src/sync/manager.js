@@ -660,6 +660,9 @@ class SyncManager extends Emitter {
         // The attachments this node still owes the peer the bytes of: all of them, those whose bytes this node
         // lacks itself, those whose upload failed.
         uploads: this.#transfers.counts(peer),
+        // URLs are asked of it for a blob's bytes (`sync.direct`): false without the option, and from a URL of its
+        // that failed until its next hello.
+        direct: this.#transfers.asksDirect(peer),
         behind: peer.behind,
         stuck: peer.stuck,
         terminal: peer.terminal,

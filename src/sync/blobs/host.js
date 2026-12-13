@@ -422,7 +422,10 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
   const absent = () => coded('Nothing was uploaded under that digest', 409, 'NOT_UPLOADED');
   const named = { digest, id };
   if (!(canSign && state.signed?.delete(digest) === true)) {
-    if (!(await askStore(host, state, 'received', 'has', named, () => store.has(digest)))) throw absent();
+    if (!(await askStore(host, state, 'received', 'has', named, () => store.has(digest)))) {
+      host.otel.recordBlob('received', 'absent', 0);
+      throw absent();
+    }
     heldHere(host, state, digest, id, name);
     return { digest, have: true };
   }
@@ -435,8 +438,12 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
     release();
   }
   if (checked.found === 'wrong') throw no('What lies in the store is not the digest’s bytes', 400, 'BLOB_MISMATCH');
-  // No refusal of the bytes: they are not there, and the peer sends them over the link.
-  if (checked.found === 'absent') throw absent();
+  // No refusal of the bytes: they are not there, and the peer sends them over the link. Counted: a peer whose
+  // uploads to a URL keep landing nowhere has a bucket, or a CORS rule, that is wrong.
+  if (checked.found === 'absent') {
+    host.otel.recordBlob('received', 'absent', 0);
+    throw absent();
+  }
   // What the store holds, never the size the peer said.
   host.otel.recordBlob('received', 'direct', checked.size);
   host.told.add(digest);

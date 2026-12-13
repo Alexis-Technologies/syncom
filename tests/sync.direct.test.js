@@ -797,6 +797,20 @@ describe('a direct transfer', () => {
       { digest: shared, have: true },
     ]);
     assert.deepStrictEqual([seen.checks, seen.reads, seen.most], [2, 2, 1]);
+    // A report of bytes that are nowhere — a URL signed and nothing under the digest, or no URL signed at all — is
+    // 409, no refusal, and counted: a peer whose uploads keep landing nowhere has a bucket or a CORS rule that is wrong.
+    const nowhere = pattern(500, 8);
+    const missing = sha(nowhere);
+    await host.update(id, { '_attachments/gone.bin': { digest: missing, type: 'x', length: nowhere.length } });
+    const lost = (args) => call({ digest: missing, name: 'gone.bin', size: nowhere.length, ...args });
+    received.length = 0;
+    assert.strictEqual(typeof (await lost({ direct: true })).put.url, 'string');
+    await assert.rejects(lost({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
+    await assert.rejects(lost({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
+    assert.deepStrictEqual(received, [
+      ['absent', 0],
+      ['absent', 0],
+    ]);
   });
 
   it('should say a failure of its own store, count it and answer 503 STORE_FAILED wherever a blob procedure asks the store — never a raw error, never a refusal', async (t) => {
@@ -999,8 +1013,70 @@ describe('a direct transfer', () => {
       requests.map((request) => [request.method, request.status]),
       [['PUT', 200]],
     );
-    assert.strictEqual(warnings.filter((event) => event.event === 'sync.direct.failed').length, 1);
+    // Said as what it is: the URL took the bytes, and the host does not find them there.
+    assert.deepStrictEqual(
+      warnings
+        .filter((event) => event.event === 'sync.direct.failed')
+        .map((event) => [event.direction, event.reason, event.statusCode, event.cause]),
+      [['upload', 'absent', undefined, null]],
+    );
     assert.deepStrictEqual(failures, []);
+  });
+
+  it('should say a URL that failed by its reason, its direction and the name of what the fetch threw — never the URL — and list the peer as asked for none meanwhile', async (t) => {
+    const { host, unit, origin, tickets } = await hosting(t);
+    const id = await host.insert({ title: 'a film' });
+    const entry = await host.attachments.put(id, 'film.bin', [pattern(2 * MIB + 5, 3)], { type: 'video/mp4' });
+    const records = [];
+    const keep = (level) => (event) => records.push({ level, ...event });
+    const logger = { info: keep('info'), debug: keep('debug'), error: keep('error'), warn: keep('warn') };
+    // A fetch that names what it could not reach in what it throws — a browser's does, and many a wrapper of an
+    // application's: the URL is a signed one, good for as long as its signature.
+    const fetcher = async (url) => {
+      throw Object.assign(new TypeError(`Failed to fetch ${url}`), { code: 'ECONNRESET' });
+    };
+    const { db, links } = await dialing(t, unit, {
+      direct: { origins: [origin], fetch: fetcher },
+      streams: true,
+      logger,
+    });
+    await waitUntil(() => db.hasRecord(id));
+    assert.strictEqual(db.sync.peers()[0].direct, true);
+    records.length = 0;
+    const reading = await db.attachments.stream(id, 'film.bin');
+    assert.strictEqual(sha(await whole(reading.bytes)), entry.digest, 'over the link');
+    assert.deepStrictEqual(
+      records.filter((event) => event.event === 'sync.direct.failed'),
+      [
+        {
+          level: 'warn',
+          event: 'sync.direct.failed',
+          url: 'mem://host',
+          digest: entry.digest,
+          direction: 'download',
+          reason: 'network',
+          statusCode: undefined,
+          cause: { name: 'TypeError', code: 'ECONNRESET' },
+        },
+      ],
+    );
+    // Nothing of the URL the host signed is in any record this node wrote, nor in what it says of its peer.
+    assert.strictEqual(tickets.size > 0, true);
+    const written = JSON.stringify([records, db.sync.peers()], (key, value) =>
+      value instanceof Error ? { message: value.message, cause: value.cause, stack: value.stack } : value,
+    );
+    for (const token of tickets.keys()) assert.strictEqual(written.includes(token), false);
+    assert.deepStrictEqual([written.includes('X-Amz-'), written.includes(origin)], [false, false]);
+    // Asked for no URL from here on, and listed so — until the peer is greeted anew.
+    assert.strictEqual(db.sync.peers()[0].direct, false);
+    links[0].disconnect();
+    await links[0].reconnect();
+    await waitUntil(() => db.sync.peers()[0].connected);
+    await db.sync.awaitInSync();
+    assert.strictEqual(db.sync.peers()[0].direct, true);
+    // A node that asks for no URL at all lists none of its peers as asked.
+    const plain = await dialing(t, unit, { streams: true });
+    assert.strictEqual(plain.db.sync.peers()[0].direct, false);
   });
 
   it('should take the bytes over the link where a URL does not give them, and ask that host for no URL until it is greeted again', async (t) => {

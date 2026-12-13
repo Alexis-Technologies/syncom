@@ -479,7 +479,7 @@ class BlobTransfers {
       return true;
     } catch (error) {
       if (error?.code !== 'ALX_ERR_DIRECT_FAILED' && error?.code !== UPLOAD_NOT_THERE) throw error;
-      this.#noDirect(peer, args.digest, error);
+      this.#noDirect(peer, args.digest, error, 'upload');
       return null;
     }
   }
@@ -616,7 +616,7 @@ class BlobTransfers {
         if (cause?.code === 'ALX_ERR_BLOB_TOO_LARGE') tooLarge ??= cause;
         if (!isDirect || cause?.code !== 'ALX_ERR_DIRECT_FAILED') break;
         isDirect = false;
-        this.#noDirect(peer, digest, cause);
+        this.#noDirect(peer, digest, cause, 'download');
       }
     }
     // A size is a peer's word: one that named more than this node takes was passed like any other that did not serve
@@ -634,18 +634,29 @@ class BlobTransfers {
     });
   }
 
-  // A URL this peer answered that did not give or take the bytes: said, and no URL asked of it until its next hello.
-  #noDirect(peer, digest, error) {
+  // A URL this peer answered that did not give or take the bytes: said, and no URL asked of it until its next hello
+  // (`peers()[i].direct` says so meanwhile). The record names the failure by its `reason` — `'absent'` where the URL
+  // took the bytes and the host does not find them there (409) — and of what the platform's `fetch` threw only the
+  // error's NAME and CODE: its message is the platform's, or an application's own `fetch`'s, and names the URL it
+  // could not reach — a signed URL, in a log line, for as long as its signature is good.
+  #noDirect(peer, digest, error, direction) {
     peer.direct = false;
-    const { reason, statusCode } = error;
+    const isAbsent = error.code === UPLOAD_NOT_THERE;
+    const { cause } = error;
     this.#storage.logger.warn({
       event: 'sync.direct.failed',
       url: peer.node.url,
       digest,
-      reason,
-      statusCode,
-      err: error,
+      direction,
+      reason: isAbsent ? 'absent' : error.reason,
+      statusCode: error.statusCode,
+      cause: cause === undefined || cause === null ? null : { name: cause.name, code: cause.code },
     });
+  }
+
+  /** Whether URLs are asked of the peer now: this node asks for them, and the peer's last one did not fail. */
+  asksDirect(peer) {
+    return this.#direct !== null && peer.direct;
   }
 
   // A peer's answer that was bytes, and not the digest's: said, counted, and the next peer asked. Where they came

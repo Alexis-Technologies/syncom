@@ -62,6 +62,11 @@ export interface PeerView {
    */
   uploads: { queued: number; waiting: number; failed: number };
   /**
+   * Whether URLs are asked of this peer for a blob's bytes (`sync.direct`): false without the option, and — a URL
+   * of its having failed (`sync.direct.failed`) — until its next hello, the bytes going over the link meanwhile.
+   */
+  direct: boolean;
+  /**
    * A push to this peer failed (or its outbox overflowed `sync.maxOutbox`):
    * what it lacks is pushed from the vector at the next sign of life on the
    * link — a page received from it, an op to relay — or by `sync()`.

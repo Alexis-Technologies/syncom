@@ -3229,6 +3229,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A signed URL no longer reaches the log through a fetch's error (code review №8, O-4, O-5).** A direct
+  transfer that failed was logged (`sync.direct.failed`) with the whole error, whose `cause` is what the
+  platform's `fetch` threw — and a fetch that names the URL it could not reach (a browser's, many an application's
+  wrapper) put the signed URL in the log line. The record carries the `reason`, the `direction`, the status and of
+  the cause its `name` and `code` alone. An upload the URL took and the host does not find says `reason:
+  'absent'` (it said none). `peers()[i].direct` tells whether URLs are asked of a peer — false from a failed URL to
+  its next hello, a state only one log line told of — and a host counts a report of bytes that are nowhere
+  (`syncom.blobs`, `received` / `absent`). Budgets, by measure: `/sync` 46.75 → 46.8 KB (46.797 measured, 62 B of
+  it), `/all` 203.7 → 203.75 (203.746, 56 B).
 - **A direct URL is held to where it may point, and a host cannot learn from a retry whether it answered (code
   review №8, S-3).** A dialer under `sync.direct` asked any `https:` URL a host answered — an address written as
   numbers, a loopback, any port: `GET https://10.0.0.7:6443/…`, `PUT https://169.254.169.254/latest/api/token` with

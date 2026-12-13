@@ -237,14 +237,17 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   `#teller` in transfers.js — never the chunks the body was handed: laid together first, a Blob had told the whole
   upload done before a byte left; in a browser a direct upload tells once, when it went). Nothing trusts the bytes: a
   download goes through `keep`. A URL that fails is `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect`
-  says it (`sync.direct.failed`), sets `peer.direct` false until the next hello, and the SAME peer is asked once more
-  without `direct`; bytes that are not the digest are a mismatch like any other AND a URL that failed
-  (`directFailed('mismatch')` from `#mismatched`): the same peer is asked once more without `direct`, exactly as after
-  a URL that answered nothing — what a host sees next must not tell it whether its URL answered (next peer after a
-  mismatch, the same peer after a failure, was an oracle for what answers inside this node's network). AN UPLOAD is
-  the same the other way: `#upload`'s probe says `direct: true`, `blobPut` answers `put` (`signedPut`, for exactly
-  `size` bytes of the digest) only after ITS door, and the dialer sends the bytes (`#putDirect`) and says `done:
-true`. THAT WORD IS NEVER BELIEVED, AND CHECKED ONLY FOR A URL THIS SESSION WAS SIGNED (`uploaded`, host.js):
+  says it (`sync.direct.failed`: the peer's url, the digest, the `direction`, the `reason` — `'absent'` for the host's
+  409 — and of what the fetch threw `cause: { name, code }` ALONE: a fetch's message names the URL it could not reach,
+  a browser's and many an application's wrapper, and that URL is signed — never log the error, its message or its
+  stack there), sets `peer.direct` false until the next hello (`peers()[i].direct`, `asksDirect`), and the SAME peer
+  is asked once more without `direct`; bytes that are not the digest are a mismatch like any other AND a URL that
+  failed (`directFailed('mismatch')` from `#mismatched`): the same peer is asked once more without `direct`, exactly
+  as after a URL that answered nothing — what a host sees next must not tell it whether its URL answered (next peer
+  after a mismatch, the same peer after a failure, was an oracle for what answers inside this node's network). AN
+  UPLOAD is the same the other way: `#upload`'s probe says `direct: true`, `blobPut` answers `put` (`signedPut`, for
+  exactly `size` bytes of the digest) only after ITS door, and the dialer sends the bytes (`#putDirect`) and says
+  `done: true`. THAT WORD IS NEVER BELIEVED, AND CHECKED ONLY FOR A URL THIS SESSION WAS SIGNED (`uploaded`, host.js):
   `signedPut` notes the digest on the session (`state.signed`, `MAX_SIGNED` of them, one use each), and a `done` with
   no such note is answered as a probe is — `store.has`, nothing read — because the check is a HEAD and, where the
   store kept no SHA-256 of the whole (every blob that came over the link), a read of the blob: a peer that repeated a
