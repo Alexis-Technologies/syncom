@@ -318,7 +318,9 @@ const ENTRIES = [
     // 13.4 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
     // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2,
     // SC-3; 2026-12-13) (13.354 KB measured, 6 B of it). 13.4, raised by measure.
-    budget: 13.4,
+    // 13.45 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+    // review №8, P-5; 2026-12-13) (13.411 KB measured, 58 B of it). 13.45, raised by measure.
+    budget: 13.45,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -760,7 +762,9 @@ const ENTRIES = [
   // 206.45 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
   // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
   // (206.436 KB measured, 44 B of it). 206.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.45 },
+  // 206.5 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+  // review №8, P-5; 2026-12-13) (206.494 KB measured, 51 B of it). 206.5, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -905,7 +909,9 @@ const ENTRIES = [
     // 14.7 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
     // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
     // (14.653 KB measured, 35 B of it). 14.7, raised by measure.
-    budget: 14.7,
+    // 14.75 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+    // review №8, P-5; 2026-12-13) (14.710 KB measured, 58 B of it). 14.75, raised by measure.
+    budget: 14.75,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1099,7 +1105,9 @@ const ENTRIES = [
   // 48.7 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
   // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13) (48.664
   // KB measured, 300 B of it). 48.7, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.7 },
+  // 48.75 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+  // review №8, P-5; 2026-12-13) (48.727 KB measured, 55 B of it). 48.75, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.75 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1261,7 +1269,9 @@ const ENTRIES = [
   // (9.143 KB measured, 1 050 B of it). 9.15, raised by measure.
   // 9.2 with a blob's reading let go of where the copy's target opens no session for it (engines/copy.js; code
   // review №8, R-1; 2026-12-13) (9.184 KB measured, 42 B of it). 9.2, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 9.2 },
+  // 9.3 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+  // review №8, P-5; 2026-12-13) (9.250 KB measured, 62 B of it). 9.3, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 9.3 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

@@ -41,7 +41,7 @@ src/crypto/digest.js      sha256, hashOf — SHA-256 of a value's JSON as hex: t
                           path names every op by) at once on both, `hashOf` at once but a promise in the browser past 64 KiB
 src/crypto/sha256.js      sha256Now — SHA-256 in JavaScript, at once: the browser half's `hashText` (Web Crypto answers with a promise only) — no requires
 src/crypto/hasher.js      createHasher — SHA-256 of bytes that come in pieces, as hex: a blob named as its stream goes by; node:crypto here, src/crypto/hasher.browser.js
-                          (JavaScript, rounds of its own — sha256.js is the op path's — the event loop let run every 8 ms: `update` awaited in shared code) in the browser
+                          (JavaScript, rounds of its own — sha256.js is the op path's — the event loop let run every 8 ms, by `scheduler.yield()` or a message and never a timer: `update` awaited in shared code) in the browser
 src/crypto/keys.js        loadKeyPair — the on-disk key pairs (RSA for sealing, Ed25519 for signing), generator injected by each crypto half; the signing and encryption subpaths share it; KEY_FILE_MODE — requires errors.js only
 src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and
                           the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires

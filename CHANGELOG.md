@@ -1506,6 +1506,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **The browser's hasher pauses without a timer (code review №8, P-5).** A stream is named by a SHA-256 in
+  JavaScript there, which lets the event loop run every 8 ms of work — through `setTimeout(0)`: a browser clamps a
+  nested timer to 4 ms, so a third of a large put's time was spent waiting (149 MiB/s against 237, measured), and
+  a hidden tab throttles a timer to a second, where a stream was hashed at 1.8 MiB/s. It pauses by
+  `scheduler.yield()` where the platform has it, else by a message to itself (a `MessageChannel`), which nothing
+  clamps. Budgets, by measure — the hasher rides in five bundles: `/sync` 48.7 → 48.75 KB (48.727 measured, 55 B
+  of it), `/all` 206.45 → 206.5 (206.494, 51 B), `/encryption` 14.7 → 14.75 (14.710, 58 B), `/engines` 13.4 →
+  13.45 (13.411, 58 B), `/dump` 9.2 → 9.3 (9.250, 62 B).
 - **A signed link costs no HEAD every time it is asked for (code review №8, P-4).** `db.attachments.url()` and a
   peer's `link` asked the store what lies under the digest (`presign.check`, a `HeadObject`) at every call: a
   hundred links were a hundred requests, where a published copy was remembered for five minutes. The S3 store

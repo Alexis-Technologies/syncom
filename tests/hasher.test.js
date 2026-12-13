@@ -105,4 +105,39 @@ describe('SHA-256 of a stream of bytes (node and browser halves)', () => {
     // The Node.js half hashes natively, at once: nothing to await.
     assert.strictEqual(node.createHasher().update(new Uint8Array(8)), undefined);
   });
+
+  it('should pause through a message and never a timer: a setTimeout a browser clamps or a hidden tab throttles does not hold a hash up', async (t) => {
+    // A timer that never fires, as a hidden tab's nearly does: a pause that asked one would hash nothing more.
+    const timers = t.mock.method(globalThis, 'setTimeout', () => 0);
+    const large = new Uint8Array(24 << 20).fill(7);
+    const hasher = browser.createHasher();
+    // The loop is seen to run by what a timer does not drive.
+    let turns = 0;
+    let isHashing = true;
+    const turn = () => {
+      turns++;
+      if (isHashing) setImmediate(turn);
+    };
+    setImmediate(turn);
+    await hasher.update(large);
+    isHashing = false;
+    assert.strictEqual(timers.mock.callCount(), 0, 'no timer asked');
+    assert.ok(turns >= 3, `the loop ran ${turns} times while 24 MiB were hashed`);
+    assert.strictEqual(hasher.digest(), expected([large]));
+  });
+
+  it('should pause by scheduler.yield() where the platform has it, and make no channel there', async (t) => {
+    const large = new Uint8Array(24 << 20).fill(3);
+    let yields = 0;
+    const channels = t.mock.method(globalThis, 'MessageChannel', function Fake() {
+      throw new Error('no channel is made where the platform yields');
+    });
+    globalThis.scheduler = { yield: () => new Promise((resolve) => void setImmediate(() => resolve(++yields))) };
+    t.after(() => delete globalThis.scheduler);
+    const hasher = browser.createHasher();
+    await hasher.update(large);
+    assert.ok(yields >= 3, `${yields} yields`);
+    assert.strictEqual(channels.mock.callCount(), 0);
+    assert.strictEqual(hasher.digest(), expected([large]));
+  });
 });

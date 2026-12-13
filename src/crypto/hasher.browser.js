@@ -3,8 +3,9 @@
 // The browser twin of ./hasher.js, wired in through package.json#browser: SHA-256 (FIPS 180-4) of bytes that come
 // in pieces. Web Crypto hashes only what it is handed whole, so the rounds are JavaScript's — and a large blob
 // takes seconds of them on the thread the page lives on: `update` lets the event loop run once it has worked for
-// BUDGET ms since it last did. It answers a promise, and shared code awaits it. `digest` is at once: the padding
-// is two blocks at most. Checked against node:crypto (tests/hasher.test.js).
+// BUDGET ms since it last did (`pause`: never through a timer, which a browser clamps and a hidden tab throttles).
+// It answers a promise, and shared code awaits it. `digest` is at once: the padding is two blocks at most. Checked
+// against node:crypto (tests/hasher.test.js).
 //
 // The rounds are those of ./sha256.js, written a second time on purpose. That file is in the main bundle and on
 // the path that names every op: rounds shared with it cost it 41 to 118 bytes (min+gzip, by the form tried) and 2
@@ -75,7 +76,21 @@ const BLOCK = 64;
 // How much is hashed between two looks at the clock, and how long the thread is kept before the loop runs.
 const SLICE = 1 << 16;
 const BUDGET = 8;
-const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
+// The event loop let run, and the hashing taken up again as soon as it has: `scheduler.yield()` where the platform
+// has it, else a message to itself (a channel made for the one message and closed after it: an open port would
+// keep a Node.js process alive). NEVER `setTimeout(0)`: a browser clamps a nested timer to 4 ms — a pause every
+// 8 ms of work was then a third of the time spent waiting — and a hidden tab's to a second, where a stream was
+// hashed at 1.8 MiB/s (measured, 2026-12-13: 209 MiB/s at 1 ms a pause, 149 at 4, 237 through a channel).
+const pause = () =>
+  globalThis.scheduler?.yield?.() ??
+  new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(0);
+  });
 
 const createHasher = () => {
   const state = new Int32Array(IV);
