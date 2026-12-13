@@ -107,18 +107,20 @@ src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STOR
   opened the reading and a dialer whose probe was answered `have` all rely on it.
 - **A URL is signed by the application's presigner, and a PUT is held to its body by HEADERS.** `presigner` is
   `getSignedUrl` of `@aws-sdk/s3-request-presigner`, handed in as the client is: nothing under `src/` signs. The
-  presigner moves every `x-amz-*` header into the query unless told not to, and a checksum in the query is a note
-  the service does not hold the body to — a PUT of OTHER bytes was taken with 200 (probed against a real S3 API,
+  presigner moves every `x-amz-*` header into the query unless told not to, and a checksum in the query is a note the
+  service does not hold the body to — a PUT of OTHER bytes was taken with 200 (probed against a real S3 API,
   2026-12-12). So `presign.put` signs with `unhoistableHeaders: { x-amz-checksum-sha256 }` and `signableHeaders: {
 content-type }` (the presigner leaves the type unsigned by default), and REFUSES a URL whose `X-Amz-SignedHeaders`
-  lacks the length or the checksum: an older presigner, or one that is none, must not make this store hand out a
-  URL that takes any body. Held in headers: other bytes are `BadDigest` (400), another length, checksum or type no
-  signature (403). The uploader has to send every signed header as it was signed, so the answer carries them: the
-  type and the checksum, which this module knows, and whatever of `input` the service takes as a header alone —
-  the presigner never moves `x-amz-server-side-encryption*` — read off the command through its own middleware
+  lacks the length, the checksum or the TYPE: an older presigner, one that ignores `signableHeaders`, or one that is
+  none, must not make this store hand out a URL that takes any body — or any type: unsigned, the uploader says its
+  own, and the blob's object, an octet-stream by this store's word, is `text/html` for whoever is handed a URL to it
+  (it refused the first two alone once). Held in headers: other bytes are `BadDigest` (400), another length, checksum
+  or type no signature (403). The uploader has to send every signed header as it was signed, so the answer carries
+  them: the type and the checksum, which this module knows, and whatever of `input` the service takes as a header
+  alone — the presigner never moves `x-amz-server-side-encryption*` — read off the command through its own middleware
   stack (`build` step: the request as the client's serializer wrote it), never by a table of the SDK's names kept
-  here; a signed header nobody can tell the uploader is a refusal too. Those values reach whoever uploads: a KMS
-  key's id among them. The digest goes as the checksum because a presigned upload is PLAIN bytes — which is why
+  here; a signed header nobody can tell the uploader is a refusal too. Those values reach whoever uploads: a KMS key's
+  id among them. The digest goes as the checksum because a presigned upload is PLAIN bytes — which is why
   `atRest(store)` hands on no `presign`. `check` asks a HEAD with `ChecksumMode: 'ENABLED'` and answers the SHA-256
   only where it is of the whole object (not `COMPOSITE`, 44 characters of base64): a multipart upload has none.
 - **A public blob is a COPY, and the blob's own object is never opened.** `publicUrl` gives the keyspace `publication`

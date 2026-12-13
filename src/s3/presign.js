@@ -9,8 +9,10 @@
 //     that hash to `digest`. The URL is signed with the body's length and its SHA-256 as HEADERS — the presigner is
 //     told to leave the checksum out of the query (`unhoistableHeaders`), where the service takes it for a note and
 //     accepts any body (probed against a real S3 API, 2026-12-12): held in a header, another body is `BadDigest`
-//     and another length or checksum no signature. A URL that came back signed without either is refused here —
-//     an older presigner, one that is no presigner — and never handed out. `headers` is what the uploader must send
+//     and another length or checksum no signature. The TYPE is signed too (`signableHeaders`): unsigned, the
+//     uploader says its own, and the blob's object — an octet-stream by this store's word — is `text/html` for
+//     whoever is handed a URL to it. A URL that came back signed without any of the three is refused here — an
+//     older presigner, one that ignores `signableHeaders`, one that is no presigner — and never handed out. `headers` is what the uploader must send
 //     as it was signed: the type, the checksum, and whatever of the store's `input` the service takes as a header
 //     alone (server-side encryption), read off the command as the client's own serializer wrote it.
 //   get(digest, { expiresIn, type, encoding, disposition }) → `{ url }`: one GetObject, the response's type, encoding
@@ -79,8 +81,11 @@ const presignOf = ({ sdk, client, bucket, input, ask, presigner }, under) => {
       const options = { expiresIn, unhoistableHeaders: new Set([CHECKSUM]), signableHeaders: new Set([TYPE]) };
       const url = await signed(key, command, options);
       const names = new Set((new URL(url).searchParams.get('X-Amz-SignedHeaders') ?? '').split(';'));
-      // Signed without the length or the checksum, the URL takes any body: no URL to hand out.
-      if (!names.has(LENGTH) || !names.has(CHECKSUM)) throw storeFailed('presign', key, null, 'response');
+      // Signed without the length or the checksum, the URL takes any body; without the type, any type: no URL to
+      // hand out.
+      if (!names.has(LENGTH) || !names.has(CHECKSUM) || !names.has(TYPE)) {
+        throw storeFailed('presign', key, null, 'response');
+      }
       const headers = { [TYPE]: BINARY, [CHECKSUM]: sum };
       for (const name of names) {
         if (name === 'host' || name === LENGTH || Object.hasOwn(headers, name)) continue;

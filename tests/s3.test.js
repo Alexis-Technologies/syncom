@@ -1111,6 +1111,11 @@ describe('the blobs store over S3 as a stream', () => {
       return String(url);
     };
     await assert.rejects((await make(lengthless)).blobs.presign.put(A, asking), refused);
+    // One that signs the length and the checksum and leaves the TYPE unsigned (it ignores `signableHeaders`): the
+    // uploader would say its own — `text/html` on an object this store calls an octet-stream.
+    const typeless = (client, command, options) =>
+      fake.presigner(client, command, { expiresIn: options.expiresIn, unhoistableHeaders: options.unhoistableHeaders });
+    await assert.rejects((await make(typeless)).blobs.presign.put(A, asking), refused);
     // A header the URL was signed with that the command never wrote: the uploader could not send it.
     const adding = async (client, command, options) => {
       const url = new URL(await fake.presigner(client, command, options));

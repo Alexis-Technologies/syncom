@@ -301,7 +301,7 @@ describe('a direct transfer', () => {
   });
 
   it('should fetch a blob by the URL its host signed, the bytes passing through no host: over a link that carries no stream, hashed as they are kept, told as a transfer', async (t) => {
-    const { host, unit, origin, requests, inner, hazard, warned } = await hosting(t);
+    const { host, unit, origin, requests, inner, hazard, warned, tickets } = await hosting(t);
     const id = await host.insert({ title: 'a film' });
     const film = pattern(6 * MIB + 5, 3);
     const entry = await host.attachments.put(id, 'film.bin', [film], { type: 'video/mp4' });
@@ -326,6 +326,12 @@ describe('a direct transfer', () => {
       [['GET', 200, film.length]],
     );
     assert.strictEqual(requests[0].headers.cookie, undefined);
+    // A transfer's URL says bytes to download, whatever the register says the bytes are: a peer's to fetch, never
+    // a page's to show.
+    assert.deepStrictEqual(
+      [...tickets.values()].map((ticket) => [ticket.kind, ticket.type, ticket.disposition]),
+      [['get', 'application/octet-stream', 'attachment']],
+    );
     assert.strictEqual(await db[DB].blobs.has(entry.digest), true, 'kept in this node’s store');
     assert.ok(told.length >= 6, `${told.length} words of progress`);
     assert.deepStrictEqual(

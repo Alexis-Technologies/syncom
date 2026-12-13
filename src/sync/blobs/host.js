@@ -176,7 +176,9 @@ const signedBlob = async (host, digest) => {
   try {
     const there = await presign.check(digest);
     if (there === null) return null;
-    const { url } = await presign.get(digest, { expiresIn: expires });
+    // A transfer's URL says of its response what bytes say — an octet-stream to download — whatever the object
+    // says of itself: it is a peer's to fetch, never a page's to show.
+    const { url } = await presign.get(digest, { expiresIn: expires, ...responseOf(null) });
     host.otel.recordBlob('served', 'direct', 0);
     return { digest, size: there.size, url, expires: Date.now() + expires * 1000 };
   } catch (error) {

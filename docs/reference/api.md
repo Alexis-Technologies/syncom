@@ -1462,8 +1462,8 @@ the client's credentials, the bytes never passing through the node that signed. 
 expiresIn })` → `{ url, method: 'PUT', headers }` is one `PutObject` of exactly `length` bytes whose SHA-256 is the
 digest. The length and the checksum are signed as HEADERS: the presigner is told to keep `x-amz-checksum-sha256`
 out of the query (`unhoistableHeaders`), where a service takes any body, and to sign the type; a URL that comes
-back signed without the length or the checksum is refused (`ALX_ERR_BLOB_STORE_FAILED`, `operation: 'presign'`,
-`reason: 'response'`) and never handed out. Another body is the service's `BadDigest` (400), another length,
+back signed without the length, the checksum or the type is refused (`ALX_ERR_BLOB_STORE_FAILED`, `operation:
+'presign'`, `reason: 'response'`) and never handed out. Another body is the service's `BadDigest` (400), another length,
 checksum or type no signature (403). `headers` is what the uploader sends as it was signed: `content-type`,
 `x-amz-checksum-sha256`, and what the store's `input` adds that the service takes as a header alone (the
 `x-amz-server-side-encryption*` headers) — so those fields of `input` are told to whoever uploads.

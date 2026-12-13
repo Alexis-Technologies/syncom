@@ -170,26 +170,28 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
 - **A URL is a request this node makes, so a host's answer is held to what a URL may be.** Under `sync.direct` a
   dialer adds `direct: true` to `syncom/blob`, and a host that answers URLs (`unit({ direct })`, refused when made
   over a store without `presign`) answers `{ digest, size, url, expires }` in place of the bytes (`signedBlob`,
-  host.js) — AFTER the door and through the store's own `check`, so a blob not named or not there stays the one 404,
-  and a store that cannot sign (`sync.blob.sign.failed`) serves the bytes: `direct: true` asks, never requires. The
-  store is the seam's `blobStore()`, a follower's too. The dialer takes a URL ONLY as the answer to a call that asked
-  for one (unasked: `ALX_ERR_BAD_PAGE`, the next peer's turn) and asks it through direct.js, the whole policy:
-  `https:` or an origin of `origins`, no user or password, `redirect: 'error'`, `credentials: 'omit'`, an upload a PUT
-  whose headers are a type or the store's own (`x-amz-*`), an idle timer rearmed at every chunk (a blob of gigabytes
-  has no total time). Nothing trusts the bytes: a download goes through `keep`. A URL that fails is
-  `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect` says it (`sync.direct.failed`), sets `peer.direct`
-  false until the next hello, and the SAME peer is asked once more without `direct`; bytes that are not the digest are
-  a mismatch like any other. AN UPLOAD is the same the other way: `#upload`'s probe says `direct: true`, `blobPut`
-  answers `put` (`signedPut`, for exactly `size` bytes of the digest) only after ITS door, and the dialer sends the
-  bytes (`#putDirect`) and says `done: true`. THAT WORD IS NEVER BELIEVED, AND CHECKED ONLY FOR A URL THIS SESSION WAS
-  SIGNED (`uploaded`, host.js): `signedPut` notes the digest on the session (`state.signed`, `MAX_SIGNED` of them, one
-  use each), and a `done` with no such note is answered as a probe is — `store.has`, nothing read — because the check
-  is a HEAD and, where the store kept no SHA-256 of the whole (every blob that came over the link), a read of the
-  blob: a peer that repeated a 150-byte call had a host read a blob it held as often as it liked. One check a digest
-  at a time (`host.verifying`). Nothing under the digest is 409 `NOT_UPLOADED` through `coded` — no refusal;
-  `#sendBytes` reads the blob ANEW and sends it over the link, what the URL's request read being spent — and the
-  store's own SHA-256 of the object, or the blob read back and hashed, decides between `have: true` (then `landed`)
-  and 400 `BLOB_MISMATCH` with the object removed. Only bytes PROVEN wrong are removed, never by the `size` a peer
-  says: a blob is one for every record naming its digest. The cap is held where the URL is signed. The body is the
-  platform's split (direct-body.js; the browser half a Blob, none past 64 MiB). `transfer` says `via: 'direct'`. A
-  LINK for a reader (`link: true`, `blobLink`) is src/attachments/CLAUDE.md's rule.
+  host.js: the URL says of its response what bytes say, `responseOf(null)` — an octet-stream to download, whatever the
+  object says of itself: a transfer's URL is a peer's to fetch, never a page's to show) — AFTER the door and through
+  the store's own `check`, so a blob not named or not there stays the one 404, and a store that cannot sign
+  (`sync.blob.sign.failed`) serves the bytes: `direct: true` asks, never requires. The store is the seam's
+  `blobStore()`, a follower's too. The dialer takes a URL ONLY as the answer to a call that asked for one (unasked:
+  `ALX_ERR_BAD_PAGE`, the next peer's turn) and asks it through direct.js, the whole policy: `https:` or an origin of
+  `origins`, no user or password, `redirect: 'error'`, `credentials: 'omit'`, an upload a PUT whose headers are a type
+  or the store's own (`x-amz-*`), an idle timer rearmed at every chunk (a blob of gigabytes has no total time).
+  Nothing trusts the bytes: a download goes through `keep`. A URL that fails is `ALX_ERR_DIRECT_FAILED`, never thrown
+  to a caller: `#noDirect` says it (`sync.direct.failed`), sets `peer.direct` false until the next hello, and the SAME
+  peer is asked once more without `direct`; bytes that are not the digest are a mismatch like any other. AN UPLOAD is
+  the same the other way: `#upload`'s probe says `direct: true`, `blobPut` answers `put` (`signedPut`, for exactly
+  `size` bytes of the digest) only after ITS door, and the dialer sends the bytes (`#putDirect`) and says `done:
+true`. THAT WORD IS NEVER BELIEVED, AND CHECKED ONLY FOR A URL THIS SESSION WAS SIGNED (`uploaded`, host.js):
+  `signedPut` notes the digest on the session (`state.signed`, `MAX_SIGNED` of them, one use each), and a `done` with
+  no such note is answered as a probe is — `store.has`, nothing read — because the check is a HEAD and, where the
+  store kept no SHA-256 of the whole (every blob that came over the link), a read of the blob: a peer that repeated a
+  150-byte call had a host read a blob it held as often as it liked. One check a digest at a time (`host.verifying`).
+  Nothing under the digest is 409 `NOT_UPLOADED` through `coded` — no refusal; `#sendBytes` reads the blob ANEW and
+  sends it over the link, what the URL's request read being spent — and the store's own SHA-256 of the object, or the
+  blob read back and hashed, decides between `have: true` (then `landed`) and 400 `BLOB_MISMATCH` with the object
+  removed. Only bytes PROVEN wrong are removed, never by the `size` a peer says: a blob is one for every record naming
+  its digest. The cap is held where the URL is signed. The body is the platform's split (direct-body.js; the browser
+  half a Blob, none past 64 MiB). `transfer` says `via: 'direct'`. A LINK for a reader (`link: true`, `blobLink`) is
+  src/attachments/CLAUDE.md's rule.

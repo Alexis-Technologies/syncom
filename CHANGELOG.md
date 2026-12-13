@@ -3154,6 +3154,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **An upload's URL is signed with its type, and a transfer's download URL says bytes (code review №8, S-7).**
+  `presign.put` of the S3 store refused a URL signed without the length or the checksum, but not one signed without
+  the `content-type`: over a presigner that ignores `signableHeaders` the uploader said its own type, and the
+  blob's object was `text/html` for whoever was later handed a URL to it. Such a URL is refused now
+  (`ALX_ERR_BLOB_STORE_FAILED`, `reason: 'response'`), and the bytes go over the link. The URL a host signs for a
+  peer's download (`syncom/blob` with `direct`) says `application/octet-stream` and `attachment` of its response,
+  whatever the object says of itself.
 - **A register is believed at a host's door only as far as it is one, and a published copy says its own
   register's words (code review №8, S-4).** A sync host believed a register by its digest alone, where the
   attachments plugin believes one only as its check says. So an `encoding` of a peer's making went into a signed
