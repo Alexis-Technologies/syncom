@@ -21,7 +21,7 @@ const mapsMedium = (partSize) => {
     head: (digest) => heads.get(digest) ?? null,
     heads() {
       const named = [];
-      for (const [digest, head] of heads) named.push([digest, head.id]);
+      for (const pair of heads) named.push([pair[0], pair[1].id]);
       return named;
     },
     putHead(digest, head) {

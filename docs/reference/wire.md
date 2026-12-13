@@ -901,10 +901,12 @@ quantifier, no quantified alternation, one unbounded quantifier and eight in
 all at most, no backreference or lookaround, run over a value's first 1 000
 characters; `regex: true`: any — a trusted
 peer's, since a pattern runs on the host's event loop). An entity or a query
-the cursor refuses is 400 `BAD_QUERY`. A caller that said no hello is 428
-`HELLO_FIRST` — unless the call carries one: `hello` is the [hello](#hello)'s
-own arguments, taken as a hello is (`authorize`, the scopes, the revocations;
-`ALX_ERR_UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
+the cursor refuses is 400 `BAD_QUERY`. A unit made without `query` mounts
+neither procedure — the transport answers that there is none — and the
+handler reached any other way answers 403 `QUERY_DISABLED`. A caller that said
+no hello is 428 `HELLO_FIRST` — unless the call carries one: `hello` is the
+[hello](#hello)'s own arguments, taken as a hello is (`authorize`, the scopes,
+the revocations; 403 `UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
 — for a client over a stateless transport (plain HTTP, where one request is
 one client and nothing can come first).
 

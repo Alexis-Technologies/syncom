@@ -792,7 +792,10 @@ const ENTRIES = [
     // 1 547 B of it). 12.7, raised by measure.
     // 13.7 with every blob hashed as it is copied: the hasher rides along with the copy a rotation is (2026-12-12)
     // (13.697 KB measured, 1 042 B of it). 13.7, raised by measure.
-    budget: 13.7,
+    // 13.75 with a read's bounds taken by index where an array was destructured (sealed-blobs.js; the rule of
+    // src/ that tests/package/naming.test.js holds now; 2026-12-13) (13.700 KB measured — 14 029 B, over by a
+    // fraction of a byte — 3 B of it). 13.75, raised by measure.
+    budget: 13.75,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).

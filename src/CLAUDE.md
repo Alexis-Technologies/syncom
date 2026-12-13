@@ -127,13 +127,13 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   never silently downgraded. A new api plugin adds a hook name here and a line in
   `docs/reference/api.md` Plugins; it never reaches the storage's state except through `ctx`
   and the hooks.
-- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `crc32` and `crypto/digest` in the core,
-  `signing/ed25519` and `encryption/rsa` in their subpaths. Everything else (storage, log, ops,
-  sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`, `crypto/keys`,
-  `crypto/pem`) is shared; the two `utils` halves only re-export `Emitter`/`createLogger`
-  and add the platform's own bits. Adding a split means three edits: the file, `package.json#browser`,
-  and `src/index.browser.js`. `tests/package/consistency.test.js` catches a
-  missed one. To run shared code against the browser halves under Node, load
+- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `crc32`, `crypto/digest` and `crypto/hasher`
+  in the core, `signing/ed25519`, `encryption/rsa` and `sync/blobs/direct-body` in their subpaths. Everything else
+  (storage, log, ops, the rest of sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`,
+  `crypto/keys`, `crypto/pem`) is shared; the two `utils` halves only re-export `Emitter`/`createLogger`
+  and add the platform's own bits. Adding a split means the file and `package.json#browser` (and `src/index.browser.js`
+  for the barrel's own): `tests/package/consistency.test.js` holds every `*.browser.js` of `src/` to a line of the
+  map from its twin. To run shared code against the browser halves under Node, load
   it through `tests/utils/browser-env.js` — requiring `src/index.browser.js`
   alone does NOT redirect the nested requires; a browser twin calls its `prime()` right after requiring it and before its
   suite (a suite's mesh loads `src/utils.js`), and the priming throws if a shared module was loaded before it.

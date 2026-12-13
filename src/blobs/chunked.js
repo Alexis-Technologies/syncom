@@ -194,8 +194,8 @@ const chunkedBlobs = (medium, { maxBytes = DEFAULT_MAX_BYTES } = {}) => {
     async read(digest, range) {
       const head = await medium.head(checkDigest(digest, 'blobs.read'));
       if (head === null) return null;
-      const [start, end] = rangeOf(range, head.size, 'blobs.read()');
-      return { size: head.size, chunks: partsOf(medium, digest, head, start, end) };
+      const bounds = rangeOf(range, head.size, 'blobs.read()');
+      return { size: head.size, chunks: partsOf(medium, digest, head, bounds[0], bounds[1]) };
     },
     write,
     collect: async ({ olderThan = COLLECT_AFTER } = {}) => collected(medium, olderThan),

@@ -158,7 +158,7 @@ const openDb = (path) => {
     head: (digest) => blobHeads.get(digest) ?? null,
     heads() {
       const named = [];
-      for (const [digest, head] of blobHeads) named.push([digest, head.id]);
+      for (const pair of blobHeads) named.push([pair[0], pair[1].id]);
       return named;
     },
     putHead(digest, head) {

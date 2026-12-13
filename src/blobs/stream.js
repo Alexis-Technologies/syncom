@@ -86,9 +86,9 @@ const streamed = (blobs) => {
     async read(digest, range) {
       const bytes = await blobs.get(digest);
       if (bytes === null) return null;
-      const [start, end] = rangeOf(range, bytes.length, 'blobs.read()');
+      const bounds = rangeOf(range, bytes.length, 'blobs.read()');
       // What `get` handed out is the reader's own already: the range of it goes out as it is.
-      const chunks = start === end ? [] : [bytes.subarray(start, end)];
+      const chunks = bounds[0] === bounds[1] ? [] : [bytes.subarray(bounds[0], bounds[1])];
       return {
         size: bytes.length,
         chunks: (async function* chunksOf() {

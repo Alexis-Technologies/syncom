@@ -94,6 +94,23 @@ describe('package consistency', () => {
     }
   });
 
+  // The other way round: a browser half nobody mapped is a half no bundler picks — the Node twin goes into the
+  // browser bundle instead, unseen wherever it requires nothing of `node:` (scripts/size.js fails only on those).
+  it('should map every *.browser.js of src/ from its twin in the browser field', () => {
+    const halves = [];
+    const walk = (dir) => {
+      for (const name of readdirSync(path.join(ROOT, dir))) {
+        const rel = `${dir}/${name}`;
+        if (!name.includes('.')) walk(rel);
+        else if (name.endsWith('.browser.js')) halves.push(rel);
+      }
+    };
+    walk('src');
+    assert.ok(halves.length >= 9, `${halves.length} browser halves found`);
+    const unmapped = halves.filter((half) => pkg.browser[`./${half.replace(/\.browser\.js$/, '.js')}`] !== `./${half}`);
+    assert.deepStrictEqual(unmapped, []);
+  });
+
   it('should say a bundler may leave out a module it uses nothing of: sideEffects false, every module of src/ side-effect free', () => {
     assert.strictEqual(pkg.sideEffects, false);
   });

@@ -3206,6 +3206,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **Three guards the attachments branch slipped past (code review №8: O-8, M-8, G-4).** `tests/package/` now holds:
+  every refusal reason of the wire — a `NNN, 'REASON'` of `src/sync/` — to a place in `docs/reference/wire.md`, and
+  the ones a host counts and logs to `docs/reference/telemetry.md` by the word the code emits (the page listed
+  `ALX_ERR_UNPROVEN`, `ALX_ERR_READ_ONLY`, `ALX_ERR_BLOB_NOT_FOUND` and `ALX_ERR_BLOB_MISMATCH` where the reasons are
+  `UNPROVEN`, `READ_ONLY`, `BLOB_NOT_FOUND` and `BLOB_MISMATCH`, and lacked `NO_LINKS`, `BAD_EXPIRES`, `NEEDS_STREAM`
+  and the hello's own — a filter built from it matched nothing; both rows are corrected, and `wire.md` names
+  `QUERY_DISABLED` and says `UNPROVEN` for a read that carries its hello); no array destructured in `src/` (the six
+  the branch added read by index now, where `main` had none); every `*.browser.js` of `src/` mapped from its twin
+  in `package.json#browser` (the test checked only that the mapped files exist, and `src/CLAUDE.md` said otherwise).
+  Reading a range's bounds by index costs `/encryption` 3 B, which is over its budget by a fraction of one: 13.7 →
+  13.75 KB (13.700 measured).
 - **A 256 MiB attachment is carried across a chain of nodes and over real wrpc 3.1, and no node holds it.**
   `tests/attachments.large.test.js` puts it as a stream on A, lets it go up over two hubs and come down to B, over
   stores that keep no bytes (`tests/utils/hollow-store.js`): every hop reads its source only as fast as its target

@@ -219,14 +219,14 @@ const sealedStreams = (blobs, placeOf, sealKey, openKey) => {
       const sizes = await sizesOf(digest, 'blobs.read');
       if (sizes === null) return null;
       const { stored, size } = sizes;
-      const [start, end] = rangeOf(range, size, 'blobs.read()');
+      const bounds = rangeOf(range, size, 'blobs.read()');
       const where = placeOf(digest);
       // The blob's key, off the end of it.
       const tail = await blobs.read(digest, { start: stored - SEALED_KEY, end: stored });
       const sealed = tail === null ? null : await joined(tail.chunks, SEALED_KEY);
       if (sealed === null) throw failed(where);
       const key = await keyOf(await openKey(where, sealed));
-      return { size, chunks: opened(blobs, digest, where, key, { start, end, size }) };
+      return { size, chunks: opened(blobs, digest, where, key, { start: bounds[0], end: bounds[1], size }) };
     },
     async write({ digest, length } = {}) {
       const under = { digest, length: length === undefined ? undefined : sealedLength(length) };

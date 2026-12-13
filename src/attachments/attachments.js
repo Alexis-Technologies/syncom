@@ -371,7 +371,9 @@ class Attachments {
     let page = [];
     const markPage = async () => {
       const found = await seam.loadMany(page);
-      for (const [id, data] of found) {
+      for (const pair of found) {
+        const id = pair[0];
+        const data = pair[1];
         const rule = shown === null ? null : (name, entry) => shown.isShown(entry, id, name, data);
         markOf(data, marked, rule === null ? null : { rule, digests: shown.digests });
       }
