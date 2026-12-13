@@ -5,12 +5,13 @@
 // refusals told (`announceRefused`, `refuseOps`), the unit's options checked (`normalizeAllow`, `normalizeLimits`),
 // the push limits (`limit`), the scopes a read may cover (`grant`), the proof of the key (`challengeOf`,
 // `proveMessage`, the `prove` procedure), and the sessions a revoke reaches (`remember`, `joinRooms`,
-// `handPresence`). Requires hooks.js, scope.js, symbols.js, protocol.js and argument-errors.js only.
+// `handPresence`). Requires hooks.js, scope.js, symbols.js, protocol.js, response.js and argument-errors.js only.
 
 const { notify } = require('../hooks.js');
 const { proveMessage } = require('./protocol.js');
 const { GLOBAL_SCOPE } = require('../scope.js');
 const { SIGNER } = require('../symbols.js');
+const { WEEK, isSeconds } = require('../blobs/response.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 // `unit({ allow })`: which procedures this unit serves; a peer asking for one it does not is refused by code
@@ -109,8 +110,6 @@ const normalizeLimits = (limits) => {
 const DIRECT_KEYS = new Set(['get', 'put', 'expires', 'maxExpires', 'isPublic']);
 const DEFAULT_EXPIRES = 60;
 const DEFAULT_MAX_EXPIRES = 3600;
-const WEEK = 604_800;
-const isSeconds = (value) => Number.isInteger(value) && value >= 1 && value <= WEEK;
 const unitDirect = (direct) => {
   if (direct === undefined || direct === null || direct === false) return null;
   const given = direct === true ? {} : direct;

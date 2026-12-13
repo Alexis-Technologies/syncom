@@ -61,6 +61,11 @@ expectType<boolean | undefined>(
 );
 await shared.attachments.publish('t1', 'b.bin', { isPublic: () => false });
 expectError(shared.attachments.url('t1', 'b.bin', { isPublic: true }));
+// The sweep is the plugin's own, options and all: its rule of what is public reaches the leader's.
+expectType<number | undefined>(
+  (await shared.attachments.sweep({ dryRun: true, tags: false, isPublic: ({ name }) => name === 'b.bin' })).unpublished,
+);
+expectError(shared.attachments.sweep({ isPublic: 'all' }));
 await shared.attachments.unpublish('t1', 'b.bin');
 expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);

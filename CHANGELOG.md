@@ -2133,6 +2133,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A link's time is checked one way, and the tabs' `sweep` is typed as the plugin's (code review №8, M-9, M-3).**
+  `expires` was checked in three places with three bounds: `db.attachments.url(id, name, { expires: 700000 })` was
+  refused on a node that signs nothing, where `sync.blobLink` passed the same number on to a host that clamps it.
+  One check now (`isSeconds`, beside the response rule): whole seconds, 1 or more, everywhere; a week at most only
+  where THIS node signs — what a signature may last — and a host clamps what it is asked to its `direct.maxExpires`.
+  `SharedAttachments.sweep` was typed `{ dryRun, tags }` while the facade forwards every option: it is
+  `AttachmentStore['sweep']`, `isPublic` included. Budgets, by measure: `/blobs` 6.65 → 6.7 KB (6.652 measured,
+  43 B of it), `/attachments` 10.95 → 11.05 (11.006, 69 B).
 - **A host's own store failing under `syncom/blob` or `syncom/blobPut` is said, counted and answered as what it
   is (code review №8, O-1).** A store that threw where a procedure asked it — the size or the reading of a
   download, whether an upload's bytes are held, the check of a reported direct upload — was thrown raw into the

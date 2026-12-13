@@ -18,6 +18,8 @@
 const MEDIA = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:; ?[a-z0-9-]+=[a-z0-9._-]+)*$/i;
 const SHOWN = /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+)$/;
 const MAX_TYPE = 255;
+// What a signature may last (version 4): a week, in seconds.
+const WEEK = 604_800;
 const BYTES = 'application/octet-stream';
 const VARIANT = /^[0-9a-f]{16}$/;
 const VARIANT_BYTES = 8;
@@ -50,7 +52,15 @@ const variantOf = async (said) => {
   return variant;
 };
 
+/**
+ * Whether `value` is how long a URL may be good for: whole seconds, 1 to `max` — a week where nothing else is said,
+ * what whoever signs may be asked for; `Infinity` where another clamps it (a host its `direct.maxExpires`). The one
+ * check of a link's time: it was made in three places with three bounds, so the same number was refused by a node
+ * that signs nothing and passed to a host by `blobLink`.
+ */
+const isSeconds = (value, max = WEEK) => Number.isInteger(value) && value >= 1 && value <= max;
+
 /** Whether `value` is a copy's variant: '' or 16 hex digits. */
 const isVariant = (value) => value === '' || (typeof value === 'string' && VARIANT.test(value));
 
-module.exports = { responseOf, variantOf, isVariant };
+module.exports = { WEEK, responseOf, variantOf, isSeconds, isVariant };

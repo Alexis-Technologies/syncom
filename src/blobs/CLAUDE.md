@@ -35,7 +35,8 @@ src/blobs/pipe.js         keep(blobs, chunks, { digest, length, before }): a str
                           stream.js, crypto/hasher.js and argument-errors.js only
 src/blobs/response.js     responseOf(entry): what a URL to an attachment says of its response — the register's type where it is a
                           media type, its encoding, a download for all but a raster image, sound and video; variantOf(said), what
-                          names a published copy beside its digest ('' or 16 hex digits of what it says), isVariant — no requires
+                          names a published copy beside its digest ('' or 16 hex digits of what it says), isVariant; isSeconds, the
+                          one check of how long a URL may be good for (WEEK at most where nothing else is said) — no requires
 src/blobs/register.js     isRegister(entry): a register as anyone may believe it — a digest, a type, a length that is a count, an
                           encoding the plugin makes, the one word of `access`; ENCODINGS, PUBLIC — the plugin's check and a sync
                           host's door — requires door.js only

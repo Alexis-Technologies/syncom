@@ -4,7 +4,7 @@
 
 import type {
   AttachmentEntry,
-  AttachmentSweep,
+  AttachmentStore,
   Attachment,
   AttachmentReading,
   AttachmentLink,
@@ -218,8 +218,8 @@ export interface SharedAttachments {
   ): Promise<AttachmentEntry | null>;
   unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
   remove(id: string, name: string): Promise<void>;
-  /** The leader's sweep over the shared store; `ALX_ERR_READ_ONLY` on a follower. */
-  sweep(options?: { dryRun?: boolean; tags?: boolean }): Promise<AttachmentSweep>;
+  /** The leader's sweep over the shared store, with the plugin's options (`isPublic` among them); `ALX_ERR_READ_ONLY` on a follower. */
+  sweep: AttachmentStore['sweep'];
 }
 
 /** The local documents of the shared database: reads this instance's, `set(key, value)`/`delete` the leader's; no `set(key, fn)`, no `observe`. */

@@ -8,7 +8,7 @@
 // `fetchBytes` whole, `blobLink` a URL for a reader. The `transfer` event says how far a blob is. The rules are
 // the zone's (the CLAUDE.md beside this file).
 // Requires direct.js, host.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
-// door.js, stream.js and pipe.js only.
+// door.js, response.js, stream.js and pipe.js only.
 
 const { dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
 const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
@@ -21,6 +21,7 @@ const { SyncomError, ArgumentError, DataError } = require('../../errors.js');
 const { hashBytes } = require('../../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../../crypto/pem.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
+const { isSeconds } = require('../../blobs/response.js');
 const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
 const { keep } = require('../../blobs/pipe.js');
 
@@ -512,7 +513,8 @@ class BlobTransfers {
    */
   async blobLink(digest, { id, name, expires } = {}) {
     if (!isDigest(digest)) throw new ArgumentError('blobLink() takes a digest: SHA-256 as hex');
-    if (expires !== undefined && !(Number.isInteger(expires) && expires >= 1)) {
+    // The host clamps what is asked to its own `direct.maxExpires`: no bound of this node's.
+    if (expires !== undefined && !isSeconds(expires, Infinity)) {
       throw new ArgumentError('blobLink(digest, { expires }): expires is whole seconds, 1 or more');
     }
     const args = { digest, link: true };

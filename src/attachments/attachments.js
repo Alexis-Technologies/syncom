@@ -39,7 +39,7 @@ const { letGo, streamed } = require('../blobs/stream.js');
 const { rangeOf } = require('../blobs/bounds.js');
 const { keep } = require('../blobs/pipe.js');
 const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
-const { responseOf, variantOf } = require('../blobs/response.js');
+const { WEEK, responseOf, variantOf, isSeconds } = require('../blobs/response.js');
 const { isPublic, copyUrl } = require('../blobs/public.js');
 const { ENCODINGS, PUBLIC, isRegister } = require('../blobs/register.js');
 const { SOURCE } = require('../symbols.js');
@@ -48,10 +48,8 @@ const { traced } = require('../telemetry/writer.js');
 
 const FIELD = '_attachments';
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
-// How long a URL this node signs for a reader is good for where none is said, and at most: a minute, a week (what
-// a signature may last).
+// How long a URL this node signs for a reader is good for where none is said: a minute.
 const DEFAULT_LINK = 60;
-const WEEK = 604_800;
 const DEFAULT_TYPE = 'application/octet-stream';
 // A sweep reads the live records this many at a time (one read of the engine each page).
 const SWEEP_PAGE = 500;
@@ -655,8 +653,8 @@ class Attachments {
    * the bytes behind a URL: its reader gets what the store holds.
    */
   async url(id, name, { expires, isPublic: given } = {}) {
-    if (expires !== undefined && !(Number.isInteger(expires) && expires >= 1 && expires <= WEEK)) {
-      throw new ArgumentError('attachments.url(): expires is whole seconds, 1 to 604800 (a week)');
+    if (expires !== undefined && !isSeconds(expires, Infinity)) {
+      throw new ArgumentError('attachments.url(): expires is whole seconds, 1 or more');
     }
     const rule = ruleOf(given, 'attachments.url()');
     const entry = await this.#entry(id, name);
@@ -670,6 +668,13 @@ class Attachments {
     const presign = this.#storage[SOURCE].blobStore()?.presign;
     if (presign !== undefined && (await presign.check(digest)) !== null) {
       const seconds = expires ?? DEFAULT_LINK;
+      // A week is what a signature may last, so it is this node's bound only where this node signs: a host that
+      // signs clamps what is asked to its own `direct.maxExpires`.
+      if (!isSeconds(seconds)) {
+        throw new ArgumentError(
+          `attachments.url(): a URL this node signs is good for ${WEEK} seconds (a week) at most`,
+        );
+      }
       const { url } = await presign.get(digest, { expiresIn: seconds, ...responseOf(entry) });
       return { url, expires: Date.now() + seconds * 1000, public: false };
     }

@@ -335,7 +335,9 @@ const ENTRIES = [
   // 6.65 with what a published copy says decided at the door and its variant in the copy's name, a register one check
   // for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8, S-4;
   // 2026-12-13) (6.610 KB measured, 716 B of it). 6.65, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 6.65 },
+  // 6.7 with the one check of a link's seconds (`isSeconds` of response.js), a week this node's bound only where it
+  // signs (code review №8, M-9; 2026-12-13) (6.652 KB measured, 43 B of it). 6.7, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 6.7 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -1246,7 +1248,9 @@ const ENTRIES = [
     // 10.95 with what a published copy says decided at the door and its variant in the copy's name, a register one
     // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review
     // №8, S-4; 2026-12-13) (10.938 KB measured, 343 B of it). 10.95, raised by measure.
-    budget: 10.95,
+    // 11.05 with the one check of a link's seconds (`isSeconds` of response.js), a week this node's bound only where
+    // it signs (code review №8, M-9; 2026-12-13) (11.006 KB measured, 69 B of it). 11.05, raised by measure.
+    budget: 11.05,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

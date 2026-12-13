@@ -13,7 +13,7 @@ src/sync/hosting.js       createUnit — the hosting side: hello/greet, push, sn
 src/sync/rules.js         what the procedures stand on: a refusal on the wire (coded, refuse, refuseCall), the peer of a call (peerOf: greeted,
                           proven under `prove`), the refusals told (announceRefused, refuseOps), the unit's options (normalizeAllow,
                           normalizeLimits, unitDirect), the push limits (limit), the scopes a read covers (grant), the proof of the key (challengeOf,
-                          prove — the message protocol.js's), the sessions a revoke reaches (remember, joinRooms, handPresence) — requires hooks.js, protocol.js, scope.js, symbols.js and argument-errors.js only
+                          prove — the message protocol.js's), the sessions a revoke reaches (remember, joinRooms, handPresence) — requires hooks.js, protocol.js, scope.js, symbols.js, blobs/response.js and argument-errors.js only
 src/sync/reads.js         the thin client's reads: query/count (normalizeQuery, the $regex gate regexRefusal, cursorOf, the scoped walk
                           walkScoped, greeted/ungreet for a hello carried by the call) — requires rules.js, safe-regex.js, scope.js,
                           shape.js, symbols.js and argument-errors.js only

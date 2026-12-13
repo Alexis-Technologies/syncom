@@ -971,6 +971,15 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual([page.status, page.type, page.disposition], [200, 'text/html', 'attachment']);
     assert.strictEqual(await host.attachments.url(id, 'no-such.png'), null);
     assert.ok(near((await host.attachments.url(id, 'photo.png', { expires: 604_800 })).expires, 604_800), 'a week');
+    // A week is what a signature may last: this node's bound, since this node signs. A time that is none is refused
+    // whoever signs.
+    await assert.rejects(host.attachments.url(id, 'photo.png', { expires: 604_801 }), {
+      ...INVALID_ARGUMENT,
+      message: /a URL this node signs is good for 604800 seconds/,
+    });
+    for (const expires of [0, 1.5, -1, '60', Infinity]) {
+      await assert.rejects(host.attachments.url(id, 'photo.png', { expires }), INVALID_ARGUMENT);
+    }
     // The rule itself: shown is what cannot run in the page; a type that is no media type is not said at all.
     const download = (type) => ({ type, disposition: 'attachment' });
     for (const type of ['image/png', 'image/jpeg', 'image/webp', 'audio/mpeg', 'video/mp4']) {
@@ -1022,6 +1031,11 @@ describe('a direct transfer', () => {
     assert.strictEqual(await db.attachments.has(id, 'photo.png'), false);
     assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 30 })).expires, 30));
     assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 6000 })).expires, 600), 'the host’s most');
+    // One check of a link's time, and one bound where nobody here signs: the host's. More than a week asked of a
+    // node that signs nothing was refused by `url()` and passed by `blobLink` — the same number.
+    assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 700_000 })).expires, 600));
+    assert.ok(near((await db.sync.blobLink(entry.digest, { id, name: 'photo.png', expires: 700_000 })).expires, 600));
+    await assert.rejects(db.attachments.url(id, 'photo.png', { expires: 0 }), INVALID_ARGUMENT);
     assert.strictEqual((await read((await db.attachments.url(id, 'page.html')).url)).disposition, 'attachment');
     // The sync manager's own: what the host said of the blob beside the URL.
     const asked = await db.sync.blobLink(entry.digest, { id, name: 'photo.png', expires: 10 });

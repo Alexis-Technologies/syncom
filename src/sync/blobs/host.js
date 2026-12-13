@@ -19,7 +19,7 @@ const { DB, SOURCE } = require('../../symbols.js');
 const { toBase64, fromBase64 } = require('../../crypto/pem.js');
 const { createHasher } = require('../../crypto/hasher.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
-const { responseOf } = require('../../blobs/response.js');
+const { responseOf, isSeconds } = require('../../blobs/response.js');
 const { isPublic, copyUrl } = require('../../blobs/public.js');
 const { isRegister } = require('../../blobs/register.js');
 const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
@@ -195,7 +195,8 @@ const signedBlob = async (host, digest) => {
 const linkedBlob = async (host, state, { digest, id, name, expires: asked }, held, notFound) => {
   const no = (message, code, reason) => refuseCall(host, 'blob', message, code, reason, state.node);
   if (host.direct === null || !host.direct.get) throw no('This host hands out no links', 403, 'NO_LINKS');
-  if (asked !== undefined && !(Number.isInteger(asked) && asked >= 1)) {
+  // No more than that: what is asked is clamped to `direct.maxExpires` below.
+  if (asked !== undefined && !isSeconds(asked, Infinity)) {
     throw no('expires is whole seconds, 1 or more', 400, 'BAD_EXPIRES');
   }
   const entry = held === null ? null : held.entry;
