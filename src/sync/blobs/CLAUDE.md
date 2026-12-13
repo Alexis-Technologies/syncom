@@ -51,10 +51,22 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   names after the page, on the peer's chain for bytes (`noteUploads`, `uploadSoon` → `#upload`), never as a push of
   its own and never ON the push chain: `peer.sending` runs one pass at a time beside `peer.pushing`, so a gigabyte
   going up holds no op of this node back (it was awaited inside `#sendPages` once, and every push to that peer waited
-  behind the bytes). `peer.uploading` counts the passes running or waiting: `awaitInSync` and `peers().pending` see
-  them, so "in sync" still means the bytes went. The `transfer` event (`#counted`: the chunks counted as the next is
-  asked for, told once a `TRANSFER_STEP` and at the end, built only while something listens) is progress, never
-  completion.
+  behind the bytes). ONE pass waits at most (`peer.passQueued`: it walks the queue as it stands when it starts, so
+  whatever is noted until then is its own — every push ends in `uploadSoon`, and thirty small writes queued thirty
+  passes behind a blob that failed). `peer.uploading` counts the pass running or waiting and `peer.owed` what the last
+  pass left OWED — an upload that failed and is to be tried again: `awaitInSync` and `peers().pending` see both, so
+  "in sync" means the bytes went (it counted the passes alone once: after a failed upload the node was in sync with
+  nothing pending and the host without the bytes). A failure is no refusal: the entry stays, `attempts` counted,
+  `retryAt` a stamp — `RETRY_BACKOFF` doubling to `MAX_RETRY_BACKOFF`, jittered — and a pass passes it until then (a
+  blob that fails went up whole at every push: 4 MiB and thirty edits were 120 MiB and thirty sessions on the host).
+  NO TIMER: what tries again is the next sign of life on the link once the time came (`resume(peer)` beside `#recover`
+  in the manager: a page of the feed, its idle page, an op to relay — `peer.owedAt` is the soonest stamp, 0 where
+  nothing is owed) or `sync()` (`resume(peer, true)`: now), and a hello, which clears the backoff with the link it was
+  (`recheck`). What is `waiting` (this node lacks the bytes) or `parked` (this link carries no stream for it) is not
+  owed: no debt this node can pay over this link. `peers()[i].uploads` is `{ queued, waiting, failed }`, the error
+  says `attempt`, and `syncom.uploads.pending` (a gauge the manager registers beside the database's) is the queue's
+  size. The `transfer` event (`#counted`: the chunks counted as the next is asked for, told once a `TRANSFER_STEP` and
+  at the end, built only while something listens) is progress, never completion.
 - **`landed` is told by whoever finds the bytes here, not only by whoever kept them.** `host.landed(digest)` is what
   sends a blob on — the manager's `blobLanded` to the hosts that wait for it, a follower's word to its writer
   (`SharedHub.landed`) — and `publishSoon` what lays a public copy. Both ran only where THIS call kept the bytes, so

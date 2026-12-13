@@ -297,7 +297,7 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await carryLarge(t2, { h, written, dial: connect({ reconnect: false }), url: hostH.url });
   });
 
-  it('should leave an upload to be sent again where the host’s store stands still past the stream’s idle timeout: wrpc ends the stream, the host answers that it stalled, and the bytes arrive with the next push', async (t2) => {
+  it('should leave an upload to be sent again where the host’s store stands still past the stream’s idle timeout: wrpc ends the stream, the host answers that it stalled, and the bytes arrive when they are next tried', async (t2) => {
     // The first write of the first session stands for a second and a half; every other is taken at once.
     let stalls = 0;
     const written = hollowStore({
@@ -344,8 +344,8 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     assert.strictEqual(await h.attachments.has(id, 'film.bin'), false);
     assert.ok(written.stats.written < size, 'the first stream was cut');
     assert.ok(a.sync.peers()[0].connected, 'a stream that failed is no link that dropped');
-    // The next push takes the bytes up again, into a session of its own.
-    await a.update(id, { title: 'pushed again' });
+    // Owed: tried again in its time or when asked for, into a session of its own.
+    await a.sync.sync();
     await waitUntil(() => h.attachments.has(id, 'film.bin'), { timeout: 20_000 });
     assert.strictEqual(written.stats.sessions, 2);
     assert.strictEqual(failures.length, 1);

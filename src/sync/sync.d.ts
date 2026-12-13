@@ -49,8 +49,18 @@ export interface PeerView {
   subscribed: boolean;
   cursor: string | null;
   lastSync: number | null;
-  /** Ops waiting in the outbox, plus one while a push is in flight or an attachment's bytes are going up. */
+  /**
+   * Ops waiting in the outbox, plus one while a push is in flight, an attachment's bytes are going up, or bytes
+   * that failed to go up are owed (`uploads.failed`).
+   */
   pending: number;
+  /**
+   * The attachments this node still owes the peer the bytes of: `queued` all of them, `waiting` those whose bytes
+   * this node lacks itself (a relay that never read them: no debt it can pay), `failed` those whose upload failed —
+   * tried again once they have waited, at the next sign of life on the link or by `sync()`. While any failed one
+   * may still go over this link the node is not in sync with the peer (`awaitInSync()`).
+   */
+  uploads: { queued: number; waiting: number; failed: number };
   /**
    * A push to this peer failed (or its outbox overflowed `sync.maxOutbox`):
    * what it lacks is pushed from the vector at the next sign of life on the

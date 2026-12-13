@@ -1312,8 +1312,9 @@ describe('What the engine adds beyond the write path', () => {
       throw new Error('read boom');
     });
     assert.doesNotThrow(() => observed({ observe: hostile }), 'a reader that throws is contained');
-    // The last gauge registered reads the held records.
-    createTelemetry({ meter: observing }).gauges(() => ({ held: 3, cache: 'not a number' }));
+    // The last gauge registered reads what is owed the dialed hosts (the sync plugin's own reader hands that key
+    // alone); a key that is no number is observed by none.
+    createTelemetry({ meter: observing }).gauges(() => ({ uploads: 3, cache: 'not a number' }));
     const seen = [];
     observed({ observe: (value) => seen.push(value) });
     assert.deepStrictEqual(seen, [3]);

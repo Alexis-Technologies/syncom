@@ -21,6 +21,7 @@ const { pattern } = require('./suites/blobs.js');
 const { s3Blobs } = require('../src/s3/s3.js');
 const { createFakeS3 } = require('./utils/fake-aws-sdk.js');
 const { DISABLED } = require('../src/telemetry/writer.js');
+const { createTelemetry } = require('../src/telemetry/telemetry.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const MIB = 1024 * 1024;
@@ -450,6 +451,140 @@ describe('what a page names is owed from the moment the host may have the page',
   });
 });
 
+describe('bytes that failed to go up are owed: tried again in their time, and the node is not in sync meanwhile', () => {
+  // A host whose store takes every byte of an upload and fails at the commit while `seen.isDown` — a bucket that is
+  // away for a while — and a dialer of it over a link that carries streams.
+  const failing = async (t) => {
+    const inner = memoryBlobs();
+    const seen = { sessions: 0, bytes: 0, isDown: true };
+    const store = {
+      name: 'failing',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        return {
+          ...blobs,
+          async write(options) {
+            seen.sessions++;
+            const session = await blobs.write(options);
+            return {
+              async write(chunk) {
+                seen.bytes += chunk.length;
+                return session.write(chunk);
+              },
+              async commit(digest) {
+                if (!seen.isDown) return session.commit(digest);
+                await session.abort();
+                throw Object.assign(new Error('SlowDown'), { code: 'ALX_ERR_BLOB_STORE_FAILED' });
+              },
+              abort: () => session.abort(),
+            };
+          },
+        };
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), store));
+    const gauges = [];
+    const meter = {
+      createCounter: () => ({ add() {} }),
+      createHistogram: () => ({ record() {} }),
+      createObservableGauge: (name) => ({ addCallback: (callback) => gauges.push([name, callback]) }),
+    };
+    const failures = [];
+    const dialer = await open(t, syncom.memoryEngine(), {
+      telemetry: createTelemetry({ meter }),
+      sync: {
+        connect: () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true }),
+        autoStart: false,
+      },
+    });
+    dialer.sync.on('error', (error) => {
+      if (error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED') failures.push(error);
+    });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    // What the gauge of what is owed reads now, whichever reader was registered for it.
+    const owed = () => {
+      const read = [];
+      for (const [name, callback] of gauges) {
+        if (name === 'syncom.uploads.pending') callback({ observe: (value) => read.push(value) });
+      }
+      return read;
+    };
+    return { host, dialer, seen, failures, owed };
+  };
+
+  it('should send a blob that fails once a wait that doubles, not once a push: thirty writes are no thirty uploads', async (t) => {
+    const { host, dialer, seen, failures, owed } = await failing(t);
+    const id = await dialer.insert({ title: 'a film' });
+    const entry = await dialer.attachments.put(id, 'film.bin', pattern(MIB, 5));
+    await waitUntil(() => failures.length === 1);
+    assert.deepStrictEqual(
+      [failures[0].retry, failures[0].attempt, failures[0].cause.code, failures[0].cause.reason],
+      [true, 1, 503, 'STORE_FAILED'],
+    );
+    // The user goes on typing: thirty small writes, each a push — and each ended in a pass that sent the blob whole
+    // again once (thirty sessions and thirty mebibytes on the host, thirty errors).
+    for (let i = 0; i < 30; i++) {
+      await dialer.update(id, { title: `a film ${i}` });
+      await dialer.sync.awaitDocumentPushed(id);
+    }
+    assert.deepStrictEqual([seen.sessions, seen.bytes, failures.length], [1, MIB, 1], 'not its time yet');
+    assert.deepStrictEqual(owed(), [1]);
+    // Its time comes — by the clock, with no timer of this node's — and a sign of life on the link takes it up: a
+    // page of the host's feed. The wait doubles at every failure.
+    const now = Date.now;
+    let ahead = 0;
+    Date.now = () => now() + ahead;
+    t.after(() => void (Date.now = now));
+    for (let attempt = 2; attempt <= 4; attempt++) {
+      // What the last failure waits at most: its base, doubled, a quarter more.
+      ahead += 1250 * 2 ** (attempt - 2) + 50;
+      await host.insert({ title: `a word from the host ${attempt}` });
+      await waitUntil(() => failures.length === attempt);
+      assert.strictEqual(failures[attempt - 1].attempt, attempt);
+      // And not before: half the wait it has now, and another page — nothing goes.
+      ahead += 375 * 2 ** (attempt - 1);
+      await host.insert({ title: 'another word' });
+      await dialer.sync.awaitInSync({ signal: AbortSignal.timeout(40) }).catch(() => {});
+      assert.strictEqual(seen.sessions, attempt, `no upload before its time (attempt ${attempt})`);
+    }
+    // The store back: asked for now, it goes — and nothing is owed.
+    seen.isDown = false;
+    await dialer.sync.sync();
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual([failures.length, owed()], [4, [0]]);
+    assert.deepStrictEqual(dialer.sync.peers()[0].uploads, { queued: 0, waiting: 0, failed: 0 });
+  });
+
+  it('should not be in sync while bytes are owed: awaitInSync waits for them, and the peer is listed with what it is owed', async (t) => {
+    const { host, dialer, seen, failures } = await failing(t);
+    const id = await dialer.insert({ title: 'a film' });
+    const entry = await dialer.attachments.put(id, 'film.bin', pattern(100_000, 6));
+    await waitUntil(() => failures.length === 1);
+    // The push went, no pass runs, and the bytes did not go: owed. (This was "in sync", with nothing pending.)
+    let isInSync = false;
+    const inSync = dialer.sync.awaitInSync().then(() => void (isInSync = true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const [peer] = dialer.sync.peers();
+    assert.deepStrictEqual(
+      [isInSync, peer.pending, peer.uploads, peer.behind],
+      [false, 1, { queued: 1, waiting: 0, failed: 1 }, false],
+    );
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
+    // A register whose bytes this node lacks itself is no debt it can pay: it waits, and holds nobody up.
+    await dialer.update(id, { [`${FIELD}/far.bin`]: { digest: 'c'.repeat(64), type: 'x/y', length: 3 } });
+    seen.isDown = false;
+    await dialer.sync.sync();
+    await inSync;
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), true);
+    assert.deepStrictEqual(dialer.sync.peers()[0].uploads, { queued: 1, waiting: 1, failed: 0 });
+    assert.strictEqual(dialer.sync.peers()[0].pending, 0);
+  });
+});
+
 describe('a size is a peer’s word', () => {
   it('should ask the next peer where one names a size past what this node takes, and say so only where none served the blob', async (t) => {
     const honest = await open(t, syncom.memoryEngine());
@@ -843,7 +978,7 @@ describe('a blob’s bytes between a node and its host', () => {
     assert.strictEqual(failures.length, 1);
   });
 
-  it('should keep an upload whose stream broke and send it again with the next push, and report it as a failure that is no refusal', async (t) => {
+  it('should keep an upload whose stream broke and send it again once it has waited or is asked for, and report it as a failure that is no refusal', async (t) => {
     const bytes = pattern(300_000);
     const host = await open(t, syncom.memoryEngine());
     let breaks = 1;
@@ -865,14 +1000,24 @@ describe('a blob’s bytes between a node and its host', () => {
     const entry = await dialer.attachments.put(id, 'kept.bin', bytes);
     await waitUntil(() => failures.length > 0);
     assert.deepStrictEqual(
-      [failures[0].retry, failures[0].cause.code, failures[0].cause.reason],
-      [true, 503, 'STREAM_STALLED'],
+      [failures[0].retry, failures[0].attempt, failures[0].cause.code, failures[0].cause.reason],
+      [true, 1, 503, 'STREAM_STALLED'],
     );
     assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
+    // Owed: listed so, and this node is not in sync while it is.
+    assert.deepStrictEqual(dialer.sync.peers()[0].uploads, { queued: 1, waiting: 0, failed: 1 });
+    assert.strictEqual(dialer.sync.peers()[0].pending, 1);
+    // The next push does not send it again at once: a blob that fails went up whole at every push once.
     await dialer.update(id, { title: 'pushed again' });
+    await dialer.sync.awaitDocumentPushed(id);
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), false, 'not its time yet');
+    // Asked for, it goes now.
+    await dialer.sync.sync();
     await waitUntil(() => host[DB].blobs.has(entry.digest));
     assert.ok(Buffer.from(await host[DB].blobs.get(entry.digest)).equals(Buffer.from(bytes)));
     assert.strictEqual(failures.length, 1);
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual(dialer.sync.peers()[0].uploads, { queued: 0, waiting: 0, failed: 0 });
   });
 
   it('should let go of the stream and report the store’s own error when the dialer’s store fails under an upload, never the host’s word on a stream cut short', async (t) => {
@@ -923,7 +1068,7 @@ describe('a blob’s bytes between a node and its host', () => {
     assert.deepStrictEqual([failures[0].retry, failures[0].cause.code], [true, 'ALX_ERR_BLOB_NOT_FOUND']);
     assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
     isBroken = false;
-    await dialer.update(id, { title: 'whole again' });
+    await dialer.sync.sync();
     await waitUntil(() => host[DB].blobs.has(entry.digest));
   });
 });

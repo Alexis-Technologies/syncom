@@ -128,7 +128,9 @@ const GAUGES = Object.freeze([
   ['syncom.inflight', 'inflight', 'Local ops appended and not landed yet'],
   ['syncom.deferred', 'deferred', 'Records whose files wait for the deferred window'],
   ['syncom.held', 'held', 'Records held in memory after a file write failed'],
+  ['syncom.uploads.pending', 'uploads', 'Attachments whose bytes a dialed host still waits for, over every node'],
 ]);
+const GAUGE_UNITS = Object.freeze({ log: '{entry}', catalog: '{entry}', uploads: '{blob}' });
 
 // Label sets for the fixed-attribute samples, built once: they ride on every
 // write when metrics are on.
@@ -402,7 +404,7 @@ const createTelemetry = (telemetry) => {
           const name = gauge[0];
           const key = gauge[1];
           const description = gauge[2];
-          const unit = key === 'log' || key === 'catalog' ? '{entry}' : '{op}';
+          const unit = GAUGE_UNITS[key] ?? '{op}';
           made.push([meter.createObservableGauge(name, { unit, description }), key]);
         }
         gauges = made;
@@ -633,8 +635,11 @@ const createTelemetry = (telemetry) => {
 
     /**
      * Registers `read` — `() => ({ outbox, queue, cache, catalog, log })` —
-     * behind the observable gauges, which the SDK samples when it collects.
-     * One storage per meter for these: two would observe over each other.
+     * behind the observable gauges, which the SDK samples when it collects: a
+     * gauge reads the key it is named by and observes nothing where `read`
+     * answers no number for it, so the sync plugin registers its own beside
+     * the database's (`{ uploads }`). One storage per meter for these: two
+     * would observe over each other.
      */
     gauges(read) {
       if (!gauges) return;

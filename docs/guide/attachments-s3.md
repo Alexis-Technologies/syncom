@@ -68,7 +68,7 @@ they go to `<prefix>uploads/<path>/<a session id>` and the finished object is co
 While the server takes an upload from a device, the SDK client's own retries and timeouts run inside the send of
 a part. The other slots keep the device's stream moving meanwhile. If every slot waits on the bucket for longer
 than the [wrpc server's `streamIdleTimeout`](./replication-websocket#send-large-attachments-over-it), 30 seconds by
-default, the device's stream is ended and the device sends the file again with its next push. Keep the time the
+default, the device's stream is ended and the device sends the file again after a wait. Keep the time the
 client may spend on one request under that, or raise `streamIdleTimeout` or `concurrency`.
 
 An upload that never finishes, because the process died or the device went away, keeps its parts in the bucket
@@ -136,7 +136,7 @@ nothing is copied at the end. After the last piece the server compares the count
 they match, it sends the last part and completes the upload, and the object appears whole. If they do not, it
 aborts the upload, so no part is left behind, and refuses those bytes for good. A stream that broke on its way, or
 a bucket that refused a part, says nothing about the bytes: the server aborts the upload as well and asks for them
-again, and the device sends them with its next push.
+again, and the device sends them again after a wait that doubles at every failure, from a second up to a minute.
 
 The server takes up to 64 MiB in one upload from a device unless its [unit](./replication-server) says more,
 whatever the store takes. For videos, raise `limits.bytesPerBlob` on the unit (see [Limits](./attachments#limits)).
@@ -165,7 +165,7 @@ once, in all and for one device:
 Count a transfer as `(concurrency + 1) × partSize` of memory for an upload, and as one connection of the SDK
 client's pool for a download, which the client holds until the device has read the last byte. The AWS SDK keeps 50
 connections by default; raise `maxSockets` on its request handler, or keep `blobsAtOnce` under it. A device that
-is told to wait (503 `BUSY`) sends the bytes with its next push, so a limit delays an upload and never loses one.
+is told to wait (503 `BUSY`) sends the bytes again after a wait, so a limit delays an upload and never loses one.
 [Direct transfers](#send-the-bytes-straight-to-the-bucket) take no slot: the bytes do not pass through the server.
 
 ## Send the bytes straight to the bucket

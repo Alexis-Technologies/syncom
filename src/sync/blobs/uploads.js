@@ -34,15 +34,28 @@ const NODE_KEY = 20;
 // folds case.
 const keyOf = (url, digest) => `${digest}.${hashText(url).slice(0, NODE_KEY).toLowerCase()}`;
 const byOrder = (a, b) => a.at - b.at;
+// An entry as the queue keeps it in memory: one shape, whoever made it.
+const entryOf = (id, name) => ({
+  id,
+  name,
+  waiting: false,
+  parked: false,
+  pushed: false,
+  landed: false,
+  attempts: 0,
+  retryAt: 0,
+});
 
 class UploadQueue {
   #kv;
   #logger;
   #frozen;
-  // By node url: a Map digest → `{ id, name, waiting, parked, pushed }`, in the order noted. `parked`: the bytes
-  // cannot go over the peer's link as it is (too large for a message, and no stream) — passed over until its next
-  // hello. `pushed`: the host answered the page that names the register, or a later push whole — an entry is noted
-  // BEFORE its page is sent, and one whose page may not have reached the host is asked for by no upload.
+  // By node url: a Map digest → `{ id, name, waiting, parked, pushed, landed, attempts, retryAt }`, in the order
+  // noted. `parked`: the bytes cannot go over the peer's link as it is (too large for a message, and no stream) —
+  // passed over until its next hello. `pushed`: the host answered the page that names the register, or a later push
+  // whole — an entry is noted BEFORE its page is sent, and one whose page may not have reached the host is asked
+  // for by no upload. `landed`: the bytes came since a pass last looked (`waiting` may be that pass's stale word).
+  // `attempts`: the uploads of it that failed and may be tried again; `retryAt`: no sooner than then.
   #nodes = new Map();
   // The writes of the keys, one after another.
   #saving = Promise.resolve();
@@ -100,7 +113,7 @@ class UploadQueue {
     rows.sort(byOrder);
     for (let i = 0; i < rows.length; i++) {
       const { url, digest, id, name, at } = rows[i];
-      this.of(url).set(digest, { id, name, waiting: false, parked: false, pushed: false });
+      this.of(url).set(digest, entryOf(id, name));
       if (at >= this.#next) this.#next = at + 1;
     }
   }
@@ -124,7 +137,7 @@ class UploadQueue {
       kept.waiting = false;
       return false;
     }
-    queue.set(digest, { id, name, waiting: false, parked: false, pushed: false });
+    queue.set(digest, entryOf(id, name));
     const text = JSON.stringify({ v: UPLOADS_VERSION, url, id, name, at: this.#next++ });
     this.#chain(() => this.#kv.put(NAMESPACE, keyOf(url, digest), text, { atomic: true }));
     return true;
@@ -149,8 +162,17 @@ class UploadQueue {
   landed(digest) {
     for (const queue of this.#nodes.values()) {
       const entry = queue.get(digest);
-      if (entry !== undefined) entry.waiting = false;
+      if (entry === undefined) continue;
+      entry.waiting = false;
+      entry.landed = true;
     }
+  }
+
+  /** How many entries wait, over every node: what the gauge of what is owed reads. */
+  get size() {
+    let total = 0;
+    for (const queue of this.#nodes.values()) total += queue.size;
+    return total;
   }
 
   #erase(key) {

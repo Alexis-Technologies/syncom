@@ -768,7 +768,7 @@ carry); 403 `READ_ONLY` where the unit takes no pushes (`allow.push` false) and 
 `NOT_SERVED` on a host without a blobs store; 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.
 
 **A stream that broke is not bytes that are wrong.** The host answers what became of the stream, and the two kinds
-of answer part at the caller: a 400 is final, a 503 is tried again with the next push.
+of answer part at the caller: a 400 is final, a 503 is tried again once it has waited.
 
 | What happened | Answer | The caller |
 | --- | --- | --- |
@@ -799,8 +799,11 @@ other) and uploads the bytes it holds after the page, on a chain of their own be
 back: a probe, then the bytes. Bytes it lacks — a
 relay that never read them — wait until they land here (an upload from a node behind it, a `fetchBlob`), then go up. A
 refusal (400, 403, 404, 413) is final; a failure on the way — a link that went down with chunks still to send
-fails the call (503) — is tried again at the next push, a reconnect's included. Both are the manager's `error` event, `ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `id`, `attachment`, `cause`,
-`retry`); neither fails the push. "Not yet" (425) is neither: the entry stays, nothing is reported, and it is asked
+fails the call (503) — is OWED: tried again once it has waited (a second, doubling at every failure up to a minute,
+jittered), at the next sign of life on the link — a page of the host's feed, an op to relay — or by `sync()`, and
+at once after a hello; never on a timer, and never once a push (a blob that fails went up whole at every push).
+While any is owed the dialer is not in sync with the host. Both are the manager's `error` event,
+`ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `id`, `attachment`, `cause`, `retry`, `attempt`); neither fails the push. "Not yet" (425) is neither: the entry stays, nothing is reported, and it is asked
 again at the host's next idle page — a hub's feed sends one after the caller's own ops passed it, which is when the
 writer has landed them — and at the next push or hello. The wait is the host's to end: past its 30 s the answer is
 the bytes taken or the 404, so nothing is asked for ever. An op pushed again (a host whose vector lacks it) is noted

@@ -2136,6 +2136,23 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An upload that fails is owed, not sent again at every push — and the node is not in sync while it is (code
+  review №8, R-4, R-5, O-11).** Every push ended in a pass over what waits to go up, one pass a push, with no
+  backoff: a 4 MiB attachment whose upload failed (a bucket away for a while) went up whole again at each of thirty
+  small edits — thirty sessions and 120 MiB on the host, thirty `error` events — and not at all on a device left
+  idle. Meanwhile `awaitInSync()` resolved and `peers()` showed nothing pending, since they counted the passes and
+  not the debt.
+  - One pass waits at most a peer; a failed upload keeps its entry with a wait that doubles from a second to a
+    minute (jittered). It is tried again once that time came — at the next sign of life on the link (a page of the
+    host's feed, an op to relay) or by `sync()`, and at once after a hello — never on a timer.
+  - While any is owed the node is not in sync with that peer: `awaitInSync()` waits, `peers()[i].pending` counts
+    it, and `peers()[i].uploads` is `{ queued, waiting, failed }`. Bytes this node lacks itself (`waiting`) are no
+    debt it can pay and hold nobody up.
+  - `ALX_ERR_BLOB_UPLOAD_FAILED` says `attempt`; the gauge `syncom.uploads.pending` reads what is still to go up.
+
+  **Changed:** an upload that failed is no longer retried by the very next push; call `sync()` to try at once.
+  Budgets, by measure: `/sync` 45.8 → 46.15 KB (46.147 measured, 405 B of it), `/telemetry` 5 → 5.05 (5.039, 70 B),
+  `/all` 202.7 → 203.15 (203.100, 436 B).
 - **A push whose answer is lost still sends its bytes (code review №8, R-2).** What a page named was noted for
   upload from the push's ANSWER. Where the host took the page and the link went before its word came back, the
   hello after found the host's vector covering the ops: nothing was pushed again, nothing noted — the host named

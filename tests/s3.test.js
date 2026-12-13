@@ -404,9 +404,9 @@ describe('the blobs store over S3', () => {
     assert.strictEqual(failures[0].attachment, 'kept.txt');
     assert.strictEqual(await hub.attachments.has(id, 'kept.txt'), false);
     assert.strictEqual(fake.objects().size, 0);
-    // The bucket takes writes again: the bytes go up with the next push, unasked.
+    // The bucket takes writes again: the bytes are owed, and go up when they are next tried.
     fake.fail(null);
-    await device.update(id, { title: 'pushed again' });
+    await device.sync.sync();
     await waitUntil(() => hub.attachments.has(id, 'kept.txt'));
     same((await hub.attachments.get(id, 'kept.txt', { fetch: false })).bytes, bytesFor('kept'));
     assert.strictEqual(fake.objects().size, 1);

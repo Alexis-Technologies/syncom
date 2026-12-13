@@ -47,6 +47,7 @@ expectType<boolean>(sync.started);
 expectType<Promise<void>>(sync.enableNode('ws://a', false));
 expectType<Promise<Array<{ url: string; pushed: number }>>>(sync.sync());
 expectType<number>(sync.peers()[0].pending);
+expectType<{ queued: number; waiting: number; failed: number }>(sync.peers()[0].uploads);
 expectType<boolean>(sync.peers()[0].caughtUp);
 expectType<boolean>(sync.peers()[0].bootstrapping);
 expectType<'both' | 'pull' | 'push'>(sync.peers()[0].direction);

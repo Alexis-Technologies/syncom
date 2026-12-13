@@ -116,7 +116,9 @@ a phone both dial a server; the laptop attaches a sketch and the phone reads it 
 name, and only if they hash to the digest. A hub that relays the entry before the bytes reach it uploads them to
 its own host once they arrive, so a chain of hubs carries them as well. An upload the host refuses (past
 `limits.bytesPerBlob`, say) is reported on the manager's `error` event as `ALX_ERR_BLOB_UPLOAD_FAILED` and never fails the
-push; one that failed on the way is tried again at the next push.
+push; one that failed on the way is tried again once it has waited — a second at first, doubling up to a minute —
+when the link next shows life (a page from the host, an edit to send) or when you call `sync()`. Until then the
+node is not in sync with that host: `awaitInSync()` waits, and `peers()` lists what is owed under `uploads`.
 
 ### Finish an upload after a restart
 

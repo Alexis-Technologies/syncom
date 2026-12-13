@@ -195,6 +195,8 @@ class SyncManager extends Emitter {
       fail: (peer, error) => this.#fail(peer, error),
       settle: () => this.#settle(),
     });
+    // What this node still owes the hosts it dials, for the gauge (the writer reads the key it knows and no other).
+    this.#otel.gauges(() => ({ uploads: this.#transfers.pending }));
     return this.#init();
   }
 
@@ -398,6 +400,8 @@ class SyncManager extends Emitter {
     if (direction !== 'pull' && (peer.outbox.length > 0 || peer.inflight || peer.behind || peer.uploading > 0)) {
       return false;
     }
+    // Bytes that failed to go up and are to be tried again: owed, so not in sync — "in sync" means the bytes went.
+    if (direction !== 'pull' && peer.owed > 0) return false;
     if (direction !== 'push' && !peer.caughtUp) return false;
     return true;
   }
@@ -627,6 +631,8 @@ class SyncManager extends Emitter {
       if (!peer.remote) continue;
       const pushed = await this.#push(peer, 'manual');
       peer.behind = false;
+      // And the bytes that failed to go up are tried now, whatever they have waited.
+      this.#transfers.resume(peer, true);
       results.push({ url: peer.node.url, pushed });
     }
     return results;
@@ -650,7 +656,10 @@ class SyncManager extends Emitter {
         subscribed: Boolean(peer.subscription),
         cursor: peer.node.cursor,
         lastSync: peer.node.lastSync,
-        pending: peer.outbox.length + (peer.inflight || peer.uploading > 0 ? 1 : 0),
+        pending: peer.outbox.length + (peer.inflight || peer.uploading > 0 || peer.owed > 0 ? 1 : 0),
+        // The attachments this node still owes the peer the bytes of: all of them, those whose bytes this node
+        // lacks itself, those whose upload failed.
+        uploads: this.#transfers.counts(peer),
         behind: peer.behind,
         stuck: peer.stuck,
         terminal: peer.terminal,
@@ -692,6 +701,12 @@ class SyncManager extends Emitter {
       // `uploading` counts the passes that run or wait — what `awaitInSync` and `peers()` see.
       sending: Promise.resolve(),
       uploading: 0,
+      // A pass waits to start (one at most), and what the last one left OWED: the uploads that failed and are to be
+      // tried again — how many, and the soonest any may be (a stamp; 0: none). While any is owed this node is not
+      // in sync with the peer, as while it is `behind`.
+      passQueued: false,
+      owed: 0,
+      owedAt: 0,
       flushQueued: false,
       // The attachments this node pushed the registers of and the host may lack the bytes of, by digest (the record
       // and the name that named it, `waiting` while this node lacks the bytes): uploaded after a push (`#upload` there), or
@@ -1430,6 +1445,7 @@ class SyncManager extends Emitter {
       // A lull of the host's feed: what it said "not yet" to — an upload whose register its writer had still to
       // land — is asked again, on the chain the bytes go up on.
       if (peer.deferred) this.#transfers.uploadSoon(peer);
+      else this.#transfers.resume(peer);
       return void this.#settle();
     }
     // A page of nothing but this node's own echoes: the position moved, the
@@ -1466,8 +1482,9 @@ class SyncManager extends Emitter {
     peer.node.lastSync = Date.now();
     await this.#saveNode(peer.node);
     notify(this, this.#storage.logger, 'sync', { url: peer.node.url, received: ops.length, ...result });
-    // A page from the host is a sign of life: a peer left behind is caught up.
+    // A page from the host is a sign of life: a peer left behind is caught up, and what failed to go up is tried.
     this.#recover(peer);
+    this.#transfers.resume(peer);
   }
 
   // Bootstrap: page through the host's whole state, joining each page, then
@@ -1651,6 +1668,7 @@ class SyncManager extends Emitter {
         this.#recover(peer);
         continue;
       }
+      if (peer.owedAt !== 0) this.#transfers.resume(peer);
       if (op.origin === peer.remote.id || op.from === peer.remote.id) continue;
       if ((peer.remote.vector[key] ?? 0) >= op.seq || peer.rewound?.has(key)) continue;
       if (!isInScope(scope, peer.node.scopes)) continue;

@@ -709,7 +709,10 @@ const ENTRIES = [
   // 202.7 with a page's registers noted before the page is sent and settled against its answer, an entry asked for
   // only once the host answered for it (`noteUploads`, `pushed`, `confirm`; code review №8, R-2; 2026-12-13) (202.674
   // KB measured, 277 B of it). 202.7, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 202.7 },
+  // 203.15 with an upload that failed owed and tried again in its time — one pass queued a peer, a wait per entry
+  // that doubles, `resume` at a sign of life, `peers().uploads`, not in sync while owed (code review №8, R-4, R-5;
+  // 2026-12-13) (203.100 KB measured, 436 B of it). 203.15, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 203.15 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1001,7 +1004,10 @@ const ENTRIES = [
   // 45.8 with a page's registers noted before the page is sent and settled against its answer, an entry asked for
   // only once the host answered for it (`noteUploads`, `pushed`, `confirm`; code review №8, R-2; 2026-12-13) (45.752
   // KB measured, 279 B of it). 45.8, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 45.8 },
+  // 46.15 with an upload that failed owed and tried again in its time — one pass queued a peer, a wait per entry that
+  // doubles, `resume` at a sign of life, `peers().uploads`, not in sync while owed (code review №8, R-4, R-5;
+  // 2026-12-13) (46.147 KB measured, 405 B of it). 46.15, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 46.15 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1038,7 +1044,9 @@ const ENTRIES = [
     label: 'telemetry — browser (@alexify/syncom/telemetry)',
     entry: 'src/telemetry/telemetry.js',
     platform: 'browser',
-    budget: 5,
+    // 5.05 with the gauge of what is owed the dialed hosts, `syncom.uploads.pending`, and the gauges' units as a
+    // table (code review №8, O-11; 2026-12-13) (5.039 KB measured, 70 B of it). 5.05, raised by measure.
+    budget: 5.05,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.

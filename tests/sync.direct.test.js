@@ -790,8 +790,8 @@ describe('a direct transfer', () => {
     const entry = await device.attachments.put(id, 'film.bin', pattern(50_000, 3));
     await waitUntil(() => lost === 1 && hub[DB].blobs.has(entry.digest));
     assert.strictEqual(await upstream[DB].blobs.has(entry.digest), false, 'the hub was told nothing yet');
-    // The device's next push takes up what the failed pass left: a probe, answered `have`.
-    await device.update(id, { title: 'a film, edited' });
+    // The device's next try takes up what the failed pass left: a probe, answered `have`.
+    await device.sync.sync();
     await waitUntil(() => upstream[DB].blobs.has(entry.digest));
     assert.deepStrictEqual(reported, []);
     // And a hub that lacked the bytes when it first looked asks its store again once it greets its host anew.

@@ -109,6 +109,7 @@ appears on one.
 | `syncom.inflight` | Observable gauge | `{op}` | — (local ops appended and not landed yet) |
 | `syncom.deferred` | Observable gauge | `{record}` | — (records whose files wait for the deferred window) |
 | `syncom.held` | Observable gauge | `{record}` | — (records held in memory after a file write failed, replayed at the next open) |
+| `syncom.uploads.pending` | Observable gauge | `{blob}` | — (attachments whose bytes a dialed host still waits for, over every node: what was pushed and has not gone up — failed, waiting for bytes this node lacks, or on its way; the sync plugin's) |
 
 The gauges are observable: the SDK reads them when it collects, through a
 callback the storage registers at open. **One storage per meter** for those —
