@@ -8,6 +8,7 @@ import type {
   Attachment,
   AttachmentReading,
   AttachmentLink,
+  AttachmentPublicQuery,
   AttachmentSource,
   AttachmentPutOptions,
   Collection,
@@ -196,12 +197,25 @@ export interface SharedAttachments {
     name: string,
     options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
   ): Promise<AttachmentReading | null>;
-  /** A URL to the attachment for a reader, got by the leader: signed by its store or by a host it dials. */
-  url(id: string, name: string, options?: { expires?: number }): Promise<AttachmentLink | null>;
+  /**
+   * A URL to the attachment for a reader, got by the leader: signed by its store or by a host it dials, or the
+   * published copy's where the attachment is public by the LEADER's rule (`attachments({ isPublic })`, else its
+   * store's). `isPublic` names a rule for the call on the leader alone: a function crosses no channel, so on a
+   * follower it is `ALX_ERR_INVALID_ARGUMENT`, never dropped on the way.
+   */
+  url(
+    id: string,
+    name: string,
+    options?: { expires?: number; isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
+  ): Promise<AttachmentLink | null>;
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
-  /** The mark that makes an attachment public, and its taking back: writes, the leader's. */
-  publish(id: string, name: string): Promise<AttachmentEntry | null>;
+  /** The mark that makes an attachment public, and its taking back: writes, the leader's. `isPublic` as for `url`. */
+  publish(
+    id: string,
+    name: string,
+    options?: { isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
+  ): Promise<AttachmentEntry | null>;
   unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
   remove(id: string, name: string): Promise<void>;
   /** The leader's sweep over the shared store; `ALX_ERR_READ_ONLY` on a follower. */

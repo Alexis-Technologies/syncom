@@ -9,7 +9,7 @@ src/sync/blobs/host.js    the hosting side: blob (the bytes, a signed URL or a l
                           blobHeld, the one door) and blobPut (a stream kept through `keep`, base64, or the word that the bytes went
                           to a URL: uploaded); namedBlobs (the registers an op's data names), publishSoon; MAX_INLINE_BLOB —
                           requires rules.js, protocol.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js,
-                          response.js, stream.js and pipe.js only
+                          response.js, public.js, stream.js and pipe.js only
 src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers the manager lends: noteUploads, uploadSoon (#upload: a
                           probe, then #sendBytes — #putDirect, #streamUp or base64), blobLanded; fetchBlob, fetchBytes, blobLink
                           (#askForBlob, #blobSource); the `transfer` event (#counted) — requires direct.js, host.js, uploads.js,

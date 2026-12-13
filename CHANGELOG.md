@@ -3147,6 +3147,28 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **What is public is one rule of the node, asked wherever it publishes (code review №8, S-2).** Which
+  attachments a store that publishes lays a copy of was decided twice: a unit's `direct.isPublic` for a peer's
+  link, and the store's own `publicAccess` for the node's own `db.attachments.url()` — so a host whose unit
+  published NOTHING still laid a copy, with a URL that does not end and no signature, the first time its own
+  application (or a tab, through the leader) asked for a link, under `'marked'` for whatever a device had marked and
+  under `'all'` for everything. It is one rule now (`src/blobs/public.js`), asked in one order by the plugin and by
+  a sync host alike: a rule of the call, else the node's, else the store's.
+  - `attachments({ isPublic })` is the node's rule: its own `put`, `publish`, `url` and `sweep` go by it, and so
+    does every unit that names no `direct.isPublic` of its own. A unit's rule rules that unit's peers alone.
+  - `url(id, name, { isPublic })`, `publish(id, name, { isPublic })` and `sweep({ isPublic })` take a rule for one
+    call, asked in place of the node's. `sweep()` without one goes by the node's rule, not by the store's alone.
+  - A rule that throws publishes nothing and is said (`attachments.public.failed`; once a sweep): a sweep was
+    rejected by a rule's bare error.
+  - In a follower tab a rule of the call is refused (`ALX_ERR_INVALID_ARGUMENT`): a function crosses no channel,
+    and the leader's rule decides.
+  - A copy a host answers a peer with while a sweep runs is kept by that sweep: it was taken back under the URL
+    the peer had just been told does not end.
+
+  **Changed:** a host that relied on `unit({ direct: { isPublic } })` to keep its own `url()` from publishing has
+  to give the rule to the plugin; `publish()` on a node whose rule says no writes the mark and lays no copy.
+  Budgets, by measure: `/attachments` 10.35 → 10.65 KB (10.604 measured, 298 B of it), `/sync` 44.85 → 44.95
+  (44.944, 130 B), `/shared` 9.35 → 9.45 (9.429, 88 B), `/all` 201.7 → 201.85 (201.845, 182 B).
 - **A host checks a report that bytes went to a URL only for a URL it signed, and once (code review №8, S-1).**
   `syncom/blobPut { done: true }` was checked against the store before anything else, for any digest a record of the
   peer named, whether or not a URL had ever been signed: a HEAD and — where the store kept no SHA-256 of the whole

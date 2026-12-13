@@ -140,9 +140,14 @@ These are the areas where a report matters most, roughly in order:
 - **Published copies** (`s3Blobs({ publicUrl })`, `access: 'public'`,
   `unit({ direct: { isPublic } })`). A public attachment is a copy under
   `<prefix>public/`, the only prefix an operator opens; the blob's own object
-  is never made readable. In scope: a copy laid for an attachment that
-  neither the store's rule (`publicAccess`) nor the host's `isPublic` makes
-  public, or against a host's rule that said no; a copy laid outside
+  is never made readable. Which attachments are public is one rule,
+  asked in one order wherever a node lays or answers a copy: a rule of the
+  call (`url`, `publish`, `sweep`; a unit's `direct.isPublic` for that
+  unit's peers), else the node's (`attachments({ isPublic })`), else the
+  store's (`publicAccess`). In scope: a copy laid, or a public URL
+  answered, for an attachment the rule in force does not make public, or
+  against a rule that said no or threw — by a node's own `url()` as much as
+  for a peer; a copy laid outside
   `<prefix>public/<path>/`, or anything syncom does that makes an object
   under `blobs/` or `uploads/` readable without a signature; a copy that a
   browser is told to show although its type is neither a raster image, audio,
@@ -187,7 +192,9 @@ These are the areas where a report matters most, roughly in order:
   gone, not at `unpublish()` — and for as long as a cache keeps them after
   that. Under `publicAccess: 'all'` (the default with `publicUrl`) every
   attachment a `url()` is asked for is published. A register's `access` is
-  its writer's word; a host that must not trust it decides with `isPublic`.
+  its writer's word; a node that must not trust it decides with
+  `attachments({ isPublic })`. A unit's `direct.isPublic` rules that unit's
+  peers alone — never the node's own `url()`, `publish()` or `sweep()`.
   The bucket's policy and what else it opens are the operator's.
 
 ## Supported versions

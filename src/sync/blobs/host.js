@@ -8,7 +8,7 @@
 // is the registers an op's data names — what a dialer uploads and a forwarding hub waits for — and `publishSoon`
 // lays the published copy of what this host took. The rules are the zone's (the CLAUDE.md beside this file).
 // Requires rules.js, protocol.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
-// stream.js and pipe.js only.
+// public.js, stream.js and pipe.js only.
 
 const { coded, refuseCall, peerOf } = require('../rules.js');
 const { ATTACHMENTS_FIELD } = require('../protocol.js');
@@ -20,6 +20,7 @@ const { toBase64, fromBase64 } = require('../../crypto/pem.js');
 const { createHasher } = require('../../crypto/hasher.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
 const { responseOf } = require('../../blobs/response.js');
+const { isPublic, copyUrl } = require('../../blobs/public.js');
 const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
 const { keep } = require('../../blobs/pipe.js');
 
@@ -119,26 +120,34 @@ const blobHeld = async (host, state, digest, id, name) => {
 
 const blobNamed = async (host, state, digest, id, name) => (await blobHeld(host, state, digest, id, name)) !== null;
 
-// The published copy's URL where the attachment is public and this host's store publishes, else null: public by the
-// unit's own rule (`direct.isPublic({ id, name, entry, data, node })` — the last word, whatever the register says)
-// or, without one, by the store's (`publicAccess`: every attachment, or those marked `access: 'public'`). The copy
-// is laid where it is not there; no such blob in the store is null too. A rule that throws publishes nothing.
+// What the attachments plugin lends whoever else publishes on its node (`db.attachments[SOURCE]`: `{ rule, shown }`
+// — the node's public rule, and the word to its sweeps that a copy was laid), or null on a node without the plugin,
+// whose `db.attachments` throws.
+const publishingOf = (storage) => {
+  try {
+    return storage.attachments[SOURCE];
+  } catch {
+    return null;
+  }
+};
+
+// The published copy's URL where the attachment is public and this host's store publishes, else null. Public by
+// the unit's own rule (`direct.isPublic({ id, name, entry, data, node })` — the last word for this unit's peers,
+// whatever the register says), else by the NODE's (`attachments({ isPublic })`, lent by the plugin: a unit that
+// names none goes by what the node's own `url()` goes by, so no peer is handed a copy the node itself would not
+// lay), else by the store's (`publicAccess`: every attachment, or those marked) — src/blobs/public.js, the one
+// order. The copy is laid where it is not there, and the node's sweeps under way are told of it (`shown`: a sweep
+// that listed the copies before would take it back as one no register publishes); no such blob in the store is
+// null too. A rule that throws publishes nothing.
 const publicUrl = async (host, state, digest, id, name, { entry, data }) => {
   const publication = host.storage[SOURCE].blobStore()?.publication;
   if (publication === undefined) return null;
-  const rule = host.direct.isPublic;
-  let isOpen = false;
-  if (rule === null) isOpen = publication.access === 'all' || entry.access === 'public';
-  else {
-    try {
-      isOpen = rule({ id, name, entry, data, node: state.node }) === true;
-    } catch (error) {
-      host.logger.warn({ event: 'sync.blob.public.failed', digest, id, err: error });
-    }
-  }
-  if (!isOpen) return null;
-  if (!(await publication.published(digest)) && (await publication.publish(digest, entry)) === null) return null;
-  return publication.url(digest);
+  const node = publishingOf(host.storage);
+  const rule = host.direct.isPublic ?? node?.rule ?? null;
+  const failed = (error) => host.logger.warn({ event: 'sync.blob.public.failed', digest, id, err: error });
+  if (!isPublic(publication, rule, { id, name, entry, data, node: state.node }, failed)) return null;
+  node?.shown(digest);
+  return copyUrl(publication, entry);
 };
 
 /**

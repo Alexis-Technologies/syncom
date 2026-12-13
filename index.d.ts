@@ -3380,7 +3380,10 @@ export interface AttachmentEntry {
   access?: 'public';
 }
 
-/** What a rule that says whether an attachment is public is asked with: `node` the peer that asks, null for a sweep. */
+/**
+ * What a rule that says whether an attachment is public is asked with: `node` is the peer that asks, null for this
+ * node's own call (a `put`, a `publish`, a `url`, a sweep); `data` is the record as this node holds it.
+ */
 export interface AttachmentPublicQuery {
   id: string;
   name: string;
@@ -3474,16 +3477,28 @@ export interface AttachmentStore {
    * `ALX_ERR_BLOB_URL_UNAVAILABLE` where nobody does. `expires` is how many seconds it is good for: a minute by
    * default and a week at most here; a host's own default and at most its `maxExpires` there. The response says the
    * register's type and is a download for a type a browser may not show. Nothing checks the bytes behind a URL.
+   * Over a store that publishes, a public attachment's URL is its published copy's, which does not end: public by
+   * `isPublic` where the call names a rule, else by the node's (`attachments({ isPublic })`), else by the store's.
    */
-  url(id: string, name: string, options?: { expires?: number }): Promise<AttachmentLink | null>;
+  url(
+    id: string,
+    name: string,
+    options?: { expires?: number; isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
+  ): Promise<AttachmentLink | null>;
   /** Whether this node holds the bytes of the attachment named. */
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
   /**
    * Marks the attachment public — `access: 'public'` on its register, replicated — and lays its published copy now
    * where this node's store publishes (`s3Blobs({ publicUrl })`). The register, or null where the record names none.
+   * The copy is laid only where the attachment is public by `isPublic` of this call, else by the node's rule
+   * (`attachments({ isPublic })`), else by the store's: a node whose rule says no writes the mark and lays nothing.
    */
-  publish(id: string, name: string): Promise<AttachmentEntry | null>;
+  publish(
+    id: string,
+    name: string,
+    options?: { isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
+  ): Promise<AttachmentEntry | null>;
   /** Takes the mark back (replicated); the published copy is read by whoever has its URL until a `sweep()`. */
   unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
   /** Takes the name off the record (replicated); the bytes stay in the store until a `sweep()`. */
@@ -3504,8 +3519,9 @@ export interface AttachmentStore {
   /**
    * Mark-and-sweep over the blobs store: every digest a live record, a tag's copy (`tags`, on by default) or a put in
    * flight names is kept, every other blob removed (`dryRun` counts alone). `ALX_ERR_READ_ONLY` on a follower. Over
-   * a store that publishes, a copy no live register publishes is taken back too — by the store's own rule, or by
-   * `isPublic` where a host goes by one of its own (the same function as `unit({ direct: { isPublic } })`).
+   * a store that publishes, a copy no live register publishes is taken back too — by `isPublic` of this call, else
+   * by the node's rule (`attachments({ isPublic })`), else by the store's own. A host whose UNIT alone names a rule
+   * (`unit({ direct: { isPublic } })`) passes the same function here. A rule that throws publishes nothing.
    */
   sweep(options?: {
     dryRun?: boolean;

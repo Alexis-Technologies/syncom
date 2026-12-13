@@ -335,18 +335,29 @@ Publishing is close to irreversible in practice: treat a file that was public fo
 
 The store's `publicAccess` says which attachments are public: every one (`'all'`, the default once `publicUrl` is
 set) or only those marked (`'marked'`, as on this page). A device can set the mark, so a server that should not
-trust it decides by its own rule on the [unit](./replication-server):
+trust it decides by a rule of its own, given to the plugin:
 
 <<< @/examples/attachments-s3-public.mjs#rule
 
 <<< @/examples/attachments-s3-public.mjs#device
 
 The rule gets the record's id, the attachment's name, its entry, the record's data and the id of the node that
-asks, and only `true` publishes. It has the last word for every device that dials this unit. The server's own
-`url()` and `sweep()` do not know the unit's rule, so pass it to the sweep or the sweep takes the copies back and
-the next link has to lay them again:
+asks (`null` when the server's own code asks), and only `true` publishes. It is the node's rule: the server's own
+`put()`, `publish()`, `url()` and `sweep()` go by it, and so does every [unit](./replication-server) that names no
+rule of its own. A rule that throws publishes nothing, and the server logs `attachments.public.failed`.
+
+<<< @/examples/attachments-s3-public.mjs#own
+
+One call can decide for itself: `url()`, `publish()` and `sweep()` take `isPublic` and ask it in place of the
+node's rule. A unit can too, with `unit({ direct: { isPublic } })`, which then has the last word for the devices
+that dial that unit and for nobody else: the server's own calls still go by the plugin's rule. The order is the
+same everywhere: the rule of the call or of the unit, then the plugin's, then the store's `publicAccess`.
 
 <<< @/examples/attachments-s3-public.mjs#sweep
+
+In several tabs over one database ([leader election](./leader-election)) the leader's rule decides. A function does not cross
+to another tab, so `url()` and `publish()` with `isPublic` reject on a follower instead of publishing by a rule
+you did not pass.
 
 A public copy is served with its own media type only where a browser cannot run it in your page: raster images,
 audio and video. Anything else is published as a download. If you publish PDFs or SVGs on a domain that holds no

@@ -35,6 +35,9 @@ src/blobs/pipe.js         keep(blobs, chunks, { digest, length, before }): a str
                           stream.js, crypto/hasher.js and argument-errors.js only
 src/blobs/response.js     responseOf(entry): what a URL to an attachment says of its response — the register's type where it is a
                           media type, its encoding, a download for all but a raster image, sound and video — no requires
+src/blobs/public.js       isPublic(publication, rule, given, onError) and copyUrl(publication, entry, again): whether an attachment
+                          is public — a rule where one is given, else the store's own — and its published copy's URL, laid where
+                          it is not there; the one rule of the attachments plugin and of a sync host; PUBLIC — no requires
 ```
 
 ## Rules

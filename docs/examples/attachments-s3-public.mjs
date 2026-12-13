@@ -102,9 +102,14 @@ if (isOpen) {
 }
 
 // #region rule
-// The server decides for the devices: every avatar is public, and nothing else, whatever a device marked.
+// The server decides, for itself and for every device: an avatar is public, and nothing else, whatever is marked.
 const isPublic = ({ name }) => name === 'avatar.png';
-const unit = server.sync.unit({ access: 'public', direct: { isPublic } });
+const hub = await createDatabase({
+  path: 'hub',
+  engine: blobsEngine(memoryEngine(), store),
+  plugins: [attachments({ isPublic })],
+});
+const unit = hub.sync.unit({ access: 'public', direct: true });
 // #endregion rule
 
 const laptop = await createDatabase({
@@ -126,13 +131,25 @@ console.log((await laptop.attachments.url(me, 'notes.txt')).public); // false: a
 // #endregion device
 assert.equal((await laptop.attachments.url(me, 'avatar.png')).public, true);
 assert.equal((await laptop.attachments.url(me, 'notes.txt')).public, false);
+// #region own
+console.log((await hub.attachments.url(me, 'notes.txt')).public); // false: the server's own link, by the same rule
+
+// One call may decide for itself.
+const once = await hub.attachments.url(me, 'notes.txt', { isPublic: () => true });
+console.log(once.public); // true
+// #endregion own
+assert.equal((await hub.attachments.url(me, 'notes.txt')).public, false);
+assert.equal(once.public, true);
 // #region sweep
-// A server with a rule of its own sweeps by the same rule.
-await server.attachments.sweep({ isPublic });
+// A sweep goes by the node's rule too: it takes back the copy that one call laid, and keeps the avatar's.
+const tidy = await hub.attachments.sweep();
+console.log(tidy.unpublished); // 1
 // #endregion sweep
+assert.equal(tidy.unpublished, 1);
 if (isOpen) assert.equal((await fetch((await laptop.attachments.url(me, 'avatar.png')).url)).status, 200);
 
 await laptop.close();
+await hub.close();
 await server.close();
 if (real !== null) {
   await removeUnder(real, prefix);

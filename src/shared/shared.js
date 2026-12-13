@@ -387,11 +387,22 @@ class SharedAttachments {
     return this.#read('stream', id, name, options);
   }
   // A URL is the leader's to get: a follower's database dials nobody. And the mark is a write, the leader's too.
-  url(id, name, options = {}) {
-    return this.#shared[CALL]('attachment', ['url', id, name, options]);
+  // What is public is decided where the copy is laid — by the LEADER's rule (`attachments({ isPublic })`): a rule
+  // of the call is a function, which crosses no channel, so on a follower it is refused, never dropped on the way
+  // (the leader would publish by its own rule, and the caller believe its own was asked).
+  #leaders(method, id, name, options) {
+    if (typeof options?.isPublic === 'function' && !this.#shared.leader) {
+      const message = `shared.attachments.${method}(): isPublic is the leader’s to decide — a function crosses no channel`;
+      return Promise.reject(new ArgumentError(message));
+    }
+    const params = options === undefined ? [method, id, name] : [method, id, name, options];
+    return this.#shared[CALL]('attachment', params);
   }
-  publish(id, name) {
-    return this.#shared[CALL]('attachment', ['publish', id, name]);
+  url(id, name, options = {}) {
+    return this.#leaders('url', id, name, options);
+  }
+  publish(id, name, options) {
+    return this.#leaders('publish', id, name, options);
   }
   unpublish(id, name) {
     return this.#shared[CALL]('attachment', ['unpublish', id, name]);

@@ -1,4 +1,4 @@
-import { expectType } from 'tsd';
+import { expectError, expectType } from 'tsd';
 import { openShared, elect, PROCEDURES, COLLECTION_WRITERS } from '../src/shared/shared.js';
 import type {
   Shared,
@@ -55,6 +55,12 @@ expectType<AsyncIterable<Uint8Array> | undefined>(
 );
 expectType<string | undefined>((await shared.attachments.url('t1', 'b.bin', { expires: 60 }))?.url);
 expectType<'public' | undefined>((await shared.attachments.publish('t1', 'b.bin'))?.access);
+// A rule of the call is typed as the plugin's: it is the leader's to take (a follower rejects it).
+expectType<boolean | undefined>(
+  (await shared.attachments.url('t1', 'b.bin', { isPublic: ({ name }) => name === 'b.bin' }))?.public,
+);
+await shared.attachments.publish('t1', 'b.bin', { isPublic: () => false });
+expectError(shared.attachments.url('t1', 'b.bin', { isPublic: true }));
 await shared.attachments.unpublish('t1', 'b.bin');
 expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);

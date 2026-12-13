@@ -726,6 +726,18 @@ describe('Shared database', () => {
     assert.strictEqual((await a.get(id))._attachments['photo.png'].access, undefined);
     assert.strictEqual((await a.attachments.publish(id, 'photo.png')).access, 'public');
     assert.strictEqual(await b.attachments.publish(id, 'no-such.png'), null);
+    // What is public is the leader's rule: a rule of the call is a function, which crosses no channel — refused on a
+    // follower before anything is sent, never dropped on the way; the leader's own call takes one.
+    crossed.length = 0;
+    for (const method of ['url', 'publish']) {
+      await assert.rejects(b.attachments[method](id, 'photo.png', { isPublic: () => true }), {
+        ...INVALID_ARGUMENT,
+        message: /isPublic is the leader’s to decide/,
+      });
+    }
+    assert.deepStrictEqual(crossed, []);
+    assert.strictEqual((await a.attachments.url(id, 'photo.png', { isPublic: () => false })).public, false);
+    assert.strictEqual((await a.attachments.publish(id, 'photo.png', { isPublic: () => false })).access, 'public');
     // The procedure does those three things of an attachment and nothing else of the plugin.
     const refused = await a.serve().attachment.handler({}, { id: 'p:9', args: ['sweep', id, 'photo.png'] });
     assert.deepStrictEqual([refused.ok, refused.error.code], [false, 'ALX_ERR_INVALID_ARGUMENT']);

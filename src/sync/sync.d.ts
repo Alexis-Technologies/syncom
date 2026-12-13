@@ -188,9 +188,11 @@ export interface UnitDirectOptions {
   /** The most seconds a URL a reader asked for may be good for: an hour by default, never less than `expires`. */
   maxExpires?: number;
   /**
-   * Whether an attachment is public, for a store that publishes (`s3Blobs({ publicUrl })`): the last word, whatever
-   * its register says. Without it the store's own rule decides (`publicAccess`). A public attachment's link is
-   * its published copy's URL, which does not end; what this unit takes of one is published at once.
+   * Whether an attachment is public, for a store that publishes (`s3Blobs({ publicUrl })`): the last word for this
+   * unit's peers, whatever its register says. Without it the node's rule decides (`attachments({ isPublic })`),
+   * and without that the store's own (`publicAccess`). It rules this unit alone: the node's own `url()`, `publish()`
+   * and `sweep()` go by the node's rule. A public attachment's link is its published copy's URL, which does not
+   * end; what this unit takes of one is published at once.
    */
   isPublic?: (query: AttachmentPublicQuery) => boolean;
 }

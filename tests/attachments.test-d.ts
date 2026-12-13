@@ -80,6 +80,22 @@ const ruled = await db.attachments.sweep({
 });
 expectType<number | undefined>(ruled.unpublished);
 expectError(db.attachments.sweep({ isPublic: true }));
+// The node's rule is the plugin's option; a call may name its own, which is asked in its place.
+attachments({
+  isPublic: ({ id, name, entry, data, node }) =>
+    entry.access === 'public' && node === null && id !== name && data !== null,
+});
+attachments({ compression: 'gzip', isPublic: null });
+expectError(attachments({ isPublic: 'all' }));
+expectType<AttachmentLink | null>(
+  await db.attachments.url('t1', 'avatar.png', {
+    expires: 60,
+    isPublic: (query: AttachmentPublicQuery) => query.name === 'avatar.png',
+  }),
+);
+expectType<AttachmentEntry | null>(await db.attachments.publish('t1', 'avatar.png', { isPublic: () => true }));
+expectError(db.attachments.url('t1', 'avatar.png', { isPublic: true }));
+expectError(db.attachments.publish('t1', 'avatar.png', { isPublic: 'marked' }));
 const kept = await db.attachments.store('a', new Uint8Array(1), { before: async (digest) => void digest });
 expectType<{ entry: AttachmentEntry; field: string; stored: number }>(kept);
 expectType<'_attachments'>(FIELD);

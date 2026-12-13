@@ -689,7 +689,10 @@ const ENTRIES = [
   // 201.55, raised by measure.
   // 201.7 with a host's store failure said, counted and answered 503 STORE_FAILED wherever blob and blobPut ask the
   // store (`askStore`; code review №8, O-1; 2026-12-13) (201.667 KB measured, 142 B of it). 201.7, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 201.7 },
+  // 201.85 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+  // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+  // tab's refusal; code review №8, S-2; 2026-12-13) (201.845 KB measured, 182 B of it). 201.85, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 201.85 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -969,7 +972,10 @@ const ENTRIES = [
   // by measure.
   // 44.85 with a host's store failure said, counted and answered 503 STORE_FAILED wherever blob and blobPut ask the
   // store (`askStore`; code review №8, O-1; 2026-12-13) (44.817 KB measured, 151 B of it). 44.85, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 44.85 },
+  // 44.95 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+  // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+  // tab's refusal; code review №8, S-2; 2026-12-13) (44.944 KB measured, 130 B of it). 44.95, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 44.95 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1225,7 +1231,10 @@ const ENTRIES = [
     // for a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name
     // its parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) keep() answers for what is no stream; (10.313 KB
     // measured, 247 B of it). 10.35, raised by measure.
-    budget: 10.35,
+    // 10.65 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+    // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+    // tab's refusal; code review №8, S-2; 2026-12-13) (10.604 KB measured, 298 B of it). 10.65, raised by measure.
+    budget: 10.65,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
@@ -1258,7 +1267,10 @@ const ENTRIES = [
     // 45 B of it). 9.3, raised by measure.
     // 9.35 with `publish`/`unpublish` beside it: one `attachment` procedure for the three (2026-12-12) (9.343 KB
     // measured, 60 B of it). 9.35, raised by measure.
-    budget: 9.35,
+    // 9.45 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+    // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+    // tab's refusal; code review №8, S-2; 2026-12-13) (9.429 KB measured, 88 B of it). 9.45, raised by measure.
+    budget: 9.45,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.

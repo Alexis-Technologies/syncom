@@ -15,6 +15,7 @@ const { waitUntil } = require('./utils/mesh.js');
 const { createPresignStore } = require('./utils/presign-store.js');
 const { pattern } = require('./suites/blobs.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { DB } = require('../src/symbols.js');
 
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 let n = 0;
@@ -322,6 +323,162 @@ describe('public attachments', () => {
         message: /isPublic is a function/,
       });
     }
+  });
+
+  it('should go by the node’s rule wherever this node publishes — its own url(), a put, a publish, a peer’s link, a sweep — and by a rule of the call before it', async (t) => {
+    for (const publicAccess of ['marked', 'all']) {
+      // A node that publishes NOTHING, whatever a register or its store says.
+      const asked = [];
+      const isPublic = (given) => {
+        asked.push([given.name, given.node, given.data.title]);
+        return false;
+      };
+      const kept = await publishing(t, { publicAccess }, { plugins: [attachments({ isPublic })] });
+      const { db: host, origin, copies, copied } = kept;
+      const unit = host.sync.unit({ access: 'public', direct: true });
+      const { db } = await dialing(t, unit, { direct: { origins: [origin] } });
+      // A peer writes a record with an attachment it MARKS public.
+      const id = await db.insert({ title: 'a private scan' });
+      const entry = await db.attachments.put(id, 'scan.png', pattern(2048, 9), { type: 'image/png', access: 'public' });
+      await db.sync.awaitInSync();
+      await waitUntil(async () => (await host.get(id))?._attachments?.['scan.png'] !== undefined);
+      const where = `${origin}/public/${encodeURIComponent(host.path)}/${entry.digest}`;
+      // The peer's link, the node's own link, its own put and its own publish: a signed link, and no copy.
+      const viaPeer = await db.attachments.url(id, 'scan.png');
+      const own = await host.attachments.url(id, 'scan.png', { expires: 60 });
+      assert.deepStrictEqual(
+        [viaPeer.public, typeof viaPeer.expires, own.public, typeof own.expires],
+        [false, 'number', false, 'number'],
+        publicAccess,
+      );
+      await host.attachments.put(id, 'own.png', pattern(300, 2), { type: 'image/png', access: 'public' });
+      await host.attachments.publish(id, 'scan.png');
+      assert.deepStrictEqual([copied.length, copies.size, (await read(where)).status === 200], [0, 0, false]);
+      // The rule was asked with the record, and with who asks: a peer by its node id, this node's own calls by null.
+      assert.deepStrictEqual(asked[0], ['scan.png', db.nodeId, 'a private scan']);
+      assert.deepStrictEqual(asked.at(-1), ['scan.png', null, 'a private scan']);
+      // A rule of the call has the first word. Yes over the node's no: the copy is laid, and read with no signature.
+      const open = await host.attachments.url(id, 'scan.png', { isPublic: () => true });
+      assert.deepStrictEqual(open, { url: where, expires: null, public: true });
+      assert.deepStrictEqual(await read(where), { status: 200, type: 'image/png', digest: entry.digest });
+      // No, over a copy that is there: a signed link.
+      const closed = await host.attachments.url(id, 'scan.png', { isPublic: () => false });
+      assert.deepStrictEqual([closed.public, typeof closed.expires], [false, 'number']);
+      await host.attachments.publish(id, 'own.png', { isPublic: (given) => given.name === 'own.png' });
+      assert.strictEqual(copies.size, 2);
+      // A sweep goes by the same order: by the call's rule both copies are a live register's, by the node's none is.
+      assert.strictEqual((await host.attachments.sweep({ isPublic: () => true })).unpublished, 0);
+      assert.strictEqual((await host.attachments.sweep()).unpublished, 2);
+      assert.strictEqual(copies.size, 0);
+      for (const rule of [true, 'all', {}]) {
+        assert.throws(() => attachments({ isPublic: rule }), {
+          ...INVALID_ARGUMENT,
+          message: /isPublic is a function/,
+        });
+        await assert.rejects(host.attachments.url(id, 'scan.png', { isPublic: rule }), INVALID_ARGUMENT);
+        await assert.rejects(host.attachments.publish(id, 'scan.png', { isPublic: rule }), INVALID_ARGUMENT);
+        await assert.rejects(host.attachments.sweep({ isPublic: rule }), INVALID_ARGUMENT);
+      }
+    }
+    // A unit's own rule stays the last word for its peers, over the node's: yes where the node says no.
+    const kept = await publishing(t, { publicAccess: 'marked' }, { plugins: [attachments({ isPublic: () => false })] });
+    const unit = kept.db.sync.unit({ access: 'public', direct: { isPublic: () => true } });
+    const { db } = await dialing(t, unit, { direct: { origins: [kept.origin] } });
+    const id = await db.insert({ title: 'a profile' });
+    await db.attachments.put(id, 'avatar.png', pattern(500, 3), { type: 'image/png' });
+    await db.sync.awaitInSync();
+    await waitUntil(() => kept.copies.size === 1);
+    assert.strictEqual((await db.attachments.url(id, 'avatar.png')).public, true);
+    assert.strictEqual((await kept.db.attachments.url(id, 'avatar.png')).public, false, 'the node’s own, by its own');
+  });
+
+  it('should publish nothing by a rule that throws, and say so: a link is signed, and a sweep goes on', async (t) => {
+    const isPublic = (given) => {
+      if (given.name.startsWith('boom')) throw new Error('a rule that fails');
+      return true;
+    };
+    const { db, copies, warned } = await publishing(
+      t,
+      { publicAccess: 'all' },
+      { plugins: [attachments({ isPublic })] },
+    );
+    const id = await db.insert({ title: 'a profile' });
+    const fine = await db.attachments.put(id, 'fine.png', pattern(400, 1), { type: 'image/png' });
+    warned.length = 0;
+    const boom = await db.attachments.put(id, 'boom.png', pattern(400, 2), { type: 'image/png' });
+    await db.attachments.put(id, 'boom-2.png', pattern(400, 3), { type: 'image/png' });
+    assert.deepStrictEqual([...copies.keys()], [`${db.path}\n${fine.digest}`]);
+    assert.deepStrictEqual(
+      warned.map((event) => [event.event, event.id, event.name, event.err.message]),
+      [
+        ['attachments.public.failed', id, 'boom.png', 'a rule that fails'],
+        ['attachments.public.failed', id, 'boom-2.png', 'a rule that fails'],
+      ],
+    );
+    warned.length = 0;
+    const link = await db.attachments.url(id, 'boom.png');
+    assert.deepStrictEqual([link.public, typeof link.expires, warned.length], [false, 'number', 1]);
+    assert.strictEqual(warned[0].digest, boom.digest);
+    // A sweep does not fail of it, keeps what the rule publishes, and says the rule's failure once.
+    warned.length = 0;
+    const swept = await db.attachments.sweep();
+    assert.deepStrictEqual([swept.removed, swept.unpublished, copies.size], [0, 0, 1]);
+    assert.deepStrictEqual(
+      warned.map((event) => event.event),
+      ['attachments.public.failed'],
+    );
+  });
+
+  it('should keep, in a sweep under way, the copy a host answered a peer with meanwhile', async (t) => {
+    const signing = await createPresignStore(t, { publicAccess: 'marked' });
+    // A store whose removals wait at a gate: the sweep stands between its scan and the copies it takes back.
+    const gate = { open: null, reached: null };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    gate.waiting = new Promise((resolve) => void (gate.reached = resolve));
+    const gated = {
+      ...signing.store,
+      async open(path) {
+        const blobs = await signing.store.open(path);
+        const remove = async (digest) => {
+          gate.reached();
+          await gate.opened;
+          return blobs.remove(digest);
+        };
+        return { ...blobs, remove };
+      },
+    };
+    const host = await syncom.createDatabase({
+      engine: blobsEngine(syncom.memoryEngine(), gated),
+      path: `public-${++n}`,
+      logger: false,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t.after(() => host.close().catch(() => {}));
+    const unit = host.sync.unit({ access: 'public', direct: true });
+    const id = await host.insert({ title: 'a profile' });
+    const entry = await host.attachments.put(id, 'avatar.png', pattern(700, 8), {
+      type: 'image/png',
+      access: 'public',
+    });
+    const key = `${host.path}\n${entry.digest}`;
+    // The mark is taken back: the copy stays until a sweep. And a blob nobody names, for the sweep to remove.
+    await host.attachments.unpublish(id, 'avatar.png');
+    const loose = pattern(50, 5);
+    await host[DB].blobs.put(sha(loose), loose);
+    assert.strictEqual(signing.copies.has(key), true);
+    const sweeping = host.attachments.sweep();
+    await gate.waiting;
+    // The sweep listed the copy and read the record as not public. Now a peer's op marks it, and a peer asks a link.
+    await host.update(id, { '_attachments/avatar.png': entry });
+    const context = { client: { data: {} } };
+    await unit.hello.handler(context, { node: 'reader', scopes: ['*'], protocol: 1 });
+    const link = await unit.blob.handler(context, { digest: entry.digest, id, name: 'avatar.png', link: true });
+    assert.deepStrictEqual([link.public, link.expires], [true, null]);
+    gate.open();
+    const swept = await sweeping;
+    assert.deepStrictEqual([swept.removed, swept.unpublished, signing.copies.has(key)], [1, 0, true]);
+    assert.strictEqual((await read(link.url)).status, 200, 'the URL the peer holds is still read');
   });
 
   it('should publish an upload that went straight to the store once the host found it there, and hand out public links from a store that signs nothing', async (t) => {
