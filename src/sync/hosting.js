@@ -217,6 +217,8 @@ const greet = async (host, context, args, keep) => {
       proven: false,
       // Counted up by a revoke: a feed opened under an older grant ends, one opened after serves the new one.
       generation: 0,
+      // The uploads this session was signed a URL for and has not reported yet (src/sync/blobs/host.js).
+      signed: null,
     };
     state.keep = keep;
     context.client.data.syncom = state;
@@ -730,6 +732,8 @@ const createUnit = (
     direct,
     // Bytes a peer uploaded, kept: the manager's to send on (src/sync/blobs/transfers.js #blobLanded).
     landed: landed ?? (() => {}),
+    // The uploads being checked against the store, by digest: one check a digest at a time (blobs/host.js).
+    verifying: new Map(),
     authorize,
     authorizeWrite,
     prove: proving,

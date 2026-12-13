@@ -21,6 +21,7 @@ const { waitUntil } = require('./utils/mesh.js');
 const { createPresignStore } = require('./utils/presign-store.js');
 const { pattern } = require('./suites/blobs.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { DISABLED } = require('../src/telemetry/writer.js');
 
 const MIB = 1024 * 1024;
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -523,22 +524,31 @@ describe('a direct transfer', () => {
         code: 413,
       },
     );
-    // `done` with nothing there: not a refusal of the bytes — they are sent again, over the link.
+    // The capped unit greeted this client anew, so the URL signed above is no session's any more — and a `done`
+    // with no URL of the session's behind it is answered as a probe is: nothing there, and no refusal of the bytes
+    // (they are sent again, over the link); bytes there, `have`, with nothing checked and nothing read.
+    await unit.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
     await assert.rejects(call({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
     for (const bad of [{ done: 'yes' }, { done: true, size: undefined }, { done: true, base64: 'AA==' }]) {
       await assert.rejects(call(bad), { code: 400, reason: 'BAD_BLOB' });
     }
-    // Bytes of another size, and other bytes of the same size, lie under the digest: taken away, and refused.
+    // A URL signed for this session, and then: bytes of another size, and other bytes of the same size, under the
+    // digest — taken away, and refused. The URL's word is spent with it: said again, it is a probe's answer.
+    const signed = async () => assert.strictEqual(typeof (await call({ direct: true })).put.url, 'string');
+    await signed();
     await space.put(digest, bytes.subarray(0, 100));
     await assert.rejects(call({ done: true }), { code: 400, reason: 'BLOB_MISMATCH' });
     assert.strictEqual(await space.has(digest), false, 'what was no blob is gone');
+    await assert.rejects(call({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
     const other = bytes.slice();
     other[9] ^= 1;
+    await signed();
     await space.put(digest, other);
     await assert.rejects(call({ done: true }), { code: 400, reason: 'BLOB_MISMATCH' });
     assert.strictEqual(await space.has(digest), false);
     // The digest's bytes, laid there with no checksum of the store's to tell: read back and hashed, then taken.
     assert.strictEqual(await host.attachments.has(id, 'a.bin'), false);
+    await signed();
     await space.put(digest, bytes);
     assert.deepStrictEqual(await space.presign.check(digest), { size: bytes.length, sha256: null });
     assert.deepStrictEqual(await call({ done: true }), { digest, have: true });
@@ -546,16 +556,18 @@ describe('a direct transfer', () => {
     // A blob is one for every record that names it: a peer's wrong word of its size takes nobody's away.
     assert.deepStrictEqual(await call({ done: true, size: 7 }), { digest, have: true });
     assert.strictEqual(await space.has(digest), true);
-    // A host that signs no uploads answers no URL, and takes no word for one; nor does a store that cannot sign.
+    // A host that signs no uploads answers no URL, and checks no word for one — it answers what its store holds;
+    // nor does a store that cannot sign.
     await space.remove(digest);
     const quiet = host.sync.unit({ access: 'public', direct: { put: false } });
     await quiet.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
     const quietly = (args) =>
       quiet.blobPut.handler(context, { digest, id, name: 'a.bin', size: bytes.length, ...args });
     assert.strictEqual((await quietly({ direct: true })).put, undefined);
-    await space.put(digest, bytes);
     await assert.rejects(quietly({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
-    assert.deepStrictEqual(await quietly({}), { digest, have: true }, 'the bytes are there all the same, by a probe');
+    await space.put(digest, bytes);
+    assert.deepStrictEqual(await quietly({ done: true }), { digest, have: true });
+    assert.deepStrictEqual(await quietly({}), { digest, have: true }, 'the bytes are there, by a probe too');
     await space.remove(digest);
     await unit.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
     hazard.sign = new Error('no credentials');
@@ -564,6 +576,94 @@ describe('a direct transfer', () => {
       warned.filter((event) => event.event === 'sync.blobPut.sign.failed').map((event) => [event.digest, event.err]),
       [[digest, hazard.sign]],
     );
+  });
+
+  it('should check a report that the bytes went against the store once, for a URL this session was signed, and read nothing for any other', async (t) => {
+    const signing = await createPresignStore(t);
+    // What the host asks of its store: the checks, and the bytes read back.
+    const seen = { checks: 0, reads: 0, bytes: 0, atOnce: 0, most: 0 };
+    const counting = {
+      name: signing.store.name,
+      remove: (dir) => signing.store.remove(dir),
+      async open(dir, options) {
+        const blobs = await signing.store.open(dir, options);
+        const check = async (digest) => {
+          seen.checks++;
+          return blobs.presign.check(digest);
+        };
+        const read = async (digest, range) => {
+          const reading = await blobs.read(digest, range);
+          if (reading === null) return null;
+          seen.reads++;
+          seen.most = Math.max(seen.most, ++seen.atOnce);
+          const chunks = (async function* counted() {
+            try {
+              for await (const chunk of reading.chunks) {
+                seen.bytes += chunk.length;
+                yield chunk;
+              }
+            } finally {
+              seen.atOnce--;
+            }
+          })();
+          return { size: reading.size, chunks };
+        };
+        return { ...blobs, presign: { ...blobs.presign, check }, read };
+      },
+    };
+    // What the host counts as received.
+    const received = [];
+    const telemetry = {
+      ...DISABLED,
+      enabled: true,
+      recordBlob: (direction, result, bytes) => {
+        if (direction === 'received') received.push([result, bytes]);
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), counting), { telemetry });
+    const unit = host.sync.unit({ access: 'public', direct: true, limits: { bytesPerBlob: Infinity } });
+    const id = await host.insert({ title: 'a film' });
+    // A blob that came over the link, or by a local put: the store keeps no SHA-256 of the whole of it.
+    const entry = await host.attachments.put(id, 'film.bin', pattern(2 * MIB, 3));
+    const session = async (node) => {
+      const context = { client: { data: {} } };
+      await unit.hello.handler(context, { node, scopes: ['*'], protocol: 1 });
+      return (args) => unit.blobPut.handler(context, { digest: entry.digest, id, name: 'film.bin', ...args });
+    };
+    const call = await session('reporter');
+    // No URL was ever signed for it: twenty reports that it went are twenty probes' answers, and nothing is read.
+    for (let i = 0; i < 20; i++) {
+      assert.deepStrictEqual(await call({ size: 1, done: true }), { digest: entry.digest, have: true });
+    }
+    assert.deepStrictEqual([seen.checks, seen.reads, seen.bytes, received], [0, 0, 0, []]);
+    // A blob the host lacks, a URL signed, the bytes laid: the report is checked — read back, here — and once.
+    const bytes = pattern(MIB, 5);
+    const digest = sha(bytes);
+    await host.update(id, { '_attachments/new.bin': { digest, type: 'x', length: bytes.length } });
+    const space = await signing.store.open(host[DB].path);
+    const fresh = (args) => call({ digest, name: 'new.bin', size: bytes.length, ...args });
+    assert.strictEqual(typeof (await fresh({ direct: true })).put.url, 'string');
+    await space.put(digest, bytes);
+    for (let i = 0; i < 5; i++) assert.deepStrictEqual(await fresh({ done: true }), { digest, have: true });
+    assert.deepStrictEqual([seen.checks, seen.reads, seen.bytes], [1, 1, bytes.length]);
+    // Counted once, and by what the store holds: never by the size a peer says.
+    assert.deepStrictEqual(received, [['direct', bytes.length]]);
+    // Two sessions signed a URL for one digest and both report at once: one check, one read, for both.
+    const again = pattern(MIB, 6);
+    const shared = sha(again);
+    await host.update(id, { '_attachments/shared.bin': { digest: shared, type: 'x', length: again.length } });
+    const second = await session('another');
+    const both = [call, second].map(
+      (each) => (args) => each({ digest: shared, name: 'shared.bin', size: again.length, ...args }),
+    );
+    for (const each of both) assert.strictEqual(typeof (await each({ direct: true })).put.url, 'string');
+    await space.put(shared, again);
+    const answers = await Promise.all(both.map((each) => each({ done: true })));
+    assert.deepStrictEqual(answers, [
+      { digest: shared, have: true },
+      { digest: shared, have: true },
+    ]);
+    assert.deepStrictEqual([seen.checks, seen.reads, seen.most], [2, 2, 1]);
   });
 
   it('should send the bytes over the link where the URL does not take them or the host does not find them there, and ask that host for no URL until it is greeted again', async (t) => {

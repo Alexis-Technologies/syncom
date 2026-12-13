@@ -3103,6 +3103,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A host checks a report that bytes went to a URL only for a URL it signed, and once (code review №8, S-1).**
+  `syncom/blobPut { done: true }` was checked against the store before anything else, for any digest a record of the
+  peer named, whether or not a URL had ever been signed: a HEAD and — where the store kept no SHA-256 of the whole
+  object, which is every blob that came over the link or by a local put — a read of the whole blob to hash it. Twenty
+  calls of 150 bytes had a host read 640 MiB back, as many at once as were made. A session now carries the digests it
+  was signed a `PUT` for (64 at most, one report each); a `done` with none behind it is answered as a probe is, by
+  what the store holds and with nothing read; one check runs for a digest at a time. The bytes counted as received
+  are what the store holds, never the `size` a peer said. Budgets, by measure: `/sync` 43.8 → 44 KB (43.960
+  measured, 187 B of it), `/all` 200.65 → 200.85 (200.812, 190 B).
 - **A peer’s `actor` and `from` are bounded.** Both are claims, carried as they are — and in the header
   every node hashes, in the browser at once on the main thread, so a peer chose how much a node hashed
   and how large a buffer it kept. An op whose `actor` or `from` is past 256 characters (`MAX_ACTOR`) is

@@ -739,8 +739,12 @@ size within what the host takes — so a peer is handed no URL it could not have
 `direct`, a host that signs no uploads and a store that cannot sign now (`sync.blobPut.sign.failed`) get the
 answer of a plain probe. The caller sends the bytes to the URL with the platform's `fetch`, held to what a URL may
 be ([`blob`](#blob)), and then says `done: true`. That word is never believed: the host asks its store what lies
-under the digest. Nothing: 409 `NOT_UPLOADED`, which is no refusal — the caller sends the bytes over the link
-instead. Bytes that are not the digest's, by the store's own SHA-256 of the object or, where it kept none, by the
+under the digest — for a URL it signed for this connection's session, and once: the check is a request to the
+store and, where the store kept no SHA-256 of the object, a read of the whole blob, and a host does neither on a
+caller's bare word. A `done` with no such URL behind it (never asked for, asked on a connection that is gone, or
+reported already) is answered as a probe is: `have: true` where the store holds the digest, with nothing read, and
+409 `NOT_UPLOADED` where it does not. One check runs for a digest at a time, whoever reports it. Nothing under
+the digest: 409 `NOT_UPLOADED`, which is no refusal — the caller sends the bytes over the link instead. Bytes that are not the digest's, by the store's own SHA-256 of the object or, where it kept none, by the
 host reading the blob back and hashing it: they are removed and the answer is 400 `BLOB_MISMATCH`. The digest's
 bytes: `have: true`, and they go on to the hosts this host pushed the entry to; a host that publishes lays the copy of a
 public attachment then, as it does for bytes it took over the link. Only bytes proven wrong are
@@ -754,7 +758,7 @@ What one blob may be is the lower of the unit's `limits.bytesPerBlob` and what t
 store that takes gigabytes does not open a host to them unasked; `bytesPerBlob: Infinity` leaves the store's cap
 alone. Past the unit's own limit it is 413 `BYTES_PER_BLOB`, past the other 413 `BLOB_TOO_LARGE` — told by the
 `size` said, or by the text's length, before a byte is read or decoded. 400 `BAD_DIGEST` is for what is no digest;
-400 `BAD_BLOB` for a call without a `size` and without `base64`, a `size` that is no non-negative integer, bytes
+400 `BAD_BLOB` for a `done` or a stream without a `size`, a `size` that is no non-negative integer, bytes
 that are no base64 text, `stream` and `base64` together, and a stream this connection did not announce (or cannot
 carry); 403 `READ_ONLY` where the unit takes no pushes (`allow.push` false) and on a hub whose lease was lost, 403
 `NOT_SERVED` on a host without a blobs store; 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.

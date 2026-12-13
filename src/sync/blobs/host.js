@@ -270,14 +270,26 @@ const isShaped = ({ base64, stream, size, done }, client) => {
   return typeof base64 === 'string' && (size === undefined || isSized);
 };
 
+// The uploads a session was signed a URL for and has not reported: by digest, the session's own, MAX_SIGNED of them
+// and the oldest forgotten past that. A `done` is checked against the store for one of these alone.
+const MAX_SIGNED = 64;
+const noteSigned = (state, digest) => {
+  const signed = (state.signed ??= new Set());
+  // Signed again, it is the newest.
+  signed.delete(digest);
+  signed.add(digest);
+  if (signed.size > MAX_SIGNED) signed.delete(signed.values().next().value);
+};
+
 // A URL a peer may PUT the blob to, where it asked for one and this host answers them (`unit({ direct })`):
 // `{ url, method, headers, expires }`, signed by the store for exactly these bytes — their length and their SHA-256
 // — or undefined where the store signs none now (said: `sync.blobPut.sign.failed`) and the bytes come over the link.
-const signedPut = async (host, store, digest, size) => {
+const signedPut = async (host, state, store, digest, size) => {
   if (store.presign === undefined) return undefined;
   const { expires } = host.direct;
   try {
     const put = await store.presign.put(digest, { length: size, expiresIn: expires });
+    noteSigned(state, digest);
     return { ...put, expires: Date.now() + expires * 1000 };
   } catch (error) {
     host.logger.warn({ event: 'sync.blobPut.sign.failed', digest, err: error });
@@ -290,20 +302,51 @@ const signedPut = async (host, store, digest, size) => {
 // `'kept'` where it is. The store's own SHA-256 of the object is the proof where it kept one (an upload through the
 // URL has it); where it did not, the blob is read back and hashed here. Only bytes PROVEN wrong are taken away: a
 // blob is one for every record that names its digest, and a peer's word — its size, say — removes nobody's.
+const ABSENT = Object.freeze({ found: 'absent', size: 0 });
 const uploaded = async (store, digest) => {
   const there = await store.presign.check(digest);
-  if (there === null) return 'absent';
+  if (there === null) return ABSENT;
   let { sha256 } = there;
   if (sha256 === null) {
     const hasher = createHasher();
     const reading = await streamed(store).read(digest);
-    if (reading === null) return 'absent';
+    if (reading === null) return ABSENT;
     for await (const chunk of reading.chunks) await hasher.update(chunk);
     sha256 = hasher.digest();
   }
-  if (sha256 === digest) return 'kept';
+  if (sha256 === digest) return { found: 'kept', size: there.size };
   await store.remove(digest);
-  return 'wrong';
+  return { found: 'wrong', size: there.size };
+};
+
+// The same, one check a digest at a time on this host: whoever asks while one runs is answered by it.
+const verified = (host, store, digest) => {
+  const running = host.verifying.get(digest);
+  if (running !== undefined) return running;
+  const checking = uploaded(store, digest).finally(() => host.verifying.delete(digest));
+  host.verifying.set(digest, checking);
+  return checking;
+};
+
+// A peer's word that the bytes went to a URL (`done`), answered. Checked against the store only where THIS session
+// was signed a URL for the digest, and once: a word about bytes costs a HEAD and, where the store kept no SHA-256 of
+// the whole (whatever came over the link), a read of the blob — a peer that repeated it had the host read a blob it
+// held as often as it liked. Any other `done` is answered as a probe is, with no read.
+const reported = async (host, state, store, { digest, id, name }, canSign, no) => {
+  const absent = () => coded('Nothing was uploaded under that digest', 409, 'NOT_UPLOADED');
+  if (!(canSign && state.signed?.delete(digest) === true)) {
+    if (!(await store.has(digest))) throw absent();
+    return { digest, have: true };
+  }
+  const checked = await verified(host, store, digest);
+  if (checked.found === 'wrong') throw no('What lies in the store is not the digest’s bytes', 400, 'BLOB_MISMATCH');
+  // No refusal of the bytes: they are not there, and the peer sends them over the link.
+  if (checked.found === 'absent') throw absent();
+  // What the store holds, never the size the peer said.
+  host.otel.recordBlob('received', 'direct', checked.size);
+  host.landed(digest);
+  publishSoon(host, state, digest, id, name);
+  return { digest, have: true };
 };
 
 // What one blob may be on this host — the unit's own limit where it is the lower, else what the store takes — and
@@ -375,22 +418,12 @@ const blobPut = (host) => async (context, args) => {
       }
       throw no('No record of yours names it', 404, 'NOT_NAMED');
     }
-    if (done === true) {
-      // The bytes went to a URL this host signed, the peer says: what the store holds says whether they did.
-      const found = canSign ? await uploaded(store, digest) : 'absent';
-      if (found === 'wrong') throw no('What lies in the store is not the digest’s bytes', 400, 'BLOB_MISMATCH');
-      // No refusal of the bytes: they are not there, and the peer sends them over the link.
-      if (found === 'absent') throw coded('Nothing was uploaded under that digest', 409, 'NOT_UPLOADED');
-      host.otel.recordBlob('received', 'direct', size);
-      host.landed(digest);
-      publishSoon(host, state, digest, id, name);
-      return { digest, have: true };
-    }
+    if (done === true) return await reported(host, state, store, { digest, id, name }, canSign, no);
     if (await store.has(digest)) return { digest, have: true };
     if (!isStreamed && base64 === undefined) {
       const probe = { digest, have: false, stream: streams(client) };
       const isUrlAsked = canSign && args.direct === true && size !== undefined;
-      const put = isUrlAsked ? await signedPut(host, store, digest, size) : undefined;
+      const put = isUrlAsked ? await signedPut(host, state, store, digest, size) : undefined;
       if (put !== undefined) probe.put = put;
       return probe;
     }
