@@ -121,13 +121,50 @@ class BlobTransfers {
     this.#manager.settle();
   }
 
-  // The attachments a page the host took names — every register a pushed op sets — kept for #upload by digest
-  // (the first record and name naming it), as many as there are, and saved (./uploads.js: a key an entry): noted
-  // here, an entry outlives the process. An op the host refused names nothing it holds; a withheld op names
-  // nothing. A page a hub forwarded is noted like any other: the hub takes the bytes once its writer landed the page
-  // ("not yet" until then, #upload), or says for good that it takes none.
-  noteUploads(peer, page, answer) {
-    if (peer.closed || this.#storage[DB]?.blobs === undefined) return;
+  // The attachments a page names — every register an op of it sets — kept for #upload by digest (the record and
+  // name of the first op naming it), as many as there are, and saved (./uploads.js: a key an entry): noted here, an
+  // entry outlives the process. Noted BEFORE the page is sent, and answered with what is new of it (`{ key, digest,
+  // id, name }` each, `key` the op's) for `pushed` to settle against the host's answer. Noted from the answer, an
+  // entry was lost with the answer: the host took the page, the link went before its word came back, the hello after
+  // found the host's vector covering the ops — nothing pushed again, nothing noted, the bytes never sent and the
+  // dialer in sync. A withheld op names nothing. A page a hub forwarded is noted like any other: the hub takes the
+  // bytes once its writer landed the page ("not yet" until then, #upload), or says for good that it takes none.
+  noteUploads(peer, page) {
+    const noted = [];
+    if (peer.closed || this.#storage[DB]?.blobs === undefined) return noted;
+    const { url } = peer.node;
+    const named = [];
+    // The digests this page is the first to name: every op of it that names one is told to `pushed`.
+    let fresh = null;
+    for (let i = 0; i < page.length; i++) {
+      const op = page[i];
+      if (!isPlainObject(op.data) || typeof op.id !== 'string') continue;
+      named.length = 0;
+      namedBlobs(op.data, named);
+      for (let j = 0; j < named.length; j++) {
+        const name = named[j][0];
+        const digest = named[j][1];
+        if (this.#uploads.note(url, digest, op.id, name)) (fresh ??= new Set()).add(digest);
+        if (fresh === null || !fresh.has(digest)) continue;
+        const key = `${op.origin}@${op.scope ?? ''}:${op.seq}`;
+        noted.push({ key, digest, id: op.id, name });
+      }
+    }
+    return noted;
+  }
+
+  /** Resolves once what `noteUploads` noted is on disk: awaited by the push of the page that named it, by no other. */
+  noted() {
+    return this.#uploads.drain();
+  }
+
+  // The host's answer to the page `noteUploads` noted for. A register of an op the host refused names nothing the
+  // host holds: its entry goes — unless another op of the page names the digest too and was taken, whose record and
+  // name the entry then stands for. What is left the host holds the register of (`pushed`) — not where the answer
+  // says gaps: ops the host did not take in order, which a later push carries.
+  pushed(peer, noted, answer) {
+    if (noted.length === 0) return;
+    const { url } = peer.node;
     let refused = null;
     if (Array.isArray(answer?.refused)) {
       refused = new Set();
@@ -136,16 +173,37 @@ class BlobTransfers {
         refused.add(`${origin}@${scope ?? ''}:${seq}`);
       }
     }
-    const { url } = peer.node;
-    const named = [];
-    for (let i = 0; i < page.length; i++) {
-      const op = page[i];
-      if (!isPlainObject(op.data) || typeof op.id !== 'string') continue;
-      if (refused !== null && refused.has(`${op.origin}@${op.scope ?? ''}:${op.seq}`)) continue;
-      named.length = 0;
-      namedBlobs(op.data, named);
-      for (let j = 0; j < named.length; j++) this.#uploads.note(url, named[j][1], op.id, named[j][0]);
+    // By digest: the first naming of it the host took, or null where it took none.
+    const taken = new Map();
+    for (let i = 0; i < noted.length; i++) {
+      const naming = noted[i];
+      const isRefused = refused !== null && refused.has(naming.key);
+      if (!taken.has(naming.digest) || (taken.get(naming.digest) === null && !isRefused)) {
+        taken.set(naming.digest, isRefused ? null : naming);
+      }
     }
+    const queue = this.#uploads.of(url);
+    const isWhole = !(answer?.gaps > 0);
+    for (const pair of taken) {
+      const digest = pair[0];
+      const naming = pair[1];
+      let entry = queue.get(digest);
+      if (entry === undefined) continue;
+      if (naming === null || entry.id !== naming.id || entry.name !== naming.name) {
+        this.#uploads.settle(url, digest);
+        if (naming === null) continue;
+        this.#uploads.note(url, digest, naming.id, naming.name);
+        entry = queue.get(digest);
+      }
+      if (isWhole) entry.pushed = true;
+    }
+  }
+
+  // Every page of a push was answered, and none with a gap: the host holds every op this node had for it, so the
+  // register of every entry noted before — by a push whose answer was lost, by a process that ended before its
+  // pages were answered — is the host's now, or will never be.
+  confirm(peer) {
+    for (const entry of peer.uploads.values()) entry.pushed = true;
   }
 
   // The bytes this node holds of the attachments the peer waits for, uploaded (`syncom/blobPut`): a probe first, so
@@ -172,6 +230,8 @@ class BlobTransfers {
       if (entry.waiting && digest !== landed) continue;
       // Told once that it cannot go over this link: nothing changes until the peer is greeted anew.
       if (entry.parked) continue;
+      // Its page may not have reached the host yet: asked for now, the host would say for good that nothing names it.
+      if (!entry.pushed) continue;
       const { id, name } = entry;
       try {
         const sent = await this.#uploadOne(peer, store, digest, entry);

@@ -39,8 +39,10 @@ class UploadQueue {
   #kv;
   #logger;
   #frozen;
-  // By node url: a Map digest → `{ id, name, waiting, parked }`, in the order noted. `parked`: the bytes cannot
-  // go over the peer's link as it is (too large for a message, and no stream) — passed over until its next hello.
+  // By node url: a Map digest → `{ id, name, waiting, parked, pushed }`, in the order noted. `parked`: the bytes
+  // cannot go over the peer's link as it is (too large for a message, and no stream) — passed over until its next
+  // hello. `pushed`: the host answered the page that names the register, or a later push whole — an entry is noted
+  // BEFORE its page is sent, and one whose page may not have reached the host is asked for by no upload.
   #nodes = new Map();
   // The writes of the keys, one after another.
   #saving = Promise.resolve();
@@ -98,7 +100,7 @@ class UploadQueue {
     rows.sort(byOrder);
     for (let i = 0; i < rows.length; i++) {
       const { url, digest, id, name, at } = rows[i];
-      this.of(url).set(digest, { id, name, waiting: false, parked: false });
+      this.of(url).set(digest, { id, name, waiting: false, parked: false, pushed: false });
       if (at >= this.#next) this.#next = at + 1;
     }
   }
@@ -111,19 +113,21 @@ class UploadQueue {
   }
 
   /**
-   * An attachment the node `url` was pushed the register of: kept until its bytes went up. One kept already is
-   * looked at again — the bytes it waited for may have come another way (a local put of the same bytes).
+   * An attachment a page for the node `url` names: kept until its bytes went up. Answers whether it is NEW — one
+   * kept already is looked at again: the bytes it waited for may have come another way (a local put of the same
+   * bytes).
    */
   note(url, digest, id, name) {
     const queue = this.of(url);
     const kept = queue.get(digest);
     if (kept !== undefined) {
       kept.waiting = false;
-      return;
+      return false;
     }
-    queue.set(digest, { id, name, waiting: false, parked: false });
+    queue.set(digest, { id, name, waiting: false, parked: false, pushed: false });
     const text = JSON.stringify({ v: UPLOADS_VERSION, url, id, name, at: this.#next++ });
     this.#chain(() => this.#kv.put(NAMESPACE, keyOf(url, digest), text, { atomic: true }));
+    return true;
   }
 
   /** An entry gone: its bytes went up, or the host refused them for good. */

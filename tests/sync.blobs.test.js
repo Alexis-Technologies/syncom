@@ -349,6 +349,107 @@ describe('a reading of a store is opened where it is read, and let go of on ever
   });
 });
 
+describe('what a page names is owed from the moment the host may have the page', () => {
+  // A dialer of `host` whose link loses one push that names an attachment: `after` the host took it (the answer is
+  // lost with the link) or before it reached the host at all.
+  const losing = async (t, host, when) => {
+    const unit = host.sync.unit({ access: 'public' });
+    const seen = { armed: false, lost: 0, link: null, puts: 0 };
+    const connect = () => {
+      const link = new MemoryLink(unit, { streams: true });
+      seen.link = link;
+      const { call } = link;
+      link.call = async (name, args) => {
+        if (name === 'syncom/blobPut') seen.puts++;
+        const isNaming = seen.armed && name === 'syncom/push' && JSON.stringify(args).includes(FIELD);
+        if (!isNaming) return call.call(link, name, args);
+        seen.armed = false;
+        seen.lost++;
+        if (when === 'after') await call.call(link, name, args);
+        link.disconnect();
+        throw Object.assign(new Error('Connection closed'), { code: 503 });
+      };
+      return link;
+    };
+    const reported = [];
+    const dialer = await open(t, syncom.memoryEngine(), { sync: { connect, autoStart: false } });
+    dialer.sync.on('error', (error) => reported.push(error.code));
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    return { dialer, seen, reported };
+  };
+
+  it('should send up the bytes of a register whose push the host took and whose answer was lost with the link', async (t) => {
+    const host = await open(t, syncom.memoryEngine());
+    const { dialer, seen, reported } = await losing(t, host, 'after');
+    const id = await dialer.insert({ title: 'a film' });
+    await dialer.sync.awaitInSync();
+    seen.armed = true;
+    const entry = await dialer.attachments.put(id, 'film.bin', pattern(100_000, 2));
+    await waitUntil(() => seen.lost === 1);
+    // The host holds the register, and nobody told this node so.
+    await waitUntil(async () => (await host.get(id))?.[FIELD]?.['film.bin']?.digest === entry.digest);
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
+    // What the page named was noted, and on disk, before it went.
+    assert.deepStrictEqual((await dialer[DB].kv.list('uploads')).length, 1);
+    seen.link.reconnect();
+    // The hello after finds the host's vector covering the op: nothing is pushed again — and the bytes go up.
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual(
+      reported.filter((code) => code === 'ALX_ERR_BLOB_UPLOAD_FAILED'),
+      [],
+    );
+    await waitUntil(async () => (await dialer[DB].kv.list('uploads')).length === 0);
+  });
+
+  it('should ask the host for nothing a page named until the host answered for the page: a push on its way, or one that never arrived, is no refusal of its bytes', async (t) => {
+    const host = await open(t, syncom.memoryEngine());
+    const unit = host.sync.unit({ access: 'public' });
+    // A link that holds the push naming an attachment at a gate, before the host sees it.
+    const gate = { isArmed: false, open: null, reached: null, puts: 0 };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    gate.waiting = new Promise((resolve) => void (gate.reached = resolve));
+    const connect = () => {
+      const link = new MemoryLink(unit, { streams: true });
+      const { call } = link;
+      link.call = async (name, args) => {
+        if (name === 'syncom/blobPut') gate.puts++;
+        if (gate.isArmed && name === 'syncom/push' && JSON.stringify(args).includes(FIELD)) {
+          gate.isArmed = false;
+          gate.reached();
+          await gate.opened;
+        }
+        return call.call(link, name, args);
+      };
+      return link;
+    };
+    const reported = [];
+    const dialer = await open(t, syncom.memoryEngine(), { sync: { connect, autoStart: false } });
+    dialer.sync.on('error', (error) => reported.push([error.code, error.cause?.reason]));
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'a film' });
+    await dialer.sync.awaitInSync();
+    gate.isArmed = true;
+    const entry = await dialer.attachments.put(id, 'film.bin', pattern(50_000, 4));
+    await gate.waiting;
+    // The register is noted — the page is on its way — and the host does not hold it yet. A pass for bytes runs
+    // now (told as a fetch or a peer's upload tells that these bytes landed): asked for now, the host would say
+    // for good that nothing names them (404 NOT_NAMED is final), and the upload would be dropped.
+    assert.strictEqual((await dialer[DB].kv.list('uploads')).length, 1);
+    dialer.sync.adoptBlob(entry.digest);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepStrictEqual([gate.puts, reported], [0, []], 'nothing asked of the host for it');
+    gate.open();
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual(reported, []);
+  });
+});
+
 describe('a size is a peer’s word', () => {
   it('should ask the next peer where one names a size past what this node takes, and say so only where none served the blob', async (t) => {
     const honest = await open(t, syncom.memoryEngine());

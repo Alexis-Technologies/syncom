@@ -2136,6 +2136,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A push whose answer is lost still sends its bytes (code review №8, R-2).** What a page named was noted for
+  upload from the push's ANSWER. Where the host took the page and the link went before its word came back, the
+  hello after found the host's vector covering the ops: nothing was pushed again, nothing noted — the host named
+  bytes it would never get, and the dialer was in sync with nothing pending, whatever was written after. A page's
+  registers are noted, and on disk, before the page is sent, and settled against the answer (an op the host
+  refused names nothing). And the host is asked for the bytes of no entry it has not answered for: a pass that ran
+  while the page was on its way got 404 `NOT_NAMED`, which is final, and dropped the upload. Budgets, by measure:
+  `/sync` 45.5 → 45.8 KB (45.752 measured, 279 B of it), `/all` 202.45 → 202.7 (202.674, 277 B).
 - **Nothing a node owes a host is let go of, however much it is (code review №8, SC-2, SC-3).** What waited to go
   up was one file, `uploads.json`, and 1024 entries a node: past it the oldest was dropped without a word — no
   event, no log line, never noted again. Of 1500 attachments made offline 476 never reached the host (of 3000,

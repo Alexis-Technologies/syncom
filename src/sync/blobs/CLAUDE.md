@@ -104,6 +104,20 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   (`#receive`, on the chain for bytes) — which is why `sharedChanges` resets `idle` on the peer's own op: the lull
   after an echo is told, though the echo makes no page. No timer and no count on the dialer: the wait is the host's to
   end.
+- **A register is owed from the moment the host MAY have its page, and asked for only once the host answered for it.**
+  `#sendPages` (src/sync/manager.js) notes what a page names BEFORE it sends the page (`noteUploads(peer, page)` →
+  what is new of it; `noted()` awaited — the keys on disk — by the push of that page and by no other), and settles it
+  against the answer (`pushed`: the entry of an op the host refused goes, unless another op of the page names the
+  digest and was taken — then the entry is that op's record and name). Noted from the answer, an entry was lost with
+  the answer: the host took the page, the link went before its word came back, the next hello found the host's vector
+  covering the ops — nothing pushed again, nothing noted, the bytes never sent and the dialer in sync. The other half
+  is `entry.pushed`: an entry noted and not yet answered for is asked for by NO pass (`#upload` passes it) — a pass
+  that ran while its page was on its way, or after a push that never arrived, got the host's one answer for every
+  miss, 404 `NOT_NAMED`, which is final, and dropped the upload. It turns true at the page's answer (not where the
+  answer says gaps), and for every entry of the peer once a push went WHOLE (`confirm`: every page answered, none with
+  a gap — a failed push leaves the peer `behind`, and the push that recovers it is from the vector, so the host then
+  holds every op this node had for it: what an answer lost and what a restart found on disk are confirmed there,
+  before `uploadSoon`). Never set it at hello: the handshake's push is what brings the page.
 - **What waits is the node's, and on disk.** What waits is the NODE's, not the peer's, and on disk, EVERY entry of it
   (uploads.js: a key an entry in the `uploads` kv namespace — `<digest>.<node>`, the node 20 characters of the SHA-256
   of its url, lower case; the value `{ v, url, id, name, at }`, `at` the order noted — written ONCE when the entry is

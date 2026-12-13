@@ -806,7 +806,10 @@ writer has landed them — and at the next push or hello. The wait is the host's
 the bytes taken or the 404, so nothing is asked for ever. An op pushed again (a host whose vector lacks it) is noted
 again.
 
-What waits is saved, so a restart takes it up, and there is no bound on it: the `uploads` kv namespace holds a key
+What a page names is owed the host from the moment the host may have the page: the dialer notes it, on disk,
+before it sends the push — an answer lost with the link is no entry forgotten — and asks the host for the bytes
+only once the host answered for the page, or for a later push whole. What waits is saved, so a restart takes it up,
+and there is no bound on it: the `uploads` kv namespace holds a key
 for every entry — `<digest>.<node>` → `{ v: 1, url, id, name, at }` — written once when the entry is noted and
 removed once when it goes: its bytes went up, the host refused them for good, its node was removed. The writes run
 one after another, never awaited by the push; one that fails is logged (`sync.uploads.failed`), and an entry that

@@ -1216,8 +1216,13 @@ class SyncManager extends Emitter {
   async #sendPages(peer, ops) {
     const pageSize = this.#options.pageSize ?? DEFAULT_PAGE_SIZE;
     let sent = 0;
+    let isWhole = true;
     for (let index = 0; index < ops.length; index += pageSize) {
       const page = await this.#outgoing(peer, ops.slice(index, index + pageSize));
+      // What the page names is owed the host from the moment it may have the page — noted, and on disk, BEFORE the
+      // call: an answer lost with the link is no register forgotten.
+      const noted = this.#transfers.noteUploads(peer, page);
+      if (noted.length > 0) await this.#transfers.noted();
       const answer = await peer.link.call('syncom/push', { ops: packOps(page) });
       // The host answers with the keys the page touched; merged, never replaced.
       if (answer?.vector) {
@@ -1228,11 +1233,15 @@ class SyncManager extends Emitter {
         // Ops the host could not take in order: it lacks earlier ones of
         // their streams, which this page did not carry.
         this.#storage.logger.warn({ event: 'sync.push.gaps', url: peer.node.url, gaps: answer.gaps });
+        isWhole = false;
       }
       if (Array.isArray(answer?.refused) && answer.refused.length > 0) await this.#refused(peer, answer.refused);
-      this.#transfers.noteUploads(peer, page, answer);
+      this.#transfers.pushed(peer, noted, answer);
       sent += page.length;
     }
+    // Every page answered, none with a gap: what was noted for this peer before — a push whose answer was lost, a
+    // process that ended first — names registers the host holds now.
+    if (isWhole) this.#transfers.confirm(peer);
     // The bytes of the attachments the pages named, behind them: the host names them now. A handshake's push, empty
     // or not, takes up what waits — what a transport's failure left, what a restart found on disk. On a chain of
     // their own: the push is done here, and the next one does not wait for the bytes.
