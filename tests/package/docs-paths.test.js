@@ -229,6 +229,35 @@ describe('docs paths', () => {
     assert.deepStrictEqual(missing, []);
   });
 
+  // Three places went on describing the seal of a blob as 28 bytes long after it was 1 084 (review №8, G-1): the
+  // guard on INVARIANTS.md compares titles, not what a row says. Wherever the reference or an invariant says how
+  // many bytes stand beside MAX_STORED_BYTES, it is what the constant adds to MAX_BLOB_BYTES.
+  it('should say beside MAX_STORED_BYTES the bytes the seal adds, as the constants have them', () => {
+    const { MAX_BLOB_BYTES, MAX_STORED_BYTES } = require('../../src/blobs/door.js');
+    const added = MAX_STORED_BYTES - MAX_BLOB_BYTES;
+    const BYTES = /(\d[\d  ]*\d|\d)[  ]bytes/g;
+    const AROUND = 200;
+    const files = ['INVARIANTS.md'];
+    for (const name of readdirSync(path.join(ROOT, 'docs', 'reference'))) {
+      if (name.endsWith('.md')) files.push(`docs/reference/${name}`);
+    }
+    const wrong = [];
+    let checked = 0;
+    for (const file of files) {
+      const text = readFileSync(path.join(ROOT, file), 'utf8');
+      for (let at = text.indexOf('MAX_STORED_BYTES'); at !== -1; at = text.indexOf('MAX_STORED_BYTES', at + 1)) {
+        const around = text.slice(Math.max(at - AROUND, 0), at + AROUND);
+        for (const match of around.matchAll(BYTES)) {
+          checked++;
+          const said = Number(match[1].replace(/[  ]/g, ''));
+          if (said !== added) wrong.push(`${file}: ${match[0]} beside MAX_STORED_BYTES, which adds ${added}`);
+        }
+      }
+    }
+    assert.ok(checked >= 3, `${checked} numbers checked`);
+    assert.deepStrictEqual(wrong, []);
+  });
+
   // The notes are split by folder: the root indexes every nested CLAUDE.md, and
   // none grows past what an agent reads at once (src/CLAUDE.md, the core's, is
   // the one allowed more).

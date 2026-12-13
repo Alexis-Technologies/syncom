@@ -37,7 +37,7 @@ describe('Attachments', () => {
     return storage;
   };
 
-  it("should store a blob at the cap at rest — the seal's 28 bytes are the store's to hold — and refuse one past it with BLOB_TOO_LARGE at the door", async (t2) => {
+  it("should store a blob at the cap at rest — what the seal adds is the store's to hold — and refuse one past it with BLOB_TOO_LARGE at the door", async (t2) => {
     const sealed = atRest(syncom.memoryEngine(), { key: new Uint8Array(32).fill(3) });
     const db = await syncom.createDatabase({
       engine: sealed,
