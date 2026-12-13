@@ -20,7 +20,10 @@
 // `streamed(blobs)` is the same members over a keyspace that has only the whole ones — the files engine's, a served
 // engine's: a session gathers its chunks and puts them at the commit, a read gets the blob and hands out the range,
 // so the cap stays the whole blob's (MAX_STORED_BYTES) and its memory the blob. A reader and a writer of a stream
-// ask `streamed(db.blobs)` and know one shape. Requires door.js, bounds.js and argument-errors.js only.
+// ask `streamed(db.blobs)` and know one shape. A reading is OPENED: over an object store its chunks are a response's
+// body, a connection held until the last chunk was read or the iterator returned — so whoever asked for a reading and
+// does not read it to its end lets go of it (`letGo`), on every way out. Requires door.js, bounds.js and
+// argument-errors.js only.
 
 const { ArgumentError } = require('../argument-errors.js');
 const { MAX_STORED_BYTES } = require('./door.js');
@@ -69,6 +72,18 @@ const gathered = (blobs) => {
   };
 };
 
+/**
+ * A reading nobody reads on — not begun, or left halfway: its source is told so. Never throws, and a reading read to
+ * its end or let go of already is left as it is.
+ */
+const letGo = async (chunks) => {
+  try {
+    await chunks[Symbol.asyncIterator]().return?.();
+  } catch {
+    // Nothing is held: the iterator is over, or its source is.
+  }
+};
+
 /** `blobs` with the stream members: its own where it has them, else over its whole `get` and `put`. */
 const streamed = (blobs) => {
   if (hasStreams(blobs)) return blobs;
@@ -104,4 +119,4 @@ const streamed = (blobs) => {
   return Object.freeze(view);
 };
 
-module.exports = { STREAM_METHODS, hasStreams, streamed };
+module.exports = { STREAM_METHODS, hasStreams, letGo, streamed };

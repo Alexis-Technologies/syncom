@@ -168,6 +168,15 @@ const mismatch = (digest, reason, message) =>
 const NOT_ITS_BYTES =
   "is not the bytes its digest names — an engine sealed at rest is copied through atRest(), or with blobs: 'carry'";
 
+// A reading opened and not read: its source told so, whatever it then says.
+const letGo = async (reading) => {
+  try {
+    await reading.chunks[Symbol.asyncIterator]().return?.();
+  } catch {
+    // Nothing is held.
+  }
+};
+
 const copyBlob = async (source, target, digest, check, hasher) => {
   if (typeof source.read !== 'function' || typeof target.write !== 'function') {
     const bytes = await source.get(digest);
@@ -181,7 +190,14 @@ const copyBlob = async (source, target, digest, check, hasher) => {
   }
   const reading = await source.read(digest);
   if (reading === null) return false;
-  const session = await target.write({ digest, length: reading.size });
+  let session = null;
+  try {
+    session = await target.write({ digest, length: reading.size });
+  } catch (error) {
+    // Opened for nothing: a reading is a connection held where the source is a bucket.
+    await letGo(reading);
+    throw error;
+  }
   try {
     let size = 0;
     for await (const chunk of reading.chunks) {

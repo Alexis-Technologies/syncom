@@ -324,7 +324,9 @@ const ENTRIES = [
   // (2026-12-12) (5.549 KB measured, 110 B of it). 5.55, raised by measure.
   // 5.75 with the door of a keyspace's `publication`: every digest checked, the list the digests alone (2026-12-12)
   // (5.740 KB measured, 196 B of it). 5.75, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.75 },
+  // 5.8 with `letGo` beside the stream members (code review №8, R-1; 2026-12-13) (5.789 KB measured, 43 B of it).
+  // 5.8, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.8 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -660,7 +662,10 @@ const ENTRIES = [
   // 200 with a blob's transfers in a zone of their own — src/sync/blobs/: the dialing side a class the manager
   // lends its peers to, the host's two procedures a module, each with its own requires (2026-12-13) (199.985 KB
   // measured, 424 B of it: a move, no behaviour). 200, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 200 },
+  // 200.55 with a store's readings let go of on every way out — the probe by the size, a reading opened only for
+  // bytes that go, `letGo`, one iterator a source of chunks (code review №8, R-1; 2026-12-13) (200.522 KB measured,
+  // 544 B of it, the sync block's). 200.55, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 200.55 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -911,7 +916,11 @@ const ENTRIES = [
   // delegates beside it) and host.js (`blob`, `blobPut`), cut out of manager.js, hosting.js and reads.js as they
   // were (2026-12-13) (43.073 KB measured, 454 B of it: two modules' wrappers and requires, a class's constructor).
   // 43.1, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 43.1 },
+  // 43.55 with a store's readings let go of on every way out: the upload's probe by the size and its reading opened
+  // only where the host lacks the bytes (`#uploadOne`), the host's `blob` asking the size before it reads, `drain`
+  // and a direct download's chunks as iterators that can be returned unread (code review №8, R-1; 2026-12-13)
+  // (43.512 KB measured, 447 B of it). 43.55, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 43.55 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1066,7 +1075,9 @@ const ENTRIES = [
   // measure.
   // 9.15 with every blob hashed as it is copied: the hasher rides along with `migrateStorage`'s copy (2026-12-12)
   // (9.143 KB measured, 1 050 B of it). 9.15, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 9.15 },
+  // 9.2 with a blob's reading let go of where the copy's target opens no session for it (engines/copy.js; code
+  // review №8, R-1; 2026-12-13) (9.184 KB measured, 42 B of it). 9.2, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 9.2 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

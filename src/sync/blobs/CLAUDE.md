@@ -34,6 +34,14 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   404 for every miss, so nothing is told — and by digest alone under `'any'`. `blobPut` takes bytes through the same
   door (404 `NOT_NAMED`; `allow.push`, a blobs store, `limits.bytesPerBlob` and the cap, the digest hashed over the
   bytes) and hands what it kept to `landed` — the manager uploads it on to the hosts that wait for it (`blobLanded`).
+- **A reading is opened where it is read, and let go of on every way out.** The rule is src/blobs/CLAUDE.md's; here it
+  has four places. `#uploadOne` probes with the size and opens the reading after the host's answer, in a
+  `try`/`finally` that lets go of it; `#sendBytes` lets go of the first reading before it reads the blob anew for the
+  link; `blob` holds its reading in a `try`/`finally` until the pump has it (`isHandedOn`) — a `createStream` the
+  transport refused (429) and a 413 both let go of it; `fetchBlob` lets go of the peer's stream, or of the response
+  behind its URL, whenever `keep` did not keep. A probe may carry no `size` (a whole store's): the host then refuses
+  by the stream's announced size or by the bytes, and signs no URL for it — the dialer asks for one again once it read
+  the blob.
 - **The bytes go up on a chain of their own, never on the push chain.** The dialer uploads what a page the host took
   names after the page, on the peer's chain for bytes (`noteUploads`, `uploadSoon` → `#upload`), never as a push of
   its own and never ON the push chain: `peer.sending` runs one pass at a time beside `peer.pushing`, so a gigabyte
@@ -74,29 +82,34 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   takes it, false once the transport closed or the reader let go), and an upload the link's `createStream` —
   announced, then the `blobPut` call naming it (`stream`, `size`), then the pieces (`#streamUp`) — which the probe's
   answer allows (`stream: true`: a persistent, binary connection — `streams(client)`); an empty blob is a stream of no
-  bytes like any other. AN UPLOAD IS HELD WHOLE BY NEITHER END: the dialer asks `streamed(store).read()` for the blob
-  — its size at once, which the PROBE says, so a host refuses by it (413) before a byte crosses — and pumps the
-  store's chunks into the stream, one read only when the link took the one before (`pump`); the host hands the stream
-  to `keep` (src/blobs/pipe.js: counted, hashed, written into a session of its store, committed only if it is what it
-  was said to be), a chunk read only when the one before it was stored, so a slow store holds the dialer back. What
-  `keep` answers the host maps ONCE (`answerOf` in host.js), and the map is the rule: bytes that are wrong are the
-  sender's doing and FINAL — `short`, `long`, `mismatch`, and a stream the transport failed with 400 (cut short of its
-  announced size, or past it) or 499 (its sender let go): 400 `BAD_BLOB`/`BLOB_MISMATCH` through `refuseCall`. A
-  stream that broke on its way is NO word on the bytes — 408 (this reader idle past wrpc's `streamIdleTimeout`), 413
-  (the sender too far ahead: a peer whose wrpc is older than 3.1 and does not pace), the connection — and neither is a
-  store that failed: 503 `STREAM_STALLED`/`STORE_FAILED` through `coded` (no refusal: `sync.blobPut.failed`, never
-  counted as one), which the dialer tries again (`FINAL_UPLOAD` is 400, 403, 404, 413 and stays so — a 413 from a host
-  is always a size). One told as the other dropped an upload for good, or asked for a forgery again for ever. The
-  dialer's own read failing under the pump lets go of the stream and throws THE READ'S error — the host's 400 for a
-  stream its sender cut is swallowed — so the upload is kept. The cap of one upload is the lower of
-  `limits.bytesPerBlob` and the store's `maxBytes` (MAX_BLOB_BYTES where the store keeps a blob whole), and 64 MiB
-  where the unit says NOTHING (`normalizeLimits` sets no default, the key's absence is what `blobPut` reads): a store
-  that takes gigabytes does not open a host to them unasked. The host lets go of the stream whatever it answers
-  (`terminate()` in a `finally`), which wrpc tells the dialer: its writer stops, so a refusal or bytes the host holds
-  already leave the rest unsent — syncom keeps no stop of its own. A DOWNLOAD is the same the other way: the host's
-  `blob` asks `streamed(store).read()` and pumps the store's chunks into the stream it announced, a tick on
-  (`pumpLater`: the caller attaches its reader first), a read failing under it letting go of the stream — the reader
-  hears wrpc's 499; and the dialer's `fetchBlob` hands the stream to `keep` over ITS store and answers `{ size, via
+  bytes like any other. AN UPLOAD IS HELD WHOLE BY NEITHER END: the dialer asks its store for the blob's SIZE —
+  `size()` where the keyspace streams; a store that keeps a blob whole says only that it holds it (`has`), since its
+  size is a whole read — which the PROBE says, so a host refuses by it (413) before a byte crosses; only once the host
+  answered that it lacks the bytes is a reading opened (`#uploadOne`: most probes are answered `have`, and a reading
+  opened for each was a connection left open over a bucket and a blob read whole over the files engine), and the
+  dialer pumps the store's chunks into the stream, one read only when the link took the one before (`pump`); the host
+  hands the stream to `keep` (src/blobs/pipe.js: counted, hashed, written into a session of its store, committed only
+  if it is what it was said to be), a chunk read only when the one before it was stored, so a slow store holds the
+  dialer back. What `keep` answers the host maps ONCE (`answerOf` in host.js), and the map is the rule: bytes that are
+  wrong are the sender's doing and FINAL — `short`, `long`, `mismatch`, and a stream the transport failed with 400
+  (cut short of its announced size, or past it) or 499 (its sender let go): 400 `BAD_BLOB`/`BLOB_MISMATCH` through
+  `refuseCall`. A stream that broke on its way is NO word on the bytes — 408 (this reader idle past wrpc's
+  `streamIdleTimeout`), 413 (the sender too far ahead: a peer whose wrpc is older than 3.1 and does not pace), the
+  connection — and neither is a store that failed: 503 `STREAM_STALLED`/`STORE_FAILED` through `coded` (no refusal:
+  `sync.blobPut.failed`, never counted as one), which the dialer tries again (`FINAL_UPLOAD` is 400, 403, 404, 413 and
+  stays so — a 413 from a host is always a size). One told as the other dropped an upload for good, or asked for a
+  forgery again for ever. The dialer's own read failing under the pump lets go of the stream and throws THE READ'S
+  error — the host's 400 for a stream its sender cut is swallowed — so the upload is kept. The cap of one upload is
+  the lower of `limits.bytesPerBlob` and the store's `maxBytes` (MAX_BLOB_BYTES where the store keeps a blob whole),
+  and 64 MiB where the unit says NOTHING (`normalizeLimits` sets no default, the key's absence is what `blobPut`
+  reads): a store that takes gigabytes does not open a host to them unasked. The host lets go of the stream whatever
+  it answers (`terminate()` in a `finally`), which wrpc tells the dialer: its writer stops, so a refusal or bytes the
+  host holds already leave the rest unsent — syncom keeps no stop of its own. A DOWNLOAD is the same the other way:
+  the host's `blob` — over a connection without a stream it asks the SIZE first where the keyspace tells one, and
+  refuses a blob past `MAX_INLINE_BLOB` with no reading opened — asks `streamed(store).read()` and pumps the store's
+  chunks into the stream it announced, a tick on (`pumpLater`: the caller attaches its reader first), a read failing
+  under it letting go of the stream — the reader hears wrpc's 499; and the dialer's `fetchBlob` hands the stream to
+  `keep` over ITS store and answers `{ size, via
 }`. What `keep` answers there means something else than at a host, and the map is `fetchBlob`'s: `stalled` (the
   stream broke — never `sync.blob.mismatch`) and bytes that are wrong (`short`, `long`, `mismatch`: warned) are both
   THE NEXT PEER'S TURN, while what is this node's own — its store failing (`store`, thrown as it is), a blob larger

@@ -690,7 +690,7 @@ new challenge.
 ### `blobPut`
 
 ```
-→ { digest, id, name, size }           (a probe: the size of what would come)
+→ { digest, id, name, size? }          (a probe: the size of what would come, where the caller's store tells it)
 ← { digest, have, stream }
 → { digest, id, name, stream, size }   (the bytes, as a stream of the transport's)
 → { digest, id, name, base64 }         (the bytes, where the link carries no stream)
@@ -707,9 +707,11 @@ behind the host reads them there ([Attachments](../guide/attachments#attach-on-a
 host takes them only where a live record in the caller's scopes names the digest under that name — the same door
 as `blob`'s: a record forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404
 `NOT_NAMED`, so nothing is told — and only when their SHA-256 is the digest (400 `BLOB_MISMATCH`). Without bytes
-the call is a probe: `size` says how many bytes would come, so the host refuses by it before one crosses; `have`
-says whether the host holds them, so they cross once, and `stream` whether this connection carries a binary
-stream (a persistent, binary transport). With them the host keeps them and answers `have: true` (also when it held
+the call is a probe: `size` says how many bytes would come, so the host refuses by it before one crosses — a caller
+whose store tells a blob's size only by reading it whole leaves it out (the host then refuses by the size of the
+stream it is announced, or of the bytes), and a `size` that is no size is 400 `BAD_BLOB`; `have` says whether the
+host holds them, so they cross once, and `stream` whether this connection carries a binary stream (a persistent,
+binary transport). With them the host keeps them and answers `have: true` (also when it held
 them already — before a byte is read). Kept, the bytes go on to the hosts this host pushed the entry to, the same
 way.
 

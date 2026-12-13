@@ -54,7 +54,8 @@ The S3 blobs store runs over the AWS SDK in memory (`tests/utils/fake-aws-sdk.js
 and the errors in the SDK's shapes — a ranged GetObject's 206 and `ContentRange`, `InvalidRange`, a multipart upload
 hidden until it is completed with `EntityTooSmall` for a part under 5 MiB, the upload list's markers, a copy;
 `NotImplemented` for a command it lacks, so a call the store adds is added there first; `hold()` keeps a command
-waiting, `hide()` leaves a field out of an answer, `bodies` counts the bodies let go of; `presigner` signs as the
+waiting, `hide()` leaves a field out of an answer, `bodies` counts the bodies handed out, read to their end and let go of
+before it — one that is neither is a connection still held; `presigner` signs as the
 SDK's does and `fetch` answers its URLs as the service's HTTP side would — a PUT held to its signed headers, an
 unsigned GET only under a prefix `allowPublic(bucket, prefix)` opened, as a bucket policy does — which is what the
 examples of the S3 page run on offline), and every blobs store is

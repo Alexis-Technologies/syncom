@@ -100,8 +100,10 @@ src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STOR
   is believed to be the range only where its own length is the range's, `storeFailed(…, 'response')` otherwise, a
   service that ignored the range being the alternative. The chunks are `chunksOver(body)`: an iterable with a REAL
   `return()` that cancels the body even where nothing was read of it — a generator's `return()` before its first
-  `next()` runs no `finally` — which a reader that leaves early (`for await … break`) and
-  `db.attachments.stream()` on a size mismatch both rely on.
+  `next()` runs no `finally` — and with ONE iterator, whoever asks for it and however often, so that the holder of
+  a reading lets go of it whether or not somebody else read it (src/blobs/CLAUDE.md, `letGo`): a reader that
+  leaves early (`for await … break`), `db.attachments.stream()` on a size mismatch, a host that refuses after it
+  opened the reading and a dialer whose probe was answered `have` all rely on it.
 - **A URL is signed by the application's presigner, and a PUT is held to its body by HEADERS.** `presigner` is
   `getSignedUrl` of `@aws-sdk/s3-request-presigner`, handed in as the client is: nothing under `src/` signs. The
   presigner moves every `x-amz-*` header into the query unless told not to, and a checksum in the query is a note

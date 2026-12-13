@@ -32,13 +32,16 @@ const release = (iterator) => Promise.resolve(iterator.return?.()).then(NOOP, NO
 const keep = async (blobs, chunks, { digest, length, before } = {}) => {
   const store = streamed(blobs);
   const limit = length === undefined ? store.maxBytes : Math.min(length, store.maxBytes);
+  // The stream's iterator first: it is what is let go of where no session opens — a source handed in is a source
+  // held (a response's body, a link's stream) whether or not a chunk of it was asked for.
+  const iterator = (chunks[Symbol.asyncIterator] ?? chunks[Symbol.iterator]).call(chunks);
   let session = null;
   try {
     session = await store.write({ digest, length });
   } catch (error) {
+    await release(iterator);
     return { outcome: 'store', size: 0, error };
   }
-  const iterator = (chunks[Symbol.asyncIterator] ?? chunks[Symbol.iterator]).call(chunks);
   const hasher = createHasher();
   let size = 0;
   // Every way out but the commit: the stream let go of, the session gone.

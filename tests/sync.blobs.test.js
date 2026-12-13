@@ -18,6 +18,8 @@ const { hashBytes } = require('../src/crypto/digest.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { pattern } = require('./suites/blobs.js');
+const { s3Blobs } = require('../src/s3/s3.js');
+const { createFakeS3 } = require('./utils/fake-aws-sdk.js');
 
 const MIB = 1024 * 1024;
 let n = 0;
@@ -97,6 +99,205 @@ const recording = () => {
   };
   return { store, seen, inner };
 };
+
+// A store whose readings are tracked as an object store's bodies are — a response's body is a connection held until
+// its last chunk was read or its iterator returned — over a store in memory: `opened`, and of those `released` (read
+// to the end, or let go of). `gets` counts the whole reads.
+const tracking = ({ whole = false } = {}) => {
+  const inner = memoryBlobs();
+  const seen = { opened: 0, released: 0, gets: 0, sizes: 0 };
+  const tracked = (reading) => {
+    seen.opened++;
+    let isOver = false;
+    const over = () => {
+      if (!isOver) seen.released++;
+      isOver = true;
+    };
+    let iterator = null;
+    const taken = () => {
+      const source = reading.chunks[Symbol.asyncIterator]();
+      return {
+        async next() {
+          const step = await source.next();
+          if (step.done) over();
+          return step;
+        },
+        async return() {
+          over();
+          await source.return?.();
+          return { done: true, value: undefined };
+        },
+      };
+    };
+    return { size: reading.size, chunks: { [Symbol.asyncIterator]: () => (iterator ??= taken()) } };
+  };
+  const store = {
+    name: 'tracking',
+    remove: (path) => inner.remove(path),
+    async open(path) {
+      const blobs = await inner.open(path);
+      const kept = {
+        async get(digest) {
+          seen.gets++;
+          return blobs.get(digest);
+        },
+        has: (digest) => blobs.has(digest),
+        list: () => blobs.list(),
+        put: (digest, bytes) => blobs.put(digest, bytes),
+        remove: (digest) => blobs.remove(digest),
+      };
+      // A store that keeps a blob whole has the five members alone.
+      if (whole) return kept;
+      return {
+        ...kept,
+        maxBytes: blobs.maxBytes,
+        async size(digest) {
+          seen.sizes++;
+          return blobs.size(digest);
+        },
+        async read(digest, range) {
+          const reading = await blobs.read(digest, range);
+          return reading === null ? null : tracked(reading);
+        },
+        write: (options) => blobs.write(options),
+        collect: (options) => blobs.collect(options),
+      };
+    },
+  };
+  return { store, seen };
+};
+// A node that dials `host`, with the errors its sync reported.
+const dialHost = async (t, engine, host, unit = {}) => {
+  const reported = [];
+  const dialer = await open(t, engine, {
+    sync: {
+      connect: () => new MemoryLink(host.sync.unit({ access: 'public', ...unit }), { streams: true }),
+      autoStart: false,
+    },
+  });
+  dialer.sync.on('error', (error) => reported.push(error));
+  await dialer.sync.addNode({ url: 'mem://host' });
+  await dialer.sync.start();
+  await dialer.sync.awaitInitialReplication();
+  return { dialer, reported };
+};
+
+describe('a reading of a store is opened where it is read, and let go of on every way out', () => {
+  it('should refuse a blob past one message over a connection without a stream before it opens a reading', async (t) => {
+    const side = tracking();
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), side.store));
+    const id = await host.insert({ title: 'a film' });
+    const large = await host.attachments.put(id, 'film.bin', pattern(5 * MIB));
+    const small = await host.attachments.put(id, 'note.txt', pattern(1000));
+    const link = new MemoryLink(host.sync.unit({ access: 'public' }));
+    await link.call('syncom/hello', { node: 'reader', version: 1 });
+    side.seen.opened = 0;
+    for (let i = 0; i < 20; i++) {
+      await assert.rejects(link.call('syncom/blob', { digest: large.digest, id, name: 'film.bin' }), {
+        code: 413,
+        reason: 'NEEDS_STREAM',
+      });
+    }
+    assert.deepStrictEqual([side.seen.opened, side.seen.released], [0, 0], 'refused by the size, no reading opened');
+    // One that fits is read to its end.
+    const answer = await link.call('syncom/blob', { digest: small.digest, id, name: 'note.txt' });
+    assert.strictEqual(answer.size, 1000);
+    assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
+    // A blob that is not there is the one 404, with the size asked and no reading opened.
+    await host[DB].blobs.remove(large.digest);
+    await assert.rejects(link.call('syncom/blob', { digest: large.digest, id, name: 'film.bin' }), { code: 404 });
+    assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
+  });
+
+  it('should let go of the reading where the transport refuses the stream it would be written to', async (t) => {
+    const side = tracking();
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), side.store));
+    const id = await host.insert({ title: 'a film' });
+    const entry = await host.attachments.put(id, 'film.bin', pattern(2 * MIB));
+    const link = new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true });
+    await link.call('syncom/hello', { node: 'reader', version: 1 });
+    // wrpc refuses a stream past a connection's count of them (429).
+    link.client.createStream = () => {
+      throw Object.assign(new Error('Too many streams'), { code: 429 });
+    };
+    side.seen.opened = 0;
+    await assert.rejects(link.call('syncom/blob', { digest: entry.digest, id, name: 'film.bin' }), { code: 429 });
+    assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
+  });
+
+  it('should probe with the size alone and open no reading where the host holds the bytes or refuses them', async (t) => {
+    const host = await open(t, syncom.memoryEngine());
+    const side = tracking();
+    const { dialer, reported } = await dialHost(t, blobsEngine(syncom.memoryEngine(), side.store), host);
+    const digests = [];
+    for (let i = 0; i < 5; i++) {
+      const bytes = pattern(64 * 1024, i + 1);
+      // The host holds them already: another node sent them.
+      await host[DB].blobs.put(await hashBytes(bytes), bytes);
+      const id = await dialer.insert({ title: `record ${i}` });
+      digests.push((await dialer.attachments.put(id, 'f', bytes)).digest);
+    }
+    await dialer.sync.awaitInSync();
+    await waitUntil(() => side.seen.sizes >= 5);
+    assert.deepStrictEqual([side.seen.opened, side.seen.released, reported.length], [0, 0, 0]);
+    // A host that takes no blob that large says so by the probe's size: no reading either.
+    const strict = await open(t, syncom.memoryEngine());
+    const other = tracking();
+    const second = await dialHost(t, blobsEngine(syncom.memoryEngine(), other.store), strict, {
+      limits: { bytesPerBlob: 1024 },
+    });
+    const id = await second.dialer.insert({ title: 'too large for that host' });
+    await second.dialer.attachments.put(id, 'f', pattern(64 * 1024));
+    await waitUntil(() => second.reported.length === 1);
+    assert.deepStrictEqual(
+      [second.reported[0].code, second.reported[0].cause.code],
+      ['ALX_ERR_BLOB_UPLOAD_FAILED', 413],
+    );
+    assert.deepStrictEqual([other.seen.opened, other.seen.released], [0, 0]);
+  });
+
+  it('should read a blob whole only once the host said it lacks it, over a store that keeps a blob whole', async (t) => {
+    const host = await open(t, syncom.memoryEngine());
+    const side = tracking({ whole: true });
+    const { dialer } = await dialHost(t, blobsEngine(syncom.memoryEngine(), side.store), host);
+    for (let i = 0; i < 5; i++) {
+      const bytes = pattern(MIB, i + 1);
+      await host[DB].blobs.put(await hashBytes(bytes), bytes);
+      const id = await dialer.insert({ title: `record ${i}` });
+      await dialer.attachments.put(id, 'f', bytes);
+    }
+    await dialer.sync.awaitInSync();
+    assert.strictEqual(side.seen.gets, 0, 'five probes answered "have", and no blob read to send them');
+    // One the host lacks is read once, and sent.
+    const id = await dialer.insert({ title: 'new' });
+    const entry = await dialer.attachments.put(id, 'f', pattern(MIB, 9));
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+    assert.strictEqual(side.seen.gets, 1);
+  });
+
+  it('should leave no body of a bucket open after a refusal, a probe the host answers "have" and an upload', async (t) => {
+    const fake = createFakeS3();
+    const bucket = s3Blobs({ client: fake.client, sdk: fake.sdk, bucket: 'bucket' });
+    const host = await open(t, syncom.memoryEngine());
+    const { dialer } = await dialHost(t, blobsEngine(syncom.memoryEngine(), bucket), host);
+    const held = pattern(64 * 1024, 1);
+    await host[DB].blobs.put(await hashBytes(held), held);
+    const id = await dialer.insert({ title: 'two files' });
+    await dialer.attachments.put(id, 'held', held);
+    const sent = await dialer.attachments.put(id, 'sent', pattern(64 * 1024, 2));
+    await waitUntil(() => host[DB].blobs.has(sent.digest));
+    await dialer.sync.awaitInSync();
+    // One body opened — the upload's — and read to its end; the probe of the blob the host held opened none.
+    assert.deepStrictEqual(fake.bodies, { opened: 1, ended: 1, released: 0 });
+    // The dialer as a host of its own, over a connection without a stream: 413 opens no body.
+    const large = await dialer.attachments.put(id, 'large', pattern(5 * MIB, 3));
+    const link = new MemoryLink(dialer.sync.unit({ access: 'public' }));
+    await link.call('syncom/hello', { node: 'reader', version: 1 });
+    const opened = fake.bodies.opened;
+    await assert.rejects(link.call('syncom/blob', { digest: large.digest, id, name: 'large' }), { code: 413 });
+    assert.strictEqual(fake.bodies.opened, opened);
+  });
+});
 
 describe('a blob’s bytes between a node and its host', () => {
   it('should write a peer’s stream into a session of the host’s store as it comes, and read the dialer’s store a part at a time: neither end holds the blob', async (t) => {

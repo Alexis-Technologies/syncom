@@ -68,9 +68,47 @@ const pumpLater = (stream, chunks, onError) => {
   });
 };
 
-/** A readable of the transport's as chunks of bytes, as they come: a text chunk is its UTF-8. */
-const drain = async function* drain(readable) {
-  for await (const chunk of readable) yield typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
+const END = Object.freeze({ done: true, value: undefined });
+
+/**
+ * A readable of the transport's as chunks of bytes, as they come: a text chunk is its UTF-8. ONE iterator, whoever
+ * asks for it, and its `return()` lets go of the readable whether or not a chunk was read: the readable's own
+ * iterator is a generator, which hears nothing of a return that comes before its first `next()` — so the readable
+ * is told itself (`terminate`), and a stream nobody reads does not hold its sender until the transport gives up.
+ */
+const drain = (readable) => {
+  let iterator = null;
+  const taken = () => {
+    const source = readable[Symbol.asyncIterator]();
+    let isOver = false;
+    return {
+      async next() {
+        let step = null;
+        try {
+          step = await source.next();
+        } catch (error) {
+          isOver = true;
+          throw error;
+        }
+        if (step.done) isOver = true;
+        if (step.done || typeof step.value !== 'string') return step;
+        return { done: false, value: encoder.encode(step.value) };
+      },
+      async return() {
+        if (isOver) return END;
+        isOver = true;
+        await source.return?.();
+        await readable.terminate?.();
+        return END;
+      },
+    };
+  };
+  return {
+    [Symbol.asyncIterator]() {
+      iterator ??= taken();
+      return iterator;
+    },
+  };
 };
 
 /**

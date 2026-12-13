@@ -20,7 +20,7 @@ const { toBase64, fromBase64 } = require('../../crypto/pem.js');
 const { createHasher } = require('../../crypto/hasher.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
 const { responseOf } = require('../../blobs/response.js');
-const { streamed } = require('../../blobs/stream.js');
+const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
 const { keep } = require('../../blobs/pipe.js');
 
 // An attachment's bytes (`syncom/blob { digest, id, name }`): a wrpc stream of the bytes where the transport carries
@@ -200,27 +200,45 @@ const blob = (host) => async (context, args) => {
     const signed = await signedBlob(host, digest);
     if (signed !== null) return signed;
   }
+  const view = store === undefined ? null : streamed(store);
+  const client = context?.client;
+  const canStream = streams(client);
+  const tooLong = (size) => {
+    const message = `A blob of ${size} bytes is served over a binary stream alone`;
+    return refuseCall(host, 'blob', message, 413, 'NEEDS_STREAM', state.node);
+  };
+  // No stream on this connection: the answer is one message, within what one message should be. Where the keyspace
+  // tells a blob's size without its bytes it is asked FIRST, and a blob past that is refused with no reading opened:
+  // over a bucket a reading is a connection held, and a peer on a text transport asked for them at will.
+  if (view !== null && !canStream && hasStreams(store)) {
+    const size = await view.size(digest);
+    if (size === null) throw notFound();
+    if (size > MAX_INLINE_BLOB) throw tooLong(size);
+  }
   // The blob as a reading: its size at once, its bytes as they are asked for — a part at a time where the store
   // keeps it in parts, so a host serves a blob it never holds whole.
-  const reading = store === undefined ? null : await streamed(store).read(digest);
+  const reading = view === null ? null : await view.read(digest);
   if (reading === null) throw notFound();
   const { size } = reading;
-  const client = context?.client;
-  if (streams(client)) {
+  // The reading is the pump's once it is handed on; on every other way out it is let go of here.
+  let isHandedOn = false;
+  try {
+    if (canStream) {
+      const stream = client.createStream('syncom/blob', size);
+      // The opening packet is out; a piece written in this tick would race the caller's chance to attach a
+      // consumer. A part is read only when the transport took the one before: a slow reader holds the reads back.
+      pumpLater(stream, reading.chunks, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
+      isHandedOn = true;
+      host.otel.recordBlob('served', 'ok', size);
+      return { id: stream.id, size, digest };
+    }
+    if (size > MAX_INLINE_BLOB) throw tooLong(size);
+    const bytes = await collect(reading.chunks, size);
     host.otel.recordBlob('served', 'ok', size);
-    const stream = client.createStream('syncom/blob', size);
-    // The opening packet is out; a piece written in this tick would race the caller's chance to attach a consumer.
-    // A part is read only when the transport took the one before: a slow reader holds the store's reads back.
-    pumpLater(stream, reading.chunks, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
-    return { id: stream.id, size, digest };
+    return { digest, size, base64: toBase64(bytes) };
+  } finally {
+    if (!isHandedOn) await letGo(reading.chunks);
   }
-  // No stream on this connection: the bytes in the answer itself, one message — within what one message should be.
-  if (size > MAX_INLINE_BLOB) {
-    const message = `A blob of ${size} bytes is served over a binary stream alone`;
-    throw refuseCall(host, 'blob', message, 413, 'NEEDS_STREAM', state.node);
-  }
-  host.otel.recordBlob('served', 'ok', size);
-  return { digest, size, base64: toBase64(await collect(reading.chunks, size)) };
 };
 
 // What became of the bytes a peer sent (`keep`, src/blobs/pipe.js), as this host answers it: `[message, code,
@@ -241,13 +259,14 @@ const answerOf = (kept) => {
   return ['This host could not store the bytes: send them again', 503, 'STORE_FAILED'];
 };
 
-// Whether a `blobPut` is one of its forms: a probe (the size alone, `direct` where a URL is asked for), the word
-// that the bytes went to a URL (`done`, with the size), a stream of that size, or base64.
+// Whether a `blobPut` is one of its forms: a probe (with the size where the dialer's store tells one without the
+// bytes — a URL is signed for a size, so `direct` asks for one only beside it), the word that the bytes went to a URL
+// (`done`, with the size), a stream of that size, or base64.
 const isShaped = ({ base64, stream, size, done }, client) => {
   const isSized = Number.isSafeInteger(size) && size >= 0;
   if (done !== undefined) return done === true && isSized && stream === undefined && base64 === undefined;
   if (stream !== undefined) return base64 === undefined && typeof stream === 'string' && isSized && streams(client);
-  if (base64 === undefined) return isSized;
+  if (base64 === undefined) return size === undefined || isSized;
   return typeof base64 === 'string' && (size === undefined || isSized);
 };
 
@@ -370,7 +389,8 @@ const blobPut = (host) => async (context, args) => {
     if (await store.has(digest)) return { digest, have: true };
     if (!isStreamed && base64 === undefined) {
       const probe = { digest, have: false, stream: streams(client) };
-      const put = canSign && args.direct === true ? await signedPut(host, store, digest, size) : undefined;
+      const isUrlAsked = canSign && args.direct === true && size !== undefined;
+      const put = isUrlAsked ? await signedPut(host, store, digest, size) : undefined;
       if (put !== undefined) probe.put = put;
       return probe;
     }

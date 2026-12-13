@@ -874,16 +874,18 @@ describe('the blobs store over S3 as a stream', () => {
       break;
     }
     await settled();
-    assert.deepStrictEqual(fake.bodies, { opened: 1, released: 1 });
+    assert.deepStrictEqual(fake.bodies, { opened: 1, ended: 0, released: 1 });
     // A reading nobody reads, let go of by its iterator's return.
     const unread = await blobs.read(A, { start: 10 });
     await unread.chunks[Symbol.asyncIterator]().return();
+    // The body has one iterator: let go of again, by whoever else holds the reading, nothing more happens.
+    await unread.chunks[Symbol.asyncIterator]().return();
     await settled();
-    assert.deepStrictEqual(fake.bodies, { opened: 2, released: 2 });
+    assert.deepStrictEqual(fake.bodies, { opened: 2, ended: 0, released: 2 });
     // Read to its end, a body is let go of by nobody.
     assert.strictEqual((await readOf(await blobs.read(A))).length, 50_000);
     await settled();
-    assert.deepStrictEqual(fake.bodies, { opened: 3, released: 2 });
+    assert.deepStrictEqual(fake.bodies, { opened: 3, ended: 1, released: 2 });
     // A body that breaks on its way: the store's failure, at the chunk it broke under.
     const { send } = fake.client;
     fake.client.send = async (command) => {

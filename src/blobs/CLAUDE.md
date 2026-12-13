@@ -20,9 +20,9 @@ src/blobs/engine.js       blobsEngine(engine, store): the engine contract with `
                           argument-errors.js only
 src/blobs/memory.js       memoryBlobs(): the store in memory, heads and parts in Maps a path, the stream members over chunked.js;
                           `paths`, `size(path)` — requires chunked.js only
-src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams), and
-                          streamed(blobs): the same members over a keyspace that has the whole ones alone — requires door.js,
-                          bounds.js and argument-errors.js only
+src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams),
+                          streamed(blobs): the same members over a keyspace that has the whole ones alone, and letGo(chunks): a
+                          reading nobody reads on, its source told so — requires door.js, bounds.js and argument-errors.js only
 src/blobs/bounds.js       what every keyspace that streams answers with: a read's range as a slice's bounds (rangeOf), a blob past
                           the cap (tooLarge), a session that is over (sessionOver) — requires argument-errors.js only
 src/blobs/chunked.js      chunkedBlobs(medium, { maxBytes }): a keyspace that streams over a medium of heads and parts (nine members) —
@@ -95,6 +95,17 @@ src/blobs/response.js     responseOf(entry): what a URL to an attachment says of
   NOTHING until its commit — not to `has`, `list`, `read`, `size` or `get` — and an abort leaves nothing: a host
   serves a blob by `has`, and a half of one served would be bytes that hash to nothing. A read's range is a slice's
   bounds and never fails for being past the end; the size it tells is the whole blob's.
+- **A reading is opened, so whoever does not read it to its end lets go of it.** Over a bucket a reading's chunks
+  are a response's body: a connection of the client's pool, held until the last chunk was read or the iterator
+  returned — fifty of them left open stopped a host's every request to its store (the SDK's pool, measured). So a
+  reading is asked for where its bytes are wanted and nowhere to learn a size (`size()` says it where the keyspace
+  streams; over a whole store `has()` says the blob is there, and its size is a whole read), and every way out that
+  does not read it to its end calls `letGo(reading.chunks)` (./stream.js: never throws, and does nothing to a
+  reading that is over) — in a `finally`, not on the paths somebody thought of. A source of chunks keeps ONE
+  iterator and makes it no generator, whose `return()` before its first `next()` runs nothing: `chunksOver`
+  (src/s3/store.js), `drain` (src/sync/chunks.js), a direct download's chunks (src/sync/blobs/direct.js). `keep`
+  takes its stream's iterator before it opens a session and returns it where none opens; a wrapper laid over the
+  chunks (a counter of bytes) may never have begun, so its caller lets go of what it wraps too.
 - **A blob's parts lie under an id of their own, and time keeps a commit and `collect` apart.** In `chunkedBlobs` a
   session writes parts no head names — that is all that hides it — and its commit is ONE head laid
   (`medium.putHead`: whole in the medium, never over another head; the first commit of a digest wins and the

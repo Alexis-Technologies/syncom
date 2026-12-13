@@ -111,24 +111,53 @@ const asked = async (fetcher, url, init, watch) => {
   }
 };
 
-// The chunks of a response's body, the request given up where they stop coming; left early, the body is let go of.
-const chunksOf = async function* chunksOf(response, watch) {
-  const reader = response.body.getReader();
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      watch.moved();
-      yield value;
-    }
-  } catch (error) {
-    throw error?.code === 'ALX_ERR_DIRECT_FAILED'
-      ? error
-      : failed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
-  } finally {
-    watch.over();
-    await reader.cancel().catch(() => {});
-  }
+const END = Object.freeze({ done: true, value: undefined });
+
+// The chunks of a response's body, the request given up where they stop coming. ONE iterator, whoever asks for it,
+// and no generator — whose return before its first `next()` would say nothing to the body: left early, or never
+// begun, the body is let go of and the timer cleared, once.
+const chunksOf = (response, watch) => {
+  let iterator = null;
+  const taken = () => {
+    const reader = response.body.getReader();
+    let isOver = false;
+    const over = async () => {
+      if (isOver) return;
+      isOver = true;
+      watch.over();
+      await reader.cancel().catch(() => {});
+    };
+    return {
+      async next() {
+        if (isOver) return END;
+        let step = null;
+        try {
+          step = await reader.read();
+        } catch (error) {
+          await over();
+          throw error?.code === 'ALX_ERR_DIRECT_FAILED'
+            ? error
+            : failed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
+        }
+        if (step.done) {
+          await over();
+          return END;
+        }
+        watch.moved();
+        return { done: false, value: step.value };
+      },
+      async return() {
+        await over();
+        return END;
+      },
+    };
+  };
+  return {
+    [Symbol.asyncIterator]() {
+      iterator ??= taken();
+      return iterator;
+    },
+  };
 };
 
 /**

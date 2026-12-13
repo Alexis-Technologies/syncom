@@ -70,8 +70,9 @@ const createFakeS3 = (options = {}) => {
     flying.set(name, new Map());
   }
   const sent = [];
-  // The bodies handed out: how many, and how many of them were let go of before their end.
-  const bodies = { opened: 0, released: 0 };
+  // The bodies handed out: how many, how many of them were read to their end, and how many let go of before it. A
+  // body that is neither is a connection still held: `opened - ended - released`.
+  const bodies = { opened: 0, ended: 0, released: 0 };
   let failure = null;
   let held2 = null;
   let announced = null;
@@ -112,14 +113,16 @@ const createFakeS3 = (options = {}) => {
     if (body === 'node') {
       const readable = Readable.from(chunks, { objectMode: false });
       readable.once('close', () => {
-        if (!readable.readableEnded) bodies.released++;
+        if (readable.readableEnded) bodies.ended++;
+        else bodies.released++;
       });
       return readable;
     }
     return new ReadableStream({
       pull(controller) {
-        if (chunks.length === 0) controller.close();
-        else controller.enqueue(chunks.shift());
+        if (chunks.length > 0) return void controller.enqueue(chunks.shift());
+        bodies.ended++;
+        controller.close();
       },
       cancel() {
         bodies.released++;
@@ -417,7 +420,7 @@ const createFakeS3 = (options = {}) => {
     uploads: (bucket = 'bucket') => flying.get(bucket),
     /** Every command sent, in order: `{ command, input }`. */
     sent,
-    /** The bodies handed out and those let go of before their end: `{ opened, released }`. */
+    /** The bodies handed out, those read to their end and those let go of before it: `{ opened, ended, released }`. */
     bodies,
     /** `wait(command, input)` answers a promise the command waits for before it is handled; null takes it away. */
     hold(wait) {

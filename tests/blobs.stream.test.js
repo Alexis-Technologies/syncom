@@ -7,7 +7,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { streamed, hasStreams } = require('../src/blobs/stream.js');
+const { streamed, hasStreams, letGo } = require('../src/blobs/stream.js');
 const { rangeOf } = require('../src/blobs/bounds.js');
 const { keep } = require('../src/blobs/pipe.js');
 const { MAX_STORED_BYTES } = require('../src/blobs/door.js');
@@ -130,7 +130,52 @@ describe('the stream members of a blobs keyspace', () => {
   });
 });
 
+describe('letGo(): a reading nobody reads on', () => {
+  it('should return the reading’s iterator, whether or not a chunk was read, and never throw', async () => {
+    const view = streamed(await whole());
+    await view.put(DIGEST, BYTES);
+    // A reading not begun, one left halfway, one read to its end: each let go of, and again.
+    const unread = await view.read(DIGEST);
+    await letGo(unread.chunks);
+    const halfway = await view.read(DIGEST);
+    const iterator = halfway.chunks[Symbol.asyncIterator]();
+    await iterator.next();
+    await letGo(halfway.chunks);
+    await letGo(halfway.chunks);
+    // What is no reading at all, or one whose source throws at the ask or at its return: nothing is thrown.
+    await letGo(undefined);
+    await letGo({});
+    await letGo({ [Symbol.asyncIterator]: () => ({ return: async () => Promise.reject(new Error('gone')) }) });
+    await letGo({
+      [Symbol.asyncIterator]() {
+        throw new TypeError('locked');
+      },
+    });
+  });
+});
+
 describe('keep(): a stream into a keyspace, kept only if it is what it was said to be', () => {
+  it('should let go of the stream where the keyspace opens no session: a source handed in is a source held', async () => {
+    let returned = 0;
+    let asked = 0;
+    const held = {
+      [Symbol.asyncIterator]: () => ({
+        async next() {
+          asked++;
+          return { done: true, value: undefined };
+        },
+        async return() {
+          returned++;
+          return { done: true, value: undefined };
+        },
+      }),
+    };
+    const away = { ...streamed(await whole()), write: async () => Promise.reject(new Error('the store is away')) };
+    const kept = await keep(away, held, { digest: DIGEST, length: 6 });
+    assert.deepStrictEqual([kept.outcome, kept.size, kept.error.message], ['store', 0, 'the store is away']);
+    assert.deepStrictEqual([asked, returned], [0, 1], 'not a chunk asked for, and the source told so');
+  });
+
   it('should keep a stream under its digest: the one given, or the one its bytes have', async () => {
     const blobs = streamed(await whole());
     const given = source(PARTS);

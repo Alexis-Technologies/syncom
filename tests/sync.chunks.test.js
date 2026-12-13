@@ -121,6 +121,50 @@ describe('a blob over a stream', () => {
     assert.deepStrictEqual(seen, [1]);
   });
 
+  it('should let go in drain of a readable that was never read, or was left halfway: its iterator returned and the readable told', async () => {
+    // A readable as a transport's: its iterator a generator, which hears nothing of a return before its first next.
+    const transport = (chunks) => {
+      const seen = { terminated: 0, finished: 0 };
+      return {
+        seen,
+        terminate() {
+          seen.terminated++;
+        },
+        async *[Symbol.asyncIterator]() {
+          try {
+            yield* chunks;
+          } finally {
+            seen.finished++;
+          }
+        },
+      };
+    };
+    const unread = transport([Uint8Array.of(1), Uint8Array.of(2)]);
+    const drained = drain(unread);
+    // One iterator, whoever asks: let go of by one holder, the other's is over too.
+    assert.strictEqual(drained[Symbol.asyncIterator](), drained[Symbol.asyncIterator]());
+    await drained[Symbol.asyncIterator]().return();
+    assert.deepStrictEqual(
+      unread.seen,
+      { terminated: 1, finished: 0 },
+      'the generator never began: the readable is told',
+    );
+    await drained[Symbol.asyncIterator]().return();
+    assert.strictEqual(unread.seen.terminated, 1, 'once');
+    const halfway = transport([Uint8Array.of(1), Uint8Array.of(2)]);
+    for await (const chunk of drain(halfway)) {
+      assert.strictEqual(chunk.length, 1);
+      break;
+    }
+    assert.deepStrictEqual(halfway.seen, { terminated: 1, finished: 1 });
+    // Read to its end, a readable is let go of by nobody.
+    const whole = transport([Uint8Array.of(1)]);
+    const all = drain(whole);
+    for await (const chunk of all) assert.strictEqual(chunk.length, 1);
+    await all[Symbol.asyncIterator]().return();
+    assert.deepStrictEqual(whole.seen, { terminated: 0, finished: 1 });
+  });
+
   it('should read in collect the size announced and no further: short as it is, long as null', async () => {
     const source = async function* source(chunks, seen) {
       for (const chunk of chunks) {

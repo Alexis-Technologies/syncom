@@ -371,6 +371,55 @@ describe('a database copied between engines', () => {
     assert.strictEqual((await migrateStorage({ from: inner, to: moved, path: 'p', blobs: 'carry' })).blobs, 1);
   });
 
+  it('should let go of a blob’s reading where the target opens no session for it: a reading is a connection held', async () => {
+    const from = memoryEngine();
+    const a = await createDatabase({ ...base, path: 'p', engine: from });
+    await a.insert({ title: 'a record' });
+    await a.close();
+    const source = await from.open('p');
+    const bytes = new Uint8Array(3000).fill(5);
+    const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+    await source.blobs.put(digest, bytes);
+    // A source whose readings say whether they were let go of, a target that opens no session.
+    const seen = { opened: 0, returned: 0 };
+    const tracked = {
+      name: from.name,
+      capabilities: from.capabilities,
+      remove: (dir) => from.remove(dir),
+      open: async (dir, options) => {
+        const opened = await from.open(dir, options);
+        const read = async (key, range) => {
+          const reading = await opened.blobs.read(key, range);
+          seen.opened++;
+          const chunks = {
+            [Symbol.asyncIterator]: () => ({
+              next: async () => ({ done: true, value: undefined }),
+              async return() {
+                seen.returned++;
+                return { done: true, value: undefined };
+              },
+            }),
+          };
+          return { size: reading.size, chunks };
+        };
+        return { ...opened, blobs: { ...opened.blobs, read } };
+      },
+    };
+    const plain = memoryEngine();
+    const away = {
+      name: plain.name,
+      capabilities: plain.capabilities,
+      remove: (dir) => plain.remove(dir),
+      open: async (dir, options) => {
+        const opened = await plain.open(dir, options);
+        const write = async () => Promise.reject(new Error('the target is away'));
+        return { ...opened, blobs: { ...opened.blobs, write } };
+      },
+    };
+    await assert.rejects(copyEngine(tracked, away, { path: 'p' }), { message: 'the target is away' });
+    assert.deepStrictEqual(seen, { opened: 1, returned: 1 });
+  });
+
   it('should commit no blob whose read ended short of its size, abort its session, and stop at the chunk after a lease was lost', async () => {
     const MIB = 1024 * 1024;
     const from = memoryEngine();

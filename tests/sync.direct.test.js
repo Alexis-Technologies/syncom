@@ -150,6 +150,23 @@ describe('a direct transfer', () => {
     const got = await directGet(options, await signed());
     assert.strictEqual(got.size, bytes.length);
     assert.strictEqual(sha(await whole(got.chunks)), digest);
+    // A download nobody reads is let go of — the body cancelled, the timer cleared — whether or not a chunk was
+    // asked for, by whoever holds the reading: its chunks have one iterator.
+    const cancelled = [];
+    const answered = async () => {
+      const body = new ReadableStream({
+        pull: (controller) => controller.enqueue(new Uint8Array(1000)),
+        cancel: () => void cancelled.push('cancelled'),
+      });
+      return new Response(body, { status: 200 });
+    };
+    const lone = dialerDirect({ fetch: answered, timeout: 60_000 });
+    const unread = await directGet(lone, { url: 'https://bucket.example/blob', size: 1000 });
+    assert.strictEqual(unread.chunks[Symbol.asyncIterator](), unread.chunks[Symbol.asyncIterator]());
+    await unread.chunks[Symbol.asyncIterator]().return();
+    await unread.chunks[Symbol.asyncIterator]().return();
+    assert.deepStrictEqual(cancelled, ['cancelled']);
+    assert.deepStrictEqual(await unread.chunks[Symbol.asyncIterator]().next(), { done: true, value: undefined });
     const { url } = await signed();
     for (const bad of [
       url.replace('127.0.0.1', 'localhost'),

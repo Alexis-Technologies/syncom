@@ -957,9 +957,11 @@ describe('Attachments', () => {
     assert.deepStrictEqual(await put({ digest, id, name: 'f', size }), { digest, have: false, stream: false });
     await assert.rejects(put({ digest: 'xyz', id, name: 'f', size }), { code: 400, reason: 'BAD_DIGEST' });
     await assert.rejects(put({ digest, id, name: 'f', base64: 7 }), { code: 400, reason: 'BAD_BLOB' });
-    // A probe says the size of what would come, so a host refuses by it before a byte crosses; one that says
-    // none, or none that is a size, is no probe.
-    for (const none of [undefined, -1, 1.5, '9', null]) {
+    // A probe says the size of what would come where the dialer's store tells one without the bytes, so a host
+    // refuses by it before a byte crosses. One that says none is a probe all the same — a store that keeps a blob
+    // whole would read it whole to say — and one that says what is no size is no probe.
+    assert.deepStrictEqual(await put({ digest, id, name: 'f' }), { digest, have: false, stream: false });
+    for (const none of [-1, 1.5, '9', null]) {
       await assert.rejects(put({ digest, id, name: 'f', size: none }), { code: 400, reason: 'BAD_BLOB' });
     }
     await assert.rejects(put({ digest, id, name: 'f', size, base64: toBase64(bytes).slice(0, 4), stream: 's1' }), {

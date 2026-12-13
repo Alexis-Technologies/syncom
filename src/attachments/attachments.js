@@ -35,7 +35,7 @@
 
 const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { isDigest, checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');
-const { streamed } = require('../blobs/stream.js');
+const { letGo, streamed } = require('../blobs/stream.js');
 const { rangeOf } = require('../blobs/bounds.js');
 const { keep } = require('../blobs/pipe.js');
 const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
@@ -108,9 +108,6 @@ const unlessAborted = (work, signal) => {
       .finally(() => signal.removeEventListener('abort', onAbort));
   });
 };
-
-// A reading nobody reads: its source told so (an object store's response body is a connection held).
-const letGo = (chunks) => Promise.resolve(chunks[Symbol.asyncIterator]().return?.()).catch(() => {});
 
 // Chunks as one Uint8Array of `total` bytes.
 const joined = (chunks, total) => {

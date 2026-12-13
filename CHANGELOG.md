@@ -2116,6 +2116,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A reading of a blobs store is let go of on every way out, and none is opened to learn a size (code review №8,
+  R-1 and P-1).** Over a bucket a reading is a `GetObject` whose body holds a connection of the client's pool until
+  it is read to its end or its iterator returns. Three paths opened one and left it: a host's `blob` that refused a
+  blob past 4 MiB over a connection without a stream (413 `NEEDS_STREAM`) or whose transport refused the stream
+  (429); a dialer's upload whose probe the host answered `have: true`, refused or deferred; and `keep` and
+  `copyEngine` where the target opened no session. With the real AWS SDK, fifty such calls — which any peer on a
+  text transport could make — left the host's store without an answer. Now the upload probes with the blob's size
+  (`size()`) and opens the reading only once the host said it lacks the bytes; a host asks the size before it reads
+  over a connection without a stream; every reading is let go of in a `finally` (`letGo`, `src/blobs/stream.js`),
+  and the sources of chunks — an S3 body, a link's stream, a direct download — keep one iterator that can be
+  returned before its first chunk. Over a store that keeps a blob whole (the files engine) the probe no longer reads
+  the blob: ten blobs of 8 MiB the host already held were 80 MiB read to hear "have" ten times.
+  **On the wire** a `blobPut` probe may leave `size` out — a store that tells it only by a whole read does — and a
+  URL is then asked for in a second probe, once the blob was read. Budgets, by measure: `/sync` 43.1 → 43.55 KB
+  (43.512 measured, 447 B of it), `/all` 200 → 200.55 (200.522, 544 B), `/blobs` 5.75 → 5.8 (5.789, 43 B), `/dump`
+  9.15 → 9.2 (9.184, 42 B).
 - **A refused write of a whole field no longer erases the host's parts of it.** A dialer that wrote
   `update(id, { profile: { city: 'Lviv' } })` over a record whose host keeps `profile/city` and `profile/zip` apart,
   and saw the host's `authorizeWrite` refuse it, reverted the touched field `profile` alone: the host's reading has

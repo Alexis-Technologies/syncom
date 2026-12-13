@@ -21,7 +21,7 @@ const { SyncomError, ArgumentError, DataError } = require('../../errors.js');
 const { hashBytes } = require('../../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../../crypto/pem.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
-const { streamed } = require('../../blobs/stream.js');
+const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
 const { keep } = require('../../blobs/pipe.js');
 
 // What a host's refusal of an upload is, rather than a failure of the transport: the same bytes would be refused
@@ -36,6 +36,13 @@ const UPLOAD_NOT_YET = 425;
 // The host does not find the bytes where this node said it put them (`NOT_UPLOADED`): no refusal of them — they go
 // over the link.
 const UPLOAD_NOT_THERE = 409;
+
+// What a probe says of a blob beside its name: its size where this node's store told one without the bytes — a host
+// refuses by it (413) before a byte crosses, and signs a URL for exactly it — and nothing more where it did not.
+const probeOf = (args, size, shouldAskUrl) => {
+  if (size === null) return args;
+  return shouldAskUrl ? { ...args, size, direct: true } : { ...args, size };
+};
 
 class BlobTransfers {
   #storage;
@@ -140,31 +147,12 @@ class BlobTransfers {
       // The digest that landed whatever the flag says: a pass that asked the store before the bytes came set it since.
       if (entry.waiting && digest !== landed) continue;
       const { id, name } = entry;
-      let size = 0;
       try {
-        // The blob as a reading: its size at once — the probe says it, so a host refuses by it before a byte
-        // crosses — and its bytes as they are asked for, a part at a time where the store keeps it in parts.
-        const reading = await streamed(store).read(digest);
-        entry.waiting = reading === null;
-        if (entry.waiting) continue;
-        const args = { digest, id, name };
-        // A URL to send the bytes to is asked for where this node asks for them and the peer's last one did not fail.
-        const asking = { ...args, size: reading.size };
-        if (this.#direct !== null && this.#direct.put && peer.direct) asking.direct = true;
-        const probe = await peer.link.call('syncom/blobPut', asking);
-        if (probe?.have !== true) {
-          size = reading.size;
-          const told = { direction: 'upload', url, digest, id, attachment: name };
-          await this.#sendBytes(
-            peer,
-            args,
-            asking.direct === true ? probe : { ...probe, put: undefined },
-            reading,
-            told,
-          );
-        }
+        const sent = await this.#uploadOne(peer, store, digest, entry);
+        // This node lacks the bytes: the entry waits for them.
+        if (sent === null) continue;
         this.#uploads.settle(url, digest);
-        if (size > 0) this.#otel.recordBlob('uploaded', 'ok', size);
+        if (sent > 0) this.#otel.recordBlob('uploaded', 'ok', sent);
       } catch (error) {
         if (error?.code === UPLOAD_NOT_YET) {
           peer.deferred = true;
@@ -180,14 +168,64 @@ class BlobTransfers {
     }
   }
 
+  // One attachment's bytes to the peer. The PROBE first, and it opens no reading: the store is asked for the blob's
+  // size where it tells one without the bytes (a keyspace that streams) and only whether it holds the blob where a
+  // size is a whole read (a store that keeps a blob whole) — a reading is a connection held over a bucket and the
+  // blob in memory over a whole store, and most probes are answered `have: true`. The reading is opened only once
+  // the host said it lacks the bytes, and let go of on every way out. Answers the bytes sent — 0 where the host held
+  // them — or null where this node lacks them.
+  async #uploadOne(peer, store, digest, entry) {
+    const { id, name } = entry;
+    const view = streamed(store);
+    const canTellSize = hasStreams(store);
+    const size = canTellSize ? await view.size(digest) : null;
+    entry.waiting = canTellSize ? size === null : !(await store.has(digest));
+    if (entry.waiting) return null;
+    const args = { digest, id, name };
+    // A URL to send the bytes to is asked for where this node asks for them and the peer's last one did not fail.
+    const shouldAskUrl = this.#direct !== null && this.#direct.put && peer.direct;
+    let probe = await peer.link.call('syncom/blobPut', probeOf(args, size, shouldAskUrl));
+    if (probe?.have === true) return 0;
+    const reading = await view.read(digest);
+    // Gone since the probe: sent by nobody, and waited for like any blob this node lacks.
+    if (reading === null) {
+      entry.waiting = true;
+      return null;
+    }
+    try {
+      // A store that keeps a blob whole told its size only now: a URL is asked for with it.
+      if (shouldAskUrl && !canTellSize) {
+        probe = await peer.link.call('syncom/blobPut', probeOf(args, reading.size, true));
+        if (probe?.have === true) return 0;
+      }
+      const told = { direction: 'upload', url: peer.node.url, digest, id, attachment: name };
+      // A URL the host answered unasked is none this node takes.
+      await this.#sendBytes(peer, args, shouldAskUrl ? probe : { ...probe, put: undefined }, reading, told);
+      return reading.size;
+    } finally {
+      await letGo(reading.chunks);
+    }
+  }
+
   // A blob's bytes to a host that lacks them: by the URL it signed, where it answered one (`probe.put`); over the
   // link otherwise, and where the URL did not take them — read from the store anew then, what the URL's request
-  // read of the first reading being spent (a blob gone from the store meanwhile is sent by nobody).
+  // read of the first reading being spent and the rest of it let go of (a blob gone from the store meanwhile is
+  // sent by nobody).
   async #sendBytes(peer, args, probe, reading, told) {
     const went = probe?.put ? await this.#putDirect(peer, args, probe.put, reading, told) : false;
     if (went === true) return;
-    const again = went === false ? reading : await streamed(this.#storage[DB].blobs).read(args.digest);
-    if (again !== null) await this.#sendUp(peer, args, probe, again, { ...told, via: 'link' });
+    if (went === false) {
+      await this.#sendUp(peer, args, probe, reading, { ...told, via: 'link' });
+      return;
+    }
+    await letGo(reading.chunks);
+    const again = await streamed(this.#storage[DB].blobs).read(args.digest);
+    if (again === null) return;
+    try {
+      await this.#sendUp(peer, args, probe, again, { ...told, via: 'link' });
+    } finally {
+      await letGo(again.chunks);
+    }
   }
 
   // A blob over the link: as a stream of the link's where the host reads one (#streamUp), as base64 in the call
@@ -404,6 +442,9 @@ class BlobTransfers {
       };
       const chunks = this.#counted(source.chunks, told, source.size);
       const kept = await keep(view, chunks, { digest, length: source.size });
+      // Whatever was not kept: the peer's stream, or the response behind its URL, is let go of — `keep` lets go of
+      // what it iterated, and a counting wrapper that was never begun says nothing to what it wraps.
+      if (kept.outcome !== 'kept') await letGo(source.chunks);
       if (kept.outcome === 'kept') {
         // Kept: what this node pushed the register of goes on to the hosts that wait for it.
         this.blobLanded(digest);

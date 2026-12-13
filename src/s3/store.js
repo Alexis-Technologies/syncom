@@ -116,11 +116,14 @@ const bytesOf = async (body, limit) => {
 const END = Object.freeze({ done: true, value: undefined });
 
 /**
- * `body` as the chunks of a stream read. The body is taken by the first iterator asked for, and let go of by its
- * `return()` — asked for and returned without a read too. What the body throws on its way is `failed(error)`.
+ * `body` as the chunks of a stream read. A body has ONE iterator, whoever asks for it and however often: the first
+ * ask takes the body, and its `return()` lets go of it — asked for and returned without a read too, and again after
+ * its end, which does nothing. So a reading can be let go of by whoever holds it, whether or not somebody else read
+ * it (src/blobs/stream.js `letGo`). What the body throws on its way is `failed(error)`.
  */
-const chunksOver = (body, failed) => ({
-  [Symbol.asyncIterator]() {
+const chunksOver = (body, failed) => {
+  let iterator = null;
+  const taken = () => {
     const reader = readerOf(body);
     let isOver = false;
     return {
@@ -145,8 +148,14 @@ const chunksOver = (body, failed) => ({
         return END;
       },
     };
-  },
-});
+  };
+  return {
+    [Symbol.asyncIterator]() {
+      iterator ??= taken();
+      return iterator;
+    },
+  };
+};
 
 /** The chunks of a read of nothing. */
 const NO_CHUNKS = Object.freeze({
