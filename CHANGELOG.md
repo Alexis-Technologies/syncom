@@ -2106,6 +2106,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A refused write of a whole field no longer erases the host's parts of it.** A dialer that wrote
+  `update(id, { profile: { city: 'Lviv' } })` over a record whose host keeps `profile/city` and `profile/zip` apart,
+  and saw the host's `authorizeWrite` refuse it, reverted the touched field `profile` alone: the host's reading has
+  no `profile` key, so the revert unset it — and an unset at a prefix is the floor of every path under it, so the
+  revert, pushed and accepted, took `profile/city` and `profile/zip` from the host, and from the dialer. The same
+  befell every `_attachments/<name>` entry under a refused `update(id, { _attachments: … })`. A touched field now
+  stands for itself and every path under it: the field is the host's, under it lie the host's paths and those the
+  dialer wrote after the refused op (a part the host accepted since is kept, not floored), and where the revert
+  lays an op at the field — an unset, a register put back, a kind made — every path under it is made again above
+  that floor, the field's op first. Where the field gets no op, the paths under it are diffed as they are, so a
+  counter under it counts once. Budgets, by measure: the main entry 81.55 → 81.7 KB (81.663; 116 B), `/all` 199.45
+  → 199.6 (199.571; 128 B).
 - **A sweep no longer removes the bytes of an attachment put while it ran.** `attachments.sweep()` took its marks
   first and listed the store last: a `put()` that began and landed in between — its record read already, in flight
   no more — was listed, named by no mark, and its blob was removed under the register that named it; the next read

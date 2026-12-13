@@ -242,7 +242,10 @@ const ENTRIES = [
   // private fields, which a minifier keeps) (81.476 KB measured). 81.5, raised by measure.
   // 81.55 with a read-only database reading a blob in pieces: readonly.js hands on a keyspace's size and read and
   // refuses its sessions (2026-12-12) (81.547 KB measured, 73 B of it). 81.55, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.55 },
+  // 81.7 with a refused write of a whole field reverted to the paths the host holds under it: a touched field read
+  // with every path under it, the paths made again above the floor the revert lays at it (`#revert`; 2026-12-13)
+  // (81.663 KB measured, 116 B of it). 81.7, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.7 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -652,7 +655,9 @@ const ENTRIES = [
   // of it). 199.3, raised by measure.
   // 199.45 with every blob hashed as it is copied — the hasher was here already, the copy's own share (2026-12-12)
   // (199.446 KB measured, 163 B of it). 199.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 199.45 },
+  // 199.6 with a refused write of a whole field reverted to the paths under it, which the core carries
+  // (2026-12-13) (199.571 KB measured, 128 B of it). 199.6, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 199.6 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

@@ -35,7 +35,16 @@ const { Catalog, isTextIndex } = require('./catalog.js');
 const { DISABLED, isWriter, writerOf, traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
 const { normalizeStorageOptions } = require('./options.js');
-const { isPlainObject, isRecordId, invalidId, isStreamName, VALIDATED, MAX_ACTOR, asJson } = require('./shape.js');
+const {
+  isPlainObject,
+  isRecordId,
+  invalidId,
+  isStreamName,
+  VALIDATED,
+  MAX_ACTOR,
+  asJson,
+  deepEqual,
+} = require('./shape.js');
 const { isOperators } = require('./operators.js');
 const { checkOrm, tombstone, operate, modifyIn } = require('./writes.js');
 const { dropDatabase } = require('./drop.js');
@@ -102,6 +111,14 @@ const REINDEX_PAGE = 500;
 const VERIFIED_BLOCKS = 8;
 
 const createDatabase = (options) => new Database(options);
+
+// Whether a proper prefix of the path `field` is among `prefixes` (a Set): `a` or `a/b` for `a/b/c`.
+const isUnder = (field, prefixes) => {
+  for (let at = field.indexOf('/'); at !== -1; at = field.indexOf('/', at + 1)) {
+    if (prefixes.has(field.slice(0, at))) return true;
+  }
+  return false;
+};
 
 class Database extends Emitter {
   #path;
@@ -2929,29 +2946,57 @@ class Database extends Emitter {
     const kindThere = (field) => (Object.hasOwn(kinds, field) ? kinds[field] : 'register');
     const to = {};
     const toKinds = {};
+    // What the reading is diffed FROM: this node's, but for what a revert makes again above a floor it lays.
+    let before = from;
+    let beforeKinds = fromKinds;
     if (fields === null || from === null) {
       for (const field of Object.keys(target)) {
         to[field] = target[field];
         toKinds[field] = kindThere(field);
       }
     } else {
-      for (const field of Object.keys(from)) {
-        to[field] = from[field];
-        toKinds[field] = fromKinds[field];
-      }
-      for (let i = 0; i < fields.length; i++) {
-        const field = fields[i];
+      before = {};
+      beforeKinds = {};
+      // A touched field stands for itself AND every path under it. A write of `profile` whole pruned `profile/city`
+      // here, and the host may hold `profile/city` and `profile/zip` apart: taken alone, the field read as gone on
+      // the host and its unset — the floor of every path under it — went there too and took the host's paths away.
+      // So the field itself is the host's, and under it lies what the host holds and what this node holds — the
+      // latter written after the refused op, which pruned whatever was under the field before it, and kept.
+      const touched = new Set(fields);
+      // The field first, from the host: in the reading before every path under it, so its op — diffViews makes
+      // patches in the reading's order, its removals first — is stamped below theirs. A field that gets an op here
+      // — an unset, a register written, another kind made — lays a floor under which every path is gone on both
+      // nodes: those are made again above it (left out of the reading this one is diffed from), or what the host
+      // accepted under the field since would go with the floor. Where it gets none, the paths under it are diffed
+      // as they are: made again on top, a counter would count twice.
+      const floors = new Set();
+      for (const field of touched) {
         if (Object.hasOwn(target, field)) {
           to[field] = target[field];
           toKinds[field] = kindThere(field);
-        } else {
-          delete to[field];
-          delete toKinds[field];
+        }
+        const isSame =
+          fromKinds[field] === toKinds[field] && (toKinds[field] !== 'register' || deepEqual(from[field], to[field]));
+        if (!isSame) floors.add(field);
+      }
+      for (const field of Object.keys(from)) {
+        if (!isUnder(field, floors)) {
+          before[field] = from[field];
+          beforeKinds[field] = fromKinds[field];
+        }
+        if (touched.has(field)) continue;
+        to[field] = from[field];
+        toKinds[field] = fromKinds[field];
+      }
+      for (const field of Object.keys(target)) {
+        if (!Object.hasOwn(to, field) && isUnder(field, touched)) {
+          to[field] = target[field];
+          toKinds[field] = kindThere(field);
         }
       }
     }
     const context = { from: { entry }, to: { entry } };
-    const patches = diffViews(from, fromKinds, to, toKinds, { plugins, context });
+    const patches = diffViews(before, beforeKinds, to, toKinds, { plugins, context });
     if (patches.length === 0) return 0;
     return patchMethods.applyPatches(this.#core, id, patches, { actor });
   }
