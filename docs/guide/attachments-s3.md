@@ -221,9 +221,17 @@ and shows up in the logs, and loses no file.
 
 The options that matter: `direct: { get: false }` or `{ put: false }` on either side turns one direction off;
 `expires` on the unit is how long a transfer URL is good for, 60 seconds by default; `timeout` on the device gives
-a transfer up when no byte has moved for that long, 30 seconds by default. A URL must be `https:`. For a bucket
-served over plain http, such as an S3 server on your machine, name its origin on the device:
-`direct: { origins: ['http://127.0.0.1:9000'] }`.
+a transfer up when no byte has moved for that long, 30 seconds by default.
+
+A URL is a request the device makes to wherever the server says, so the device holds it to a policy. Without
+`origins` a URL must be `https:`, and under Node.js it may not point at an address written as numbers, at
+`localhost`, or at a name of a private network such as `vault.internal`: a server you dial should not be able to
+make your process call something inside its own network. When you name origins, they are the whole list, and a URL
+of any other origin is refused: `direct: { origins: ['https://my-app-attachments.s3.eu-central-1.amazonaws.com'] }`.
+That is also how you allow a bucket served over plain http, such as an S3 server on your machine:
+`direct: { origins: ['http://127.0.0.1:9000'] }`. The check reads the URL, not the network: a public name that
+resolves to a private address passes it. If that matters where your process runs, pass a `fetch` that refuses
+such addresses when it connects (`direct: { fetch }`).
 
 ### Let a browser reach the bucket
 

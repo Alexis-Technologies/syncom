@@ -217,12 +217,21 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   the store's own `check`, so a blob not named or not there stays the one 404, and a store that cannot sign
   (`sync.blob.sign.failed`) serves the bytes: `direct: true` asks, never requires. The store is the seam's
   `blobStore()`, a follower's too. The dialer takes a URL ONLY as the answer to a call that asked for one (unasked:
-  `ALX_ERR_BAD_PAGE`, the next peer's turn) and asks it through direct.js, the whole policy: `https:` or an origin of
-  `origins`, no user or password, `redirect: 'error'`, `credentials: 'omit'`, an upload a PUT whose headers are a type
-  or the store's own (`x-amz-*`), an idle timer rearmed at every chunk (a blob of gigabytes has no total time).
-  Nothing trusts the bytes: a download goes through `keep`. A URL that fails is `ALX_ERR_DIRECT_FAILED`, never thrown
-  to a caller: `#noDirect` says it (`sync.direct.failed`), sets `peer.direct` false until the next hello, and the SAME
-  peer is asked once more without `direct`; bytes that are not the digest are a mismatch like any other. AN UPLOAD is
+  `ALX_ERR_BAD_PAGE`, the next peer's turn) and asks it through direct.js, the whole policy (`urlOf`, the owner's
+  decision of 2026-12-13): `http(s):` and nothing else (`blob:<a named origin>/…` has that origin and is no request to
+  it); `origins`, where any is named, the WHOLE list; none named, `https:` and — under Node.js, `isPublicHost` of
+  direct-body.js, the browser's half taking every host — no address written as numbers, no loopback, no name of a
+  private network (any `https:` was asked once: a host answered `https://10.0.0.7:6443/…` or a cloud's metadata
+  address and this node made the request from inside its network; a NAME that resolves there is not told apart — the
+  `fetch`'s to guard, said in the guide and SECURITY.md); no user or password, `redirect: 'error'`, `credentials:
+'omit'`, an upload a PUT whose headers are the store's own (`x-amz-*`) and a type that is `application/octet-stream`
+  alone, an idle timer rearmed at every chunk (a blob of gigabytes has no total time). Nothing trusts the bytes: a
+  download goes through `keep`. A URL that fails is `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect`
+  says it (`sync.direct.failed`), sets `peer.direct` false until the next hello, and the SAME peer is asked once more
+  without `direct`; bytes that are not the digest are a mismatch like any other AND a URL that failed
+  (`directFailed('mismatch')` from `#mismatched`): the same peer is asked once more without `direct`, exactly as after
+  a URL that answered nothing — what a host sees next must not tell it whether its URL answered (next peer after a
+  mismatch, the same peer after a failure, was an oracle for what answers inside this node's network). AN UPLOAD is
   the same the other way: `#upload`'s probe says `direct: true`, `blobPut` answers `put` (`signedPut`, for exactly
   `size` bytes of the digest) only after ITS door, and the dialer sends the bytes (`#putDirect`) and says `done:
 true`. THAT WORD IS NEVER BELIEVED, AND CHECKED ONLY FOR A URL THIS SESSION WAS SIGNED (`uploaded`, host.js):

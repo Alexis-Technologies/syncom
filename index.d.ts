@@ -1576,8 +1576,9 @@ export interface SyncOptions {
    * Whether this node asks the hosts it dials for a URL in place of a blob's bytes, and asks that URL itself with
    * the platform's `fetch` — a download from where the host's store keeps the blob, the bytes passing through no
    * host. `true` is both ways (`get` a download, `put` an upload) at the defaults; off by default. A URL is asked
-   * only where it is `https:` or of an origin named in `origins`, followed nowhere, sent no cookies, and given up
-   * once no byte moved for `timeout` ms (30 000); one that does not give the bytes is said (`sync.direct.failed`),
+   * only where it is of an origin named in `origins` — the whole list, where any is named — else `https:` and, under
+   * Node.js, to no address written as numbers, no loopback and no name of a private network; followed nowhere, sent
+   * no cookies, and given up once no byte moved for `timeout` ms (30 000); one that does not give the bytes is said (`sync.direct.failed`),
    * the bytes then go over the link, and that host is asked for no URL until its next hello.
    */
   direct?: boolean | SyncDirectOptions;
@@ -1588,9 +1589,16 @@ export interface SyncDirectOptions {
   get?: boolean;
   /** Ask for a URL to upload to. On by default. */
   put?: boolean;
-  /** The `fetch` the URLs are asked with: the platform's by default. */
+  /**
+   * The `fetch` the URLs are asked with: the platform's by default. A name that RESOLVES to a private address is
+   * not told apart by the URL's check: a `fetch` that refuses such addresses where it connects is the guard for it.
+   */
   fetch?: (input: any, init?: any) => Promise<any>;
-  /** Origins a URL may be of beside any `https:` one, each as `new URL(x).origin` says it: `'http://127.0.0.1:9000'`. */
+  /**
+   * The origins a URL may be of, each as `new URL(x).origin` says it (`'http://127.0.0.1:9000'`). Named, they are
+   * the WHOLE list: a URL of any other origin is refused, `https:` or not. None named, a URL is `https:` and, under
+   * Node.js, to no address written as numbers, no loopback and no name of a private network.
+   */
   origins?: string[];
   /** Milliseconds a transfer may stand without a byte moving. 30 000 by default. */
   timeout?: number;

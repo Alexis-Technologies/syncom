@@ -15,6 +15,9 @@ const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { dialerDirect, directGet, directPut } = require('../src/sync/blobs/direct.js');
 const { responseOf } = require('../src/blobs/response.js');
 const browserBody = require('../src/sync/blobs/direct-body.browser.js');
+const { isPublicHost } = require('../src/sync/blobs/direct-body.js');
+
+const isPublicBrowserHost = browserBody.isPublicHost;
 const { DB } = require('../src/symbols.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
@@ -139,7 +142,7 @@ describe('a direct transfer', () => {
     assert.strictEqual(typeof plain.sync.unit({ direct: { get: false, put: false } }).blob.handler, 'function');
   });
 
-  it('should ask a URL only where it is https or of an origin named, follow it nowhere, send no header but a type and the store’s own, and give up where no byte moves', async (t) => {
+  it('should ask a URL only of an origin named where any is — else https, to no address and no private name — follow it nowhere, send no header but the store’s own and a type of bytes, and give up where no byte moves', async (t) => {
     const { store, origin, hazard, requests } = await createPresignStore(t);
     const blobs = await store.open('/policy');
     const bytes = pattern(300_000, 2);
@@ -183,13 +186,60 @@ describe('a direct transfer', () => {
     }
     await assert.rejects(directGet(dialerDirect(true), { url, size: 1 }), { ...FAILED, reason: 'url' });
     assert.strictEqual(requests.length, 1, 'none of them was asked');
-    // https is asked whatever the origin: here of a fetch that says what it was asked with.
+    // Origins named are the WHOLE list: https of another origin is none, and neither is a `blob:` URL whose origin
+    // is a named one — no request to it.
+    for (const bad of [
+      'https://bucket.example/blob',
+      `blob:${origin}/3f2a`,
+      `${origin.replace('http:', 'https:')}/x`,
+    ]) {
+      await assert.rejects(directGet(options, { url: bad, size: 1 }), { ...FAILED, reason: 'url' }, bad);
+    }
+    // A fetch that says what it was asked with.
     const asked = [];
     const fetcher = async (target, init) => {
       asked.push([String(target), init]);
       return new Response(new Uint8Array([1, 2, 3]));
     };
-    const over = await directGet(dialerDirect({ fetch: fetcher }), {
+    // No origin named: https alone, and under Node.js to nothing a host could name inside this node's network — an
+    // address written as numbers in any way a URL takes one, a loopback, a name of a private network. None is asked.
+    const anywhere = dialerDirect({ fetch: fetcher });
+    for (const bad of [
+      'https://10.0.0.7:6443/api/v1/secrets',
+      'https://169.254.169.254/latest/api/token',
+      'https://127.0.0.1/x',
+      'https://2130706433/x',
+      'https://0x7f.1/x',
+      'https://[::1]/x',
+      'https://[fd00::1]:9000/x',
+      'https://localhost/x',
+      'https://db.localhost:8443/x',
+      'https://metadata/x',
+      'https://vault.internal/x',
+      'https://nas.local./x',
+      'https://files.corp/x',
+      'https://printer.home.arpa/x',
+      'http://bucket.example/blob',
+    ]) {
+      await assert.rejects(directGet(anywhere, { url: bad, size: 1 }), { ...FAILED, reason: 'url' }, bad);
+      await assert.rejects(
+        directPut(anywhere, { url: bad, method: 'PUT', headers: {} }, { size: 0, chunks: [] }),
+        FAILED,
+        bad,
+      );
+    }
+    assert.deepStrictEqual(asked, []);
+    // A browser has its own rules for those: its half names every host public (the page stands in no server's network).
+    assert.deepStrictEqual(
+      [
+        isPublicBrowserHost('10.0.0.7'),
+        isPublicHost('10.0.0.7'),
+        isPublicHost('bucket.example'),
+        isPublicHost('s3.eu-central-1.amazonaws.com'),
+      ],
+      [true, false, true, true],
+    );
+    const over = await directGet(anywhere, {
       url: 'https://bucket.example/blob?sig=1',
       size: 3,
     });
@@ -247,6 +297,9 @@ describe('a direct transfer', () => {
       { ...put, headers: { ...put.headers, cookie: 'a=b' } },
       { ...put, headers: { ...put.headers, host: 'elsewhere' } },
       { ...put, headers: { 'x-amz-meta': 7 } },
+      // The type is bytes: a PUT is no request with a body of the host's choosing.
+      { ...put, headers: { ...put.headers, 'content-type': 'application/json' } },
+      { ...put, headers: { ...put.headers, 'content-type': 'application/octet-stream; charset=utf-8' } },
       { ...put, headers: null },
       { ...put, url: 'http://elsewhere.example/put' },
     ]) {
@@ -920,16 +973,29 @@ describe('a direct transfer', () => {
       requests.map((request) => request.status),
       [200],
     );
-    // Bytes behind a URL that are not the digest's are a mismatch like any other, and nothing of them is kept: the
-    // same host is not asked again for what its store holds wrong.
+    // Bytes behind a URL that are not the digest's are a mismatch like any other, and nothing of them is kept — and
+    // the URL is one that failed: the same host is asked once more, for the bytes themselves, exactly as after a URL
+    // that answered nothing. What the host sees next does not tell it whether its URL answered.
     await db[DB].blobs.remove(entry.digest);
     hazard.other = true;
     calls.length = 0;
-    await assert.rejects(db.attachments.get(id, 'a.bin'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
-    assert.deepStrictEqual(asked(), [true]);
-    assert.ok(warnings.some((event) => event.event === 'sync.blob.mismatch'));
-    assert.strictEqual(await db[DB].blobs.has(entry.digest), false);
+    warnings.length = 0;
+    assert.strictEqual(sha((await db.attachments.get(id, 'a.bin')).bytes), entry.digest);
+    assert.deepStrictEqual(asked(), [true, undefined]);
+    assert.deepStrictEqual(
+      warnings.map((event) => [event.event, event.reason]),
+      [
+        ['sync.blob.mismatch', undefined],
+        ['sync.direct.failed', 'mismatch'],
+      ],
+    );
     hazard.other = false;
+    // (No URL is asked of that host until it is greeted again: greeted here, for what follows.)
+    links[0].disconnect();
+    await links[0].reconnect();
+    await waitUntil(() => db.sync.peers()[0].connected);
+    await db.sync.awaitInSync();
+    await db[DB].blobs.remove(entry.digest);
     // A body cut on its way is a URL that did not give the bytes: the link takes over.
     hazard.cut = true;
     calls.length = 0;

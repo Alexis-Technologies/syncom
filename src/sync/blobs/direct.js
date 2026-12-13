@@ -4,20 +4,29 @@
 // signed, and this node asks that URL with the platform's `fetch` instead of carrying the bytes over the link — an
 // upload to a bucket, a download from one. The bytes never pass through the host.
 //
-// A host's answer is a URL, and a URL is a request this node makes. What it is held to here:
-//   - `https:` alone, or an origin the application named (`origins`: a bucket's endpoint in development); a URL
-//     that carries a user or a password is none;
+// A host's answer is a URL, and a URL is a request this node makes — to wherever the host says, from wherever this
+// node stands: a host that answers `https://10.0.0.7:6443/…` or the address of a cloud's metadata has this node
+// ask it. What a URL is held to here (`urlOf`), by the owner's decision of 2026-12-13:
+//   - `http:` or `https:` and nothing else (`blob:https://named.example/…` has a named origin, and is no request
+//     to it); a URL that carries a user or a password is none;
+//   - where the application named origins (`origins`), they are the WHOLE list: a URL of any other origin is none;
+//   - where it named none, `https:` alone and — under Node.js — to no address written as numbers, no loopback and
+//     no name of a private network (`isPublicHost` of direct-body.js; a browser has its own rules for those). A NAME
+//     that resolves to such an address is not told apart here: that is the `fetch`'s to guard, where it connects
+//     (`sync.direct.fetch`), and the guide says so;
 //   - never followed elsewhere (`redirect: 'error'`), never with this origin's cookies (`credentials: 'omit'`);
-//   - an upload is a PUT, and of the headers the host says only a type and the store's own (`x-amz-*`) are sent —
-//     any other is no upload this node makes;
+//   - an upload is a PUT, and of the headers the host says only the store's own (`x-amz-*`) and a type are sent,
+//     the type `application/octet-stream` and no other — any other is no upload this node makes;
 //   - given up once no byte moved for `timeout` ms.
 // The caller sees to the rest: a URL is taken only as the answer to this node's own call that asked for one, and
 // nothing trusts the bytes — a download is counted and hashed as it is kept, like any other (src/blobs/pipe.js).
 // What fails is `ALX_ERR_DIRECT_FAILED` (`reason` `'url'`, `'status'` with `statusCode`, `'stalled'`, `'network'`
-// with the `cause`): the caller's to log, and to send the bytes over the link instead.
+// with the `cause`, and the caller's `'mismatch'`: bytes that came and were not the digest's): the caller's to log,
+// and to send the bytes over the link instead — after a mismatch as after a failure, so what the host sees next
+// does not tell it whether its URL answered.
 // Requires direct-body.js and errors.js only.
 
-const { bodyOf } = require('./direct-body.js');
+const { bodyOf, isPublicHost } = require('./direct-body.js');
 const { SyncomError, ArgumentError } = require('../../errors.js');
 
 const DEFAULT_TIMEOUT = 30_000;
@@ -25,9 +34,10 @@ const DEFAULT_TIMEOUT = 30_000;
 const MAX_TIMER = 2 ** 31 - 1;
 const OK = 200;
 const HEADER = /^(?:content-type|x-amz-[a-z0-9-]+)$/;
+const BINARY = 'application/octet-stream';
 const KEYS = new Set(['get', 'put', 'fetch', 'origins', 'timeout']);
 
-const failed = (reason, fields = {}) =>
+const directFailed = (reason, fields = {}) =>
   new SyncomError(`A direct transfer failed (${reason})`, { code: 'ALX_ERR_DIRECT_FAILED', reason, ...fields });
 
 /** `sync.direct` as the dialer reads it — `{ get, put, fetch, origins, timeout }` — or null where it asks for no URL. */
@@ -71,18 +81,21 @@ const dialerDirect = (direct) => {
 };
 
 /**
- * The URL a host answered as one this node asks — or hands on to a reader: `https:` or of an origin named, with no
- * user and no password — or `ALX_ERR_DIRECT_FAILED` `url`.
+ * The URL a host answered as one this node asks — or hands on to a reader: of an origin named where any is, else
+ * `https:` to a host that is no address and no name of this machine's or its network's own (Node.js), with no user
+ * and no password — or `ALX_ERR_DIRECT_FAILED` `url`.
  */
 const urlOf = (text, origins) => {
   let url = null;
   try {
     url = new URL(text);
   } catch {
-    throw failed('url');
+    throw directFailed('url');
   }
-  const isAllowed = url.protocol === 'https:' || origins.has(url.origin);
-  if (!isAllowed || url.username !== '' || url.password !== '') throw failed('url');
+  const { protocol } = url;
+  const isWeb = protocol === 'https:' || protocol === 'http:';
+  const isAllowed = origins.size > 0 ? origins.has(url.origin) : protocol === 'https:' && isPublicHost(url.hostname);
+  if (!isWeb || !isAllowed || url.username !== '' || url.password !== '') throw directFailed('url');
   return url;
 };
 
@@ -92,7 +105,7 @@ const watched = (timeout) => {
   let timer = null;
   const moved = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(failed('stalled')), timeout);
+    timer = setTimeout(() => controller.abort(directFailed('stalled')), timeout);
     timer.unref?.();
   };
   moved();
@@ -107,7 +120,7 @@ const asked = async (fetcher, url, init, watch) => {
     watch.over();
     throw error?.code === 'ALX_ERR_DIRECT_FAILED'
       ? error
-      : failed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
+      : directFailed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
   }
 };
 
@@ -137,7 +150,7 @@ const chunksOf = (response, watch) => {
           await over();
           throw error?.code === 'ALX_ERR_DIRECT_FAILED'
             ? error
-            : failed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
+            : directFailed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
         }
         if (step.done) {
           await over();
@@ -171,7 +184,7 @@ const directGet = async ({ fetch: fetcher, origins, timeout }, answer) => {
   if (response.status !== OK || response.body === null) {
     watch.over();
     await response.body?.cancel().catch(() => {});
-    throw failed('status', { statusCode: response.status });
+    throw directFailed('status', { statusCode: response.status });
   }
   return { size: answer.size, chunks: chunksOf(response, watch) };
 };
@@ -183,10 +196,13 @@ const directGet = async ({ fetch: fetcher, origins, timeout }, answer) => {
 const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading) => {
   const url = urlOf(put?.url, origins);
   const said = put.headers === undefined ? {} : put.headers;
-  if (put.method !== 'PUT' || said === null || typeof said !== 'object') throw failed('url');
+  if (put.method !== 'PUT' || said === null || typeof said !== 'object') throw directFailed('url');
   const headers = {};
   for (const name of Object.keys(said)) {
-    if (!HEADER.test(name) || typeof said[name] !== 'string') throw failed('url');
+    if (!HEADER.test(name) || typeof said[name] !== 'string') throw directFailed('url');
+    // The type is bytes, whatever the host says: a PUT of this node's making is no request with a body of the
+    // host's choosing (`application/json` to an address inside this node's network).
+    if (name === 'content-type' && said[name] !== BINARY) throw directFailed('url');
     headers[name] = said[name];
   }
   const watch = watched(timeout);
@@ -206,8 +222,8 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading) => 
   const response = await asked(fetcher, url, init, watch);
   watch.over();
   await response.body?.cancel().catch(() => {});
-  if (!response.ok) throw failed('status', { statusCode: response.status });
+  if (!response.ok) throw directFailed('status', { statusCode: response.status });
   return true;
 };
 
-module.exports = { dialerDirect, urlOf, directGet, directPut };
+module.exports = { directFailed, dialerDirect, urlOf, directGet, directPut };

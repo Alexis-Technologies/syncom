@@ -131,9 +131,13 @@ These are the areas where a report matters most, roughly in order:
   upload accepted, or another record's blob removed, on a peer's word alone;
   a signed `PUT` that a service which enforces the signed headers takes for
   a body of another length or SHA-256; a URL a host answered that a dialer
-  requests or hands on although it is not `https:` nor of an origin named in
-  `sync.direct.origins`, or that it follows through a redirect or sends
-  credentials to; a link whose response shows in the reader's page a type
+  requests or hands on although `sync.direct.origins` names origins and it
+  is of none of them, or — none named — although it is not `https:`, or
+  under Node.js points at an address written as numbers, a loopback or a
+  name of a private network; one it follows through a redirect or sends
+  credentials to; an upload it makes with a `content-type` other than
+  `application/octet-stream` or a header that is not the store's own; a
+  host that learns from what the dialer does next whether its URL answered; a link whose response shows in the reader's page a type
   other than a raster image, audio or video, or carries a header made from a
   register's `type`; a signed URL in a log line, an error or a telemetry
   event.
@@ -161,6 +165,10 @@ These are the areas where a report matters most, roughly in order:
 
 ## Not in scope
 
+- A public NAME that resolves to a private address. The dialer's check of a
+  direct URL reads the URL, not the network: guarding where a connection is
+  made is the `fetch`'s (`sync.direct.fetch`), which the application passes.
+  In a browser the URL's host is the browser's to rule.
 - The transport itself. wrpc (or whatever `connect(node)` returns) owns the
   connection, its authentication and its encryption in transit; report those
   to the transport's maintainers.

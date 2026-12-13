@@ -10,7 +10,7 @@
 // Requires direct.js, host.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
 // door.js, response.js, stream.js and pipe.js only.
 
-const { dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
+const { directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
 const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
 const { UploadQueue } = require('./uploads.js');
 const { pump, drain, collect } = require('../chunks.js');
@@ -633,11 +633,14 @@ class BlobTransfers {
     });
   }
 
-  // A peer's answer that was bytes, and not the digest's: said, counted, and the next peer asked.
-  #mismatched(peer, digest) {
+  // A peer's answer that was bytes, and not the digest's: said, counted, and the next peer asked. Where they came
+  // by a URL (`isByUrl`) it is the URL that failed, like one that answered nothing: the same peer is asked once
+  // more, for the bytes themselves — what it sees next must not tell it whether its URL answered (a host that
+  // answers the address of something inside this node's network learned so from a retry that came, or did not).
+  #mismatched(peer, digest, isByUrl) {
     this.#storage.logger.warn({ event: 'sync.blob.mismatch', url: peer.node.url, node: peer.ref.node, digest });
     this.#otel.recordBlob('fetched', 'mismatch', 0);
-    return { next: null };
+    return { next: isByUrl ? directFailed('mismatch') : null };
   }
 
   /**
@@ -690,7 +693,7 @@ class BlobTransfers {
       if (kept.outcome === 'store') throw kept.error;
       // The stream broke on its way: no word on the bytes.
       if (kept.outcome === 'stalled') return { next: kept.error };
-      return this.#mismatched(peer, digest);
+      return this.#mismatched(peer, digest, source.via === 'direct');
     }).finally(() => this.#fetching.delete(digest));
     // The same transfer for whoever asks meanwhile; a digest that is none is refused before any is noted.
     if (isDigest(digest)) this.#fetching.set(digest, fetching);
@@ -754,15 +757,17 @@ class BlobTransfers {
     return this.#askForBlob('fetchBytes', digest, named, async (peer, answer, isDirect) => {
       let bytes = null;
       let size = 0;
+      let isByUrl = false;
       try {
         const source = await this.#blobSource(peer.link, answer, MAX_BLOB_BYTES, isDirect);
         ({ size } = source);
+        isByUrl = source.via === 'direct';
         bytes = await collect(source.chunks, size);
       } catch (error) {
         return { next: error };
       }
       if (bytes === null || bytes.length !== size || (await hashBytes(bytes)) !== digest) {
-        return this.#mismatched(peer, digest);
+        return this.#mismatched(peer, digest, isByUrl);
       }
       const store = this.#storage[DB]?.blobs;
       if (store !== undefined) {

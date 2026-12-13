@@ -3219,6 +3219,24 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A direct URL is held to where it may point, and a host cannot learn from a retry whether it answered (code
+  review №8, S-3).** A dialer under `sync.direct` asked any `https:` URL a host answered — an address written as
+  numbers, a loopback, any port: `GET https://10.0.0.7:6443/…`, `PUT https://169.254.169.254/latest/api/token` with
+  a `content-type` of the host's choosing — made from inside the dialer's network. `origins` only added to that,
+  and `blob:<a named origin>` passed. And a URL that failed was retried on the same host without `direct`, where
+  bytes that came and were wrong went to the next peer: the host learned which.
+  - `origins`, where any is named, is the whole list. None named, a URL is `https:` and, under Node.js, to no
+    address written as numbers, no loopback and no name of a private network (`localhost`, a single label,
+    `.local`, `.internal`, `.lan`, `.corp`, `.home`, `.home.arpa`, `.intranet`). `http:` and `https:` alone.
+  - An upload's `content-type` is `application/octet-stream` or the URL is refused.
+  - Bytes behind a URL that are not the digest's fail the URL (`ALX_ERR_DIRECT_FAILED`, `reason: 'mismatch'`): the
+    same host is asked once more for the bytes themselves, as after any other failure.
+  - Not told apart: a public name that resolves to a private address — the `fetch`'s to guard
+    (`sync.direct.fetch`); SECURITY.md and the guide say so.
+
+  **Changed:** with `origins` named, an `https:` URL of another origin is refused — name the bucket's (and a CDN's)
+  origin, or name none. Budgets, by measure: `/sync` 46.5 → 46.65 KB (46.604 measured, 120 B of it), `/all` 203.4 →
+  203.55 (203.498, 112 B).
 - **An upload's URL is signed with its type, and a transfer's download URL says bytes (code review №8, S-7).**
   `presign.put` of the S3 store refused a URL signed without the length or the checksum, but not one signed without
   the `content-type`: over a presigner that ignores `signableHeaders` the uploader said its own type, and the

@@ -409,7 +409,8 @@ export interface SyncManager {
    * A URL to a blob for a reader, asked of the connected peers (`syncom/blob` with `link: true`): the first host
    * that answers URLs (`unit({ direct })`) signs one, good for `expires` seconds — its own default where none is
    * asked, its `maxExpires` at most. `expires` in the answer is the time it ends, in milliseconds; `via` the url of
-   * the peer that signed. The URL is held to what one may be (`https:`, or an origin of `sync.direct.origins`);
+   * the peer that signed. The URL is held to what one may be (an origin of `sync.direct.origins` where any is named,
+   * else `https:` to a public host);
    * nothing checks the bytes behind it. `ALX_ERR_BLOB_URL_UNAVAILABLE` (`digest`, `asked`, `cause`) where none signs.
    */
   blobLink(

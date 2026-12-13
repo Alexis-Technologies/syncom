@@ -4,7 +4,8 @@
 // stream with a length it was told — `content-length` is not a script's to set, and a stream goes without one, which
 // a URL signed for an exact length refuses — so the bytes are laid together first, and a blob past what a page
 // should hold at once has NO direct body: null, and the caller sends it as a stream of the link's instead.
-// No requires.
+// `isPublicHost` is every host here: where a page's fetch may go is the browser's to rule (mixed content, private
+// network access), and a page stands in no network of a server's. No requires.
 
 // What a whole blob may be (src/blobs/door.js MAX_BLOB_BYTES): what a page holds of one at once.
 const MAX_BODY = 64 * 1024 * 1024;
@@ -20,4 +21,7 @@ const bodyOf = async ({ size, chunks }, moved) => {
   return { body: new Blob(parts), headers: {} };
 };
 
-module.exports = { MAX_BODY, bodyOf };
+/** Whether a page's fetch may be sent to `hostname` on a peer's word: the browser's own rules decide. */
+const isPublicHost = () => true;
+
+module.exports = { MAX_BODY, bodyOf, isPublicHost };
