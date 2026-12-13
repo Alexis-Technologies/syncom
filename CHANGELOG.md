@@ -2116,6 +2116,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A write session has one door: its digest is a promise, and a commit that fails takes its parts away (code review
+  №8: M-5, M-1, R-10, R-11).** The checks of a session — a chunk a `Uint8Array`, the bytes within the cap, a digest
+  at the commit, nothing after the end — were written three times and missing in the fourth: over a store that keeps
+  a blob whole (the files engine) a session took a text for a chunk, and its `collect({ olderThan: -1 })` answered 0
+  where every other keyspace throws. `sessionDoor` (`src/blobs/bounds.js`) is laid over every session now. With it:
+  `write({ digest })` is a promise in every keyspace — a commit under another digest is a `TypeError`, as it was
+  over S3 alone, where code that passed over `memoryBlobs()` then failed; and a commit that fails aborts its session
+  — the sealed keyspace and the store wrapper marked a session over first, the abort that followed did nothing, and
+  under `atRest()` a blob's parts lay until a `collect` a day later (5 MiB left by one failed commit, measured). A
+  head that failed to lay is asked of the medium: one that names the parts is a commit that stands, none and the
+  parts go, a medium that cannot say and they stay for `collect`. `keep()` answers `stalled` for what is no stream
+  and for a chunk that is no bytes, where it threw with its session open. Budgets, by measure: `/idb` 7.6 → 7.8 KB
+  (7.766 measured, 200 B of it), `/memory` 5.9 → 6.1 (6.085, 201 B), `/blobs` 5.8 → 5.95 (5.911, 125 B),
+  `/encryption` 13.75 → 13.85 (13.817, 72 B), `/attachments` 10.1 → 10.35 (10.313, 247 B), `/sync` 43.55 → 43.8
+  (43.777, 272 B), `/testing` 9.95 → 10.15 (10.106, 203 B), `/all` 200.55 → 200.65 (200.626, 106 B); `/s3` is 73 B
+  lighter.
 - **A reading of a blobs store is let go of on every way out, and none is opened to learn a size (code review №8,
   R-1 and P-1).** Over a bucket a reading is a `GetObject` whose body holds a connection of the client's pool until
   it is read to its end or its iterator returns. Three paths opened one and left it: a host's `blob` that refused a

@@ -367,6 +367,20 @@ describe('a blob sealed at rest', () => {
     await assert.rejects(torn.commit(sha(pattern(10))), (error) => error === refusal);
     assert.deepStrictEqual(sessions, { committed: 1, aborted: 2 });
     assert.strictEqual(await plain.has(sha(pattern(10))), false);
+    // And one whose commit the keyspace under it refuses is aborted there too: it had been marked over first, the
+    // abort that followed did nothing, and the parts it had laid stayed until a collect.
+    const refusing = {
+      ...watched,
+      write: async (options) => ({ ...(await watched.write(options)), commit: async () => Promise.reject(refusal) }),
+    };
+    const failed = await (
+      await atRest({ name: 'refusing', open: async () => refusing, remove: async () => {} }, { key: KEY }).open('/r')
+    ).write();
+    await failed.write(pattern(10));
+    await assert.rejects(failed.commit(sha(pattern(10))), (error) => error === refusal);
+    assert.deepStrictEqual(sessions, { committed: 1, aborted: 3 });
+    await failed.abort();
+    assert.strictEqual(sessions.aborted, 3, 'once');
     // A stream longer than it was said to be is sealed all the same: the length is a hint for the buffer, no promise.
     const hinted = pattern(SEGMENT + 300, 8);
     const grows = await over.write({ length: 10 });

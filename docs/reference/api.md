@@ -1418,8 +1418,8 @@ between engines) the upload is at the blob's own key. Where it is known only at 
 `<prefix>uploads/<path>/<session id>` and its object is copied under the digest (`CopyObject`) and removed; a
 session's id is `<its time, base 36>-<ten random characters>`. An abort, and a commit that fails, wait for the parts
 on their way and abort the upload: nothing of the session is left. A commit under another digest than the session
-was opened for is a `TypeError`, and one later than 12 hours after the session began is
-`ALX_ERR_BLOB_SESSION_EXPIRED`. `size(digest)` is a HEAD. `read(digest, { start, end })` is one `GetObject` —
+was opened for is a `TypeError` — in this store as in every other — and one later than 12 hours after the session
+began is `ALX_ERR_BLOB_SESSION_EXPIRED`. `size(digest)` is a HEAD. `read(digest, { start, end })` is one `GetObject` —
 with `Range: bytes=<start>-<end − 1>` where a range was asked — whose body is handed on as it comes and let go of
 where the reader stops; the size is the answer's (`ContentLength`, or the total of `ContentRange`), and a HEAD asks
 for it apart only for a range of no bytes, for a range that begins at the blob's end or past it (the service's

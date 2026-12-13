@@ -167,6 +167,54 @@ describe('chunkedBlobs: a keyspace that streams over heads and parts', () => {
     assert.deepStrictEqual([...(await blobs.get(A))], [...pattern(3)]);
   });
 
+  it('should take the parts of a commit that failed away with it, keep those a head came to name, and leave what the medium cannot speak of', async () => {
+    const away = () => Object.assign(new Error('the medium is away'), { code: 'ECONNRESET' });
+    // The last part refused: nothing of the session is left, by the commit itself.
+    const first = createMedium(4);
+    const { putPart } = first.medium;
+    let refused = false;
+    first.medium.putPart = async (id, number, bytes) => {
+      if (refused) throw away();
+      return putPart(id, number, bytes);
+    };
+    const blobs = chunkedBlobs(first.medium);
+    const session = await blobs.write({ digest: A });
+    await session.write(pattern(9));
+    refused = true;
+    await assert.rejects(() => session.commit(A), { code: 'ECONNRESET' });
+    assert.deepStrictEqual([first.parts.size, first.heads.size], [0, 0]);
+    await assert.rejects(() => session.write(pattern(1)), INVALID_ARGUMENT);
+    await session.abort();
+    // The head refused, and none laid: the parts go.
+    const second = createMedium(4);
+    second.medium.putHead = async () => Promise.reject(away());
+    const lost = await chunkedBlobs(second.medium).write();
+    await lost.write(pattern(9));
+    await assert.rejects(() => lost.commit(A), { code: 'ECONNRESET' });
+    assert.deepStrictEqual([second.parts.size, second.heads.size], [0, 0]);
+    // The head laid and its answer lost: the commit stands — its parts are a blob's.
+    const third = createMedium(4);
+    const laid = third.medium.putHead;
+    third.medium.putHead = async (digest, head) => {
+      await laid(digest, head);
+      throw away();
+    };
+    const kept = chunkedBlobs(third.medium);
+    const landed = await kept.write();
+    await landed.write(pattern(9));
+    await landed.commit(A);
+    assert.deepStrictEqual(await bytesOf(await kept.read(A)), [...pattern(9)]);
+    // The head refused and the medium silent on whether it lies: the parts stay — a head over no parts would be a
+    // blob that reads as gone — and are `collect`'s once no session may commit them.
+    const fourth = createMedium(4);
+    fourth.medium.putHead = async () => Promise.reject(away());
+    fourth.medium.head = async () => Promise.reject(away());
+    const unsure = await chunkedBlobs(fourth.medium).write();
+    await unsure.write(pattern(9));
+    await assert.rejects(() => unsure.commit(A), { code: 'ECONNRESET' });
+    assert.strictEqual(fourth.parts.size, 3);
+  });
+
   it('should collect parts no head names once they are older than a session may be — a session left, a remove cut short — and never a blob’s, a young one’s or what is no id of its own', async (t) => {
     const { medium, heads, parts } = createMedium(4);
     const blobs = chunkedBlobs(medium);

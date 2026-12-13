@@ -2,9 +2,15 @@
 
 // What a read's range and a write session answer with, for every keyspace that streams (./stream.js): the view over
 // a whole store and the keyspace over heads and parts (./chunked.js) say the same things, and an engine's bundle
-// carries these few lines rather than the view. Requires argument-errors.js only.
+// carries these few lines rather than the view. `sessionDoor` is the one door of a write session — every keyspace
+// lays it over the session it makes, and the wrapper of a store over the store's (./engine.js) — so a session's
+// checks are written once and a session itself checks nothing. Requires door.js and argument-errors.js only.
 
+const { checkDigest } = require('./door.js');
 const { ArgumentError, DataError } = require('../argument-errors.js');
+
+// What a session's refusals are named by.
+const SESSION = 'blobs.write()';
 
 const isBound = (value) => Number.isSafeInteger(value) && value >= 0;
 
@@ -29,4 +35,45 @@ const tooLarge = (label, length, max) =>
 /** What a session says of a call after it was committed or aborted. */
 const sessionOver = (label) => new ArgumentError(`${label}: the session is over`);
 
-module.exports = { rangeOf, tooLarge, sessionOver };
+/**
+ * The door over a write session: what every session is held to, whatever keyspace made it. A chunk is a Uint8Array;
+ * the bytes stay within `maxBytes`; a commit names a digest — and the one the session was opened for, where one was
+ * said (`write({ digest })` is a PROMISE, not a hint: a store lays the bytes under that key at once); nothing is
+ * written or committed after the session is over; an abort reaches the session once, and never after its commit.
+ * A commit that FAILS aborts the session: what it laid is the session's to take away, and no caller need abort a
+ * session whose commit it saw reject.
+ */
+const sessionDoor = (session, { maxBytes, digest: promised }) => {
+  let size = 0;
+  let isOver = false;
+  return {
+    async write(chunk) {
+      if (isOver) throw sessionOver(SESSION);
+      if (!(chunk instanceof Uint8Array)) throw new ArgumentError(`${SESSION}: a chunk is a Uint8Array`);
+      size += chunk.length;
+      if (size > maxBytes) throw tooLarge(SESSION, size, maxBytes);
+      return session.write(chunk);
+    },
+    async commit(digest) {
+      if (isOver) throw sessionOver(SESSION);
+      checkDigest(digest, SESSION);
+      isOver = true;
+      try {
+        if (promised !== undefined && digest !== promised) {
+          throw new ArgumentError(`${SESSION}: the session was opened for another digest than its commit names`);
+        }
+        return await session.commit(digest);
+      } catch (error) {
+        await session.abort().catch(() => {});
+        throw error;
+      }
+    },
+    async abort() {
+      if (isOver) return undefined;
+      isOver = true;
+      return session.abort();
+    },
+  };
+};
+
+module.exports = { SESSION, rangeOf, tooLarge, sessionOver, sessionDoor };

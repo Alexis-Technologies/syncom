@@ -20,11 +20,12 @@
 // An id is `<its time, base 36>-<random>`, and time is what keeps a commit and `collect` apart without a lock, in
 // one process or in several: a session may commit for COMMIT_WITHIN (12 hours) from its start, and `collect` takes
 // parts no head names only once they are older than that — a day by default, never less than those 12 hours.
-// The keyspace is its own door: every key a digest, every chunk a Uint8Array, a whole blob within the cap.
+// The keyspace is its own door: every key a digest, a whole blob within the cap, and over every session the door of
+// sessions (./bounds.js `sessionDoor`) — the session below checks nothing itself.
 // Requires door.js, bounds.js, random.js and errors.js only.
 
 const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
-const { rangeOf, tooLarge, sessionOver } = require('./bounds.js');
+const { SESSION, rangeOf, tooLarge, sessionDoor } = require('./bounds.js');
 const { randomText } = require('../random.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
@@ -34,9 +35,6 @@ const COMMIT_WITHIN = 12 * HOUR;
 const COLLECT_AFTER = 24 * HOUR;
 // What one blob may be through a session, where the engine says nothing else.
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024 * 1024;
-
-// What a session's refusals are named by.
-const SESSION = 'blobs.write()';
 
 const newId = () => `${Date.now().toString(36)}-${randomText(10)}`;
 // A time in base 36 is eight characters until 2059, nine after.
@@ -63,33 +61,35 @@ const partsOf = async function* partsOf(medium, digest, head, start, end) {
   }
 };
 
-// A session: parts under an id no head names, until the commit lays one.
-const sessionOf = (medium, maxBytes) => {
+// A session: parts under an id no head names, until the commit lays one. Asked through the door of sessions
+// (./bounds.js), which spares it every check — and which aborts it where its commit fails.
+const sessionOf = (medium) => {
   const { partSize } = medium;
   const id = newId();
   const started = Date.now();
-  let isOver = false;
   let part = null;
   let filled = 0;
   let count = 0;
   let size = 0;
+  // Whether a head may name these parts: they are the session's to take away only while none can.
+  let isNamed = false;
   const flush = async () => {
     const bytes = filled === partSize ? part : part.slice(0, filled);
     part = null;
     filled = 0;
     await medium.putPart(id, count++, bytes);
   };
-  const drop = async () => {
-    isOver = true;
-    part = null;
-    if (count > 0) await medium.removeParts(id);
+  // Whether the head of `digest` names this session's parts, or undefined where the medium cannot say.
+  const names = async (digest) => {
+    try {
+      return (await medium.head(digest))?.id === id;
+    } catch {
+      return undefined;
+    }
   };
   return {
     async write(chunk) {
-      if (isOver) throw sessionOver(SESSION);
-      if (!(chunk instanceof Uint8Array)) throw new ArgumentError(`${SESSION}: a chunk is a Uint8Array`);
       size += chunk.length;
-      if (size > maxBytes) throw tooLarge(SESSION, size, maxBytes);
       for (let at = 0; at < chunk.length;) {
         // A whole part of the chunk goes as it is, past the buffer: one copy, the medium's own.
         if (filled === 0 && chunk.length - at >= partSize) {
@@ -106,11 +106,8 @@ const sessionOf = (medium, maxBytes) => {
       }
     },
     async commit(digest) {
-      if (isOver) throw sessionOver(SESSION);
-      checkDigest(digest, SESSION);
       const age = Date.now() - started;
       if (age > COMMIT_WITHIN) {
-        await drop();
         throw new SyncomError(`${SESSION}: a session commits within 12 hours of its start`, {
           code: 'ALX_ERR_BLOB_SESSION_EXPIRED',
           age,
@@ -118,12 +115,25 @@ const sessionOf = (medium, maxBytes) => {
         });
       }
       if (filled > 0) await flush();
-      isOver = true;
+      let isLaid = false;
+      isNamed = true;
+      try {
+        isLaid = await medium.putHead(digest, { id, size, count });
+      } catch (error) {
+        // A write may land and its answer be lost. The medium is asked: a head that names these parts is a commit
+        // that stands; none, or another's, and the parts go with the abort that follows; where the medium cannot
+        // say they stay — a head over no parts is a blob that reads as gone, parts no head names are `collect`'s.
+        const isOwn = await names(digest);
+        if (isOwn === true) return;
+        isNamed = isOwn === undefined;
+        throw error;
+      }
       // The first commit of a digest wins: the same bytes are the same blob, and these parts are no one's.
-      if (!(await medium.putHead(digest, { id, size, count })) && count > 0) await medium.removeParts(id);
+      if (!isLaid && count > 0) await medium.removeParts(id);
     },
     async abort() {
-      if (!isOver) await drop();
+      part = null;
+      if (!isNamed && count > 0) await medium.removeParts(id);
     },
   };
 };
@@ -150,7 +160,7 @@ const collected = async (medium, olderThan) => {
 };
 
 const chunkedBlobs = (medium, { maxBytes = DEFAULT_MAX_BYTES } = {}) => {
-  const write = async () => sessionOf(medium, maxBytes);
+  const write = async (options) => sessionDoor(sessionOf(medium), { maxBytes, digest: options?.digest });
   return Object.freeze({
     maxBytes,
     async get(digest) {

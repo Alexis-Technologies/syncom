@@ -178,12 +178,15 @@ A store may also pass a blob on in pieces. It then has all of these members, or 
 | `maxBytes` | How large one blob may be through `write`: a positive safe integer |
 | `size(digest)` | The blob's bytes, or `null` where it is not there |
 | `read(digest, { start, end }?)` | `{ size, chunks }`, or `null` where the blob is not there. `size` is the whole blob's; `chunks` is an async iterable of `Uint8Array`s, each the reader's own, over `[start, end)`. The bounds are a slice's: `start` is 0 and `end` the size by default, an end past the size is the size, a start past it reads nothing. Bounds that are no whole bytes, or an end before the start, are a `TypeError` |
-| `write({ digest, length }?)` | A session: `write(chunk)`, `commit(digest)`, `abort()`. `digest` and `length` say what is coming where the writer knows it |
+| `write({ digest, length }?)` | A session: `write(chunk)`, `commit(digest)`, `abort()`. `length` is a hint of what is coming. `digest`, where it is said, is a promise: the session commits under it or not at all, so a store may lay the bytes at that digest's place at once |
 | `collect({ olderThan }?)` | Takes away the sessions nobody finished that began more than `olderThan` milliseconds ago (a day by default) and resolves to how many |
 
 Nothing a session wrote is seen by `has`, `list`, `size`, `read` or `get` until `commit(digest)` names it, whole.
-`abort()` leaves no trace. A chunk is the caller's again when `write` resolved, and a call on a session that was
-committed or aborted is a `TypeError`. Two sessions may commit the same digest: neither fails and the blob is there
+`abort()` leaves no trace. A chunk is the caller's again when `write` resolved; a `write` or a `commit` on a session
+that was committed or aborted is a `TypeError`, and so is a commit under another digest than the session was opened
+for; `abort()` resolves however often it is called. A commit that fails takes what it wrote away: a store behind
+`blobsEngine()` is asked to — its session's `abort()` is called once after a `commit()` that rejected — and need
+not clean up in `commit` itself. Two sessions may commit the same digest: neither fails and the blob is there
 once. A session past `maxBytes` rejects with `ALX_ERR_BLOB_TOO_LARGE`.
 
 A store never hashes what it is given: under encryption at rest it holds ciphertext, and a digest names the plain

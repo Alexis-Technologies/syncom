@@ -16,20 +16,22 @@
 // after: one CopyObject, which is why a blob through this store is 5 GiB at most. The store hashes nothing: under
 // the at-rest wrapper it is handed ciphertext, and a digest names the plain bytes.
 //
-// Nothing of a session that did not commit is left: an abort — and a commit that fails — waits for the parts on
-// their way and aborts the upload; one the service no longer knows (completed, aborted, collected) is as gone as
-// asked. What a process that died left is `collect`'s (./s3.js), by the time the service says the upload began.
+// Nothing of a session that did not commit is left: an abort waits for the parts on their way and aborts the upload;
+// one the service no longer knows (completed, aborted, collected) is as gone as asked. A commit that fails only
+// says so: the door aborts the session then, once. What a process that died left is `collect`'s (./s3.js), by the
+// time the service says the upload began.
 // A session commits within COMMIT_WITHIN of its start, as every keyspace's does (src/blobs/chunked.js — the same 12
 // hours and the same id, `<its time, base 36>-<random>`, kept here so a store carries no engine's keyspace along;
 // tests/s3.test.js holds the two equal): `collect` never takes what may still commit.
 //
-// A session is asked as the wrapper's door asks it (src/blobs/engine.js `sessionDoor`), which spares a store these
-// checks: a chunk is a Uint8Array, the bytes are within the keyspace's `maxBytes`, nothing is written after the
-// commit or the abort, and an abort comes once and never after a commit — so a commit that fails cleans up itself.
+// A session is asked as the door of sessions asks it (src/blobs/bounds.js `sessionDoor`, which the wrapper lays over
+// a store's every session), which spares a store these checks: a chunk is a Uint8Array, the bytes are within the
+// keyspace's `maxBytes`, a commit names the digest the session was opened for, nothing is written after the commit
+// or the abort, and an abort comes once — after a commit only where the commit failed.
 // Requires random.js, errors.js only.
 
 const { randomText } = require('../random.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError } = require('../errors.js');
 
 const HOUR = 3600 * 1000;
 // How long a session may commit, and how old what nobody finished is before `collect` takes it, by default.
@@ -189,12 +191,7 @@ const sessionOf = (asked, under, uploads, { digest, length } = {}) => {
     },
     async commit(named) {
       const age = Date.now() - started;
-      if (digest !== undefined && named !== digest) {
-        await drop();
-        throw new ArgumentError(`${SESSION}: the session was opened for another digest than its commit names`);
-      }
       if (age > COMMIT_WITHIN) {
-        await drop();
         throw new SyncomError(`${SESSION}: a session commits within 12 hours of its start`, {
           code: 'ALX_ERR_BLOB_SESSION_EXPIRED',
           age,
@@ -211,12 +208,7 @@ const sessionOf = (asked, under, uploads, { digest, length } = {}) => {
         return;
       }
       if (last.length > 0) upload.send(last);
-      try {
-        await upload.complete(target);
-      } catch (error) {
-        await upload.drop().catch(() => {});
-        throw error;
-      }
+      await upload.complete(target);
     },
     abort: drop,
   };

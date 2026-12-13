@@ -22,36 +22,8 @@ const { checkEngine, checkEngineDb, capabilitiesOf } = require('../engine.js');
 const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
 const { checkBlobStore, checkBlobs } = require('./store.js');
 const { hasStreams } = require('./stream.js');
-const { rangeOf, tooLarge, sessionOver } = require('./bounds.js');
+const { rangeOf, sessionDoor } = require('./bounds.js');
 const { ArgumentError } = require('../argument-errors.js');
-
-const SESSION = 'blobs.write()';
-
-// The door over a store's session: what a store is spared checking.
-const sessionDoor = (session, maxBytes) => {
-  let size = 0;
-  let isOver = false;
-  return {
-    async write(chunk) {
-      if (isOver) throw sessionOver(SESSION);
-      if (!(chunk instanceof Uint8Array)) throw new ArgumentError(`${SESSION}: a chunk is a Uint8Array`);
-      size += chunk.length;
-      if (size > maxBytes) throw tooLarge(SESSION, size, maxBytes);
-      return session.write(chunk);
-    },
-    async commit(digest) {
-      if (isOver) throw sessionOver(SESSION);
-      checkDigest(digest, SESSION);
-      isOver = true;
-      return session.commit(digest);
-    },
-    async abort() {
-      if (isOver) return undefined;
-      isOver = true;
-      return session.abort();
-    },
-  };
-};
 
 // The stream members of the door, over a store's keyspace that has them.
 const streamDoor = (blobs) => ({
@@ -63,7 +35,9 @@ const streamDoor = (blobs) => ({
     rangeOf(range, 0, 'blobs.read()');
     return blobs.read(digest, range);
   },
-  write: async (options) => sessionDoor(await blobs.write(options), blobs.maxBytes),
+  // The door over a store's session (./bounds.js): what a store is spared checking.
+  write: async (options) =>
+    sessionDoor(await blobs.write(options), { maxBytes: blobs.maxBytes, digest: options?.digest }),
   collect: async (options) => blobs.collect(options),
 });
 

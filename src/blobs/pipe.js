@@ -2,8 +2,8 @@
 
 // keep(blobs, chunks, { digest, length }): a stream of bytes into a blobs keyspace, kept only if it is what it was
 // said to be. The one writer of a stream whose bytes ENTER a node — a host taking a peer's upload, a node fetching
-// from a peer, a local put of a stream (a copy between engines moves what a node holds already, and counts alone:
-// src/engines/copy.js) — so that the check is one: the bytes are counted and
+// from a peer, a local put of a stream (a copy between engines moves what a node holds already, and hashes it on
+// its own way: src/engines/copy.js) — so that the check is one: the bytes are counted and
 // hashed as they go by (src/crypto/hasher.js; a store never hashes — under the at-rest wrapper it sees ciphertext),
 // written into a session of the keyspace (./stream.js) and committed under their digest when the count and the
 // hash say so. Whatever else happens, the session is aborted: nothing of a stream that was not kept is left.
@@ -13,16 +13,18 @@
 //   short     the stream ended before `length` bytes;
 //   long      more than `length` bytes came, or more than the keyspace takes for one blob (`limit`);
 //   mismatch  the bytes do not hash to `digest` (`actual` is what they hash to);
-//   stalled   the stream itself failed — `error` is what it threw: no word on the bytes;
+//   stalled   the stream itself failed — `error` is what it threw, or says that it was no stream of bytes: no word
+//             on the blob;
 //   store     the keyspace failed, at the session, a chunk or the commit — `error` is what it threw.
 // A chunk is read only when the one before it was written: the stream is held back by the store.
 // `before(digest)` is told the digest the bytes have once they all went, and awaited BEFORE the commit: whoever
 // must have named a blob by the time it shows — a put that a sweep may not overtake — does so there. What it
 // throws ends the stream as a commit that failed would (`store`, its `error`): nothing is committed.
-// Requires stream.js and crypto/hasher.js only.
+// Requires stream.js, crypto/hasher.js and argument-errors.js only.
 
 const { streamed } = require('./stream.js');
 const { createHasher } = require('../crypto/hasher.js');
+const { ArgumentError } = require('../argument-errors.js');
 
 const NOOP = () => {};
 
@@ -33,8 +35,14 @@ const keep = async (blobs, chunks, { digest, length, before } = {}) => {
   const store = streamed(blobs);
   const limit = length === undefined ? store.maxBytes : Math.min(length, store.maxBytes);
   // The stream's iterator first: it is what is let go of where no session opens — a source handed in is a source
-  // held (a response's body, a link's stream) whether or not a chunk of it was asked for.
-  const iterator = (chunks[Symbol.asyncIterator] ?? chunks[Symbol.iterator]).call(chunks);
+  // held (a response's body, a link's stream) whether or not a chunk of it was asked for. What is no stream at all
+  // has none to give: its failure, and nothing was opened.
+  let iterator = null;
+  try {
+    iterator = (chunks[Symbol.asyncIterator] ?? chunks[Symbol.iterator]).call(chunks);
+  } catch (error) {
+    return { outcome: 'stalled', size: 0, error };
+  }
   let session = null;
   try {
     session = await store.write({ digest, length });
@@ -59,10 +67,15 @@ const keep = async (blobs, chunks, { digest, length, before } = {}) => {
     }
     if (step.done === true) break;
     const chunk = step.value;
+    // What is no bytes is no word on the blob: the stream's own failure, like one that broke.
+    if (!(chunk instanceof Uint8Array)) {
+      const error = new ArgumentError('keep(): a stream of bytes is chunks of Uint8Array');
+      return give({ outcome: 'stalled', size, error });
+    }
     size += chunk.length;
     if (size > limit) return give({ outcome: 'long', size, limit });
-    await hasher.update(chunk);
     try {
+      await hasher.update(chunk);
       await session.write(chunk);
     } catch (error) {
       return give({ outcome: 'store', size, error });

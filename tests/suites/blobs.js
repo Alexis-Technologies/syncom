@@ -141,6 +141,30 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     assert.deepStrictEqual(await bytesOf(await blobs.read(A)), [1, 2]);
   });
 
+  it('should hold a session to the digest it was opened for, a chunk to bytes and a collect to a time: each refused the same by every keyspace', async (t) => {
+    const blobs = await open(t);
+    // The digest said at the start is a promise: a commit under another is refused, and the session is gone with it.
+    const promised = await blobs.write({ digest: A });
+    await promised.write(new Uint8Array([1, 2, 3]));
+    await assert.rejects(() => promised.commit(B), { ...INVALID_ARGUMENT, message: /another digest/ });
+    assert.deepStrictEqual([await blobs.has(A), await blobs.has(B), await blobs.list()], [false, false, []]);
+    await assert.rejects(() => promised.write(new Uint8Array([4])), INVALID_ARGUMENT);
+    await assert.rejects(() => promised.commit(A), INVALID_ARGUMENT);
+    // What is no digest is refused and the session stands: its commit may be named again.
+    const named = await blobs.write();
+    await named.write(new Uint8Array([7]));
+    await assert.rejects(() => named.commit('not a digest'), INVALID_ARGUMENT);
+    // A chunk is a Uint8Array, and one that is none ends nothing.
+    for (const none of ['bytes', undefined, null, [1, 2], new ArrayBuffer(2)]) {
+      await assert.rejects(() => named.write(none), INVALID_ARGUMENT, String(none));
+    }
+    await named.commit(A);
+    assert.deepStrictEqual(await bytesOf(await blobs.read(A)), [7]);
+    for (const olderThan of [-1, '0', NaN, null]) {
+      await assert.rejects(() => blobs.collect({ olderThan }), INVALID_ARGUMENT, String(olderThan));
+    }
+  });
+
   it('should keep the whole and the stream members one store: a put is read as a stream, a session’s blob removed like any other', async (t) => {
     const blobs = await open(t);
     await blobs.put(A, pattern(1000, 7));

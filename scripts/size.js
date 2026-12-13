@@ -272,7 +272,10 @@ const ENTRIES = [
   // 7.6 with the engine's blobs as heads and parts — an eighth store, `blobParts` — so that a blob passes the engine
   // a part at a time (src/blobs/chunked.js with its sessions, ranges and collect, bounds.js; 2026-12-12) (7.568 KB
   // measured, 1 632 B of it). 7.6, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 7.6 },
+  // 7.8 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for a
+  // promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (7.766 KB measured, 200 B of it). 7.8, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 7.8 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -326,7 +329,10 @@ const ENTRIES = [
   // (5.740 KB measured, 196 B of it). 5.75, raised by measure.
   // 5.8 with `letGo` beside the stream members (code review №8, R-1; 2026-12-13) (5.789 KB measured, 43 B of it).
   // 5.8, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.8 },
+  // 5.95 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for a
+  // promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (5.911 KB measured, 125 B of it). 5.95, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.95 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -665,7 +671,11 @@ const ENTRIES = [
   // 200.55 with a store's readings let go of on every way out — the probe by the size, a reading opened only for
   // bytes that go, `letGo`, one iterator a source of chunks (code review №8, R-1; 2026-12-13) (200.522 KB measured,
   // 544 B of it, the sync block's). 200.55, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 200.55 },
+  // 200.65 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for
+  // a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (200.626 KB measured, 106 B of it). 200.65, raised by
+  // measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 200.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -800,7 +810,11 @@ const ENTRIES = [
     // 13.75 with a read's bounds taken by index where an array was destructured (sealed-blobs.js; the rule of
     // src/ that tests/package/naming.test.js holds now; 2026-12-13) (13.700 KB measured — 14 029 B, over by a
     // fraction of a byte — 3 B of it). 13.75, raised by measure.
-    budget: 13.75,
+    // 13.85 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened
+    // for a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name
+    // its parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (13.817 KB measured, 72 B of it). 13.85, raised by
+    // measure.
+    budget: 13.85,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -821,7 +835,10 @@ const ENTRIES = [
     // their commit, ranges, the collecting of what nobody finished (src/blobs/chunked.js, bounds.js, random.js;
     // 2026-12-12) (5.887 KB measured, 1 649 B of it; 2 141 B before the stream view was left out of the engine's
     // bundle and the messages shortened). 5.9, raised by measure.
-    budget: 5.9,
+    // 6.1 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for
+    // a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+    // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (6.085 KB measured, 201 B of it). 6.1, raised by measure.
+    budget: 6.1,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.
@@ -920,7 +937,11 @@ const ENTRIES = [
   // only where the host lacks the bytes (`#uploadOne`), the host's `blob` asking the size before it reads, `drain`
   // and a direct download's chunks as iterators that can be returned unread (code review №8, R-1; 2026-12-13)
   // (43.512 KB measured, 447 B of it). 43.55, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 43.55 },
+  // 43.8 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for a
+  // promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) keep() answers for what is no stream; (43.777 KB measured,
+  // 272 B of it). 43.8, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 43.8 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1172,7 +1193,11 @@ const ENTRIES = [
     // 10.1 with public attachments: `access` on the register, `publish`/`unpublish`, the copy laid at a put and at a
     // `url()`, the sweep of the copies nothing publishes (2026-12-12) (10.054 KB measured, 557 B of it). 10.1,
     // raised by measure.
-    budget: 10.1,
+    // 10.35 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened
+    // for a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name
+    // its parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) keep() answers for what is no stream; (10.313 KB
+    // measured, 247 B of it). 10.35, raised by measure.
+    budget: 10.35,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
@@ -1224,7 +1249,10 @@ const ENTRIES = [
   // 9.95 with the link's streams failing as wrpc 3.1's do: the size announced held, a sender's terminate and a
   // socket gone told to the reader, `failStream` (2026-12-12) (9.907 KB measured, 342 B of it). 9.95, raised by
   // measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 9.95 },
+  // 10.15 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for
+  // a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (10.106 KB measured, 203 B of it). 10.15, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.15 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

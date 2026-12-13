@@ -188,7 +188,9 @@ export interface BlobReading {
 
 /**
  * A blob being written in pieces. No reader sees any of it until `commit(digest)` names it, whole; `abort()` leaves
- * no trace. A call on a session that was committed or aborted is a `TypeError`.
+ * no trace, and resolves however often it is called. A `write` or a `commit` on a session that was committed or
+ * aborted is a `TypeError`; so is a commit under another digest than the session was opened for. A commit that
+ * rejects leaves nothing: behind `blobsEngine()` a store's session is asked to `abort()` once after it.
  */
 export interface BlobSession {
   /** The chunk is the caller's again once this resolved. */
@@ -224,7 +226,7 @@ export interface Blobs {
   readonly presign?: BlobPresign;
   /** The published copies of its blobs, where the keyspace keeps them. */
   readonly publication?: BlobPublication;
-  /** A session; `digest` and `length` say what is coming where the writer knows. */
+  /** A session. `length` is a hint of what is coming; `digest`, where said, is a promise — the session commits under it or not at all. */
   write?(options?: { digest?: string; length?: number }): Promise<BlobSession>;
   /** Takes away the sessions nobody finished that began more than `olderThan` ms ago (a day by default); how many. */
   collect?(options?: { olderThan?: number }): Promise<number>;

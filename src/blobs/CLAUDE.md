@@ -24,14 +24,15 @@ src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read
                           streamed(blobs): the same members over a keyspace that has the whole ones alone, and letGo(chunks): a
                           reading nobody reads on, its source told so — requires door.js, bounds.js and argument-errors.js only
 src/blobs/bounds.js       what every keyspace that streams answers with: a read's range as a slice's bounds (rangeOf), a blob past
-                          the cap (tooLarge), a session that is over (sessionOver) — requires argument-errors.js only
+                          the cap (tooLarge), a session that is over (sessionOver), and sessionDoor: the one door of a write
+                          session, laid over every session a keyspace makes — requires door.js and argument-errors.js only
 src/blobs/chunked.js      chunkedBlobs(medium, { maxBytes }): a keyspace that streams over a medium of heads and parts (nine members) —
                           what an engine's own store is; sessions, ranges and collect written once — requires door.js, bounds.js,
                           random.js and errors.js only
 src/blobs/pipe.js         keep(blobs, chunks, { digest, length, before }): a stream counted, hashed and written into a session, committed
                           only if it is what it was said to be; kept | short | long | mismatch | stalled | store, never a throw;
                           `before(digest)` awaited ahead of the commit (a put that a sweep may not overtake) — requires
-                          stream.js and crypto/hasher.js only
+                          stream.js, crypto/hasher.js and argument-errors.js only
 src/blobs/response.js     responseOf(entry): what a URL to an attachment says of its response — the register's type where it is a
                           media type, its encoding, a download for all but a raster image, sound and video — no requires
 ```
@@ -95,6 +96,19 @@ src/blobs/response.js     responseOf(entry): what a URL to an attachment says of
   NOTHING until its commit — not to `has`, `list`, `read`, `size` or `get` — and an abort leaves nothing: a host
   serves a blob by `has`, and a half of one served would be bytes that hash to nothing. A read's range is a slice's
   bounds and never fails for being past the end; the size it tells is the whole blob's.
+- **A session has one door, and checks nothing itself.** `sessionDoor(session, { maxBytes, digest })` (./bounds.js) is
+  laid over every session a keyspace makes — `chunkedBlobs`, the view of a whole store (`streamed`), the sealed
+  keyspace, and by the wrapper over a store's — and is where a session's rules are written ONCE: a chunk a Uint8Array,
+  the bytes within `maxBytes`, a commit that names a digest, nothing after the end, an abort that reaches the session
+  once. Two of them are promises a caller leans on. `write({ digest })` is a PROMISE, not a hint: a commit under
+  another digest is an ArgumentError in every keyspace (a bucket lays the bytes at that digest's key from the first
+  part; the others once committed under whatever the commit said, and code that passed over `memoryBlobs` failed over
+  S3). And a commit that FAILS aborts the session — the door calls the session's `abort()`, once — so no caller aborts
+  after a commit it saw reject and no session cleans up in its `commit`: the sealed session and the wrapper used to
+  mark a session over first, the abort that followed did nothing, and a blob's parts lay until a `collect` a day on.
+  The one thing a session keeps to itself is whether its parts may be NAMED: `chunkedBlobs` asks the medium after a
+  head that failed to lay — a head that names them is a commit that stands, none and they go, a medium that cannot say
+  and they stay (parts no head names are `collect`'s; a head over no parts is a blob that reads as gone).
 - **A reading is opened, so whoever does not read it to its end lets go of it.** Over a bucket a reading's chunks
   are a response's body: a connection of the client's pool, held until the last chunk was read or the iterator
   returned — fifty of them left open stopped a host's every request to its store (the SDK's pool, measured). So a

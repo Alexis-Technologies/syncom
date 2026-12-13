@@ -28,8 +28,8 @@
 // Requires blobs/door.js, blobs/bounds.js, errors.js only.
 
 const { checkDigest, checkBlobBytes } = require('../blobs/door.js');
-const { rangeOf, tooLarge, sessionOver } = require('../blobs/bounds.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { rangeOf, sessionDoor } = require('../blobs/bounds.js');
+const { SyncomError } = require('../errors.js');
 
 const SEGMENT = 1024 * 1024;
 const TAG = 16;
@@ -41,7 +41,6 @@ const NONCE_BYTES = 12;
 const INDEX_AT = 7;
 const LAST_AT = 11;
 const EMPTY = new Uint8Array(0);
-const SESSION = 'blobs.write()';
 const subtle = () => globalThis.crypto.subtle;
 
 /** How many segments a blob of `length` bytes is sealed in: one at least. */
@@ -144,15 +143,14 @@ const opened = async function* opened(blobs, digest, where, key, { start, end, s
 // A session of the sealed keyspace over one of the keyspace under it: a segment is sealed once the next byte shows
 // that it is not the last, the last at the commit, and the key laid after it. `length` is how long the blob was said
 // to be, where it was: the segment's buffer is that long then, a segment at most — and a segment once that proved
-// short — so a blob of a few bytes is sealed in a few bytes.
-const sealedSession = async (session, sealKey, placeOf, maxBytes, length = SEGMENT) => {
+// short — so a blob of a few bytes is sealed in a few bytes. Asked through the door of sessions (blobs/bounds.js),
+// which checks what it is handed and aborts it where its commit fails.
+const sealedSession = async (session, sealKey, placeOf, length = SEGMENT) => {
   const raw = globalThis.crypto.getRandomValues(new Uint8Array(KEY_BYTES));
   const key = await keyOf(raw);
   let segment = null;
   let filled = 0;
   let index = 0;
-  let size = 0;
-  let isOver = false;
   const flush = async (isLast) => {
     const sealed = await sealSegment(key, index++, isLast, segment === null ? EMPTY : segment.subarray(0, filled));
     filled = 0;
@@ -160,10 +158,6 @@ const sealedSession = async (session, sealKey, placeOf, maxBytes, length = SEGME
   };
   return {
     async write(chunk) {
-      if (isOver) throw sessionOver(SESSION);
-      if (!(chunk instanceof Uint8Array)) throw new ArgumentError(`${SESSION}: a chunk is a Uint8Array`);
-      size += chunk.length;
-      if (size > maxBytes) throw tooLarge(SESSION, size, maxBytes);
       for (let at = 0; at < chunk.length;) {
         // A full segment and a byte after it: not the last.
         if (filled === SEGMENT) await flush(false);
@@ -180,21 +174,11 @@ const sealedSession = async (session, sealKey, placeOf, maxBytes, length = SEGME
       }
     },
     async commit(digest) {
-      if (isOver) throw sessionOver(SESSION);
-      checkDigest(digest, SESSION);
-      isOver = true;
-      try {
-        await flush(true);
-        await session.write(await sealKey(placeOf(digest), raw));
-      } catch (error) {
-        await session.abort().catch(() => {});
-        throw error;
-      }
+      await flush(true);
+      await session.write(await sealKey(placeOf(digest), raw));
       await session.commit(digest);
     },
     async abort() {
-      if (isOver) return;
-      isOver = true;
       segment = null;
       await session.abort();
     },
@@ -230,7 +214,8 @@ const sealedStreams = (blobs, placeOf, sealKey, openKey) => {
     },
     async write({ digest, length } = {}) {
       const under = { digest, length: length === undefined ? undefined : sealedLength(length) };
-      return sealedSession(await blobs.write(under), sealKey, placeOf, maxBytes, length);
+      const session = await sealedSession(await blobs.write(under), sealKey, placeOf, length);
+      return sessionDoor(session, { maxBytes, digest });
     },
     collect: (options) => blobs.collect(options),
   };
@@ -261,7 +246,7 @@ const sealedKeyspace = (blobs, placeOf, sealKey, openKey) => {
       checkBlobBytes(bytes, 'blobs.put');
       const chunks = [];
       const kept = { write: async (chunk) => void chunks.push(chunk), commit: async () => {} };
-      const session = await sealedSession(kept, sealKey, placeOf, bytes.length, bytes.length);
+      const session = await sealedSession(kept, sealKey, placeOf, bytes.length);
       await session.write(bytes);
       await session.commit(digest);
       return blobs.put(digest, await joined(chunks, sealedLength(bytes.length)));

@@ -12,8 +12,9 @@
 //   write({ digest?, length? }) → a session `{ write(chunk), commit(digest), abort() }`. Nothing of a session is
 //                               seen by `has`, `list`, `read` or `get` until `commit(digest)` names it, whole; `abort()`
 //                               leaves no trace, and so does a session nobody finished, once `collect` passed. A
-//                               chunk is the caller's again when `write` resolved. `digest` and `length` say what
-//                               is coming where the writer knows: a store may lay the bytes where they belong at once;
+//                               chunk is the caller's again when `write` resolved. `length` says what is coming
+//                               where the writer knows, a hint; `digest` is a PROMISE where it is said — the
+//                               session commits under it or not at all, so a store lays the bytes at its place at once;
 //   collect({ olderThan }?)   → how many sessions nobody finished were taken away.
 // A store never hashes: under the at-rest wrapper it sees ciphertext, and the digest names the plain bytes. Whoever
 // writes checks (./pipe.js `keep`).
@@ -27,7 +28,7 @@
 
 const { ArgumentError } = require('../argument-errors.js');
 const { MAX_STORED_BYTES } = require('./door.js');
-const { rangeOf, tooLarge, sessionOver } = require('./bounds.js');
+const { rangeOf, sessionDoor } = require('./bounds.js');
 
 const STREAM_METHODS = ['size', 'read', 'write', 'collect'];
 
@@ -44,19 +45,17 @@ const hasStreams = (blobs, label = 'blobs') => {
   return true;
 };
 
-// A session over a whole `put`: the chunks gathered, laid together at the commit.
+// A session over a whole `put`: the chunks gathered, laid together at the commit. Asked through the door of
+// sessions (./bounds.js), which checks what it is handed.
 const gathered = (blobs) => {
   let chunks = [];
   let size = 0;
   return {
     async write(chunk) {
-      if (chunks === null) throw sessionOver('blobs.write()');
       size += chunk.length;
-      if (size > MAX_STORED_BYTES) throw tooLarge('blobs.write()', size, MAX_STORED_BYTES);
       chunks.push(chunk.slice());
     },
     async commit(digest) {
-      if (chunks === null) throw sessionOver('blobs.write()');
       const parts = chunks;
       chunks = null;
       let bytes = parts.length === 1 ? parts[0] : null;
@@ -111,9 +110,15 @@ const streamed = (blobs) => {
         })(),
       };
     },
-    write: async () => gathered(blobs),
-    // A session here holds nothing in the store: one nobody finished goes with whoever held it.
-    collect: async () => 0,
+    write: async (options) => sessionDoor(gathered(blobs), { maxBytes: MAX_STORED_BYTES, digest: options?.digest }),
+    // A session here holds nothing in the store: one nobody finished goes with whoever held it. The argument is
+    // held to what every keyspace takes all the same.
+    async collect({ olderThan = 0 } = {}) {
+      if (typeof olderThan !== 'number' || !(olderThan >= 0)) {
+        throw new ArgumentError('blobs.collect(): olderThan is milliseconds, 0 or more');
+      }
+      return 0;
+    },
   };
   if (typeof blobs.close === 'function') view.close = () => blobs.close();
   return Object.freeze(view);

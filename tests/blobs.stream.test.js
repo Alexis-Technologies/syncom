@@ -155,6 +155,33 @@ describe('letGo(): a reading nobody reads on', () => {
 });
 
 describe('keep(): a stream into a keyspace, kept only if it is what it was said to be', () => {
+  it('should answer for what is no stream, and for a chunk that is no bytes, as for a stream that broke — and never throw', async () => {
+    const blobs = streamed(await whole());
+    for (const none of [7, null, {}]) {
+      const answer = await keep(blobs, none, { digest: DIGEST });
+      assert.deepStrictEqual(
+        [answer.outcome, answer.size, answer.error.name],
+        ['stalled', 0, 'TypeError'],
+        String(none),
+      );
+    }
+    // Bytes, then a text: the session opened for them is aborted, and nothing is kept.
+    let aborted = 0;
+    const watched = {
+      ...blobs,
+      write: async (options) => {
+        const session = await blobs.write(options);
+        return { ...session, abort: async () => void (aborted++, await session.abort()) };
+      },
+    };
+    const answer = await keep(watched, [new Uint8Array([1, 2]), 'three'], {});
+    assert.deepStrictEqual(
+      [answer.outcome, answer.size, answer.error.code],
+      ['stalled', 2, 'ALX_ERR_INVALID_ARGUMENT'],
+    );
+    assert.deepStrictEqual([aborted, await blobs.list()], [1, []]);
+  });
+
   it('should let go of the stream where the keyspace opens no session: a source handed in is a source held', async () => {
     let returned = 0;
     let asked = 0;

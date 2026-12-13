@@ -78,13 +78,14 @@ src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STOR
   `streamIdleTimeout`), so a hub may be slower to store than to read by `concurrency` parts and no more. A send
   never rejects: what fails is kept as the session's failure and thrown by the next `write` or by the commit. What
   a session holds is `(concurrency + 1) * partSize`.
-- **Nothing of a session that did not commit is left, and the session sees to it itself.** `drop` waits for the
-  parts on their way, then aborts the upload — `NoSuchUpload` is as gone as asked. The wrapper's door
-  (`sessionDoor`, src/blobs/engine.js) marks a session over BEFORE it calls the store's commit, so an abort never
-  follows a commit that failed: the commit's own `catch` drops. The same door spares the session its other checks
-  — a chunk a Uint8Array, the bytes within `maxBytes`, no write after the end, one abort — and none of them is
-  repeated here. A commit under another digest than the session was opened for drops and is an ArgumentError;
-  one later than `COMMIT_WITHIN` drops and is `ALX_ERR_BLOB_SESSION_EXPIRED`.
+- **Nothing of a session that did not commit is left: its abort sees to it, and the door calls it.** `drop` waits
+  for the parts on their way, then aborts the upload — `NoSuchUpload` is as gone as asked. The door of sessions
+  (`sessionDoor`, src/blobs/bounds.js, which the wrapper lays over a store's every session) aborts a session whose
+  commit FAILED, once: so a commit here only fails — a part refused, `CompleteMultipartUpload` or the copy refused,
+  later than `COMMIT_WITHIN` (`ALX_ERR_BLOB_SESSION_EXPIRED`) — and cleans nothing up itself (it did, and the
+  upload was aborted twice). The same door spares the session its other checks — a chunk a Uint8Array, the bytes
+  within `maxBytes`, a commit under the digest the session was opened for (an ArgumentError otherwise: the bytes
+  lie at that digest's key already), no write after the end — and none of them is repeated here.
 - **`collect` judges an upload by the service's clock and what it left by its id's.** The uploads on their way under
   BOTH prefixes (`ListMultipartUploads`, by `KeyMarker` and `UploadIdMarker`) are aborted where `Initiated` is older
   than asked — never under `COMMIT_WITHIN` — and an object left under `uploads/` is removed by the time in its key
