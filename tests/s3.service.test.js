@@ -466,7 +466,13 @@ describe('the blobs store over S3 (a real S3 API)', { skip: serviceSkip('S3_BUCK
     const kept = await again.insert({ title: 'keeps its file' });
     await again.attachments.put(kept, 'kept.bin', new Uint8Array([1, 2, 3]));
     await again.attachments.remove(id, 'notes.txt');
-    assert.deepStrictEqual(await again.attachments.sweep(), { blobs: 2, marked: 1, removed: 1, pending: 0 });
+    assert.deepStrictEqual(await again.attachments.sweep(), {
+      blobs: 2,
+      marked: 1,
+      removed: 1,
+      pending: 0,
+      sessions: 0,
+    });
     await again.close();
     await blobsEngine(inner, store()).remove(path);
     assert.deepStrictEqual(await (await store().open(path)).list(), []);
