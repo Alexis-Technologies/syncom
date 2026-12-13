@@ -1562,7 +1562,7 @@ class SyncManager extends Emitter {
   /**
    * A blob fetched from the peers this node dials INTO its blobs store, by digest (`syncom/blob`), held whole by
    * neither end: resolves to `{ size, via }` — its bytes and the url of the peer they came from. A blob larger than
-   * this node's store takes is `ALX_ERR_BLOB_TOO_LARGE`; none holds it, `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`).
+   * this node's store takes is `ALX_ERR_BLOB_TOO_LARGE` where no peer served it; none holds it, `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`).
    * Whoever asks for a digest while it is being fetched waits for that one transfer (src/sync/blobs/transfers.js).
    */
   fetchBlob(digest, named = {}) {

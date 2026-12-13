@@ -336,8 +336,11 @@ class BlobTransfers {
   // Every connected peer asked in turn for a blob (`syncom/blob`), until `take(peer, answer)` made something of an
   // answer: `{ done }` is the fetch's own answer, `{ next }` why this peer's was no good — the next one is asked. A
   // peer that does not answer (404: not there; 403: not served; 413: no stream on this link for a blob that needs
-  // one; a transport's failure) is passed the same way. What `take` THROWS ends the fetch: this node's own trouble,
-  // which no other peer mends. None: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`, `cause` the last reason).
+  // one; a transport's failure) is passed the same way — and so is one that names a size past what this node takes
+  // (`{ next }` with `ALX_ERR_BLOB_TOO_LARGE`: its word ended the fetch for every peer once, an honest one behind it
+  // never asked), which is what the fetch throws where nobody served the blob. What `take` THROWS ends the fetch:
+  // this node's own trouble, which no other peer mends. None: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`, `cause`
+  // the last reason).
   async #askForBlob(label, digest, { id, name }, take) {
     if (!isDigest(digest)) throw new ArgumentError(`${label}() takes a digest: SHA-256 as hex`);
     const isNamed = typeof id === 'string' && typeof name === 'string';
@@ -349,6 +352,8 @@ class BlobTransfers {
     const args = isNamed ? { digest, id, name } : { digest };
     let asked = 0;
     let cause = null;
+    // The first peer that said the blob is larger than this node takes: what the fetch says where none served it.
+    let tooLarge = null;
     for (const peer of this.#peers.values()) {
       if (!peer.connected || peer.link === null) continue;
       asked++;
@@ -366,11 +371,15 @@ class BlobTransfers {
         const taken = await take(peer, answer, isDirect);
         if (taken.done !== undefined) return taken.done;
         cause = taken.next;
+        if (cause?.code === 'ALX_ERR_BLOB_TOO_LARGE') tooLarge ??= cause;
         if (!isDirect || cause?.code !== 'ALX_ERR_DIRECT_FAILED') break;
         isDirect = false;
         this.#noDirect(peer, digest, cause);
       }
     }
+    // A size is a peer's word: one that named more than this node takes was passed like any other that did not serve
+    // the blob, and its word stands only where nobody served it.
+    if (tooLarge !== null) throw tooLarge;
     this.#otel.recordBlob('fetched', 'missing', 0);
     const fields = { digest, asked, cause };
     if (isNamed) {
@@ -410,9 +419,9 @@ class BlobTransfers {
    * pieces are counted, hashed and written into a session of the store as they come (`keep`), committed only if
    * they are the digest's. Resolves to `{ size, via }`: the blob's bytes and the url of the peer they came from.
    * Bytes that are wrong are `sync.blob.mismatch` and the next peer's turn; a stream that broke on its way is no
-   * word on the bytes, and the next peer's turn too. A blob larger than this node's store takes is
-   * `ALX_ERR_BLOB_TOO_LARGE`, and a failure of the store is thrown as it is: no other peer mends either. None holds
-   * it: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`). Whoever asks for a digest while it is being fetched waits for
+   * word on the bytes, and the next peer's turn too. So is a size past what this node's store takes — a size is a
+   * peer's word — which is `ALX_ERR_BLOB_TOO_LARGE` only where no peer served the blob. A failure of the store is
+   * thrown as it is: no other peer mends it. None holds it: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`). Whoever asks for a digest while it is being fetched waits for
    * that one transfer.
    */
   fetchBlob(digest, named = {}) {
@@ -429,7 +438,6 @@ class BlobTransfers {
       try {
         source = await this.#blobSource(peer.link, answer, view.maxBytes, isDirect);
       } catch (error) {
-        if (error?.code === 'ALX_ERR_BLOB_TOO_LARGE') throw error;
         return { next: error };
       }
       const told = {
@@ -523,7 +531,6 @@ class BlobTransfers {
         ({ size } = source);
         bytes = await collect(source.chunks, size);
       } catch (error) {
-        if (error?.code === 'ALX_ERR_BLOB_TOO_LARGE') throw error;
         return { next: error };
       }
       if (bytes === null || bytes.length !== size || (await hashBytes(bytes)) !== digest) {

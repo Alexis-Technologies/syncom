@@ -301,6 +301,67 @@ describe('a reading of a store is opened where it is read, and let go of on ever
   });
 });
 
+describe('a size is a peer’s word', () => {
+  it('should ask the next peer where one names a size past what this node takes, and say so only where none served the blob', async (t) => {
+    const honest = await open(t, syncom.memoryEngine());
+    const liar = await open(t, syncom.memoryEngine());
+    const asked = [];
+    // A hub that answers every blob as larger than anything.
+    const lying = { ...liar.sync.unit({ access: 'public' }) };
+    lying.blob = {
+      ...lying.blob,
+      handler: async (context, args) => {
+        asked.push('liar');
+        const stream = context.client.createStream('syncom/blob', 2 ** 40);
+        return { id: stream.id, size: 2 ** 40, digest: args.digest };
+      },
+    };
+    const serving = { ...honest.sync.unit({ access: 'public' }) };
+    const { handler } = serving.blob;
+    serving.blob = {
+      ...serving.blob,
+      handler: (context, args) => {
+        asked.push('honest');
+        return handler(context, args);
+      },
+    };
+    const id = await honest.insert({ title: 'a document' });
+    const entry = await honest.attachments.put(id, 'a.txt', pattern(5000, 4));
+    const units = new Map([
+      ['mem://liar', lying],
+      ['mem://honest', serving],
+    ]);
+    const dialer = await open(t, syncom.memoryEngine(), {
+      sync: { connect: ({ url }) => new MemoryLink(units.get(url), { streams: true }), autoStart: false },
+    });
+    dialer.sync.on('error', () => {});
+    await dialer.sync.addNode({ url: 'mem://liar' });
+    await dialer.sync.addNode({ url: 'mem://honest' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    await waitUntil(() => dialer.hasRecord(id));
+    // Whole, and as a stream: the liar's word is passed, and the honest hub serves the bytes.
+    assert.strictEqual((await dialer.attachments.get(id, 'a.txt')).digest, entry.digest);
+    assert.deepStrictEqual(asked, ['liar', 'honest']);
+    await dialer[DB].blobs.remove(entry.digest);
+    asked.length = 0;
+    const read = await dialer.attachments.stream(id, 'a.txt');
+    let size = 0;
+    for await (const chunk of read.bytes) size += chunk.length;
+    assert.deepStrictEqual([size, asked], [5000, ['liar', 'honest']]);
+    // Where nobody serves it, the word of the one that named it too large is what the reader is told.
+    await dialer[DB].blobs.remove(entry.digest);
+    await honest[DB].blobs.remove(entry.digest);
+    await assert.rejects(dialer.sync.fetchBlob(entry.digest, { id, name: 'a.txt' }), {
+      name: 'DataError',
+      code: 'ALX_ERR_BLOB_TOO_LARGE',
+    });
+    await assert.rejects(dialer.sync.fetchBytes(entry.digest, { id, name: 'a.txt' }), {
+      code: 'ALX_ERR_BLOB_TOO_LARGE',
+    });
+  });
+});
+
 describe('a unit carries no more transfers of a blob at once than it was told', () => {
   // A host whose store holds a session's every write until the gate opens, and what its unit counted as busy.
   const gated = async (t, limits) => {
@@ -959,7 +1020,7 @@ describe('a blob fetched from a peer', () => {
     });
   });
 
-  it('should refuse a blob larger than this node’s store takes, and throw this node’s own store’s failure: no other peer is asked for either', async (t) => {
+  it('should say a blob is larger than this node’s store takes once every peer said so, and throw this node’s own store’s failure with no other peer asked', async (t) => {
     const bytes = pattern(300_000);
     const digest = await hashBytes(bytes);
     const hosts = new Map([
@@ -978,8 +1039,9 @@ describe('a blob fetched from a peer', () => {
       code: 'ALX_ERR_BLOB_TOO_LARGE',
       details: { length: 300_000, max: 1000 },
     });
-    assert.deepStrictEqual([...first.links.values()].map(asked), [1, 0]);
-    assert.strictEqual(small.seen.sessions, 0, 'refused by the size the host said');
+    // A size is a peer's word, so the second host was asked too: both said the same, and that is the answer.
+    assert.deepStrictEqual([...first.links.values()].map(asked), [1, 1]);
+    assert.strictEqual(small.seen.sessions, 0, 'refused by the size the hosts said');
     // A store that fails under the fetch.
     const flaky = recording();
     const failing = {

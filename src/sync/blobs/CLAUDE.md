@@ -123,9 +123,11 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   `keep` over ITS store and answers `{ size, via
 }`. What `keep` answers there means something else than at a host, and the map is `fetchBlob`'s: `stalled` (the
   stream broke — never `sync.blob.mismatch`) and bytes that are wrong (`short`, `long`, `mismatch`: warned) are both
-  THE NEXT PEER'S TURN, while what is this node's own — its store failing (`store`, thrown as it is), a blob larger
-  than its store takes (`ALX_ERR_BLOB_TOO_LARGE`, by the size the host said, the announced stream let go of) — ends
-  the fetch: no other peer mends it (`#askForBlob`: `take` answers `{ done }` or `{ next }`, and what it throws is the
+  THE NEXT PEER'S TURN — and so is a peer that names a size past what this node's store takes: a SIZE IS A PEER'S
+  WORD (`{ next }` with `ALX_ERR_BLOB_TOO_LARGE`, the announced stream let go of; thrown, it ended the fetch for
+  every peer, and a hub that answered `size: 2**40` for every blob kept an honest hub behind it from ever being
+  asked), which the fetch throws only where no peer served the blob — while what is this node's own, its store
+  failing (`store`, thrown as it is), ends the fetch: no other peer mends it (`#askForBlob`: `take` answers `{ done }` or `{ next }`, and what it throws is the
   fetch's). One transfer a digest (`#fetching`): whoever asks meanwhile waits for it. `fetchBytes` is the WHOLE fetch
   — collected, hashed, put, the bytes answered even where the put failed — for a reader that answers a Uint8Array
   (`db.attachments.get`), within MAX_BLOB_BYTES. Over a connection without a stream a host answers base64 inline up to

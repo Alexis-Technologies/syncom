@@ -2126,6 +2126,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A peer's word on a blob's size no longer ends a fetch for every peer (code review №8, S-5).** A host that
+  answered `syncom/blob` with a size past what the dialer takes made `fetchBlob` and `fetchBytes` throw
+  `ALX_ERR_BLOB_TOO_LARGE` there and then — a regression of this branch: on `main` it was the next peer's turn — so
+  a dialer of two hubs read no attachment while the first answered `size: 2**40`, and the honest one was never
+  asked. A size is a peer's word again: the next peer is asked, and the fetch says `ALX_ERR_BLOB_TOO_LARGE` only
+  where none served the blob.
 - **A write session has one door: its digest is a promise, and a commit that fails takes its parts away (code review
   №8: M-5, M-1, R-10, R-11).** The checks of a session — a chunk a `Uint8Array`, the bytes within the cap, a digest
   at the commit, nothing after the end — were written three times and missing in the fourth: over a store that keeps
