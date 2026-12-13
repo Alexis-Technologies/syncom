@@ -130,26 +130,49 @@ export interface EngineLease {
 
 /** The bounds of a blob's read, a slice's: `start` 0 and `end` the blob's size by default, in whole bytes. */
 /**
+ * What a published copy says of itself. A caller of the door (`db.blobs.publication.publish`) says a register's
+ * `type` and `encoding`; the door decides the rest and hands a store all four: the type where it is a media type
+ * (an octet-stream otherwise), `disposition: 'attachment'` for whatever a browser may not show under the
+ * application's URL (anything but a raster image, audio and video), and the `variant` that names the copy.
+ */
+export interface BlobCopyWords {
+  type?: string;
+  encoding?: 'gzip' | 'deflate';
+  disposition?: 'attachment';
+  /** `''` for bytes to download that say nothing else; else 16 hex digits of the SHA-256 of what the copy says. */
+  variant?: string;
+}
+
+/** A published copy: its blob, and the variant of what it says. */
+export interface BlobCopy {
+  digest: string;
+  variant: string;
+}
+
+/**
  * The published copies of a keyspace's blobs: a blob a reader fetches with no signature, as a copy of its own that
  * says what a browser needs — what a keyspace over a bucket has where its store was given `publicUrl`, and no other.
+ * A copy is named by its blob and by the variant of what it says, so two registers that name the same bytes as two
+ * types read two copies. Behind the door of `blobsEngine()` a digest, a variant and the words are checked before a
+ * store is asked.
  */
 export interface BlobPublication {
-  /** Which attachments are public where no rule of a host says: every one (`'all'`), or those marked `access: 'public'`. */
+  /** Which attachments are public where no rule says: every one (`'all'`), or those marked `access: 'public'`. No other word. */
   readonly access: 'all' | 'marked';
-  /** The URL of the blob's copy: no request, and no word on whether the copy is there. */
-  url(digest: string): string;
+  /** The URL of the copy (`variant`: `''` by default): no request, and no word on whether the copy is there. */
+  url(digest: string, variant?: string): string;
   /**
-   * The copy made, or made again: `type` and `encoding` are what its response says — a type a browser may not show
-   * (anything but a raster image, audio, video and what the store's `publicTypes` name) is published as bytes to
-   * download. Null where the keyspace holds no such blob.
+   * The copy made, or made again, saying `words` — at the door a register's `type` and `encoding` (anything else is
+   * `ALX_ERR_INVALID_ARGUMENT`), behind it what the door decided: a type a browser may not show is published as
+   * bytes to download, unless the store's `publicTypes` name it. Null where the keyspace holds no such blob.
    */
-  publish(digest: string, options?: { type?: string; encoding?: string }): Promise<{ url: string } | null>;
-  /** The copy removed; the blob stays. */
-  unpublish(digest: string): Promise<void>;
-  /** Whether the copy is there: remembered for a few minutes once it was seen or made. */
-  published(digest: string): Promise<boolean>;
-  /** The digests that have a copy. */
-  list(): Promise<string[]>;
+  publish(digest: string, words?: BlobCopyWords): Promise<{ url: string } | null>;
+  /** That copy removed; the blob and its other copies stay. */
+  unpublish(digest: string, variant?: string): Promise<void>;
+  /** Whether that copy is there: remembered for a few minutes once it was seen or made. */
+  published(digest: string, variant?: string): Promise<boolean>;
+  /** The copies there are. */
+  list(): Promise<BlobCopy[]>;
 }
 
 /**

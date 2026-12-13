@@ -212,10 +212,16 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
     const bytes = pattern(4096, 6);
     const digest = sha(bytes);
     await blobs.put(digest, bytes);
-    assert.strictEqual(await publication.published(digest), false);
+    // A copy is named by its blob and by the variant of what it says (16 hex digits of the SHA-256 of its words).
+    const variantNow = (type, encoding = '', disposition = '') =>
+      sha(`${type}\n${encoding}\n${disposition}`).slice(0, 16);
+    const png = variantNow('image/png', 'gzip');
+    const html = variantNow('text/html', '', 'attachment');
+    const pdf = variantNow('application/pdf', '', 'attachment');
+    assert.strictEqual(await publication.published(digest, png), false);
     assert.strictEqual(await publication.publish('e'.repeat(64), { type: 'image/png' }), null, 'no such blob');
     assert.deepStrictEqual(await publication.publish(digest, { type: 'image/png', encoding: 'gzip' }), {
-      url: `${publicUrl}/${copies}${digest}`,
+      url: `${publicUrl}/${copies}${digest}.${png}`,
     });
     const said = async (key) => {
       const head = await send('HeadObjectCommand', { Key: key });
@@ -223,7 +229,7 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
       return { ContentType, ContentEncoding, CacheControl, ContentDisposition, ContentLength };
     };
     // The copy says the type, the encoding and a year of cache; the blob's own object is what it was.
-    assert.deepStrictEqual(await said(copies + digest), {
+    assert.deepStrictEqual(await said(`${copies}${digest}.${png}`), {
       ContentType: 'image/png',
       ContentEncoding: 'gzip',
       CacheControl: 'public, max-age=31536000, immutable',
@@ -232,11 +238,12 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
     });
     assert.strictEqual((await said(under + digest)).ContentType, 'application/octet-stream');
     assert.strictEqual((await said(under + digest)).CacheControl, undefined);
-    assert.strictEqual(await publication.published(digest), true);
-    assert.deepStrictEqual(await publication.list(), [digest]);
-    // Published again under a type a browser may not show: bytes to download; under one the operator named: itself.
+    assert.strictEqual(await publication.published(digest, png), true);
+    assert.deepStrictEqual(await publication.list(), [{ digest, variant: png }]);
+    // Published as a type a browser may not show: a copy of its own, bytes to download; as one the operator named:
+    // a third, saying itself. The first says what it said.
     await publication.publish(digest, { type: 'text/html' });
-    assert.deepStrictEqual(await said(copies + digest), {
+    assert.deepStrictEqual(await said(`${copies}${digest}.${html}`), {
       ContentType: 'application/octet-stream',
       ContentEncoding: undefined,
       CacheControl: 'public, max-age=31536000, immutable',
@@ -244,7 +251,9 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
       ContentLength: 4096,
     });
     await publication.publish(digest, { type: 'application/pdf' });
-    assert.strictEqual((await said(copies + digest)).ContentType, 'application/pdf');
+    assert.strictEqual((await said(`${copies}${digest}.${pdf}`)).ContentType, 'application/pdf');
+    assert.strictEqual((await said(`${copies}${digest}.${png}`)).ContentType, 'image/png');
+    assert.strictEqual((await publication.list()).length, 3);
     // Against a server of the test's own, a policy opens public/ and nothing else to a reader with no signature.
     if (endpoint) {
       const anonymous = (key) => fetch(`${publicUrl}/${key}`);
@@ -255,7 +264,7 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
         ],
       };
       await send('PutBucketPolicyCommand', { Policy: JSON.stringify(policy) });
-      const response = await fetch(publication.url(digest));
+      const response = await fetch(publication.url(digest, pdf));
       assert.deepStrictEqual(
         [response.status, response.headers.get('content-type'), response.headers.get('cache-control')],
         [200, 'application/pdf', 'public, max-age=31536000, immutable'],
@@ -263,11 +272,10 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
       assert.strictEqual(sha(new Uint8Array(await response.arrayBuffer())), digest);
       assert.strictEqual((await anonymous(under + digest)).status, 403, 'the blob’s own object stays private');
     }
-    // Unpublished, then published and removed with its blob, then with its path.
-    await publication.unpublish(digest);
-    assert.strictEqual(await publication.published(digest), false);
-    assert.deepStrictEqual(await keysAt(copies), []);
-    await publication.publish(digest, { type: 'image/png' });
+    // Unpublished — that copy alone — then every copy removed with its blob, then with its path.
+    await publication.unpublish(digest, pdf);
+    assert.strictEqual(await publication.published(digest, pdf), false);
+    assert.strictEqual((await keysAt(copies)).length, 2);
     await blobs.remove(digest);
     assert.deepStrictEqual([await keysAt(copies), await keysAt(under)], [[], []]);
     await blobs.put(digest, bytes);

@@ -16,14 +16,17 @@
 // bucket's prefix may hold what is none of a database's. Where the store's keyspace streams (./stream.js), so does
 // the door, and a session is held to the same: every chunk a Uint8Array, no more of them than the store takes for
 // one blob, a digest at the commit, nothing after the session is over.
-// Requires engine.js, door.js, store.js, stream.js, bounds.js and argument-errors.js only.
+// Requires engine.js, door.js, store.js, stream.js, bounds.js, response.js and argument-errors.js only.
 
 const { checkEngine, checkEngineDb, capabilitiesOf } = require('../engine.js');
 const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
 const { checkBlobStore, checkBlobs } = require('./store.js');
 const { hasStreams } = require('./stream.js');
 const { rangeOf, sessionDoor } = require('./bounds.js');
+const { responseOf, variantOf, isVariant } = require('./response.js');
 const { ArgumentError } = require('../argument-errors.js');
+
+const BINARY = 'application/octet-stream';
 
 // The stream members of the door, over a store's keyspace that has them.
 const streamDoor = (blobs) => ({
@@ -67,9 +70,27 @@ const digestsOf = (listed) => {
   return digests;
 };
 
+// The copies a publication listed, as the door hands them on: `{ digest, variant }` where both are what they say,
+// by digest and variant.
+const copiesOf = (listed) => {
+  const copies = [];
+  for (let i = 0; i < listed.length; i++) {
+    const copy = listed[i];
+    if (isDigest(copy?.digest) && isVariant(copy.variant)) copies.push({ digest: copy.digest, variant: copy.variant });
+  }
+  copies.sort((a, b) => (a.digest + a.variant < b.digest + b.variant ? -1 : 1));
+  return copies;
+};
+
 // The `publication` of the door, over a store's keyspace that keeps published copies of its blobs (a bucket's
-// `publicUrl`): a digest checked before the store is asked, the list the digests alone. All of it or none.
+// `publicUrl`). A copy is named by its blob and by the VARIANT of what it says (response.js): a digest and a variant
+// are checked before the store is asked, and the list is the copies that are named so. What a copy SAYS is decided
+// here and nowhere behind it: `publish(digest, { type, encoding })` takes a register's words and hands the store
+// `{ type, encoding?, disposition?, variant }` — the type where it is a media type, `attachment` for whatever a
+// browser may not show (`responseOf`: the rule a signed link follows) — so no store publishes a writer's type as a
+// header of its own making, nor an encoding that is none. All of it or none.
 const PUBLICATION = ['url', 'publish', 'unpublish', 'published', 'list'];
+const ENCODINGS = new Set(['gzip', 'deflate']);
 const publicationDoor = ({ publication }) => {
   if (publication === undefined) return null;
   for (let i = 0; i < PUBLICATION.length; i++) {
@@ -77,15 +98,33 @@ const publicationDoor = ({ publication }) => {
       throw new ArgumentError('blobsEngine(): publication is url, publish, unpublish, published and list together');
     }
   }
+  const { access } = publication;
+  if (access !== 'all' && access !== 'marked') {
+    throw new ArgumentError("blobsEngine(): publication.access is 'all' or 'marked'");
+  }
   const named = (digest, member) => checkDigest(digest, `blobs.publication.${member}`);
+  const variantOr = (variant, member) => {
+    if (!isVariant(variant)) throw new ArgumentError(`blobs.publication.${member}: a variant is '' or 16 hex digits`);
+    return variant;
+  };
+  const wordsOf = async ({ type = BINARY, encoding } = {}) => {
+    if (typeof type !== 'string' || (encoding !== undefined && !ENCODINGS.has(encoding))) {
+      throw new ArgumentError("blobs.publication.publish: type is a text, encoding 'gzip' or 'deflate'");
+    }
+    const said = responseOf({ type, encoding });
+    said.variant = await variantOf(said);
+    return said;
+  };
   return {
     publication: Object.freeze({
-      access: publication.access === 'marked' ? 'marked' : 'all',
-      url: (digest) => publication.url(named(digest, 'url')),
-      publish: async (digest, options) => publication.publish(named(digest, 'publish'), options),
-      unpublish: async (digest) => publication.unpublish(named(digest, 'unpublish')),
-      published: async (digest) => publication.published(named(digest, 'published')),
-      list: async () => digestsOf(await publication.list()),
+      access,
+      url: (digest, variant = '') => publication.url(named(digest, 'url'), variantOr(variant, 'url')),
+      publish: async (digest, words) => publication.publish(named(digest, 'publish'), await wordsOf(words)),
+      unpublish: async (digest, variant = '') =>
+        publication.unpublish(named(digest, 'unpublish'), variantOr(variant, 'unpublish')),
+      published: async (digest, variant = '') =>
+        publication.published(named(digest, 'published'), variantOr(variant, 'published')),
+      list: async () => copiesOf(await publication.list()),
     }),
   };
 };

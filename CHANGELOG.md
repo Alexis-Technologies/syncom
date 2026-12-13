@@ -57,6 +57,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **The publication of a blobs store is by digest and variant (code review №8, S-4).** `BlobPublication`:
+  `url(digest, variant?)`, `published(digest, variant?)`, `unpublish(digest, variant?)`, `list()` → `[{ digest,
+  variant }]` (it answered digests), and `publish(digest, words)` — at the door a register's `{ type, encoding }`
+  and nothing else, behind it `{ type, encoding?, disposition?, variant }` as the door decided them (a store
+  implements that side). The key of a published copy that says a type or an encoding is `<digest>.<variant>`:
+  a URL handed out for such a copy by an earlier build is no copy's any more — the next `url()` lays the new one,
+  and a `sweep()` takes the old one back. New types `BlobCopy` and `BlobCopyWords`.
 - **The directory lock is exclusive or refused** (the alexiskills review, E2; js-async-concurrency). Outside a browser
   the lock was `lock.json` written and read back where the backend had no exclusive `create`, and two openers could
   each read their own and both hold the database — minting the same seqs, which is what the lock exists to prevent.
@@ -3147,6 +3154,29 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A register is believed at a host's door only as far as it is one, and a published copy says its own
+  register's words (code review №8, S-4).** A sync host believed a register by its digest alone, where the
+  attachments plugin believes one only as its check says. So an `encoding` of a peer's making went into a signed
+  link's `response-content-encoding` and onto a published copy's `Content-Encoding` (a probe: `x-evil, br`), a
+  register without a `type` was a `TypeError` in the procedure, and — one copy a digest — a published copy said
+  whatever the FIRST register that asked for it said: a peer's register decided what a reader of another record
+  naming the same bytes was served.
+  - One check, `isRegister` (`src/blobs/register.js`), for the plugin and for a host's door: for a register that is
+    none a host serves no bytes and no link (404 `BLOB_NOT_FOUND`), takes none (404 `NOT_NAMED`) and publishes
+    nothing.
+  - What a copy says is decided at the door of `blobsEngine()`, for every store: `publication.publish(digest,
+    { type, encoding })` hands a store `{ type, encoding?, disposition?, variant }`. The S3 store resolves nothing
+    of a register any more; `publicTypes` only widens what is shown.
+  - A copy is named by its blob and by the VARIANT of what it says: `<prefix>public/<path>/<digest>` for bytes to
+    download that say nothing else, `…/<digest>.<variant>` otherwise (16 hex digits of the SHA-256 of type,
+    encoding and disposition). Two registers of the same bytes as two types read two copies; a sweep takes back a
+    copy no live register publishes as what that copy says; a blob that is removed takes its every copy.
+  - `publication.access` is `'all'` or `'marked'` or the keyspace is refused when it is opened (S-8): read as
+    `'all'`, a store's slip of the word published everything.
+
+  Budgets, by measure: `/blobs` 5.95 → 6.65 KB (6.610 measured, 716 B of it: the door carries the rule of what a
+  copy says), `/sync` 44.95 → 45.35 (45.319, 384 B), `/attachments` 10.65 → 10.95 (10.938, 343 B), `/all` 201.85 →
+  202.25 (202.205, 369 B); `/s3` is 59 B lighter.
 - **What is public is one rule of the node, asked wherever it publishes (code review №8, S-2).** Which
   attachments a store that publishes lays a copy of was decided twice: a unit's `direct.isPublic` for a peer's
   link, and the store's own `publicAccess` for the node's own `db.attachments.url()` — so a host whose unit

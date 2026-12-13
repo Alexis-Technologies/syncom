@@ -16,7 +16,7 @@ src/s3/presign.js         the keyspace's `presign`: put (a URL for one PutObject
                           (the size and the SHA-256 the service kept) — requires session.js, failure.js only
 src/s3/publication.js     the keyspace's `publication` (`publicUrl`): a copy of a blob under public/ that says what a browser needs
                           (one CopyObject, the metadata replaced), its URL, whether it is there (remembered a while), its
-                          removal, the list — requires blobs/response.js only
+                          removal, the list — no requires
 src/s3/session.js         a write session: the bytes copied into a part's buffer, a stream that fills none one PutObject at the
                           commit, one that does a multipart upload with `concurrency` parts on their way — at the blob's key where
                           the digest is known, under uploads/ and copied where it is not; nothing left of an abort or a failed
@@ -121,22 +121,31 @@ content-type }` (the presigner leaves the type unsigned by default), and REFUSES
   key's id among them. The digest goes as the checksum because a presigned upload is PLAIN bytes — which is why
   `atRest(store)` hands on no `presign`. `check` asks a HEAD with `ChecksumMode: 'ENABLED'` and answers the SHA-256
   only where it is of the whole object (not `COMPOSITE`, 44 characters of base64): a multipart upload has none.
-- **A public blob is a COPY, and the blob's own object is never opened.** `publicUrl` gives the keyspace
-  `publication` (src/s3/publication.js): `<prefix>public/<pathKey>/<digest>` — a third sibling of `blobs/` and
-  `uploads/` (`publishedOf`), in the store's bucket or in `publicBucket` — so what an operator makes public is that
-  prefix ALONE, by a policy syncom never writes, and turning the option on opens nothing a database already keeps
-  (probed against a real S3 API, 2026-12-12: with a policy on `*/public/*` an anonymous GET of a copy is 200 and of
-  the blob's own key 403). The copy is one CopyObject with `MetadataDirective: 'REPLACE'` — without the directive
-  a copy keeps its source's metadata and the type given is ignored (probed) — and says what the rule of
-  src/blobs/response.js lets a browser be told: the type where it may be shown (or is one of `publicTypes`, the
-  operator's own word), bytes to download otherwise; the encoding; a year of immutable cache. An absent blob is
-  `null` (`NoSuchKey` on the copy), never a failure. `published` remembers a copy seen or made for `PUBLISHED_FOR`
-  (five minutes, `MAX_REMEMBERED` digests, all forgotten past the bound): a page that asks a hundred URLs is not a
-  hundred HEADs, and a copy another process took away is found gone within minutes — do not make it longer
-  without a way to forget. `remove(digest)` takes the copy BEFORE the blob (a copy with no blob behind it would be
-  read for ever), `remove(path)` every copy of the path — objects alone: no multipart upload ever goes to
-  `public/`, so a public bucket needs no `s3:ListBucketMultipartUploads`. Without `publicUrl` the other three
-  options are refused, never ignored: a `publicAccess: 'marked'` that did nothing would be read as a promise.
+- **A public blob is a COPY, and the blob's own object is never opened.** `publicUrl` gives the keyspace `publication`
+  (src/s3/publication.js): `<prefix>public/<pathKey>/<digest>` for bytes to download that say nothing else,
+  `…/<digest>.<variant>` for a copy that says a type or an encoding (the owner's decision of 2026-12-13: the variant
+  in the key — a dot is in no digest) — a third sibling of `blobs/` and `uploads/` (`publishedOf`), in the store's
+  bucket or in `publicBucket` — so what an operator makes public is that prefix ALONE, by a policy syncom never
+  writes, and turning the option on opens nothing a database already keeps (probed against a real S3 API, 2026-12-12:
+  with a policy on `*/public/*` an anonymous GET of a copy is 200 and of the blob's own key 403). The copy is one
+  CopyObject with `MetadataDirective: 'REPLACE'` — without the directive a copy keeps its source's metadata and the
+  type given is ignored (probed) — and says what the DOOR decided (`publicationDoor` of src/blobs/engine.js:
+  `responseOf` of the register's words, and the variant of them — this store is handed `{ type, encoding?,
+disposition?, variant }` and resolves nothing of a register itself; it had its own copy of the rule once, and took
+  an `encoding` as it came): the type where it may be shown, bytes to download otherwise; the encoding; a year of
+  immutable cache. The store only WIDENS: a type of `publicTypes`, the operator's own word, is shown though the door
+  said download. A copy says what it says for a year, so one copy a digest said whatever the first register that asked
+  for it said — two records naming the same bytes as two types, or a peer's register deciding what a reader of
+  another's was served; a copy a variant is each register's own. An absent blob is `null` (`NoSuchKey` on the copy),
+  never a failure. `published` remembers a copy seen or made, by its name, for `PUBLISHED_FOR` (five minutes,
+  `MAX_REMEMBERED` copies, all forgotten past the bound): a page that asks a hundred URLs is not a hundred HEADs, and
+  a copy another process took away is found gone within minutes — do not make it longer without a way to forget.
+  `remove(digest)` takes EVERY copy of the blob before the blob (`unpublishAll`: the names that begin with the digest,
+  listed — a copy with no blob behind it would be read for ever), `list()` answers `{ digest, variant }` by where the
+  first dot stands (what is no copy's name is told apart at the door), `remove(path)` every copy of the path — objects
+  alone: no multipart upload ever goes to `public/`, so a public bucket needs no `s3:ListBucketMultipartUploads`.
+  Without `publicUrl` the other three options are refused, never ignored: a `publicAccess: 'marked'` that did nothing
+  would be read as a promise.
 - **The fake SDK is held to the real one.** `tests/utils/fake-aws-sdk.js` answers in the SDK's shapes and
   `NotImplemented` for a command it does not know: a command the store adds is added there first. What the fake
   says of the SDK is an assumption until `tests/s3.service.test.js` runs the same suite through the real client

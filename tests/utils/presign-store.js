@@ -189,27 +189,33 @@ const createPresignStore = async (t, { publicAccess = null, presigns = true } = 
           return { size, sha256: summed.has(`${path}\n${digest}`) ? digest : null };
         },
       };
+      // A copy is named by its blob and, where it says more than "bytes to download", by the variant of what it
+      // says: `<digest>` or `<digest>.<variant>` — the name in the URL, and after `<path>\n` the key of `copies`.
+      const nameOf = (digest, variant) => (variant === '' ? digest : `${digest}.${variant}`);
       const publication = {
         access: publicAccess,
-        url: (digest) => `${origin}/public/${encodeURIComponent(path)}/${digest}`,
-        publish: async (digest, { type = BINARY, encoding } = {}) => {
+        url: (digest, variant) => `${origin}/public/${encodeURIComponent(path)}/${nameOf(digest, variant)}`,
+        publish: async (digest, { type, encoding, disposition, variant }) => {
           if (hazard.publish !== null) throw hazard.publish;
           const reading = await blobs.read(digest);
           if (reading === null) return null;
           const parts = [];
           for await (const chunk of reading.chunks) parts.push(Buffer.from(chunk));
-          copied.push({ path, digest, type, encoding });
-          copies.set(`${path}\n${digest}`, { bytes: Buffer.concat(parts), type, encoding });
-          return { url: publication.url(digest) };
+          copied.push({ path, digest, type, encoding, disposition, variant });
+          const said = { bytes: Buffer.concat(parts), type, encoding, disposition };
+          copies.set(`${path}\n${nameOf(digest, variant)}`, said);
+          return { url: publication.url(digest, variant) };
         },
-        unpublish: async (digest) => void copies.delete(`${path}\n${digest}`),
-        published: async (digest) => copies.has(`${path}\n${digest}`),
+        unpublish: async (digest, variant) => void copies.delete(`${path}\n${nameOf(digest, variant)}`),
+        published: async (digest, variant) => copies.has(`${path}\n${nameOf(digest, variant)}`),
         list: async () => {
-          const digests = [];
+          const found = [];
           for (const key of copies.keys()) {
-            if (key.startsWith(`${path}\n`)) digests.push(key.slice(path.length + 1));
+            if (!key.startsWith(`${path}\n`)) continue;
+            const name = key.slice(path.length + 1);
+            found.push({ digest: name.slice(0, 64), variant: name.slice(65) });
           }
-          return digests;
+          return found;
         },
       };
       const kept = { ...blobs };

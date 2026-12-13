@@ -316,7 +316,9 @@ syncom never changes who may read the bucket. You do, once, with a policy that n
 ```
 
 `publicUrl` is then the bucket's address, such as `https://my-app-attachments.s3.eu-central-1.amazonaws.com`. A
-URL is `publicUrl`, a slash and the copy's key (`prod/public/<path>/<digest>`). If you serve the bucket through a
+URL is `publicUrl`, a slash and the copy's key: `prod/public/<path>/<digest>`, with `.<variant>` after the digest
+for a copy that says a media type or an encoding. The variant is a short hash of what the copy says, so the same
+bytes attached as two types are two copies, and each reader gets the one its record names. If you serve the bucket through a
 CDN, point the CDN at the bucket and set `publicUrl` to the CDN's address; with CloudFront and origin access
 control the bucket needs no public policy at all. To keep the copies apart from the private objects
 entirely, name a second bucket with `publicBucket`.

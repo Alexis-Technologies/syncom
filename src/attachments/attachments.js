@@ -23,24 +23,25 @@
 // listed first, then the live records' registers and the tags' copies marked,
 // then every other digest listed removed — never one a put holds in flight or
 // named while the sweep ran. A register is believed only as far as it is
-// one (`validEntry`: a digest, a type, a length that is a count, an
+// one (`isRegister`, src/blobs/register.js: a digest, a type, a length that is a count, an
 // encoding the plugin knows — a peer writes registers too, and a digest is a
 // key of the store): `ALX_ERR_ATTACHMENT_INVALID` from `get`/`has`, skipped by `list`.
 // The length is no cap: a register may name more than this node reads whole
 // or its store takes, and says so where the bytes are asked for.
 // Requires errors.js, blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js,
-// streams.js, symbols.js, crypto/digest.js, telemetry/writer.js, blobs/response.js and
-// blobs/public.js only: the id is checked where it enters the core (`get`, `update`, `unset`), as
+// streams.js, symbols.js, crypto/digest.js, telemetry/writer.js, blobs/response.js,
+// blobs/public.js and blobs/register.js only: the id is checked where it enters the core (`get`, `update`, `unset`), as
 // every id is.
 
 const { SyncomError, ArgumentError, DataError } = require('../errors.js');
-const { isDigest, checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');
+const { checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');
 const { letGo, streamed } = require('../blobs/stream.js');
 const { rangeOf } = require('../blobs/bounds.js');
 const { keep } = require('../blobs/pipe.js');
 const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
-const { responseOf } = require('../blobs/response.js');
-const { PUBLIC, isPublic, copyUrl } = require('../blobs/public.js');
+const { responseOf, variantOf } = require('../blobs/response.js');
+const { isPublic, copyUrl } = require('../blobs/public.js');
+const { ENCODINGS, PUBLIC, isRegister } = require('../blobs/register.js');
 const { SOURCE } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { traced } = require('../telemetry/writer.js');
@@ -51,7 +52,6 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 // a signature may last).
 const DEFAULT_LINK = 60;
 const WEEK = 604_800;
-const ENCODINGS = new Set(['gzip', 'deflate']);
 const DEFAULT_TYPE = 'application/octet-stream';
 // A sweep reads the live records this many at a time (one read of the engine each page).
 const SWEEP_PAGE = 500;
@@ -69,16 +69,8 @@ const checkName = (name) => {
   return name;
 };
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-// A register as a reader may believe it: `{ digest, type, length, encoding?, access? }`, each field what it says.
-const isValidEntry = (entry) =>
-  isPlainObject(entry) &&
-  isDigest(entry.digest) &&
-  typeof entry.type === 'string' &&
-  entry.type.length > 0 &&
-  Number.isSafeInteger(entry.length) &&
-  entry.length >= 0 &&
-  (entry.encoding === undefined || ENCODINGS.has(entry.encoding)) &&
-  (entry.access === undefined || entry.access === PUBLIC);
+// A published copy as one key: the blob's digest and the variant of what the copy says.
+const copyKey = (digest, variant) => `${digest}.${variant}`;
 // A rule that says whether an attachment is public, as an option or an argument takes one: a function, or null
 // where none is given.
 const ruleOf = (rule, where) => {
@@ -142,9 +134,10 @@ const PREFIX = `${FIELD}/`;
 const markOf = (data, marked, shown = null) => {
   if (!isPlainObject(data)) return;
   const mark = (name, entry) => {
-    if (!isValidEntry(entry)) return;
+    if (!isRegister(entry)) return;
     marked.add(entry.digest);
-    if (shown !== null && shown.rule(name, entry, data)) shown.digests.add(entry.digest);
+    // What a public register says names its copy (a hash: asked for once the page is marked).
+    if (shown !== null && shown.rule(name, entry, data)) shown.found.push(entry);
   };
   const held = data[FIELD];
   if (isPlainObject(held)) {
@@ -208,11 +201,12 @@ class Attachments {
   // (src/sync/blobs/host.js `publicUrl`) — the node's rule, and the word that a copy of `digest` was laid, which the
   // sweeps under way keep. A symbol keeps it off `db.attachments`' surface.
   get [SOURCE]() {
-    return { rule: this.#rule, shown: (digest) => this.#shown(digest) };
+    return { rule: this.#rule, shown: (digest, variant) => this.#shown(digest, variant) };
   }
 
-  #shown(digest) {
-    for (const shown of this.#showing) shown.add(digest);
+  #shown(digest, variant) {
+    const key = copyKey(digest, variant);
+    for (const shown of this.#showing) shown.add(key);
   }
 
   // The telemetry writer on the seam (the disabled one without the plugin): what the store counts its work through.
@@ -242,7 +236,7 @@ class Attachments {
     if (!isPlainObject(held)) return null;
     const entry = held[checkName(name)];
     if (entry === undefined || entry === null) return null;
-    if (!isValidEntry(entry)) throw this.#invalid(id, name);
+    if (!isRegister(entry)) throw this.#invalid(id, name);
     return entry;
   }
 
@@ -375,7 +369,7 @@ class Attachments {
   }
 
   // Every digest a live record's register names and, with `tags`, a tag's copy names, added to `marked`; with
-  // `shown`, the digests a live record's register publishes — a tag's copy publishes none.
+  // `shown`, the copies a live record's register publishes — a tag's copy publishes none.
   async #mark(seam, tags, marked, shown) {
     // The live records, a page at a time: a row that is gone names nothing.
     const ids = seam.all();
@@ -386,9 +380,15 @@ class Attachments {
         const id = pair[0];
         const data = pair[1];
         const rule = shown === null ? null : (name, entry) => shown.isShown(entry, id, name, data);
-        markOf(data, marked, rule === null ? null : { rule, digests: shown.digests });
+        markOf(data, marked, rule === null ? null : { rule, found: shown.found });
       }
       page = [];
+      if (shown === null) return;
+      for (let i = 0; i < shown.found.length; i++) {
+        const entry = shown.found[i];
+        shown.copies.add(copyKey(entry.digest, await variantOf(responseOf(entry))));
+      }
+      shown.found.length = 0;
     };
     for (let i = 0; i < ids.length; i++) {
       const row = seam.row(ids[i]);
@@ -451,8 +451,8 @@ class Attachments {
       };
       return isPublic(publication, rule, { id, name, entry, data, node: null }, failed);
     };
-    const shown = publication === undefined ? null : { digests: new Set(), isShown };
-    if (shown !== null) this.#showing.add(shown.digests);
+    const shown = publication === undefined ? null : { copies: new Set(), found: [], isShown };
+    if (shown !== null) this.#showing.add(shown.copies);
     try {
       const digests = await this.#blobs.list();
       const copies = shown === null ? [] : await publication.list();
@@ -473,12 +473,14 @@ class Attachments {
         }
       }
       for (const digest of this.#pending.keys()) marked.add(digest);
-      // A copy no live register publishes any more is taken back: until here its URL was read by whoever had it.
+      // A copy no live register publishes any more — its blob, as what the copy says — is taken back: until here
+      // its URL was read by whoever had it.
       let unpublished = 0;
       for (let i = 0; i < copies.length; i++) {
-        if (shown.digests.has(copies[i]) || this.#pending.has(copies[i])) continue;
+        const { digest, variant } = copies[i];
+        if (shown.copies.has(copyKey(digest, variant)) || this.#pending.has(digest)) continue;
         unpublished++;
-        if (!dryRun) await publication.unpublish(copies[i]);
+        if (!dryRun) await publication.unpublish(digest, variant);
       }
       const result = { blobs: digests.length, marked: marked.size, removed, pending: this.#pending.size };
       // Counted only where the store publishes: a store that does not has no copy to speak of.
@@ -491,7 +493,7 @@ class Attachments {
       return result;
     } finally {
       this.#sweeps.delete(marked);
-      if (shown !== null) this.#showing.delete(shown.digests);
+      if (shown !== null) this.#showing.delete(shown.copies);
     }
   }
 
@@ -512,8 +514,7 @@ class Attachments {
     const data = rule === null ? null : await seam.load(id);
     const failed = (error) => this.#ruleFailed(id, name, entry.digest, error);
     if (!isPublic(publication, rule, { id, name, entry, data, node: null }, failed)) return null;
-    this.#shown(entry.digest);
-    return copyUrl(publication, entry, again);
+    return copyUrl(publication, entry, (digest, variant) => this.#shown(digest, variant), again);
   }
 
   // The same after a write of this node's own, where a store that fails must not fail the write: the register
@@ -707,7 +708,7 @@ class Attachments {
     names.sort();
     for (let i = 0; i < names.length; i++) {
       const entry = held[names[i]];
-      if (isValidEntry(entry)) out.push({ name: names[i], ...entry });
+      if (isRegister(entry)) out.push({ name: names[i], ...entry });
       else if (entry !== null && entry !== undefined) {
         const key = `${id}/${names[i]}`;
         if (!this.#warned.has(key)) {

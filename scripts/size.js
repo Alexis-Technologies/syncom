@@ -332,7 +332,10 @@ const ENTRIES = [
   // 5.95 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for a
   // promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
   // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (5.911 KB measured, 125 B of it). 5.95, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 5.95 },
+  // 6.65 with what a published copy says decided at the door and its variant in the copy's name, a register one check
+  // for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8, S-4;
+  // 2026-12-13) (6.610 KB measured, 716 B of it). 6.65, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 6.65 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -692,7 +695,10 @@ const ENTRIES = [
   // 201.85 with what is public as one rule of the node, asked by the plugin and by a sync host alike
   // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
   // tab's refusal; code review №8, S-2; 2026-12-13) (201.845 KB measured, 182 B of it). 201.85, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 201.85 },
+  // 202.25 with what a published copy says decided at the door and its variant in the copy's name, a register one
+  // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8,
+  // S-4; 2026-12-13) (202.205 KB measured, 369 B of it). 202.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 202.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -975,7 +981,10 @@ const ENTRIES = [
   // 44.95 with what is public as one rule of the node, asked by the plugin and by a sync host alike
   // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
   // tab's refusal; code review №8, S-2; 2026-12-13) (44.944 KB measured, 130 B of it). 44.95, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 44.95 },
+  // 45.35 with what a published copy says decided at the door and its variant in the copy's name, a register one
+  // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8,
+  // S-4; 2026-12-13) (45.319 KB measured, 384 B of it). 45.35, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 45.35 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1234,7 +1243,10 @@ const ENTRIES = [
     // 10.65 with what is public as one rule of the node, asked by the plugin and by a sync host alike
     // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
     // tab's refusal; code review №8, S-2; 2026-12-13) (10.604 KB measured, 298 B of it). 10.65, raised by measure.
-    budget: 10.65,
+    // 10.95 with what a published copy says decided at the door and its variant in the copy's name, a register one
+    // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review
+    // №8, S-4; 2026-12-13) (10.938 KB measured, 343 B of it). 10.95, raised by measure.
+    budget: 10.95,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

@@ -16,7 +16,7 @@ src/blobs/store.js        the contract of a separate store — isBlobStore, chec
 src/blobs/engine.js       blobsEngine(engine, store): the engine contract with `db.blobs` the store's keyspace of the database's path
                           behind blobsDoor (the wrapper's own: a digest, a Uint8Array within the cap, the list the digests alone),
                           `capabilities.blobs` true, the engine's name kept, remove(path) the store's first —
-                          requires engine.js, door.js, store.js, stream.js, bounds.js,
+                          requires engine.js, door.js, store.js, stream.js, bounds.js, response.js,
                           argument-errors.js only
 src/blobs/memory.js       memoryBlobs(): the store in memory, heads and parts in Maps a path, the stream members over chunked.js;
                           `paths`, `size(path)` — requires chunked.js only
@@ -34,14 +34,33 @@ src/blobs/pipe.js         keep(blobs, chunks, { digest, length, before }): a str
                           `before(digest)` awaited ahead of the commit (a put that a sweep may not overtake) — requires
                           stream.js, crypto/hasher.js and argument-errors.js only
 src/blobs/response.js     responseOf(entry): what a URL to an attachment says of its response — the register's type where it is a
-                          media type, its encoding, a download for all but a raster image, sound and video — no requires
-src/blobs/public.js       isPublic(publication, rule, given, onError) and copyUrl(publication, entry, again): whether an attachment
-                          is public — a rule where one is given, else the store's own — and its published copy's URL, laid where
-                          it is not there; the one rule of the attachments plugin and of a sync host; PUBLIC — no requires
+                          media type, its encoding, a download for all but a raster image, sound and video; variantOf(said), what
+                          names a published copy beside its digest ('' or 16 hex digits of what it says), isVariant — no requires
+src/blobs/register.js     isRegister(entry): a register as anyone may believe it — a digest, a type, a length that is a count, an
+                          encoding the plugin makes, the one word of `access`; ENCODINGS, PUBLIC — the plugin's check and a sync
+                          host's door — requires door.js only
+src/blobs/public.js       isPublic(publication, rule, given, onError) and copyUrl(publication, entry, onCopy, again): whether an
+                          attachment is public — a rule where one is given, else the store's own — and the URL of the published
+                          copy that says what the register says, laid where it is not there; the one rule of the attachments
+                          plugin and of a sync host — requires register.js and response.js only
 ```
 
 ## Rules
 
+- **What a published copy says, and what names it, is decided at the door — and a register is one check.**
+  `publicationDoor` (engine.js) takes a register's words at `publish(digest, { type, encoding })` — a type that is no
+  text, an encoding other than the two the plugin makes: an ArgumentError — and hands the store `{ type, encoding?,
+disposition?, variant }`: `responseOf` (response.js, the rule a signed link follows) and `variantOf` of it. No store
+  resolves a register: the S3 store did, by a copy of the rule, and laid an `encoding` of a peer's making on a copy.
+  The VARIANT names the copy beside its digest — `''` for bytes to download that say nothing else, else 16 hex digits
+  of the SHA-256 of type, encoding and disposition (WebCrypto, async; worked out once a wording, `MAX_VARIANTS`
+  remembered) — so `url`, `published` and `unpublish` take `(digest, variant)`, `list()` answers `{ digest, variant }`
+  (`copiesOf`: what is neither is left out), and a caller that has a register asks `copyUrl` (public.js), which works
+  the variant out once. `publication.access` is `'all'` or `'marked'` or the keyspace is refused at its open: read as
+  `'all'`, a store's slip of the word published everything. `isRegister` (register.js) is what a register is for
+  EVERYONE — the attachments plugin (`#entry`, `list`, the sweep's marks) and a sync host's door (`blobHeld`): a host
+  believed a register by its digest alone, so a register without a type was a TypeError in the procedure and one with
+  `encoding: 'x-evil, br'` a link's `response-content-encoding`.
 - **The seam is `EngineDb.blobs`, and it is the only one.** Every reader and writer of a blob goes through that member:
   the attachments plugin (`ctx.db.blobs`), the database's raw handle and the seam's `blobStore()` a sync host keeps an
   upload in (src/database.js `#rawBlobs`), the host's `blob` (`storage[DB].blobs`), the dialer's upload and

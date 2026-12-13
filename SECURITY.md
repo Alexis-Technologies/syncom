@@ -151,8 +151,13 @@ These are the areas where a report matters most, roughly in order:
   `<prefix>public/<path>/`, or anything syncom does that makes an object
   under `blobs/` or `uploads/` readable without a signature; a copy that a
   browser is told to show although its type is neither a raster image, audio,
-  video nor one the operator named in `publicTypes`; a copy that survives a
-  `sweep()` although no live register publishes its bytes.
+  video nor one the operator named in `publicTypes`; a copy, or a signed
+  link, that says a type, an encoding or a disposition other than what the
+  register it was asked for says, as the rule above reads it — another
+  register's words for the same bytes among them; a host that serves, takes
+  or publishes bytes for a register that is none (no type, an encoding other
+  than `gzip` and `deflate`); a copy that survives a `sweep()` although no
+  live register publishes its bytes as what that copy says.
 
 ## Not in scope
 

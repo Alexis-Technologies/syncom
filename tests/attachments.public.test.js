@@ -16,8 +16,19 @@ const { createPresignStore } = require('./utils/presign-store.js');
 const { pattern } = require('./suites/blobs.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 const { DB } = require('../src/symbols.js');
+const { responseOf, variantOf } = require('../src/blobs/response.js');
 
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+// The name of the copy of a register's bytes, worked out apart from the source: `<digest>` for bytes to download
+// that say nothing else, `<digest>.<16 hex digits of the SHA-256 of what the copy says>` otherwise.
+const variantNow = ({ type, encoding = '', disposition = '' }) => {
+  if (type === 'application/octet-stream' && encoding === '' && disposition !== '') return '';
+  return sha(`${type}\n${encoding}\n${disposition}`).slice(0, 16);
+};
+const named = (entry) => {
+  const variant = variantNow(responseOf(entry));
+  return variant === '' ? entry.digest : `${entry.digest}.${variant}`;
+};
 let n = 0;
 // A database over a store that publishes (`publicAccess`) and, unless told not to, signs; what it warned of.
 const publishing = async (t, storeOptions, options = {}) => {
@@ -83,11 +94,22 @@ describe('public attachments', () => {
     const entry = await db.attachments.put(id, 'avatar.png', avatar, { type: 'image/png', access: 'public' });
     assert.deepStrictEqual(entry, { digest: sha(avatar), type: 'image/png', length: 700, access: 'public' });
     assert.deepStrictEqual((await db.get(id))._attachments['avatar.png'], entry);
-    assert.deepStrictEqual(copied, [{ path: db.path, digest: entry.digest, type: 'image/png', encoding: undefined }]);
+    const png = variantNow({ type: 'image/png' });
+    assert.strictEqual(await variantOf(responseOf(entry)), png);
+    assert.deepStrictEqual(copied, [
+      {
+        path: db.path,
+        digest: entry.digest,
+        type: 'image/png',
+        encoding: undefined,
+        disposition: undefined,
+        variant: png,
+      },
+    ]);
     requests.length = 0;
     const open = await db.attachments.url(id, 'avatar.png', { expires: 5 });
     assert.deepStrictEqual(open, {
-      url: `${origin}/public/${encodeURIComponent(db.path)}/${entry.digest}`,
+      url: `${origin}/public/${encodeURIComponent(db.path)}/${named(entry)}`,
       expires: null,
       public: true,
     });
@@ -122,7 +144,7 @@ describe('public attachments', () => {
     assert.strictEqual(commits, 0);
     db.off('commit', counting);
     assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, false);
-    const stale = `${origin}/public/${encodeURIComponent(db.path)}/${plain.digest}`;
+    const stale = `${origin}/public/${encodeURIComponent(db.path)}/${named(plain)}`;
     assert.strictEqual((await read(stale)).status, 200);
     assert.deepStrictEqual(await db.attachments.sweep({ dryRun: true }), {
       blobs: 2,
@@ -145,7 +167,7 @@ describe('public attachments', () => {
       return asked.name === 'scan.png';
     };
     assert.strictEqual((await db.attachments.sweep({ isPublic })).unpublished, 1, 'the avatar’s, by that rule');
-    assert.deepStrictEqual([...copies.keys()], [`${db.path}\n${plain.digest}`]);
+    assert.deepStrictEqual([...copies.keys()], [`${db.path}\n${named(plain)}`]);
     assert.deepStrictEqual(
       seen.map((asked) => [asked.id, asked.name, asked.entry.digest, asked.data.title, asked.node]).sort(),
       [
@@ -166,7 +188,7 @@ describe('public attachments', () => {
     await assert.rejects(db.attachments.url(id, 'late.png'), /the bucket is away/);
     hazard.publish = null;
     assert.strictEqual((await db.attachments.url(id, 'late.png')).public, true);
-    assert.strictEqual(copies.has(`${db.path}\n${late.digest}`), true);
+    assert.strictEqual(copies.has(`${db.path}\n${named(late)}`), true);
     // A register whose access is no word of the vocabulary is no register.
     await db.transact((tx) =>
       tx.update(id, { '_attachments/odd.png': { digest: late.digest, type: 'image/png', length: 300, access: 'all' } }),
@@ -228,11 +250,11 @@ describe('public attachments', () => {
     const entry = await db.attachments.put(id, 'avatar.png', avatar, { type: 'image/png', access: 'public' });
     await db.sync.awaitInSync();
     // The host took the upload and published it at once: the copy is there before anybody asks for a link.
-    await waitUntil(() => copies.has(`${host.path}\n${entry.digest}`));
+    await waitUntil(() => copies.has(`${host.path}\n${named(entry)}`));
     calls.length = 0;
     const open = await db.attachments.url(id, 'avatar.png', { expires: 30 });
     assert.deepStrictEqual(open, {
-      url: `${origin}/public/${encodeURIComponent(host.path)}/${entry.digest}`,
+      url: `${origin}/public/${encodeURIComponent(host.path)}/${named(entry)}`,
       expires: null,
       public: true,
     });
@@ -247,15 +269,15 @@ describe('public attachments', () => {
     await db.sync.awaitInSync();
     const signed = await db.attachments.url(id, 'scan.png');
     assert.deepStrictEqual([signed.public, typeof signed.expires], [false, 'number']);
-    assert.strictEqual(copies.has(`${host.path}\n${scan.digest}`), false);
+    assert.strictEqual(copies.has(`${host.path}\n${named(scan)}`), false);
     // Marked later, on the dialer: the register replicates, and the link asked next lays the copy.
     await db.attachments.publish(id, 'scan.png');
     await db.sync.awaitInSync();
     await waitUntil(async () => (await host.get(id))._attachments['scan.png'].access === 'public');
     assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, true);
-    assert.strictEqual(copies.has(`${host.path}\n${scan.digest}`), true);
+    assert.strictEqual(copies.has(`${host.path}\n${named(scan)}`), true);
     // A copy that cannot be laid now is said, and the reader gets a signed link.
-    copies.delete(`${host.path}\n${scan.digest}`);
+    copies.delete(`${host.path}\n${named(scan)}`);
     hazard.publish = new Error('the bucket is away');
     warned.length = 0;
     assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, false);
@@ -342,7 +364,7 @@ describe('public attachments', () => {
       const entry = await db.attachments.put(id, 'scan.png', pattern(2048, 9), { type: 'image/png', access: 'public' });
       await db.sync.awaitInSync();
       await waitUntil(async () => (await host.get(id))?._attachments?.['scan.png'] !== undefined);
-      const where = `${origin}/public/${encodeURIComponent(host.path)}/${entry.digest}`;
+      const where = `${origin}/public/${encodeURIComponent(host.path)}/${named(entry)}`;
       // The peer's link, the node's own link, its own put and its own publish: a signed link, and no copy.
       const viaPeer = await db.attachments.url(id, 'scan.png');
       const own = await host.attachments.url(id, 'scan.png', { expires: 60 });
@@ -407,7 +429,7 @@ describe('public attachments', () => {
     warned.length = 0;
     const boom = await db.attachments.put(id, 'boom.png', pattern(400, 2), { type: 'image/png' });
     await db.attachments.put(id, 'boom-2.png', pattern(400, 3), { type: 'image/png' });
-    assert.deepStrictEqual([...copies.keys()], [`${db.path}\n${fine.digest}`]);
+    assert.deepStrictEqual([...copies.keys()], [`${db.path}\n${named(fine)}`]);
     assert.deepStrictEqual(
       warned.map((event) => [event.event, event.id, event.name, event.err.message]),
       [
@@ -461,7 +483,7 @@ describe('public attachments', () => {
       type: 'image/png',
       access: 'public',
     });
-    const key = `${host.path}\n${entry.digest}`;
+    const key = `${host.path}\n${named(entry)}`;
     // The mark is taken back: the copy stays until a sweep. And a blob nobody names, for the sweep to remove.
     await host.attachments.unpublish(id, 'avatar.png');
     const loose = pattern(50, 5);
@@ -481,6 +503,84 @@ describe('public attachments', () => {
     assert.strictEqual((await read(link.url)).status, 200, 'the URL the peer holds is still read');
   });
 
+  it('should lay a copy for what each register says: two registers of the same bytes as two types read two copies, and a sweep takes back the one no register says', async (t) => {
+    const { db, origin, copies } = await publishing(t, { publicAccess: 'all' });
+    const id = await db.insert({ title: 'a logo' });
+    const logo = pattern(900, 4);
+    // The same bytes, named twice: as a picture, and as a page (which no browser is shown under this URL).
+    const picture = await db.attachments.put(id, 'logo.png', logo, { type: 'image/png' });
+    const page = await db.attachments.put(id, 'logo.html', logo, { type: 'text/html' });
+    assert.strictEqual(picture.digest, page.digest);
+    const shown = await db.attachments.url(id, 'logo.png');
+    const downloaded = await db.attachments.url(id, 'logo.html');
+    const base = `${origin}/public/${encodeURIComponent(db.path)}`;
+    assert.deepStrictEqual([shown.url, downloaded.url], [`${base}/${named(picture)}`, `${base}/${named(page)}`]);
+    assert.notStrictEqual(shown.url, downloaded.url);
+    // Each copy says its own register's words, whichever was laid first.
+    const said = (entry) => {
+      const { type, disposition } = copies.get(`${db.path}\n${named(entry)}`);
+      return [type, disposition];
+    };
+    assert.deepStrictEqual(
+      [said(picture), said(page)],
+      [
+        ['image/png', undefined],
+        ['text/html', 'attachment'],
+      ],
+    );
+    assert.strictEqual((await read(shown.url)).type, 'image/png');
+    // A register that says a third thing of them is a third copy; plain bytes are the copy with no variant.
+    const plain = await db.attachments.put(id, 'logo.bin', logo);
+    assert.strictEqual((await db.attachments.url(id, 'logo.bin')).url, `${base}/${plain.digest}`);
+    assert.strictEqual(copies.size, 3);
+    // The name of the page goes: its copy is no live register's, and the sweep takes it back alone — the blob stays.
+    await db.attachments.remove(id, 'logo.html');
+    const swept = await db.attachments.sweep();
+    assert.deepStrictEqual([swept.removed, swept.unpublished], [0, 1]);
+    assert.deepStrictEqual(
+      [...copies.keys()].sort(),
+      [`${db.path}\n${named(picture)}`, `${db.path}\n${plain.digest}`].sort(),
+    );
+    assert.deepStrictEqual([(await read(downloaded.url)).status, (await read(shown.url)).status], [404, 200]);
+  });
+
+  it('should believe a register at a host’s door only as far as it is one: no link, no bytes and no copy for one without a type, with an encoding of a peer’s making or an access that is no word', async (t) => {
+    const { db: host, copies, warned } = await publishing(t, { publicAccess: 'all' });
+    const unit = host.sync.unit({ access: 'public', direct: true });
+    const id = await host.insert({ title: 'mine' });
+    const entry = await host.attachments.put(id, 'a.png', pattern(600, 3), { type: 'image/png' });
+    const { digest } = entry;
+    // Registers as a peer may write them: the digest of bytes this host holds, and words that are none.
+    await host.transact((tx) =>
+      tx.update(id, {
+        '_attachments/evil.png': { digest, type: 'image/png', length: 600, encoding: 'x-evil, br' },
+        '_attachments/bare.png': { digest },
+        '_attachments/loud.png': { digest, type: 'image/png', length: 600, access: 'all' },
+        '_attachments/long.png': { digest, type: 'image/png', length: -1 },
+      }),
+    );
+    const context = { client: { data: {} } };
+    await unit.hello.handler(context, { node: 'peer', scopes: ['*'], protocol: 1 });
+    copies.clear();
+    warned.length = 0;
+    const NOT_FOUND = { code: 404, reason: 'BLOB_NOT_FOUND' };
+    for (const name of ['evil.png', 'bare.png', 'loud.png', 'long.png']) {
+      await assert.rejects(unit.blob.handler(context, { digest, id, name, link: true }), NOT_FOUND, name);
+      await assert.rejects(unit.blob.handler(context, { digest, id, name }), NOT_FOUND, name);
+      // Nor are bytes taken for it: nobody reads through a register that is none.
+      await assert.rejects(unit.blobPut.handler(context, { digest, id, name, size: 600 }), {
+        code: 404,
+        reason: 'NOT_NAMED',
+      });
+    }
+    assert.strictEqual(copies.size, 0, 'and nothing was published for them');
+    // The register that is one is served as before, its copy saying its own words.
+    const link = await unit.blob.handler(context, { digest, id, name: 'a.png', link: true });
+    assert.deepStrictEqual([link.public, link.type], [true, 'image/png']);
+    assert.deepStrictEqual([...copies.keys()], [`${host.path}\n${named(entry)}`]);
+    assert.strictEqual(copies.get(`${host.path}\n${named(entry)}`).encoding, undefined);
+  });
+
   it('should publish an upload that went straight to the store once the host found it there, and hand out public links from a store that signs nothing', async (t) => {
     // A direct upload: the host is told `done`, finds the bytes, and publishes them.
     const { db: host, origin, copies } = await publishing(t, { publicAccess: 'all' });
@@ -490,8 +590,8 @@ describe('public attachments', () => {
     const entry = await db.attachments.put(id, 'clip.mp4', pattern(5000, 3), { type: 'video/mp4' });
     await db.sync.awaitInSync();
     assert.ok(calls.some(([name, args]) => name === 'syncom/blobPut' && args.done === true));
-    await waitUntil(() => copies.has(`${host.path}\n${entry.digest}`));
-    assert.strictEqual(copies.get(`${host.path}\n${entry.digest}`).type, 'video/mp4');
+    await waitUntil(() => copies.has(`${host.path}\n${named(entry)}`));
+    assert.strictEqual(copies.get(`${host.path}\n${named(entry)}`).type, 'video/mp4');
     // A store that publishes and signs nothing: the unit is made, a public link is answered, a private one refused.
     const bare = await publishing(t, { publicAccess: 'marked', presigns: false });
     const lean = bare.db.sync.unit({ access: 'public', direct: true });

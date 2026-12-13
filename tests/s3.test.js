@@ -30,6 +30,7 @@ const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { runBlobStreamTests, bytesOf: readOf, pattern } = require('./suites/blobs.js');
 const { runEngineTests } = require('./suites/engine.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
+const { responseOf, variantOf } = require('../src/blobs/response.js');
 
 let n = 0;
 const vroot = async () => `/s3-${++n}`;
@@ -49,6 +50,12 @@ const MIB = 1024 * 1024;
 const PART = 5 * MIB;
 const HOUR = 3600 * 1000;
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+// The variant of a published copy, worked out apart from the source: none for bytes to download that say nothing
+// else, 16 hex digits of the SHA-256 of what the copy says otherwise.
+const variantNow = ({ type, encoding = '', disposition = '' }) => {
+  if (type === 'application/octet-stream' && encoding === '' && disposition !== '') return '';
+  return sha(`${type}\n${encoding}\n${disposition}`).slice(0, 16);
+};
 // The keyspace of a fresh store behind the wrapper's door, as a database reaches it, with where its keys lie.
 const through = async (options = {}, storeOptions = {}) => {
   const { fake, store } = fresh(options, { partSize: PART, ...storeOptions });
@@ -1180,28 +1187,39 @@ describe('the blobs store over S3 as a stream', () => {
     const bytes = pattern(1000, 5);
     const digest = sha(bytes);
     await blobs.put(digest, bytes);
+    // A copy is named by its blob and by the variant of what it says: none for bytes to download that say nothing
+    // else, 16 hex digits of the SHA-256 of the type, the encoding and the disposition otherwise.
+    const png = variantNow({ type: 'image/png' });
+    assert.match(png, /^[0-9a-f]{16}$/);
+    assert.deepStrictEqual(
+      [await variantOf(responseOf({ type: 'image/png' })), await variantOf(responseOf(null))],
+      [png, ''],
+    );
     // A URL is the base, a slash and the copy's key: no request, and no word on whether the copy is there.
     fake.sent.length = 0;
     assert.strictEqual(publication.url(digest), `${publicUrl}/${copies}${digest}`);
+    assert.strictEqual(publication.url(digest, png), `${publicUrl}/${copies}${digest}.${png}`);
     assert.deepStrictEqual(asked(fake), []);
-    assert.strictEqual(await publication.published(digest), false);
-    assert.strictEqual((await fake.fetch(publication.url(digest))).status, 404);
+    assert.strictEqual(await publication.published(digest, png), false);
+    assert.strictEqual((await fake.fetch(publication.url(digest, png))).status, 404);
     // Published: one copy with the metadata replaced — the type, a year of immutable cache — and nothing else moved.
     // (This process's Date stands still from here, for what a copy is remembered by.)
     t2.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     fake.sent.length = 0;
-    assert.deepStrictEqual(await publication.publish(digest, { type: 'image/png' }), { url: publication.url(digest) });
+    assert.deepStrictEqual(await publication.publish(digest, { type: 'image/png' }), {
+      url: publication.url(digest, png),
+    });
     assert.deepStrictEqual(asked(fake), ['CopyObject']);
     assert.deepStrictEqual(fake.sent[0].input, {
       Bucket: 'bucket',
-      Key: copies + digest,
+      Key: `${copies}${digest}.${png}`,
       CopySource: `bucket/${under}${digest}`,
       MetadataDirective: 'REPLACE',
       ContentType: 'image/png',
       CacheControl: 'public, max-age=31536000, immutable',
     });
-    const read = async (named) => {
-      const response = await fake.fetch(publication.url(named));
+    const read = async (named, variant = '') => {
+      const response = await fake.fetch(publication.url(named, variant));
       const headers = {};
       for (const name of ['content-type', 'content-encoding', 'cache-control', 'content-disposition']) {
         if (response.headers.has(name)) headers[name] = response.headers.get(name);
@@ -1209,79 +1227,124 @@ describe('the blobs store over S3 as a stream', () => {
       return { status: response.status, headers, digest: sha(new Uint8Array(await response.arrayBuffer())) };
     };
     const cached = 'public, max-age=31536000, immutable';
-    assert.deepStrictEqual(await read(digest), {
+    assert.deepStrictEqual(await read(digest, png), {
       status: 200,
       headers: { 'content-type': 'image/png', 'cache-control': cached },
       digest,
     });
+    assert.strictEqual((await read(digest)).status, 404, 'no copy of it as bytes: another variant, another copy');
     // The blob's own object is what it was, and nobody reads it without a signature.
     assert.strictEqual(fake.objects().get(under + digest).input.ContentType, 'application/octet-stream');
     assert.strictEqual((await fake.fetch(`${publicUrl}/${under}${digest}`)).status, 403);
     // Seen or made, a copy is remembered: no request for a while, then one again.
     fake.sent.length = 0;
-    assert.strictEqual(await publication.published(digest), true);
+    assert.strictEqual(await publication.published(digest, png), true);
     assert.deepStrictEqual(asked(fake), []);
     t2.mock.timers.tick(PUBLISHED_FOR - 1);
-    assert.strictEqual(await publication.published(digest), true);
+    assert.strictEqual(await publication.published(digest, png), true);
     assert.deepStrictEqual(asked(fake), []);
     t2.mock.timers.tick(1);
-    assert.strictEqual(await publication.published(digest), true);
+    assert.strictEqual(await publication.published(digest, png), true);
     assert.deepStrictEqual(asked(fake), ['HeadObject']);
     fake.sent.length = 0;
-    assert.strictEqual(await publication.published(digest), true, 'and remembered again');
+    assert.strictEqual(await publication.published(digest, png), true, 'and remembered again');
     assert.deepStrictEqual(asked(fake), []);
     t2.mock.timers.reset();
-    // What a browser may not show is published as bytes to download — unless the operator named the type.
+    // Two registers may name the same bytes as two types: each reads the copy that says its own, and neither the
+    // other's — one copy a digest said whatever the first that asked for it said.
+    const jpeg = variantNow({ type: 'image/jpeg' });
+    await publication.publish(digest, { type: 'image/jpeg' });
+    assert.deepStrictEqual(
+      [(await read(digest, png)).headers['content-type'], (await read(digest, jpeg)).headers['content-type']],
+      ['image/png', 'image/jpeg'],
+    );
+    // What a browser may not show is published as bytes to download — decided at the door, whatever the store —
+    // unless the operator named the type, which the store shows.
     const page = pattern(64, 9);
     await blobs.put(sha(page), page);
+    const html = variantNow({ type: 'text/html', encoding: 'gzip', disposition: 'attachment' });
     await publication.publish(sha(page), { type: 'text/html', encoding: 'gzip' });
-    assert.deepStrictEqual((await read(sha(page))).headers, {
+    assert.deepStrictEqual((await read(sha(page), html)).headers, {
       'content-type': 'application/octet-stream',
       'content-encoding': 'gzip',
       'cache-control': cached,
       'content-disposition': 'attachment',
     });
+    const pdf = variantNow({ type: 'application/pdf', disposition: 'attachment' });
     await publication.publish(sha(page), { type: 'application/pdf' });
-    assert.deepStrictEqual((await read(sha(page))).headers, {
+    assert.deepStrictEqual((await read(sha(page), pdf)).headers, {
       'content-type': 'application/pdf',
       'cache-control': cached,
     });
+    // No type said, or one that is no media type: bytes to download, the copy that has no variant.
     await publication.publish(sha(page));
     assert.strictEqual((await read(sha(page))).headers['content-disposition'], 'attachment', 'no type said: bytes');
-    await publication.publish(sha(page), { type: null });
-    assert.strictEqual((await read(sha(page))).headers['content-type'], 'application/octet-stream', 'nor a type');
+    fake.sent.length = 0;
+    await publication.publish(sha(page), { type: 'text/html\r\nx-evil: 1' });
+    assert.deepStrictEqual(
+      [fake.sent[0].input.Key, fake.sent[0].input.ContentType],
+      [copies + sha(page), 'application/octet-stream'],
+      'a type that is no media type is not said',
+    );
+    // Words that are none never reach the store: a type that is no text, an encoding the plugin does not make.
+    fake.sent.length = 0;
+    await assert.rejects(publication.publish(sha(page), { type: null }), INVALID_ARGUMENT);
+    await assert.rejects(
+      publication.publish(sha(page), { type: 'image/png', encoding: 'x-evil, br' }),
+      INVALID_ARGUMENT,
+    );
+    assert.deepStrictEqual(asked(fake), []);
     // No such blob: no copy, and null — an absent blob is an answer.
     assert.strictEqual(await publication.publish('e'.repeat(64), { type: 'image/png' }), null);
-    assert.strictEqual(await publication.published('e'.repeat(64)), false);
-    // The list is the digests that have a copy; what else lies under the prefix is no copy.
+    assert.strictEqual(await publication.published('e'.repeat(64), png), false);
+    // The list is the copies there are, each by its blob and its variant; what else lies under the prefix is none.
     fake.objects().set(`${copies}readme.txt`, { bytes: new Uint8Array(1), input: {}, modified: new Date() });
-    assert.deepStrictEqual(await publication.list(), [digest, sha(page)].sort());
-    // Through the door: a digest, or nothing is asked.
+    fake.objects().set(`${copies}${digest}.nope`, { bytes: new Uint8Array(1), input: {}, modified: new Date() });
+    const byName = (a, b) => (a.digest + a.variant < b.digest + b.variant ? -1 : 1);
+    assert.deepStrictEqual(
+      await publication.list(),
+      [
+        { digest, variant: png },
+        { digest, variant: jpeg },
+        { digest: sha(page), variant: '' },
+        { digest: sha(page), variant: html },
+        { digest: sha(page), variant: pdf },
+      ].sort(byName),
+    );
+    fake.objects().delete(`${copies}${digest}.nope`);
+    // Through the door: a digest and a variant, or nothing is asked.
     fake.sent.length = 0;
     assert.throws(() => publication.url('nope'), INVALID_ARGUMENT);
+    assert.throws(() => publication.url(digest, 'nope'), INVALID_ARGUMENT);
     for (const member of ['publish', 'unpublish', 'published']) {
       await assert.rejects(publication[member]('nope'), INVALID_ARGUMENT);
     }
+    for (const member of ['unpublish', 'published']) {
+      await assert.rejects(publication[member](digest, '../x'), INVALID_ARGUMENT);
+    }
     assert.deepStrictEqual(asked(fake), []);
-    // Unpublished: the copy alone goes, and is forgotten at once.
-    await publication.unpublish(sha(page));
-    assert.strictEqual(await publication.published(sha(page)), false);
-    assert.strictEqual((await read(sha(page))).status, 404);
+    // Unpublished: that copy alone goes, and is forgotten at once.
+    await publication.unpublish(sha(page), html);
+    assert.strictEqual(await publication.published(sha(page), html), false);
+    assert.strictEqual((await read(sha(page), html)).status, 404);
+    assert.deepStrictEqual([(await read(sha(page))).status, (await read(sha(page), pdf)).status], [200, 200]);
     assert.strictEqual(await blobs.has(sha(page)), true);
-    // A blob that is removed takes its copy with it.
+    // A blob that is removed takes its every copy with it, whatever each says.
     await blobs.remove(digest);
-    assert.strictEqual((await read(digest)).status, 404);
-    assert.strictEqual(await publication.published(digest), false);
+    assert.deepStrictEqual([(await read(digest, png)).status, (await read(digest, jpeg)).status], [404, 404]);
+    assert.strictEqual(await publication.published(digest, png), false);
+    await blobs.remove(sha(page));
     // And a path that is removed takes every copy of it, and no other path’s.
     const other = await store.open('another');
     await other.put(digest, bytes);
-    await other.publication.publish(digest, { type: 'image/png' });
+    // (A keyspace asked without the door is handed the words as the door makes them.)
+    await other.publication.publish(digest, { type: 'image/png', variant: png });
     await blobs.put(digest, bytes);
     await publication.publish(digest, { type: 'image/png' });
     await store.remove(path);
     assert.deepStrictEqual(
       [...fake.objects().keys()].sort(),
-      [`${keyspaceOf('', 'another')}${digest}`, `${publishedOf('', 'another')}${digest}`].sort(),
+      [`${keyspaceOf('', 'another')}${digest}`, `${publishedOf('', 'another')}${digest}.${png}`].sort(),
     );
     // What is remembered is bounded: past the bound it is all forgotten, and asked for again.
     const nth = (index) => index.toString(16).padStart(64, '0');
@@ -1295,7 +1358,7 @@ describe('the blobs store over S3 as a stream', () => {
     // A failure of the service is the store's failure, named.
     const refused = Object.assign(new Error('no'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
     fake.fail((command) => (command === 'CopyObjectCommand' ? refused : undefined));
-    await assert.rejects(other.publication.publish(digest, { type: 'image/png' }), {
+    await assert.rejects(other.publication.publish(digest, { type: 'image/png', variant: png }), {
       ...FAILED,
       reason: 'AccessDenied',
       operation: 'publish',
@@ -1315,15 +1378,16 @@ describe('the blobs store over S3 as a stream', () => {
     const bytes = pattern(300, 2);
     const digest = sha(bytes);
     await blobs.put(digest, bytes);
-    const copy = `${publishedOf('prod/', path)}${digest}`;
+    const mp4 = variantNow({ type: 'video/mp4' });
+    const copy = `${publishedOf('prod/', path)}${digest}.${mp4}`;
     assert.strictEqual(copy.startsWith('prod/public/'), true);
-    assert.strictEqual(publication.url(digest), `${base}/files/${copy}`, 'one slash, whatever the base ends with');
+    assert.strictEqual(publication.url(digest, mp4), `${base}/files/${copy}`, 'one slash, whatever the base ends with');
     await publication.publish(digest, { type: 'video/mp4' });
     assert.deepStrictEqual([...fake.objects('assets').keys()], [copy]);
     assert.deepStrictEqual([...fake.objects('bucket').keys()], [`${keyspaceOf('prod/', path)}${digest}`]);
     assert.strictEqual(fake.objects('assets').get(copy).input.ContentType, 'video/mp4');
-    assert.strictEqual(await publication.published(digest), true);
-    assert.deepStrictEqual(await publication.list(), [digest]);
+    assert.strictEqual(await publication.published(digest, mp4), true);
+    assert.deepStrictEqual(await publication.list(), [{ digest, variant: mp4 }]);
     await blobs.remove(digest);
     assert.deepStrictEqual([...fake.objects('assets').keys()], []);
     await blobs.put(digest, bytes);
@@ -1363,6 +1427,18 @@ describe('the blobs store over S3 as a stream', () => {
       ...INVALID_ARGUMENT,
       message: /publication is url, publish, unpublish, published and list together/,
     });
+    // And so is one whose `access` is no word of the two: read as 'all', a store's slip published everything.
+    for (const access of ['Marked', 'none', undefined, true]) {
+      const loose = {
+        name: 'loose',
+        open: async () => ({ ...blobs, publication: { ...blobs.publication, access } }),
+        remove: async () => {},
+      };
+      await assert.rejects(blobsEngine(syncom.memoryEngine(), loose).open('x'), {
+        ...INVALID_ARGUMENT,
+        message: /publication\.access is 'all' or 'marked'/,
+      });
+    }
   });
 
   it('should keep a database’s large attachment in the bucket as a stream: put in parts, read by a range, taken by a hub from a peer in parts and served to another', async (t2) => {

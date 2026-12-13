@@ -3,7 +3,7 @@ import * as sdk from '@aws-sdk/client-s3';
 import { S3Client } from '@aws-sdk/client-s3';
 import { s3Blobs } from '../src/s3/s3.js';
 import type { BlobStore, S3BlobsOptions, S3ClientLike, S3Presigner, S3Sdk } from '../src/s3/s3.js';
-import type { BlobPresign, BlobPublication } from '../src/blobs/blobs.js';
+import type { BlobCopy, BlobPresign, BlobPublication } from '../src/blobs/blobs.js';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { blobsEngine } from '../src/blobs/blobs.js';
 import { memoryEngine } from '../src/memory/memory.js';
@@ -83,12 +83,16 @@ const publication = published.blobs?.publication;
 if (publication !== undefined) {
   expectType<'all' | 'marked'>(publication.access);
   expectType<string>(publication.url('a'.repeat(64)));
+  expectType<string>(publication.url('a'.repeat(64), '0123456789abcdef'));
   expectType<{ url: string } | null>(
     await publication.publish('a'.repeat(64), { type: 'image/png', encoding: 'gzip' }),
   );
-  expectType<boolean>(await publication.published('a'.repeat(64)));
-  expectType<string[]>(await publication.list());
-  expectType<void>(await publication.unpublish('a'.repeat(64)));
+  expectError(publication.publish('a'.repeat(64), { type: 'image/png', encoding: 'br' }));
+  expectType<boolean>(await publication.published('a'.repeat(64), '0123456789abcdef'));
+  // A copy is its blob and the variant of what it says: the list is the copies, and one is removed by both.
+  const copies = await publication.list();
+  expectType<BlobCopy[]>(copies);
+  expectType<void>(await publication.unpublish(copies[0].digest, copies[0].variant));
 }
 expectError(s3Blobs({ client, sdk, bucket: 'bucket', publicUrl: 'https://cdn.example.com', publicAccess: 'none' }));
 expectError(s3Blobs({ client, sdk, bucket: 'bucket', publicUrl: 42 }));

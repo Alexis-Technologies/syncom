@@ -21,6 +21,8 @@ export type {
   BlobReading,
   BlobPresign,
   BlobPublication,
+  BlobCopy,
+  BlobCopyWords,
   BlobSession,
   EngineLease,
   EngineCapabilities,

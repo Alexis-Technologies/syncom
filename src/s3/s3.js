@@ -365,7 +365,7 @@ const blobsUnder = (under, uploads, copies, asked) => {
     // A blob that goes takes its copy with it: nobody reads by a public URL what its database removed.
     const { remove } = whole;
     whole.remove = async (digest) => {
-      await publication.unpublish(digest);
+      await publication.unpublishAll(digest);
       await remove(digest);
     };
   }

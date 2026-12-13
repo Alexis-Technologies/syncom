@@ -3,7 +3,17 @@
 
 import type { Blobs, Engine, Logger } from '../../index.js';
 
-export type { Blobs, BlobRange, BlobReading, BlobSession, BlobPresign, BlobPublication, Engine } from '../../index.js';
+export type {
+  Blobs,
+  BlobRange,
+  BlobReading,
+  BlobSession,
+  BlobPresign,
+  BlobPublication,
+  BlobCopy,
+  BlobCopyWords,
+  Engine,
+} from '../../index.js';
 
 /** The blobs of one database in a store: the contract of an engine's own, and a `close()` where the store has one. */
 export interface BlobStoreDb extends Blobs {

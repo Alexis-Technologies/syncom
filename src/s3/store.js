@@ -11,7 +11,8 @@
 // A stream whose digest is not known yet is uploaded beside the blobs, never among them: `<prefix>uploads/<pathKey>/
 // <session id>` (`uploadsOf`), an object nobody lists as a blob, copied under its digest once the digest is known.
 // A blob a reader may fetch with no signature is a copy of its own, a third sibling: `<prefix>public/<pathKey>/
-// <digest>` (`publishedOf`) — the one prefix an operator opens to the world.
+// <digest>` (`publishedOf`) — the one prefix an operator opens to the world — or `…/<digest>.<variant>` for a copy
+// that says a type or an encoding (16 hex digits of what it says; publication.js): a dot is in no digest.
 //
 // `bytesOf(body, limit)`: a body as one Uint8Array, read no further than `limit` — null past it. The length a
 // service announces is its word, and what lies under a digest's key need not be a database's. A body is whatever

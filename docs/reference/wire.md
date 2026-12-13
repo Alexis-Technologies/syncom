@@ -832,7 +832,9 @@ An attachment's bytes by their SHA-256 (hex, 64 characters), named by the record
 that hold them: what a node that holds a record naming bytes it lacks asks of the peers it dials
 ([Attachments](../guide/attachments)). Under `allow.blob` `'named'` (the default) the host serves the digest only
 where a live record in the caller's scopes names it under that name — a record forgotten, purged, sealed, out of
-scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing of what the host holds is told, and
+scope, naming another digest, or naming it in a register that is none (no `type`, a `length` that is no count, an
+`encoding` other than `gzip` and `deflate`, an `access` other than `public`) is one answer, 404 `BLOB_NOT_FOUND`,
+so nothing of what the host holds is told, and
 a revoke, a purge, a forget follow the record; under `'any'` the digest alone serves (a capability: a trusted
 mesh's). The host answers a stream on a binary-capable transport — `size` bytes written in chunks of 64 KiB, each
 as the transport takes it, never one message of the whole, none for an empty blob. Neither end holds the blob: the

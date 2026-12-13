@@ -8,7 +8,7 @@
 // is the registers an op's data names — what a dialer uploads and a forwarding hub waits for — and `publishSoon`
 // lays the published copy of what this host took. The rules are the zone's (the CLAUDE.md beside this file).
 // Requires rules.js, protocol.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
-// public.js, stream.js and pipe.js only.
+// public.js, register.js, stream.js and pipe.js only.
 
 const { coded, refuseCall, peerOf } = require('../rules.js');
 const { ATTACHMENTS_FIELD } = require('../protocol.js');
@@ -21,6 +21,7 @@ const { createHasher } = require('../../crypto/hasher.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
 const { responseOf } = require('../../blobs/response.js');
 const { isPublic, copyUrl } = require('../../blobs/public.js');
+const { isRegister } = require('../../blobs/register.js');
 const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
 const { keep } = require('../../blobs/pipe.js');
 
@@ -94,7 +95,9 @@ const namedBlobs = (data, out) => {
   }
 };
 
-// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door.
+// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door. A
+// register is a peer's word, believed only as far as it is one (`isRegister`: a type, a length, an encoding the
+// plugin makes, an `access` the vocabulary has) — what is none is no register here either, the one 404.
 const blobHeld = async (host, state, digest, id, name) => {
   if (typeof id !== 'string' || typeof name !== 'string') return null;
   const { row, load } = host.storage[SOURCE];
@@ -109,7 +112,7 @@ const blobHeld = async (host, state, digest, id, name) => {
   if (data === null) return null;
   const named = data[ATTACHMENTS_FIELD];
   const entry = isPlainObject(named) ? own(named, name) : undefined;
-  if (!isPlainObject(entry) || entry.digest !== digest) return null;
+  if (!isRegister(entry) || entry.digest !== digest) return null;
   if (state.scopes === null) return { entry, data };
   try {
     return isInScope(host.scopeOf(id, data), state.scopes) ? { entry, data } : null;
@@ -146,8 +149,7 @@ const publicUrl = async (host, state, digest, id, name, { entry, data }) => {
   const rule = host.direct.isPublic ?? node?.rule ?? null;
   const failed = (error) => host.logger.warn({ event: 'sync.blob.public.failed', digest, id, err: error });
   if (!isPublic(publication, rule, { id, name, entry, data, node: state.node }, failed)) return null;
-  node?.shown(digest);
-  return copyUrl(publication, entry);
+  return copyUrl(publication, entry, node === null ? NOOP : node.shown);
 };
 
 /**

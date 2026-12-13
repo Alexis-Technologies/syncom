@@ -1432,20 +1432,29 @@ to be the range only if its length is the range's, `ALX_ERR_BLOB_STORE_FAILED` `
 left under `uploads/` by sessions of that age; it answers how many.
 
 With a `publicUrl` the keyspace has `publication`: a blob a reader fetches with no signature, as a COPY of its own
-under `<prefix>public/<path>/<digest>` — in the store's bucket, or in `publicBucket` — so the one prefix an operator
-opens to the world is `public/`, and turning the option on opens no blob a database already keeps: a blob's own
-object stays a private `application/octet-stream`. `publication.publish(digest, { type, encoding })` → `{ url }`
-is one `CopyObject` with `MetadataDirective: 'REPLACE'` (without it a copy keeps its source's metadata): the copy
-says `Content-Type` — the type given where a browser may show it (a raster image, audio, video, a type of
-`publicTypes`), else `application/octet-stream` with `Content-Disposition: attachment` — `Content-Encoding` where
-`encoding` is given, and `Cache-Control: public, max-age=31536000, immutable`, a digest naming its bytes for good;
-it answers `null` where the keyspace holds no such blob, and publishing again writes the copy again (a digest has
-one copy, with the type of its last publication). `publication.url(digest)` is `publicUrl`, a slash and the copy's
-key, with no request and no word on whether the copy is there; `published(digest)` says whether it is (a HEAD,
-remembered for five minutes once the copy was seen or made, ten thousand digests at most); `unpublish(digest)`
-removes the copy and leaves the blob; `list()` answers the digests that have a copy. The keyspace's
-`remove(digest)` takes the copy first, and the store's `remove(path)` every copy of the path. A copy is one
-`CopyObject`, so 5 GiB at most. `atRest(store)` hands on no `publication`: there is nothing to read in a sealed
+under `<prefix>public/<path>/` — in the store's bucket, or in `publicBucket` — so the one prefix an operator opens
+to the world is `public/`, and turning the option on opens no blob a database already keeps: a blob's own object
+stays a private `application/octet-stream`. A copy is named by its blob AND by the variant of what it says:
+`<digest>` for bytes to download that say nothing else, `<digest>.<variant>` otherwise — the variant 16 hex digits
+of the SHA-256 of the copy's type, encoding and disposition — so two registers that name the same bytes as two
+types read two copies, each its own. What a copy says is decided at the door of `blobsEngine()`, for every store:
+`publication.publish(digest, { type, encoding })` → `{ url }` takes a register's words (a `type` that is no text
+or an `encoding` other than `'gzip'` and `'deflate'` is `ALX_ERR_INVALID_ARGUMENT`) and hands the store
+`{ type, encoding?, disposition?, variant }` — the type where it is a media type, an octet-stream otherwise, and
+`disposition: 'attachment'` for whatever a browser may not show (anything but a raster image, audio and video). The
+S3 store writes one `CopyObject` with `MetadataDirective: 'REPLACE'` (without it a copy keeps its source's
+metadata): `Content-Type` — the type where it is shown, or is one of `publicTypes`, else `application/octet-stream`
+with `Content-Disposition: attachment` — `Content-Encoding` where there is one, and `Cache-Control: public,
+max-age=31536000, immutable`, a digest naming its bytes for good; it answers `null` where the keyspace holds no
+such blob, and publishing again writes that copy again. `publication.url(digest, variant)` is `publicUrl`, a slash
+and the copy's key, with no request and no word on whether the copy is there; `published(digest, variant)` says
+whether it is (a HEAD, remembered for five minutes once the copy was seen or made, ten thousand copies at most);
+`unpublish(digest, variant)` removes that copy and leaves the blob and its other copies; `list()` answers the
+copies, `{ digest, variant }` each. `variant` is `''` where none is given, and anything that is no variant is
+`ALX_ERR_INVALID_ARGUMENT` at the door. `publication.access` is `'all'` or `'marked'` and no other word: a store
+that says anything else is refused when its keyspace is opened. The keyspace's `remove(digest)` takes every copy
+of the blob first, and the store's `remove(path)` every copy of the path. A copy is one `CopyObject`, so 5 GiB at
+most. `atRest(store)` hands on no `publication`: there is nothing to read in a sealed
 blob.
 
 With a `presigner` the keyspace has `presign`: URLs a peer may upload a blob to and download one from, signed with

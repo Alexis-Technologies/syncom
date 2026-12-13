@@ -60,8 +60,9 @@ export interface S3BlobsOptions {
   /**
    * Where published copies are read, with no signature: the address of the bucket or of what serves it
    * (`'https://cdn.example.com'`). With it the keyspace has `publication`, and a public attachment is a COPY under
-   * `<prefix>public/<path>/<digest>` that says its type — the one prefix to open to the world; the blob's own object
-   * stays private. Without it nothing is published.
+   * `<prefix>public/<path>/` that says its type — `<digest>`, or `<digest>.<variant>` for a copy that says a type or
+   * an encoding: the same bytes named as two types are two copies — the one prefix to open to the world; the blob's
+   * own object stays private. Without it nothing is published.
    */
   publicUrl?: string;
   /** Which attachments are public where no rule of a host says: `'all'` (the default) or those `'marked'` `access: 'public'`. */

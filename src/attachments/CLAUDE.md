@@ -9,7 +9,7 @@ src/attachments/attachments.js @alexify/syncom/attachments — attachments({ com
                           remove) over the engine's blobs store and the record's `_attachments/<name>` register; the bytes fetched through
                           sync.fetchBytes (a whole read) or sync.fetchBlob (a stream) where this node lacks them; store() and field() for a
                           follower of /shared; sweep(), the mark-and-sweep over the store (a span); stats() — requires errors.js,
-                          blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js, blobs/response.js, blobs/public.js, streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only;
+                          blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js, blobs/response.js, blobs/public.js, blobs/register.js, streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only;
                           url(), a link for a reader; publish() and unpublish(), the mark of a public attachment
 src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob, a ReadableStream, an iterable of chunks as one async
                           iterable), counted (the bytes, the progress, the signal), compressed and inflated (the platform's transforms
@@ -47,7 +47,7 @@ src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob
   (src/sync/chunks.js; the rule is src/sync/CLAUDE.md's), an empty blob a stream of no bytes — base64 on a text
   transport (`toBase64` of crypto/pem.js — the one base64), and 404 `BLOB_NOT_FOUND` for what it lacks; a peer's answer past MAX_BLOB_BYTES (64 MiB, `src/blobs/door.js` — the cap of bytes held WHOLE: every
   store's `put`, a `put` of bytes in hand and a `get` refuse past it as `ALX_ERR_BLOB_TOO_LARGE`) is refused. A register is a peer's word:
-  `#entry` takes it only where `validEntry` holds (`isDigest` — 64 lowercase hex, never a path: a digest is the files
+  `#entry` takes it only where `isRegister` holds (src/blobs/register.js — a sync host's door goes by the same check; `isDigest` — 64 lowercase hex, never a path: a digest is the files
   engine's file name — a `type`, a `length` that is a count, a known `encoding`; the length is NO cap — a register may
   name more than this node reads whole or its store takes, and a sweep must mark it all the same), `ALX_ERR_ATTACHMENT_INVALID` from
   `get`/`has`, left out of `list` with one `attachments.register.invalid`; every engine's store checks the digest at its
@@ -118,32 +118,36 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
 - **Public is a mark on the register, a copy in the store, and a rule of whoever publishes — three things, kept
   apart.** The MARK is `access: 'public'` on the register (`put(…, { access })`, `publish`/`unpublish`: an `update`,
   and none where the register says so already); it replicates like any field and decides nothing by itself.
-  `validEntry` takes `'public'` or no `access` at all: a word the vocabulary does not have is no register. The COPY is
-  the store's (`publication`, src/s3/CLAUDE.md), reached through the seam's `blobStore()` — never `this.#blobs`: the
-  read-only wrapper hands on none. The RULE says which registers are public, and it is ONE rule asked in ONE order by
-  everyone who publishes on a node (src/blobs/public.js `isPublic`, `copyUrl` — the plugin's `#copy` and a host's
-  `publicUrl` are both it): a rule of the call (`url`, `publish`, `sweep` take `isPublic`; a unit's `direct.isPublic`
-  stands there for that unit's peers), else the NODE's — `attachments({ isPublic })`, the owner's decision of
-  2026-12-13 — else the store's own (`publication.access` `'all'`, or the mark). Only `true` publishes, and a rule
-  that throws publishes nothing, said (`attachments.public.failed`, once a sweep; `sync.blob.public.failed` on a host)
-  — a sweep was rejected by a rule's bare error once. It was two rules: `#copy` asked the store alone, so a host whose
-  unit published nothing laid a copy, with a URL that does not end, for its own `url()` (and for a tab's, through
-  `attachment`). A unit's rule rules that unit ALONE — never the node's own calls — which is why the node's rule is
-  the plugin's option, and a host reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown
-}` — `publishingOf` in src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is
-  asked with the record (`seam.load(id)`, read only where a rule is), `node` null for the node's own call. In a
-  follower tab a rule of the call is a function, which crosses no channel: refused there (src/shared/shared.js
-  `#leaders`), never dropped — the leader's rule decides. The copy is laid in four places and they must stay four: at
-  a local put or `publish()` (`#lay`: awaited, its failure `attachments.publish.failed` and never the write's — the
-  register landed); by a host for what it took of a peer (`publishSoon` after `landed`, both where a stream was kept
-  and where `done` was verified; in the background, only under `direct`); and LAZILY at every `url()` and every `link`
-  (`published`, else `publish`) — which is what makes the other three best-effort, and what serves a register that
-  came any other way or changed its mark. A public `url()` is `{ url, expires: null, public: true }` and ignores
-  `expires`; a blob the publishing store lacks has no copy (`publish` → null), and the link is asked of whoever signs,
-  as before. `sweep()` takes back every copy no LIVE register publishes (a tag's copy keeps a blob, never a
-  publication) — the copies listed before the records are read, as the blobs are; a copy laid while it runs joins its
-  set (`#showing`: the plugin's `#copy` adds it, and a host's `publicUrl` through the seam's `shown(digest)` — it
-  answered a peer `public: true` for a copy the sweep under way then took back) — and says `unpublished` only over a
-  store that publishes. Until a sweep, an unpublished attachment's URL is read by whoever has it: say so wherever
-  `unpublish` is promised. A host whose UNIT alone names a rule passes the same function to `sweep`, or its sweep
-  takes back what that unit publishes (the next link lays it again); under the node's rule there is nothing to pass.
+  `isRegister` takes `'public'` or no `access` at all: a word the vocabulary does not have is no register. The COPY is
+  the store's (`publication`, src/s3/CLAUDE.md) — one a blob AND a variant of what it says (src/blobs/CLAUDE.md:
+  decided at the door), so a register reads the copy of its own words, never another register's — reached through the
+  seam's `blobStore()` — never `this.#blobs`: the read-only wrapper hands on none. The RULE says which registers are
+  public, and it is ONE rule asked in ONE order by everyone who publishes on a node (src/blobs/public.js `isPublic`,
+  `copyUrl` — the plugin's `#copy` and a host's `publicUrl` are both it): a rule of the call (`url`, `publish`,
+  `sweep` take `isPublic`; a unit's `direct.isPublic` stands there for that unit's peers), else the NODE's —
+  `attachments({ isPublic })`, the owner's decision of 2026-12-13 — else the store's own (`publication.access`
+  `'all'`, or the mark). Only `true` publishes, and a rule that throws publishes nothing, said
+  (`attachments.public.failed`, once a sweep; `sync.blob.public.failed` on a host) — a sweep was rejected by a rule's
+  bare error once. It was two rules: `#copy` asked the store alone, so a host whose unit published nothing laid a
+  copy, with a URL that does not end, for its own `url()` (and for a tab's, through `attachment`). A unit's rule rules
+  that unit ALONE — never the node's own calls — which is why the node's rule is the plugin's option, and a host
+  reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown }` — `publishingOf` in
+  src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
+  (`seam.load(id)`, read only where a rule is), `node` null for the node's own call. In a follower tab a rule of the
+  call is a function, which crosses no channel: refused there (src/shared/shared.js `#leaders`), never dropped — the
+  leader's rule decides. The copy is laid in four places and they must stay four: at a local put or `publish()`
+  (`#lay`: awaited, its failure `attachments.publish.failed` and never the write's — the register landed); by a host
+  for what it took of a peer (`publishSoon` after `landed`, both where a stream was kept and where `done` was
+  verified; in the background, only under `direct`); and LAZILY at every `url()` and every `link` (`published`, else
+  `publish`) — which is what makes the other three best-effort, and what serves a register that came any other way or
+  changed its mark. A public `url()` is `{ url, expires: null, public: true }` and ignores `expires`; a blob the
+  publishing store lacks has no copy (`publish` → null), and the link is asked of whoever signs, as before. `sweep()`
+  takes back every copy no LIVE register publishes AS WHAT THE COPY SAYS (a tag's copy keeps a blob, never a
+  publication; `copyKey(digest, variant)`: the public registers a page marked are gathered and their variants worked
+  out after it, the hash being async) — the copies listed before the records are read, as the blobs are; a copy laid
+  while it runs joins its set (`#showing`: the plugin's `#copy` adds it, and a host's `publicUrl` through the seam's
+  `shown(digest, variant)`, both as `copyUrl`'s `onCopy` — it answered a peer `public: true` for a copy the sweep
+  under way then took back) — and says `unpublished` only over a store that publishes. Until a sweep, an unpublished
+  attachment's URL is read by whoever has it: say so wherever `unpublish` is promised. A host whose UNIT alone names a
+  rule passes the same function to `sweep`, or its sweep takes back what that unit publishes (the next link lays it
+  again); under the node's rule there is nothing to pass.

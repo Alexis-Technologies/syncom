@@ -5,10 +5,11 @@
 // (src/sync/blobs/host.js: a link asked for, an upload it took) — two callers that once decided each for itself,
 // so a host whose unit published nothing still laid a copy for its own `url()`. Who is asked comes first to last: a
 // rule of the call, the node's (`attachments({ isPublic })`; a unit's `direct.isPublic` in its place for a peer),
-// the store's own. No requires.
+// the store's own. A copy is named by its blob AND by what it says (`variantOf` of response.js): the copy asked
+// for is the one of this register's words. Requires register.js and response.js only.
 
-// What a register's `access` says where it says anything: a reader needs no signature.
-const PUBLIC = 'public';
+const { PUBLIC } = require('./register.js');
+const { responseOf, variantOf } = require('./response.js');
 
 /**
  * Whether the register `given.entry` is public. By `rule` where there is one — a function asked with `given`,
@@ -26,13 +27,16 @@ const isPublic = (publication, rule, given, onError) => {
 };
 
 /**
- * The URL of the published copy of the register's bytes: the copy that is there, else laid now — `again`: laid
- * anew whatever is there, with what the register says now. Null where the publishing store holds no such blob.
+ * The URL of the published copy of the register's bytes that says what the register says: the copy that is there,
+ * else laid now — `again`: laid anew whatever is there. Null where the publishing store holds no such blob.
+ * `onCopy(digest, variant)` is told which copy it is before anything is asked of the store.
  */
-const copyUrl = async (publication, entry, again = false) => {
+const copyUrl = async (publication, entry, onCopy, again = false) => {
   const { digest } = entry;
-  if (!again && (await publication.published(digest))) return publication.url(digest);
-  return (await publication.publish(digest, entry)) === null ? null : publication.url(digest);
+  const variant = await variantOf(responseOf(entry));
+  onCopy(digest, variant);
+  if (!again && (await publication.published(digest, variant))) return publication.url(digest, variant);
+  return (await publication.publish(digest, entry)) === null ? null : publication.url(digest, variant);
 };
 
-module.exports = { PUBLIC, isPublic, copyUrl };
+module.exports = { isPublic, copyUrl };
