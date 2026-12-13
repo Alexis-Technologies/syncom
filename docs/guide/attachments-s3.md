@@ -78,13 +78,80 @@ that aborts incomplete multipart uploads after a few days as well, so they go ev
 ## Where each node keeps its bytes
 
 Only the node that opens with the store talks to S3, and that is usually the server. A phone or a browser keeps
-attachments in its own engine. It sends the bytes to the server with the push that names them, the server puts
-them in the bucket, and a download is the same road back: the server reads the object and sends it to the node
-that asked.
+attachments in its own engine. It sends the bytes to the server after the push that names them, and the server
+passes them on to the bucket while they arrive. A download is the same road back: the server reads the object
+and sends it to the node that asked, a chunk at a time.
+
+```mermaid
+flowchart LR
+  subgraph device["Device"]
+    local[("its own engine<br/>records and blobs")]
+  end
+  subgraph server["Server: database + unit()"]
+    direction TB
+    engine[("its engine<br/>the records")]
+    keep["keep<br/>counts, hashes,<br/>fills a part"]
+    signer["signs URLs,<br/>checks what landed"]
+  end
+  bucket[("S3 bucket<br/>prefix/blobs/path/digest")]
+  local -- "push: the record and its entry" --> engine
+  local -- "a wrpc stream of 64 KiB pieces" --> keep
+  keep -- "multipart upload:<br/>8 MiB parts, 4 at once" --> bucket
+  local -. "direct: one PUT to a signed URL" .-> bucket
+  signer -. "HEAD: the SHA-256 the bucket kept" .-> bucket
+```
 
 So the devices need no AWS credential and the bucket needs no CORS rule and no public access. Every attachment
 passes through the server, a part at a time where the connection carries a stream. [Attachments](./attachments#how-the-bytes-travel) describes the road between a
-node and its server.
+node and its server, and the next section what the server does with the bytes on their way. The dashed roads are
+[direct transfers](#send-the-bytes-straight-to-the-bucket), which are off unless you turn them on.
+
+## How an upload passes through the server
+
+The server never receives a file and then uploads it. It reads the device's stream and writes the bucket's
+multipart upload in the same loop, and each side waits for the other:
+
+<FigS3Upload />
+
+The device reads the attachment from its own engine a chunk at a time and writes each chunk into a
+[wrpc stream](./replication-websocket#send-large-attachments-over-it), which sends it in 64 KiB pieces. The server
+reads a piece only when it has stored the one before. It counts the piece, feeds it to SHA-256 and copies it into
+the buffer of the current part. A full part (`partSize`, 8 MiB) goes to the bucket as an `UploadPart` in the
+background, and reading goes on into a fresh buffer. When `concurrency` parts (4) are on their way and the next
+buffer is full, the server stops reading until a part lands. The unread pieces fill the connection's buffer, wrpc
+stops the device's writer, and the device stops reading its engine. The slowest of the three sets the pace, and
+nothing piles up in front of it.
+
+So what one upload holds in memory is set by the options, not by the size of the file:
+
+| Where | What it holds of one upload |
+| --- | --- |
+| The device | The chunk it is sending: a part of the blob as its engine keeps it, 1 MiB in IndexedDB, SQLite and memory |
+| The connection | What wrpc lets the device send ahead of the server: a few MiB, never more than the server's `maxStreamBuffer` for all the streams of one connection |
+| The server | The part being filled and the parts on their way: `(concurrency + 1) × partSize`, 40 MiB with the defaults |
+| The bucket | The parts sent so far, which nobody can read until the upload is completed |
+
+The record's entry names the digest before the first byte arrives, so the parts go to the blob's own key and
+nothing is copied at the end. After the last piece the server compares the count and the hash with the entry. If
+they match, it sends the last part and completes the upload, and the object appears whole. If they do not, it
+aborts the upload, so no part is left behind, and refuses those bytes for good. A stream that broke on its way, or
+a bucket that refused a part, says nothing about the bytes: the server aborts the upload as well and asks for them
+again, and the device sends them with its next push.
+
+The server takes up to 64 MiB in one upload from a device unless its [unit](./replication-server) says more,
+whatever the store takes. For videos, raise `limits.bytesPerBlob` on the unit (see [Limits](./attachments#limits)).
+The device says the size before it sends anything, so a file past the limit is refused before a byte crosses.
+
+A download is the same loop the other way. The server asks the bucket for the object with one `GetObject` and
+passes the response's chunks into a stream to the device, reading the next chunk only when the connection took the
+one before. The device hashes them into its own engine as they come. Under [`atRest()`](#encrypt-before-the-bytes-leave)
+the server seals or opens the bytes a mebibyte at a time on the way, and the loop stays the same.
+
+The server holds a whole attachment in two cases only. Over a text-only transport, such as Server-Sent Events,
+an upload is one base64 message, so the transport's message limit bounds it. And `get()` on the server returns
+the whole attachment, up to 64 MiB; use `stream()` there for anything larger. With [direct transfers](#send-the-bytes-straight-to-the-bucket)
+the bytes do not pass through the server at all: it signs the URL, and afterwards asks the bucket for the SHA-256
+it computed of what landed.
 
 ## Send the bytes straight to the bucket
 

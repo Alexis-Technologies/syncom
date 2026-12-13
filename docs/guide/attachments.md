@@ -167,8 +167,11 @@ Over a text-only link the bytes travel as base64 inside one call, a third larger
 limit bounds the attachment. See [Limits](#limits). You choose neither form: the node and the host settle it per
 connection.
 
-Where the host keeps its attachments in a bucket, the bytes need not cross the connection at all: the host signs a
-URL and the node sends or fetches them there. That is off by default; see
+Where the host keeps its attachments in a bucket, it passes an upload on to the bucket while the bytes arrive, a
+part at a time, and never holds the file:
+[How an upload passes through the server](./attachments-s3#how-an-upload-passes-through-the-server) shows the loop.
+The bytes need not cross the connection at all either: the host can sign a URL and the node sends or fetches them
+there. That is off by default; see
 [Send the bytes straight to the bucket](./attachments-s3#send-the-bytes-straight-to-the-bucket).
 
 ## Give a browser a link to an attachment
