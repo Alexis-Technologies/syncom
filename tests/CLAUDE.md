@@ -71,6 +71,10 @@ signed a day ahead is refused — so the stream suite runs there with `ages: 0` 
 one test that moves this process's `Date` on and sets the client's `systemClockOffset` back by as much.
 `tests/utils/real-s3.js` makes that client and the bucket where it is absent — two files of one run may both find
 it so — and the example of the S3 page (`docs/examples/attachments-s3.mjs`) runs through it under the same variables.
+A BUCKET'S POLICY IS ITS OWNER'S: reading a published copy with no signature takes a policy that opens `*/public/*`,
+and a policy REPLACES the one before it — so a test and an example set one only where `mayOpen()` says the bucket is
+theirs to rule (a loopback endpoint, or `S3_TEST_POLICY=1`, which CI sets) and put back what was there (`openedTo`);
+with `S3_ENDPOINT` alone a shared bucket had its policy replaced by `Principal: *` and kept it.
 
 What sync and the attachments plugin do with a store that signs or publishes is tested over
 `tests/utils/presign-store.js`: a memory store whose URLs are a server of the test process — a ticket per signed

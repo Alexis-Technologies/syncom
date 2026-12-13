@@ -130,6 +130,22 @@ checklist: it fails if `exports`, `files`, the `browser` map, the `.d.ts`
 files, the `scripts/size.js` rows or the docs keywords/version drift from
 `package.json`. When it goes red, the fix is usually the metadata, not the test.
 
+### Tests against a service
+
+Two suites run against a real service when its variables are set, and are skipped without them:
+
+| Variables | What runs |
+| --- | --- |
+| `MONGODB_URL` (a replica set: `mongodb://localhost:27017/?replicaSet=rs0`) | `tests/engine.mongodb.test.js` and the shared log over the real driver |
+| `S3_BUCKET`, with `S3_ENDPOINT` (none: AWS), `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `tests/s3.service.test.js` and the examples of the S3 page, under a prefix of their own that they remove |
+| `S3_TEST_POLICY=1` | lets those runs REPLACE THE BUCKET'S POLICY |
+
+Mind the last one. A published copy is read with no signature, which takes a bucket policy that opens `*/public/*`
+to everyone — and a policy replaces the one the bucket had. The tests set it only against an endpoint on this machine
+(`127.0.0.1`, `localhost`) or under `S3_TEST_POLICY=1`, and put back what was there when they are done
+(`tests/utils/real-s3.js`); without either, the part that reads with no signature is not run. Never set
+`S3_TEST_POLICY=1` for a bucket somebody else relies on. A bucket that is not there is created.
+
 ## CI
 
 The jobs of `.github/workflows/ci.yml`:

@@ -18,7 +18,7 @@ const { blobsEngine } = require('../src/blobs/blobs.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { runBlobStreamTests, bytesOf: readOf, pattern } = require('./suites/blobs.js');
-const { openRealS3, removeUnder } = require('./utils/real-s3.js');
+const { openRealS3, mayOpen, openedTo, removeUnder } = require('./utils/real-s3.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 
@@ -202,7 +202,7 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
     assert.deepStrictEqual(await blobs.presign.check(sha(large)), { size: PART + 1, sha256: null });
   });
 
-  it('should publish a blob as a copy that says what a browser needs, readable with no signature only under public/ and only where a policy opens it', async () => {
+  it('should publish a blob as a copy that says what a browser needs, readable with no signature only under public/ and only where a policy opens it', async (t) => {
     // Where the copies are read: this service's own address of the bucket (path-style), AWS's otherwise.
     const endpoint = process.env.S3_ENDPOINT;
     const publicUrl = endpoint ? `${endpoint}/${bucket}` : `https://${bucket}.s3.amazonaws.com`;
@@ -255,15 +255,11 @@ describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3
     assert.strictEqual((await said(`${copies}${digest}.${png}`)).ContentType, 'image/png');
     assert.strictEqual((await publication.list()).length, 3);
     // Against a server of the test's own, a policy opens public/ and nothing else to a reader with no signature.
-    if (endpoint) {
+    // (Only where the bucket is this test's to rule — tests/utils/real-s3.js `mayOpen` — and what it had is put
+    // back: a policy replaces the one before it.)
+    if (endpoint && mayOpen()) {
       const anonymous = (key) => fetch(`${publicUrl}/${key}`);
-      const policy = {
-        Version: '2012-10-17',
-        Statement: [
-          { Effect: 'Allow', Principal: '*', Action: 's3:GetObject', Resource: `arn:aws:s3:::${bucket}/*/public/*` },
-        ],
-      };
-      await send('PutBucketPolicyCommand', { Policy: JSON.stringify(policy) });
+      t.after(await openedTo({ sdk, client, bucket }));
       const response = await fetch(publication.url(digest, pdf));
       assert.deepStrictEqual(
         [response.status, response.headers.get('content-type'), response.headers.get('cache-control')],

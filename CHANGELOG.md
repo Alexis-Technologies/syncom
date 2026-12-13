@@ -3608,6 +3608,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **Three places described a blob's seal as it was before it was sealed in segments (code review №8, G-1).**
+  ATTACH-4 of INVARIANTS.md ("the seal's 28 bytes", and a register's `length` "within 64 MiB": it is no cap), the
+  title of the test it cites, and the blobs contract of the engines' reference. The seal adds 1 084 bytes to a blob
+  at the cap. `tests/package/docs-paths.test.js` now holds every count of bytes that stands beside
+  `MAX_STORED_BYTES` in the reference and in INVARIANTS.md to what the constant adds: the guard on INVARIANTS.md
+  compares titles, and was green over a row that was wrong.
 - **Two guide pages for a store of the attachments' bytes.** [Attachment store](docs/guide/attachments-store.md):
   `blobsEngine(engine, store)`, what reaches the store, a store of your own over a directory, `atRest(store)`, the
   drop — and its limits (64 MiB an attachment, nothing moved by the wrapper, a keyspace by path alone).
@@ -3629,6 +3635,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The S3 service test no longer replaces a bucket's policy unasked, and puts back the one it replaced (code
+  review №8, G-2).** With `S3_ENDPOINT` set, `tests/s3.service.test.js` and the example of the public page put a
+  bucket policy with `Principal: *` over `*/public/*` — replacing whatever policy the bucket had — and left it
+  there. They do so only against an endpoint on this machine or under `S3_TEST_POLICY=1` (which CI sets for its
+  own bucket), read the policy that is there first and put it back when they are done (`mayOpen`, `openedTo` in
+  `tests/utils/real-s3.js`); otherwise the part that reads with no signature is not run. CONTRIBUTING.md has the
+  variables and the hazard.
 - **The contract's loose ends (code review №8, M-10, M-12, M-13).** `ALX_ERR_BLOB_TOO_LARGE` of a streamed put and
   of a fetch is `tooLarge` of src/blobs/bounds.js, as in every keyspace (two more wordings went); `fetchBlob()`'s
   `ALX_ERR_BLOBS_UNSUPPORTED` no longer carries `blobs: 1`; the reference names all fourteen `operation`s of

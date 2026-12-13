@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { MemoryLink } from '@alexify/syncom/testing';
 import { createFakeS3 } from '../../tests/utils/fake-aws-sdk.js';
-import { openRealS3, removeUnder } from '../../tests/utils/real-s3.js';
+import { openRealS3, mayOpen, openedTo, removeUnder } from '../../tests/utils/real-s3.js';
 
 const real = process.env.S3_BUCKET ? await openRealS3() : null;
 const fake = real === null ? createFakeS3({ buckets: ['my-app-attachments'] }) : null;
@@ -18,20 +18,18 @@ const endpoint = real === null ? null : (process.env.S3_ENDPOINT ?? null);
 let publicUrl = `https://${bucket}.s3.amazonaws.com`;
 if (fake !== null) publicUrl = `https://${bucket}.s3.fake`;
 if (endpoint !== null) publicUrl = `${endpoint}/${bucket}`;
-// The policy of the page: anyone may read what lies under public/, and nothing else. Against AWS itself the
-// example sets none — a bucket there is the operator's — and asks for no copy without a signature.
-const isOpen = fake !== null || endpoint !== null;
+// The policy of the page: anyone may read what lies under public/, and nothing else. A policy REPLACES the one a
+// bucket had, so against a real service the example sets one only where the bucket is a test's to rule (a server
+// of this machine's own, or S3_TEST_POLICY=1: tests/utils/real-s3.js) and puts back what was there; otherwise it
+// sets none — a bucket is its operator's — and asks for no copy without a signature.
+const isRuled = endpoint !== null && mayOpen();
+const isOpen = fake !== null || isRuled;
+let restorePolicy = async () => {};
 if (fake !== null) {
   fake.allowPublic(bucket, `${prefix}public/`);
   globalThis.fetch = fake.fetch;
-} else if (endpoint !== null) {
-  const policy = {
-    Version: '2012-10-17',
-    Statement: [
-      { Effect: 'Allow', Principal: '*', Action: 's3:GetObject', Resource: `arn:aws:s3:::${bucket}/*/public/*` },
-    ],
-  };
-  await client.send(new sdk.PutBucketPolicyCommand({ Bucket: bucket, Policy: JSON.stringify(policy) }));
+} else if (isRuled) {
+  restorePolicy = await openedTo(real);
 }
 const local = endpoint !== null && endpoint.startsWith('http:') ? [new URL(endpoint).origin] : [];
 const avatar = new Uint8Array(2048).map((unused, index) => (index * 13) % 251);
@@ -152,6 +150,7 @@ await laptop.close();
 await hub.close();
 await server.close();
 if (real !== null) {
+  await restorePolicy();
   await removeUnder(real, prefix);
   client.destroy();
 }
