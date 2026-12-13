@@ -1981,7 +1981,8 @@ describe('Connectors', () => {
     backend.write('t1', { title: 'one' });
     const a = await open(t2, 'A');
     backend.fail('pull', 1);
-    const replication = connect(t2, a, backend, { live: false, retryTime: 30 });
+    // A retry far enough off that the look below comes before it on a loaded machine too: 30 ms was outrun.
+    const replication = connect(t2, a, backend, { live: false, retryTime: 300 });
     const errors = [];
     replication.on('error', (error) => errors.push(error));
     let done = false;
@@ -1995,7 +1996,7 @@ describe('Connectors', () => {
     // The push half the same: an offline record whose first push fails keeps the initial replication waiting.
     await a.insert({ $type: 'Task', title: 'offline' });
     backend.fail('push', 1);
-    const second = connect(t2, a, backend, { live: false, retryTime: 30 });
+    const second = connect(t2, a, backend, { live: false, retryTime: 300 });
     const failures = [];
     second.on('error', (error) => failures.push(error));
     let settled = false;
