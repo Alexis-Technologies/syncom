@@ -39,8 +39,8 @@ const open = async (t, engine, options = {}) => {
   return db;
 };
 // A host that holds a record naming `bytes` under `f`, and what a peer would send for it.
-const hosting = async (t, bytes, { engine = syncom.memoryEngine(), unit = {}, logger = false } = {}) => {
-  const host = await open(t, engine, { logger });
+const hosting = async (t, bytes, { engine = syncom.memoryEngine(), unit = {}, logger = false, telemetry } = {}) => {
+  const host = await open(t, engine, { logger, telemetry });
   const digest = await hashBytes(bytes);
   const id = await host.insert({ [`${FIELD}/f`]: { digest, type: 'application/octet-stream', length: bytes.length } });
   const peer = async (hazards = {}) => {
@@ -1134,7 +1134,9 @@ describe('a blob’s bytes between a node and its host', () => {
     const bytes = pattern(200_000);
     const warned = [];
     const logger = { warn: (event) => warned.push(event), error: () => {}, info: () => {}, debug: () => {} };
-    const { host, digest, named, peer } = await hosting(t, bytes, { logger });
+    const counted = [];
+    const telemetry = { ...DISABLED, enabled: true, recordBlob: (direction, result) => void counted.push(result) };
+    const { host, digest, named, peer } = await hosting(t, bytes, { logger, telemetry });
     const size = bytes.length;
     const empty = (await host[DB].estimate()).usage;
     const pieces = [bytes.subarray(0, 65_536), bytes.subarray(65_536, 131_072), bytes.subarray(131_072)];
@@ -1177,6 +1179,31 @@ describe('a blob’s bytes between a node and its host', () => {
         [400, 'BAD_BLOB'],
         [400, 'BAD_BLOB'],
         [400, 'BLOB_MISMATCH'],
+      ],
+    );
+    // Counted apart: a stream that broke failed, a size that is not the stream's was refused, and bytes that are
+    // not the digest's are a mismatch — as they are where this node fetches them.
+    assert.deepStrictEqual(counted, ['failed', 'failed', 'refused', 'refused', 'refused', 'mismatch']);
+    // A refusal names the blob it was about: the digest, the record, the name and the size, as the call said them.
+    for (const event of refused) {
+      assert.deepStrictEqual([event.digest, event.id, event.name, event.size], [digest, named.id, 'f', size]);
+    }
+    // They are a peer's words, so each is logged only where it is the shape it should be, and a text cut to a name's.
+    warned.length = 0;
+    const link = await peer();
+    const put = (args) => link.call('syncom/blobPut', args);
+    await assert.rejects(put({ ...named, name: 'no such', size }), { code: 404, reason: 'NOT_NAMED' });
+    await assert.rejects(put({ ...named, size: 2 ** 40 }), { code: 413, reason: 'BLOB_TOO_LARGE' });
+    const junk = { digest: 'x'.repeat(5000), id: { $ne: null }, name: 'n'.repeat(5000), size: 'many' };
+    await assert.rejects(put(junk), { code: 400, reason: 'BAD_DIGEST' });
+    await assert.rejects(link.call('syncom/blob', { ...named, name: 'no such' }), { code: 404 });
+    assert.deepStrictEqual(
+      warned.map(({ event, reason, digest: of, id, name, size: said }) => [event, reason, of, id, name, said]),
+      [
+        ['sync.blobPut.refused', 'NOT_NAMED', digest, named.id, 'no such', size],
+        ['sync.blobPut.refused', 'BLOB_TOO_LARGE', digest, named.id, 'f', 2 ** 40],
+        ['sync.blobPut.refused', 'BAD_DIGEST', null, null, 'n'.repeat(256), null],
+        ['sync.blob.refused', 'BLOB_NOT_FOUND', digest, named.id, 'no such', null],
       ],
     );
     // The same bytes, whole, are taken.

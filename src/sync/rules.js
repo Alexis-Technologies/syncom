@@ -224,10 +224,11 @@ const challengeOf = () => {
   return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-// A call this unit does not serve, or cannot: counted, logged under the procedure's event, refused by code.
-const refuseCall = (host, procedure, message, code, reason, node = null) => {
+// A call this unit does not serve, or cannot: counted, logged under the procedure's event — with what the call
+// named where its procedure says so (`fields`: a blob's digest, the record, the name, the size) — refused by code.
+const refuseCall = (host, procedure, message, code, reason, node = null, fields = null) => {
   host.otel.recordRefusal(code, reason);
-  host.logger.warn({ event: `sync.${procedure}.refused`, code, reason, node });
+  host.logger.warn({ event: `sync.${procedure}.refused`, code, reason, node, ...fields });
   return coded(message, code, reason);
 };
 

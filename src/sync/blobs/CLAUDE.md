@@ -40,7 +40,10 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   function) — one 404 for every miss, so nothing is told — and by digest alone under `'any'`. `blobPut` takes bytes
   through the same door (404 `NOT_NAMED`; `allow.push`, a blobs store, `limits.bytesPerBlob` and the cap, the digest
   hashed over the bytes) and hands what it kept to `landed` — the manager uploads it on to the hosts that wait for it
-  (`blobLanded`).
+  (`blobLanded`). A refusal of either names the blob in its log line (`saidOf`: digest, id, name, size — a peer's
+  words, each null where it is no such shape, a text cut), and the one thing a host takes away — an object behind a
+  `done` proven not the digest's bytes — is `sync.blobPut.removed`, counted `received/mismatch` as wrong bytes over
+  the link are.
 - **A reading is opened where it is read, and let go of on every way out.** The rule is src/blobs/CLAUDE.md's; here it
   has four places. `#uploadOne` probes with the size and opens the reading after the host's answer, in a
   `try`/`finally` that lets go of it; `#sendBytes` lets go of the first reading before it reads the blob anew for the

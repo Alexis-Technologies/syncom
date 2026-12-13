@@ -742,7 +742,10 @@ const ENTRIES = [
   // 205.6 with a peer passed by a fetch said in the log with its outcome, the fetch's error counting who failed, and
   // the plugin's error keeping what the fetch said (code review №8, O-2; 2026-12-13) (205.576 KB measured, 199 B of
   // it). 205.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 205.6 },
+  // 205.75 with a host's refusal of a blob names the blob (`saidOf`), the one removal a host makes is
+  // `sync.blobPut.removed`, wrong bytes counted a mismatch (code review №8, O-3; 2026-12-13) (205.729 KB measured,
+  // 157 B of it). 205.75, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 205.75 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1070,7 +1073,10 @@ const ENTRIES = [
   // 48.05 with a peer passed by a fetch said in the log with its outcome, the fetch's error counting who failed, and
   // the plugin's error keeping what the fetch said (code review №8, O-2; 2026-12-13) (48.012 KB measured, 187 B of
   // it). 48.05, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.05 },
+  // 48.2 with a host's refusal of a blob names the blob (`saidOf`), the one removal a host makes is
+  // `sync.blobPut.removed`, wrong bytes counted a mismatch (code review №8, O-3; 2026-12-13) (48.188 KB measured, 180
+  // B of it). 48.2, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.2 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

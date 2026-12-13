@@ -2159,6 +2159,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A host's refusal of a blob names the blob, and what a host takes away is said (code review №8, O-3).** The
+  log line of a refused `syncom/blob` or `syncom/blobPut` carried a code, a reason and the node: a 404, a 413 or
+  a `BLOB_MISMATCH` could be traced to no blob. It carries `digest`, `id`, `name` and `size` as the call said
+  them — a peer's words, each null where it is not the shape it should be, a text cut to 256 characters. And the
+  one destructive thing a host does on a peer's call — it removes an object behind a `done` that is proven not the
+  digest's bytes — left no line of its own: `sync.blobPut.removed` (`digest`, `id`, `name`, `node`, `size`).
+  Bytes that are not the digest's are counted `received` / `mismatch` now, over the link too, where they were
+  `refused` with every other refusal. Budgets, by measure: `/sync` 48.05 → 48.2 KB (48.188 measured, 180 B of
+  it), `/all` 205.6 → 205.75 (205.729, 157 B).
 - **A fetch that failed on the way is no blob that is missing (code review №8, O-2).** A peer whose stream broke
   a megabyte into a blob, or that answered 5xx, was passed without a word, and the fetch ended as "no connected
   peer holds" it, counted `missing`; `db.attachments.get()` and `stream()` then made their own error and dropped

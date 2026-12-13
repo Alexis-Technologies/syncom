@@ -187,13 +187,27 @@ const signedBlob = async (host, digest) => {
   }
 };
 
+// What a call named, for the log line of its refusal: a peer's words, so each only where it is the shape it should
+// be, and a text no longer than a name is. A refusal with no digest in it could not be traced to a blob.
+const MAX_SAID = 256;
+const saidOf = (args) => {
+  const { digest, id, name, size } = args ?? {};
+  return {
+    digest: isDigest(digest) ? digest : null,
+    id: typeof id === 'string' ? id.slice(0, MAX_SAID) : null,
+    name: typeof name === 'string' ? name.slice(0, MAX_SAID) : null,
+    size: Number.isSafeInteger(size) ? size : null,
+  };
+};
+
 // `{ digest, size, type, url, expires, public }`: a URL to the blob for a reader (`db.attachments.url()` on a node
 // that dials this host), signed by the store for `asked` seconds — this host's `direct.expires` where none is
 // asked, `direct.maxExpires` at most — and saying of its response what the register says (src/blobs/response.js: a
 // type a browser may not show is a download). Through the door of the bytes. A host that answers no URLs refuses
 // (403 `NO_LINKS`), as it refuses a time that is none (400 `BAD_EXPIRES`); a store that cannot sign now is 503.
-const linkedBlob = async (host, state, { digest, id, name, expires: asked }, held, notFound) => {
-  const no = (message, code, reason) => refuseCall(host, 'blob', message, code, reason, state.node);
+const linkedBlob = async (host, state, args, held, notFound) => {
+  const { digest, id, name, expires: asked } = args;
+  const no = (message, code, reason) => refuseCall(host, 'blob', message, code, reason, state.node, saidOf(args));
   if (host.direct === null || !host.direct.get) throw no('This host hands out no links', 403, 'NO_LINKS');
   // No more than that: what is asked is clamped to `direct.maxExpires` below.
   if (asked !== undefined && !isSeconds(asked, Infinity)) {
@@ -241,14 +255,13 @@ const MAX_INLINE_BLOB = 4 * 1024 * 1024;
 
 const serveBlob = (host) => async (context, args) => {
   const state = peerOf(host, context, 'blob');
-  if (host.allow.blob === false) {
-    throw refuseCall(host, 'blob', 'This host serves no blobs', 403, 'NOT_SERVED', state.node);
-  }
+  const said = saidOf(args);
+  const no = (message, code, reason, fields = said) =>
+    refuseCall(host, 'blob', message, code, reason, state.node, fields);
+  if (host.allow.blob === false) throw no('This host serves no blobs', 403, 'NOT_SERVED');
   const digest = args?.digest;
-  if (!isDigest(digest)) {
-    throw refuseCall(host, 'blob', 'blob needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST', state.node);
-  }
-  const notFound = () => refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node);
+  if (!isDigest(digest)) throw no('blob needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST');
+  const notFound = () => no(`No blob ${digest} here`, 404, 'BLOB_NOT_FOUND');
   const held = await blobHeld(host, state, digest, args.id, args.name);
   if (host.allow.blob === 'named' && held === null) throw notFound();
   // A link for a reader — a URL to hand to a browser, good for as long as was asked within what this host allows.
@@ -264,10 +277,8 @@ const serveBlob = (host) => async (context, args) => {
   const view = store === undefined ? null : streamed(store);
   const client = context?.client;
   const canStream = streams(client);
-  const tooLong = (size) => {
-    const message = `A blob of ${size} bytes is served over a binary stream alone`;
-    return refuseCall(host, 'blob', message, 413, 'NEEDS_STREAM', state.node);
-  };
+  const tooLong = (size) =>
+    no(`A blob of ${size} bytes is served over a binary stream alone`, 413, 'NEEDS_STREAM', { ...said, size });
   // The bytes pass through this host from here on: a slot of its transfers, given back when the last went.
   const release = admitted(host, state, 'served');
   let reading = null;
@@ -451,7 +462,12 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
   } finally {
     release();
   }
-  if (checked.found === 'wrong') throw no('What lies in the store is not the digest’s bytes', 400, 'BLOB_MISMATCH');
+  if (checked.found === 'wrong') {
+    // The one thing this host TAKES AWAY: an object proven not to be the digest's bytes. Said, with what it was.
+    host.logger.warn({ event: 'sync.blobPut.removed', digest, id, name, node: state.node, size: checked.size });
+    host.otel.recordBlob('received', 'mismatch', 0);
+    throw no('What lies in the store is not the digest’s bytes', 400, 'BLOB_MISMATCH');
+  }
   // No refusal of the bytes: they are not there, and the peer sends them over the link. Counted: a peer whose
   // uploads to a URL keep landing nowhere has a bucket, or a CORS rule, that is wrong.
   if (checked.found === 'absent') {
@@ -477,7 +493,10 @@ const taken = async (host, state, store, source, said, no) => {
   }
   if (kept.outcome === 'kept') return kept;
   const answer = answerOf(kept);
-  host.otel.recordBlob('received', answer[1] === 503 ? 'failed' : 'refused', 0);
+  // Bytes that are not the digest's are a mismatch, as on the dialing side; a size that is not the stream's a refusal.
+  let result = kept.outcome === 'mismatch' ? 'mismatch' : 'refused';
+  if (answer[1] === 503) result = 'failed';
+  host.otel.recordBlob('received', result, 0);
   // Not this peer's doing, and no refusal: told as a failure of the call, which its dialer makes again.
   if (answer[1] === 503) {
     host.logger.warn({ event: 'sync.blobPut.failed', reason: answer[2], digest: said.digest, err: kept.error });
@@ -532,7 +551,8 @@ const held = (host, digest) => {
 const takeBlob = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = peerOf(host, context, 'blobPut');
-  const no = (message, code, reason) => refuseCall(host, 'blobPut', message, code, reason, state.node);
+  const said = saidOf(args);
+  const no = (message, code, reason) => refuseCall(host, 'blobPut', message, code, reason, state.node, said);
   if (!host.allow.push) throw no('This host takes no pushes', 403, 'READ_ONLY');
   const store = storage[SOURCE].blobStore();
   if (store === null) throw no('This hub lost its lease and writes nothing more: upload to another', 403, 'READ_ONLY');

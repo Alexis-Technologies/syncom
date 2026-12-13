@@ -679,6 +679,25 @@ describe('a direct transfer', () => {
     await space.put(digest, other);
     await assert.rejects(call({ done: true }), { code: 400, reason: 'BLOB_MISMATCH' });
     assert.strictEqual(await space.has(digest), false);
+    // The one thing a host takes away is said, with what it was and whose word it was — and the refusal names the
+    // blob too: a line with a code and a reason alone could be traced to nothing.
+    const linesOf = (name) => warned.filter((event) => event.event === name);
+    assert.deepStrictEqual(
+      linesOf('sync.blobPut.removed').map((event) => [event.digest, event.id, event.name, event.node, event.size]),
+      [
+        [digest, id, 'a.bin', 'probe', 100],
+        [digest, id, 'a.bin', 'probe', bytes.length],
+      ],
+    );
+    assert.deepStrictEqual(
+      linesOf('sync.blobPut.refused')
+        .filter((event) => event.reason === 'BLOB_MISMATCH')
+        .map((event) => [event.digest, event.id, event.name, event.size]),
+      [
+        [digest, id, 'a.bin', bytes.length],
+        [digest, id, 'a.bin', bytes.length],
+      ],
+    );
     // The digest's bytes, laid there with no checksum of the store's to tell: read back and hashed, then taken.
     assert.strictEqual(await host.attachments.has(id, 'a.bin'), false);
     await signed();
