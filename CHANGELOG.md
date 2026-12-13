@@ -3635,6 +3635,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The size tables are measured again, and what an entry may weigh is guarded (code review №8, G-5).** The
+  README's table and the one of the entry points' page were a branch behind: `/blobs` at 2.6 KB against 7.0
+  measured, `/sync` at 31.5 against 48.7, seventeen rows of fifty-two. Both are pasted from `pnpm size` as of this
+  branch's end, and `tests/package/consistency.test.js` holds the README's budget column to `scripts/size.js`: a
+  budget raised is a README row.
+- **A service suite fails where the services were promised (code review №8, G-6).** The suites over a real MongoDB
+  and a real S3 API are skipped where their variable is unset — and a typo in a variable's name in `ci.yml`
+  switched one off under a green check. Under `REQUIRE_SERVICES=1`, which CI's test job sets, a missing variable
+  fails the file (`tests/utils/services.js`).
+- **The smoke loads `/blobs` and `/s3` (code review №8, G-7).** `tests/smoke/smoke.js` — what Deno and Bun run —
+  puts an attachment as a stream into a store of its own, in memory and over a bucket (the SDK in memory), reads a
+  range of it back and sweeps. The S3 guide and the reference name the SDK release the store is tested against
+  (3.1189), and THIRD_PARTY_NOTICES.md says of the AWS SDK what it says of the other Apache-2.0 sources: read as a
+  specification, never copied.
 - **The S3 service test no longer replaces a bucket's policy unasked, and puts back the one it replaced (code
   review №8, G-2).** With `S3_ENDPOINT` set, `tests/s3.service.test.js` and the example of the public page put a
   bucket policy with `Principal: *` over `*/public/*` — replacing whatever policy the bucket had — and left it

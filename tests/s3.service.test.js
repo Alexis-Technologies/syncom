@@ -10,6 +10,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { serviceSkip } = require('./utils/services.js');
 const crypto = require('node:crypto');
 const syncom = require('../src/all/all.js');
 const { s3Blobs } = require('../src/s3/s3.js');
@@ -34,7 +35,7 @@ const PART = 5 * MIB;
 const HOUR = 3600 * 1000;
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
-describe('the blobs store over S3 (a real S3 API)', { skip: bucket ? false : 'S3_BUCKET unset' }, () => {
+describe('the blobs store over S3 (a real S3 API)', { skip: serviceSkip('S3_BUCKET') }, () => {
   let sdk = null;
   let client = null;
   const store = (options = {}) => s3Blobs({ client, sdk, bucket, prefix, ...options });

@@ -8,6 +8,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { serviceSkip } = require('./utils/services.js');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { outbound } = require('../index.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
@@ -689,7 +690,7 @@ describe('MongoDB engine (the driver in memory): the catalog and what does not r
   });
 });
 
-describe('MongoDB engine (the driver)', { skip: url ? false : 'MONGODB_URL unset' }, () => {
+describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, () => {
   let client = null;
   const name = `syncom-test-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   before(async () => {

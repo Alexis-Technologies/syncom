@@ -127,33 +127,33 @@ fails when one passes its budget or when a bare import reaches a browser bundle.
 carries the core modules it stands on, so the rows do not add up: in an app bundle those are counted once,
 and the script checks it (the core and every block bundled together weigh what `/all` weighs, within
 0.3 KB). The editor adapters carry the generic binding under them, and neither bundles its editor. The
-numbers below were measured on 2026-11-15; `pnpm size` prints the current ones with their budgets.
+numbers below were measured on 2026-12-13; `pnpm size` prints the current ones with their budgets.
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
-| the core | 77.9 KB | `/all` | 180.6 KB |
-| `/text` | 44.2 KB | `/tree` | 8.7 KB |
-| `/sync` | 31.5 KB | `/versions` | 41.1 KB |
-| `/query` | 17.9 KB | `/schema` | 7.1 KB |
-| `/signing` | 6.9 KB | `/chain` | 4.0 KB |
-| `/encryption` | 10.0 KB | `/telemetry` | 5.0 KB |
-| `/local` | 3.0 KB | `/state` | 3.1 KB |
-| `/memory` | 4.1 KB | `/layered` | 1.5 KB |
-| `/idb` | 5.6 KB | `/engines` | 11.0 KB |
-| `/wrpc` | 0.8 KB | `/contracts` | 1.2 KB |
-| `/search` | 1.1 KB | `/order` | 1.0 KB |
-| `/undo` | 9.0 KB | `/branch` | 4.9 KB |
-| `/presence` | 4.7 KB | `/editor` | 4.6 KB |
-| `/codemirror` | 6.4 KB | `/prosemirror` | 7.8 KB |
-| `/store` | 1.2 KB | `/inspect` | 5.6 KB |
-| `/dump` | 7.2 KB | `/pipeline` | 3.3 KB |
-| `/cleanup` | 3.1 KB | `/connector` | 9.9 KB |
-| `/connector/couchdb` | 1.6 KB | `/connector/graphql` | 0.8 KB |
-| `/connector/mongodb` | 1.1 KB | `/connector/supabase` | 1.4 KB |
-| `/connector/firestore` | 1.6 KB | `/connector/appwrite` | 1.4 KB |
-| `/connector/gdrive` | 2.4 KB | `/connector/onedrive` | 2.0 KB |
-| `/attachments` | 5.7 KB | `/shared` | 8.4 KB |
-| `/testing` | 7.0 KB | `/mcp` | 2.8 KB |
-| `/blobs` | 2.6 KB | `/s3` | 3.2 KB |
+| the core | 81.7 KB | `/all` | 206.6 KB |
+| `/text` | 45.1 KB | `/tree` | 9.0 KB |
+| `/sync` | 48.7 KB | `/versions` | 42.5 KB |
+| `/query` | 18.1 KB | `/schema` | 8.9 KB |
+| `/signing` | 7.2 KB | `/chain` | 4.2 KB |
+| `/encryption` | 14.7 KB | `/telemetry` | 5.2 KB |
+| `/local` | 3.2 KB | `/state` | 3.1 KB |
+| `/memory` | 6.2 KB | `/layered` | 1.7 KB |
+| `/idb` | 7.9 KB | `/engines` | 13.4 KB |
+| `/wrpc` | 1.0 KB | `/contracts` | 1.3 KB |
+| `/search` | 1.3 KB | `/order` | 1.2 KB |
+| `/undo` | 9.2 KB | `/branch` | 5.2 KB |
+| `/presence` | 4.8 KB | `/editor` | 4.8 KB |
+| `/codemirror` | 6.7 KB | `/prosemirror` | 8.0 KB |
+| `/store` | 1.5 KB | `/inspect` | 5.5 KB |
+| `/dump` | 9.3 KB | `/pipeline` | 4.0 KB |
+| `/cleanup` | 3.5 KB | `/connector` | 11.2 KB |
+| `/connector/couchdb` | 1.9 KB | `/connector/graphql` | 1.0 KB |
+| `/connector/mongodb` | 1.6 KB | `/connector/supabase` | 2.0 KB |
+| `/connector/firestore` | 2.2 KB | `/connector/appwrite` | 2.0 KB |
+| `/connector/gdrive` | 2.7 KB | `/connector/onedrive` | 2.3 KB |
+| `/attachments` | 11.9 KB | `/shared` | 9.5 KB |
+| `/testing` | 10.2 KB | `/mcp` | 3.1 KB |
+| `/blobs` | 7.0 KB | `/s3` | 8.0 KB |
 
-`/sqlite` and `/mongodb` are Node only and carry no browser budget (5.8 KB and 9.5 KB bundled for Node).
+`/sqlite` and `/mongodb` are Node only and carry no browser budget (8.1 KB and 11.7 KB bundled for Node).

@@ -7,13 +7,18 @@
 // `@alexify/syncom/<subpath>`), so what resolves here is what a consumer resolves.
 // A database in memory is opened, written, queried; two nodes over the testing
 // subpath's link converge; the shared facade leads alone; an attachment's bytes
-// are put and read. What fails here is the runtime's, not a test's.
+// are put and read — whole in the engine, and as a stream into a store of their
+// own, in memory and over a bucket (the AWS SDK in memory of the repository's
+// tests). What fails here is the runtime's, not a test's.
 
 const assert = require('node:assert/strict');
 const syncom = require('@alexify/syncom/all');
 const { createMesh, settle, memoryEngine } = require('@alexify/syncom/testing');
 const { openShared } = require('@alexify/syncom/shared');
 const { attachments } = require('@alexify/syncom/attachments');
+const { blobsEngine, memoryBlobs } = require('@alexify/syncom/blobs');
+const { s3Blobs } = require('@alexify/syncom/s3');
+const { createFakeS3 } = require('../utils/fake-aws-sdk.js');
 
 // The runtime this smoke runs on, by name.
 const runtime = () => {
@@ -74,6 +79,37 @@ const main = async () => {
   assert.deepStrictEqual([...got.bytes], [1, 2, 3, 4, 5]);
   assert.strictEqual(got.length, 5);
   await withBlobs.close();
+
+  // A store of its own for the bytes — in memory, and over a bucket: a stream put that neither end holds whole, and
+  // a range of it read back as a stream (the hasher, the sessions and a body's chunks are the runtime's to carry).
+  const fake = createFakeS3();
+  const stores = [
+    ['memory', memoryBlobs()],
+    ['s3', s3Blobs({ client: fake.client, sdk: fake.sdk, bucket: 'bucket' })],
+  ];
+  for (const [label, store] of stores) {
+    const kept = await syncom.createDatabase({
+      engine: blobsEngine(memoryEngine(), store),
+      path: `smoke/store-${label}`,
+      logger: false,
+      defer: 0,
+      schema,
+      plugins: [attachments()],
+    });
+    const owner = await kept.insert({ $type: 'Task', title: 'with a stream', done: false });
+    const pieces = (async function* pieces() {
+      yield new Uint8Array(70_000).fill(1);
+      yield new Uint8Array(30_000).fill(2);
+    })();
+    const entry = await kept.attachments.put(owner, 'stream.bin', pieces);
+    assert.strictEqual(entry.length, 100_000, label);
+    const reading = await kept.attachments.stream(owner, 'stream.bin', { start: 69_999, end: 70_001 });
+    const read = [];
+    for await (const chunk of reading.bytes) read.push(...chunk);
+    assert.deepStrictEqual(read, [1, 2], label);
+    assert.strictEqual((await kept.attachments.sweep()).removed, 0, label);
+    await kept.close();
+  }
 
   console.log(
     `syncom smoke ok on ${runtime()} ${globalThis.Deno?.version?.deno ?? globalThis.Bun?.version ?? process.version}`,

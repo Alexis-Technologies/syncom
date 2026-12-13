@@ -7,7 +7,9 @@ carry the adaptation. Nothing was copied from json-joy (AGPL-3.0), Collabs or th
 `fugue/` directory of the Fugue repository (Apache-2.0): those were read as
 specifications only — `src/text/ids.js` takes its design (a B+-tree from a run's
 id and offset to the run's record and its spans) from json-joy's `AbstractRga`
-ids tree, read so, with no code copied. The `automerge-perf` editing trace (CC-BY-4.0,
+ids tree, read so, with no code copied. The same holds for the AWS SDK for JavaScript v3 (Apache-2.0): the S3
+blobs store (`src/s3/`) is written against the shapes of its commands and answers, read as a specification — the
+SDK is the application's, handed in, never bundled and never copied from. The `automerge-perf` editing trace (CC-BY-4.0,
 https://github.com/automerge/automerge-perf) is not redistributed: `pnpm
 bench:compare` downloads it at bench time into a git-ignored cache
 (bench/compare/trace.js) and replays it in the `trace` scenario.

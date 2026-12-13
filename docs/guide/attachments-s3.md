@@ -18,7 +18,8 @@ and never sees a credential.
 
 ### Create the client
 
-Install `@aws-sdk/client-s3` and create a client as you do anywhere else:
+Install `@aws-sdk/client-s3` and create a client as you do anywhere else. Any v3 release will do; the store is
+tested against 3.1189:
 
 <<< @/examples/attachments-s3-connect.mjs#connect
 

@@ -81,6 +81,9 @@ jobs:
           S3_BUCKET: syncom-test
           # The bucket is this job's own: the tests may replace its policy (tests/utils/real-s3.js `mayOpen`).
           S3_TEST_POLICY: '1'
+          # The services above are this job's to have: a suite that finds its variable unset FAILS here, where
+          # it would be skipped under a green check (tests/utils/services.js).
+          REQUIRE_SERVICES: '1'
           S3_REGION: us-east-1
           S3_ACCESS_KEY_ID: syncomtest
           S3_SECRET_ACCESS_KEY: syncomtestsecret

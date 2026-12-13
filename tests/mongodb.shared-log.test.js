@@ -8,6 +8,7 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { serviceSkip } = require('./utils/services.js');
 const { mongoSharedLog } = require('../src/mongodb/mongodb.js');
 const { isSharedLog } = require('../src/sync/shared-log.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
@@ -352,7 +353,7 @@ describe('MongoDB shared log (the driver in memory)', () => {
 });
 
 const url = process.env.MONGODB_URL;
-describe('MongoDB shared log (the driver)', { skip: url ? false : 'MONGODB_URL unset' }, () => {
+describe('MongoDB shared log (the driver)', { skip: serviceSkip('MONGODB_URL') }, () => {
   const name = `syncom-shared-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   let client = null;
   before(async () => {

@@ -74,7 +74,10 @@ it so — and the example of the S3 page (`docs/examples/attachments-s3.mjs`) ru
 A BUCKET'S POLICY IS ITS OWNER'S: reading a published copy with no signature takes a policy that opens `*/public/*`,
 and a policy REPLACES the one before it — so a test and an example set one only where `mayOpen()` says the bucket is
 theirs to rule (a loopback endpoint, or `S3_TEST_POLICY=1`, which CI sets) and put back what was there (`openedTo`);
-with `S3_ENDPOINT` alone a shared bucket had its policy replaced by `Principal: *` and kept it.
+with `S3_ENDPOINT` alone a shared bucket had its policy replaced by `Principal: *` and kept it. A suite over a
+service takes its `skip` from `serviceSkip(variable)` (`tests/utils/services.js`): skipped where the variable is
+unset, and a FAILURE of the file under `REQUIRE_SERVICES=1`, which CI's test job sets — a typo in a variable's name
+there switched a suite off under a green check.
 
 What sync and the attachments plugin do with a store that signs or publishes is tested over
 `tests/utils/presign-store.js`: a memory store whose URLs are a server of the test process — a ticket per signed

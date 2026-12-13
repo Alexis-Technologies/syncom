@@ -135,6 +135,30 @@ describe('package consistency', () => {
     assert.ok(config.includes(`'v${pkg.version}'`), `docs nav does not carry v${pkg.version}`);
   });
 
+  // The README's table is pasted from `pnpm size`, and went stale by a branch: `/blobs` at 2.6 KB against 7.0
+  // measured, seventeen rows of fifty-two (review №8, G-5). What the bytes are moves with every change; what a row
+  // may WEIGH is a decision, and that column is held to scripts/size.js here — a budget raised is a README row.
+  it('should say in the README the budget scripts/size.js holds every entry to', () => {
+    const source = readFileSync(path.join(ROOT, 'scripts', 'size.js'), 'utf8');
+    const readme = readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+    const rows = new Map();
+    for (const line of readme.split('\n')) {
+      if (!line.startsWith('| ')) continue;
+      const cells = line.split('|').map((cell) => cell.trim());
+      rows.set(cells[1], cells.at(-2));
+    }
+    const wrong = [];
+    let checked = 0;
+    // A row of ENTRIES on one line or on several: its label, then its budget before the next label.
+    for (const match of source.matchAll(/label: '([^']+)',[^}]*?budget: ([0-9.]+)/g)) {
+      checked++;
+      const budget = `${Number(match[2]).toFixed(1)} KB`;
+      if (rows.get(match[1]) !== budget) wrong.push(`${match[1]}: README ${rows.get(match[1])}, size.js ${budget}`);
+    }
+    assert.ok(checked > 40, `${checked} budgets checked`);
+    assert.deepStrictEqual(wrong, []);
+  });
+
   it('should have a row in scripts/size.js for every exports entry point', () => {
     const source = readFileSync(path.join(ROOT, 'scripts', 'size.js'), 'utf8');
     const measured = new Set([...source.matchAll(/entry: '([^']+)'/g)].map(([, entry]) => entry));

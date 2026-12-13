@@ -139,6 +139,7 @@ Two suites run against a real service when its variables are set, and are skippe
 | `MONGODB_URL` (a replica set: `mongodb://localhost:27017/?replicaSet=rs0`) | `tests/engine.mongodb.test.js` and the shared log over the real driver |
 | `S3_BUCKET`, with `S3_ENDPOINT` (none: AWS), `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | `tests/s3.service.test.js` and the examples of the S3 page, under a prefix of their own that they remove |
 | `S3_TEST_POLICY=1` | lets those runs REPLACE THE BUCKET'S POLICY |
+| `REQUIRE_SERVICES=1` | a suite whose variable is unset FAILS instead of being skipped (CI's test job sets it: a typo in a variable's name would otherwise switch a suite off under a green check) |
 
 Mind the last one. A published copy is read with no signature, which takes a bucket policy that opens `*/public/*`
 to everyone — and a policy replaces the one the bucket had. The tests set it only against an endpoint on this machine
