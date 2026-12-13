@@ -11,7 +11,7 @@
 // door.js, stream.js and pipe.js only.
 
 const { dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
-const { namedBlobs } = require('./host.js');
+const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
 const { UploadQueue } = require('./uploads.js');
 const { pump, drain, collect } = require('../chunks.js');
 const { notify } = require('../../hooks.js');
@@ -43,6 +43,17 @@ const probeOf = (args, size, shouldAskUrl) => {
   if (size === null) return args;
   return shouldAskUrl ? { ...args, size, direct: true } : { ...args, size };
 };
+
+// A blob that goes over this link in no way: past what one message carries (MAX_INLINE_BLOB — as base64 it was the
+// whole blob in this node's memory several times over, and past 512 MiB no string at all), on a link with no stream
+// and no URL to send it to.
+const needsStream = (size) =>
+  new SyncomError(`A blob of ${size} bytes goes up over a binary stream alone, and this link carries none`, {
+    code: 'ALX_ERR_STREAMS_UNSUPPORTED',
+    reason: 'NEEDS_STREAM',
+    size,
+    max: MAX_INLINE_BLOB,
+  });
 
 class BlobTransfers {
   #storage;
@@ -94,7 +105,11 @@ class BlobTransfers {
    * bytes may have come by a way that told nobody (`blobLanded` is one word, and a word is lost with a link).
    */
   recheck(peer) {
-    for (const entry of peer.uploads.values()) entry.waiting = false;
+    for (const entry of peer.uploads.values()) {
+      entry.waiting = false;
+      // The link is another now, and may carry what the last one did not.
+      entry.parked = false;
+    }
   }
 
   #fail(peer, error) {
@@ -154,6 +169,8 @@ class BlobTransfers {
       if (peer.closed || !peer.connected || peer.link === null) return;
       // The digest that landed whatever the flag says: a pass that asked the store before the bytes came set it since.
       if (entry.waiting && digest !== landed) continue;
+      // Told once that it cannot go over this link: nothing changes until the peer is greeted anew.
+      if (entry.parked) continue;
       const { id, name } = entry;
       try {
         const sent = await this.#uploadOne(peer, store, digest, entry);
@@ -168,6 +185,7 @@ class BlobTransfers {
         }
         const isFinal = FINAL_UPLOAD.has(error?.code);
         if (isFinal) this.#uploads.settle(url, digest);
+        entry.parked = error?.code === 'ALX_ERR_STREAMS_UNSUPPORTED';
         this.#otel.recordBlob('uploaded', isFinal ? 'refused' : 'failed', 0);
         const message = `${peer.node.url} did not take the bytes of ${id}/${name}`;
         const fields = { digest, id, attachment: name, cause: error, retry: !isFinal };
@@ -194,6 +212,9 @@ class BlobTransfers {
     const shouldAskUrl = this.#direct !== null && this.#direct.put && peer.direct;
     let probe = await peer.link.call('syncom/blobPut', probeOf(args, size, shouldAskUrl));
     if (probe?.have === true) return 0;
+    // Too large for a message, and neither a stream nor a URL to send it by: said before a byte of it is read.
+    const hasStream = probe?.stream === true && typeof peer.link.createStream === 'function';
+    if (size !== null && size > MAX_INLINE_BLOB && !hasStream && !probe?.put) throw needsStream(size);
     const reading = await view.read(digest);
     // Gone since the probe: sent by nobody, and waited for like any blob this node lacks.
     if (reading === null) {
@@ -245,6 +266,8 @@ class BlobTransfers {
       await this.#streamUp(peer.link, args, { size, chunks });
       return;
     }
+    // One message of the whole, in memory as bytes and again as text: within what one message should be.
+    if (size > MAX_INLINE_BLOB) throw needsStream(size);
     const bytes = await collect(reading.chunks, size);
     await peer.link.call('syncom/blobPut', { ...args, base64: toBase64(bytes) });
     this.#transferred(told, size, size);

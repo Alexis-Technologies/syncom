@@ -131,22 +131,28 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   refuses a blob past `MAX_INLINE_BLOB` with no reading opened — asks `streamed(store).read()` and pumps the store's
   chunks into the stream it announced, a tick on (`pumpLater`: the caller attaches its reader first), a read failing
   under it letting go of the stream — the reader hears wrpc's 499; and the dialer's `fetchBlob` hands the stream to
-  `keep` over ITS store and answers `{ size, via
-}`. What `keep` answers there means something else than at a host, and the map is `fetchBlob`'s: `stalled` (the
-  stream broke — never `sync.blob.mismatch`) and bytes that are wrong (`short`, `long`, `mismatch`: warned) are both
-  THE NEXT PEER'S TURN — and so is a peer that names a size past what this node's store takes: a SIZE IS A PEER'S
-  WORD (`{ next }` with `ALX_ERR_BLOB_TOO_LARGE`, the announced stream let go of; thrown, it ended the fetch for
-  every peer, and a hub that answered `size: 2**40` for every blob kept an honest hub behind it from ever being
-  asked), which the fetch throws only where no peer served the blob — while what is this node's own, its store
-  failing (`store`, thrown as it is), ends the fetch: no other peer mends it (`#askForBlob`: `take` answers `{ done }` or `{ next }`, and what it throws is the
-  fetch's). One transfer a digest (`#fetching`): whoever asks meanwhile waits for it. `fetchBytes` is the WHOLE fetch
-  — collected, hashed, put, the bytes answered even where the put failed — for a reader that answers a Uint8Array
-  (`db.attachments.get`), within MAX_BLOB_BYTES. Over a connection without a stream a host answers base64 inline up to
-  `MAX_INLINE_BLOB` (4 MiB; host.js) and 413 `NEEDS_STREAM` past it — the size known from the reading, the blob never
-  read whole to be refused. Base64 in the call is what remains where no stream goes (a text-only transport — SSE — a
-  `MemoryLink` without `streams`). One message of the whole blob — the base64 call, or the download as one chunk — was
-  what a transport's message limit refused (16 MiB on wrpc's uWebSockets.js engine, under permessage-deflate and over
-  WebTransport and WebRTC; a blob may be 64 MiB) and what nothing paced.
+  `keep` over ITS store and answers `{ size, via }`. What `keep` answers there means something else than at a host,
+  and the map is `fetchBlob`'s: `stalled` (the stream broke — never `sync.blob.mismatch`) and bytes that are wrong
+  (`short`, `long`, `mismatch`: warned) are both THE NEXT PEER'S TURN — and so is a peer that names a size past what
+  this node's store takes: a SIZE IS A PEER'S WORD (`{ next }` with `ALX_ERR_BLOB_TOO_LARGE`, the announced stream let
+  go of; thrown, it ended the fetch for every peer, and a hub that answered `size: 2**40` for every blob kept an
+  honest hub behind it from ever being asked), which the fetch throws only where no peer served the blob — while what
+  is this node's own, its store failing (`store`, thrown as it is), ends the fetch: no other peer mends it
+  (`#askForBlob`: `take` answers `{ done }` or `{ next }`, and what it throws is the fetch's). One transfer a digest
+  (`#fetching`): whoever asks meanwhile waits for it. `fetchBytes` is the WHOLE fetch — collected, hashed, put, the
+  bytes answered even where the put failed — for a reader that answers a Uint8Array (`db.attachments.get`), within
+  MAX_BLOB_BYTES. Over a connection without a stream a host answers base64 inline up to `MAX_INLINE_BLOB` (4 MiB;
+  host.js) and 413 `NEEDS_STREAM` past it — the size known from the reading, the blob never read whole to be refused.
+  Base64 in the call is what remains where no stream goes (a text-only transport — SSE — a `MemoryLink` without
+  `streams`), and it is bound the same in BOTH directions: a host refuses a `blobPut` whose text is past
+  `MAX_INLINE_BLOB` (413 `NEEDS_STREAM`), and a dialer reads no such blob at all — `needsStream` is thrown from the
+  size the probe was made with, before a reading is opened (it was `collect` and `toBase64` of the whole: a blob of a
+  gibibyte in a store that streams was this node's memory three times over, and past 512 MiB no string) — the entry
+  `parked` (said once: `ALX_ERR_BLOB_UPLOAD_FAILED`, `retry: true`, the cause `ALX_ERR_STREAMS_UNSUPPORTED`) until the
+  peer is greeted anew (`recheck`: the link is another, and may carry a stream). One message of the whole blob — the
+  base64 call, or the download as one chunk — was what a transport's message limit refused (16 MiB on wrpc's
+  uWebSockets.js engine, under permessage-deflate and over WebTransport and WebRTC; a blob may be 64 MiB) and what
+  nothing paced.
 - **A URL is a request this node makes, so a host's answer is held to what a URL may be.** Under `sync.direct` a
   dialer adds `direct: true` to `syncom/blob`, and a host that answers URLs (`unit({ direct })`, refused when made
   over a store without `presign`) answers `{ digest, size, url, expires }` in place of the bytes (`signedBlob`,

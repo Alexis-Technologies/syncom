@@ -211,6 +211,54 @@ describe('a reading of a store is opened where it is read, and let go of on ever
     assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
   });
 
+  it('should park an upload past one message on a link with no stream — said once, no byte of it read — and send it once a link carries one', async (t) => {
+    const side = tracking();
+    const host = await open(t, syncom.memoryEngine());
+    const unit = host.sync.unit({ access: 'public', limits: { bytesPerBlob: Infinity } });
+    let hasStreams = false;
+    const reported = [];
+    const dialer = await open(t, blobsEngine(syncom.memoryEngine(), side.store), {
+      sync: { connect: () => new MemoryLink(unit, { streams: hasStreams }), autoStart: false },
+    });
+    dialer.sync.on('error', (error) => reported.push(error));
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'a film' });
+    const large = await dialer.attachments.put(id, 'film.bin', pattern(5 * MIB));
+    const small = await dialer.attachments.put(id, 'note.txt', pattern(1000, 7));
+    await waitUntil(() => reported.length === 1 && host[DB].blobs.has(small.digest));
+    const failure = reported[0];
+    assert.deepStrictEqual(
+      [failure.code, failure.retry, failure.digest, failure.cause.code, failure.cause.reason],
+      ['ALX_ERR_BLOB_UPLOAD_FAILED', true, large.digest, 'ALX_ERR_STREAMS_UNSUPPORTED', 'NEEDS_STREAM'],
+    );
+    assert.deepStrictEqual([failure.cause.size, failure.cause.max], [5 * MIB, 4 * MIB]);
+    // The one that fits went as base64, read once; the large one was refused by its size, no reading opened.
+    assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
+    // More pushes over the same link: the entry waits and is not said again.
+    await dialer.update(id, { title: 'a film, edited' });
+    await dialer.sync.awaitDocumentPushed(id);
+    await dialer.update(id, { title: 'a film, edited twice' });
+    await dialer.sync.awaitDocumentPushed(id);
+    assert.strictEqual(reported.length, 1);
+    assert.strictEqual(await host[DB].blobs.has(large.digest), false);
+    // A host takes no such bytes in a call either, whatever its unit's limit.
+    const text = new MemoryLink(unit);
+    await text.call('syncom/hello', { node: 'writer', version: 1 });
+    const base64 = 'A'.repeat(Math.ceil((4 * MIB + 3) / 3) * 4);
+    await assert.rejects(text.call('syncom/blobPut', { digest: large.digest, id, name: 'film.bin', base64 }), {
+      code: 413,
+      reason: 'NEEDS_STREAM',
+    });
+    // Greeted anew over a link that carries a stream, it goes up.
+    hasStreams = true;
+    await dialer.sync.stop();
+    await dialer.sync.start();
+    await waitUntil(() => host[DB].blobs.has(large.digest));
+    assert.strictEqual(reported.length, 1);
+  });
+
   it('should let go of the reading where the transport refuses the stream it would be written to', async (t) => {
     const side = tracking();
     const host = await open(t, blobsEngine(syncom.memoryEngine(), side.store));

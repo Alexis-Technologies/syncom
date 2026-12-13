@@ -727,9 +727,11 @@ and nothing of bytes that were not kept is left in the store. The host lets go o
 (`readable.terminate()`), which wrpc tells the caller, whose writer stops: a refusal, or bytes the host held
 already, leaves the rest unsent and nothing waiting. No message holds the whole blob, so a transport's message
 limit (16 MiB on most of wrpc's engines) does not bound an attachment, and nothing is encoded. `base64` in the call
-is the form for a link without streams (a text-only transport such as SSE, an in-process link); there the
-transport's message limit bounds the attachment (10 MiB of body over wrpc's HTTP, a third of it lost to the
-encoding).
+is the form for a link without streams (a text-only transport such as SSE, an in-process link), for a blob of 4 MiB
+at most: one message of the whole is held as text and again as bytes on both ends, so past it the host answers 413
+`NEEDS_STREAM` — as `blob` does the other way — and a dialer does not read such a blob at all: its upload waits,
+reported once (`ALX_ERR_BLOB_UPLOAD_FAILED`, `retry: true`, the `cause` `ALX_ERR_STREAMS_UNSUPPORTED` with `size`
+and `max`), until the host is greeted over a link that carries a stream or signs a URL.
 
 **Or they do not cross the link at all.** A caller that asks for URLs (`sync.direct`) adds `direct: true` to its
 probe. A host that answers them (`unit({ direct })` with `put`, over a blobs store that signs) then adds `put` to
@@ -1485,7 +1487,7 @@ a snapshot buys nothing an op could not:
 | The fold's walk up from a move's parent (`MAX_WALK`) | 512 ancestors | the move is moot, like one that would make a cycle — the same on every node |
 | A tree field's moves (`MAX_MOVES`), every node's together | 65 536 | `ALX_ERR_OP_REFUSED` `detail: 'moves'`; a snapshot block past it is not taken; a join keeps the oldest in the fold's order |
 | Ops per push, bytes per push, ops per second | `unit({ limits })`, none by default | 413, 429 |
-| A blob a host answers inline, as base64, where the connection carries no stream | 4 MiB | 413 `NEEDS_STREAM` |
+| A blob a host answers inline, or takes in a `blobPut`, as base64, where the connection carries no stream | 4 MiB | 413 `NEEDS_STREAM`; a dialer's upload past it waits for a stream (`ALX_ERR_STREAMS_UNSUPPORTED`) |
 | Bytes one `blobPut` carries | the lower of `unit({ limits: { bytesPerBlob } })` (64 MiB where it says nothing) and what the host's store takes for one blob | 413 `BYTES_PER_BLOB`, `BLOB_TOO_LARGE` |
 | Records per snapshot page, ops per `changes` page | `unit({ pageSize })`, 500 | — |
 | Presence state | 16 KiB, 64 keys, 8 deep; a stamp no more than 60 s ahead; 1 024 entries per update; 20 updates a second (kept across a repeated hello) | refused — by the receiver and by the host, which keeps and relays nothing it would refuse |

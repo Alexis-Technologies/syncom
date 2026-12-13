@@ -163,8 +163,8 @@ refuses messages past 16 MiB still takes a 64 MiB attachment. When the host refu
 the bytes, it lets go of the stream and the sender stops; the pieces, the pacing and the stop are wrpc's (3.1 or
 later, on both ends).
 
-Over a text-only link the bytes travel as base64 inside one call, a third larger, and the transport's message
-limit bounds the attachment. See [Limits](#limits). You choose neither form: the node and the host settle it per
+Over a text-only link the bytes travel as base64 inside one call, a third larger, so only an attachment of 4 MiB
+at most travels that way. See [Limits](#limits). You choose neither form: the node and the host settle it per
 connection.
 
 Where the host keeps its attachments in a bucket, it passes an upload on to the bucket while the bytes arrive, a
@@ -239,10 +239,11 @@ encryption at rest, which seals blobs as it seals records.
 The bytes never come down ahead of a read. A node that must work offline with every file has to read each
 attachment once while it is online.
 
-Over a text-only transport an attachment has to fit in one message as base64. With wrpc's Server-Sent Events
-transport that is the HTTP body limit, 10 MiB by default, so about 7 MiB of bytes; dial over a WebSocket when
-attachments may be larger. A host answers at most 4 MiB inline over a text-only transport; a larger attachment is
-served over a stream alone. Over a stream neither side holds an attachment whole on its way: a host reads and
+Over a text-only transport, such as wrpc's Server-Sent Events, an attachment has to fit in one message as base64,
+and syncom sends at most 4 MiB that way in either direction: one message of the whole file would sit in memory as
+text and again as bytes on both ends. A larger attachment travels over a stream alone, so dial over a WebSocket
+when attachments may be larger. Until then a larger upload waits in the queue, and the `error` event reports it once
+per connection as `ALX_ERR_BLOB_UPLOAD_FAILED` with `retry: true` and the cause `ALX_ERR_STREAMS_UNSUPPORTED`. Over a stream neither side holds an attachment whole on its way: a host reads and
 writes its store a part at a time, where the store keeps blobs in parts (every engine but the files engine).
 `limits.bytesPerBlob` on the [unit](./replication-server) sets what a host accepts for one upload, 64 MiB unless
 you say otherwise: raise it on a server that should take larger files from its peers. A node that reads an

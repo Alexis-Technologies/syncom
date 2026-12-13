@@ -148,7 +148,7 @@ one before. The device hashes them into its own engine as they come. Under [`atR
 the server seals or opens the bytes a mebibyte at a time on the way, and the loop stays the same.
 
 The server holds a whole attachment in two cases only. Over a text-only transport, such as Server-Sent Events,
-an upload is one base64 message, so the transport's message limit bounds it. And `get()` on the server returns
+an upload is one base64 message, of 4 MiB at most. And `get()` on the server returns
 the whole attachment, up to 64 MiB; use `stream()` there for anything larger. With [direct transfers](#send-the-bytes-straight-to-the-bucket)
 the bytes do not pass through the server at all: it signs the URL, and afterwards asks the bucket for the SHA-256
 it computed of what landed.

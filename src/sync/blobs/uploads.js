@@ -27,7 +27,8 @@ class UploadQueue {
   #kv;
   #logger;
   #frozen;
-  // By node url: a Map digest → `{ id, name, waiting }`, in the order noted.
+  // By node url: a Map digest → `{ id, name, waiting, parked }`, in the order noted. `parked`: the bytes cannot
+  // go over the peer's link as it is (too large for a message, and no stream) — passed over until its next hello.
   #nodes = new Map();
   #saving = Promise.resolve();
   #isQueued = false;
@@ -66,7 +67,7 @@ class UploadQueue {
         const id = row[1];
         const name = row[2];
         if (!isDigest(digest) || typeof id !== 'string' || typeof name !== 'string') continue;
-        queue.set(digest, { id, name, waiting: false });
+        queue.set(digest, { id, name, waiting: false, parked: false });
         if (queue.size > MAX_UPLOADS) queue.delete(queue.keys().next().value);
       }
     }
@@ -90,7 +91,7 @@ class UploadQueue {
       kept.waiting = false;
       return;
     }
-    queue.set(digest, { id, name, waiting: false });
+    queue.set(digest, { id, name, waiting: false, parked: false });
     if (queue.size > MAX_UPLOADS) queue.delete(queue.keys().next().value);
     this.#save();
   }

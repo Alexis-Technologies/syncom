@@ -684,7 +684,10 @@ const ENTRIES = [
   // 201.4 with bytes a host holds told as landed by the probe that finds them, once a digest (`heldHere`), a relay's
   // waiting entries asked of the store again at a hello (`recheck`), a follower's word to its writer tried three
   // times (code review №8, R-6; 2026-12-13) (201.356 KB measured, 194 B of it). 201.4, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 201.4 },
+  // 201.55 with an upload past one message parked where the link carries no stream (`needsStream`, `parked`), a
+  // host's inline `blobPut` bound to 4 MiB (code review №8, P-2; 2026-12-13) (201.528 KB measured, 176 B of it).
+  // 201.55, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 201.55 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -959,7 +962,10 @@ const ENTRIES = [
   // 44.5 with bytes a host holds told as landed by the probe that finds them, once a digest (`heldHere`), a relay's
   // waiting entries asked of the store again at a hello (`recheck`), a follower's word to its writer tried three
   // times (code review №8, R-6; 2026-12-13) (44.485 KB measured, 178 B of it). 44.5, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 44.5 },
+  // 44.7 with an upload past one message parked where the link carries no stream (`needsStream`, `parked`), a host's
+  // inline `blobPut` bound to 4 MiB (code review №8, P-2; 2026-12-13) (44.670 KB measured, 189 B of it). 44.7, raised
+  // by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 44.7 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

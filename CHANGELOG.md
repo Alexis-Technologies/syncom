@@ -2126,6 +2126,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A blob past one message is no longer read whole to go up over a link without a stream (code review №8,
+  P-2).** Where a host announced no stream and signed no URL, the dialer collected the whole blob and sent it as
+  base64 in one call: a gibibyte in a store that streams was the node's memory three times over, and past 512 MiB
+  no string at all — the upload failed on every push for good. Bytes in a call are bound to 4 MiB in both
+  directions now, as a host's inline answer already was: a host refuses a larger `blobPut` text with 413
+  `NEEDS_STREAM`, and a dialer reads no such blob — its upload waits, reported once
+  (`ALX_ERR_BLOB_UPLOAD_FAILED`, `retry: true`, the cause `ALX_ERR_STREAMS_UNSUPPORTED` with `size` and `max`),
+  until the host is greeted over a link that carries a stream. **Changed:** an attachment between 4 MiB and a
+  text-only transport's message limit (about 7 MiB over wrpc's SSE) went up as base64 before; it needs a stream or
+  a signed URL now. Budgets, by measure: `/sync` 44.5 → 44.7 KB (44.670 measured, 189 B of it), `/all` 201.4 →
+  201.55 (201.528, 176 B).
 - **Bytes a host holds that nobody reported are sent on all the same (code review №8, R-6).** `landed` — what
   sends a blob on from a hub to its own hosts, tells a follower's writer and lays a public copy — ran only where the
   call itself kept the bytes. A direct upload whose `done` was lost with the link lay in the hub's bucket, the

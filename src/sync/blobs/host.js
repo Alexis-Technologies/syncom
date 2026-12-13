@@ -493,6 +493,11 @@ const blobPut = (host) => async (context, args) => {
     if ((size !== undefined && size > max) || (base64 !== undefined && base64.length > Math.ceil(max / 3) * 4)) {
       throw past();
     }
+    // Bytes in the call itself are one message, held here as text and again as bytes: within what `blob` answers
+    // inline, the other way. Past it they come as a stream.
+    if (base64 !== undefined && base64.length > Math.ceil(MAX_INLINE_BLOB / 3) * 4) {
+      throw no(`A blob past ${MAX_INLINE_BLOB} bytes is taken over a binary stream alone`, 413, 'NEEDS_STREAM');
+    }
     if (!(await blobNamed(host, state, digest, id, name))) {
       // No refusal: the course of an upload through a follower, neither logged nor counted as one.
       if (storage.readOnly && host.shared !== null && host.shared.expects(state.node, `${digest}/${id}/${name}`)) {
