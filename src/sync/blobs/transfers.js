@@ -47,6 +47,7 @@ const MAX_RETRY_BACKOFF = 60_000;
 const UPLOADS_AT_ONCE = 3;
 const HOST_BUSY = 503;
 const bySize = (a, b) => a.size - b.size;
+const NOOP = () => {};
 
 // `work(item)` over `items` in their order, as many at once as `slots()` says — asked again before every item, so
 // a bound that is cut while the pool runs ends the runners past it once the item each holds is done. `work` never
@@ -470,8 +471,10 @@ class BlobTransfers {
   async #putDirect(peer, args, put, reading, told) {
     const { size } = reading;
     try {
-      const chunks = this.#counted(reading.chunks, { ...told, via: 'direct' }, size);
-      if (!(await directPut(this.#direct, put, { size, chunks }))) return false;
+      // How far it is, is the request's to say — the bytes it TOOK, never the chunks the body was handed (laid
+      // together first, a browser's Blob had told the whole upload done before a byte left).
+      const sent = this.#teller({ ...told, via: 'direct' }, size);
+      if (!(await directPut(this.#direct, put, reading, sent))) return false;
       await peer.link.call('syncom/blobPut', { ...args, size, done: true });
       return true;
     } catch (error) {
@@ -505,6 +508,18 @@ class BlobTransfers {
   // A transfer of a blob's bytes told to whoever listens (`transfer`): which way, with which peer, of what, how far.
   #transferred(told, bytes, size) {
     notify(this.#emitter, this.#storage.logger, 'transfer', { ...told, bytes, size });
+  }
+
+  // How far a transfer is, told to whoever listens by whoever knows (`bytes` so far): once a TRANSFER_STEP at most,
+  // and once more at its end. Nobody listening, nothing is told.
+  #teller(told, size) {
+    if (this.#emitter.listenerCount('transfer') === 0) return NOOP;
+    let last = -1;
+    return (bytes) => {
+      if (bytes === last || (bytes < size && bytes - Math.max(last, 0) < TRANSFER_STEP)) return;
+      last = bytes;
+      this.#transferred(told, bytes, size);
+    };
   }
 
   // The chunks of a transfer as they go by, counted for whoever listens: told once a mebibyte at most — a chunk is

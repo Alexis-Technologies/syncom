@@ -1600,7 +1600,10 @@ export interface SyncDirectOptions {
    * Node.js, to no address written as numbers, no loopback and no name of a private network.
    */
   origins?: string[];
-  /** Milliseconds a transfer may stand without a byte moving. 30 000 by default. */
+  /**
+   * Milliseconds a transfer may stand without a byte moving. 30 000 by default. In a browser an upload's body is a
+   * `Blob`, which goes with no word of how far it is: there an upload has this long for every mebibyte it carries.
+   */
   timeout?: number;
 }
 

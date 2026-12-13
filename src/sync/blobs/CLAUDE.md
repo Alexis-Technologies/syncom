@@ -22,8 +22,10 @@ src/sync/blobs/direct.js  a blob's bytes straight to and from a URL a host signe
                           option), directGet and directPut over the platform's fetch — the URL held to https or a named origin,
                           followed nowhere, sent no cookies, given up when no byte moves; ALX_ERR_DIRECT_FAILED — requires
                           direct-body.js and errors.js only
-src/sync/blobs/direct-body.js the body of a direct upload as this platform's fetch sends one: a stream of the chunks with the length
-                          said (Node.js); src/sync/blobs/direct-body.browser.js: a Blob, none past 64 MiB — no requires
+src/sync/blobs/direct-body.js the body of a direct upload as this platform's fetch sends one: a stream with the length said, a PIECE
+                          (64 KiB) at a pull (Node.js); src/sync/blobs/direct-body.browser.js: a Blob, none past 64 MiB, with the
+                          time the whole of it has (`span`); and `isPublicHost`, which hosts a peer's word may send this
+                          platform's fetch to — no requires
 ```
 
 The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/sync/chunks.js: a snapshot page crosses a link the same way.
@@ -225,7 +227,15 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   address and this node made the request from inside its network; a NAME that resolves there is not told apart — the
   `fetch`'s to guard, said in the guide and SECURITY.md); no user or password, `redirect: 'error'`, `credentials:
 'omit'`, an upload a PUT whose headers are the store's own (`x-amz-*`) and a type that is `application/octet-stream`
-  alone, an idle timer rearmed at every chunk (a blob of gigabytes has no total time). Nothing trusts the bytes: a
+  alone, an idle timer rearmed whenever a byte is SEEN to move (a blob of gigabytes has no total time): a download's
+  chunks as they come, and an upload's body as the request pulls it — which is why the Node.js body goes a `PIECE` at
+  a pull whatever the store's chunks are (handed a chunk whole, a store that reads a blob as one chunk had one pull,
+  so `timeout` was the time of the whole upload and a link with bytes moving was given up as stalled, the peer then
+  sent over the link until its next hello). A browser's Blob goes with no word to the page at all, so nothing can be
+  seen to move: its body answers `span` and `directPut` gives the request `timeout` a mebibyte for the whole of it
+  (`within`) instead. Progress is the request's to say for the same reason (`sent(bytes)` from the body's pulls,
+  `#teller` in transfers.js — never the chunks the body was handed: laid together first, a Blob had told the whole
+  upload done before a byte left; in a browser a direct upload tells once, when it went). Nothing trusts the bytes: a
   download goes through `keep`. A URL that fails is `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect`
   says it (`sync.direct.failed`), sets `peer.direct` false until the next hello, and the SAME peer is asked once more
   without `direct`; bytes that are not the digest are a mismatch like any other AND a URL that failed

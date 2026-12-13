@@ -17,7 +17,9 @@
 //   - never followed elsewhere (`redirect: 'error'`), never with this origin's cookies (`credentials: 'omit'`);
 //   - an upload is a PUT, and of the headers the host says only the store's own (`x-amz-*`) and a type are sent,
 //     the type `application/octet-stream` and no other — any other is no upload this node makes;
-//   - given up once no byte moved for `timeout` ms.
+//   - given up once no byte moved for `timeout` ms — a download by its chunks, an upload by its body's pulls
+//     (direct-body.js: a piece at a pull) — or, where the platform sends a body with no word of how far it is (a
+//     browser's Blob), once it took longer than `timeout` a mebibyte in all (`within`).
 // The caller sees to the rest: a URL is taken only as the answer to this node's own call that asked for one, and
 // nothing trusts the bytes — a download is counted and hashed as it is kept, like any other (src/blobs/pipe.js).
 // What fails is `ALX_ERR_DIRECT_FAILED` (`reason` `'url'`, `'status'` with `statusCode`, `'stalled'`, `'network'`
@@ -100,17 +102,28 @@ const urlOf = (text, origins) => {
 };
 
 // A request given up once no byte moved for `timeout` ms: `moved()` at every chunk, `over()` at its end.
+// `within(span)`: nothing will say that bytes move from here on, so the whole of it has `span` timeouts instead.
 const watched = (timeout) => {
   const controller = new AbortController();
   let timer = null;
-  const moved = () => {
+  let isTimed = false;
+  const arm = (ms) => {
     clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(directFailed('stalled')), timeout);
+    timer = setTimeout(() => controller.abort(directFailed('stalled')), Math.min(ms, MAX_TIMER));
     timer.unref?.();
   };
+  const moved = () => {
+    if (!isTimed) arm(timeout);
+  };
+  const within = (span) => {
+    isTimed = true;
+    arm(timeout * span);
+  };
   moved();
-  return { signal: controller.signal, moved, over: () => clearTimeout(timer) };
+  return { signal: controller.signal, moved, within, over: () => clearTimeout(timer) };
 };
+
+const NOOP = () => {};
 
 // The platform's fetch asked, its own failure (the network, a redirect, a body that broke) told as this module's.
 const asked = async (fetcher, url, init, watch) => {
@@ -192,8 +205,10 @@ const directGet = async ({ fetch: fetcher, origins, timeout }, answer) => {
 /**
  * `reading` (`{ size, chunks }`) sent to the URL a host answered (`{ url, method, headers }`). Resolves to true
  * once the store took it, to false where this platform has no body for a blob that size — nothing was sent.
+ * `sent(bytes)` is told how far the request is where the platform says (never past the truth: a browser's Blob
+ * says nothing until it is answered), and the whole once the store took it.
  */
-const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading) => {
+const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sent = NOOP) => {
   const url = urlOf(put?.url, origins);
   const said = put.headers === undefined ? {} : put.headers;
   if (put.method !== 'PUT' || said === null || typeof said !== 'object') throw directFailed('url');
@@ -208,7 +223,7 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading) => 
   const watch = watched(timeout);
   let made = null;
   try {
-    made = await bodyOf(reading, watch.moved);
+    made = await bodyOf(reading, watch.moved, sent);
   } catch (error) {
     watch.over();
     throw error;
@@ -219,10 +234,12 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading) => 
   }
   const init = { method: 'PUT', headers: { ...headers, ...made.headers }, body: made.body };
   if (made.duplex !== undefined) init.duplex = made.duplex;
+  if (made.span !== undefined) watch.within(made.span);
   const response = await asked(fetcher, url, init, watch);
   watch.over();
   await response.body?.cancel().catch(() => {});
   if (!response.ok) throw directFailed('status', { statusCode: response.status });
+  sent(reading.size);
   return true;
 };
 

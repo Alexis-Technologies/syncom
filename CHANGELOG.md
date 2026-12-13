@@ -2143,6 +2143,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A direct upload is given up where no byte moves — not where its one chunk took long (code review №8, R-8).**
+  The idle timer of an upload to a signed URL was rearmed when the request PULLED its body, not as bytes moved. A
+  blob handed to the request as one chunk — every browser `Blob`; the files engine under Node.js, which reads a
+  blob whole — had `timeout` (30 s) for the whole upload: 64 MiB needed a link of 17 Mbit/s or the upload was given
+  up as stalled, sent over the link instead, and the host asked for no more URLs until the next hello. Under
+  Node.js the body goes 64 KiB at a pull whatever the store's chunks are. In a browser, where a `Blob` goes unseen,
+  an upload has `timeout` for every mebibyte it carries. And an upload's progress (`transfer`) is what the request
+  took, not what its body was handed: a browser's upload said it was done before a byte left — it tells once now,
+  when it went. Budgets, by measure: `/sync` 46.65 → 46.75 KB (46.736 measured, 136 B of it), `/all` 203.55 → 203.7
+  (203.691, 198 B).
 - **A sweep sees every register that lands while it runs (code review №8, R-3).** The marks that keep a blob
   under a sweep covered a local `put()` alone. A register that landed any other way once the scan had read its
   record — a peer's push (the host answered `have`, so nobody sent the bytes again), a `restore()`, an undo, a

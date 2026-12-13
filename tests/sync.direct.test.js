@@ -15,7 +15,7 @@ const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { dialerDirect, directGet, directPut } = require('../src/sync/blobs/direct.js');
 const { responseOf } = require('../src/blobs/response.js');
 const browserBody = require('../src/sync/blobs/direct-body.browser.js');
-const { isPublicHost } = require('../src/sync/blobs/direct-body.js');
+const { isPublicHost, PIECE } = require('../src/sync/blobs/direct-body.js');
 
 const isPublicBrowserHost = browserBody.isPublicHost;
 const { DB } = require('../src/symbols.js');
@@ -328,6 +328,73 @@ describe('a direct transfer', () => {
     );
   });
 
+  it('should hand a request its body a piece at a pull, whatever the store’s chunks are: a blob read as one chunk is given up only where no byte moves, and told as far as it went', async () => {
+    const SIZE = 8 * MIB;
+    const film = pattern(SIZE, 9);
+    // A fetch whose request takes its body steadily over about 400 ms — bytes moving the whole time — and is given
+    // up by the signal like the platform's.
+    const pieces = [];
+    // A store's reading: its chunks as they come.
+    const read = (parts) =>
+      (async function* chunks() {
+        yield* parts;
+      })();
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const steady = (url, init) =>
+      new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        const taking = async () => {
+          const reader = init.body.getReader();
+          const hash = crypto.createHash('sha256');
+          for (;;) {
+            const step = await reader.read();
+            if (step.done) break;
+            pieces.push(step.value.length);
+            hash.update(step.value);
+            await pause(3);
+          }
+          resolve(new Response(null, { status: 200, headers: { 'x-sha': hash.digest('hex') } }));
+        };
+        taking().catch(reject);
+      });
+    // A store that reads a blob as ONE chunk (the files engine): handed whole, the request pulled once, and the
+    // time no byte may stand still was the time the whole upload had.
+    const direct = dialerDirect({ fetch: steady, timeout: 150 });
+    const told = [];
+    const put = { url: 'https://bucket.example/blob', method: 'PUT', headers: {} };
+    assert.strictEqual(
+      await directPut(direct, put, { size: SIZE, chunks: read([film]) }, (bytes) => told.push(bytes)),
+      true,
+    );
+    assert.strictEqual(pieces.length, SIZE / PIECE);
+    assert.ok(pieces.every((length) => length === PIECE));
+    // Told as the request took the bytes: from nothing, never down, never past what was taken, the whole at the end.
+    assert.deepStrictEqual([told[0], told.at(-1)], [0, SIZE]);
+    assert.ok(told.every((bytes, index) => index === 0 || bytes >= told[index - 1]));
+    assert.ok(told.length > SIZE / PIECE);
+    // Chunks that are small already go as they are, and an empty blob is a body of nothing.
+    pieces.length = 0;
+    const small = [film.subarray(0, 1000), film.subarray(1000, 70_000), film.subarray(70_000, 70_001)];
+    assert.strictEqual(await directPut(direct, put, { size: 70_001, chunks: read(small) }), true);
+    assert.deepStrictEqual(pieces, [1000, PIECE, 69_000 - PIECE, 1]);
+    pieces.length = 0;
+    assert.strictEqual(await directPut(direct, put, { size: 0, chunks: read([]) }), true);
+    assert.deepStrictEqual(pieces, []);
+    // A request that stops taking is given up: the body stands still.
+    const stuck = (url, init) =>
+      new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        init.body.getReader().read();
+      });
+    await assert.rejects(
+      directPut(dialerDirect({ fetch: stuck, timeout: 60 }), put, { size: SIZE, chunks: read([film]) }),
+      {
+        ...FAILED,
+        reason: 'stalled',
+      },
+    );
+  });
+
   it('should make a browser’s body a Blob of the chunks, and none for a blob past what a page holds at once', async () => {
     const moved = [];
     const chunks = (async function* chunksOf() {
@@ -340,6 +407,13 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual(made.headers, {}, 'the length is the Blob’s own: a script sets none');
     assert.strictEqual(made.duplex, undefined);
     assert.strictEqual(moved.length, 2);
+    // No word comes of how far a Blob is on its way: the whole of it has a `timeout` a mebibyte, one at least.
+    assert.strictEqual(made.span, 1);
+    const sized = async (size) => (await browserBody.bodyOf({ size, chunks: [new Uint8Array(1)] }, () => {})).span;
+    assert.deepStrictEqual(
+      [await sized(MIB), await sized(MIB + 1), await sized(64 * MIB), await sized(0)],
+      [1, 2, 64, 1],
+    );
     assert.strictEqual(browserBody.MAX_BODY, 64 * MIB);
     let isRead = false;
     const large = {
