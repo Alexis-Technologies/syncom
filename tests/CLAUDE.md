@@ -78,6 +78,13 @@ URL, held to its time, its length and its checksum; a public route for published
 hazards to make it fail (`sign`, `publish`, `lose`, `status`…). The S3 store's own signing and publishing are held
 in `tests/s3.test.js` and against a real S3 API.
 
+The blobs have twins of their own, since two of their modules are split by platform (`crypto/hasher`,
+`sync/blobs/direct-body`) and no twin ran either: `tests/blobs.browser.test.js` — the store's contract and the stream
+suite over `memoryBlobs`, an attachment put and read as a stream, bytes between two nodes, all named by the hasher in
+JavaScript — and `tests/sync.direct.browser.test.js`, where an upload's body is a Blob: timed by its size, told once,
+sent to a real URL of the test store, and past 64 MiB sent over the link (hollow stores: no byte is held). A twin
+calls `prime()` before it requires anything of `src/`; what it asserts first is that it runs over the browser's half.
+
 A blob larger than a test should hold goes through `tests/utils/hollow-store.js`: a blobs store that keeps no bytes
 — a session counts what it is handed, a read makes the bytes again from where they stand in the blob — so 256 MiB
 cross a chain of nodes (`tests/attachments.large.test.js`) and a real wrpc connection
@@ -93,6 +100,11 @@ A test that FAILS with a long message may not come back from `node --test --test
 passed — the runner's own process at 100% CPU, its child gone, nothing printed, four runs of four. The same file run
 in one process (`node tests/package/docs-paths.test.js`, with `--test-name-pattern` for one test) answers at once,
 so read a failure that way when the runner says nothing; the gates keep both flags.
+
+A run may also END GREEN with a file cut short: seen once on Node.js 24.14.1 (2026-12-13) with `tests/blobs.test.js`
+— its nested suites reported, the ten tests after them and the file's own closing line never did, exit code 0, the
+total ten short. Nothing in the output says so but the total: hold a run to the count of the run before it (a
+change that adds three tests adds three), and run the suite again where it fell.
 
 `INVARIANTS.md` names, for every guarantee (an id `PREFIX-n`, the prefix from the
 prefix registry at its top), the tests that hold it; `tests/package/invariants.test.js` fails when an

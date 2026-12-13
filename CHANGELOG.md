@@ -3452,6 +3452,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The blobs run over the browser halves (code review №8, G-3).** Two modules of this work are split by
+  platform — the hasher that names a stream (`crypto/hasher`) and the body of a direct upload
+  (`sync/blobs/direct-body`) — and no browser twin ran a blob, an attachment or a direct transfer.
+  `tests/blobs.browser.test.js` holds the store's contract, the stream suite, a stream put with its ranged read and
+  the bytes between two nodes to the browser's hasher; `tests/sync.direct.browser.test.js` an upload as a Blob —
+  its time by its size, its progress told once, an upload and a download by URL end to end, and a blob past 64 MiB
+  over the link. tests/CLAUDE.md also notes a hazard of the runner: a run that ended green with a file cut short.
 - **Three guards the attachments branch slipped past (code review №8: O-8, M-8, G-4).** `tests/package/` now holds:
   every refusal reason of the wire — a `NNN, 'REASON'` of `src/sync/` — to a place in `docs/reference/wire.md`, and
   the ones a host counts and logs to `docs/reference/telemetry.md` by the word the code emits (the page listed
