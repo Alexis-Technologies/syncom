@@ -118,11 +118,13 @@ disposition?, variant }`: `responseOf` (response.js, the rule a signed link foll
   The engine's own blobs store, where it has one, is left unread: what it held before the wrapper is not the wrapped
   database's, and a move is a copy (`copyEngine`: both ends through the contract).
 - **A keyspace streams with all of the stream members or with none**, and `streamed(db.blobs)` is what a reader or a
-  writer of a stream asks: the keyspace's own members where it has them, else the same over its whole `get` and
-  `put` (a session gathers and puts at the commit, so the cap and the memory stay a whole blob's). A session shows
-  NOTHING until its commit — not to `has`, `list`, `read`, `size` or `get` — and an abort leaves nothing: a host
-  serves a blob by `has`, and a half of one served would be bytes that hash to nothing. A read's range is a slice's
-  bounds and never fails for being past the end; the size it tells is the whole blob's.
+  writer of a stream asks: the keyspace's own members where it has them, else the same over its whole `get` and `put`
+  (a session gathers and puts at the commit, so the cap and the memory stay a whole blob's — and the cap is
+  MAX_BLOB_BYTES, the one on PLAIN bytes: whoever asks for the view hands it plain bytes, and under MAX_STORED_BYTES a
+  stream of 64 MiB and a byte was kept that `get` then refused to read and a hub to take). A session shows NOTHING
+  until its commit — not to `has`, `list`, `read`, `size` or `get` — and an abort leaves nothing: a host serves a blob
+  by `has`, and a half of one served would be bytes that hash to nothing. A read's range is a slice's bounds and never
+  fails for being past the end; the size it tells is the whole blob's.
 - **A session has one door, and checks nothing itself.** `sessionDoor(session, { maxBytes, digest })` (./bounds.js) is
   laid over every session a keyspace makes — `chunkedBlobs`, the view of a whole store (`streamed`), the sealed
   keyspace, and by the wrapper over a store's — and is where a session's rules are written ONCE: a chunk a Uint8Array,

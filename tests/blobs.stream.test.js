@@ -10,7 +10,7 @@ const crypto = require('node:crypto');
 const { streamed, hasStreams, letGo } = require('../src/blobs/stream.js');
 const { rangeOf } = require('../src/blobs/bounds.js');
 const { keep } = require('../src/blobs/pipe.js');
-const { MAX_STORED_BYTES } = require('../src/blobs/door.js');
+const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
 const { runBlobStreamTests, bytesOf } = require('./suites/blobs.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
@@ -85,7 +85,7 @@ describe('the stream members of a blobs keyspace', () => {
     const view = streamed(plain);
     assert.strictEqual(hasStreams(view), true);
     assert.strictEqual(streamed(view), view, 'a keyspace that streams is handed back as it is');
-    assert.strictEqual(view.maxBytes, MAX_STORED_BYTES);
+    assert.strictEqual(view.maxBytes, MAX_BLOB_BYTES, 'the cap on plain bytes: what a put of bytes in hand takes');
     assert.ok(Object.isFrozen(view));
     for (const lacking of ['size', 'read', 'write', 'collect']) {
       assert.throws(() => hasStreams({ ...view, [lacking]: undefined }, 'here'), {
@@ -117,16 +117,38 @@ describe('the stream members of a blobs keyspace', () => {
   it('should refuse more bytes than a whole store takes for one blob, in the session', async () => {
     const view = streamed(await whole());
     const session = await view.write();
-    const half = new Uint8Array(MAX_STORED_BYTES / 2);
+    const half = new Uint8Array(MAX_BLOB_BYTES / 2);
     await session.write(half);
     await session.write(half);
     await assert.rejects(() => session.write(new Uint8Array(1)), {
       name: 'DataError',
       code: 'ALX_ERR_BLOB_TOO_LARGE',
-      details: { length: MAX_STORED_BYTES + 1, max: MAX_STORED_BYTES },
+      details: { length: MAX_BLOB_BYTES + 1, max: MAX_BLOB_BYTES },
     });
     await session.abort();
     assert.deepStrictEqual(await view.list(), []);
+  });
+
+  it('should take a stream of exactly the cap, which a whole read then reads: one cap for a stream and for bytes in hand', async () => {
+    // A store that keeps the length alone: 64 MiB crosses it twice in this test, and need not lie in it.
+    const lengths = new Map();
+    const hollow = {
+      get: async (digest) => (lengths.has(digest) ? new Uint8Array(lengths.get(digest)) : null),
+      has: async (digest) => lengths.has(digest),
+      list: async () => [...lengths.keys()],
+      put: async (digest, bytes) => void lengths.set(digest, bytes.length),
+      remove: async (digest) => void lengths.delete(digest),
+    };
+    const view = streamed(hollow);
+    const digest = 'c'.repeat(64);
+    const session = await view.write({ digest });
+    const quarter = new Uint8Array(MAX_BLOB_BYTES / 4);
+    for (let i = 0; i < 4; i++) await session.write(quarter);
+    await session.commit(digest);
+    // What a stream may leave in a whole store is what a `get` reads back: it kept a byte more than that, once.
+    assert.strictEqual(lengths.get(digest), MAX_BLOB_BYTES);
+    assert.strictEqual(await view.size(digest), MAX_BLOB_BYTES);
+    assert.strictEqual((await view.get(digest)).length, MAX_BLOB_BYTES);
   });
 });
 

@@ -191,7 +191,8 @@ once. A session past `maxBytes` rejects with `ALX_ERR_BLOB_TOO_LARGE`.
 
 A store never hashes what it is given: under encryption at rest it holds ciphertext, and a digest names the plain
 bytes. Whoever writes a stream counts and hashes it on the way and commits only what matches. A store with the
-whole members alone is read and written whole, one blob in memory at a time, within `MAX_STORED_BYTES`.
+whole members alone is read and written whole, one blob in memory at a time: a stream into it is within
+`MAX_BLOB_BYTES` (64 MiB), the cap of a `put` of bytes in hand, so what a stream left there a whole read reads.
 
 #### A store of their own
 

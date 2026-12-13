@@ -2220,6 +2220,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A stream into a store that keeps a blob whole is held to the cap of bytes in hand (code review №8, M-2).** Over
+  such a store — the files engine's, a served engine's — a stream put was bound by `MAX_STORED_BYTES` (64 MiB and
+  the 1 084 bytes a seal adds) where `put(bytes)`, `get()`, a hub's limit and `fetchBytes` go by `MAX_BLOB_BYTES`:
+  a stream of 64 MiB and a byte was stored, `db.attachments.get()` then refused to read it and a hub refused it
+  for good. The view over a whole store (`streamed`) takes `MAX_BLOB_BYTES`: whoever asks for it hands it plain
+  bytes.
 - **An `onProgress` that throws no longer fails the put (code review №8, O-10).** A put's `onProgress` was
   called bare: one that threw — a progress bar gone with its page — rejected the put, for bytes in hand after the
   blob was in the store, leaving it with no register to name it; the `transfer` event's listeners were contained
