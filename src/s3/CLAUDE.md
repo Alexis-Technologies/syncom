@@ -13,17 +13,18 @@ src/s3/s3.js              @alexify/syncom/s3 — s3Blobs({ client, sdk, bucket, 
                           presign.js, publication.js, failure.js, blobs/door.js, argument-errors.js only
 src/s3/presign.js         the keyspace's `presign`: put (a URL for one PutObject held to the blob's length and SHA-256 as signed
                           headers, and the headers the uploader must send), get (a URL that says what the response is), check
-                          (the size and the SHA-256 the service kept) — requires session.js, failure.js only
+                          (the size and the SHA-256 the service kept) — requires store.js, failure.js only
 src/s3/publication.js     the keyspace's `publication` (`publicUrl`): a copy of a blob under public/ that says what a browser needs
                           (one CopyObject, the metadata replaced), its URL, whether it is there (remembered a while), its
-                          removal, the list — no requires
+                          removal, the list — requires store.js only
 src/s3/session.js         a write session: the bytes copied into a part's buffer, a stream that fills none one PutObject at the
                           commit, one that does a multipart upload with `concurrency` parts on their way — at the blob's key where
                           the digest is known, under uploads/ and copied where it is not; nothing left of an abort or a failed
-                          commit; COMMIT_WITHIN, COLLECT_AFTER, timeOf — requires random.js, errors.js only
+                          commit; COMMIT_WITHIN, COLLECT_AFTER, timeOf — requires store.js, random.js, errors.js only
 src/s3/store.js           what the store is whoever asks the service: pathKey, keyspaceOf, uploadsOf and publishedOf (the layout of the keys),
                           bytesOf (a body read whole within a bound, in each form a client hands one over), chunksOver (a body as
-                          the chunks of a stream read, let go of by its iterator's return) — no requires
+                          the chunks of a stream read, let go of by its iterator's return), and the words the service is read by, once
+                          (BINARY, isNoSuchKey, isNotFound) — no requires
 src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STORE_FAILED — requires errors.js only
 ```
 

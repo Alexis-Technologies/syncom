@@ -3629,6 +3629,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The contract's loose ends (code review №8, M-10, M-12, M-13).** `ALX_ERR_BLOB_TOO_LARGE` of a streamed put and
+  of a fetch is `tooLarge` of src/blobs/bounds.js, as in every keyspace (two more wordings went); `fetchBlob()`'s
+  `ALX_ERR_BLOBS_UNSUPPORTED` no longer carries `blobs: 1`; the reference names all fourteen `operation`s of
+  `ALX_ERR_BLOB_STORE_FAILED`, where it named nine. The S3 store's modules read the service by one `BINARY`, one
+  `isNoSuchKey` and one `isNotFound` (src/s3/store.js; they were written two and three times), and two exports
+  nobody read are gone (`SESSION` of the S3 session, `STREAM_METHODS`). The store contract's suite runs over
+  `atRest(memoryBlobs())` and over the test store that signs URLs, which only the stream's suite and none held;
+  `migrateStorage({ blobs })` has its type test.
 - **A note that names code no longer there fails a guard (code review №8, M-6).** `tests/package/docs-paths.test.js`
   holds every camelCase name a CLAUDE.md puts in backticks to the words of the sources, the types, the tests'
   helpers and the configs. It found what the review had: `blobEntry` and `blobUrl` in the attachments note (the

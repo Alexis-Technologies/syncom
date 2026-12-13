@@ -19,7 +19,11 @@
 // the client hands over: a web ReadableStream, an async iterable (a Node.js Readable), or what answers the SDK's
 // own `transformToByteArray()` where it is neither. `chunksOver(body, failed)` is the same body as the chunks of a
 // stream read: an async iterable whose `return()` lets go of the body even where nothing was read of it — a body is
-// a connection held — and whose failure is `failed(error)`. No requires.
+// a connection held — and whose failure is `failed(error)`.
+//
+// And the words every module of the store reads the service by, written once: `BINARY`, the type of every object
+// (an octet-stream); `isNoSuchKey`, a read or a copy of a key that is not there; `isNotFound`, a HEAD's 404 — which
+// has no body to say why, so the status stands where the client gives it no name. No requires.
 
 const BLOBS = 'blobs/';
 const UPLOADS = 'uploads/';
@@ -28,6 +32,11 @@ const HEX = '0123456789ABCDEF';
 const HEX_BASE = 16;
 const DASH = 0x2d;
 const encoder = new TextEncoder();
+const BINARY = 'application/octet-stream';
+const NOT_FOUND = 404;
+
+const isNoSuchKey = (error) => error?.name === 'NoSuchKey';
+const isNotFound = (error) => error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === NOT_FOUND;
 
 const isPlain = (byte) =>
   (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a) || byte === DASH;
@@ -163,4 +172,15 @@ const NO_CHUNKS = Object.freeze({
   [Symbol.asyncIterator]: () => ({ next: async () => END, return: async () => END }),
 });
 
-module.exports = { pathKey, keyspaceOf, uploadsOf, publishedOf, bytesOf, chunksOver, NO_CHUNKS };
+module.exports = {
+  BINARY,
+  isNoSuchKey,
+  isNotFound,
+  pathKey,
+  keyspaceOf,
+  uploadsOf,
+  publishedOf,
+  bytesOf,
+  chunksOver,
+  NO_CHUNKS,
+};

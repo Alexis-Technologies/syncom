@@ -27,9 +27,9 @@
 //     be there until the time is up: a link to it is then a 404 of the bucket's own.
 //
 // `expiresIn` is seconds, 1 to 604 800 (a week: what a signature of version 4 may last); the caller says it.
-// Requires session.js, failure.js only.
+// Requires store.js, failure.js only.
 
-const { BINARY } = require('./session.js');
+const { BINARY, isNotFound } = require('./store.js');
 const { storeFailed } = require('./failure.js');
 
 const CHECKSUM = 'x-amz-checksum-sha256';
@@ -54,8 +54,6 @@ const hexOf = (base64) => {
   for (let i = 0; i < text.length; i++) hex += text.charCodeAt(i).toString(HEX).padStart(2, '0');
   return hex;
 };
-
-const isNotFound = (error) => error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404;
 
 /**
  * The `presign` of the keyspace whose keys begin with `under`. `checked` is the keyspace's: a digest → what a check

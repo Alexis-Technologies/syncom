@@ -13,8 +13,8 @@ src/sync/blobs/host.js    the hosting side: blob (the bytes, a signed URL or a l
 src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers the manager lends: noteUploads, uploadSoon (#upload: a
                           probe, then #sendBytes — #putDirect, #streamUp or base64), blobLanded; fetchBlob, fetchBytes, blobLink
                           (#askForBlob, #blobSource); the `transfer` event (#counted) — requires direct.js, host.js, uploads.js,
-                          chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js, door.js, response.js, stream.js
-                          and pipe.js only
+                          chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js, door.js, response.js, stream.js,
+                          bounds.js and pipe.js only
 src/sync/blobs/uploads.js UploadQueue — the attachments each dialed node waits for the bytes of, on disk: a key an entry in the
                           `uploads` kv namespace (`<digest>.<node>` → `{ v, url, id, name, at }`), written once and removed once,
                           no bound — requires door.js and digest.js only

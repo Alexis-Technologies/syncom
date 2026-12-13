@@ -36,7 +36,7 @@
 const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');
 const { letGo, streamed } = require('../blobs/stream.js');
-const { rangeOf } = require('../blobs/bounds.js');
+const { rangeOf, tooLarge } = require('../blobs/bounds.js');
 const { keep } = require('../blobs/pipe.js');
 const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
 const { WEEK, responseOf, variantOf, isSeconds } = require('../blobs/response.js');
@@ -345,10 +345,7 @@ class Attachments {
     const plain = counted(chunksOf(source), { signal, onProgress, onBytes, size });
     const kept = await keep(blobs, this.#encoding === null ? plain : compressed(plain, this.#encoding), { before });
     if (kept.outcome === 'long') {
-      throw new DataError(`attachments.put(): more than the store takes for one blob (${kept.limit} bytes)`, {
-        code: 'ALX_ERR_BLOB_TOO_LARGE',
-        details: { length: kept.size, max: kept.limit },
-      });
+      throw tooLarge('attachments.put()', kept.size, kept.limit);
     }
     // The source's own failure — a stream that broke, the signal's reason — or the store's: thrown as it came.
     if (kept.outcome !== 'kept') throw kept.error;

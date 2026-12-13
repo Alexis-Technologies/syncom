@@ -6,7 +6,7 @@
 // options of both sides, what a URL is held to, a download that passes through no host, and the link taking over
 // where a URL does not give the bytes.
 
-const { describe, it } = require('node:test');
+const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const syncom = require('../src/all/all.js');
@@ -23,6 +23,7 @@ const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { createPresignStore } = require('./utils/presign-store.js');
 const { pattern } = require('./suites/blobs.js');
+const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 const { DISABLED } = require('../src/telemetry/writer.js');
 
@@ -1461,4 +1462,19 @@ describe('a direct transfer', () => {
     await waitUntil(() => trusting.db.hasRecord(id));
     await assert.rejects(trusting.db.attachments.url(id, 'photo.png'), unavailable, 'no origins without sync.direct');
   });
+});
+
+// What the tests of sync and of the plugin take for a store that signs and publishes is a store: held to the
+// contract every store is held to, or what they prove of a host is proven over something that is none.
+describe('the store contract over the test store that signs URLs (tests/utils/presign-store.js)', () => {
+  const closers = [];
+  let signing = null;
+  let root = 0;
+  before(async () => {
+    signing = await createPresignStore({ after: (close) => closers.push(close) }, { publicAccess: 'all' });
+  });
+  after(async () => {
+    for (const close of closers) await close();
+  });
+  runBlobStoreTests({ create: () => signing.store, root: async () => `/contract-${++root}` });
 });

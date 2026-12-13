@@ -29,8 +29,18 @@
 // No key and no blob is checked here: the wrapper is the door of whatever store it is given (src/blobs/engine.js).
 // Requires store.js, session.js, presign.js, failure.js, door.js, argument-errors.js and publication.js only.
 
-const { keyspaceOf, uploadsOf, publishedOf, bytesOf, chunksOver, NO_CHUNKS } = require('./store.js');
-const { COLLECT_AFTER, COMMIT_WITHIN, BINARY, timeOf, isNoSuchUpload, sessionOf } = require('./session.js');
+const {
+  BINARY,
+  isNoSuchKey,
+  isNotFound,
+  keyspaceOf,
+  uploadsOf,
+  publishedOf,
+  bytesOf,
+  chunksOver,
+  NO_CHUNKS,
+} = require('./store.js');
+const { COLLECT_AFTER, COMMIT_WITHIN, timeOf, isNoSuchUpload, sessionOf } = require('./session.js');
 const { presignOf } = require('./presign.js');
 const { publicationOf } = require('./publication.js');
 const { storeFailed } = require('./failure.js');
@@ -57,7 +67,6 @@ const MAX_PREFIX = 256;
 // What S3 takes as a key, in bytes of its UTF-8 — and a key here is ASCII.
 const MAX_KEY = 1024;
 const DIGEST_LENGTH = 64;
-const NOT_FOUND = 404;
 // How many keys one DeleteObjects takes: the service's own bound.
 const KEYS_A_REQUEST = 1000;
 const MIB = 1024 * 1024;
@@ -91,10 +100,7 @@ const prefixOf = (prefix) => {
   return `${segments.join('/')}/`;
 };
 
-const isNoSuchKey = (error) => error?.name === 'NoSuchKey';
 const isWithin = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
-// A HEAD has no body to say why: for a key and for a bucket alike the status is all there is.
-const isNotFound = (error) => error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === NOT_FOUND;
 
 const pastBound = (key, length) =>
   new DataError(`s3Blobs: the object at ${key} is past the cap of a blob (${MAX_STORED_BYTES} bytes)`, {

@@ -28,8 +28,9 @@
 // a store's every session), which spares a store these checks: a chunk is a Uint8Array, the bytes are within the
 // keyspace's `maxBytes`, a commit names the digest the session was opened for, nothing is written after the commit
 // or the abort, and an abort comes once — after a commit only where the commit failed.
-// Requires random.js, errors.js only.
+// Requires store.js, random.js, errors.js only.
 
+const { BINARY } = require('./store.js');
 const { randomText } = require('../random.js');
 const { SyncomError } = require('../errors.js');
 
@@ -39,7 +40,6 @@ const COMMIT_WITHIN = 12 * HOUR;
 const COLLECT_AFTER = 24 * HOUR;
 // What a session's refusals are named by.
 const SESSION = 'blobs.write()';
-const BINARY = 'application/octet-stream';
 // The buffer of a stream whose length nobody said begins this small and doubles up to a part: a stream of a few
 // bytes holds a few bytes.
 const FIRST_BUFFER = 64 * 1024;
@@ -214,4 +214,4 @@ const sessionOf = (asked, under, uploads, { digest, length } = {}) => {
   };
 };
 
-module.exports = { COMMIT_WITHIN, COLLECT_AFTER, SESSION, BINARY, timeOf, isNoSuchUpload, sessionOf };
+module.exports = { COMMIT_WITHIN, COLLECT_AFTER, timeOf, isNoSuchUpload, sessionOf };

@@ -154,4 +154,4 @@ const streamed = (blobs) => {
   return Object.freeze(view);
 };
 
-module.exports = { STREAM_METHODS, hasStreams, letGo, stoppable, streamed };
+module.exports = { hasStreams, letGo, stoppable, streamed };

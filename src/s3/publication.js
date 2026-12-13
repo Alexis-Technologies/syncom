@@ -26,16 +26,15 @@
 //   list()                    the copies there are: `{ digest, variant }`
 //   unpublishAll(digest)      every copy of the blob removed (the store's own: a blob that goes takes them all)
 //
-// No requires.
+// Requires store.js only.
 
-const BINARY = 'application/octet-stream';
+const { BINARY, isNoSuchKey, isNotFound } = require('./store.js');
+
 const CACHED = 'public, max-age=31536000, immutable';
 // How long a copy seen or made is taken to be there, and how many of them are remembered: a `url()` a page asks a
 // hundred times is not a hundred requests, and a copy another process took away is found gone within minutes.
 const PUBLISHED_FOR = 5 * 60 * 1000;
 const MAX_REMEMBERED = 10_000;
-
-const isNoSuchKey = (error) => error?.name === 'NoSuchKey';
 
 const DIGEST_LENGTH = 64;
 // A copy's name under its keyspace: the digest, and its variant after a dot where it has one.
@@ -82,9 +81,7 @@ const publicationOf = ({ sdk, bucket, ask, list }, under, copies, { base, into, 
       const name = nameOf(digest, variant);
       if (seen.get(name) > Date.now()) return true;
       const key = copies + name;
-      const head = await ask('published', key, new sdk.HeadObjectCommand({ Bucket: into, Key: key }), (error) => {
-        return error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404;
-      });
+      const head = await ask('published', key, new sdk.HeadObjectCommand({ Bucket: into, Key: key }), isNotFound);
       if (head === null) return false;
       remember(name);
       return true;

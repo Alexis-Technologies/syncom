@@ -20,6 +20,7 @@ const { s3Blobs } = require('../src/s3/s3.js');
 const { keyspaceOf } = require('../src/s3/store.js');
 const { createFakeS3 } = require('./utils/fake-aws-sdk.js');
 const { runBlobStreamTests, bytesOf: readOf, pattern } = require('./suites/blobs.js');
+const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const KEY = new Uint8Array(32).fill(7);
@@ -62,6 +63,11 @@ describe('a blob sealed at rest', () => {
       },
       ages: SEGMENT + 1,
     });
+  });
+
+  // A sealed store is a store: held to the contract every store is held to, not to the stream's alone.
+  describe('the store contract over atRest(memoryBlobs())', () => {
+    runBlobStoreTests({ create: () => atRest(memoryBlobs(), { key: KEY }), root: async () => vroot() });
   });
 
   it('should be as long at rest as sealedLength says: a tag a segment — one for a blob of no bytes — and the blob’s key, whichever way it was written', async () => {

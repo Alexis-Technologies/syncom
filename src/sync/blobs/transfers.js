@@ -8,7 +8,7 @@
 // `fetchBytes` whole, `blobLink` a URL for a reader. The `transfer` event says how far a blob is. The rules are
 // the zone's (the CLAUDE.md beside this file).
 // Requires direct.js, host.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
-// door.js, response.js, stream.js and pipe.js only.
+// door.js, response.js, stream.js, bounds.js and pipe.js only.
 
 const { directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
 const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
@@ -17,12 +17,13 @@ const { pump, drain, collect } = require('../chunks.js');
 const { notify } = require('../../hooks.js');
 const { isPlainObject } = require('../../shape.js');
 const { DB } = require('../../symbols.js');
-const { SyncomError, ArgumentError, DataError } = require('../../errors.js');
+const { SyncomError, ArgumentError } = require('../../errors.js');
 const { hashBytes } = require('../../crypto/digest.js');
 const { fromBase64, toBase64 } = require('../../crypto/pem.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
 const { isSeconds } = require('../../blobs/response.js');
 const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
+const { tooLarge: pastCap } = require('../../blobs/bounds.js');
 const { keep } = require('../../blobs/pipe.js');
 
 // What a host's refusal of an upload is, rather than a failure of the transport: the same bytes would be refused
@@ -862,7 +863,7 @@ class BlobTransfers {
     const store = this.#storage[DB]?.blobs;
     if (store === undefined) {
       const message = 'fetchBlob() keeps the blob in this node’s blobs store, and its engine has none: fetchBytes()';
-      return Promise.reject(new SyncomError(message, { code: 'ALX_ERR_BLOBS_UNSUPPORTED', blobs: 1 }));
+      return Promise.reject(new SyncomError(message, { code: 'ALX_ERR_BLOBS_UNSUPPORTED' }));
     }
     const running = this.#fetching.get(digest);
     if (running !== undefined) return running;
@@ -1002,11 +1003,8 @@ class BlobTransfers {
     if (answer === null || typeof answer !== 'object') {
       throw new SyncomError('A blob answer that is no object', { code: 'ALX_ERR_BAD_PAGE' });
     }
-    const tooLarge = (length) =>
-      new DataError(`A blob of ${length} bytes is past what this node takes (${max})`, {
-        code: 'ALX_ERR_BLOB_TOO_LARGE',
-        details: { length, max },
-      });
+    // What every keyspace says of a blob past its cap (src/blobs/bounds.js): one error, one shape.
+    const tooLarge = (length) => pastCap('a fetch', length, max);
     if (typeof answer.url === 'string') {
       if (!isDirect) throw new SyncomError('A URL this node did not ask for', { code: 'ALX_ERR_BAD_PAGE' });
       if (!Number.isSafeInteger(answer.size) || answer.size < 0) {
