@@ -2126,6 +2126,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A host's own store failing under `syncom/blob` or `syncom/blobPut` is said, counted and answered as what it
+  is (code review №8, O-1).** A store that threw where a procedure asked it — the size or the reading of a
+  download, whether an upload's bytes are held, the check of a reported direct upload — was thrown raw into the
+  transport: an internal error at the peer, no line in the host's log, no count, and a dialer that counted
+  `fetched/missing` for a host whose bucket had denied the read. It is `sync.blob.failed` now (`digest`, `id`,
+  `node`, `operation`, `err`), `failed` in `syncom.blobs` under `served` or `received`, and 503 `STORE_FAILED` on
+  the wire — no refusal: a fetch asks the next peer, an upload is sent again. `sync.blob.stream.failed` names the
+  `digest`, the `id` and the `node` too. Budgets, by measure: `/sync` 44.7 → 44.85 KB (44.817 measured, 151 B of
+  it), `/all` 201.55 → 201.7 (201.667, 142 B).
 - **A blob past one message is no longer read whole to go up over a link without a stream (code review №8,
   P-2).** Where a host announced no stream and signed no URL, the dialer collected the whole blob and sent it as
   base64 in one call: a gibibyte in a store that streams was the node's memory three times over, and past 512 MiB

@@ -775,9 +775,10 @@ of answer part at the caller: a 400 is final, a 503 is tried again with the next
 | The sender let go of its own stream before its end (wrpc: 499) | 400 `BAD_BLOB` | drops the upload, unless it let go because its own store failed: it then reports that failure and tries again |
 | The bytes do not hash to the digest | 400 `BLOB_MISMATCH` | drops the upload |
 | The transport failed the stream: the host did not read for too long (wrpc: 408), or the sender ran too far ahead of the reader (wrpc: 413, a peer whose wrpc is older than 3.1 and does not pace) | 503 `STREAM_STALLED` | tries again |
-| The host's store failed, at the session, a chunk or the commit | 503 `STORE_FAILED` | tries again |
+| The host's store failed: at the probe (it cannot say whether it holds the bytes), the session, a chunk, the commit, or the check of a reported upload | 503 `STORE_FAILED` | tries again |
 
-A 503 is no refusal: the host logs it as a failure (`sync.blobPut.failed`), not under `sync.blobPut.refused`.
+A 503 is no refusal: the host logs it as a failure (`sync.blobPut.failed`; `sync.blob.failed` where the store
+failed outside the bytes' own path), not under `sync.blobPut.refused`.
 
 **A hub that cannot write** is one of two. A follower (`readOnly: true`) opens over a shared engine alone, so its
 blobs store is the one its writer reads: it takes the bytes through this same door — the record that names them,
@@ -839,7 +840,11 @@ host reads its store a part at a time, a part only when the transport took the o
 fetches into its store (`sync.fetchBlob`) counts and hashes the chunks as they land and writes each into a session
 of the store, committed under the digest only when the count and the hash say so. On a text transport (SSE) the
 host answers base64 in the answer itself, one message, for a blob of 4 MiB at most; a larger one is 413
-`NEEDS_STREAM`, served over a binary stream alone. A host whose unit bounds the transfers it carries at once
+`NEEDS_STREAM`, served over a binary stream alone. A host whose own store fails under the call — it cannot say the
+size, open the read, or read the bytes of an inline answer — answers 503 `STORE_FAILED`, as
+[`blobPut`](#blobput) does where its store cannot say whether it holds the bytes or what lies under a reported
+upload: no refusal, said in the host's log (`sync.blob.failed`), and the caller asks the next peer or sends again.
+A host whose unit bounds the transfers it carries at once
 (`limits.blobsAtOnce`, `limits.blobsPerPeer`) answers 503 `BUSY` past them, here and for
 [`blobPut`](#blobput)'s bytes: no refusal — the caller asks again, and a probe, a URL and a link take no slot.
 

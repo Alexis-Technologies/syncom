@@ -35,6 +35,22 @@ const { keep } = require('../../blobs/pipe.js');
 
 const NOOP = () => {};
 
+// What this host's blobs store answers, or its failure as this host tells one. A store that throws under a call is
+// the host's trouble and no word of the peer's: thrown as it came, the transport made an internal error of it — no
+// log line, no count, and nothing a dialer could tell from its own doing. So it is SAID (`sync.blob.failed`: the
+// digest, the record, the peer, which ask of the store — `operation` — and the store's error), counted `failed`
+// under the transfer's direction, and answered 503 `STORE_FAILED` through `coded`: no refusal, and the peer asks
+// again (a fetch asks the next peer, an upload stays in its queue).
+const askStore = async (host, state, direction, operation, { digest, id }, call) => {
+  try {
+    return await call();
+  } catch (error) {
+    host.logger.warn({ event: 'sync.blob.failed', digest, id, node: state.node, operation, err: error });
+    host.otel.recordBlob(direction, 'failed', 0);
+    throw coded('This host’s blobs store failed: ask again', 503, 'STORE_FAILED');
+  }
+};
+
 // A slot among the transfers of a blob's bytes this unit carries at once — an upload being kept, a download being
 // read out, a report being checked against the store: each holds a session's buffers or a reading of the store.
 // `limits.blobsAtOnce` bounds them for the unit and `limits.blobsPerPeer` for one node; a unit that names neither
@@ -247,28 +263,31 @@ const blob = (host) => async (context, args) => {
     // No stream on this connection: the answer is one message, within what one message should be. Where the
     // keyspace tells a blob's size without its bytes it is asked FIRST, and a blob past that is refused with no
     // reading opened: over a bucket a reading is a connection held, and a peer on a text transport asked at will.
+    const ask = (operation, call) => askStore(host, state, 'served', operation, args, call);
     if (view !== null && !canStream && hasStreams(store)) {
-      const size = await view.size(digest);
+      const size = await ask('size', () => view.size(digest));
       if (size === null) throw notFound();
       if (size > MAX_INLINE_BLOB) throw tooLong(size);
     }
     // The blob as a reading: its size at once, its bytes as they are asked for — a part at a time where the store
     // keeps it in parts, so a host serves a blob it never holds whole.
-    reading = view === null ? null : await view.read(digest);
+    reading = view === null ? null : await ask('read', () => view.read(digest));
     if (reading === null) throw notFound();
     const { size } = reading;
     if (canStream) {
       const stream = client.createStream('syncom/blob', size);
       // The opening packet is out; a piece written in this tick would race the caller's chance to attach a
       // consumer. A part is read only when the transport took the one before: a slow reader holds the reads back.
-      const failed = (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error });
+      const failed = (error) => {
+        host.logger.warn({ event: 'sync.blob.stream.failed', digest, id: args.id, node: state.node, err: error });
+      };
       void pumpLater(stream, reading.chunks, failed).then(release);
       isHandedOn = true;
       host.otel.recordBlob('served', 'ok', size);
       return { id: stream.id, size, digest };
     }
     if (size > MAX_INLINE_BLOB) throw tooLong(size);
-    const bytes = await collect(reading.chunks, size);
+    const bytes = await ask('read', () => collect(reading.chunks, size));
     host.otel.recordBlob('served', 'ok', size);
     return { digest, size, base64: toBase64(bytes) };
   } finally {
@@ -387,8 +406,9 @@ const heldHere = (host, state, digest, id, name) => {
 // held as often as it liked. Any other `done` is answered as a probe is, with no read.
 const reported = async (host, state, store, { digest, id, name }, canSign, no) => {
   const absent = () => coded('Nothing was uploaded under that digest', 409, 'NOT_UPLOADED');
+  const named = { digest, id };
   if (!(canSign && state.signed?.delete(digest) === true)) {
-    if (!(await store.has(digest))) throw absent();
+    if (!(await askStore(host, state, 'received', 'has', named, () => store.has(digest)))) throw absent();
     heldHere(host, state, digest, id, name);
     return { digest, have: true };
   }
@@ -396,7 +416,7 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
   const release = admitted(host, state, 'received');
   let checked = ABSENT;
   try {
-    checked = await verified(host, store, digest);
+    checked = await askStore(host, state, 'received', 'check', named, () => verified(host, store, digest));
   } finally {
     release();
   }
@@ -506,7 +526,7 @@ const blobPut = (host) => async (context, args) => {
       throw no('No record of yours names it', 404, 'NOT_NAMED');
     }
     if (done === true) return await reported(host, state, store, { digest, id, name }, canSign, no);
-    if (await store.has(digest)) {
+    if (await askStore(host, state, 'received', 'has', args, () => store.has(digest))) {
       heldHere(host, state, digest, id, name);
       return { digest, have: true };
     }

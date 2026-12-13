@@ -666,6 +666,83 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual([seen.checks, seen.reads, seen.most], [2, 2, 1]);
   });
 
+  it('should say a failure of its own store, count it and answer 503 STORE_FAILED wherever a blob procedure asks the store — never a raw error, never a refusal', async (t) => {
+    const signing = await createPresignStore(t);
+    const hazard = { has: false, size: false, read: false, check: false };
+    const failing = {
+      ...signing.store,
+      async open(path) {
+        const blobs = await signing.store.open(path);
+        const held =
+          (name, call) =>
+          async (...args) => {
+            if (hazard[name]) throw Object.assign(new Error(`the store failed at ${name}`), { code: 'EIO' });
+            return call(...args);
+          };
+        return {
+          ...blobs,
+          has: held('has', blobs.has),
+          size: held('size', blobs.size),
+          read: held('read', blobs.read),
+          presign: { ...blobs.presign, check: held('check', blobs.presign.check) },
+        };
+      },
+    };
+    const warned = [];
+    const logger = { info: () => {}, debug: () => {}, error: () => {}, warn: (event) => warned.push(event) };
+    const counted = [];
+    const telemetry = {
+      ...DISABLED,
+      enabled: true,
+      recordBlob: (direction, result) => {
+        if (result === 'failed') counted.push(direction);
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), failing), { logger, telemetry });
+    const unit = host.sync.unit({ access: 'public', direct: true, limits: { bytesPerBlob: Infinity } });
+    const id = await host.insert({ title: 'a film' });
+    const entry = await host.attachments.put(id, 'film.bin', pattern(3000, 3));
+    // A register whose bytes this host lacks: what a peer uploads.
+    const bytes = pattern(2000, 4);
+    const lacked = sha(bytes);
+    await host.update(id, { '_attachments/late.bin': { digest: lacked, type: 'x', length: bytes.length } });
+    const context = { client: { data: {} } };
+    await unit.hello.handler(context, { node: 'peer', scopes: ['*'], protocol: 1 });
+    const held = { digest: entry.digest, id, name: 'film.bin' };
+    const late = { digest: lacked, id, name: 'late.bin' };
+    const failedAt = async (name, call) => {
+      hazard[name] = true;
+      try {
+        await assert.rejects(call(), { code: 503, reason: 'STORE_FAILED' });
+      } finally {
+        hazard[name] = false;
+      }
+      const said = warned.at(-1);
+      return [said.event, said.operation, said.digest, said.id, said.node, said.err.code];
+    };
+    const told = (operation, digest) => ['sync.blob.failed', operation, digest, id, 'peer', 'EIO'];
+    // A download over a connection without a stream: the size is asked first, then the reading.
+    assert.deepStrictEqual(await failedAt('size', () => unit.blob.handler(context, held)), told('size', entry.digest));
+    assert.deepStrictEqual(await failedAt('read', () => unit.blob.handler(context, held)), told('read', entry.digest));
+    // An upload: the probe, and a report with no URL behind it, ask whether the bytes are here.
+    assert.deepStrictEqual(await failedAt('has', () => unit.blobPut.handler(context, late)), told('has', lacked));
+    const done = { ...late, size: bytes.length, done: true };
+    assert.deepStrictEqual(await failedAt('has', () => unit.blobPut.handler(context, done)), told('has', lacked));
+    // A report for a URL this session was signed is checked against the store.
+    const probe = await unit.blobPut.handler(context, { ...late, size: bytes.length, direct: true });
+    assert.strictEqual(typeof probe.put.url, 'string');
+    assert.deepStrictEqual(await failedAt('check', () => unit.blobPut.handler(context, done)), told('check', lacked));
+    assert.deepStrictEqual(counted, ['served', 'served', 'received', 'received', 'received']);
+    // Five failures said, and none of them as a refusal of the peer.
+    assert.deepStrictEqual(
+      warned.map((event) => event.event),
+      ['sync.blob.failed', 'sync.blob.failed', 'sync.blob.failed', 'sync.blob.failed', 'sync.blob.failed'],
+    );
+    // The store back, the same calls are answered.
+    assert.strictEqual((await unit.blob.handler(context, held)).size, 3000);
+    assert.deepStrictEqual(await unit.blobPut.handler(context, late), { digest: lacked, have: false, stream: false });
+  });
+
   it('should send on bytes a probe finds in the store though nobody reported them: an upload whose report was lost with the link', async (t) => {
     // device → hub (a bucket that signs) → upstream. The device's PUT lands in the hub's bucket, and its `done` is
     // lost with the link: the hub's next answer to the device is `have` — and that answer is what tells the hub.

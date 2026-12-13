@@ -61,6 +61,17 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   store again for what the peer waits for and this node lacked (`waiting` is derived; it was set straight by
   `blobLanded` and a restart alone). A follower tries its word to the writer `LANDED_TRIES` times (src/sync/shared.js)
   before it says `shared.landed.failed`; untold, the writer finds the bytes at its next hello.
+- **A store that fails under a procedure is this host's trouble, said here.** Every ask `blob` and `blobPut` make of
+  the blobs store outside `keep` goes through `askStore(host, state, direction, operation, named, call)` (host.js):
+  `size` and `read` on a download (the inline `collect` too), `has` at a probe and at a report with no URL behind it,
+  `check` at a report this session was signed a URL for (`verified`: the store's `presign.check`, the blob read back,
+  the removal of bytes proven wrong). A store's error thrown as it came was an internal error of the transport — no
+  log line on the host, no count, and at the dialer nothing to tell it from its own doing (`fetched/missing`). So it
+  is `sync.blob.failed` (`digest`, `id`, `node`, `operation`, `err`), `recordBlob(direction, 'failed', 0)` and 503
+  `STORE_FAILED` through `coded` — the answer `keep`'s `store` outcome already had (`taken`, `sync.blobPut.failed`):
+  no refusal, a fetch asks the next peer, an upload stays queued. A new ask of the store in these two procedures goes
+  through it; what signs (`signedBlob`, `signedPut`, `linkedBlob`) keeps its own events, since a store that cannot
+  sign serves the bytes instead.
 - **A unit may bound the transfers it carries at once; by default it bounds none.** A transfer is bytes passing
   through the host: an upload being kept, a download being read out, a report of a direct upload being checked — each
   holds a session's buffers or a reading of the store (over a bucket `(concurrency + 1) × partSize`, or a connection
