@@ -54,9 +54,22 @@ const coded = (message, code, reason) => {
 
 // `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it). No default here: a unit
 // that says nothing takes MAX_BLOB_BYTES (src/blobs/door.js) and one that says Infinity what its store takes, and
-// `blobPut` (src/sync/hosting.js) tells the two apart by the key's absence — past the store's cap it is 413
-// `BLOB_TOO_LARGE` whatever the unit says.
-const LIMIT_KEYS = new Set(['opsPerPush', 'bytesPerPush', 'opsPerSecond', 'rowsPerQuery', 'bytesPerBlob']);
+// `blobPut` (src/sync/blobs/host.js) tells the two apart by the key's absence — past the store's cap it is 413
+// `BLOB_TOO_LARGE` whatever the unit says. `blobsAtOnce` and `blobsPerPeer`: how many transfers of a blob's bytes
+// this unit carries at once, in all and for one node (503 `BUSY` past either) — whole numbers, and no default
+// either: a unit that says nothing takes as many as are asked of it (the owner's decision; the guide says what
+// that costs in memory).
+const LIMIT_KEYS = new Set([
+  'opsPerPush',
+  'bytesPerPush',
+  'opsPerSecond',
+  'rowsPerQuery',
+  'bytesPerBlob',
+  'blobsAtOnce',
+  'blobsPerPeer',
+]);
+// The limits that count things: a whole number of them, or Infinity.
+const COUNTED = new Set(['blobsAtOnce', 'blobsPerPeer']);
 
 // The rows one `query` answers at most, and a scoped `count` reads, when the host says nothing.
 const DEFAULT_ROWS_PER_QUERY = 500;
@@ -80,6 +93,9 @@ const normalizeLimits = (limits) => {
     if (value === undefined) continue;
     if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
       throw new ArgumentError(`unit({ limits }): ${key} must be a positive number`);
+    }
+    if (COUNTED.has(key) && value !== Infinity && !Number.isInteger(value)) {
+      throw new ArgumentError(`unit({ limits }): ${key} must be a whole number, or Infinity`);
     }
     normalized[key] = value;
   }

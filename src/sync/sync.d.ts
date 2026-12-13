@@ -167,6 +167,15 @@ export interface SyncLimits {
    * never more than the host's blobs store takes for one blob — `Infinity` leaves that cap alone.
    */
   bytesPerBlob?: number;
+  /**
+   * How many transfers of a blob's bytes this unit carries at once — an upload being kept, a download being read
+   * out, a direct upload being checked. Past it a call is 503 `BUSY`, which a dialer asks again. No default: a unit
+   * that names none takes as many as are asked of it, and each holds a part's buffers of the store (over a bucket,
+   * `(concurrency + 1) × partSize`: 40 MiB). A whole number, or `Infinity`.
+   */
+  blobsAtOnce?: number;
+  /** The same for one node: how many of those transfers a single peer may hold at once. No default. */
+  blobsPerPeer?: number;
 }
 
 export interface UnitDirectOptions {

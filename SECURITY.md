@@ -158,8 +158,13 @@ These are the areas where a report matters most, roughly in order:
   `<path>/remote/`; the RSA private key sits unprotected in `<path>/keys/`.
   Both are documented behaviour, not findings.
 - Denial of service by a peer that is allowed to sync below the host's own
-  `unit({ limits })` (ops and bytes per push, ops per second), or through a
-  huge snapshot: those limits are the transport's and the operator's.
+  `unit({ limits })` (ops and bytes per push, ops per second, the bytes of a
+  blob, the transfers of blobs carried at once), or through a huge snapshot:
+  those limits are the transport's and the operator's. `limits.blobsAtOnce`
+  and `limits.blobsPerPeer` have NO default — a unit that names neither takes
+  as many uploads at once as its peers start, each holding a part's buffers
+  of the store — so a host open to untrusted peers sets both; that it does
+  not by default is documented behaviour.
 - Record ids and peer urls on telemetry spans while
   `telemetry.includeIdentity` is on (the default): documented behaviour.
 - Anything requiring an attacker to already have write access to the storage

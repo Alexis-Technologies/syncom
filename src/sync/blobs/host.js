@@ -33,6 +33,37 @@ const { keep } = require('../../blobs/pipe.js');
 // what is no digest, 404 where this host holds no bytes (or has no blobs store). `blobNamed` is `blobPut`'s door
 // too (below): a peer uploads only the bytes a record it may read names.
 
+const NOOP = () => {};
+
+// A slot among the transfers of a blob's bytes this unit carries at once — an upload being kept, a download being
+// read out, a report being checked against the store: each holds a session's buffers or a reading of the store.
+// `limits.blobsAtOnce` bounds them for the unit and `limits.blobsPerPeer` for one node; a unit that names neither
+// counts nothing and takes whatever is asked of it. Past either it is 503 `BUSY` through `coded` — no refusal: the
+// peer asks again — counted as `busy`. Answers the slot's release, which gives it back once.
+const admitted = (host, state, direction) => {
+  const { blobsAtOnce, blobsPerPeer } = host.limits;
+  if (blobsAtOnce === undefined && blobsPerPeer === undefined) return NOOP;
+  const slots = host.transfers;
+  const { node } = state;
+  const held = slots.byNode.get(node) ?? 0;
+  if (slots.open >= (blobsAtOnce ?? Infinity) || held >= (blobsPerPeer ?? Infinity)) {
+    host.otel.recordBlob(direction, 'busy', 0);
+    throw coded('This host carries as many blobs at once as it may: ask again', 503, 'BUSY');
+  }
+  slots.open++;
+  slots.byNode.set(node, held + 1);
+  let isHeld = true;
+  return () => {
+    if (!isHeld) return;
+    isHeld = false;
+    slots.open--;
+    // As the node's count stands NOW: it took and gave back other slots since.
+    const left = slots.byNode.get(node) - 1;
+    if (left === 0) slots.byNode.delete(node);
+    else slots.byNode.set(node, left);
+  };
+};
+
 // The attachments an op's data names — the `_attachments/<name>` registers, kept apart as an op and a record file
 // keep every path — each `[name, digest]`, pushed onto `out`: what a dialer uploads after a push, and what a hub
 // that forwarded the page waits for its writer to land.
@@ -207,27 +238,31 @@ const blob = (host) => async (context, args) => {
     const message = `A blob of ${size} bytes is served over a binary stream alone`;
     return refuseCall(host, 'blob', message, 413, 'NEEDS_STREAM', state.node);
   };
-  // No stream on this connection: the answer is one message, within what one message should be. Where the keyspace
-  // tells a blob's size without its bytes it is asked FIRST, and a blob past that is refused with no reading opened:
-  // over a bucket a reading is a connection held, and a peer on a text transport asked for them at will.
-  if (view !== null && !canStream && hasStreams(store)) {
-    const size = await view.size(digest);
-    if (size === null) throw notFound();
-    if (size > MAX_INLINE_BLOB) throw tooLong(size);
-  }
-  // The blob as a reading: its size at once, its bytes as they are asked for — a part at a time where the store
-  // keeps it in parts, so a host serves a blob it never holds whole.
-  const reading = view === null ? null : await view.read(digest);
-  if (reading === null) throw notFound();
-  const { size } = reading;
-  // The reading is the pump's once it is handed on; on every other way out it is let go of here.
+  // The bytes pass through this host from here on: a slot of its transfers, given back when the last went.
+  const release = admitted(host, state, 'served');
+  let reading = null;
+  // The reading and the slot are the pump's once it has them; on every other way out they are let go of here.
   let isHandedOn = false;
   try {
+    // No stream on this connection: the answer is one message, within what one message should be. Where the
+    // keyspace tells a blob's size without its bytes it is asked FIRST, and a blob past that is refused with no
+    // reading opened: over a bucket a reading is a connection held, and a peer on a text transport asked at will.
+    if (view !== null && !canStream && hasStreams(store)) {
+      const size = await view.size(digest);
+      if (size === null) throw notFound();
+      if (size > MAX_INLINE_BLOB) throw tooLong(size);
+    }
+    // The blob as a reading: its size at once, its bytes as they are asked for — a part at a time where the store
+    // keeps it in parts, so a host serves a blob it never holds whole.
+    reading = view === null ? null : await view.read(digest);
+    if (reading === null) throw notFound();
+    const { size } = reading;
     if (canStream) {
       const stream = client.createStream('syncom/blob', size);
       // The opening packet is out; a piece written in this tick would race the caller's chance to attach a
       // consumer. A part is read only when the transport took the one before: a slow reader holds the reads back.
-      pumpLater(stream, reading.chunks, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
+      const failed = (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error });
+      void pumpLater(stream, reading.chunks, failed).then(release);
       isHandedOn = true;
       host.otel.recordBlob('served', 'ok', size);
       return { id: stream.id, size, digest };
@@ -237,7 +272,10 @@ const blob = (host) => async (context, args) => {
     host.otel.recordBlob('served', 'ok', size);
     return { digest, size, base64: toBase64(bytes) };
   } finally {
-    if (!isHandedOn) await letGo(reading.chunks);
+    if (!isHandedOn) {
+      if (reading !== null) await letGo(reading.chunks);
+      release();
+    }
   }
 };
 
@@ -338,7 +376,14 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
     if (!(await store.has(digest))) throw absent();
     return { digest, have: true };
   }
-  const checked = await verified(host, store, digest);
+  // A check may read the blob back: a transfer through this host like any other.
+  const release = admitted(host, state, 'received');
+  let checked = ABSENT;
+  try {
+    checked = await verified(host, store, digest);
+  } finally {
+    release();
+  }
   if (checked.found === 'wrong') throw no('What lies in the store is not the digest’s bytes', 400, 'BLOB_MISMATCH');
   // No refusal of the bytes: they are not there, and the peer sends them over the link.
   if (checked.found === 'absent') throw absent();
@@ -347,6 +392,26 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
   host.landed(digest);
   publishSoon(host, state, digest, id, name);
   return { digest, have: true };
+};
+
+// The bytes a peer sent, kept — under a slot of this host's transfers — or the answer for what was not kept.
+const taken = async (host, state, store, source, said, no) => {
+  const release = admitted(host, state, 'received');
+  let kept = null;
+  try {
+    kept = await keep(store, source, said);
+  } finally {
+    release();
+  }
+  if (kept.outcome === 'kept') return kept;
+  const answer = answerOf(kept);
+  host.otel.recordBlob('received', answer[1] === 503 ? 'failed' : 'refused', 0);
+  // Not this peer's doing, and no refusal: told as a failure of the call, which its dialer makes again.
+  if (answer[1] === 503) {
+    host.logger.warn({ event: 'sync.blobPut.failed', reason: answer[2], digest: said.digest, err: kept.error });
+    throw coded(answer[0], answer[1], answer[2]);
+  }
+  throw no(answer[0], answer[1], answer[2]);
 };
 
 // What one blob may be on this host — the unit's own limit where it is the lower, else what the store takes — and
@@ -436,17 +501,7 @@ const blobPut = (host) => async (context, args) => {
       source = [bytes];
       length = bytes.length;
     }
-    const kept = await keep(store, source, { digest, length });
-    if (kept.outcome !== 'kept') {
-      const answer = answerOf(kept);
-      host.otel.recordBlob('received', answer[1] === 503 ? 'failed' : 'refused', 0);
-      // Not this peer's doing, and no refusal: told as a failure of the call, which its dialer makes again.
-      if (answer[1] === 503) {
-        host.logger.warn({ event: 'sync.blobPut.failed', reason: answer[2], digest, err: kept.error });
-        throw coded(answer[0], answer[1], answer[2]);
-      }
-      throw no(answer[0], answer[1], answer[2]);
-    }
+    const kept = await taken(host, state, store, source, { digest, length }, no);
     host.otel.recordBlob('received', 'ok', kept.size);
     host.landed(digest);
     publishSoon(host, state, digest, id, name);

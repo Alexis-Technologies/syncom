@@ -149,6 +149,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A unit may bound the transfers of blobs it carries at once: `limits.blobsAtOnce` and `limits.blobsPerPeer`
+  (code review №8, SC-1).** A transfer is bytes passing through the host — an upload being kept, a download being
+  read out, a report of a direct upload being checked — and each holds a session's buffers or a reading of the
+  store: over a bucket `(concurrency + 1) × partSize`, 40 MiB with the defaults, and nothing bounded their number
+  (sixteen streams of one peer held 320 MiB at 5 MiB parts, with no call refused). Past either limit a call is 503
+  `BUSY`, which is no refusal: a dialer sends the bytes with its next push. A probe, a signed URL and a link take
+  no slot. **Neither has a default** — a unit that names none takes as many as its peers start, as before; a host
+  open to peers it does not trust sets both (`docs/guide/attachments-s3.md`, "Bound what the server holds at once",
+  and SECURITY.md say so). The `syncom.blobs` counter has the result `busy`. Budgets, by measure: `/sync` 44 →
+  44.35 KB (44.307 measured, 355 B of it), `/all` 200.85 → 201.2 (201.162, 359 B).
 - **A store of their own for the attachments' bytes: `@alexify/syncom/blobs`.** `blobsEngine(engine, store)` wraps
   an engine so that its databases keep their blobs in `store` and every other byte where the engine keeps it — a
   bucket beside MongoDB, another disk beside the files. The wrapper substitutes `db.blobs`, the one member every

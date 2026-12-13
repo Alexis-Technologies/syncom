@@ -62,6 +62,8 @@ expectType<SyncUnit>(sync.unit({ allow: { blob: 'any' } }));
 expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
 expectType<SyncProcedure>(sync.unit().blobPut);
 expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
+expectType<SyncUnit>(sync.unit({ limits: { blobsAtOnce: 16, blobsPerPeer: 4 } }));
+expectError(sync.unit({ limits: { blobsAtOnce: 'many' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
 sync.unit({ direct: true });
 sync.unit({ direct: { get: true, put: false, expires: 30, maxExpires: 600 } });

@@ -125,6 +125,13 @@ assert.equal(refusal.retry, false);
 assert.deepEqual(await other.attachments.list(note), []);
 await other.close();
 
+// #region limits
+// What the server hands its transport: sixteen transfers of an attachment at once, four for one device.
+const unit = db.sync.unit({ limits: { blobsAtOnce: 16, blobsPerPeer: 4 } });
+// #endregion limits
+assert.equal(typeof unit.blobPut.handler, 'function');
+assert.throws(() => db.sync.unit({ limits: { blobsAtOnce: 1.5 } }), { code: 'ALX_ERR_INVALID_ARGUMENT' });
+
 // #region drop
 import { dropDatabase } from '@alexify/syncom';
 

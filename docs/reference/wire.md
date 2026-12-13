@@ -836,7 +836,9 @@ host reads its store a part at a time, a part only when the transport took the o
 fetches into its store (`sync.fetchBlob`) counts and hashes the chunks as they land and writes each into a session
 of the store, committed under the digest only when the count and the hash say so. On a text transport (SSE) the
 host answers base64 in the answer itself, one message, for a blob of 4 MiB at most; a larger one is 413
-`NEEDS_STREAM`, served over a binary stream alone.
+`NEEDS_STREAM`, served over a binary stream alone. A host whose unit bounds the transfers it carries at once
+(`limits.blobsAtOnce`, `limits.blobsPerPeer`) answers 503 `BUSY` past them, here and for
+[`blobPut`](#blobput)'s bytes: no refusal — the caller asks again, and a probe, a URL and a link take no slot.
 
 A dialer that asks for a URL (`sync.direct`) adds `direct: true`. A host that answers them (`unit({ direct })`,
 over a blobs store that signs: `s3Blobs({ presigner })`) then answers `url` in place of the bytes — a GET the store

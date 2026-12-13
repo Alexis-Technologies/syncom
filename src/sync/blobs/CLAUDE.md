@@ -50,6 +50,17 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   them, so "in sync" still means the bytes went. The `transfer` event (`#counted`: the chunks counted as the next is
   asked for, told once a `TRANSFER_STEP` and at the end, built only while something listens) is progress, never
   completion.
+- **A unit may bound the transfers it carries at once; by default it bounds none.** A transfer is bytes passing
+  through the host: an upload being kept, a download being read out, a report of a direct upload being checked — each
+  holds a session's buffers or a reading of the store (over a bucket `(concurrency + 1) × partSize`, or a connection
+  of the client's pool). `admitted(host, state, direction)` (host.js) takes a slot under `limits.blobsAtOnce` (the
+  unit's) and `limits.blobsPerPeer` (one node's) and answers its release, called once — in a `finally`, or by the pump
+  when it is over (`pumpLater` resolves then); past either it is 503 `BUSY` through `coded`: no refusal, counted
+  `busy`, asked again by the dialer. A probe, a signed URL and a link take no slot: no byte passes. NO DEFAULT, by the
+  owner's decision (2026-12-13): `normalizeLimits` sets neither key, and `admitted` counts nothing where both are
+  absent — so a unit that names none takes as many as its peers start. Say so wherever the limits are promised (the S3
+  guide's "Bound what the server holds at once", SECURITY.md), and never write a default into `normalizeLimits`
+  without the owner's word.
 - **A hub that cannot write is one of two, and the seam says which.** The seam is `storage[SOURCE].blobStore()` — the
   engine's own store, undefined where it keeps none, NULL once the lease was lost — never `storage.readOnly`, which is
   true of both. A FOLLOWER takes the bytes into the engine's store — the one its writer reads, a blob content-addressed and

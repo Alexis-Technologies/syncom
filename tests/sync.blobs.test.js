@@ -20,6 +20,8 @@ const { waitUntil } = require('./utils/mesh.js');
 const { pattern } = require('./suites/blobs.js');
 const { s3Blobs } = require('../src/s3/s3.js');
 const { createFakeS3 } = require('./utils/fake-aws-sdk.js');
+const { DISABLED } = require('../src/telemetry/writer.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const MIB = 1024 * 1024;
 let n = 0;
@@ -296,6 +298,128 @@ describe('a reading of a store is opened where it is read, and let go of on ever
     const opened = fake.bodies.opened;
     await assert.rejects(link.call('syncom/blob', { digest: large.digest, id, name: 'large' }), { code: 413 });
     assert.strictEqual(fake.bodies.opened, opened);
+  });
+});
+
+describe('a unit carries no more transfers of a blob at once than it was told', () => {
+  // A host whose store holds a session's every write until the gate opens, and what its unit counted as busy.
+  const gated = async (t, limits) => {
+    const inner = memoryBlobs();
+    const gate = { open: null, held: 0 };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    const store = {
+      name: 'gated',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        return {
+          ...blobs,
+          async write(options) {
+            const session = await blobs.write(options);
+            const write = async (chunk) => {
+              gate.held++;
+              await gate.opened;
+              return session.write(chunk);
+            };
+            return { ...session, write };
+          },
+        };
+      },
+    };
+    const busy = [];
+    const telemetry = {
+      ...DISABLED,
+      enabled: true,
+      recordBlob: (direction, result) => {
+        if (result === 'busy') busy.push(direction);
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), store), { telemetry });
+    const unit = host.sync.unit({ access: 'public', limits });
+    const peer = async (node) => {
+      const link = new MemoryLink(unit, { streams: true });
+      await link.call('syncom/hello', { node, version: 1 });
+      return link;
+    };
+    // A record naming `count` blobs no other record of this host names, each `[named, bytes]`.
+    let salt = 0;
+    const named = async (count) => {
+      const registers = {};
+      const blobs = [];
+      for (let i = 0; i < count; i++) {
+        const bytes = pattern(3000, ++salt);
+        const digest = await hashBytes(bytes);
+        registers[`${FIELD}/f${i}`] = { digest, type: 'application/octet-stream', length: bytes.length };
+        blobs.push([{ digest, name: `f${i}` }, bytes]);
+      }
+      const id = await host.insert(registers);
+      return blobs.map(([args, bytes]) => [{ ...args, id, size: bytes.length }, bytes]);
+    };
+    return { host, gate, busy, peer, named };
+  };
+  const BUSY = { code: 503, reason: 'BUSY' };
+
+  it('should answer 503 past blobsAtOnce or blobsPerPeer, to be asked again, and give a slot back when its transfer ends — kept, refused or cut', async (t) => {
+    const { host, gate, busy, peer, named } = await gated(t, { blobsAtOnce: 2, blobsPerPeer: 1 });
+    const blobs = await named(4);
+    const first = await peer('first');
+    const second = await peer('second');
+    const third = await peer('third');
+    // One upload a peer, two on the host: the third peer, and a second of the first, are told to ask again.
+    const one = send(first, blobs[0][0], [blobs[0][1]]);
+    await waitUntil(() => gate.held === 1);
+    await assert.rejects(send(first, blobs[1][0], [blobs[1][1]]), BUSY);
+    const two = send(second, blobs[1][0], [blobs[1][1]]);
+    await waitUntil(() => gate.held === 2);
+    await assert.rejects(send(third, blobs[2][0], [blobs[2][1]]), BUSY);
+    assert.deepStrictEqual(busy, ['received', 'received']);
+    // A probe moves no byte and takes no slot.
+    assert.deepStrictEqual(await third.call('syncom/blobPut', blobs[2][0]), {
+      digest: blobs[2][0].digest,
+      have: false,
+      stream: true,
+    });
+    gate.open();
+    assert.deepStrictEqual([(await one).have, (await two).have], [true, true]);
+    // Both slots are back: the peer that was told to wait is taken now, and the first peer's second too.
+    assert.strictEqual((await send(third, blobs[2][0], [blobs[2][1]])).have, true);
+    assert.strictEqual((await send(first, blobs[3][0], [blobs[3][1]])).have, true);
+    // A refusal gives its slot back as a kept upload does: wrong bytes, then the right ones.
+    const more = await named(1);
+    await assert.rejects(send(first, more[0][0], [pattern(3000, 99)]), { code: 400, reason: 'BLOB_MISMATCH' });
+    assert.strictEqual((await send(first, more[0][0], [more[0][1]])).have, true);
+    // A download holds a slot until its stream was read to the end.
+    const reading = await first.call('syncom/blob', { digest: blobs[0][0].digest, id: blobs[0][0].id, name: 'f0' });
+    await assert.rejects(
+      first.call('syncom/blob', { digest: blobs[1][0].digest, id: blobs[1][0].id, name: 'f1' }),
+      BUSY,
+    );
+    assert.strictEqual(busy.at(-1), 'served');
+    let size = 0;
+    for await (const chunk of first.stream(reading.id)) size += chunk.length;
+    assert.strictEqual(size, 3000);
+    await waitUntil(async () => {
+      const answer = await first.call('syncom/blob', { digest: blobs[1][0].digest, id: blobs[1][0].id, name: 'f1' });
+      for await (const chunk of first.stream(answer.id)) assert.ok(chunk.length > 0);
+      return true;
+    });
+    assert.deepStrictEqual([host.sync.sessions().length >= 3, busy.length], [true, 3]);
+  });
+
+  it('should count nothing where the unit names neither limit, and take a whole number or Infinity for each', async (t) => {
+    const { gate, busy, peer, named } = await gated(t, undefined);
+    const blobs = await named(6);
+    const link = await peer('eager');
+    const sent = blobs.map(([args, bytes]) => send(link, args, [bytes]));
+    await waitUntil(() => gate.held === 6);
+    gate.open();
+    for (const answer of await Promise.all(sent)) assert.strictEqual(answer.have, true);
+    assert.deepStrictEqual(busy, []);
+    const host = await open(t, syncom.memoryEngine());
+    for (const limits of [{ blobsAtOnce: 1.5 }, { blobsPerPeer: 0 }, { blobsAtOnce: '4' }, { blobsPerPeer: -1 }]) {
+      assert.throws(() => host.sync.unit({ limits }), INVALID_ARGUMENT, JSON.stringify(limits));
+    }
+    host.sync.unit({ limits: { blobsAtOnce: Infinity, blobsPerPeer: 3 } });
   });
 });
 

@@ -153,6 +153,21 @@ the whole attachment, up to 64 MiB; use `stream()` there for anything larger. Wi
 the bytes do not pass through the server at all: it signs the URL, and afterwards asks the bucket for the SHA-256
 it computed of what landed.
 
+### Bound what the server holds at once
+
+One upload holds 40 MiB of the server's memory with the defaults, and a server takes as many uploads at once as
+its devices start. Nothing bounds that number unless you say so: a device may open many streams over one
+connection, so sixteen uploads from a single device are 640 MiB. Tell the unit how many transfers it carries at
+once, in all and for one device:
+
+<<< @/examples/attachments-s3.mjs#limits
+
+Count a transfer as `(concurrency + 1) × partSize` of memory for an upload, and as one connection of the SDK
+client's pool for a download, which the client holds until the device has read the last byte. The AWS SDK keeps 50
+connections by default; raise `maxSockets` on its request handler, or keep `blobsAtOnce` under it. A device that
+is told to wait (503 `BUSY`) sends the bytes with its next push, so a limit delays an upload and never loses one.
+[Direct transfers](#send-the-bytes-straight-to-the-bucket) take no slot: the bytes do not pass through the server.
+
 ## Send the bytes straight to the bucket
 
 A server that carries every video pays for the bytes twice: once in, once out. Give the store a presigner and the

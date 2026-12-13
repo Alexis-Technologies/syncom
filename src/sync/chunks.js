@@ -58,15 +58,18 @@ const pump = async (stream, chunks) => {
 };
 
 // `pump` on the next microtask, as `sendLater` sends: a failure — the source's, the transport's — lets go of the
-// stream, which tells its reader (wrpc: terminated by its sender), and is handed to `onError`.
-const pumpLater = (stream, chunks, onError) => {
-  queueMicrotask(() => {
-    pump(stream, chunks).catch((error) => {
-      stream.terminate?.();
-      onError(error);
+// stream, which tells its reader (wrpc: terminated by its sender), and is handed to `onError`. Answers a promise
+// that resolves once the pump is over, however it ended — whoever counts the transfer is told there.
+const pumpLater = (stream, chunks, onError) =>
+  new Promise((resolve) => {
+    queueMicrotask(() => {
+      const failed = (error) => {
+        stream.terminate?.();
+        onError(error);
+      };
+      pump(stream, chunks).catch(failed).then(resolve);
     });
   });
-};
 
 const END = Object.freeze({ done: true, value: undefined });
 
