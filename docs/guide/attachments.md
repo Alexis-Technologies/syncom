@@ -198,7 +198,8 @@ because another name or another record may hold the same digest: the same file a
 <<< @/examples/attachments.mjs#remove
 
 A sweep keeps every blob that a live record names, that a [version tag](./versions) still names (pass
-`{ tags: false }` to ignore tags), or that a `put()` is writing or finished writing while the sweep ran; it removes
+`{ tags: false }` to ignore tags), or that was attached while the sweep ran, by a `put()`, by a peer, or by restoring an
+older version; it removes
 the rest. `{ dryRun: true }` counts without removing. Deleting or purging a record leaves its bytes for the next sweep as well. Run a sweep
 from time to time, for example next to [cleanup](./cleanup). A sweep also clears what a stream left in the store
 when the process died halfway through it, once that is a day old.

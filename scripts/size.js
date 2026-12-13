@@ -1013,7 +1013,10 @@ const ENTRIES = [
   // 46.45 with a peer sent a few uploads at once, the smaller first, and one at a time once its host says busy
   // (`pooled`, `#sized`, `#sent`, `peer.slots`; code review №8, SC-4; 2026-12-13) (46.432 KB measured, 291 B of it).
   // 46.45, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 46.45 },
+  // 46.5 with a sweep that hears every op landing while it runs and a host that holds the digest it answers for
+  // (`#heard`, `#hold`, host.js `held`; code review №8, R-3; 2026-12-13) (46.486 KB measured, 56 B of it). 46.5,
+  // raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 46.5 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1282,7 +1285,10 @@ const ENTRIES = [
     // №8, S-4; 2026-12-13) (10.938 KB measured, 343 B of it). 10.95, raised by measure.
     // 11.05 with the one check of a link's seconds (`isSeconds` of response.js), a week this node's bound only where
     // it signs (code review №8, M-9; 2026-12-13) (11.006 KB measured, 69 B of it). 11.05, raised by measure.
-    budget: 11.05,
+    // 11.15 with a sweep that hears every op landing while it runs and a host that holds the digest it answers for
+    // (`#heard`, `#hold`, host.js `held`; code review №8, R-3; 2026-12-13) (11.133 KB measured, 130 B of it). 11.15,
+    // raised by measure.
+    budget: 11.15,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

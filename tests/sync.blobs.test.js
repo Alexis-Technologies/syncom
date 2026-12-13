@@ -688,6 +688,122 @@ describe('a peer is sent a few uploads at once, the smaller first', () => {
   });
 });
 
+describe('a sweep sees every register that lands while it runs', () => {
+  // A node whose blobs store holds the removal of `gate.at` until the gate opens: its sweep stands between its
+  // scan and the rest of what it removes.
+  const sweeping = async (t) => {
+    const inner = memoryBlobs();
+    const gate = { at: null, open: null, reached: null };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    gate.waiting = new Promise((resolve) => void (gate.reached = resolve));
+    const store = {
+      name: 'slow',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        const remove = async (digest) => {
+          if (digest === gate.at) {
+            gate.reached();
+            await gate.opened;
+          }
+          return blobs.remove(digest);
+        };
+        return { ...blobs, remove };
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), store));
+    return { host, gate };
+  };
+  // Bytes no record names, kept by hand in the node's store — two of them, the first sorting before the second: a
+  // sweep removes what it listed in that order.
+  const strays = async (host) => {
+    const found = [];
+    for (let salt = 50; found.length < 2; salt++) {
+      const bytes = pattern(300, salt);
+      found.push({ bytes, digest: await hashBytes(bytes) });
+    }
+    found.sort((a, b) => (a.digest < b.digest ? -1 : 1));
+    for (const stray of found) await host[DB].blobs.put(stray.digest, stray.bytes);
+    return found;
+  };
+
+  it('should keep the bytes of a register a peer pushed while the sweep ran, the host having answered that it holds them', async (t) => {
+    const { host, gate } = await sweeping(t);
+    const { dialer, reported } = await dialHost(t, syncom.memoryEngine(), host);
+    const id = await dialer.insert({ title: 'a record' });
+    await dialer.sync.awaitInSync();
+    await waitUntil(() => host.hasRecord(id));
+    const [first, second] = await strays(host);
+    // The host sweeps: it lists both blobs, reads every record — none names either — and begins to remove the first.
+    gate.at = first.digest;
+    const swept = host.attachments.sweep();
+    await gate.waiting;
+    // Meanwhile a peer attaches the very bytes of the second: the register is pushed, and the probe is answered
+    // `have` — so nobody sends them again.
+    const entry = await dialer.attachments.put(id, 'f.bin', second.bytes);
+    assert.strictEqual(entry.digest, second.digest);
+    await dialer.sync.awaitInSync();
+    await waitUntil(async () => (await host.get(id))?.[FIELD]?.['f.bin']?.digest === second.digest);
+    gate.open();
+    assert.strictEqual((await swept).removed, 1, 'the first alone: the second was named while the sweep ran');
+    assert.deepStrictEqual(
+      [await host[DB].blobs.has(first.digest), await host[DB].blobs.has(second.digest), reported],
+      [false, true, []],
+    );
+    assert.strictEqual((await host.attachments.get(id, 'f.bin', { fetch: false })).digest, second.digest);
+  });
+
+  it('should have a peer send the bytes again where the sweep is removing them as its register lands', async (t) => {
+    const { host, gate } = await sweeping(t);
+    const { dialer, reported } = await dialHost(t, syncom.memoryEngine(), host);
+    const id = await dialer.insert({ title: 'a record' });
+    await dialer.sync.awaitInSync();
+    await waitUntil(() => host.hasRecord(id));
+    const [stray] = await strays(host);
+    // The sweep found the bytes unnamed and is removing them NOW — too late to leave them.
+    gate.at = stray.digest;
+    const swept = host.attachments.sweep();
+    await gate.waiting;
+    await dialer.attachments.put(id, 'f.bin', stray.bytes);
+    await waitUntil(async () => (await host.get(id))?.[FIELD]?.['f.bin']?.digest === stray.digest);
+    // The host's answer to the probe waits for the removal: answered before it, "I hold them" was true for a moment.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.strictEqual(dialer.sync.peers()[0].uploads.queued, 1, 'not answered yet');
+    gate.open();
+    assert.strictEqual((await swept).removed, 2);
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual([await host[DB].blobs.has(stray.digest), reported], [true, []]);
+    assert.strictEqual((await host.attachments.get(id, 'f.bin', { fetch: false })).digest, stray.digest);
+  });
+
+  it('should keep the bytes of a register a restore() brought back while the sweep ran', async (t) => {
+    const { host: db, gate } = await sweeping(t);
+    const id = await db.insert({ title: 'a record' });
+    const bytes = pattern(400, 77);
+    const entry = await db.attachments.put(id, 'a.bin', bytes);
+    await db.tag('v1');
+    // The name goes; its bytes stay until a sweep — this one, which does not ask the tags.
+    await db.attachments.remove(id, 'a.bin');
+    // A stray that sorts before them, for the sweep to stand at.
+    let stray = null;
+    for (let salt = 90; stray === null; salt++) {
+      const other = pattern(300, salt);
+      const digest = await hashBytes(other);
+      if (digest < entry.digest) stray = { bytes: other, digest };
+    }
+    await db[DB].blobs.put(stray.digest, stray.bytes);
+    gate.at = stray.digest;
+    const swept = db.attachments.sweep({ tags: false });
+    await gate.waiting;
+    // The scan read the record without the register. A patch brings it back: an op like any other, and heard.
+    assert.ok((await db.restore(id, { tag: 'v1' })) > 0);
+    assert.deepStrictEqual((await db.get(id))[FIELD]['a.bin'], entry);
+    gate.open();
+    assert.strictEqual((await swept).removed, 1, 'the stray alone');
+    assert.strictEqual((await db.attachments.get(id, 'a.bin', { fetch: false })).digest, entry.digest);
+  });
+});
+
 describe('a size is a peer’s word', () => {
   it('should ask the next peer where one names a size past what this node takes, and say so only where none served the blob', async (t) => {
     const honest = await open(t, syncom.memoryEngine());

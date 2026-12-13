@@ -42,7 +42,7 @@ const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = requ
 const { WEEK, responseOf, variantOf, isSeconds } = require('../blobs/response.js');
 const { isPublic, copyUrl } = require('../blobs/public.js');
 const { ENCODINGS, PUBLIC, isRegister } = require('../blobs/register.js');
-const { SOURCE } = require('../symbols.js');
+const { SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { traced } = require('../telemetry/writer.js');
 
@@ -179,9 +179,14 @@ class Attachments {
   #warned = new Set();
   // The digests of the puts in flight — between the blob's put and the register's landing — and how many each.
   #pending = new Map();
-  // The sweeps running now, each as its marks: a put that ends under one adds its digest itself — landed once the
-  // sweep had read its record, it is named by no mark of the scan and in flight no more as its blob is reached.
+  // The sweeps running now, each as `{ marked, landed }`: its marks, and the digests of the registers that landed
+  // while it ran. A put that ends under one adds its digest to the marks itself — landed once the sweep had read its
+  // record, it is named by no mark of the scan and in flight no more as its blob is reached — and so does every op
+  // announced meanwhile (`#heard`), which is how a register that came any other way is seen: a peer's page, a
+  // snapshot's merge, a patch that brought one back.
   #sweeps = new Set();
+  // The listener of the storage's `change` while a sweep runs (syncom's own: LISTEN), or null.
+  #hearing = null;
   // The removals a sweep has in flight, by digest: a put of those very bytes waits for its own, then stores them anew.
   #removing = new Map();
   // The counts `stats()` answers.
@@ -199,7 +204,43 @@ class Attachments {
   // (src/sync/blobs/host.js `publicUrl`) — the node's rule, and the word that a copy of `digest` was laid, which the
   // sweeps under way keep. A symbol keeps it off `db.attachments`' surface.
   get [SOURCE]() {
-    return { rule: this.#rule, shown: (digest, variant) => this.#shown(digest, variant) };
+    return {
+      rule: this.#rule,
+      shown: (digest, variant) => this.#shown(digest, variant),
+      hold: (digest) => this.#hold(digest),
+    };
+  }
+
+  // Bytes somebody is about to answer for — a local put between its blob and its register, a sync host between the
+  // record that names them and its answer to the peer: in flight under their digest. A sweep that reaches the digest
+  // meanwhile leaves it; one that found it unnamed and is removing it NOW is waited for (it looked before this was
+  // in flight), so whoever holds stores or asks for the bytes after the removal — first, the removal would take what
+  // the register names. A removal that failed is the sweep's to tell. Answers the release, called once: the digest
+  // is in flight no more, and marked in every sweep under way, whatever its scan had read by then.
+  async #hold(digest) {
+    this.#pending.set(digest, (this.#pending.get(digest) ?? 0) + 1);
+    await this.#removing.get(digest)?.catch(() => {});
+    let isHeld = true;
+    return () => {
+      if (!isHeld) return;
+      isHeld = false;
+      const left = this.#pending.get(digest) - 1;
+      if (left === 0) this.#pending.delete(digest);
+      else this.#pending.set(digest, left);
+      for (const sweep of this.#sweeps) sweep.marked.add(digest);
+    };
+  }
+
+  // An op announced while a sweep runs: the registers it names are marked in every sweep under way, and remembered
+  // as landed — the scan may have read their record before they were there (a peer's page that the host answered
+  // `have` for, a snapshot's merge, a `restore()`), and their published copy is not this sweep's to take back.
+  #heard(op) {
+    const data = op?.data;
+    if (!isPlainObject(data)) return;
+    for (const sweep of this.#sweeps) {
+      markOf(data, sweep.marked);
+      markOf(data, sweep.landed);
+    }
   }
 
   #shown(digest, variant) {
@@ -314,16 +355,12 @@ class Attachments {
     // Nor does a record that is not there, or an id that is none: refused before a byte is read or stored, by the
     // core in its own words — an update of nothing, which changes nothing where the record came to be meanwhile.
     if (!(await this.#storage.has(id))) await this.#storage.update(id, {});
-    let digest = null;
+    let release = null;
     // In flight from the moment the digest is known — before the blob shows: a sweep meanwhile keeps the blob the
-    // register is about to name. And a sweep that found these bytes unnamed is removing them now (it looked before
-    // this put was in flight): the put waits for that removal and stores them after it — put first, the removal
-    // would take what the register names. A removal that failed is the sweep's to tell: the bytes are stored all the
-    // same.
+    // register is about to name, and one that is removing these very bytes is waited for (`#hold`). A removal that
+    // failed is the sweep's to tell: the bytes are stored all the same.
     const before = async (found) => {
-      digest = found;
-      this.#pending.set(found, (this.#pending.get(found) ?? 0) + 1);
-      await this.#removing.get(found)?.catch(() => {});
+      release = await this.#hold(found);
     };
     try {
       const { entry, field, stored } = await this.store(name, bytes, { ...options, blobs: this.#blobs, before });
@@ -334,13 +371,8 @@ class Attachments {
       if (otel.enabled) otel.recordBlob('put', 'ok', stored);
       return entry;
     } finally {
-      if (digest !== null) {
-        const left = this.#pending.get(digest) - 1;
-        if (left === 0) this.#pending.delete(digest);
-        else this.#pending.set(digest, left);
-        // Ended under a sweep: marked in it, whatever its scan had read by then.
-        for (const marked of this.#sweeps) marked.add(digest);
-      }
+      // Ended under a sweep: marked in it, whatever its scan had read by then.
+      if (release !== null) release();
     }
   }
 
@@ -428,15 +460,23 @@ class Attachments {
   }
 
   // The store is listed FIRST and the records read after it: a blob a put stores from here on is no candidate, and
-  // a register that lands before its record is read is marked by the scan. What the scan cannot see is a put that
-  // ends once its record was read — it marks its digest itself, the marks being in `#sweeps` — and one still in
-  // flight as its blob is reached, asked of `#pending` there and then. (Marks taken first and the list last, a put
-  // that began and landed in between was listed, unmarked, in flight no more — and its blob removed under the
-  // register that named it.)
+  // a register that lands before its record is read is marked by the scan. What the scan cannot see is a register
+  // that lands once its record was read. A local put marks its digest itself as it ends, and is asked of `#pending`
+  // while it is in flight; every OTHER way a register lands — a peer's page, a snapshot's merge, a patch (`restore`,
+  // `applyPatches`, an undo) — is an op the storage announces, heard for as long as a sweep runs (`#heard`: the
+  // marks covered a local put alone once, and a sweep took the blob from under a register a peer had just pushed —
+  // the host had answered `have`, so nobody sent the bytes again). What a sync host is answering for is held as a
+  // put is (`#hold`). (Marks taken first and the list last, a put that began and landed in between was listed,
+  // unmarked, in flight no more — and its blob removed under the register that named it.)
   async #sweep(seam, dryRun, tags, rule) {
     const started = Date.now();
     const marked = new Set();
-    this.#sweeps.add(marked);
+    const sweep = { marked, landed: new Set() };
+    if (this.#sweeps.size === 0) {
+      this.#hearing = (op) => this.#heard(op);
+      this.#storage[LISTEN]('change', this.#hearing);
+    }
+    this.#sweeps.add(sweep);
     // The published copies, listed before the records are read as the blobs are, and what a live register publishes.
     // A rule that throws publishes nothing — its copy is taken back, the next link lays it again — and is said once
     // a sweep: it threw for one record, it may for every one.
@@ -477,6 +517,8 @@ class Attachments {
       for (let i = 0; i < copies.length; i++) {
         const { digest, variant } = copies[i];
         if (shown.copies.has(copyKey(digest, variant)) || this.#pending.has(digest)) continue;
+        // Named by a register that landed while this sweep ran: whether it publishes is the next sweep's to say.
+        if (sweep.landed.has(digest)) continue;
         unpublished++;
         if (!dryRun) await publication.unpublish(digest, variant);
       }
@@ -490,7 +532,11 @@ class Attachments {
       this.#logger.info({ event: 'attachments.sweep', ...result, sessions, dryRun, ms: Date.now() - started });
       return result;
     } finally {
-      this.#sweeps.delete(marked);
+      this.#sweeps.delete(sweep);
+      if (this.#sweeps.size === 0) {
+        this.#storage.off('change', this.#hearing);
+        this.#hearing = null;
+      }
       if (shown !== null) this.#showing.delete(shown.copies);
     }
   }

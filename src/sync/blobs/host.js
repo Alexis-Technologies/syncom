@@ -493,8 +493,21 @@ const capOf = (store, limits) => {
 // set, so no lock and no op is involved — through this same door, which opens once it hears the record: until then
 // a register it forwarded for the peer is 425 `NOT_YET` (`shared.expects`: FORWARD_TTL long, to the node that
 // pushed it and no other — every other miss stays the one 404), so a blob is written only where the writer holds
-// the record naming it and its sweep cannot take it; a hub whose LEASE WAS LOST writes nothing more and says so for
-// good (403 `READ_ONLY`). Kept, the bytes go on to the hosts this node pushed the register to (`landed`).
+// the record naming it; a hub whose LEASE WAS LOST writes nothing more and says so for good (403 `READ_ONLY`). Kept,
+// the bytes go on to the hosts this node pushed the register to (`landed`).
+//
+// What this call answers for is HELD against the node's own sweep from the record that names it to the answer
+// (`held`: the attachments plugin's `hold`, where the node has the plugin). A sweep that had read the record before
+// the register landed found the bytes unnamed: it took the blob a moment after this host answered `have` — so
+// nobody sent the bytes again — or the head a kept stream had just found there. Held, a sweep that reaches the
+// digest leaves it, and one that is removing it now is waited for: the answer then says the bytes are not here.
+// (A sweep of ANOTHER process — the writer's, where this is a follower — hears the register through its own
+// storage; what a follower holds in flight is not its to see: the limit the guide names.)
+const held = (host, digest) => {
+  const node = publishingOf(host.storage);
+  return node === null ? NOOP : node.hold(digest);
+};
+
 const blobPut = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = peerOf(host, context, 'blobPut');
@@ -512,6 +525,7 @@ const blobPut = (host) => async (context, args) => {
   }
   const canSign = host.direct !== null && host.direct.put && store.presign !== undefined;
   let readable = null;
+  let release = NOOP;
   if (isStreamed) {
     try {
       readable = client.getStream(stream);
@@ -539,6 +553,7 @@ const blobPut = (host) => async (context, args) => {
       }
       throw no('No record of yours names it', 404, 'NOT_NAMED');
     }
+    release = await held(host, digest);
     if (done === true) return await reported(host, state, store, { digest, id, name }, canSign, no);
     if (await askStore(host, state, 'received', 'has', args, () => store.has(digest))) {
       heldHere(host, state, digest, id, name);
@@ -567,6 +582,7 @@ const blobPut = (host) => async (context, args) => {
     publishSoon(host, state, digest, id, name);
     return { digest, have: true };
   } finally {
+    release();
     // Read or not, the stream is let go of: the dialer is told to stop, what is still on its way is dropped.
     if (readable !== null) await readable.terminate();
   }

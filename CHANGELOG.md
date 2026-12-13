@@ -2143,6 +2143,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A sweep sees every register that lands while it runs (code review №8, R-3).** The marks that keep a blob
+  under a sweep covered a local `put()` alone. A register that landed any other way once the scan had read its
+  record — a peer's push (the host answered `have`, so nobody sent the bytes again), a `restore()`, an undo, a
+  snapshot's merge — marked nothing, and the sweep took the blob from under it: the host named bytes it no longer
+  held, and `get` was `ALX_ERR_BLOB_NOT_FOUND`. While a sweep runs the plugin hears every op the database
+  announces and marks what it names; and a sync host holds the digest it is answering a peer for, from the record
+  that names it to its answer — a sweep that reaches it leaves it, and one that is already removing it is waited
+  for, so the host then asks the peer for the bytes. What stays as documented: a put in flight in ANOTHER process
+  (a follower tab) is not the sweeping instance's to see. Budgets, by measure: `/attachments` 11.05 → 11.15 KB
+  (11.133 measured, 130 B of it), `/sync` 46.45 → 46.5 (46.486, 56 B).
 - **An upload that fails is owed, not sent again at every push — and the node is not in sync while it is (code
   review №8, R-4, R-5, O-11).** Every push ended in a pass over what waits to go up, one pass a push, with no
   backoff: a 4 MiB attachment whose upload failed (a bucket away for a while) went up whole again at each of thirty
