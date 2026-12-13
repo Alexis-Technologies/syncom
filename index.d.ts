@@ -193,8 +193,12 @@ export interface BlobPresign {
     digest: string,
     options: { expiresIn: number; type?: string; encoding?: string; disposition?: string },
   ): Promise<{ url: string }>;
-  /** What lies under the digest: its size and — where the service kept one of the whole — its SHA-256 as hex; null where nothing does. */
-  check(digest: string): Promise<{ size: number; sha256: string | null } | null>;
+  /**
+   * What lies under the digest: its size and — where the service kept one of the whole — its SHA-256 as hex; null
+   * where nothing does. A store may remember what it found for a while (`s3Blobs`: five minutes, forgotten with
+   * the blob); `fresh: true` asks it of the service now.
+   */
+  check(digest: string, options?: { fresh?: boolean }): Promise<{ size: number; sha256: string | null } | null>;
 }
 
 export interface BlobRange {

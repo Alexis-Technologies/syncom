@@ -414,7 +414,8 @@ const signedPut = async (host, state, store, { digest, id }, size) => {
 // blob is one for every record that names its digest, and a peer's word — its size, say — removes nobody's.
 const ABSENT = Object.freeze({ found: 'absent', size: 0 });
 const uploaded = async (store, digest, ending) => {
-  const there = await store.presign.check(digest);
+  // Asked of the store NOW, whatever it remembers of the digest: this is a check of what a peer says it sent.
+  const there = await store.presign.check(digest, { fresh: true });
   if (there === null) return ABSENT;
   let { sha256 } = there;
   if (sha256 === null) {

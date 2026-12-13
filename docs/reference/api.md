@@ -1469,10 +1469,14 @@ checksum or type no signature (403). `headers` is what the uploader sends as it 
 `x-amz-checksum-sha256`, and what the store's `input` adds that the service takes as a header alone (the
 `x-amz-server-side-encryption*` headers) — so those fields of `input` are told to whoever uploads.
 `presign.get(digest, { expiresIn, type, encoding, disposition })` → `{ url }` is one `GetObject`, the response's
-type, encoding and disposition said by the URL where they are given. `presign.check(digest)` → `{ size, sha256 }`
-or `null` is a HEAD that asks for the checksum: `sha256` as hex where the service kept one of the whole object (an
-upload through `presign.put` has one), `null` where it did not (a multipart upload). `expiresIn` is seconds, a week
-(604 800) at most. A store wrapped in `atRest()` has no `presign`: what lies in the bucket is ciphertext.
+type, encoding and disposition said by the URL where they are given. `presign.check(digest, { fresh }?)` → `{ size,
+sha256 }` or `null` is a HEAD that asks for the checksum: `sha256` as hex where the service kept one of the whole
+object (an upload through `presign.put` has one), `null` where it did not (a multipart upload). What it found is
+remembered for five minutes and answered without a request meanwhile — a link costs no HEAD every time it is asked
+— and forgotten when the keyspace removes the blob; nothing is remembered of a blob that is not there, and `fresh:
+true` asks the service whatever is remembered (a host does, for a peer's word that its bytes went to a URL). A blob
+another process removed is taken to be there until the five minutes are up: a link to it is then the bucket's own
+404. `expiresIn` is seconds, a week (604 800) at most. A store wrapped in `atRest()` has no `presign`: what lies in the bucket is ciphertext.
 
 ## Testing (subpath)
 

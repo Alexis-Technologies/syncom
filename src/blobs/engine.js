@@ -55,7 +55,7 @@ const presignDoor = ({ presign }) => {
     presign: Object.freeze({
       put: async (digest, options) => presign.put(checkDigest(digest, 'blobs.presign.put'), options),
       get: async (digest, options) => presign.get(checkDigest(digest, 'blobs.presign.get'), options),
-      check: async (digest) => presign.check(checkDigest(digest, 'blobs.presign.check')),
+      check: async (digest, options) => presign.check(checkDigest(digest, 'blobs.presign.check'), options),
     }),
   };
 };

@@ -65,6 +65,9 @@ if (signing.presign !== undefined) {
   const put = await signing.presign.put('a'.repeat(64), { length: 10, expiresIn: 60 });
   expectType<{ url: string; method: string; headers: Record<string, string> }>(put);
   expectType<{ size: number; sha256: string | null } | null>(await signing.presign.check('a'.repeat(64)));
+  expectType<{ size: number; sha256: string | null } | null>(
+    await signing.presign.check('a'.repeat(64), { fresh: true }),
+  );
 }
 expectError(s3Blobs({ client, sdk, bucket: 'bucket', presigner: 'getSignedUrl' }));
 

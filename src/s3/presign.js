@@ -17,9 +17,14 @@
 //     alone (server-side encryption), read off the command as the client's own serializer wrote it.
 //   get(digest, { expiresIn, type, encoding, disposition }) → `{ url }`: one GetObject, the response's type, encoding
 //     and disposition said by the URL where they are given (an object is an octet-stream of its own).
-//   check(digest)   → `{ size, sha256 }` or null: what lies under the digest, by a HEAD that asks for the checksum —
-//     `sha256` hex where the service kept one of the whole object (a PUT through `put` has one), null where it did
-//     not (a multipart upload has another kind).
+//   check(digest, { fresh }?)   → `{ size, sha256 }` or null: what lies under the digest, by a HEAD that asks for
+//     the checksum — `sha256` hex where the service kept one of the whole object (a PUT through `put` has one),
+//     null where it did not (a multipart upload has another kind). What it FOUND is remembered for CHECKED_FOR and
+//     answered without a HEAD meanwhile — a link asked for cost one each, a hundred links a hundred HEADs, where a
+//     published copy was remembered — and forgotten with the blob (the keyspace's `remove`, `removeMany`). Nothing
+//     is remembered of a blob that is not there. `fresh: true` asks the service whatever is remembered: a peer's
+//     word that its bytes went to a URL is held to what lies there NOW. A blob another process removed is taken to
+//     be there until the time is up: a link to it is then a 404 of the bucket's own.
 //
 // `expiresIn` is seconds, 1 to 604 800 (a week: what a signature of version 4 may last); the caller says it.
 // Requires session.js, failure.js only.
@@ -33,6 +38,9 @@ const TYPE = 'content-type';
 // A SHA-256 as base64: 43 characters and a pad.
 const SHA256_BASE64 = /^[A-Za-z0-9+/]{43}=$/;
 const HEX = 16;
+// How long what a check found is taken to be there, and how many digests are remembered so.
+const CHECKED_FOR = 5 * 60 * 1000;
+const MAX_CHECKED = 10_000;
 
 const base64Of = (hex) => {
   let text = '';
@@ -49,8 +57,11 @@ const hexOf = (base64) => {
 
 const isNotFound = (error) => error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404;
 
-/** The `presign` of the keyspace whose keys begin with `under`. */
-const presignOf = ({ sdk, client, bucket, input, ask, presigner }, under) => {
+/**
+ * The `presign` of the keyspace whose keys begin with `under`. `checked` is the keyspace's: a digest → what a check
+ * found under it and until when that is taken to stand — the keyspace forgets a blob it removes.
+ */
+const presignOf = ({ sdk, client, bucket, input, ask, presigner }, under, checked) => {
   const signed = async (key, command, options) => {
     let url = null;
     try {
@@ -103,7 +114,10 @@ const presignOf = ({ sdk, client, bucket, input, ask, presigner }, under) => {
       if (disposition !== undefined) wanted.ResponseContentDisposition = disposition;
       return { url: await signed(key, new sdk.GetObjectCommand(wanted), { expiresIn }) };
     },
-    async check(digest) {
+    async check(digest, { fresh = false } = {}) {
+      const known = checked.get(digest);
+      if (!fresh && known !== undefined && known.until > Date.now()) return { ...known.found };
+      checked.delete(digest);
       const key = under + digest;
       const head = new sdk.HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' });
       const answer = await ask('check', key, head, isNotFound);
@@ -111,9 +125,12 @@ const presignOf = ({ sdk, client, bucket, input, ask, presigner }, under) => {
       if (!Number.isSafeInteger(answer.ContentLength)) throw storeFailed('check', key, null, 'response');
       const sum = answer.ChecksumSHA256;
       const isWhole = typeof sum === 'string' && SHA256_BASE64.test(sum) && answer.ChecksumType !== 'COMPOSITE';
-      return { size: answer.ContentLength, sha256: isWhole ? hexOf(sum) : null };
+      const found = { size: answer.ContentLength, sha256: isWhole ? hexOf(sum) : null };
+      if (checked.size >= MAX_CHECKED) checked.clear();
+      checked.set(digest, { until: Date.now() + CHECKED_FOR, found });
+      return { ...found };
     },
   };
 };
 
-module.exports = { presignOf };
+module.exports = { CHECKED_FOR, MAX_CHECKED, presignOf };

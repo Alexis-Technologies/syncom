@@ -1506,6 +1506,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A signed link costs no HEAD every time it is asked for (code review №8, P-4).** `db.attachments.url()` and a
+  peer's `link` asked the store what lies under the digest (`presign.check`, a `HeadObject`) at every call: a
+  hundred links were a hundred requests, where a published copy was remembered for five minutes. The S3 store
+  remembers what a check FOUND for five minutes too, and forgets it when the keyspace removes the blob;
+  `presign.check(digest, { fresh: true })` asks the service whatever is remembered, and a host asks so for a
+  peer's word that its bytes went to a URL. A blob another process removed is taken to be there until the five
+  minutes are up — a link to it is then the bucket's own 404. Budget, by measure: `/s3` 7.8 → 8.0 KB (7.958
+  measured, 172 B of it).
 - **A sweep removes blobs a batch at a time (code review №8, SC-6).** `db.attachments.sweep()` removed one blob a
   request — and over a store that publishes copies three, one of them twice: 500 blobs nobody named took 3 s at
   5 ms a request and 11 s at 20. A keyspace may have `removeMany(digests)` now (`Blobs.removeMany`, optional: the

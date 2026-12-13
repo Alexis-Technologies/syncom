@@ -361,7 +361,10 @@ const ENTRIES = [
   // `publication` (publication.js: the copy with its metadata replaced, its URL, what is remembered of it, its
   // removal with its blob and its path) and the rule of what a browser may show (blobs/response.js) (2026-12-12)
   // (7.771 KB measured, 1 162 B of it). 7.8, raised by measure.
-  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 7.8 },
+  // 8.0 with what a presign check found remembered for five minutes and forgotten with the blob, `fresh` for a host's
+  // check of a peer's word; and the batch removal of the task before it, which stayed 10 B inside the budget (code
+  // review №8, P-4, SC-6; 2026-12-13) (7.958 KB measured, 172 B of it). 8.0, raised by measure.
+  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 8.0 },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
   { label: 'search — browser (@alexify/syncom/search)', entry: 'src/search/search.js', platform: 'browser', budget: 2 },

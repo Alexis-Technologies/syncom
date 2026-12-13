@@ -381,8 +381,21 @@ const blobsUnder = (under, uploads, copies, asked) => {
       await remove(digest);
     };
   }
+  // What a check found under a digest (./presign.js), forgotten with the blob.
+  const checked = new Map();
+  if (asked.presigner !== undefined) {
+    const { remove, removeMany } = whole;
+    whole.remove = async (digest) => {
+      checked.delete(digest);
+      await remove(digest);
+    };
+    whole.removeMany = async (digests) => {
+      for (let i = 0; i < digests.length; i++) checked.delete(digests[i]);
+      await removeMany(digests);
+    };
+  }
   return {
-    ...(asked.presigner === undefined ? null : { presign: presignOf(asked, under) }),
+    ...(asked.presigner === undefined ? null : { presign: presignOf(asked, under, checked) }),
     ...(publication === null ? null : { publication }),
     maxBytes,
     size: (digest) => sizeAt(asked, under + digest),

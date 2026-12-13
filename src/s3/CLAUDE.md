@@ -127,7 +127,14 @@ content-type }` (the presigner leaves the type unsigned by default), and REFUSES
   here; a signed header nobody can tell the uploader is a refusal too. Those values reach whoever uploads: a KMS key's
   id among them. The digest goes as the checksum because a presigned upload is PLAIN bytes — which is why
   `atRest(store)` hands on no `presign`. `check` asks a HEAD with `ChecksumMode: 'ENABLED'` and answers the SHA-256
-  only where it is of the whole object (not `COMPOSITE`, 44 characters of base64): a multipart upload has none.
+  only where it is of the whole object (not `COMPOSITE`, 44 characters of base64): a multipart upload has none. What a
+  check FOUND is remembered (`checked`, the keyspace's Map: `CHECKED_FOR`, `MAX_CHECKED`, as `publication.seen` is) —
+  a link asked for was a HEAD every time, a hundred links a hundred — and forgotten with the blob (`remove`,
+  `removeMany` in `blobsUnder`); nothing is remembered of an absent blob. Two things keep that honest: `{ fresh: true
+}` asks the service whatever is remembered — src/sync/blobs/host.js `uploaded` does, since a peer's word that its
+  bytes went to a URL is held to what lies there NOW (a `done` answered `have` from memory would be an upload lost) —
+  and what another process removed is taken to be there until the time is up, a link to it the bucket's own 404: say
+  so where a link is promised.
 - **A public blob is a COPY, and the blob's own object is never opened.** `publicUrl` gives the keyspace `publication`
   (src/s3/publication.js): `<prefix>public/<pathKey>/<digest>` for bytes to download that say nothing else,
   `…/<digest>.<variant>` for a copy that says a type or an encoding (the owner's decision of 2026-12-13: the variant

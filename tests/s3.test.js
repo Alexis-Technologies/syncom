@@ -12,6 +12,7 @@ const syncom = require('../src/all/all.js');
 const { s3Blobs } = require('../src/s3/s3.js');
 const { pathKey, keyspaceOf, uploadsOf, publishedOf, bytesOf } = require('../src/s3/store.js');
 const { PUBLISHED_FOR, MAX_REMEMBERED } = require('../src/s3/publication.js');
+const { CHECKED_FOR } = require('../src/s3/presign.js');
 const session = require('../src/s3/session.js');
 const chunked = require('../src/blobs/chunked.js');
 const { keep } = require('../src/blobs/pipe.js');
@@ -1056,7 +1057,7 @@ describe('the blobs store over S3 as a stream', () => {
     await store.remove(path);
   });
 
-  it('should sign URLs for a blob only where the store was given a presigner: a PUT held to the blob’s length and SHA-256 as headers, a GET that says what the response is, a check of what lies there', async () => {
+  it('should sign URLs for a blob only where the store was given a presigner: a PUT held to the blob’s length and SHA-256 as headers, a GET that says what the response is, a check of what lies there', async (t) => {
     assert.strictEqual((await through()).blobs.presign, undefined, 'no presigner, no presign');
     assert.throws(() => fresh({}, { presigner: 'getSignedUrl' }), {
       ...INVALID_ARGUMENT,
@@ -1143,9 +1144,38 @@ describe('the blobs store over S3 as a stream', () => {
     const large = pattern(PART + 1, 4);
     await (await fed(blobs, large, { digest: sha(large) })).commit(sha(large));
     assert.deepStrictEqual(await blobs.presign.check(sha(large)), { size: PART + 1, sha256: null });
-    // A checksum of parts is none of the whole.
+    // A checksum of parts is none of the whole. (Changed under the store by hand: asked of the service anew.)
     fake.objects().get(under + digest).input.ChecksumType = 'COMPOSITE';
+    assert.deepStrictEqual(await blobs.presign.check(digest, { fresh: true }), { size: 1000, sha256: null });
+    // What a check found is remembered: a link asked for again costs no HEAD — a hundred links were a hundred. The
+    // answer is a copy; nothing is remembered of a blob that is not there.
+    const heads = () => fake.sent.filter((call) => call.command === 'HeadObjectCommand').length;
+    fake.sent.length = 0;
+    const found = await blobs.presign.check(digest);
+    found.size = 7;
     assert.deepStrictEqual(await blobs.presign.check(digest), { size: 1000, sha256: null });
+    assert.strictEqual(heads(), 0);
+    const absent = 'e'.repeat(64);
+    assert.deepStrictEqual([await blobs.presign.check(absent), await blobs.presign.check(absent)], [null, null]);
+    assert.strictEqual(heads(), 2);
+    // `fresh` asks the service whatever is remembered: what a peer says it uploaded is held to what lies there now.
+    await blobs.presign.check(digest, { fresh: true });
+    assert.strictEqual(heads(), 3);
+    // Forgotten with the blob — removed alone, or among many — and once its time is up.
+    await blobs.remove(digest);
+    assert.strictEqual(await blobs.presign.check(digest), null);
+    await blobs.removeMany([sha(large)]);
+    assert.strictEqual(await blobs.presign.check(sha(large)), null);
+    await fake.client.send(new fake.sdk.PutObjectCommand(object));
+    assert.strictEqual((await blobs.presign.check(digest)).size, 1000);
+    fake.sent.length = 0;
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + CHECKED_FOR - 1000 });
+    await blobs.presign.check(digest);
+    assert.strictEqual(heads(), 0, 'within its time');
+    t.mock.timers.tick(2000);
+    await blobs.presign.check(digest);
+    assert.strictEqual(heads(), 1, 'past it');
+    t.mock.timers.reset();
     // The door holds a digest to being one before anything is signed for it.
     fake.signed.length = 0;
     for (const call of [

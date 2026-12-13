@@ -746,15 +746,18 @@ describe('a direct transfer', () => {
   it('should check a report that the bytes went against the store once, for a URL this session was signed, and read nothing for any other', async (t) => {
     const signing = await createPresignStore(t);
     // What the host asks of its store: the checks, and the bytes read back.
-    const seen = { checks: 0, reads: 0, bytes: 0, atOnce: 0, most: 0 };
+    const seen = { checks: 0, reads: 0, bytes: 0, atOnce: 0, most: 0, remembered: 0 };
     const counting = {
       name: signing.store.name,
       remove: (dir) => signing.store.remove(dir),
       async open(dir, options) {
         const blobs = await signing.store.open(dir, options);
-        const check = async (digest) => {
+        // A check of what a peer says it sent asks the store NOW (`fresh`), whatever the store remembers of the
+        // digest: counted apart is any that would have been answered from memory.
+        const check = async (digest, asked) => {
           seen.checks++;
-          return blobs.presign.check(digest);
+          if (asked?.fresh !== true) seen.remembered++;
+          return blobs.presign.check(digest, asked);
         };
         const read = async (digest, range) => {
           const reading = await blobs.read(digest, range);
@@ -829,6 +832,7 @@ describe('a direct transfer', () => {
       { digest: shared, have: true },
     ]);
     assert.deepStrictEqual([seen.checks, seen.reads, seen.most], [2, 2, 1]);
+    assert.strictEqual(seen.remembered, 0, 'every check of a report asked the store now');
     // A report of bytes that are nowhere — a URL signed and nothing under the digest, or no URL signed at all — is
     // 409, no refusal, and counted: a peer whose uploads keep landing nowhere has a bucket or a CORS rule that is wrong.
     const nowhere = pattern(500, 8);
