@@ -25,7 +25,7 @@
 // Requires door.js, bounds.js, random.js and errors.js only.
 
 const { isDigest, checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('./door.js');
-const { SESSION, rangeOf, tooLarge, sessionDoor } = require('./bounds.js');
+const { SESSION, rangeOf, gone, tooLarge, sessionDoor } = require('./bounds.js');
 const { randomText } = require('../random.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
@@ -44,10 +44,6 @@ const timeOf = (id) => {
   const match = typeof id === 'string' ? ID.exec(id) : null;
   return match === null ? NaN : Number.parseInt(match[1], 36);
 };
-
-// A blob whose head names a part that is not there: taken away while it was read.
-const gone = (digest) =>
-  new SyncomError(`The blob ${digest} was removed while it was read`, { code: 'ALX_ERR_BLOB_NOT_FOUND', digest });
 
 // The parts of `[start, end)` of a blob, each cut to the range.
 const partsOf = async function* partsOf(medium, digest, head, start, end) {

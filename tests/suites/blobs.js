@@ -124,6 +124,30 @@ const runBlobStreamTests = ({ open, ages = 0 }) => {
     assert.deepStrictEqual([...(await blobs.get(A))], []);
   });
 
+  it('should say ALX_ERR_BLOB_NOT_FOUND of a blob removed under its reader, or read it whole: never a reading that ends short, never another failure', async (t) => {
+    const blobs = await open(t);
+    // Larger than a part, a segment or a piece of any keyspace: a removal has something left to take.
+    const whole = pattern(3 * 1024 * 1024 + 7, 6);
+    await written(blobs, A, [whole]);
+    const reading = await blobs.read(A);
+    assert.strictEqual(reading.size, whole.length);
+    const iterator = reading.chunks[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    await blobs.remove(A);
+    let length = first.done ? 0 : first.value.length;
+    let failure = null;
+    try {
+      for (let step = await iterator.next(); !step.done; step = await iterator.next()) length += step.value.length;
+    } catch (error) {
+      failure = error;
+    }
+    // A keyspace that had the whole of it in hand reads it; one that reads on finds it gone, and says so.
+    if (failure === null) assert.strictEqual(length, whole.length, 'read whole, or failed');
+    else assert.deepStrictEqual([failure.code, failure.digest], ['ALX_ERR_BLOB_NOT_FOUND', A], failure.message);
+    assert.strictEqual(await blobs.read(A), null);
+    assert.strictEqual(await blobs.size(A), null);
+  });
+
   it('should let two sessions name one digest — neither commit a failure, the blob there once — and end a session at its commit', async (t) => {
     const blobs = await open(t);
     const first = await blobs.write({ digest: A });

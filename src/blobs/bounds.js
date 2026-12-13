@@ -4,10 +4,10 @@
 // a whole store and the keyspace over heads and parts (./chunked.js) say the same things, and an engine's bundle
 // carries these few lines rather than the view. `sessionDoor` is the one door of a write session — every keyspace
 // lays it over the session it makes, and the wrapper of a store over the store's (./engine.js) — so a session's
-// checks are written once and a session itself checks nothing. Requires door.js and argument-errors.js only.
+// checks are written once and a session itself checks nothing. Requires door.js and errors.js only.
 
 const { checkDigest } = require('./door.js');
-const { ArgumentError, DataError } = require('../argument-errors.js');
+const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 
 // What a session's refusals are named by.
 const SESSION = 'blobs.write()';
@@ -24,6 +24,13 @@ const rangeOf = (range, size, label) => {
   const from = Math.min(start, size);
   return [from, end === undefined ? size : Math.max(from, Math.min(end, size))];
 };
+
+/**
+ * A blob taken away while it was read — between two asks of a read, or under its chunks: what the reading says in
+ * EVERY keyspace, a sealed one too. Never a stream that ends short, and never a failure to decrypt.
+ */
+const gone = (digest) =>
+  new SyncomError(`The blob ${digest} was removed while it was read`, { code: 'ALX_ERR_BLOB_NOT_FOUND', digest });
 
 /** What a session says of more bytes than the keyspace takes for one blob. */
 const tooLarge = (label, length, max) =>
@@ -76,4 +83,4 @@ const sessionDoor = (session, { maxBytes, digest: promised }) => {
   };
 };
 
-module.exports = { SESSION, rangeOf, tooLarge, sessionOver, sessionDoor };
+module.exports = { SESSION, rangeOf, gone, tooLarge, sessionOver, sessionDoor };

@@ -24,9 +24,10 @@ src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read
                           streamed(blobs): the same members over a keyspace that has the whole ones alone, letGo(chunks): a
                           reading nobody reads on, its source told so, and stoppable(signal): a signal raced with every chunk
                           asked for — requires door.js, bounds.js and argument-errors.js only
-src/blobs/bounds.js       what every keyspace that streams answers with: a read's range as a slice's bounds (rangeOf), a blob past
-                          the cap (tooLarge), a session that is over (sessionOver), and sessionDoor: the one door of a write
-                          session, laid over every session a keyspace makes — requires door.js and argument-errors.js only
+src/blobs/bounds.js       what every keyspace that streams answers with: a read's range as a slice's bounds (rangeOf), a blob
+                          removed under its reader (gone), a blob past the cap (tooLarge), a session that is over (sessionOver),
+                          and sessionDoor: the one door of a write session, laid over every session a keyspace makes —
+                          requires door.js and errors.js only
 src/blobs/chunked.js      chunkedBlobs(medium, { maxBytes }): a keyspace that streams over a medium of heads and parts (nine members) —
                           what an engine's own store is; sessions, ranges and collect written once — requires door.js, bounds.js,
                           random.js and errors.js only

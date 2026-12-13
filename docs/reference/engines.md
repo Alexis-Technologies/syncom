@@ -609,18 +609,29 @@ Every blob has a key of its own, 32 random bytes. A segment is a mebibyte of the
 of no bytes has one segment of none), encrypted with AES-256-GCM under that key: 16 bytes of tag longer. Its nonce
 is seven zero bytes, the segment's index as 32 bits, and one byte that is 1 for the last segment and 0 for any
 other, so a segment that was moved, repeated, left out or cut off the end does not open. The blob's key follows the
-segments, sealed under the wrapper's key with the blob's place (`<n>:<path>/blobs/<digest>`) as the additional
-data, in 60 bytes (a 12-byte iv, the key, a 16-byte tag). It lies at the end because a stream's digest is known only
-once its last byte went. A blob of `n` bytes is therefore `n + 16 × max(1, ⌈n / 1 MiB⌉) + 60` bytes at rest, and a
-blob at the 64 MiB cap of a whole blob 1 084 bytes more, which is what an engine's store takes (`MAX_STORED_BYTES`).
+segments, sealed under the wrapper's key with the blob's place and its length at rest
+(`<n>:<path>/blobs/<digest>#<bytes at rest>`) as the additional data, in 60 bytes (a 12-byte iv, the key, a 16-byte
+tag). It lies at the end because a stream's digest and length are known only once its last byte went. A blob of `n`
+bytes is therefore `n + 16 × max(1, ⌈n / 1 MiB⌉) + 60` bytes at rest, and a blob at the 64 MiB cap of a whole blob
+1 084 bytes more, which is what an engine's store takes (`MAX_STORED_BYTES`).
 
-A blob that was moved to another digest, another path or another key, cut, reordered or never sealed is
-`ALX_ERR_DECRYPT_FAILED` with `reason: 'key'`, told where the read reaches it: a range that keeps clear of a damaged
-segment reads. Where the keyspace under the wrapper has the [stream members](#the-stream-members), the sealed one
-has them too. A write session seals a segment once the next byte shows it is not the last and lays the key at the
-commit; its `maxBytes` is the keyspace's less what sealing adds. A read asks the keyspace three times: for the
-size, for the key off the end, and for the segments its range lies in and no others. A cipher handed to the engine
-wrapper by hand has `sealBytes` and `openBytes` beside `seal` and `open`; one of text alone is a `TypeError`.
+A blob that does not open is `ALX_ERR_DECRYPT_FAILED` with the blob's `digest` and a `reason`:
+
+| `reason` | What happened |
+| --- | --- |
+| `'key'` | The blob's key does not open here: another key, a blob never sealed, moved to another digest or path, or cut to another length. The length is in what the key is sealed at, so a blob cut to its first segments — a length a sealed blob may have — opens no range and tells no size through a read |
+| `'segment'` | The key opened and segment `segment` does not: its bytes were changed, or it stands where another did. A range that keeps clear of it reads |
+| `'short'`, `'long'` | The keyspace under the wrapper answered fewer bytes than the range asked of it, or more |
+
+A blob that was removed between two asks of a read is `ALX_ERR_BLOB_NOT_FOUND`, as in every keyspace, never a
+failure to decrypt. Where the keyspace under the wrapper has the [stream members](#the-stream-members), the sealed
+one has them too. A write session seals a segment once the next byte shows it is not the last and lays the key at
+the commit; its `maxBytes` is the keyspace's less what sealing adds. A read asks the keyspace twice: for the
+segments its range lies in with the 60 bytes after them — the answer says how long the blob is at rest — and then
+for the key off the end. Where the range lies in the blob's last segment those 60 bytes are the key, and the read
+is one ask: every blob of up to a mebibyte, read whole. `size()` is one ask and opens nothing: it tells the length
+the keyspace says, and fails only for a length no sealed blob has. A cipher handed to the engine wrapper by hand has
+`sealBytes` and `openBytes` beside `seal` and `open`; one of text alone is a `TypeError`.
 
 ## Copying a database between engines
 

@@ -153,46 +153,74 @@ describe('a blob sealed at rest', () => {
     await assert.rejects(capped.size('no digest'), INVALID_ARGUMENT);
   });
 
-  it('should read a range by asking the keyspace under it for the blob’s key and the segments the range lies in, and no others', async () => {
+  it('should read a range in two asks of the keyspace under it — the segments the range lies in, then the blob’s key — and in one where the range lies in the last segment', async () => {
     const { plain } = await opened();
     const bytes = pattern(4 * SEGMENT + 1000, 1);
     const stored = sealedLength(bytes.length);
-    // What the sealed keyspace asks of the one under it.
+    // What the sealed keyspace asks of the one under it, and how many of the readings it opened it still holds.
     const asked = [];
+    const held = { open: 0 };
     // What the keyspace under it may do wrong: answer more than the range asked for — of the segments, or of the
-    // key —, stop short of it, or answer nothing.
+    // key —, stop short of it, or lose the blob between the two asks.
     const hazard = { more: false, less: false, key: false, gone: false };
+    const isKey = (range) => range.end - range.start === SEALED_KEY && range.start === stored - SEALED_KEY;
+    const bent = async function* bent(chunks, range) {
+      const parts = [];
+      for await (const chunk of chunks) parts.push(Buffer.from(chunk));
+      const all = Buffer.concat(parts);
+      // Short: the reading ends before its segments do. Long: a byte past whatever was asked for.
+      const wrong = isKey(range) ? hazard.key : hazard.more;
+      yield new Uint8Array(hazard.less && !isKey(range) ? all.subarray(0, all.length - SEALED_KEY - 1) : all);
+      if (wrong) yield new Uint8Array(1);
+    };
+    // A reading counted while it is open: read to its end, or let go of.
+    const counted = (chunks) => {
+      const iterator = chunks[Symbol.asyncIterator]();
+      let isOpen = true;
+      held.open++;
+      const close = () => {
+        if (isOpen) held.open--;
+        isOpen = false;
+      };
+      return {
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+        async next() {
+          const step = await iterator.next();
+          if (step.done) close();
+          return step;
+        },
+        async return() {
+          close();
+          await iterator.return?.();
+          return { done: true, value: undefined };
+        },
+      };
+    };
     const watched = {
       ...plain,
       read: async (name, range) => {
         asked.push([range.start, range.end]);
-        if (hazard.gone) return null;
+        if (hazard.gone && isKey(range)) return null;
         const reading = await plain.read(name, range);
-        const isKey = range.end - range.start === SEALED_KEY;
-        if (isKey ? !hazard.key : !(hazard.more || hazard.less)) return reading;
-        const chunks = (async function* bent() {
-          let last = null;
-          for await (const chunk of reading.chunks) {
-            if (last !== null) yield last;
-            last = chunk;
-          }
-          // Short: the last chunk never comes. Long: a byte after it.
-          if (!hazard.less) yield last;
-          if (hazard.more || hazard.key) yield new Uint8Array(1);
-        })();
-        return { size: reading.size, chunks };
+        if (reading === null) return null;
+        return { size: reading.size, chunks: counted(bent(reading.chunks, range)) };
       },
     };
     const store = { name: 'watched', open: async () => watched, remove: async () => {} };
     const over = await atRest(store, { key: KEY }).open('/watched');
     const local = await written(over, bytes, { length: bytes.length });
     const sealedSegment = SEGMENT + TAG;
+    const KEY_ASK = [stored - SEALED_KEY, stored];
+    // The segments the range lies in and the bytes of a key after them — the answer says how long the blob is at
+    // rest — and then the key, off the end.
     for (const [start, end, from, to] of [
-      [0, 10, 0, sealedSegment],
-      [SEGMENT - 1, SEGMENT + 1, 0, 2 * sealedSegment],
-      [2 * SEGMENT, 3 * SEGMENT, 2 * sealedSegment, 3 * sealedSegment],
-      [4 * SEGMENT + 990, undefined, 4 * sealedSegment, stored - SEALED_KEY],
-      [undefined, undefined, 0, stored - SEALED_KEY],
+      [0, 10, 0, sealedSegment + SEALED_KEY],
+      [SEGMENT - 1, SEGMENT + 1, 0, 2 * sealedSegment + SEALED_KEY],
+      [2 * SEGMENT, 3 * SEGMENT, 2 * sealedSegment, 3 * sealedSegment + SEALED_KEY],
+      [3 * SEGMENT - 1, undefined, 2 * sealedSegment, undefined],
+      [undefined, undefined, 0, undefined],
     ]) {
       asked.length = 0;
       const reading = await over.read(local, { start, end });
@@ -201,30 +229,76 @@ describe('a blob sealed at rest', () => {
         (await whole(reading)).equals(Buffer.from(bytes.subarray(start ?? 0, end ?? bytes.length))),
         `${start}-${end}`,
       );
-      assert.deepStrictEqual(asked, [
-        [stored - SEALED_KEY, stored],
-        [from, to],
-      ]);
+      assert.deepStrictEqual(asked, [[from, to], KEY_ASK], `${start}-${end}`);
+      assert.strictEqual(held.open, 0, `${start}-${end}: every reading read to its end`);
     }
-    // A range of no bytes reads the key and no segment; a reader that never begins reads none either.
+    // A range in the LAST segment is one ask: the key came after the segment. So is every blob of one segment.
+    for (const [start, end, to] of [
+      [4 * SEGMENT + 990, undefined, undefined],
+      [4 * SEGMENT, bytes.length, 5 * sealedSegment + SEALED_KEY],
+      [bytes.length - 1, bytes.length + 500, 5 * sealedSegment + SEALED_KEY],
+    ]) {
+      asked.length = 0;
+      const reading = await over.read(local, { start, end });
+      assert.strictEqual(reading.size, bytes.length);
+      assert.ok((await whole(reading)).equals(Buffer.from(bytes.subarray(start, end ?? bytes.length))), `${start}`);
+      assert.deepStrictEqual(asked, [[4 * sealedSegment, to]], `${start}-${end}`);
+      assert.strictEqual(held.open, 0);
+    }
+    const small = pattern(70_000, 3);
+    const smallDigest = await written(over, small);
+    const none = await written(over, new Uint8Array(0));
+    for (const [digest, plainBytes, range] of [
+      [smallDigest, small, undefined],
+      [smallDigest, small, { start: 0, end: small.length }],
+      [smallDigest, small.subarray(10, 20), { start: 10, end: 20 }],
+      [none, new Uint8Array(0), undefined],
+    ]) {
+      asked.length = 0;
+      const reading = await over.read(digest, range);
+      assert.ok((await whole(reading)).equals(Buffer.from(plainBytes)));
+      assert.strictEqual(asked.length, 1, 'a blob of one segment: one ask');
+      assert.strictEqual(held.open, 0);
+    }
+    // A range of no bytes asks for none: the size, then the key — which is what holds the size to the blob.
     asked.length = 0;
     assert.strictEqual((await whole(await over.read(local, { start: 5, end: 5 }))).length, 0);
-    assert.deepStrictEqual(asked, [[stored - SEALED_KEY, stored]]);
-    asked.length = 0;
+    assert.deepStrictEqual(asked, [[0, 0], KEY_ASK]);
+    // A reading nobody reads is OPEN: let go of before its first chunk, it lets go of the one under it.
     const unread = await over.read(local);
-    assert.strictEqual(unread.size, bytes.length);
-    assert.deepStrictEqual(asked, [[stored - SEALED_KEY, stored]], 'the segments are asked for when they are read');
-    // A keyspace that answers more than the range, or less, or that the blob left meanwhile: no bytes of the
-    // blob's are made up or silently short — the read fails.
-    for (const what of ['more', 'less', 'key']) {
+    assert.deepStrictEqual([unread.size, held.open], [bytes.length, 1]);
+    await unread.chunks[Symbol.asyncIterator]().return();
+    assert.strictEqual(held.open, 0);
+    // And one left halfway does the same.
+    const reader = (await over.read(local)).chunks[Symbol.asyncIterator]();
+    assert.strictEqual((await reader.next()).value.length, SEGMENT);
+    await reader.return();
+    assert.strictEqual(held.open, 0);
+    // A keyspace that answers more than the range, or less: no bytes of the blob's are made up or silently short —
+    // the read fails, says which, and holds no reading open.
+    for (const [what, reason] of [
+      ['more', 'long'],
+      ['less', 'short'],
+      ['key', 'long'],
+    ]) {
       hazard[what] = true;
-      await assert.rejects(async () => whole(await over.read(local, { start: 0, end: SEGMENT + 5 })), FAILED, what);
+      await assert.rejects(
+        async () => whole(await over.read(local, { start: 0, end: SEGMENT + 5 })),
+        { ...FAILED, reason, digest: local },
+        what,
+      );
       hazard[what] = false;
+      assert.strictEqual(held.open, 0, what);
     }
+    // A blob that went between the two asks was removed under its reader: what every keyspace says of that, and no
+    // failure to decrypt.
     hazard.gone = true;
-    await assert.rejects(over.read(local), FAILED);
+    await assert.rejects(over.read(local), { name: 'SyncomError', code: 'ALX_ERR_BLOB_NOT_FOUND', digest: local });
     hazard.gone = false;
+    assert.strictEqual(held.open, 0);
     assert.ok((await whole(await over.read(local, { start: 7, end: 9 }))).equals(Buffer.from(bytes.subarray(7, 9))));
+    // One that is not there at the first ask is not there.
+    assert.strictEqual(await over.read('c'.repeat(64)), null);
   });
 
   it('should open nothing of a blob that was cut, reordered, moved or sealed under another key — and tell it as ALX_ERR_DECRYPT_FAILED where the read reaches it', async () => {
@@ -237,19 +311,26 @@ describe('a blob sealed at rest', () => {
       await plain.remove(name);
       await plain.put(name, new Uint8Array(raw));
     };
-    const fails = async (name, where = {}) => {
-      await assert.rejects(async () => whole(await sealed.read(name, where)), FAILED);
-      await assert.rejects(sealed.get(name), FAILED);
+    // Neither a stream nor a whole read opens: the same failure, with the blob's name and why.
+    const fails = async (name, where = {}, why = { reason: 'key' }) => {
+      const failure = { ...FAILED, digest: name, ...why };
+      await assert.rejects(async () => whole(await sealed.read(name, where)), failure);
+      await assert.rejects(sealed.get(name), failure);
     };
-    // A byte of the second segment turned: that segment does not open — and a range that keeps clear of it does.
+    // A byte of the second segment turned: that segment does not open — the key did, so the failure names the
+    // segment — and a range that keeps clear of it does.
     const turned = Buffer.from(stored);
     turned[sealedSegment + 10] ^= 1;
     await planted(digest, turned);
-    await fails(digest);
+    await fails(digest, {}, { reason: 'segment', segment: 1 });
     assert.ok(
       (await whole(await sealed.read(digest, { start: 0, end: 100 }))).equals(Buffer.from(bytes.subarray(0, 100))),
     );
-    await assert.rejects(async () => whole(await sealed.read(digest, { start: SEGMENT, end: SEGMENT + 1 })), FAILED);
+    await assert.rejects(async () => whole(await sealed.read(digest, { start: SEGMENT, end: SEGMENT + 1 })), {
+      ...FAILED,
+      reason: 'segment',
+      segment: 1,
+    });
     // Two segments changed places: each is sealed for where it stands.
     const swapped = Buffer.concat([
       stored.subarray(sealedSegment, 2 * sealedSegment),
@@ -257,15 +338,30 @@ describe('a blob sealed at rest', () => {
       stored.subarray(2 * sealedSegment),
     ]);
     await planted(digest, swapped);
-    await fails(digest, { start: 0, end: 10 });
-    // The end cut off — the last segment gone, the key laid after the third: a segment that is not the last does
-    // not open as the last.
+    await fails(digest, { start: 0, end: 10 }, { reason: 'segment', segment: 0 });
+    // The end cut off — the last segment gone, the blob's own key laid after the third. It is as long as a sealed
+    // blob may be, so `size()`, which opens nothing, tells the shorter size; a read tells none and opens no range,
+    // not even one of the segments that are whole: the key is sealed for the length the blob was.
     const cut = Buffer.concat([stored.subarray(0, 3 * sealedSegment), stored.subarray(stored.length - SEALED_KEY)]);
     await planted(digest, cut);
     assert.strictEqual(await sealed.size(digest), 3 * SEGMENT, 'a length a sealed blob may have');
     await fails(digest, { start: 2 * SEGMENT });
-    // A byte short, a blob never sealed, a blob of no bytes: none opens. A size is told from the length alone, so
-    // it fails only for a length no sealed blob has.
+    await fails(digest, { start: 0, end: 10 });
+    await fails(digest, { start: 5, end: 5 });
+    // Cut to nothing — sixteen bytes of anything and the blob's own key: no blob of no bytes.
+    await planted(digest, Buffer.concat([Buffer.alloc(TAG, 0x41), stored.subarray(stored.length - SEALED_KEY)]));
+    assert.strictEqual(await sealed.size(digest), 0);
+    await fails(digest);
+    await fails(digest, { start: 0, end: 0 });
+    // A blob of no bytes is one segment of none, and it is opened: its tag turned, it is no blob.
+    const none = await written(sealed, new Uint8Array(0));
+    assert.strictEqual((await sealed.get(none)).length, 0);
+    const emptied = Buffer.from(await plain.get(none));
+    emptied[0] ^= 0xff;
+    await planted(none, emptied);
+    await fails(none, {}, { reason: 'segment', segment: 0 });
+    // A byte short, a blob never sealed, a blob of no bytes at rest: none opens. A size is told from the length
+    // alone, so it fails only for a length no sealed blob has.
     for (const raw of [stored.subarray(0, stored.length - 1), bytes.subarray(0, 1000), new Uint8Array(0)]) {
       await planted(digest, raw);
       await fails(digest);
@@ -293,9 +389,11 @@ describe('a blob sealed at rest', () => {
     const other = (await atRest(inner, { key: OTHER }).open(path, { logger: null })).blobs;
     await assert.rejects(async () => whole(await other.read(digest)), FAILED);
     await assert.rejects(other.get(digest), FAILED);
-    // The failure names the place, never the key.
+    // The failure names the place and the blob, never the key.
     await assert.rejects(other.get(digest), (error) => {
       assert.strictEqual(error.path, `${path.length}:${path}/blobs/${digest}`);
+      assert.strictEqual(error.digest, digest);
+      assert.ok(!error.message.includes('#'), 'the place, not what the key is sealed at');
       return true;
     });
   });
@@ -490,11 +588,20 @@ describe('a blob sealed at rest', () => {
     assert.deepStrictEqual(
       fake.sent.map(({ command, input }) => [command, input.Range]),
       [
-        ['HeadObjectCommand', undefined],
+        ['GetObjectCommand', `bytes=${2 * (SEGMENT + TAG)}-${3 * (SEGMENT + TAG) + SEALED_KEY - 1}`],
         ['GetObjectCommand', `bytes=${stored - SEALED_KEY}-${stored - 1}`],
-        ['GetObjectCommand', `bytes=${2 * (SEGMENT + TAG)}-${3 * (SEGMENT + TAG) - 1}`],
       ],
-      'the size, the key, one segment',
+      'one segment and the bytes of a key after it — the answer says the size — then the key',
     );
+    // A blob of one segment, read whole: ONE request, and its body read to the end (a connection given back).
+    const small = pattern(40_000, 8);
+    const smallDigest = await written(blobs, small);
+    fake.sent.length = 0;
+    assert.deepStrictEqual(await readOf(await blobs.read(smallDigest)), [...small]);
+    assert.deepStrictEqual(
+      fake.sent.map(({ command, input }) => [command, input.Range]),
+      [['GetObjectCommand', undefined]],
+    );
+    assert.deepStrictEqual(fake.bodies, { opened: 3, ended: 3, released: 0 }, 'no connection closed under a read');
   });
 });

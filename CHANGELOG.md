@@ -57,6 +57,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A blob sealed at rest binds its length to its key (code review №8, S-6).** The key of a sealed blob is
+  sealed at `<n>:<path>/blobs/<digest>#<bytes at rest>`, where it was the place alone. A blob sealed by an earlier
+  build does not open (`ALX_ERR_DECRYPT_FAILED`, `reason: 'key'`): the format's number stays 1, nothing is
+  published, and a development database whose blobs are sealed is deleted, not migrated. A failure to open a blob
+  says more than `key` now (below), and a sealed keyspace's `read()` of a blob that is not there answers `null`
+  from its first ask, as `size()` did.
 - **`uploads` is a kv namespace of a database (code review №8, SC-2).** `KV_NAMESPACES` names it: `copyEngine`
   copies it, the files engine keeps it as a directory and `engine.remove(path)` sweeps it. `uploads.json` of the
   root namespace is read no more, and `MAX_UPLOADS` is gone.
@@ -1480,6 +1486,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A sealed attachment is read in two asks of its store, and a small one in one (code review №8, P-3).** A
+  stream read of a blob sealed at rest asked the keyspace under it three times — the size, the key off the end,
+  the segments — where a plain blob takes one: over a bucket a `HeadObject` and two `GetObject`s for every
+  attachment shown. It asks for the segments the range lies in with the 60 bytes after them, whose answer says how
+  long the blob is at rest, and then for the key; where the range lies in the blob's last segment — every
+  attachment of up to a mebibyte, read whole — those 60 bytes are the key, and the read is one request. The first
+  reading is let go of on every way out, and read to its end where its segments were, so no connection is closed
+  under a read. Budgets, by measure, for this and the two entries of S-6 and M-4: `/encryption` 13.85 → 14.65 KB
+  (14.619 measured, 814 B of it), `/all` 204.7 → 205.4 (205.382, 712 B), and — `gone` moved to the bounds every
+  keyspace shares — `/sync` 47.8 → 47.85 (47.829, 66 B), `/attachments` 11.5 → 11.55 (11.502, 58 B).
 - **A peer is sent three uploads at once, the smaller first (code review №8, SC-4).** Uploads went one at a time
   a peer, in the order noted: a kilobyte landed only once the 512 MiB noted before it had, and every attachment
   cost its two round trips alone on the link. A pass asks this node's store the size of what may go, and sends
@@ -2143,6 +2159,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A blob removed under its reader is `ALX_ERR_BLOB_NOT_FOUND` in a sealed keyspace too, and a blob that does not
+  open says why (code review №8, M-4).** A blob a sweep took between the asks of a sealed read was
+  `ALX_ERR_DECRYPT_FAILED` with `reason: 'key'` — a wrong key, to whoever read the error — where every other
+  keyspace says the blob is gone (`gone(digest)`, src/blobs/bounds.js; the stream suite holds each keyspace to it).
+  And a changed segment, a store that answered short and another key were one error with no digest: the failure
+  carries `digest` now, and `reason` is `'key'` (the key does not open here: another key, never sealed, moved,
+  cut), `'segment'` with `segment` (the key opened, that segment did not), or `'short'`/`'long'` (the store
+  answered fewer or more bytes than the range).
 - **A node asks one peer for six blobs at a time, and a peer that says to wait is no peer without the blob (code
   review №8, SC-5).** A fetch bounded nothing: an application that read four hundred attachments at once made four
   hundred `syncom/blob` calls together, and past the streams one connection carries (wrpc: 256) the transport's 429
@@ -3265,6 +3289,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A sealed blob cut to another length opens nothing (code review №8, S-6).** A read tells a blob's size and
+  opens a range without reading its last segment, and the size came from the length at rest, which nothing
+  authenticated: somebody who could write the store — not the key — cut a blob to its first segments and laid its
+  own key after them, and a read told the shorter size and opened what was left; `16 bytes ‖ the blob's own key`
+  read as a true blob of no bytes. A register's length and the digest caught both above the keyspace; a reader of
+  the keyspace alone caught neither. The length at rest is in what the key is sealed at now, a blob of no bytes
+  has its one segment opened, and `get()` opens every segment.
 - **A signed URL no longer reaches the log through a fetch's error (code review №8, O-4, O-5).** A direct
   transfer that failed was logged (`sync.direct.failed`) with the whole error, whose `cause` is what the
   platform's `fetch` threw — and a fetch that names the URL it could not reach (a browser's, many an application's

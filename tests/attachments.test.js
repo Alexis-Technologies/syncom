@@ -1536,11 +1536,11 @@ describe('Attachments', () => {
     const entry = await db.attachments.put(id, 'secret.txt', bytesOf('top secret'));
     same((await db.attachments.get(id, 'secret.txt')).bytes, bytesOf('top secret'));
     // What the inner engine holds is the blob sealed under a key of its own — a segment and its tag — and that key
-    // after it, sealed by the cipher at the blob's place.
+    // after it, sealed by the cipher at the blob's place and its length at rest.
     const raw = await (await inner.open('rest')).blobs.get(entry.digest);
     assert.strictEqual(raw.length, 10 + 16 + 60);
     assert.ok(!Buffer.from(raw).includes('top secret'));
-    assert.ok(Buffer.from(raw.subarray(26, 54)).equals(await markOf(`4:rest/blobs/${entry.digest}`)));
+    assert.ok(Buffer.from(raw.subarray(26, 54)).equals(await markOf(`4:rest/blobs/${entry.digest}#86`)));
     // A copy to another engine carries the blobs as they are stored.
     await db.close();
     const target = syncom.memoryEngine();

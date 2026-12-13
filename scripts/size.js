@@ -736,7 +736,10 @@ const ENTRIES = [
   // 204.7 with a turn per peer for a blob's fetches — six at once, first come first served — and 429/503 read as
   // WAIT, never as a blob nobody holds (code review №8, SC-5; 2026-12-13) (204.687 KB measured, 311 B of it). 204.7,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 204.7 },
+  // 205.4 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a reading
+  // held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review №8, S-6,
+  // M-4, P-3; 2026-12-13) (205.382 KB measured, 712 B of it). 205.4, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 205.4 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -875,7 +878,10 @@ const ENTRIES = [
     // for a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name
     // its parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (13.817 KB measured, 72 B of it). 13.85, raised by
     // measure.
-    budget: 13.85,
+    // 14.65 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a
+    // reading held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review
+    // №8, S-6, M-4, P-3; 2026-12-13) (14.619 KB measured, 814 B of it). 14.65, raised by measure.
+    budget: 14.65,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1055,7 +1061,10 @@ const ENTRIES = [
   // 47.8 with a turn per peer for a blob's fetches — six at once, first come first served — and 429/503 read as WAIT,
   // never as a blob nobody holds (code review №8, SC-5; 2026-12-13) (47.765 KB measured, 312 B of it). 47.8, raised
   // by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 47.8 },
+  // 47.85 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a reading
+  // held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review №8, S-6,
+  // M-4, P-3; 2026-12-13) (47.829 KB measured, 66 B of it). 47.85, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 47.85 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1330,7 +1339,10 @@ const ENTRIES = [
     // 11.5 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
     // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (11.482 KB measured, 358 B of it).
     // 11.5, raised by measure.
-    budget: 11.5,
+    // 11.55 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a
+    // reading held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review
+    // №8, S-6, M-4, P-3; 2026-12-13) (11.502 KB measured, 58 B of it). 11.55, raised by measure.
+    budget: 11.55,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
