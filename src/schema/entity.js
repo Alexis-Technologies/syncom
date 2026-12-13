@@ -7,7 +7,7 @@
 // are the plugin's (src/schema/define.js); the core only applies them. The
 // core's side of the schema, so it lives with the schema: commit.js and
 // database.js require it without the plugin, the lens with it. Requires
-// shape.js and paths.js only: it ships to the browser.
+// shape.js, paths.js and argument-errors.js only: it ships to the browser.
 
 const { deepEqual } = require('../shape.js');
 const { valueAt, ancestorsOf } = require('../paths.js');

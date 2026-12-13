@@ -29,8 +29,9 @@
 // The length is no cap: a register may name more than this node reads whole
 // or its store takes, and says so where the bytes are asked for.
 // Requires errors.js, blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js,
-// streams.js, symbols.js, crypto/digest.js, telemetry/writer.js only: the id is
-// checked where it enters the core (`get`, `update`, `unset`), as every id is.
+// streams.js, symbols.js, crypto/digest.js, telemetry/writer.js and blobs/response.js
+// only: the id is checked where it enters the core (`get`, `update`, `unset`), as
+// every id is.
 
 const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { isDigest, checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');

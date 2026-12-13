@@ -5,7 +5,7 @@
 // refusals told (`announceRefused`, `refuseOps`), the unit's options checked (`normalizeAllow`, `normalizeLimits`),
 // the push limits (`limit`), the scopes a read may cover (`grant`), the proof of the key (`challengeOf`,
 // `proveMessage`, the `prove` procedure), and the sessions a revoke reaches (`remember`, `joinRooms`,
-// `handPresence`). Requires hooks.js, scope.js, symbols.js only.
+// `handPresence`). Requires hooks.js, scope.js, symbols.js, protocol.js and argument-errors.js only.
 
 const { notify } = require('../hooks.js');
 const { proveMessage } = require('./protocol.js');

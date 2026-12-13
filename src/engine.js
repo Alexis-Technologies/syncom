@@ -1,8 +1,9 @@
 'use strict';
 
 // The storage engine contract — what a database stores its bytes through.
-// No requires on purpose: this file is reached from the browser bundle, and
-// scripts/size.js fails on any import that is not a relative file.
+// No requires beyond ./argument-errors.js, on purpose: this file is reached
+// from the browser bundle, and scripts/size.js fails on any import that is not
+// a relative file.
 //
 // An engine is a factory of databases, one object shared by every database
 // that opens through it: `engine.open(path, options)` resolves to an

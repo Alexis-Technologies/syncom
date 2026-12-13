@@ -5,7 +5,8 @@
 // Myers, "An O(ND) Difference Algorithm and Its Variations", 1986) over
 // UTF-16 code units — the units `splice()` counts — after the common prefix
 // and suffix are set aside, which is most of a keystroke's diff. Written
-// from the paper; no requires, so it ships to the browser as it is.
+// from the paper; no requires beyond ../argument-errors.js, so it ships to the
+// browser as it is.
 //
 // The result is a list of hunks `[index, count, text]` in the BEFORE
 // string's coordinates, last first, so applying them one after another

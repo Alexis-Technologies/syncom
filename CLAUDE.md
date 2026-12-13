@@ -118,8 +118,8 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
   `RecordData` is the type wherever the schema says no more. A reader of a record takes `R` (`get<R>`, `record<R>`)
   rather than returning `unknown`; a new one does the same.
 - **`tests/package/docs-paths.test.js` guards the guides.** Every `src/…` path CLAUDE.md, CONTRIBUTING.md or a
-  comment in `src/` names exists, and every "no requires" / "requires X only" of a layout line above is what the
-  file requires — move a file or add a require and the line moves with it.
+  comment in `src/` names exists, and every "no requires" / "requires X only" of a layout line above AND of a
+  module's own header is what the file requires — move a file or add a require and both lines move with it.
 - **`tests/package/consistency.test.js` guards the metadata.** If it goes red after you add an entry point, update
   `exports`, `files`, the `browser` map, `scripts/size.js` `ENTRIES` and the docs keywords — the test is right.
 - **These notes never ship.** `src/` is published whole, and a CLAUDE.md lives in almost every folder of it:

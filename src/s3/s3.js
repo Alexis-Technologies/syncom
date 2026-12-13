@@ -27,7 +27,7 @@
 // keyspace has `presign` (./presign.js): URLs a peer may PUT a blob to and GET one from, the bytes never passing
 // through this node. Without one it has none, and nothing here signs.
 // No key and no blob is checked here: the wrapper is the door of whatever store it is given (src/blobs/engine.js).
-// Requires store.js, session.js, presign.js, failure.js, door.js and argument-errors.js only.
+// Requires store.js, session.js, presign.js, failure.js, door.js, argument-errors.js and publication.js only.
 
 const { keyspaceOf, uploadsOf, publishedOf, bytesOf, chunksOver, NO_CHUNKS } = require('./store.js');
 const { COLLECT_AFTER, COMMIT_WITHIN, BINARY, timeOf, isNoSuchUpload, sessionOf } = require('./session.js');

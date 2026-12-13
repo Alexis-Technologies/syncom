@@ -19,8 +19,8 @@
 // document a handle writes carries the lease's generation (`gen`): a put or
 // a removal never reaches a document of a newer lease (the fence). Nothing
 // here opens or closes a connection: the client is the caller's. The subpath
-// also exports `mongoSharedLog` (./shared-log.js). Requires engine.js,
-// errors.js and shared-log.js only.
+// also exports `mongoSharedLog` (./shared-log.js). Requires engine.js, errors.js, shared-log.js, blobs/chunked.js and
+// random.js only.
 //
 //   collection  _id (the key as JSON)   fields beside it
 //   kv          [p, ns, key]            p, ns, key, v, gen — the small named texts (node.json, schema.json, the keys, the lock…)

@@ -18,7 +18,8 @@
 // a probe (`assumed` undefined) is the document read back, nothing written.
 // With `lookback` ms a pull run starts that far before its checkpoint — a
 // document a writer with a slower clock stamped behind it is pulled after
-// all (lookback.js). Requires lookback.js and errors.js only.
+// all (lookback.js). Requires lookback.js, errors.js and argument-errors.js
+// only.
 
 const { checkLookback, lookbackPull } = require('./lookback.js');
 const { ArgumentError } = require('../argument-errors.js');

@@ -28,8 +28,9 @@
 // what this port opened or what `allow` lists, and an answer that does not
 // clone crosses as an error. A port that closes, a worker that exits, fails
 // every call waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE`; so does a
-// call past `timeout`. Requires engine.js, shape.js and errors.js only — the
-// port is the platform's (worker_threads, a browser's MessageChannel).
+// call past `timeout`. Requires engine.js, shape.js, errors.js, blobs/door.js,
+// write-set.js and wire-error.js only — the port is the platform's (worker_threads,
+// a browser's MessageChannel).
 
 const { checkEngine, checkEngineDb, capabilitiesOf, isKvKey, isKvNamespace } = require('../engine.js');
 const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');

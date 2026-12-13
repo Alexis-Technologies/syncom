@@ -18,7 +18,8 @@
 // change costs one copy, not one per row, and a subscriber may tell a row
 // that moved by its identity. `count` mode keeps the matching ids alone and
 // emits the number when it moves. One listener of the catalog, however many
-// subscribers. Requires shape.js and errors.js only: it ships to the browser.
+// subscribers. Requires shape.js, errors.js and argument-errors.js only: it
+// ships to the browser.
 
 const { deepEqual } = require('../shape.js');
 const { ArgumentError } = require('../argument-errors.js');

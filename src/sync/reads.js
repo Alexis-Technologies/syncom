@@ -4,8 +4,8 @@
 // scopes, never a sealed record) and `blob` (an attachment's bytes, served to a peer that names a record in its
 // scopes holding the digest) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a
 // thin client's call carries as its hello is taken as a hello is and left on the client no longer than the call
-// (`greeted`, `ungreet`). Requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js,
-// blobs/door.js only.
+// (`greeted`, `ungreet`). Requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js,
+// chunks.js, blobs/door.js, blobs/response.js, blobs/stream.js and argument-errors.js only.
 
 const { coded, refuseCall, peerOf, grant } = require('./rules.js');
 const { ATTACHMENTS_FIELD } = require('./protocol.js');

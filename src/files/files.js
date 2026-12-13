@@ -8,8 +8,8 @@
 // name laid down as a file of its own (`fileName` below: a capital marked); the op log keeps its journals and segments
 // under `log/` (src/files/journal.js). `createDatabase({ fsi })` opens through
 // this engine, so node:fs, OPFS, the IndexedDB file store, memory, `layered`
-// and `atRest` keep working as they are. Requires backend.js, engine.js,
-// layout.js, write-set.js, shape.js, errors.js and journal.js only.
+// and `atRest` keep working as they are. Requires backend.js, engine.js, layout.js, write-set.js, shape.js, errors.js,
+// journal.js, blobs/door.js and crypto/pem.js only.
 
 const { checkFsi, withSync } = require('../backend.js');
 const { capabilitiesOf, checkKvKey, isKvKey, isKvNamespace, unreadableRecord } = require('../engine.js');

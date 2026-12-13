@@ -3,7 +3,8 @@
 // `dropDatabase(path, { engine | fsi })`: a CLOSED database taken away — every store of it removed from the engine
 // under its lock (or the engine's lease), so nothing opens the directory meanwhile; a directory that holds no
 // `node.json` but holds anything else is not ours to empty (a TypeError), one that holds nothing is nothing to do.
-// `Database#drop()` closes and comes here. Requires engine.js, files/files.js, backend.js, fsi.js, lock.js only.
+// `Database#drop()` closes and comes here. Requires engine.js, files/files.js, backend.js, fsi.js, lock.js and
+// argument-errors.js only.
 
 const { checkEngine, checkEngineDb, kvNamespace } = require('./engine.js');
 const { filesEngine } = require('./files/files.js');

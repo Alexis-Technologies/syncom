@@ -8,7 +8,8 @@
 // writes it in place (a 412 the conflict) or, where no file is known, makes
 // it with `@microsoft.graph.conflictBehavior=fail` (a 409 the conflict: a
 // file another device made first) — a simple upload, so a collection file
-// stays under Graph's 4 MB. Requires jsonfile.js and errors.js only.
+// stays under Graph's 4 MB. Requires jsonfile.js, errors.js and
+// argument-errors.js only.
 
 const { jsonFile, requester } = require('./jsonfile.js');
 const { ArgumentError } = require('../argument-errors.js');

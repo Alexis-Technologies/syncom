@@ -44,7 +44,7 @@
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
 // Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js,
-// hooks.js only.
+// hooks.js and random.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE } = require('./protocol.js');

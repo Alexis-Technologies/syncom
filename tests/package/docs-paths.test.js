@@ -85,11 +85,22 @@ describe('docs paths', () => {
   });
 
   // A module's header says what it requires — "Requires a.js, b.js and c.js only", "No requires beyond ../a.js and
-  // ./b.js", "No requires" — and the file does: a require added without its word in the header is caught here, as a
-  // layout line's is above. A clause that names no file ("no requires beyond the core's") is prose, not checked.
+  // ./b.js", "no requires" — and the file does: a require added without its word in the header is caught here, as a
+  // layout line's is above. A clause runs over the dots of its file names and of a relative path (`a.js`, `./a.js`,
+  // `../b/c.js`: a dot with a letter, a slash or a dot behind it) and ends where its sentence does — at the first
+  // `only` or `alone`, at a `;`, at a full stop. (The pattern once stopped at ANY dot — and every file name has
+  // one — so it read the clauses that name a single file and passed over every clause that names two or more,
+  // and every "no requires beyond a.js": 47 headers read of 108, and 35 requires no header named.) "No requires" is
+  // a claim wherever a header says it. A clause that names no file ("no requires beyond the core's") is prose, not
+  // checked.
   it('should require of a module what its header says it requires', () => {
     const wrong = [];
     let checked = 0;
+    // The clauses that name two files or more: what a pattern that stops at a file name's dot would never read.
+    let several = 0;
+    const DOT = String.raw`\.(?=[A-Za-z./])`;
+    const ONLY = new RegExp(String.raw`\b[Rr]equires ((?:[^.;]|${DOT})*?\.js(?:[^.;]|${DOT})*?) (?:only|alone)\b`);
+    const NONE = new RegExp(String.raw`\b[Nn]o requires\b(?: beyond ((?:[^.;:]|${DOT})*))?`);
     const walk = (dir) => {
       for (const name of readdirSync(dir)) {
         const full = path.join(dir, name);
@@ -105,8 +116,8 @@ describe('docs paths', () => {
         else if (header.length > 0 || lines[i].trim() !== '') break;
       }
       const text = header.join(' ');
-      const only = text.match(/\bRequires ([^.;]*?\.js[^.;]*?) (?:only|alone)\b/);
-      const beyond = text.match(/(?:^|[.;:—] )[Nn]o requires(?: beyond ([^.;:]*))?(?=[.;:]|$)/);
+      const only = text.match(ONLY);
+      const beyond = text.match(NONE);
       let listed = null;
       if (only !== null) listed = only[1];
       else if (beyond !== null && (beyond[1] === undefined || /\.js/.test(beyond[1]))) listed = beyond[1] ?? '';
@@ -114,6 +125,7 @@ describe('docs paths', () => {
       checked++;
       const names = new Set();
       for (const match of listed.matchAll(/([a-z0-9-]+)\.js/g)) names.add(match[1]);
+      if (names.size >= 2) several++;
       for (const match of readFileSync(full, 'utf8').matchAll(/require\('(\.[^']+)'\)/g)) {
         const required = path.basename(match[1], '.js');
         if (!names.has(required)) {
@@ -123,7 +135,11 @@ describe('docs paths', () => {
       }
     };
     walk(path.join(ROOT, 'src'));
-    assert.ok(checked >= 20, `${checked} headers checked`);
+    // Close under what the headers of src/ say today (108, 53 of them naming several files): a pattern that reads
+    // fewer is a pattern that broke, and it would pass every header it no longer reads. Said first: what a broken
+    // pattern finds wrong is noise.
+    assert.ok(checked >= 100, `${checked} headers checked`);
+    assert.ok(several >= 50, `${several} headers that name several files checked`);
     assert.deepStrictEqual(wrong, []);
   });
 

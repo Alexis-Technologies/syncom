@@ -83,6 +83,12 @@ beside it (garbage not yet collected is among them), never the proof.
 Coverage thresholds (95/95/90/95) are enforced in CI. They currently pass with
 headroom; do not lower them to land a change.
 
+A test that FAILS with a long message may not come back from `node --test --test-force-exit`: seen on Node.js
+24.14.1 (2026-12-13) with `tests/package/docs-paths.test.js` failing on 35 lines after another test of its file had
+passed — the runner's own process at 100% CPU, its child gone, nothing printed, four runs of four. The same file run
+in one process (`node tests/package/docs-paths.test.js`, with `--test-name-pattern` for one test) answers at once,
+so read a failure that way when the runner says nothing; the gates keep both flags.
+
 `INVARIANTS.md` names, for every guarantee (an id `PREFIX-n`, the prefix from the
 prefix registry at its top), the tests that hold it; `tests/package/invariants.test.js` fails when an
 id names no test, a named title is gone, a prefix is not in the registry or a row is out of
