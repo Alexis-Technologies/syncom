@@ -46,6 +46,14 @@ const MAX_RETRY_BACKOFF = 60_000;
 // one at a time from there on.
 const UPLOADS_AT_ONCE = 3;
 const HOST_BUSY = 503;
+// How many blobs are asked of one peer at once (`syncom/blob` and the bytes that follow): the rest wait their turn,
+// first come first served. A gallery that reads four hundred attachments made four hundred calls together, and past
+// what a connection carries of streams (wrpc: 256) the transport's refusal read as "no peer holds it".
+const FETCHES_AT_ONCE = 6;
+// A peer that cannot serve NOW — the transport's or the host's rate (429), a host that carries as many as it may, is
+// closing, or whose store failed (503): no word on the blob. How often one peer is asked again for one blob.
+const WAIT = new Set([429, HOST_BUSY]);
+const MAX_ASKS = 4;
 const bySize = (a, b) => a.size - b.size;
 const NOOP = () => {};
 
@@ -96,6 +104,8 @@ class BlobTransfers {
   #uploads;
   // The blobs being fetched into this node's store, by digest: whoever asks for one meanwhile waits for it.
   #fetching = new Map();
+  // By peer: the turns of its asks for a blob (`#askPeer`).
+  #turns = new WeakMap();
   // `sync.direct` (./direct.js): whether this node asks a host for a URL in place of the bytes; null: never.
   #direct = null;
 
@@ -149,6 +159,8 @@ class BlobTransfers {
     peer.owedAt = 0;
     // And what the last host carried for this node at once is asked of this one anew.
     peer.slots = UPLOADS_AT_ONCE;
+    const turns = this.#turns.get(peer);
+    if (turns !== undefined) turns.most = FETCHES_AT_ONCE;
   }
 
   /**
@@ -586,6 +598,65 @@ class BlobTransfers {
     }
   }
 
+  // The turns of a peer: how many blobs are asked of it now, how many may be, and who waits (first come, first
+  // served).
+  #turnsOf(peer) {
+    let turns = this.#turns.get(peer);
+    if (turns === undefined) this.#turns.set(peer, (turns = { open: 0, most: FETCHES_AT_ONCE, queue: [] }));
+    return turns;
+  }
+
+  // A turn given back: handed to whoever waits first, unless the peer carries fewer now than are in flight.
+  #passOn(turns) {
+    if (turns.queue.length > 0 && turns.open <= turns.most) turns.queue.shift()();
+    else turns.open--;
+  }
+
+  // One peer asked for a blob, in its turn. `{ done }` is the fetch's answer; `{ next, isBusy }` why this peer's was
+  // none — `isBusy` where it said WAIT, which is no word on the blob. A URL that did not give the bytes is this peer
+  // asked once more, for the bytes themselves. Told it is FULL (429, 503 `BUSY`) while other asks of this node's are in
+  // flight to it, the peer carries fewer at once than it was sent: one fewer from here on (until its next hello), and
+  // this one asked again in its turn — MAX_ASKS times at most; told so when asked alone, it is the next peer's turn.
+  async #askPeer(peer, args, digest, take) {
+    const turns = this.#turnsOf(peer);
+    let isDirect = this.#direct !== null && this.#direct.get && peer.direct;
+    for (let asks = 1; ; asks++) {
+      if (turns.open < turns.most) turns.open++;
+      else await new Promise((resolve) => void turns.queue.push(resolve));
+      let cause = null;
+      let inFlight = 0;
+      try {
+        if (!peer.connected || peer.link === null) return { next: null, isBusy: false };
+        let answer = null;
+        let isAnswered = true;
+        try {
+          answer = await peer.link.call('syncom/blob', isDirect ? { ...args, direct: true } : args);
+        } catch (error) {
+          cause = error;
+          isAnswered = false;
+        }
+        if (isAnswered) {
+          const taken = await take(peer, answer, isDirect);
+          if (taken.done !== undefined) return taken;
+          cause = taken.next;
+        }
+        inFlight = turns.open;
+      } finally {
+        this.#passOn(turns);
+      }
+      if (isDirect && cause?.code === 'ALX_ERR_DIRECT_FAILED') {
+        isDirect = false;
+        this.#noDirect(peer, digest, cause, 'download');
+        continue;
+      }
+      const isBusy = WAIT.has(cause?.code);
+      // Only a peer that is FULL is asked again: one that is closing, or whose store failed, gains nothing by it.
+      const isFull = isBusy && (cause.code !== HOST_BUSY || cause.reason === 'BUSY');
+      if (!isFull || inFlight === 1 || asks >= MAX_ASKS) return { next: cause, isBusy };
+      turns.most = Math.max(1, Math.min(turns.most, inFlight - 1));
+    }
+  }
+
   // Every connected peer asked in turn for a blob (`syncom/blob`), until `take(peer, answer)` made something of an
   // answer: `{ done }` is the fetch's own answer, `{ next }` why this peer's was no good — the next one is asked. A
   // peer that does not answer (404: not there; 403: not served; 413: no stream on this link for a blob that needs
@@ -593,7 +664,8 @@ class BlobTransfers {
   // (`{ next }` with `ALX_ERR_BLOB_TOO_LARGE`: its word ended the fetch for every peer once, an honest one behind it
   // never asked), which is what the fetch throws where nobody served the blob. What `take` THROWS ends the fetch:
   // this node's own trouble, which no other peer mends. None: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`, `cause`
-  // the last reason).
+  // the last reason, `busy` how many of them said to WAIT — 429, 503: no word on the blob, and counted `busy`, not
+  // `missing`: a host that refused a four-hundredth stream read as a blob nobody held).
   async #askForBlob(label, digest, { id, name }, take) {
     if (!isDigest(digest)) throw new ArgumentError(`${label}() takes a digest: SHA-256 as hex`);
     const isNamed = typeof id === 'string' && typeof name === 'string';
@@ -604,6 +676,7 @@ class BlobTransfers {
     // default); by digest alone only a host with allow.blob 'any' answers.
     const args = isNamed ? { digest, id, name } : { digest };
     let asked = 0;
+    let busy = 0;
     let cause = null;
     // The first peer that said the blob is larger than this node takes: what the fetch says where none served it.
     let tooLarge = null;
@@ -613,41 +686,28 @@ class BlobTransfers {
       if (ending.aborted) break;
       if (!peer.connected || peer.link === null) continue;
       asked++;
-      // A URL is asked for where this node asks for them and the peer's last one did not fail; one that does not
-      // give the bytes is this peer asked once more, for the bytes themselves.
-      let isDirect = this.#direct !== null && this.#direct.get && peer.direct;
-      for (;;) {
-        let answer = null;
-        try {
-          answer = await peer.link.call('syncom/blob', isDirect ? { ...args, direct: true } : args);
-        } catch (error) {
-          cause = error;
-          break;
-        }
-        const taken = await take(peer, answer, isDirect);
-        if (taken.done !== undefined) return taken.done;
-        cause = taken.next;
-        if (cause?.code === 'ALX_ERR_BLOB_TOO_LARGE') tooLarge ??= cause;
-        if (!isDirect || cause?.code !== 'ALX_ERR_DIRECT_FAILED') break;
-        isDirect = false;
-        this.#noDirect(peer, digest, cause, 'download');
-      }
+      const taken = await this.#askPeer(peer, args, digest, take);
+      if (taken.done !== undefined) return taken.done;
+      cause = taken.next;
+      if (taken.isBusy) busy++;
+      if (cause?.code === 'ALX_ERR_BLOB_TOO_LARGE') tooLarge ??= cause;
     }
     // The node stopped under the fetch: its reason is the fetch's — no peer lacked the blob.
     if (ending.aborted) throw ending.reason;
     // A size is a peer's word: one that named more than this node takes was passed like any other that did not serve
     // the blob, and its word stands only where nobody served it.
     if (tooLarge !== null) throw tooLarge;
-    this.#otel.recordBlob('fetched', 'missing', 0);
-    const fields = { digest, asked, cause };
+    this.#otel.recordBlob('fetched', busy > 0 ? 'busy' : 'missing', 0);
+    const fields = { digest, asked, busy, cause };
     if (isNamed) {
       fields.id = id;
       fields.attachment = name;
     }
-    throw new SyncomError(`No connected peer holds blob ${digest} (${asked} asked)`, {
-      code: 'ALX_ERR_BLOB_NOT_FOUND',
-      ...fields,
-    });
+    const message =
+      busy > 0
+        ? `No connected peer served blob ${digest} now (${asked} asked, ${busy} said to wait)`
+        : `No connected peer holds blob ${digest} (${asked} asked)`;
+    throw new SyncomError(message, { code: 'ALX_ERR_BLOB_NOT_FOUND', ...fields });
   }
 
   // A URL this peer answered that did not give or take the bytes: said, and no URL asked of it until its next hello

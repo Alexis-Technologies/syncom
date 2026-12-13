@@ -405,9 +405,10 @@ export interface SyncManager {
    * A blob fetched from the connected peers INTO this node's blobs store, by digest (`syncom/blob`): over a binary
    * stream its pieces are counted, hashed and written into a session of the store as they come — neither end holds
    * it — and committed only if they are the digest's. Resolves to its bytes and the url of the peer they came from.
-   * Whoever asks for a digest while it is being fetched waits for that one transfer. `ALX_ERR_BLOB_NOT_FOUND` where
-   * no peer holds it, `ALX_ERR_BLOB_TOO_LARGE` past what the store takes, `ALX_ERR_BLOBS_UNSUPPORTED` on a node whose
-   * engine keeps no blobs.
+   * Whoever asks for a digest while it is being fetched waits for that one transfer, and one peer is asked for six
+   * blobs at a time: the rest wait their turn. `ALX_ERR_BLOB_NOT_FOUND` where no peer holds it — or none served it
+   * now: `busy` on the error counts the peers that said to wait (429, 503) — `ALX_ERR_BLOB_TOO_LARGE` past what the
+   * store takes, `ALX_ERR_BLOBS_UNSUPPORTED` on a node whose engine keeps no blobs.
    */
   fetchBlob(digest: string, named?: { id: string; name: string }): Promise<{ size: number; via: string }>;
   /**

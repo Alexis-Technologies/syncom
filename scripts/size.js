@@ -733,7 +733,10 @@ const ENTRIES = [
   // 204.4 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it
   // serves, a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code
   // review №8, R-9; 2026-12-13) (204.383 KB measured, 546 B of it). 204.4, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 204.4 },
+  // 204.7 with a turn per peer for a blob's fetches — six at once, first come first served — and 429/503 read as
+  // WAIT, never as a blob nobody holds (code review №8, SC-5; 2026-12-13) (204.687 KB measured, 311 B of it). 204.7,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 204.7 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1049,7 +1052,10 @@ const ENTRIES = [
   // 47.5 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it serves,
   // a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code review
   // №8, R-9; 2026-12-13) (47.460 KB measured, 529 B of it). 47.5, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 47.5 },
+  // 47.8 with a turn per peer for a blob's fetches — six at once, first come first served — and 429/503 read as WAIT,
+  // never as a blob nobody holds (code review №8, SC-5; 2026-12-13) (47.765 KB measured, 312 B of it). 47.8, raised
+  // by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 47.8 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

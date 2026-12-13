@@ -2143,6 +2143,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A node asks one peer for six blobs at a time, and a peer that says to wait is no peer without the blob (code
+  review №8, SC-5).** A fetch bounded nothing: an application that read four hundred attachments at once made four
+  hundred `syncom/blob` calls together, and past the streams one connection carries (wrpc: 256) the transport's 429
+  read as `ALX_ERR_BLOB_NOT_FOUND` — "no connected peer holds" a blob the host held, counted `missing`. The asks of
+  one peer take turns now, six at a time, first come first served. A 429 or a 503 is no word on the blob: told so
+  while other asks of this node are in flight, the node asks again in its turn (four times at most) and sends that
+  peer fewer at once until it is greeted anew; told so when asked alone, it passes the peer, and the error says how
+  many told it to wait (`busy`, beside `asked` and `cause`), counted `fetched/busy`. Budgets, by measure: `/sync`
+  47.5 → 47.8 KB (47.765 measured, 312 B of it), `/all` 204.4 → 204.7 (204.687, 311 B).
 - **A follower tab opens one handle of the engine for its puts (code review №8, R-12).** The handle a follower
   writes its attachments' bytes through was kept only once it was open, so the first two puts of a tab that came
   together each opened their own — and one was never closed: over IndexedDB a connection left open, which holds up

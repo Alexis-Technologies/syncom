@@ -1517,6 +1517,152 @@ describe('a blob going up beside the pushes', () => {
   });
 });
 
+describe('a node asks one peer for a few blobs at once, and a peer that says wait is no peer without the blob', () => {
+  const ID = 'gallery';
+  const URL = 'mem://gallery';
+  const settled = () => new Promise((resolve) => void setTimeout(resolve, 30));
+  // A host whose one record names `count` blobs, behind a store whose reads wait for the gate (`gate.read`: the
+  // digests in the order the store was asked), and a node that dials it. `results` are the outcomes each end counted.
+  const gallery = async (t, count, { limits } = {}) => {
+    const inner = memoryBlobs();
+    const gate = { open: null, read: [] };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    const store = {
+      name: 'gated',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        return {
+          ...blobs,
+          async read(digest, range) {
+            gate.read.push(digest);
+            await gate.opened;
+            return blobs.read(digest, range);
+          },
+        };
+      },
+    };
+    const results = { host: [], dialer: [] };
+    const counting = (side) => ({
+      ...DISABLED,
+      enabled: true,
+      recordBlob: (direction, result) => void results[side].push(`${direction}/${result}`),
+    });
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), store), { telemetry: counting('host') });
+    const registers = {};
+    const blobs = [];
+    for (let i = 0; i < count; i++) {
+      const bytes = pattern(3000, i + 1);
+      const digest = await hashBytes(bytes);
+      registers[`${FIELD}/f${i}`] = { digest, type: 'application/octet-stream', length: bytes.length };
+      await host[DB].blobs.put(digest, bytes);
+      blobs.push({ digest, name: `f${i}` });
+    }
+    await host.set(ID, registers);
+    const unit = host.sync.unit({ access: 'public', limits });
+    const links = [];
+    const dialer = await open(t, syncom.memoryEngine(), {
+      telemetry: counting('dialer'),
+      sync: {
+        connect: () => {
+          links.push(new MemoryLink(unit, { streams: true }));
+          return links.at(-1);
+        },
+        autoStart: false,
+      },
+    });
+    await dialer.sync.addNode({ url: URL });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    await waitUntil(() => dialer.hasRecord(ID));
+    const link = links.at(-1);
+    const asked = () => link.calls.filter((method) => method === 'syncom/blob').length;
+    const fetch = (blob) => dialer.sync.fetchBlob(blob.digest, { id: ID, name: blob.name });
+    const digests = blobs.map((blob) => blob.digest);
+    return { dialer, unit, link, gate, blobs, digests, results, asked, fetch };
+  };
+  const FETCHED = { size: 3000, via: URL };
+
+  it('should ask a peer for six blobs at a time however many are read together, in the order they were asked for, and fetch them all', async (t) => {
+    const { dialer, gate, blobs, digests, results, asked, fetch } = await gallery(t, 20);
+    const fetching = blobs.map(fetch);
+    await waitUntil(() => gate.read.length === 6);
+    await settled();
+    assert.strictEqual(asked(), 6, 'six calls out, fourteen waiting their turn');
+    assert.deepStrictEqual(gate.read, digests.slice(0, 6));
+    gate.open();
+    for (const answer of await Promise.all(fetching)) assert.deepStrictEqual(answer, FETCHED);
+    assert.strictEqual(asked(), 20);
+    assert.deepStrictEqual(gate.read, digests, 'first come, first served');
+    for (const digest of digests) assert.strictEqual(await dialer[DB].blobs.has(digest), true);
+    assert.deepStrictEqual(
+      results.host.filter((result) => result !== 'served/ok'),
+      [],
+    );
+  });
+
+  it('should ask again, in its turn, a peer that said to wait while others of its asks were in flight, and send that peer fewer at once from then on', async (t) => {
+    const { dialer, gate, blobs, digests, results, asked, fetch } = await gallery(t, 20, {
+      limits: { blobsPerPeer: 2 },
+    });
+    const fetching = blobs.map(fetch);
+    // Six set out, the host carries two for one peer: the rest are told to wait, until two are in flight and no more.
+    await waitUntil(() => gate.read.length === 2);
+    await settled();
+    const told = results.host.filter((result) => result === 'served/busy').length;
+    assert.ok(told >= 4, `${told} told to wait`);
+    assert.strictEqual(asked(), 2 + told, 'nobody asks on while the host is busy with this node');
+    gate.open();
+    for (const answer of await Promise.all(fetching)) assert.deepStrictEqual(answer, FETCHED);
+    // Told to wait is neither a failure nor a miss, and what was found of the host holds: two at a time, none refused.
+    assert.strictEqual(results.host.filter((result) => result === 'served/busy').length, told);
+    assert.strictEqual(asked(), 20 + told);
+    assert.deepStrictEqual(
+      results.dialer.filter((result) => result !== 'fetched/ok'),
+      [],
+    );
+    for (const digest of digests) assert.strictEqual(await dialer[DB].blobs.has(digest), true);
+    // And an ask told to wait opened no reading of the host's store: twenty blobs, twenty readings.
+    assert.strictEqual(gate.read.length, 20);
+  });
+
+  it('should say that the peer told it to wait, never that nobody holds the blob, where a peer asked alone is busy — a host’s 503 and a transport’s 429 alike', async (t) => {
+    const { dialer, unit, link, gate, blobs, results, fetch } = await gallery(t, 3, { limits: { blobsAtOnce: 1 } });
+    gate.open();
+    // Another peer of the unit holds its one slot: a download announced and not read yet.
+    const other = new MemoryLink(unit, { streams: true });
+    await other.call('syncom/hello', { node: 'other', version: 1 });
+    const held = await other.call('syncom/blob', { digest: blobs[0].digest, id: ID, name: blobs[0].name });
+    const waiting = (code, reason) => (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
+      assert.deepStrictEqual([error.asked, error.busy, error.cause.code, error.cause.reason], [1, 1, code, reason]);
+      assert.match(error.message, /1 said to wait/);
+      return true;
+    };
+    await assert.rejects(fetch(blobs[1]), waiting(503, 'BUSY'));
+    assert.deepStrictEqual(results.dialer, ['fetched/busy']);
+    // The slot given back, the same blob is served.
+    for await (const chunk of other.stream(held.id)) assert.ok(chunk.length > 0);
+    await waitUntil(() => fetch(blobs[1]).then(Boolean, () => false));
+    // The transport's own refusal — wrpc answers 429 past the streams a connection carries — reads the same.
+    const call = link.call.bind(link);
+    link.call = async (method, args) => {
+      if (method !== 'syncom/blob') return call(method, args);
+      throw Object.assign(new Error('Too many streams'), { code: 429 });
+    };
+    await assert.rejects(fetch(blobs[2]), waiting(429, undefined));
+    link.call = call;
+    assert.deepStrictEqual(await fetch(blobs[2]), FETCHED);
+    // And a blob nobody holds is still said so: no peer told this node to wait for it.
+    await assert.rejects(dialer.sync.fetchBlob('0'.repeat(64), { id: ID, name: 'none' }), (error) => {
+      assert.deepStrictEqual([error.code, error.asked, error.busy], ['ALX_ERR_BLOB_NOT_FOUND', 1, 0]);
+      assert.match(error.message, /No connected peer holds blob/);
+      return true;
+    });
+    assert.strictEqual(results.dialer.at(-1), 'fetched/missing');
+  });
+});
+
 describe('a blob fetched from a peer', () => {
   const NAME = 'f';
   const ID = 'shared-record';
