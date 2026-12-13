@@ -50,27 +50,31 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   `ALX_ERR_ENCRYPTED` before the blob is stored — the store holds bytes the record's key does not cover. Nothing of a
   blob is an op, and a peer's op never carries bytes.
 - **Bytes are believed by digest alone, and a register only as far as it is one.** A node that reads a register whose
-  bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { id, name })`, `syncom/blob { digest, id, name }` — a
-  host serves a digest only where a live record in the peer's scopes names it, src/sync/blobs/host.js `blobNamed`; a digest
-  alone only under `allow.blob: 'any'`), hashes what it got and keeps it only when the
-  hash is the digest (`sync.blob.mismatch` otherwise, the next peer asked); the host answers a wrpc stream where
-  the connection carries one — the bytes as bytes, in pieces of 64 KiB each written as the transport takes it
-  (src/sync/chunks.js; the rule is src/sync/CLAUDE.md's), an empty blob a stream of no bytes — base64 on a text
-  transport (`toBase64` of crypto/pem.js — the one base64), and 404 `BLOB_NOT_FOUND` for what it lacks; a peer's answer past MAX_BLOB_BYTES (64 MiB, `src/blobs/door.js` — the cap of bytes held WHOLE: every
-  store's `put`, a `put` of bytes in hand and a `get` refuse past it as `ALX_ERR_BLOB_TOO_LARGE`) is refused. A register is a peer's word:
-  `#entry` takes it only where `isRegister` holds (src/blobs/register.js — a sync host's door goes by the same check; `isDigest` — 64 lowercase hex, never a path: a digest is the files
-  engine's file name — a `type`, a `length` that is a count, a known `encoding`; the length is NO cap — a register may
-  name more than this node reads whole or its store takes, and a sweep must mark it all the same), `ALX_ERR_ATTACHMENT_INVALID` from
-  `get`/`has`, left out of `list` with one `attachments.register.invalid`; every engine's store checks the digest at its
-  own door too (`checkDigest`). The bytes read are what the register says or `ALX_ERR_BLOB_MISMATCH` (`#mismatch`: a plain
-  blob of another `length`, a compressed one that inflates past `length` — `inflate` counts the chunks and cancels the
-  reader there, nothing inflated whole on a register's word — or to another length). A fetched blob is kept ONCE: the
-  dialer's `fetchBytes` puts it (a store that refuses is `sync.blob.keep.failed`, the bytes answered all the same), the
-  plugin never puts what it fetched. `fetchBytes` is the WHOLE fetch, for a reader that answers a Uint8Array;
-  `sync.fetchBlob` fetches into the store in pieces and answers `{ size, via }` (src/sync/CLAUDE.md). `get(id, name, { fetch: false })` asks nobody. The bytes never come DOWN ahead of
-  a read — an attachment reaches a dialer when it reads it — and go UP with a push, on a chain of the peer's own,
-  kept on disk until they went. How — the probe, the stream, a refusal against a failure, a follower hub, what waits
-  — is [src/sync/blobs/CLAUDE.md](../sync/blobs/CLAUDE.md)'s, not repeated here.
+  bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { id, name })`, `syncom/blob { digest, id, name }`
+  — a host serves a digest only where a live record in the peer's scopes names it, src/sync/blobs/host.js `blobNamed`;
+  a digest alone only under `allow.blob: 'any'`), hashes what it got and keeps it only when the hash is the digest
+  (`sync.blob.mismatch` otherwise, the next peer asked; where none served them the plugin's ALX_ERR_BLOB_NOT_FOUND
+  keeps what the fetch said — `asked`, `busy`, `failed`, `cause`, `#missing` — or a reader cannot tell a blob nobody
+  holds from a link that broke under it); the host answers a wrpc stream where the connection carries one — the bytes
+  as bytes, in pieces of 64 KiB each written as the transport takes it (src/sync/chunks.js; the rule is
+  src/sync/CLAUDE.md's), an empty blob a stream of no bytes — base64 on a text transport (`toBase64` of crypto/pem.js
+  — the one base64), and 404 `BLOB_NOT_FOUND` for what it lacks; a peer's answer past MAX_BLOB_BYTES (64 MiB,
+  `src/blobs/door.js` — the cap of bytes held WHOLE: every store's `put`, a `put` of bytes in hand and a `get` refuse
+  past it as `ALX_ERR_BLOB_TOO_LARGE`) is refused. A register is a peer's word: `#entry` takes it only where
+  `isRegister` holds (src/blobs/register.js — a sync host's door goes by the same check; `isDigest` — 64 lowercase
+  hex, never a path: a digest is the files engine's file name — a `type`, a `length` that is a count, a known
+  `encoding`; the length is NO cap — a register may name more than this node reads whole or its store takes, and a
+  sweep must mark it all the same), `ALX_ERR_ATTACHMENT_INVALID` from `get`/`has`, left out of `list` with one
+  `attachments.register.invalid`; every engine's store checks the digest at its own door too (`checkDigest`). The
+  bytes read are what the register says or `ALX_ERR_BLOB_MISMATCH` (`#mismatch`: a plain blob of another `length`, a
+  compressed one that inflates past `length` — `inflate` counts the chunks and cancels the reader there, nothing
+  inflated whole on a register's word — or to another length). A fetched blob is kept ONCE: the dialer's `fetchBytes`
+  puts it (a store that refuses is `sync.blob.keep.failed`, the bytes answered all the same), the plugin never puts
+  what it fetched. `fetchBytes` is the WHOLE fetch, for a reader that answers a Uint8Array; `sync.fetchBlob` fetches
+  into the store in pieces and answers `{ size, via }` (src/sync/CLAUDE.md). `get(id, name, { fetch: false })` asks
+  nobody. The bytes never come DOWN ahead of a read — an attachment reaches a dialer when it reads it — and go UP with
+  a push, on a chain of the peer's own, kept on disk until they went. How — the probe, the stream, a refusal against a
+  failure, a follower hub, what waits — is [src/sync/blobs/CLAUDE.md](../sync/blobs/CLAUDE.md)'s, not repeated here.
 - **The store is the engine's — its own, or one a wrapper put there (`blobsEngine`, src/blobs/CLAUDE.md) — and the plugin
   refuses an engine without one.** Every shipped engine keeps `blobs` (memory, IndexedDB,
   SQLite and MongoDB as heads and parts that stream — `chunkedBlobs`, src/blobs/CLAUDE.md; files: `blobs/<digest>` as

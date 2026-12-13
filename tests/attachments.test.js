@@ -1233,7 +1233,13 @@ describe('Attachments', () => {
       for (const fetch of ['fetchBytes', 'fetchBlob']) {
         await assert.rejects(reader.sync[fetch](kept.digest, named), (error) => {
           assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
-          assert.strictEqual(error.cause?.code ?? null, isSize ? null : 'ALX_ERR_BAD_PAGE', `${fetch} ${size}`);
+          // Neither is a blob nobody holds: the one peer asked failed, and the error says how.
+          assert.strictEqual(
+            error.cause.code,
+            isSize ? 'ALX_ERR_BLOB_MISMATCH' : 'ALX_ERR_BAD_PAGE',
+            `${fetch} ${size}`,
+          );
+          assert.deepStrictEqual([error.asked, error.failed, error.busy], [1, 1, 0], `${fetch} ${size}`);
           return true;
         });
       }

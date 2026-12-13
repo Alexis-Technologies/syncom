@@ -2159,6 +2159,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A fetch that failed on the way is no blob that is missing (code review №8, O-2).** A peer whose stream broke
+  a megabyte into a blob, or that answered 5xx, was passed without a word, and the fetch ended as "no connected
+  peer holds" it, counted `missing`; `db.attachments.get()` and `stream()` then made their own error and dropped
+  the reason with it. A peer passed for anything but lacking the blob is `sync.blob.fetch.failed` in the log
+  (`url`, `node`, `digest`, `outcome`: `failed`, `busy` or `large`, and `err`); `ALX_ERR_BLOB_NOT_FOUND` says
+  `failed` beside `asked` and `busy`, its `cause` an `ALX_ERR_BLOB_MISMATCH` where the last peer's bytes were
+  wrong (it was `null`), and the plugin's error keeps all of it; the count is `fetched/failed`. The `transfer`
+  row of the events page promised an `error` event that a download never had. Budgets, by measure: `/sync` 47.85
+  → 48.05 KB (48.012 measured, 187 B of it), `/all` 205.4 → 205.6 (205.576, 199 B), `/attachments` 11.55 → 11.6
+  (11.594, 94 B).
 - **A blob removed under its reader is `ALX_ERR_BLOB_NOT_FOUND` in a sealed keyspace too, and a blob that does not
   open says why (code review №8, M-4).** A blob a sweep took between the asks of a sealed read was
   `ALX_ERR_DECRYPT_FAILED` with `reason: 'key'` — a wrong key, to whoever read the error — where every other

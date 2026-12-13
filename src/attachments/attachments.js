@@ -785,15 +785,22 @@ class Attachments {
     );
   }
 
-  #missing(id, name, digest) {
+  // `fetch` is what the fetch said, where one was made (`sync.fetchBlob`'s ALX_ERR_BLOB_NOT_FOUND): how many peers
+  // were asked, how many said to wait or failed on the way, and the last one's reason — kept, or a reader cannot
+  // tell a blob nobody holds from a link that broke under it.
+  #missing(id, name, digest, fetch = null) {
     this.#stats.missing++;
     this.#otel().recordBlob('get', 'missing', 0);
-    return new SyncomError(`The bytes of attachment ${name} of ${id} (${digest}) are not here`, {
-      code: 'ALX_ERR_BLOB_NOT_FOUND',
-      id,
-      attachment: name,
-      digest,
-    });
+    const fields = { code: 'ALX_ERR_BLOB_NOT_FOUND', id, attachment: name, digest };
+    let asked = '';
+    if (fetch !== null) {
+      fields.asked = fetch.asked;
+      fields.busy = fetch.busy;
+      fields.failed = fetch.failed;
+      fields.cause = fetch.cause ?? undefined;
+      asked = `, and no connected peer served them (${fetch.asked} asked)`;
+    }
+    return new SyncomError(`The bytes of attachment ${name} of ${id} (${digest}) are not here${asked}`, fields);
   }
 
   // The bytes asked of the peers, through the sync plugin where it runs: checked by digest and kept there (once —
@@ -812,7 +819,7 @@ class Attachments {
       return await sync[how](digest, { id, name });
     } catch (error) {
       if (error?.code !== 'ALX_ERR_BLOB_NOT_FOUND') throw error;
-      throw this.#missing(id, name, digest);
+      throw this.#missing(id, name, digest, error);
     }
   }
 }

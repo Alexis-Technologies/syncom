@@ -1750,6 +1750,12 @@ describe('a blob fetched from a peer', () => {
       ['mem://lies'],
       'the stream that broke said nothing of the bytes',
     );
+    // The peer whose stream broke is said too, with what broke it: it was passed without a word.
+    const failures = warned.filter((event) => event.event === 'sync.blob.fetch.failed');
+    assert.deepStrictEqual(
+      failures.map(({ url, digest: of, outcome, err }) => [url, of, outcome, err.code]),
+      [['mem://stalls', digest, 'failed', 408]],
+    );
     assert.deepStrictEqual([dialSide.seen.sessions, dialSide.seen.aborted], [3, 2]);
     assert.strictEqual(dialSide.inner.size(dialer[DB].path), 1);
     assert.ok(Buffer.from(await dialer[DB].blobs.get(digest)).equals(Buffer.from(bytes)));
@@ -1758,8 +1764,75 @@ describe('a blob fetched from a peer', () => {
     await hosts.get('mem://right')[DB].blobs.remove(digest);
     await assert.rejects(dialer.sync.fetchBlob(digest, named), (error) => {
       assert.deepStrictEqual([error.code, error.asked, error.cause.code], ['ALX_ERR_BLOB_NOT_FOUND', 3, 404]);
+      // Two of the three failed on the way — a stream, wrong bytes — and that is what the fetch says.
+      assert.deepStrictEqual([error.failed, error.busy], [2, 0]);
+      assert.match(error.message, /3 asked, 0 said to wait, 2 failed/);
       return true;
     });
+  });
+
+  it('should tell a fetch that failed on the way from a blob nobody holds: in the log, in the count and on the reader’s error', async (t) => {
+    const bytes = pattern(300_000, 4);
+    const digest = await hashBytes(bytes);
+    const warned = [];
+    const logger = { warn: (event) => warned.push(event), error: () => {}, info: () => {}, debug: () => {} };
+    const counted = [];
+    const telemetry = {
+      ...DISABLED,
+      enabled: true,
+      recordBlob: (direction, result) => void counted.push(`${direction}/${result}`),
+    };
+    const hosts = new Map([['mem://breaks', await holding(t, bytes)]]);
+    const links = new Map();
+    const dialer = await open(t, syncom.memoryEngine(), {
+      logger,
+      telemetry,
+      sync: {
+        connect: (node) => {
+          const unit = hosts.get(node.url).sync.unit({ access: 'public' });
+          // The transport fails the host's stream a third of the way: this reader idle too long, as wrpc says it.
+          const failStream = ({ received }) => (received > 100_000 ? 408 : undefined);
+          links.set(node.url, new MemoryLink(unit, { streams: true, failStream }));
+          return links.get(node.url);
+        },
+        autoStart: false,
+      },
+    });
+    await dialer.sync.addNode({ url: 'mem://breaks' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    await waitUntil(() => dialer.hasRecord(ID));
+    const failure = (fields) => (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
+      assert.deepStrictEqual([error.asked, error.failed, error.busy, error.cause.code], [1, 1, 0, 408]);
+      for (const key of Object.keys(fields)) assert.strictEqual(error[key], fields[key], key);
+      return true;
+    };
+    await assert.rejects(dialer.sync.fetchBlob(digest, named), failure({ digest }));
+    assert.deepStrictEqual(
+      warned.map(({ event, url, outcome }) => [event, url, outcome]),
+      [['sync.blob.fetch.failed', 'mem://breaks', 'failed']],
+    );
+    assert.deepStrictEqual(counted, ['fetched/failed'], 'never missing: the host holds it');
+    // A reader of the attachment is told the same: the reason is not lost between the fetch and the plugin.
+    for (const read of [
+      () => dialer.attachments.get(ID, NAME),
+      async () => (await dialer.attachments.stream(ID, NAME)).bytes,
+    ]) {
+      await assert.rejects(read, (error) => {
+        assert.match(error.message, /are not here, and no connected peer served them \(1 asked\)/);
+        return failure({ digest, id: ID, attachment: NAME })(error);
+      });
+    }
+    // A blob nobody holds is still said so, with no failure in it.
+    await hosts.get('mem://breaks')[DB].blobs.remove(digest);
+    warned.length = 0;
+    await assert.rejects(dialer.sync.fetchBlob(digest, named), (error) => {
+      assert.deepStrictEqual([error.asked, error.failed, error.busy, error.cause.code], [1, 0, 0, 404]);
+      assert.match(error.message, /No connected peer holds blob/);
+      return true;
+    });
+    assert.deepStrictEqual([warned, counted.at(-1)], [[], 'fetched/missing']);
   });
 
   it('should answer a blob past four mebibytes over a text link with 413 NEEDS_STREAM, and one within it inline', async (t) => {

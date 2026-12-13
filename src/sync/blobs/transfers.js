@@ -54,6 +54,19 @@ const FETCHES_AT_ONCE = 6;
 // closing, or whose store failed (503): no word on the blob. How often one peer is asked again for one blob.
 const WAIT = new Set([429, HOST_BUSY]);
 const MAX_ASKS = 4;
+// A peer that says the blob is not there, or not served to this node: no failure of the fetch, and nothing to say.
+const ABSENT = new Set([403, 404]);
+
+// Why a peer that was asked for a blob did not serve it, in a word: `busy` — it said to wait; `absent` — it said
+// the blob is not there (or it was gone before its turn came); `mismatch` — its bytes were not the digest's;
+// `large` — it named a size past what this node takes; `failed` — anything else: a stream that broke on its way, a
+// link's failure, an answer that is none.
+const outcomeOf = (cause, isBusy) => {
+  if (isBusy) return 'busy';
+  if (cause === null || ABSENT.has(cause.code)) return 'absent';
+  if (cause.code === 'ALX_ERR_BLOB_MISMATCH') return 'mismatch';
+  return cause.code === 'ALX_ERR_BLOB_TOO_LARGE' ? 'large' : 'failed';
+};
 const bySize = (a, b) => a.size - b.size;
 const NOOP = () => {};
 
@@ -664,8 +677,9 @@ class BlobTransfers {
   // (`{ next }` with `ALX_ERR_BLOB_TOO_LARGE`: its word ended the fetch for every peer once, an honest one behind it
   // never asked), which is what the fetch throws where nobody served the blob. What `take` THROWS ends the fetch:
   // this node's own trouble, which no other peer mends. None: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`, `cause`
-  // the last reason, `busy` how many of them said to WAIT — 429, 503: no word on the blob, and counted `busy`, not
-  // `missing`: a host that refused a four-hundredth stream read as a blob nobody held).
+  // the last reason, `busy` how many of them said to WAIT — 429, 503: no word on the blob — and `failed` how many
+  // failed on the way: counted `failed` or `busy`, never `missing`, which is a blob every peer said it lacks. A
+  // stream that broke and a host's 5xx were a peer passed without a word, and the fetch "no peer holds it").
   async #askForBlob(label, digest, { id, name }, take) {
     if (!isDigest(digest)) throw new ArgumentError(`${label}() takes a digest: SHA-256 as hex`);
     const isNamed = typeof id === 'string' && typeof name === 'string';
@@ -677,6 +691,7 @@ class BlobTransfers {
     const args = isNamed ? { digest, id, name } : { digest };
     let asked = 0;
     let busy = 0;
+    let failed = 0;
     let cause = null;
     // The first peer that said the blob is larger than this node takes: what the fetch says where none served it.
     let tooLarge = null;
@@ -689,25 +704,48 @@ class BlobTransfers {
       const taken = await this.#askPeer(peer, args, digest, take);
       if (taken.done !== undefined) return taken.done;
       cause = taken.next;
-      if (taken.isBusy) busy++;
-      if (cause?.code === 'ALX_ERR_BLOB_TOO_LARGE') tooLarge ??= cause;
+      const outcome = this.#passed(peer, digest, cause, taken.isBusy === true);
+      if (outcome === 'busy') busy++;
+      else if (outcome !== 'absent') failed++;
+      if (outcome === 'large') tooLarge ??= cause;
     }
     // The node stopped under the fetch: its reason is the fetch's — no peer lacked the blob.
     if (ending.aborted) throw ending.reason;
     // A size is a peer's word: one that named more than this node takes was passed like any other that did not serve
     // the blob, and its word stands only where nobody served it.
     if (tooLarge !== null) throw tooLarge;
-    this.#otel.recordBlob('fetched', busy > 0 ? 'busy' : 'missing', 0);
-    const fields = { digest, asked, busy, cause };
+    let result = 'missing';
+    if (failed > 0) result = 'failed';
+    else if (busy > 0) result = 'busy';
+    this.#otel.recordBlob('fetched', result, 0);
+    const fields = { digest, asked, busy, failed, cause };
     if (isNamed) {
       fields.id = id;
       fields.attachment = name;
     }
     const message =
-      busy > 0
-        ? `No connected peer served blob ${digest} now (${asked} asked, ${busy} said to wait)`
-        : `No connected peer holds blob ${digest} (${asked} asked)`;
+      result === 'missing'
+        ? `No connected peer holds blob ${digest} (${asked} asked)`
+        : `No connected peer served blob ${digest} now (${asked} asked, ${busy} said to wait, ${failed} failed)`;
     throw new SyncomError(message, { code: 'ALX_ERR_BLOB_NOT_FOUND', ...fields });
+  }
+
+  // A peer that was asked and did not serve the blob: said (`sync.blob.fetch.failed`), unless it said the blob is
+  // not there — no failure — or its bytes were wrong, which `sync.blob.mismatch` said. Answers the outcome.
+  #passed(peer, digest, cause, isBusy) {
+    const outcome = outcomeOf(cause, isBusy);
+    if (outcome !== 'absent' && outcome !== 'mismatch') {
+      const { url } = peer.node;
+      this.#storage.logger.warn({
+        event: 'sync.blob.fetch.failed',
+        url,
+        node: peer.ref.node,
+        digest,
+        outcome,
+        err: cause,
+      });
+    }
+    return outcome;
   }
 
   // A URL this peer answered that did not give or take the bytes: said, and no URL asked of it until its next hello
@@ -742,7 +780,9 @@ class BlobTransfers {
   #mismatched(peer, digest, isByUrl) {
     this.#storage.logger.warn({ event: 'sync.blob.mismatch', url: peer.node.url, node: peer.ref.node, digest });
     this.#otel.recordBlob('fetched', 'mismatch', 0);
-    return { next: isByUrl ? directFailed('mismatch') : null };
+    if (isByUrl) return { next: directFailed('mismatch') };
+    const message = `What ${peer.node.url} answered for blob ${digest} is not its bytes`;
+    return { next: new SyncomError(message, { code: 'ALX_ERR_BLOB_MISMATCH', digest }) };
   }
 
   /**

@@ -165,8 +165,13 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   other asks of this node are in flight to that peer, the bound was this node's to find: the peer is sent one fewer at
   once from here on (`turns.most`, back to six at `recheck`) and this ask goes again in its turn, `MAX_ASKS` times at
   most; told so when asked ALONE — or told anything else of the two codes — it is the next peer's turn — NO TIMER, as
-  everywhere here. Where nobody served the blob the error says how many said to wait (`busy`, beside `asked` and
-  `cause`; the message too), and the count is `fetched/busy`, never `missing`. The uploads' own bound is
+  everywhere here. A peer PASSED is said, by `#passed`: `sync.blob.fetch.failed` with the peer, the digest, the
+  `outcome` (`outcomeOf`: `busy`, `failed` — a stream that broke, a link's failure — `large`) and what it said — a
+  stream cut a third of the way was a peer passed without a word, and the fetch "no peer holds it"; one that says the
+  blob is not there (404, 403) is no failure and no line, and wrong bytes are `sync.blob.mismatch`'s (their `next` an
+  ALX_ERR_BLOB_MISMATCH, never null: it is the fetch's `cause`). Where nobody served the blob the error says `asked`,
+  `busy`, `failed` and the last `cause` — the attachments plugin keeps all four on its own (`#missing`) — and the
+  count is `fetched/failed` or `fetched/busy`: `missing` is a blob every peer said it lacks. The uploads' own bound is
   `UPLOADS_AT_ONCE` and `peer.slots`, above; a host's is `admitted`.
 - **What waits is the node's, and on disk.** What waits is the NODE's, not the peer's, and on disk, EVERY entry of it
   (uploads.js: a key an entry in the `uploads` kv namespace — `<digest>.<node>`, the node 20 characters of the SHA-256
