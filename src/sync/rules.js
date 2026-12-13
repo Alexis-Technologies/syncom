@@ -95,7 +95,7 @@ const DEFAULT_EXPIRES = 60;
 const DEFAULT_MAX_EXPIRES = 3600;
 const WEEK = 604_800;
 const isSeconds = (value) => Number.isInteger(value) && value >= 1 && value <= WEEK;
-const normalizeDirect = (direct) => {
+const unitDirect = (direct) => {
   if (direct === undefined || direct === null || direct === false) return null;
   const given = direct === true ? {} : direct;
   if (typeof given !== 'object') {
@@ -339,7 +339,7 @@ module.exports = {
   normalizeAllow,
   coded,
   normalizeLimits,
-  normalizeDirect,
+  unitDirect,
   grant,
   limit,
   refuse,

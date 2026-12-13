@@ -1,0 +1,134 @@
+# src/sync/blobs/CLAUDE.md — A blob's bytes between two nodes
+
+An attachment's bytes as they cross a link: the hosting side's two procedures, the dialing side's uploads and fetches, the upload queue on disk, and a URL in place of the bytes. The rules of replication are in [src/sync/CLAUDE.md](../CLAUDE.md), an attachment's own — the register, the store, a link for a reader — in [src/attachments/CLAUDE.md](../../attachments/CLAUDE.md), a store's in [src/blobs/CLAUDE.md](../../blobs/CLAUDE.md); what holds for the whole repository is in [CLAUDE.md](../../../CLAUDE.md).
+
+## Layout
+
+```
+src/sync/blobs/host.js    the hosting side: blob (the bytes, a signed URL or a link, served by the record that names the digest —
+                          blobHeld, the one door) and blobPut (a stream kept through `keep`, base64, or the word that the bytes went
+                          to a URL: uploaded); namedBlobs (the registers an op's data names), publishSoon; MAX_INLINE_BLOB —
+                          requires rules.js, protocol.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js,
+                          response.js, stream.js and pipe.js only
+src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers the manager lends: noteUploads, uploadSoon (#upload: a
+                          probe, then #sendBytes — #putDirect, #streamUp or base64), blobLanded; fetchBlob, fetchBytes, blobLink
+                          (#askForBlob, #blobSource); the `transfer` event (#counted) — requires direct.js, host.js, uploads.js,
+                          chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js, door.js, stream.js and pipe.js only
+src/sync/blobs/uploads.js UploadQueue — the attachments each dialed node waits for the bytes of, on disk (`uploads.json` of the root
+                          kv: `[digest, id, name]` per node, oldest first, MAX_UPLOADS a node), saves coalesced — requires door.js only
+src/sync/blobs/direct.js  a blob's bytes straight to and from a URL a host signed (`sync.direct`): dialerDirect (the dialer's
+                          option), directGet and directPut over the platform's fetch — the URL held to https or a named origin,
+                          followed nowhere, sent no cookies, given up when no byte moves; ALX_ERR_DIRECT_FAILED — requires
+                          direct-body.js and errors.js only
+src/sync/blobs/direct-body.js the body of a direct upload as this platform's fetch sends one: a stream of the chunks with the length
+                          said (Node.js); src/sync/blobs/direct-body.browser.js: a Blob, none past 64 MiB — no requires
+```
+
+The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/sync/chunks.js: a snapshot page crosses a link the same way.
+
+## Rules
+
+- **A blob is served and taken through one door: the record that names it.** `blob` serves a digest under `allow.blob`
+  `'named'` (the default) only where a live record in the peer's scopes names it under the name the call gives
+  (`blobNamed`: the catalog's row, the seam's `load`, `ATTACHMENTS_FIELD` of protocol.js, the scope function) — one
+  404 for every miss, so nothing is told — and by digest alone under `'any'`. `blobPut` takes bytes through the same
+  door (404 `NOT_NAMED`; `allow.push`, a blobs store, `limits.bytesPerBlob` and the cap, the digest hashed over the
+  bytes) and hands what it kept to `landed` — the manager uploads it on to the hosts that wait for it (`blobLanded`).
+- **The bytes go up on a chain of their own, never on the push chain.** The dialer uploads what a page the host took
+  names after the page, on the peer's chain for bytes (`noteUploads`, `uploadSoon` → `#upload`), never as a push of
+  its own and never ON the push chain: `peer.sending` runs one pass at a time beside `peer.pushing`, so a gigabyte
+  going up holds no op of this node back (it was awaited inside `#sendPages` once, and every push to that peer waited
+  behind the bytes). `peer.uploading` counts the passes running or waiting: `awaitInSync` and `peers().pending` see
+  them, so "in sync" still means the bytes went. The `transfer` event (`#counted`: the chunks counted as the next is
+  asked for, told once a `TRANSFER_STEP` and at the end, built only while something listens) is progress, never
+  completion.
+- **A hub that cannot write is one of two, and the seam says which.** The seam is `storage[SOURCE].blobStore()` — the
+  engine's own store, undefined where it keeps none, NULL once the lease was lost — never `storage.readOnly`, which is
+  true of both. A FOLLOWER takes the bytes into the engine's store — the one its writer reads, a blob content-addressed and
+  outside every write set, no lock, no op — through the same door, which opens only once it HEARS the record (the
+  engine's change stream), so a blob is written only where the writer holds the record naming it; a register it
+  forwarded for the peer is 425 `NOT_YET` until then (`SharedHub.expect`/`expects`: the host's key
+  `<digest>/<id>/<name>` by the node that pushed it, `FORWARD_TTL` long, `MAX_EXPECTED` a node, in memory — to that
+  node and no other, every other miss the one 404; thrown through `coded`, never `refuseCall`: no refusal, neither
+  logged nor counted), and what it kept it tells the writer through the inbox (`SharedHub.landed`, the `{ v, node,
+landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials relayed the register before the bytes were
+  in its store). A hub whose LEASE WAS LOST writes nothing more and refuses for good (403 `READ_ONLY`, final at the
+  dialer — never 503, which the dialer tried again at every push for ever). The dialer notes a forwarded page like any
+  other; 425 leaves the entry and reports nothing (`peer.deferred`), and the host's next IDLE page asks again
+  (`#receive`, on the chain for bytes) — which is why `sharedChanges` resets `idle` on the peer's own op: the lull
+  after an echo is told, though the echo makes no page. No timer and no count on the dialer: the wait is the host's to
+  end.
+- **What waits is the node's, and on disk.** What waits is the NODE's, not the peer's, and on disk (uploads.js:
+  `uploads.json` of the root kv, written when an entry is noted and when one goes — uploaded, refused for good, past
+  `MAX_UPLOADS`, its node removed — coalesced, never awaited by a push, a failed write logged): `peer.uploads` is the
+  node's Map, so a peer dialed again — a reconnect, a restart — takes up what the one before left, at its hello's
+  push, empty or not (`#serializePush` stays the one door). Not a field of the registry entry: that file is rewritten
+  at every page received, and a relay holds a thousand of these for long. `waiting` (this node lacks the bytes) is
+  derived, never stored: the store's read says it at the first pass after an open, `blobLanded` clears it on every
+  node's entry — a link that is down takes the bytes up at its next push — and an entry named again is looked at again
+  (`note`).
+- **A blob crosses as bytes, in pieces, and neither end holds it whole.** A blob's bytes cross as BYTES, IN PIECES,
+  where the transport carries a stream (src/sync/chunks.js, over wrpc's binary streams — nothing of a transport is
+  written here; the pieces, the pacing and the stop are wrpc's, 3.1 or later): a download is the host's
+  `client.createStream` written through the writable's own `writeAll` (`sendAll`: 64 KiB pieces, each as the transport
+  takes it, false once the transport closed or the reader let go), and an upload the link's `createStream` —
+  announced, then the `blobPut` call naming it (`stream`, `size`), then the pieces (`#streamUp`) — which the probe's
+  answer allows (`stream: true`: a persistent, binary connection — `streams(client)`); an empty blob is a stream of no
+  bytes like any other. AN UPLOAD IS HELD WHOLE BY NEITHER END: the dialer asks `streamed(store).read()` for the blob
+  — its size at once, which the PROBE says, so a host refuses by it (413) before a byte crosses — and pumps the
+  store's chunks into the stream, one read only when the link took the one before (`pump`); the host hands the stream
+  to `keep` (src/blobs/pipe.js: counted, hashed, written into a session of its store, committed only if it is what it
+  was said to be), a chunk read only when the one before it was stored, so a slow store holds the dialer back. What
+  `keep` answers the host maps ONCE (`answerOf` in host.js), and the map is the rule: bytes that are wrong are the
+  sender's doing and FINAL — `short`, `long`, `mismatch`, and a stream the transport failed with 400 (cut short of its
+  announced size, or past it) or 499 (its sender let go): 400 `BAD_BLOB`/`BLOB_MISMATCH` through `refuseCall`. A
+  stream that broke on its way is NO word on the bytes — 408 (this reader idle past wrpc's `streamIdleTimeout`), 413
+  (the sender too far ahead: a peer whose wrpc is older than 3.1 and does not pace), the connection — and neither is a
+  store that failed: 503 `STREAM_STALLED`/`STORE_FAILED` through `coded` (no refusal: `sync.blobPut.failed`, never
+  counted as one), which the dialer tries again (`FINAL_UPLOAD` is 400, 403, 404, 413 and stays so — a 413 from a host
+  is always a size). One told as the other dropped an upload for good, or asked for a forgery again for ever. The
+  dialer's own read failing under the pump lets go of the stream and throws THE READ'S error — the host's 400 for a
+  stream its sender cut is swallowed — so the upload is kept. The cap of one upload is the lower of
+  `limits.bytesPerBlob` and the store's `maxBytes` (MAX_BLOB_BYTES where the store keeps a blob whole), and 64 MiB
+  where the unit says NOTHING (`normalizeLimits` sets no default, the key's absence is what `blobPut` reads): a store
+  that takes gigabytes does not open a host to them unasked. The host lets go of the stream whatever it answers
+  (`terminate()` in a `finally`), which wrpc tells the dialer: its writer stops, so a refusal or bytes the host holds
+  already leave the rest unsent — syncom keeps no stop of its own. A DOWNLOAD is the same the other way: the host's
+  `blob` asks `streamed(store).read()` and pumps the store's chunks into the stream it announced, a tick on
+  (`pumpLater`: the caller attaches its reader first), a read failing under it letting go of the stream — the reader
+  hears wrpc's 499; and the dialer's `fetchBlob` hands the stream to `keep` over ITS store and answers `{ size, via
+}`. What `keep` answers there means something else than at a host, and the map is `fetchBlob`'s: `stalled` (the
+  stream broke — never `sync.blob.mismatch`) and bytes that are wrong (`short`, `long`, `mismatch`: warned) are both
+  THE NEXT PEER'S TURN, while what is this node's own — its store failing (`store`, thrown as it is), a blob larger
+  than its store takes (`ALX_ERR_BLOB_TOO_LARGE`, by the size the host said, the announced stream let go of) — ends
+  the fetch: no other peer mends it (`#askForBlob`: `take` answers `{ done }` or `{ next }`, and what it throws is the
+  fetch's). One transfer a digest (`#fetching`): whoever asks meanwhile waits for it. `fetchBytes` is the WHOLE fetch
+  — collected, hashed, put, the bytes answered even where the put failed — for a reader that answers a Uint8Array
+  (`db.attachments.get`), within MAX_BLOB_BYTES. Over a connection without a stream a host answers base64 inline up to
+  `MAX_INLINE_BLOB` (4 MiB; host.js) and 413 `NEEDS_STREAM` past it — the size known from the reading, the blob never
+  read whole to be refused. Base64 in the call is what remains where no stream goes (a text-only transport — SSE — a
+  `MemoryLink` without `streams`). One message of the whole blob — the base64 call, or the download as one chunk — was
+  what a transport's message limit refused (16 MiB on wrpc's uWebSockets.js engine, under permessage-deflate and over
+  WebTransport and WebRTC; a blob may be 64 MiB) and what nothing paced.
+- **A URL is a request this node makes, so a host's answer is held to what a URL may be.** Under `sync.direct` a
+  dialer adds `direct: true` to `syncom/blob`, and a host that answers URLs (`unit({ direct })`, refused when made
+  over a store without `presign`) answers `{ digest, size, url, expires }` in place of the bytes (`signedBlob`,
+  host.js) — AFTER the door and through the store's own `check`, so a blob not named or not there stays the one 404,
+  and a store that cannot sign (`sync.blob.sign.failed`) serves the bytes: `direct: true` asks, never requires. The
+  store is the seam's `blobStore()`, a follower's too. The dialer takes a URL ONLY as the answer to a call that asked
+  for one (unasked: `ALX_ERR_BAD_PAGE`, the next peer's turn) and asks it through direct.js, the whole policy:
+  `https:` or an origin of `origins`, no user or password, `redirect: 'error'`, `credentials: 'omit'`, an upload a PUT
+  whose headers are a type or the store's own (`x-amz-*`), an idle timer rearmed at every chunk (a blob of gigabytes
+  has no total time). Nothing trusts the bytes: a download goes through `keep`. A URL that fails is
+  `ALX_ERR_DIRECT_FAILED`, never thrown to a caller: `#noDirect` says it (`sync.direct.failed`), sets `peer.direct`
+  false until the next hello, and the SAME peer is asked once more without `direct`; bytes that are not the digest are
+  a mismatch like any other. AN UPLOAD is the same the other way: `#upload`'s probe says `direct: true`, `blobPut`
+  answers `put` (`signedPut`, for exactly `size` bytes of the digest) only after ITS door, and the dialer sends the
+  bytes (`#putDirect`) and says `done: true`. THAT WORD IS NEVER BELIEVED (`uploaded`, host.js): nothing under the
+  digest is 409 `NOT_UPLOADED` through `coded` — no refusal; `#sendBytes` reads the blob ANEW and sends it over the
+  link, what the URL's request read being spent — and the store's own SHA-256 of the object, or the blob read back and
+  hashed, decides between `have: true` (then `landed`) and 400 `BLOB_MISMATCH` with the object removed. Only bytes
+  PROVEN wrong are removed, never by the `size` a peer says: a blob is one for every record naming its digest. The cap
+  is held where the URL is signed. The body is the platform's split (direct-body.js; the browser half a Blob, none
+  past 64 MiB). `transfer` says `via: 'direct'`. A LINK for a reader (`link: true`, `blobLink`) is
+  src/attachments/CLAUDE.md's rule.

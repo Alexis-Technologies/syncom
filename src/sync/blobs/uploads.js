@@ -1,7 +1,7 @@
 'use strict';
 
 // The attachments a dialed node waits for the bytes of, on disk. A push names them — every `_attachments/<name>`
-// register a page the host took sets — and the bytes follow it (src/sync/manager.js `#upload`); what has not gone
+// register a page the host took sets — and the bytes follow it (src/sync/blobs/transfers.js `#upload`); what has not gone
 // up yet is kept here per node, by digest (the record and the name that named it), `MAX_UPLOADS` a node, the oldest
 // let go, and saved as `uploads.json` of the root kv namespace:
 //
@@ -15,7 +15,7 @@
 // field of the node's registry entry (src/sync/registry.js): that one is rewritten at every page received, and a
 // relay may hold a thousand of these for long. Requires blobs/door.js only.
 
-const { isDigest } = require('../blobs/door.js');
+const { isDigest } = require('../../blobs/door.js');
 
 const UPLOADS_FILE = 'uploads.json';
 const UPLOADS_VERSION = 1;

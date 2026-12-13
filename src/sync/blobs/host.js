@@ -1,0 +1,407 @@
+'use strict';
+
+// The hosting side of a blob's bytes: the two procedures a unit mounts (src/sync/hosting.js) and what they stand on.
+// `blob` serves an attachment's bytes — or a URL its store signed, or a link for a reader — to a peer that names a
+// record in its scopes holding the digest (`blobHeld`: the one door, `blobPut`'s too). `blobPut` takes the bytes of
+// an attachment whose register the peer pushed: a stream written into a session of the store (`keep`), base64 in
+// the call, or the peer's word that they went to a URL this host signed (`uploaded`: never believed). `namedBlobs`
+// is the registers an op's data names — what a dialer uploads and a forwarding hub waits for — and `publishSoon`
+// lays the published copy of what this host took. The rules are the zone's (the CLAUDE.md beside this file).
+// Requires rules.js, protocol.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
+// stream.js and pipe.js only.
+
+const { coded, refuseCall, peerOf } = require('../rules.js');
+const { ATTACHMENTS_FIELD } = require('../protocol.js');
+const { streams, pumpLater, collect, drain } = require('../chunks.js');
+const { isInScope } = require('../../scope.js');
+const { isPlainObject, own } = require('../../shape.js');
+const { DB, SOURCE } = require('../../symbols.js');
+const { toBase64, fromBase64 } = require('../../crypto/pem.js');
+const { createHasher } = require('../../crypto/hasher.js');
+const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
+const { responseOf } = require('../../blobs/response.js');
+const { streamed } = require('../../blobs/stream.js');
+const { keep } = require('../../blobs/pipe.js');
+
+// An attachment's bytes (`syncom/blob { digest, id, name }`): a wrpc stream of the bytes where the transport carries
+// one — written in pieces (`sendLater`, src/sync/chunks.js), each as the transport takes it: one message of the whole
+// was what a transport's message limit refused — the bytes as base64 otherwise. Under `allow.blob` 'named' (the
+// default) the call names the record and the attachment: served only where a live record in the peer's scopes names the digest under that name — a record
+// forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing
+// of what this host holds is told; a revoke, a purge, a forget follow the record for free. Under 'any' the digest
+// alone serves (a capability: a trusted mesh's). 403 `NOT_SERVED` where `allow.blob` is off, 400 `BAD_DIGEST` for
+// what is no digest, 404 where this host holds no bytes (or has no blobs store). `blobNamed` is `blobPut`'s door
+// too (below): a peer uploads only the bytes a record it may read names.
+
+// The attachments an op's data names — the `_attachments/<name>` registers, kept apart as an op and a record file
+// keep every path — each `[name, digest]`, pushed onto `out`: what a dialer uploads after a push, and what a hub
+// that forwarded the page waits for its writer to land.
+const ATTACHMENTS_PREFIX = `${ATTACHMENTS_FIELD}/`;
+const namedBlobs = (data, out) => {
+  for (const key of Object.keys(data)) {
+    const entry = data[key];
+    if (key.startsWith(ATTACHMENTS_PREFIX) && isPlainObject(entry) && isDigest(entry.digest)) {
+      out.push([key.slice(ATTACHMENTS_PREFIX.length), entry.digest]);
+    }
+  }
+};
+
+// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door.
+const blobHeld = async (host, state, digest, id, name) => {
+  if (typeof id !== 'string' || typeof name !== 'string') return null;
+  const { row, load } = host.storage[SOURCE];
+  const held = row(id);
+  if (held === null || held.gone === true || held.encrypted === true) return null;
+  let data = null;
+  try {
+    data = await load(id);
+  } catch {
+    return null;
+  }
+  if (data === null) return null;
+  const named = data[ATTACHMENTS_FIELD];
+  const entry = isPlainObject(named) ? own(named, name) : undefined;
+  if (!isPlainObject(entry) || entry.digest !== digest) return null;
+  if (state.scopes === null) return { entry, data };
+  try {
+    return isInScope(host.scopeOf(id, data), state.scopes) ? { entry, data } : null;
+  } catch {
+    return null;
+  }
+};
+
+const blobNamed = async (host, state, digest, id, name) => (await blobHeld(host, state, digest, id, name)) !== null;
+
+// The published copy's URL where the attachment is public and this host's store publishes, else null: public by the
+// unit's own rule (`direct.isPublic({ id, name, entry, data, node })` — the last word, whatever the register says)
+// or, without one, by the store's (`publicAccess`: every attachment, or those marked `access: 'public'`). The copy
+// is laid where it is not there; no such blob in the store is null too. A rule that throws publishes nothing.
+const publicUrl = async (host, state, digest, id, name, { entry, data }) => {
+  const publication = host.storage[SOURCE].blobStore()?.publication;
+  if (publication === undefined) return null;
+  const rule = host.direct.isPublic;
+  let isOpen = false;
+  if (rule === null) isOpen = publication.access === 'all' || entry.access === 'public';
+  else {
+    try {
+      isOpen = rule({ id, name, entry, data, node: state.node }) === true;
+    } catch (error) {
+      host.logger.warn({ event: 'sync.blob.public.failed', digest, id, err: error });
+    }
+  }
+  if (!isOpen) return null;
+  if (!(await publication.published(digest)) && (await publication.publish(digest, entry)) === null) return null;
+  return publication.url(digest);
+};
+
+/**
+ * An upload this host took, published where its record says it is public: at once, so the first reader finds the
+ * copy there — and never the upload's failure, since a link asked for later lays what is missing (`linkedBlob`).
+ */
+const publishSoon = (host, state, digest, id, name) => {
+  if (host.direct === null) return;
+  const laid = async () => {
+    const held = await blobHeld(host, state, digest, id, name);
+    if (held !== null) await publicUrl(host, state, digest, id, name, held);
+  };
+  laid().catch((error) => host.logger.warn({ event: 'sync.blob.publish.failed', digest, id, err: error }));
+};
+
+// `{ digest, size, url, expires }`: the blob as a URL its store signed, good until `expires` (a time in
+// milliseconds), or null where the store signs none now — it holds no such blob by its own word, or the signing
+// failed (said: `sync.blob.sign.failed`) — and the bytes are served the usual way. The store is the seam's
+// (`blobStore()`): a follower's own, past the wrapper that refuses its writes.
+const signedBlob = async (host, digest) => {
+  const presign = host.storage[SOURCE].blobStore()?.presign;
+  if (presign === undefined) return null;
+  const { expires } = host.direct;
+  try {
+    const there = await presign.check(digest);
+    if (there === null) return null;
+    const { url } = await presign.get(digest, { expiresIn: expires });
+    host.otel.recordBlob('served', 'direct', 0);
+    return { digest, size: there.size, url, expires: Date.now() + expires * 1000 };
+  } catch (error) {
+    host.logger.warn({ event: 'sync.blob.sign.failed', digest, err: error });
+    return null;
+  }
+};
+
+// `{ digest, size, type, url, expires, public }`: a URL to the blob for a reader (`db.attachments.url()` on a node
+// that dials this host), signed by the store for `asked` seconds — this host's `direct.expires` where none is
+// asked, `direct.maxExpires` at most — and saying of its response what the register says (src/blobs/response.js: a
+// type a browser may not show is a download). Through the door of the bytes. A host that answers no URLs refuses
+// (403 `NO_LINKS`), as it refuses a time that is none (400 `BAD_EXPIRES`); a store that cannot sign now is 503.
+const linkedBlob = async (host, state, { digest, id, name, expires: asked }, held, notFound) => {
+  const no = (message, code, reason) => refuseCall(host, 'blob', message, code, reason, state.node);
+  if (host.direct === null || !host.direct.get) throw no('This host hands out no links', 403, 'NO_LINKS');
+  if (asked !== undefined && !(Number.isInteger(asked) && asked >= 1)) {
+    throw no('expires is whole seconds, 1 or more', 400, 'BAD_EXPIRES');
+  }
+  const entry = held === null ? null : held.entry;
+  const said = responseOf(entry);
+  // A public attachment has a URL that does not end: its published copy's, laid now where it is not there. A copy
+  // that cannot be laid now is said, and the reader gets a signed link where this host signs them.
+  if (held !== null) {
+    let open = null;
+    try {
+      open = await publicUrl(host, state, digest, id, name, held);
+    } catch (error) {
+      host.logger.warn({ event: 'sync.blob.publish.failed', digest, id, err: error });
+    }
+    if (open !== null) {
+      host.otel.recordBlob('served', 'public', 0);
+      return { digest, size: entry.length, type: said.type, url: open, expires: null, public: true };
+    }
+  }
+  const presign = host.storage[SOURCE].blobStore()?.presign;
+  if (presign === undefined) throw no('This host hands out no links', 403, 'NO_LINKS');
+  const seconds = Math.min(asked ?? host.direct.expires, host.direct.maxExpires);
+  let there = null;
+  let url = null;
+  try {
+    there = await presign.check(digest);
+    if (there !== null) ({ url } = await presign.get(digest, { expiresIn: seconds, ...said }));
+  } catch (error) {
+    host.logger.warn({ event: 'sync.blob.sign.failed', digest, err: error });
+    throw coded('This host could not sign a link now', 503, 'SIGN_FAILED');
+  }
+  if (there === null) throw notFound();
+  host.otel.recordBlob('served', 'link', 0);
+  // The size a reader gets: the attachment's own length where a register says it, the stored bytes otherwise.
+  const size = entry === null ? there.size : entry.length;
+  return { digest, size, type: said.type, url, expires: Date.now() + seconds * 1000, public: false };
+};
+
+// What a host answers inline, as base64 in the call's own answer, where the connection carries no stream: a third
+// larger on the wire and one message whole, in this host's memory and the peer's. Past it a blob is served over a
+// binary stream alone (413 `NEEDS_STREAM`): the peer dials a transport that has one.
+const MAX_INLINE_BLOB = 4 * 1024 * 1024;
+
+const blob = (host) => async (context, args) => {
+  const state = peerOf(host, context, 'blob');
+  if (host.allow.blob === false) {
+    throw refuseCall(host, 'blob', 'This host serves no blobs', 403, 'NOT_SERVED', state.node);
+  }
+  const digest = args?.digest;
+  if (!isDigest(digest)) {
+    throw refuseCall(host, 'blob', 'blob needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST', state.node);
+  }
+  const notFound = () => refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node);
+  const held = await blobHeld(host, state, digest, args.id, args.name);
+  if (host.allow.blob === 'named' && held === null) throw notFound();
+  // A link for a reader — a URL to hand to a browser, good for as long as was asked within what this host allows.
+  if (args.link === true) return linkedBlob(host, state, args, held, notFound);
+  const store = host.storage[DB]?.blobs;
+  // A URL in place of the bytes, where the peer asked for one and this host answers them (`unit({ direct })`): what
+  // the store says lies under the digest, then its signature on a read of it — the bytes never pass through here.
+  // Through the same door as the bytes, and no further: a store that cannot say or sign serves them the usual way.
+  if (args.direct === true && host.direct !== null && host.direct.get) {
+    const signed = await signedBlob(host, digest);
+    if (signed !== null) return signed;
+  }
+  // The blob as a reading: its size at once, its bytes as they are asked for — a part at a time where the store
+  // keeps it in parts, so a host serves a blob it never holds whole.
+  const reading = store === undefined ? null : await streamed(store).read(digest);
+  if (reading === null) throw notFound();
+  const { size } = reading;
+  const client = context?.client;
+  if (streams(client)) {
+    host.otel.recordBlob('served', 'ok', size);
+    const stream = client.createStream('syncom/blob', size);
+    // The opening packet is out; a piece written in this tick would race the caller's chance to attach a consumer.
+    // A part is read only when the transport took the one before: a slow reader holds the store's reads back.
+    pumpLater(stream, reading.chunks, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
+    return { id: stream.id, size, digest };
+  }
+  // No stream on this connection: the bytes in the answer itself, one message — within what one message should be.
+  if (size > MAX_INLINE_BLOB) {
+    const message = `A blob of ${size} bytes is served over a binary stream alone`;
+    throw refuseCall(host, 'blob', message, 413, 'NEEDS_STREAM', state.node);
+  }
+  host.otel.recordBlob('served', 'ok', size);
+  return { digest, size, base64: toBase64(await collect(reading.chunks, size)) };
+};
+
+// What became of the bytes a peer sent (`keep`, src/blobs/pipe.js), as this host answers it: `[message, code,
+// reason]`. Bytes that are wrong are the peer's doing and final: not the size announced, by this host's count or by
+// the transport's (a stream cut short of its size or run past it is failed with 400, one its sender let go of with
+// 499), or not the digest. A stream that broke on its way is no word on the bytes — the reader idle too long (408),
+// the sender too far ahead of it (413: a peer whose wrpc does not pace), the connection — and neither is a store
+// that failed: 503 both, which a dialer tries again. Telling the two apart is the point: one as the other dropped
+// an upload for good, or asked for a forgery again for ever.
+const SENDERS_DOING = new Set([400, 499]);
+const answerOf = (kept) => {
+  const { outcome } = kept;
+  if (outcome === 'mismatch') return ['The bytes are not the digest', 400, 'BLOB_MISMATCH'];
+  if (outcome === 'short' || outcome === 'long' || (outcome === 'stalled' && SENDERS_DOING.has(kept.error?.code))) {
+    return ['The stream is not the size it announced', 400, 'BAD_BLOB'];
+  }
+  if (outcome === 'stalled') return ['The stream broke on its way: send the bytes again', 503, 'STREAM_STALLED'];
+  return ['This host could not store the bytes: send them again', 503, 'STORE_FAILED'];
+};
+
+// Whether a `blobPut` is one of its forms: a probe (the size alone, `direct` where a URL is asked for), the word
+// that the bytes went to a URL (`done`, with the size), a stream of that size, or base64.
+const isShaped = ({ base64, stream, size, done }, client) => {
+  const isSized = Number.isSafeInteger(size) && size >= 0;
+  if (done !== undefined) return done === true && isSized && stream === undefined && base64 === undefined;
+  if (stream !== undefined) return base64 === undefined && typeof stream === 'string' && isSized && streams(client);
+  if (base64 === undefined) return isSized;
+  return typeof base64 === 'string' && (size === undefined || isSized);
+};
+
+// A URL a peer may PUT the blob to, where it asked for one and this host answers them (`unit({ direct })`):
+// `{ url, method, headers, expires }`, signed by the store for exactly these bytes — their length and their SHA-256
+// — or undefined where the store signs none now (said: `sync.blobPut.sign.failed`) and the bytes come over the link.
+const signedPut = async (host, store, digest, size) => {
+  if (store.presign === undefined) return undefined;
+  const { expires } = host.direct;
+  try {
+    const put = await store.presign.put(digest, { length: size, expiresIn: expires });
+    return { ...put, expires: Date.now() + expires * 1000 };
+  } catch (error) {
+    host.logger.warn({ event: 'sync.blobPut.sign.failed', digest, err: error });
+    return undefined;
+  }
+};
+
+// A peer's word that the bytes went to the URL (`done`), held to what the store says lies there — never believed:
+// `'absent'` where nothing does, `'wrong'` where what does is not the digest's bytes (and it is taken away),
+// `'kept'` where it is. The store's own SHA-256 of the object is the proof where it kept one (an upload through the
+// URL has it); where it did not, the blob is read back and hashed here. Only bytes PROVEN wrong are taken away: a
+// blob is one for every record that names its digest, and a peer's word — its size, say — removes nobody's.
+const uploaded = async (store, digest) => {
+  const there = await store.presign.check(digest);
+  if (there === null) return 'absent';
+  let { sha256 } = there;
+  if (sha256 === null) {
+    const hasher = createHasher();
+    const reading = await streamed(store).read(digest);
+    if (reading === null) return 'absent';
+    for await (const chunk of reading.chunks) await hasher.update(chunk);
+    sha256 = hasher.digest();
+  }
+  if (sha256 === digest) return 'kept';
+  await store.remove(digest);
+  return 'wrong';
+};
+
+// What one blob may be on this host — the unit's own limit where it is the lower, else what the store takes — and
+// the refusal's reason past it. A unit that says nothing takes MAX_BLOB_BYTES.
+const capOf = (store, limits) => {
+  const cap = typeof store.maxBytes === 'number' ? store.maxBytes : MAX_BLOB_BYTES;
+  const said = limits.bytesPerBlob ?? MAX_BLOB_BYTES;
+  const isOwn = limits.bytesPerBlob !== undefined && said < cap;
+  return { max: Math.min(said, cap), reason: isOwn ? 'BYTES_PER_BLOB' : 'BLOB_TOO_LARGE' };
+};
+
+// `syncom/blobPut { digest, id, name, size }` and the bytes of an attachment whose register the peer pushed — the
+// dialer uploads them after a push this host took (./transfers.js #upload), so a node behind this host reads them
+// here. The bytes come as a stream of the transport's, announced before the call (`stream` its id, `size` its
+// bytes), or as `base64` in the call where the link carries no stream. A stream is never held whole: its pieces are
+// counted, hashed and written into a session of the store as they come (`keep`), each read only when the one
+// before it was stored — a slow store holds the dialer back — and committed under the digest only if the count and
+// the hash say so; whatever the answer, the stream is let go of (wrpc then tells the dialer to stop) and nothing of
+// bytes that were not kept is left. Taken only where a live record in the peer's scopes names the digest under
+// that name (`blobNamed`: one 404 `NOT_NAMED` for every miss, so nothing is told) and within what this host takes
+// for one blob — `limits.bytesPerBlob` (64 MiB where the unit says nothing: a store that takes gigabytes does not
+// open a host to them unasked) and the store's own cap — 413, told by the `size` before a byte is read, which is
+// why a probe says it too. What the bytes then turn out to be is `answerOf`'s to say. Without bytes the call is a
+// probe: `have` says whether this host holds them, so the bytes cross once, and `stream` whether this connection
+// carries one. A unit that takes no pushes takes no bytes (403 `READ_ONLY`), nor a host without a blobs store (403
+// `NOT_SERVED`). A hub that cannot write is one of two (the seam's `blobStore`): a FOLLOWER keeps the bytes all the
+// same, in the engine's own store — the one its writer reads; a blob is content-addressed and outside every write
+// set, so no lock and no op is involved — through this same door, which opens once it hears the record: until then
+// a register it forwarded for the peer is 425 `NOT_YET` (`shared.expects`: FORWARD_TTL long, to the node that
+// pushed it and no other — every other miss stays the one 404), so a blob is written only where the writer holds
+// the record naming it and its sweep cannot take it; a hub whose LEASE WAS LOST writes nothing more and says so for
+// good (403 `READ_ONLY`). Kept, the bytes go on to the hosts this node pushed the register to (`landed`).
+const blobPut = (host) => async (context, args) => {
+  const { storage, limits } = host;
+  const state = peerOf(host, context, 'blobPut');
+  const no = (message, code, reason) => refuseCall(host, 'blobPut', message, code, reason, state.node);
+  if (!host.allow.push) throw no('This host takes no pushes', 403, 'READ_ONLY');
+  const store = storage[SOURCE].blobStore();
+  if (store === null) throw no('This hub lost its lease and writes nothing more: upload to another', 403, 'READ_ONLY');
+  if (store === undefined) throw no('This host keeps no blobs', 403, 'NOT_SERVED');
+  const { digest, id, name, base64, stream, size, done } = args ?? {};
+  if (!isDigest(digest)) throw no('blobPut needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST');
+  const client = context?.client;
+  const isStreamed = stream !== undefined;
+  if (!isShaped(args ?? {}, client)) {
+    throw no('blobPut takes the size of its bytes, and the bytes as a stream or as base64', 400, 'BAD_BLOB');
+  }
+  const canSign = host.direct !== null && host.direct.put && store.presign !== undefined;
+  let readable = null;
+  if (isStreamed) {
+    try {
+      readable = client.getStream(stream);
+    } catch {
+      throw no('No such stream on this connection', 400, 'BAD_BLOB');
+    }
+  }
+  try {
+    // Told by the size said, or by the text's length before a byte is decoded (four characters carry three bytes),
+    // then by the bytes.
+    const { max, reason: pastReason } = capOf(store, limits);
+    const past = () => no(`A blob past ${max} bytes`, 413, pastReason);
+    if ((size !== undefined && size > max) || (base64 !== undefined && base64.length > Math.ceil(max / 3) * 4)) {
+      throw past();
+    }
+    if (!(await blobNamed(host, state, digest, id, name))) {
+      // No refusal: the course of an upload through a follower, neither logged nor counted as one.
+      if (storage.readOnly && host.shared !== null && host.shared.expects(state.node, `${digest}/${id}/${name}`)) {
+        throw coded('The writer has not landed the record that names it yet', 425, 'NOT_YET');
+      }
+      throw no('No record of yours names it', 404, 'NOT_NAMED');
+    }
+    if (done === true) {
+      // The bytes went to a URL this host signed, the peer says: what the store holds says whether they did.
+      const found = canSign ? await uploaded(store, digest) : 'absent';
+      if (found === 'wrong') throw no('What lies in the store is not the digest’s bytes', 400, 'BLOB_MISMATCH');
+      // No refusal of the bytes: they are not there, and the peer sends them over the link.
+      if (found === 'absent') throw coded('Nothing was uploaded under that digest', 409, 'NOT_UPLOADED');
+      host.otel.recordBlob('received', 'direct', size);
+      host.landed(digest);
+      publishSoon(host, state, digest, id, name);
+      return { digest, have: true };
+    }
+    if (await store.has(digest)) return { digest, have: true };
+    if (!isStreamed && base64 === undefined) {
+      const probe = { digest, have: false, stream: streams(client) };
+      const put = canSign && args.direct === true ? await signedPut(host, store, digest, size) : undefined;
+      if (put !== undefined) probe.put = put;
+      return probe;
+    }
+    let source = null;
+    let length = size;
+    if (isStreamed) source = drain(readable);
+    else {
+      const bytes = fromBase64(base64);
+      if (bytes.length > max) throw past();
+      source = [bytes];
+      length = bytes.length;
+    }
+    const kept = await keep(store, source, { digest, length });
+    if (kept.outcome !== 'kept') {
+      const answer = answerOf(kept);
+      host.otel.recordBlob('received', answer[1] === 503 ? 'failed' : 'refused', 0);
+      // Not this peer's doing, and no refusal: told as a failure of the call, which its dialer makes again.
+      if (answer[1] === 503) {
+        host.logger.warn({ event: 'sync.blobPut.failed', reason: answer[2], digest, err: kept.error });
+        throw coded(answer[0], answer[1], answer[2]);
+      }
+      throw no(answer[0], answer[1], answer[2]);
+    }
+    host.otel.recordBlob('received', 'ok', kept.size);
+    host.landed(digest);
+    publishSoon(host, state, digest, id, name);
+    return { digest, have: true };
+  } finally {
+    // Read or not, the stream is let go of: the dialer is told to stop, what is still on its way is dropped.
+    if (readable !== null) await readable.terminate();
+  }
+};
+
+module.exports = { namedBlobs, blobNamed, publishSoon, MAX_INLINE_BLOB, blob, blobPut };

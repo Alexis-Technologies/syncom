@@ -1,6 +1,6 @@
 'use strict';
 
-// A blob's bytes straight to and from where a host's store keeps them (src/sync/direct.js): the host answers a URL
+// A blob's bytes straight to and from where a host's store keeps them (src/sync/blobs/direct.js): the host answers a URL
 // its store signed (`unit({ direct })`), and a dialer that asks for one (`sync.direct`) fetches it with the
 // platform's fetch — over stores whose URLs are a server of this process (tests/utils/presign-store.js). The
 // options of both sides, what a URL is held to, a download that passes through no host, and the link taking over
@@ -12,9 +12,9 @@ const crypto = require('node:crypto');
 const syncom = require('../src/all/all.js');
 const { attachments } = require('../src/attachments/attachments.js');
 const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
-const { normalizeDirect, directGet, directPut } = require('../src/sync/direct.js');
+const { dialerDirect, directGet, directPut } = require('../src/sync/blobs/direct.js');
 const { responseOf } = require('../src/blobs/response.js');
-const browserBody = require('../src/sync/direct-body.browser.js');
+const browserBody = require('../src/sync/blobs/direct-body.browser.js');
 const { DB } = require('../src/symbols.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
@@ -78,17 +78,17 @@ const dialing = async (t, unit, { direct, streams = false, logger = false, engin
 
 describe('a direct transfer', () => {
   it('should take sync.direct and unit({ direct }) as true, false or their options, and refuse a host whose store signs nothing', async (t) => {
-    assert.strictEqual(normalizeDirect(undefined), null);
-    assert.strictEqual(normalizeDirect(false), null);
-    assert.strictEqual(normalizeDirect({ get: false, put: false }), null);
-    const both = normalizeDirect(true);
+    assert.strictEqual(dialerDirect(undefined), null);
+    assert.strictEqual(dialerDirect(false), null);
+    assert.strictEqual(dialerDirect({ get: false, put: false }), null);
+    const both = dialerDirect(true);
     assert.deepStrictEqual(
       { get: both.get, put: both.put, timeout: both.timeout, origins: [...both.origins] },
       { get: true, put: true, timeout: 30_000, origins: [] },
     );
     assert.strictEqual(both.fetch, globalThis.fetch);
     const fetcher = async () => new Response('');
-    const own = normalizeDirect({ put: false, fetch: fetcher, origins: ['http://127.0.0.1:9000'], timeout: 5 });
+    const own = dialerDirect({ put: false, fetch: fetcher, origins: ['http://127.0.0.1:9000'], timeout: 5 });
     assert.deepStrictEqual([own.get, own.put, own.fetch, own.timeout], [true, false, fetcher, 5]);
     assert.deepStrictEqual([...own.origins], ['http://127.0.0.1:9000']);
     for (const direct of [
@@ -107,7 +107,7 @@ describe('a direct transfer', () => {
       { origins: [7] },
       { expires: 60 },
     ]) {
-      assert.throws(() => normalizeDirect(direct), INVALID_ARGUMENT, JSON.stringify(direct));
+      assert.throws(() => dialerDirect(direct), INVALID_ARGUMENT, JSON.stringify(direct));
       await assert.rejects(
         syncom.createDatabase({ engine: syncom.memoryEngine(), path: `bad-${++n}`, logger: false, sync: { direct } }),
         INVALID_ARGUMENT,
@@ -144,7 +144,7 @@ describe('a direct transfer', () => {
     const bytes = pattern(300_000, 2);
     const digest = sha(bytes);
     await blobs.put(digest, bytes);
-    const options = normalizeDirect({ origins: [origin], timeout: 2000 });
+    const options = dialerDirect({ origins: [origin], timeout: 2000 });
     const signed = async () => ({ ...(await blobs.presign.get(digest, { expiresIn: 60 })), size: bytes.length });
     // The URL itself.
     const got = await directGet(options, await signed());
@@ -163,7 +163,7 @@ describe('a direct transfer', () => {
     ]) {
       await assert.rejects(directGet(options, { url: bad, size: 1 }), { ...FAILED, reason: 'url' }, String(bad));
     }
-    await assert.rejects(directGet(normalizeDirect(true), { url, size: 1 }), { ...FAILED, reason: 'url' });
+    await assert.rejects(directGet(dialerDirect(true), { url, size: 1 }), { ...FAILED, reason: 'url' });
     assert.strictEqual(requests.length, 1, 'none of them was asked');
     // https is asked whatever the origin: here of a fetch that says what it was asked with.
     const asked = [];
@@ -171,7 +171,7 @@ describe('a direct transfer', () => {
       asked.push([String(target), init]);
       return new Response(new Uint8Array([1, 2, 3]));
     };
-    const over = await directGet(normalizeDirect({ fetch: fetcher }), {
+    const over = await directGet(dialerDirect({ fetch: fetcher }), {
       url: 'https://bucket.example/blob?sig=1',
       size: 3,
     });
@@ -195,7 +195,7 @@ describe('a direct transfer', () => {
     await assert.rejects(whole(torn.chunks), { ...FAILED, reason: 'network' });
     hazard.cut = false;
     hazard.hang = true;
-    const quick = normalizeDirect({ origins: [origin], timeout: 80 });
+    const quick = dialerDirect({ origins: [origin], timeout: 80 });
     await assert.rejects(directGet(quick, await signed()), { ...FAILED, reason: 'stalled' });
     hazard.hang = false;
     // A reader that leaves lets go of the body.

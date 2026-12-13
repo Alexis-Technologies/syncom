@@ -22,6 +22,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/text/CLAUDE.md](./src/text/CLAUDE.md) | The list and text kinds: the sequence engine and its rope, embeds, marks, what an op may never read whole |
 | [src/tree/CLAUDE.md](./src/tree/CLAUDE.md) | The tree kind: the movable tree and its kept fold |
 | [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and the host: scopes, the feed's cursor, failed pages, reconnects, the registry |
+| [src/sync/blobs/CLAUDE.md](./src/sync/blobs/CLAUDE.md) | A blob's bytes between two nodes: the one door of `blob` and `blobPut`, the upload chain and its queue on disk, a stream held whole by neither end, a URL in place of the bytes |
 | [src/versions/CLAUDE.md](./src/versions/CLAUDE.md) | Versions and tags: the past folded out of the log, tags copy-on-write, patches |
 | [src/editor/CLAUDE.md](./src/editor/CLAUDE.md) | The editor binding: over a text handle, what the adapters share and never do |
 | [src/prosemirror/CLAUDE.md](./src/prosemirror/CLAUDE.md) | The ProseMirror adapter: the document as one text with block markers |
@@ -128,13 +129,12 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
   another name, or any other file that is not code or types, does not belong in `src/`.
 - **Constructors that return promises.** `Database`, `Blockchain` and `SyncManager` all `return this.#init()` from the
   constructor, so they are used as `await new Blockchain(path)`. The types model this; keep it that way.
-- **Nothing is published: every stored format is its first version, and nothing reads an older one.** A format's
-  number — `FORMAT`, `VERSION`, `PROTOCOL`, an IndexedDB database's version, a header's — stays `1` until the first
-  release, whatever changes before it: no bump, and no reader, upgrade or fallback for what an earlier build wrote
-  (a development database is deleted, not migrated). The same holds for names: an API renamed before the first
-  release keeps no alias and nothing is `@deprecated`. `tests/package/formats.test.js` holds every such constant in
-  `src/` to 1 and the sources free of `@deprecated`; the rules for after the publication are "Compatibility" in
-  `docs/reference/wire.md`.
+- **Nothing is published: every stored format is its first version, and nothing reads an older one.** A format's number
+  — `FORMAT`, `VERSION`, `PROTOCOL`, an IndexedDB database's version, a header's — stays `1` until the first release,
+  whatever changes before it: no bump, and no reader, upgrade or fallback for what an earlier build wrote (a development
+  database is deleted, not migrated). The same holds for names: an API renamed before the first release keeps no alias
+  and nothing is `@deprecated`. `tests/package/formats.test.js` holds every such constant in `src/` to 1 and the sources
+  free of `@deprecated`; the rules for after the publication are "Compatibility" in `docs/reference/wire.md`.
 
 ## Conventions
 

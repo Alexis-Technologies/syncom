@@ -1460,6 +1460,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A blob's transfers are a zone of their own, `src/sync/blobs/` (code review №8, M-7).** The dialing side —
+  what a node owes its hosts and what it fetches from them — is `BlobTransfers` (`transfers.js`), which the manager
+  lends its peers and keeps three delegates of (`fetchBlob`, `fetchBytes`, `blobLink`); the host's two procedures,
+  `blob` and `blobPut`, are `host.js`; the upload queue and the direct transfers moved in beside them (`uploads.js`,
+  `direct.js`, `direct-body.js` and its browser half — `package.json#browser` follows). Cut out of `manager.js`,
+  `hosting.js` and `reads.js` as they were: no behaviour changed and no name of the public API moved. The dialer's
+  option reader is `dialerDirect` and the unit's `unitDirect` (both were `normalizeDirect`). The rules of the
+  transfers left `src/sync/CLAUDE.md`, which stood at its 300 lines, for the zone's own note. The move costs two
+  modules' wrappers and a class's constructor: the `/sync` budget goes 42.65 → 43.1 KB (43.073 measured, 454 B of
+  it) and `/all` 199.6 → 200 KB (199.985 measured, 424 B).
 - **The memory engine's blobs are heads and parts: a blob passes it in pieces.** `memoryEngine()`'s blobs store has
   the stream members (parts of 1 MiB under an id of their own, `maxBytes` 5 GiB through a session; a whole `get` and
   `put` stay within 64 MiB), over the shared `chunkedBlobs`. A blob is never written over: a `put` of a digest the

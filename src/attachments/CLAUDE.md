@@ -40,7 +40,7 @@ src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob
   blob is an op, and a peer's op never carries bytes.
 - **Bytes are believed by digest alone, and a register only as far as it is one.** A node that reads a register whose
   bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { id, name })`, `syncom/blob { digest, id, name }` — a
-  host serves a digest only where a live record in the peer's scopes names it, src/sync/reads.js `blobNamed`; a digest
+  host serves a digest only where a live record in the peer's scopes names it, src/sync/blobs/host.js `blobNamed`; a digest
   alone only under `allow.blob: 'any'`), hashes what it got and keeps it only when the
   hash is the digest (`sync.blob.mismatch` otherwise, the next peer asked); the host answers a wrpc stream where
   the connection carries one — the bytes as bytes, in pieces of 64 KiB each written as the transport takes it
@@ -57,17 +57,9 @@ src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob
   dialer's `fetchBytes` puts it (a store that refuses is `sync.blob.keep.failed`, the bytes answered all the same), the
   plugin never puts what it fetched. `fetchBytes` is the WHOLE fetch, for a reader that answers a Uint8Array;
   `sync.fetchBlob` fetches into the store in pieces and answers `{ size, via }` (src/sync/CLAUDE.md). `get(id, name, { fetch: false })` asks nobody. The bytes never come DOWN ahead of
-  a read — an attachment reaches a dialer when it reads it — and go UP with a push: the dialer uploads the bytes of
-  the registers a page the host took names (`syncom/blobPut`, src/sync/manager.js `#noteUploads`/`#upload`, a probe
-  first so they cross once, then a stream of the link's in the same pieces — `#streamUp` — or base64 in the call
-  where no stream goes; the host's door is `blobNamed` again, the digest checked over the bytes, `bytesPerBlob`
-  and the cap); bytes a relay lacks wait in the node's queue until they land (`#blobLanded`: an upload taken, a fetch
-  kept), so a chain of hubs carries them. A refused upload is final, a failed one retried at the next push, both
-  `ALX_ERR_BLOB_UPLOAD_FAILED`, never the push's failure. A follower hub takes the bytes too — into the engine's store its
-  writer reads, once it hears the record ("not yet", 425, until then; asked again at its feed's lull) — and a hub
-  whose lease was lost takes none, for good (403; the rule is src/sync/CLAUDE.md's). What waits is on disk
-  (src/sync/uploads.js, `uploads.json` of the root kv, 1024 a node): a restart uploads it at the next hello, with
-  no new write.
+  a read — an attachment reaches a dialer when it reads it — and go UP with a push, on a chain of the peer's own,
+  kept on disk until they went. How — the probe, the stream, a refusal against a failure, a follower hub, what waits
+  — is [src/sync/blobs/CLAUDE.md](../sync/blobs/CLAUDE.md)'s, not repeated here.
 - **The store is the engine's — its own, or one a wrapper put there (`blobsEngine`, src/blobs/CLAUDE.md) — and the plugin
   refuses an engine without one.** Every shipped engine keeps `blobs` (memory, IndexedDB,
   SQLite and MongoDB as heads and parts that stream — `chunkedBlobs`, src/blobs/CLAUDE.md; files: `blobs/<digest>` as
@@ -118,7 +110,7 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   (octet-stream) — it would be a response header of the writer's making; (2) only a raster image, sound and video
   are SHOWN, everything else is `attachment` — an SVG or an HTML shown under a URL the application handed out is
   its writer's script in a reader's page; (3) the URL itself, on the dialer, is held to `urlOf` of
-  src/sync/direct.js (`https:` or an origin of `sync.direct.origins`, no user or password) before it is handed on:
+  src/sync/blobs/direct.js (`https:` or an origin of `sync.direct.origins`, no user or password) before it is handed on:
   a host's word must not become a `javascript:` link. The encoding IS said (`Content-Encoding`), so a reader gets
   the plain bytes of a compressed attachment. Nothing checks the bytes behind a link and nothing takes one back
   before it ends: say so wherever a link is promised. `expires` in an answer is a time or null (a URL that does not
@@ -129,7 +121,7 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   takes `'public'` or no `access` at all: a word the vocabulary does not have is no register. The COPY is the
   store's (`publication`, src/s3/CLAUDE.md), reached through the seam's `blobStore()` — never `this.#blobs`: the
   read-only wrapper hands on none. The RULE says which registers are public: a caller's function where one is
-  given (a unit's `direct.isPublic`, src/sync/reads.js `publicUrl`; `sweep({ isPublic })`), else the store's own
+  given (a unit's `direct.isPublic`, src/sync/blobs/host.js `publicUrl`; `sweep({ isPublic })`), else the store's own
   (`isShown`: `publication.access` `'all'`, or the mark) — only `true` publishes, and a unit's rule that throws
   publishes nothing (`sync.blob.public.failed`). The copy is laid in four places and they must stay four: at a
   local put or `publish()` (`#lay`: awaited, its failure `attachments.publish.failed` and never the write's — the

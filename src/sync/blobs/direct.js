@@ -18,7 +18,7 @@
 // Requires direct-body.js and errors.js only.
 
 const { bodyOf } = require('./direct-body.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError, ArgumentError } = require('../../errors.js');
 
 const DEFAULT_TIMEOUT = 30_000;
 // A timer takes 2^31 − 1 ms at most.
@@ -31,7 +31,7 @@ const failed = (reason, fields = {}) =>
   new SyncomError(`A direct transfer failed (${reason})`, { code: 'ALX_ERR_DIRECT_FAILED', reason, ...fields });
 
 /** `sync.direct` as the dialer reads it — `{ get, put, fetch, origins, timeout }` — or null where it asks for no URL. */
-const normalizeDirect = (direct) => {
+const dialerDirect = (direct) => {
   if (direct === undefined || direct === null || direct === false) return null;
   const given = direct === true ? {} : direct;
   if (typeof given !== 'object') {
@@ -181,4 +181,4 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading) => 
   return true;
 };
 
-module.exports = { normalizeDirect, urlOf, directGet, directPut };
+module.exports = { dialerDirect, urlOf, directGet, directPut };

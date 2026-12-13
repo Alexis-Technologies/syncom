@@ -557,7 +557,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   (a cursor's writes), `guard` (a local write), `revert` (the sync manager's: a host's reading laid back through the
   kinds' patches) — every member a `#run` of the queue or a refusal of it; a new member goes through the queue the
   same way. One member is outside it, as a blob is outside every write set: `blobStore()`, the engine's own blobs
-  store a sync host keeps a peer's upload in (src/sync/hosting.js `blobPut`) — a follower's too, past the read-only
+  store a sync host keeps a peer's upload in (src/sync/blobs/host.js `blobPut`) — a follower's too, past the read-only
   wrapper, since its engine is `shared` and the store is its writer's; undefined where the engine keeps none, NULL
   once this instance lost its lease, which writes nothing more. `[CURSOR](entity, query, { source, sealed })` leaves sealed records out unless `sealed`: the facade's
   collections ask, a host's query, an agent's tools and a connector read the seam as it is (SEC-7).

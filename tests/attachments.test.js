@@ -547,7 +547,7 @@ describe('Attachments', () => {
     assert.strictEqual(failed.retry, false, 'a refusal is final');
   });
 
-  // What a node still has to upload, as the root kv holds it (src/sync/uploads.js).
+  // What a node still has to upload, as the root kv holds it (src/sync/blobs/uploads.js).
   const queued = async (db) => {
     const text = await db[DB].kv.get('', 'uploads.json');
     return text === null ? null : JSON.parse(text);

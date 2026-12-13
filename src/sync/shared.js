@@ -83,7 +83,7 @@ const FORWARD_TTL = 30_000;
 // is above the watermark, so the next start appends it again.
 const DEFAULT_STOP_WAIT = 5000;
 // What a read-only hub remembers of the pages one node pushed and it forwarded (`expect`), the oldest let go past
-// it: what a dialer keeps to upload to one host (MAX_UPLOADS, src/sync/uploads.js) — it asks for no more.
+// it: what a dialer keeps to upload to one host (MAX_UPLOADS, src/sync/blobs/uploads.js) — it asks for no more.
 const MAX_EXPECTED = 1024;
 const NOOP = () => {};
 

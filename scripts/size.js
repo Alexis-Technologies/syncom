@@ -590,7 +590,7 @@ const ENTRIES = [
   // 182.7 with a blob's bytes crossing as a stream in pieces (src/sync/chunks.js, blobPut's stream; 2026-11-15).
   // 182.9, raised by name. 182.6 with the pieces and the stop wrpc 2.1's own (writeAll, a reader's terminate;
   // 2026-11-16).
-  // 183.1 (over by bytes) with the uploads that wait kept on disk (src/sync/uploads.js; 2026-11-16). 183.2, raised
+  // 183.1 (over by bytes) with the uploads that wait kept on disk (src/sync/blobs/uploads.js; 2026-11-16). 183.2, raised
   // by name. 183.6 with a follower hub taking a peer's upload (blobPut's "not yet", the hub's memory of what it
   // forwarded, the inbox's `landed` entry; 2026-11-16), over by bytes. 183.7, raised by name.
   // 184.4 with a migration that writes what the lens changed and nothing else — the `version` op, the version a
@@ -657,7 +657,10 @@ const ENTRIES = [
   // (199.446 KB measured, 163 B of it). 199.45, raised by measure.
   // 199.6 with a refused write of a whole field reverted to the paths under it, which the core carries
   // (2026-12-13) (199.571 KB measured, 128 B of it). 199.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 199.6 },
+  // 200 with a blob's transfers in a zone of their own — src/sync/blobs/: the dialing side a class the manager
+  // lends its peers to, the host's two procedures a module, each with its own requires (2026-12-13) (199.985 KB
+  // measured, 424 B of it: a move, no behaviour). 200, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 200 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -855,7 +858,7 @@ const ENTRIES = [
   // write loop of its own, blobPut reading a stream to its size, #streamUp; 2026-11-15). 33.3, raised by name. 33.1
   // with the write loop and the stop wrpc 2.1's own (the writable's writeAll, a reader's terminate; 2026-11-16).
   // 33.6 (over by bytes) with the uploads that wait kept on disk — uploads.json of the root kv, read at the open,
-  // written as an entry is noted and as one goes (src/sync/uploads.js UploadQueue; 2026-11-16). 33.7, raised by name.
+  // written as an entry is noted and as one goes (src/sync/blobs/uploads.js UploadQueue; 2026-11-16). 33.7, raised by name.
   // 34.1 with a follower hub taking a peer's upload into the engine's store — blobPut's "not yet" (425) and the
   // lost lease's 403, SharedHub's expect/expects and the inbox's `landed` entry, the dialer's retry at the feed's
   // lull (2026-11-16). 34.1, raised by name.
@@ -901,7 +904,11 @@ const ENTRIES = [
   // 42.65 with public attachments on a host: the unit's `isPublic`, the published copy's URL as a link's answer,
   // what a unit takes published at once (`publicUrl`, `publishSoon` in reads.js) (2026-12-12) (42.630 KB measured,
   // 374 B of it). 42.65, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 42.65 },
+  // 43.1 with a blob's transfers in a zone of their own — src/sync/blobs/transfers.js (BlobTransfers, the manager's
+  // delegates beside it) and host.js (`blob`, `blobPut`), cut out of manager.js, hosting.js and reads.js as they
+  // were (2026-12-13) (43.073 KB measured, 454 B of it: two modules' wrappers and requires, a class's constructor).
+  // 43.1, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 43.1 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

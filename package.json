@@ -11,7 +11,7 @@
     "./src/utils.js": "./src/utils.browser.js",
     "./src/crypto/digest.js": "./src/crypto/digest.browser.js",
     "./src/crypto/hasher.js": "./src/crypto/hasher.browser.js",
-    "./src/sync/direct-body.js": "./src/sync/direct-body.browser.js",
+    "./src/sync/blobs/direct-body.js": "./src/sync/blobs/direct-body.browser.js",
     "./src/crc32.js": "./src/crc32.browser.js",
     "./src/signing/ed25519.js": "./src/signing/ed25519.browser.js",
     "./src/encryption/rsa.js": "./src/encryption/rsa.browser.js"
