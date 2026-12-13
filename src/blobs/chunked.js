@@ -59,7 +59,11 @@ const partsOf = async function* partsOf(medium, digest, head, start, end) {
 
 // A session: parts under an id no head names, until the commit lays one. Asked through the door of sessions
 // (./bounds.js), which spares it every check — and which aborts it where its commit fails.
-const sessionOf = (medium) => {
+// `length` is how long the blob was said to be, where it was: a hint — the buffer of a part is no longer than what
+// is still to come by it, and grows to a part where the stream runs on. A part's buffer whole for every session was
+// a mebibyte (four over MongoDB) allocated for a blob of a kilobyte: 2.5 GiB of buffers between two collections for
+// 5000 small puts (measured).
+const sessionOf = (medium, length = Infinity) => {
   const { partSize } = medium;
   const id = newId();
   const started = Date.now();
@@ -67,10 +71,20 @@ const sessionOf = (medium) => {
   let filled = 0;
   let count = 0;
   let size = 0;
+  // A buffer for the part that begins now, and one of a whole part where the stream outran what was said.
+  const roomFor = () => {
+    const left = length - count * partSize;
+    return new Uint8Array(left > 0 && left < partSize ? left : partSize);
+  };
+  const grown = () => {
+    const whole = new Uint8Array(partSize);
+    whole.set(part.subarray(0, filled));
+    return whole;
+  };
   // Whether a head may name these parts: they are the session's to take away only while none can.
   let isNamed = false;
   const flush = async () => {
-    const bytes = filled === partSize ? part : part.slice(0, filled);
+    const bytes = filled === part.length ? part : part.slice(0, filled);
     part = null;
     filled = 0;
     await medium.putPart(id, count++, bytes);
@@ -93,8 +107,9 @@ const sessionOf = (medium) => {
           at += partSize;
           continue;
         }
-        part ??= new Uint8Array(partSize);
-        const take = Math.min(partSize - filled, chunk.length - at);
+        part ??= roomFor();
+        if (filled === part.length) part = grown();
+        const take = Math.min(part.length - filled, chunk.length - at);
         part.set(chunk.subarray(at, at + take), filled);
         filled += take;
         at += take;
@@ -156,7 +171,10 @@ const collected = async (medium, olderThan) => {
 };
 
 const chunkedBlobs = (medium, { maxBytes = DEFAULT_MAX_BYTES } = {}) => {
-  const write = async (options) => sessionDoor(sessionOf(medium), { maxBytes, digest: options?.digest });
+  const write = async (options) => {
+    const length = Number.isSafeInteger(options?.length) && options.length >= 0 ? options.length : Infinity;
+    return sessionDoor(sessionOf(medium, length), { maxBytes, digest: options?.digest });
+  };
   return Object.freeze({
     maxBytes,
     async get(digest) {
@@ -186,9 +204,11 @@ const chunkedBlobs = (medium, { maxBytes = DEFAULT_MAX_BYTES } = {}) => {
     async put(digest, bytes) {
       checkDigest(digest, 'blobs.put');
       checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES);
-      // The same bytes again are the same blob.
-      if ((await medium.head(digest)) !== null) return;
-      const session = await write();
+      // The same bytes again are the same blob — asked of the medium FIRST only where the blob is several parts: a
+      // blob of one is laid and its head decides (the first commit of a digest wins, the loser's part goes), which
+      // is a lookup fewer for every small put, a round trip over a database.
+      if (bytes.length > medium.partSize && (await medium.head(digest)) !== null) return;
+      const session = await write({ length: bytes.length });
       await session.write(bytes);
       await session.commit(digest);
     },

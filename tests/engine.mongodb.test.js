@@ -306,6 +306,28 @@ const blobLayout = async (client, name, path) => {
   assert.strictEqual(await parts.countDocuments({ p: path }), 4);
   assert.deepStrictEqual(await db.blobs.list(), [digest, small, empty]);
   assert.deepStrictEqual([...(await db.blobs.get(empty))], []);
+  // A small blob costs no lookup before it is laid — its part, then its head, which decides — and its removal finds
+  // and takes the head in ONE ask of the collection, where it was a find and then a delete. (Counted where the
+  // engine's collection is the one this test holds: the driver hands out an object a call.)
+  if (engine.database.collection('blobs') === heads) {
+    const counted = { findOne: 0, findOneAndDelete: 0 };
+    const real = {};
+    for (const call of Object.keys(counted)) {
+      real[call] = heads[call];
+      heads[call] = function count(...args) {
+        counted[call]++;
+        return real[call].apply(this, args);
+      };
+    }
+    const lone = 'f'.repeat(64);
+    await db.blobs.put(lone, new Uint8Array([9]));
+    assert.deepStrictEqual(counted, { findOne: 0, findOneAndDelete: 0 });
+    await db.blobs.remove(lone);
+    assert.deepStrictEqual(counted, { findOne: 0, findOneAndDelete: 1 });
+    for (const call of Object.keys(counted)) heads[call] = real[call];
+    assert.strictEqual(await db.blobs.has(lone), false);
+    await db.blobs.remove(lone);
+  }
   // A session's documents are named by no head; its abort takes them.
   const session = await db.blobs.write();
   await session.write(pattern(PART + 5));

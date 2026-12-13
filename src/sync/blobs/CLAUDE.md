@@ -39,11 +39,11 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   in the procedure and an `encoding` of a peer's making went into a link and onto a published copy — and the scope
   function) — one 404 for every miss, so nothing is told — and by digest alone under `'any'`. `blobPut` takes bytes
   through the same door (404 `NOT_NAMED`; `allow.push`, a blobs store, `limits.bytesPerBlob` and the cap, the digest
-  hashed over the bytes) and hands what it kept to `landed` — the manager uploads it on to the hosts that wait for it
-  (`blobLanded`). A refusal of either names the blob in its log line (`saidOf`: digest, id, name, size — a peer's
-  words, each null where it is no such shape, a text cut), and the one thing a host takes away — an object behind a
-  `done` proven not the digest's bytes — is `sync.blobPut.removed`, counted `received/mismatch` as wrong bytes over
-  the link are.
+  hashed over the bytes; `has` asked by a probe and a LARGE stream alone: a small upload follows a probe, and asking
+  again was a second HEAD) and hands what it kept to `landed` — the manager uploads it on to the hosts that wait for
+  it (`blobLanded`). A refusal of either names the blob in its log line (`saidOf`: a peer's words, each null where it
+  is no such shape), and the one thing a host takes away — an object behind a `done` proven not the digest's bytes —
+  is `sync.blobPut.removed`, counted `received/mismatch` as wrong bytes over the link are.
 - **A reading is opened where it is read, and let go of on every way out.** The rule is src/blobs/CLAUDE.md's; here it
   has four places. `#uploadOne` probes with the size and opens the reading after the host's answer, in a
   `try`/`finally` that lets go of it; `#sendBytes` lets go of the first reading before it reads the blob anew for the

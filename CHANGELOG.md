@@ -1506,6 +1506,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A small blob costs fewer asks and less memory (code review №8, P-6, P-7, P-8, P-9).** Four small things on
+  the path of every small attachment. A write session's buffer is as long as the blob was said to be
+  (`write({ length })`), where it was a whole part — a mebibyte, four over MongoDB, for a blob of a kilobyte:
+  2.5 GiB of buffers between two collections for 5000 small puts. A whole put of one part asks for no head first
+  (its head decides: the first commit of a digest wins), and MongoDB removes a head by `findOneAndDelete`: a small
+  blob is put in two round trips and removed in two, where both were three. SQLite's and IndexedDB's stores hand
+  out a part as the driver read it, with no second copy (a stream read of 64 MiB: 20 ms → 14). And around a small
+  upload a host no longer asks its store twice whether it holds the blob — the probe asked; a stream past 4 MiB is
+  still asked for, to be let go of unread — nor asks whether a copy is published before it lays one for an
+  attachment just put. Budgets, by measure — the session's buffer and the put ride wherever an engine's blobs do:
+  `/blobs` 6.9 → 7.0 KB (6.979 measured, 106 B of it), `/idb` 7.8 → 7.9 (7.878, 103 B), `/memory` 6.1 → 6.2
+  (6.190, 98 B), `/testing` 10.15 → 10.25 (10.208, 94 B), `/all` 206.5 → 206.65 (206.622, 131 B), `/sync` 48.75 →
+  48.8 (48.759, 33 B).
 - **The browser's hasher pauses without a timer (code review №8, P-5).** A stream is named by a SHA-256 in
   JavaScript there, which lets the event loop run every 8 ms of work — through `setTimeout(0)`: a browser clamps a
   nested timer to 4 ms, so a third of a large put's time was spent waiting (149 MiB/s against 237, measured), and

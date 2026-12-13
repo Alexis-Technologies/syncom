@@ -1130,6 +1130,47 @@ describe('a blob’s bytes between a node and its host', () => {
     assert.strictEqual(dialSide.seen.gets, 0);
   });
 
+  it('should ask its store whether it holds a blob once for a small upload — at the probe — and again only for a stream worth not reading', async (t) => {
+    // The host's store, its `has` counted.
+    const inner = memoryBlobs();
+    let asked = 0;
+    const store = {
+      name: 'asked',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        const has = async (digest) => {
+          asked++;
+          return blobs.has(digest);
+        };
+        return { ...blobs, has };
+      },
+    };
+    const bytes = pattern(5000, 2);
+    const { host, digest, named, peer } = await hosting(t, bytes, {
+      engine: blobsEngine(syncom.memoryEngine(), store),
+    });
+    const size = bytes.length;
+    // Over a stream: the probe asks, the call that carries the bytes does not ask again.
+    const link = await peer();
+    assert.deepStrictEqual(await link.call('syncom/blobPut', { ...named, size }), {
+      digest,
+      have: false,
+      stream: true,
+    });
+    assert.deepStrictEqual(await send(link, { ...named, size }, [bytes]), { digest, have: true });
+    assert.strictEqual(asked, 1);
+    // As base64 in the call the same: the bytes are here already.
+    await host[DB].blobs.remove(digest);
+    asked = 0;
+    const text = await peer({ streams: false });
+    await text.call('syncom/blobPut', { ...named, size });
+    const inline = { ...named, size, base64: Buffer.from(bytes).toString('base64') };
+    assert.deepStrictEqual(await text.call('syncom/blobPut', inline), { digest, have: true });
+    assert.strictEqual(asked, 1);
+    assert.ok(Buffer.from(await host[DB].blobs.get(digest)).equals(Buffer.from(bytes)));
+  });
+
   it('should answer a stream that broke on its way with 503, to be sent again, and bytes that are wrong with 400, for good — and keep nothing of either', async (t) => {
     const bytes = pattern(200_000);
     const warned = [];

@@ -411,10 +411,18 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           throw error;
         }
       },
+      // Found and removed in ONE ask (it was a find, then a delete), under the fence like every write: a head a
+      // newer lease laid is not this handle's to take, and reads as none.
       removeHead: async (digest) => {
-        const head = await headOf(digest);
-        if (head !== null) await fenced((session) => bulk(collections.blobs, [deleteOf(headKey(digest))], session));
-        return head;
+        const filter = { _id: headKey(digest), ...fence() };
+        const found = await fenced((session) => {
+          const options = { projection: { _id: 0, id: 1, size: 1, count: 1 }, includeResultMetadata: false };
+          if (session !== undefined) options.session = session;
+          return collections.blobs.findOneAndDelete(filter, options);
+        });
+        // A driver older than 6 answers `{ value }` around the document.
+        const doc = found !== null && found.lastErrorObject !== undefined ? found.value : found;
+        return doc === null || doc === undefined ? null : { id: doc.id, size: doc.size, count: doc.count };
       },
       part: async (id, index) =>
         bytesOf((await one(collections.blobParts, keyOf([path, id, index]), { _id: 0, b: 1 }))?.b),

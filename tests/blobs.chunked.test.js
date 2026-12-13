@@ -142,6 +142,57 @@ describe('chunkedBlobs: a keyspace that streams over heads and parts', () => {
     await blobs.remove(A);
   });
 
+  it('should lay a blob of one part without asking for its head first, in a buffer as long as the blob was said to be, and leave nothing of a second put of it', async () => {
+    const { medium, heads, parts } = createMedium(1024);
+    const { head, putPart } = medium;
+    let asked = 0;
+    const laid = [];
+    medium.head = async (digest) => {
+      asked++;
+      return head(digest);
+    };
+    medium.putPart = async (id, number, bytes) => {
+      laid.push(bytes);
+      return putPart(id, number, bytes);
+    };
+    const blobs = chunkedBlobs(medium);
+    // One part: laid at once, in a buffer of its own length — a part's buffer whole was a mebibyte for a kilobyte.
+    await blobs.put(A, pattern(100));
+    assert.deepStrictEqual([asked, laid.length, laid[0].buffer.byteLength], [0, 1, 100]);
+    // Put again: its head decides — the first commit of a digest wins — and the second's part goes.
+    const first = heads.get(A).id;
+    await blobs.put(A, pattern(100));
+    assert.deepStrictEqual([asked, heads.get(A).id, parts.size], [0, first, 1]);
+    // Several parts: asked first, and nothing written for what is there.
+    await blobs.put(B, pattern(3000, 1));
+    laid.length = 0;
+    await blobs.put(B, pattern(3000, 1));
+    assert.deepStrictEqual([asked, laid.length], [2, 0]);
+    // A session told its length holds a buffer that long; one that runs past what it was told grows to a part,
+    // and loses nothing.
+    const C = 'c'.repeat(64);
+    const D = 'd'.repeat(64);
+    const said = await blobs.write({ length: 10 });
+    await said.write(pattern(4, 2));
+    await said.write(pattern(6, 3));
+    await said.commit(C);
+    assert.deepStrictEqual(
+      laid.map((bytes) => bytes.buffer.byteLength),
+      [10],
+    );
+    assert.deepStrictEqual(await bytesOf(await blobs.read(C)), [...pattern(4, 2), ...pattern(6, 3)]);
+    const more = pattern(2500, 5);
+    const outrun = await blobs.write({ length: 10 });
+    for (let at = 0; at < more.length; at += 300) await outrun.write(more.subarray(at, at + 300));
+    await outrun.commit(D);
+    assert.deepStrictEqual(await bytesOf(await blobs.read(D)), [...more]);
+    assert.deepStrictEqual([...(await blobs.get(D))], [...more]);
+    // What is no length is no hint.
+    const unsaid = await blobs.write({ length: 'ten' });
+    await unsaid.write(pattern(5));
+    await unsaid.abort();
+  });
+
   it('should refuse a commit twelve hours after the session began, and leave none of its parts', async (t) => {
     const { medium, parts } = createMedium(4);
     const blobs = chunkedBlobs(medium);

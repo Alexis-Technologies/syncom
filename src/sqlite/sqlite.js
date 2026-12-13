@@ -339,7 +339,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         }),
       part: async (id, index) => {
         const row = await get(SQL.blobPart, [path, id, index]);
-        return isMissingRow(row) ? null : new Uint8Array(row.bytes);
+        if (isMissingRow(row)) return null;
+        // The driver's own bytes, as they are: a row's blob is a copy the driver made for this read, and a second
+        // copy of every part was a third of a stream's read (64 MiB: 20 ms against 14).
+        return row.bytes instanceof Uint8Array ? row.bytes : new Uint8Array(row.bytes);
       },
       putPart: (id, index, bytes) => run(SQL.blobPartPut, [path, id, index, bytes]),
       removeParts: (id) => run(SQL.blobPartsRemove, [path, id]),

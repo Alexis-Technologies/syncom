@@ -388,6 +388,14 @@ class FakeCollection {
     return options.returnDocument === 'after' ? clone(this.docs.get(_id)) : before;
   }
 
+  async findOneAndDelete(filter, options = {}) {
+    const found = this.#all(filter);
+    if (found.length === 0) return null;
+    const doc = project(found[0], options.projection);
+    this.#change(found[0]._id, undefined, options.session);
+    return doc;
+  }
+
   async deleteOne(filter, options = {}) {
     const found = this.#all(filter);
     if (found.length === 0) return { deletedCount: 0 };

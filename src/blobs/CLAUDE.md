@@ -148,16 +148,20 @@ disposition?, variant }`: `responseOf` (response.js, the rule a signed link foll
   takes its stream's iterator before it opens a session and returns it where none opens; a wrapper laid over the
   chunks (a counter of bytes) may never have begun, so its caller lets go of what it wraps too.
 - **A blob's parts lie under an id of their own, and time keeps a commit and `collect` apart.** In `chunkedBlobs` a
-  session writes parts no head names — that is all that hides it — and its commit is ONE head laid
-  (`medium.putHead`: whole in the medium, never over another head; the first commit of a digest wins and the
-  loser's parts go). Parts under the digest would show a half-written blob to `has`. No lock joins a commit and
-  `collect`, in one process or between several over one medium: an id carries its time (`<base 36>-<random>`), a
-  session may commit for `COMMIT_WITHIN` (12 h, `ALX_ERR_BLOB_SESSION_EXPIRED` after) and `collect` never takes parts
-  younger than that, whatever `olderThan` it is given — a `collect({ olderThan: 0 })` that took a live session's
-  parts would leave a head over nothing. What a step cut short leaves (a put, a remove between its head and its
-  parts) is parts no head names: `collect`'s, a day on. A whole `get` of a blob a stream made larger than a whole
-  blob may be is `ALX_ERR_BLOB_TOO_LARGE`; one whose part is gone is not there, and a stream of it fails
-  (`ALX_ERR_BLOB_NOT_FOUND`), never ends short.
+  session writes parts no head names — that is all that hides it — and its commit is ONE head laid (`medium.putHead`:
+  whole in the medium, never over another head; the first commit of a digest wins and the loser's parts go — which is
+  why a whole `put` of ONE part asks for no head first: it is laid and its head decides, a lookup fewer for every
+  small blob, a round trip over a database; several parts are asked first). A session's buffer is as long as the blob
+  was SAID to be (`write({ length })`, a hint, grown to a part where the stream runs on): a part's buffer whole was a
+  mebibyte — four over MongoDB — for a blob of a kilobyte, 2.5 GiB of buffers between two collections for 5000 small
+  puts. A medium's `part()` hands out the driver's own bytes: a read is a copy the driver made already. Parts under
+  the digest would show a half-written blob to `has`. No lock joins a commit and `collect`, in one process or between
+  several over one medium: an id carries its time (`<base 36>-<random>`), a session may commit for `COMMIT_WITHIN` (12
+  h, `ALX_ERR_BLOB_SESSION_EXPIRED` after) and `collect` never takes parts younger than that, whatever `olderThan` it
+  is given — a `collect({ olderThan: 0 })` that took a live session's parts would leave a head over nothing. What a
+  step cut short leaves (a put, a remove between its head and its parts) is parts no head names: `collect`'s, a day
+  on. A whole `get` of a blob a stream made larger than a whole blob may be is `ALX_ERR_BLOB_TOO_LARGE`; one whose
+  part is gone is not there, and a stream of it fails (`ALX_ERR_BLOB_NOT_FOUND`), never ends short.
 - **A store never hashes, so one writer checks: `keep`.** Under the at-rest wrapper a keyspace holds ciphertext, and a
   digest names the plain bytes — the check cannot be a store's. Every stream into a keyspace goes through `keep`
   (src/blobs/pipe.js), which answers what happened instead of throwing, because the answers part ways at every caller:

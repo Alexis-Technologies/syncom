@@ -92,11 +92,14 @@ value: null, headers: { hole: '1' } }`, `shared.hole` warned — which the hub t
 - **A blob is a head document and its bytes documents of `blobParts`.** `blobs` is `chunkedBlobs`
   (src/blobs/chunked.js) over two collections: `blobs` `_id` `[p, digest]` → `{ id, size, count }`, and `blobParts`
   `_id` `[p, id, n]` → `{ b }` of `BLOB_PART` (4 MiB; `b` the driver's Binary, answered as a Uint8Array through
-  `bytesOf`; a fake's own Uint8Array as it is) — a document holds 16 MiB, and a part is what a stream holds in hand.
-  4 MiB by measure against a server (60 MiB, a part a round trip: 506 ms to write and 179 to read; 15 MiB parts 479
-  and 165, 1 MiB 604 and 192). Every statement is `fenced` like any other of the handle. The HEAD is laid with
+  `bytesOf`; a fake's own Uint8Array as it is) — a document holds 16 MiB, and a part is what a stream holds in hand. 4
+  MiB by measure against a server (60 MiB, a part a round trip: 506 ms to write and 179 to read; 15 MiB parts 479 and
+  165, 1 MiB 604 and 192). Every statement is `fenced` like any other of the handle. The HEAD is laid with
   `$setOnInsert` under a filter of the `_id` alone: a head that is there is never written over, whoever laid it and
-  under which lease — a blob is content-addressed, and a follower lays heads beside its writer's — so an E11000
-  there is two writers laying one digest's head at once, answered `false`, never `ALX_ERR_LEASE_LOST`. `partIds` reads
-  the first part of every id (`n: 0`), never a part's bytes; `has` and `list` read heads alone. The engine says nothing of
-  the room (no `estimate`): the server's disk is the server's.
+  under which lease — a blob is content-addressed, and a follower lays heads beside its writer's — so an E11000 there
+  is two writers laying one digest's head at once, answered `false`, never `ALX_ERR_LEASE_LOST`. A head is REMOVED by
+  `findOneAndDelete` under the fence — found and taken in one round trip, where it was a find and a delete; a head a
+  newer lease laid is not this handle's and reads as none; a driver older than 6 answers `{ value }` around the
+  document — and a small blob is PUT in two (its part, its head: `chunkedBlobs` asks for no head first where a blob is
+  one part), where both were three. `partIds` reads the first part of every id (`n: 0`), never a part's bytes; `has`
+  and `list` read heads alone. The engine says nothing of the room (no `estimate`): the server's disk is the server's.

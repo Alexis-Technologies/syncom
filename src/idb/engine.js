@@ -346,7 +346,9 @@ const idbEngine = ({
       part: (id, index) =>
         transaction(['blobParts'], 'readonly', async ({ blobParts: store }) => {
           const row = await request(store.get([path, id, index]));
-          return row === undefined ? null : new Uint8Array(row.bytes);
+          if (row === undefined) return null;
+          // The store's own bytes, as they are: a read is a structured clone already, this reader's alone.
+          return row.bytes instanceof Uint8Array ? row.bytes : new Uint8Array(row.bytes);
         }),
       putPart: (id, index, bytes) =>
         transaction(

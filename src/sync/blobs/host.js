@@ -142,7 +142,7 @@ const publishingOf = (storage) => {
 // order. The copy is laid where it is not there, and the node's sweeps under way are told of it (`shown`: a sweep
 // that listed the copies before would take it back as one no register publishes); no such blob in the store is
 // null too. A rule that throws publishes nothing.
-const publicUrl = async (host, state, digest, id, name, { entry, data }) => {
+const publicUrl = async (host, state, digest, id, name, { entry, data }, again = false) => {
   const publication = host.storage[SOURCE].blobStore()?.publication;
   if (publication === undefined) return null;
   const node = publishingOf(host.storage);
@@ -150,7 +150,7 @@ const publicUrl = async (host, state, digest, id, name, { entry, data }) => {
   const failed = (error) =>
     host.logger.warn({ event: 'sync.blob.public.failed', digest, id, node: state.node, err: error });
   if (!isPublic(publication, rule, { id, name, entry, data, node: state.node }, failed)) return null;
-  const url = await copyUrl(publication, entry, node === null ? NOOP : node.shown);
+  const url = await copyUrl(publication, entry, node === null ? NOOP : node.shown, again);
   // A copy is there: the next one that cannot be laid is said again (`publishFailed`).
   if (url !== null) host.isPublishing = true;
   return url;
@@ -174,7 +174,9 @@ const publishSoon = (host, state, digest, id, name) => {
   if (host.direct === null) return;
   const laid = async () => {
     const held = await blobHeld(host, state, digest, id, name);
-    if (held !== null) await publicUrl(host, state, digest, id, name, held);
+    // Laid anew (`again`): the bytes landed a moment ago, and asking first whether a copy is there costs what
+    // laying one does.
+    if (held !== null) await publicUrl(host, state, digest, id, name, held, true);
   };
   laid().catch((error) => publishFailed(host, state, digest, id, error));
 };
@@ -626,11 +628,17 @@ const takeBlob = (host) => async (context, args) => {
     }
     release = await held(host, digest);
     if (done === true) return await reported(host, state, store, { digest, id, name }, canSign, no);
-    if (await askStore(host, state, 'received', 'has', args, () => store.has(digest))) {
+    const hasBytes = isStreamed || base64 !== undefined;
+    // Asked of the store by a probe, and by a call whose bytes are worth not reading: a LARGE stream, which this
+    // host then lets go of before a byte of it. A small upload comes after a probe answered `have: false` a moment
+    // ago, and asking again was a second HEAD for every one of them: its bytes, if they landed meanwhile another
+    // way, are kept again — the same bytes under the same digest.
+    const isSmall = base64 !== undefined || (isStreamed && size <= MAX_INLINE_BLOB);
+    if (!isSmall && (await askStore(host, state, 'received', 'has', args, () => store.has(digest)))) {
       heldHere(host, state, digest, id, name);
       return { digest, have: true };
     }
-    if (!isStreamed && base64 === undefined) {
+    if (!hasBytes) {
       const probe = { digest, have: false, stream: streams(client) };
       const isUrlAsked = canSign && args.direct === true && size !== undefined;
       const put = isUrlAsked ? await signedPut(host, state, store, said, size) : undefined;

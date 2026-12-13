@@ -385,7 +385,8 @@ class Attachments {
     try {
       const { entry, field, stored } = await this.store(name, bytes, { ...options, blobs: this.#blobs, before });
       await this.#storage.update(id, { [field]: entry });
-      await this.#lay(id, name, entry, false, null);
+      // Laid anew: the blob was put a moment ago, and asking first whether a copy is there costs what laying does.
+      await this.#lay(id, name, entry, true, null);
       this.#stats.puts++;
       const otel = this.#otel();
       if (otel.enabled) otel.recordBlob('put', 'ok', stored);

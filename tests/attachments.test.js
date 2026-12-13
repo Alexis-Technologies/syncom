@@ -1312,8 +1312,18 @@ describe('Attachments', () => {
     const pieces = [bytes.subarray(0, 4), bytes.subarray(4)];
     assert.deepStrictEqual(await send(peer, { ...named, size }, pieces), { digest, have: true });
     same(await host[DB].blobs.get(digest), bytes);
-    // Held already: answered before a byte is read.
-    assert.deepStrictEqual(await send(peer, { ...named, size }, [], { end: false }), { digest, have: true });
+    // Held already, and small: taken again — the same bytes under the same digest — with no ask of the store first
+    // (the probe before it was that ask).
+    assert.deepStrictEqual(await send(peer, { ...named, size }, pieces), { digest, have: true });
+    // Held already, and LARGE: answered before a byte is read, the stream let go of — a transfer worth not making.
+    const large = new Uint8Array(4 * 1024 * 1024 + 1).fill(7);
+    const largeDigest = await hashBytes(large);
+    await host.update(id, { [`${FIELD}/big`]: { digest: largeDigest, type: 'x/y', length: large.length } });
+    const big = { digest: largeDigest, id, name: 'big', size: large.length };
+    assert.deepStrictEqual(await send(peer, big, [large]), { digest: largeDigest, have: true });
+    const again = send(peer, big, [], { end: false });
+    assert.deepStrictEqual(await again, { digest: largeDigest, have: true });
+    assert.strictEqual(again.stream.closed, true, 'the host let go of the stream');
   });
 
   it('should make sweep() remove the blobs no live record and no tag names, keeping the rest and a put in flight; dryRun counts; a follower cannot sweep', async (t2) => {

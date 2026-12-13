@@ -1466,6 +1466,36 @@ describe('the blobs store over S3 as a stream', () => {
     fake.fail(null);
   });
 
+  it('should lay the copy of a public attachment as it is put, in one request more: no ask first whether one is there', async (t2) => {
+    const fake = createFakeS3();
+    const store = s3Blobs({
+      client: fake.client,
+      sdk: fake.sdk,
+      bucket: 'bucket',
+      publicUrl: 'https://cdn.example.com',
+    });
+    const db = await syncom.createDatabase({
+      engine: blobsEngine(syncom.memoryEngine(), store),
+      path: 'laid',
+      logger: false,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t2.after(() => db.close().catch(() => {}));
+    const id = await db.insert({ title: 'a profile' });
+    fake.sent.length = 0;
+    await db.attachments.put(id, 'avatar.png', pattern(500, 3), { type: 'image/png', access: 'public' });
+    // The blob, then its copy: a HEAD of the copy before it was a third request for every public put.
+    assert.deepStrictEqual(
+      fake.sent.map((call) => call.command),
+      ['PutObjectCommand', 'CopyObjectCommand'],
+    );
+    // A link asked for it afterwards finds the copy by what the store remembers: nothing is asked.
+    fake.sent.length = 0;
+    assert.strictEqual((await db.attachments.url(id, 'avatar.png')).public, true);
+    assert.deepStrictEqual(fake.sent, []);
+  });
+
   it('should keep the published copies in another bucket where it is named, and take publicUrl, publicAccess, publicBucket and publicTypes as what they are', async () => {
     const fake = createFakeS3({ buckets: ['bucket', 'assets'] });
     const options = { client: fake.client, sdk: fake.sdk, bucket: 'bucket', prefix: 'prod' };
