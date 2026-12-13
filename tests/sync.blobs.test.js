@@ -1495,7 +1495,7 @@ describe('a blob going up beside the pushes', () => {
     assert.strictEqual(dialer.sync.peers()[0].pending, 0);
   });
 
-  it('should tell a transfer’s progress to whoever listens — once a mebibyte at most, and at its end — in both directions, over a stream and over a text link', async (t) => {
+  it('should tell a transfer from its start to its end to whoever listens — a step once a mebibyte at most — in both directions, over a stream and over a text link', async (t) => {
     const bytes = pattern(3 * MIB + 17);
     const host = await open(t, syncom.memoryEngine());
     const connect = (streams) => () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams });
@@ -1511,25 +1511,40 @@ describe('a blob going up beside the pushes', () => {
     // (`via`: over the link — a stream, or the call's own base64 — and not by a URL the host signed.)
     const of = { url: 'mem://host', digest: entry.digest, id, attachment: 'film.bin', via: 'link', size: bytes.length };
     assert.deepStrictEqual(told, [
-      { direction: 'upload', ...of, bytes: 16 * 65_536 },
-      { direction: 'upload', ...of, bytes: 32 * 65_536 },
-      { direction: 'upload', ...of, bytes: 48 * 65_536 },
-      { direction: 'upload', ...of, bytes: bytes.length },
+      { direction: 'upload', ...of, bytes: 0, phase: 'start' },
+      { direction: 'upload', ...of, bytes: 16 * 65_536, phase: 'progress' },
+      { direction: 'upload', ...of, bytes: 32 * 65_536, phase: 'progress' },
+      { direction: 'upload', ...of, bytes: 48 * 65_536, phase: 'progress' },
+      { direction: 'upload', ...of, bytes: bytes.length, phase: 'end' },
     ]);
     // Down again, into the store: the same count of the same bytes, the other way.
+    const steps = (direction) => [
+      [direction, 'start', 0],
+      [direction, 'progress', 16 * 65_536],
+      [direction, 'progress', 32 * 65_536],
+      [direction, 'progress', 48 * 65_536],
+      [direction, 'end', bytes.length],
+    ];
     told.length = 0;
     await dialer[DB].blobs.remove(entry.digest);
     await dialer.sync.fetchBlob(entry.digest, { id, name: 'film.bin' });
     assert.deepStrictEqual(
-      told.map((event) => [event.direction, event.bytes, event.id, event.attachment, event.size]),
-      [1, 2, 3]
-        .map((step) => ['download', step * 16 * 65_536, id, 'film.bin', bytes.length])
-        .concat([['download', bytes.length, id, 'film.bin', bytes.length]]),
+      told.map((event) => [event.direction, event.phase, event.bytes]),
+      steps('download'),
     );
-    // Over a text link the bytes are one message: one word, at its end. A blob of no bytes is told once too.
+    assert.ok(told.every((event) => event.id === id && event.attachment === 'film.bin' && event.size === bytes.length));
+    // A whole fetch is told the same: `attachments.get()` of a blob this node lacks said nothing of its bytes.
+    told.length = 0;
+    await dialer[DB].blobs.remove(entry.digest);
+    assert.strictEqual((await dialer.attachments.get(id, 'film.bin')).bytes.length, bytes.length);
+    assert.deepStrictEqual(
+      told.map((event) => [event.direction, event.phase, event.bytes]),
+      steps('download'),
+    );
+    // Over a text link the bytes are one message: its start and its end. A blob of no bytes is told the same.
     const texting = await open(t, syncom.memoryEngine(), { sync: { connect: connect(false), autoStart: false } });
     const words = [];
-    texting.sync.on('transfer', (event) => words.push([event.direction, event.attachment, event.bytes, event.size]));
+    texting.sync.on('transfer', (event) => words.push([event.attachment, event.phase, event.bytes, event.size]));
     await texting.sync.addNode({ url: 'mem://host' });
     await texting.sync.start();
     await texting.sync.awaitInitialReplication();
@@ -1538,9 +1553,68 @@ describe('a blob going up beside the pushes', () => {
     await texting.attachments.put(note, 'empty.bin', new Uint8Array(0));
     await texting.sync.awaitInSync();
     assert.deepStrictEqual(words.sort(), [
-      ['upload', 'empty.bin', 0, 0],
-      ['upload', 'small.bin', 5000, 5000],
+      ['empty.bin', 'end', 0, 0],
+      ['empty.bin', 'start', 0, 0],
+      ['small.bin', 'end', 5000, 5000],
+      ['small.bin', 'start', 0, 5000],
     ]);
+  });
+
+  it('should say that a transfer failed, with why, and list the transfers in flight: a listener is not left at the last step of one that broke', async (t) => {
+    const bytes = pattern(3 * MIB, 2);
+    const digest = await hashBytes(bytes);
+    const host = await open(t, syncom.memoryEngine());
+    const id = await host.insert({
+      [`${FIELD}/f`]: { digest, type: 'application/octet-stream', length: bytes.length },
+    });
+    await host[DB].blobs.put(digest, bytes);
+    // The transport fails the host's stream two mebibytes in; the second link is whole.
+    let isFailing = true;
+    const failStream = ({ received }) => (isFailing && received > 2 * MIB ? 408 : undefined);
+    const connect = () => new MemoryLink(host.sync.unit({ access: 'public' }), { streams: true, failStream });
+    const dialer = await open(t, syncom.memoryEngine(), { sync: { connect, autoStart: false } });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    await waitUntil(() => dialer.hasRecord(id));
+    const told = [];
+    const flying = [];
+    dialer.sync.on('transfer', (event) => {
+      told.push(event);
+      // What is in flight as each word comes: the transfer itself until its end, none after.
+      flying.push(dialer.sync.transfers());
+    });
+    assert.deepStrictEqual(dialer.sync.transfers(), []);
+    await assert.rejects(dialer.sync.fetchBlob(digest, { id, name: 'f' }), {
+      code: 'ALX_ERR_BLOB_NOT_FOUND',
+      failed: 1,
+    });
+    // Its start, the steps it made, and then — in place of a silence — that it failed, how far it was, and why.
+    const phases = told.map((event) => event.phase);
+    assert.deepStrictEqual([phases[0], phases[1], phases.at(-1)], ['start', 'progress', 'failed']);
+    assert.ok(phases.slice(1, -1).every((phase) => phase === 'progress'));
+    const last = told.at(-1);
+    assert.ok(last.bytes >= MIB && last.bytes < bytes.length, `${last.bytes} of ${bytes.length}`);
+    assert.strictEqual(last.error.code, 408);
+    assert.ok(told.slice(0, -1).every((event) => !('error' in event)));
+    // In flight from its start, with how far it is — a copy, not the transfer — and gone the moment it ended.
+    const of = {
+      direction: 'download',
+      url: 'mem://host',
+      digest,
+      id,
+      attachment: 'f',
+      via: 'link',
+      size: bytes.length,
+    };
+    assert.deepStrictEqual(flying[0], [{ ...of, bytes: 0 }]);
+    assert.deepStrictEqual(flying[1], [{ ...of, bytes: 16 * 65_536 }]);
+    assert.deepStrictEqual([flying.at(-1), dialer.sync.transfers()], [[], []]);
+    // Fetched again over a link that holds: a transfer of its own, from its start.
+    isFailing = false;
+    told.length = 0;
+    await dialer.sync.fetchBlob(digest, { id, name: 'f' });
+    assert.deepStrictEqual([told[0].phase, told.at(-1).phase, told.at(-1).bytes], ['start', 'end', bytes.length]);
   });
 });
 

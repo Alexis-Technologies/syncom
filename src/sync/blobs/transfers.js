@@ -68,7 +68,6 @@ const outcomeOf = (cause, isBusy) => {
   return cause.code === 'ALX_ERR_BLOB_TOO_LARGE' ? 'large' : 'failed';
 };
 const bySize = (a, b) => a.size - b.size;
-const NOOP = () => {};
 
 // `work(item)` over `items` in their order, as many at once as `slots()` says — asked again before every item, so
 // a bound that is cut while the pool runs ends the runners past it once the item each holds is done. `work` never
@@ -117,6 +116,8 @@ class BlobTransfers {
   #uploads;
   // The blobs being fetched into this node's store, by digest: whoever asks for one meanwhile waits for it.
   #fetching = new Map();
+  // The transfers under way (`#begin`).
+  #flying = new Set();
   // By peer: the turns of its asks for a blob (`#askPeer`).
   #turns = new WeakMap();
   // `sync.direct` (./direct.js): whether this node asks a host for a URL in place of the bytes; null: never.
@@ -487,16 +488,22 @@ class BlobTransfers {
   // where no stream goes.
   async #sendUp(peer, args, probe, reading, told) {
     const { size } = reading;
-    if (probe?.stream === true && typeof peer.link.createStream === 'function') {
-      const chunks = this.#counted(reading.chunks, told, size);
-      await this.#streamUp(peer.link, args, { size, chunks });
-      return;
-    }
+    const canStream = probe?.stream === true && typeof peer.link.createStream === 'function';
     // One message of the whole, in memory as bytes and again as text: within what one message should be.
-    if (size > MAX_INLINE_BLOB) throw needsStream(size);
-    const bytes = await collect(reading.chunks, size);
-    await peer.link.call('syncom/blobPut', { ...args, base64: toBase64(bytes) });
-    this.#transferred(told, size, size);
+    if (!canStream && size > MAX_INLINE_BLOB) throw needsStream(size);
+    const flying = this.#begin(told, size);
+    try {
+      if (canStream) await this.#streamUp(peer.link, args, { size, chunks: this.#counted(reading.chunks, flying) });
+      else {
+        const bytes = await collect(reading.chunks, size);
+        await peer.link.call('syncom/blobPut', { ...args, base64: toBase64(bytes) });
+        flying.moved(size);
+      }
+    } catch (error) {
+      flying.end(error);
+      throw error;
+    }
+    flying.end();
   }
 
   // A blob sent to the URL the host signed (./direct.js), and the host then told that it is there (`done`) —
@@ -506,15 +513,24 @@ class BlobTransfers {
   // hello. What the host REFUSES of them is the upload's refusal, thrown like any other.
   async #putDirect(peer, args, put, reading, told) {
     const { size } = reading;
+    // Begun when the request is made (`sent(0)`): a platform with no body for the blob made none, and tells nothing.
+    let flying = null;
+    // How far it is, is the request's to say — the bytes it TOOK, never the chunks the body was handed (laid
+    // together first, a browser's Blob had told the whole upload done before a byte left).
+    const sent = (bytes) => {
+      flying ??= this.#begin({ ...told, via: 'direct' }, size);
+      flying.moved(bytes);
+    };
     try {
-      // How far it is, is the request's to say — the bytes it TOOK, never the chunks the body was handed (laid
-      // together first, a browser's Blob had told the whole upload done before a byte left).
-      const sent = this.#teller({ ...told, via: 'direct' }, size);
       if (!(await directPut(this.#direct, put, reading, sent, this.#manager.ending()))) return false;
       await peer.link.call('syncom/blobPut', { ...args, size, done: true });
+      flying?.end();
       return true;
     } catch (error) {
-      if (error?.code !== 'ALX_ERR_DIRECT_FAILED' && error?.code !== UPLOAD_NOT_THERE) throw error;
+      const isUrls = error?.code === 'ALX_ERR_DIRECT_FAILED';
+      // What a URL's request threw may name the URL, which is signed: a listener is handed the failure without it.
+      flying?.end(isUrls ? directFailed(error.reason) : error);
+      if (!isUrls && error?.code !== UPLOAD_NOT_THERE) throw error;
       this.#noDirect(peer, args.digest, error, 'upload');
       return null;
     }
@@ -541,40 +557,55 @@ class BlobTransfers {
       });
   }
 
-  // A transfer of a blob's bytes told to whoever listens (`transfer`): which way, with which peer, of what, how far.
-  #transferred(told, bytes, size) {
-    notify(this.#emitter, this.#storage.logger, 'transfer', { ...told, bytes, size });
-  }
-
-  // How far a transfer is, told to whoever listens by whoever knows (`bytes` so far): once a TRANSFER_STEP at most,
-  // and once more at its end. Nobody listening, nothing is told.
-  #teller(told, size) {
-    if (this.#emitter.listenerCount('transfer') === 0) return NOOP;
-    let last = -1;
-    return (bytes) => {
-      if (bytes === last || (bytes < size && bytes - Math.max(last, 0) < TRANSFER_STEP)) return;
-      last = bytes;
-      this.#transferred(told, bytes, size);
+  // A transfer of a blob's bytes under way: in the list `transfers()` answers from here to its end, and told to
+  // whoever listens (`transfer`) — its `start`, how far it is (`progress`: once a TRANSFER_STEP at most), and its
+  // `end` or its failure (`failed`, with the `error`), once. Ticks alone told a listener neither that a transfer had
+  // begun nor that it was over: one that broke stood at its last step for good.
+  #begin(told, size) {
+    const transfer = { ...told, bytes: 0, size };
+    this.#flying.add(transfer);
+    const tell = (phase, error) => {
+      if (this.#emitter.listenerCount('transfer') === 0) return;
+      const event = { ...transfer, phase };
+      if (error !== undefined) event.error = error;
+      notify(this.#emitter, this.#storage.logger, 'transfer', event);
+    };
+    tell('start');
+    let last = 0;
+    return {
+      moved: (bytes) => {
+        transfer.bytes = bytes;
+        if (bytes - last < TRANSFER_STEP) return;
+        last = bytes;
+        tell('progress');
+      },
+      end: (error = null) => {
+        if (!this.#flying.delete(transfer)) return;
+        if (error !== null) return void tell('failed', error);
+        // It went whole: a reader that had all it wanted never asked for the chunk after the last.
+        transfer.bytes = size;
+        tell('end');
+      },
     };
   }
 
-  // The chunks of a transfer as they go by, counted for whoever listens: told once a mebibyte at most — a chunk is
-  // counted when the next is asked for, so when the link took it, or the store — and once more when the last went.
-  // Nobody listening, the chunks are handed on as they are.
-  #counted(chunks, told, size) {
-    if (this.#emitter.listenerCount('transfer') === 0) return chunks;
-    const tell = (bytes) => this.#transferred(told, bytes, size);
+  /** The transfers of a blob's bytes under way: `[{ direction, url, digest, id, attachment, via, bytes, size }]`. */
+  transfers() {
+    const list = [];
+    for (const transfer of this.#flying) list.push({ ...transfer });
+    return list;
+  }
+
+  // The chunks of a transfer as they go by, counted: a chunk when the next is asked for — so when the link took it,
+  // or the store.
+  #counted(chunks, flying) {
     return (async function* counted() {
       let bytes = 0;
-      let last = 0;
       for await (const chunk of chunks) {
         yield chunk;
         bytes += chunk.length;
-        if (bytes - last < TRANSFER_STEP) continue;
-        last = bytes;
-        tell(bytes);
+        flying.moved(bytes);
       }
-      if (last !== bytes || bytes === 0) tell(bytes);
     })();
   }
 
@@ -777,12 +808,25 @@ class BlobTransfers {
   // by a URL (`isByUrl`) it is the URL that failed, like one that answered nothing: the same peer is asked once
   // more, for the bytes themselves — what it sees next must not tell it whether its URL answered (a host that
   // answers the address of something inside this node's network learned so from a retry that came, or did not).
-  #mismatched(peer, digest, isByUrl) {
+  #mismatched(peer, digest, isByUrl, flying) {
     this.#storage.logger.warn({ event: 'sync.blob.mismatch', url: peer.node.url, node: peer.ref.node, digest });
     this.#otel.recordBlob('fetched', 'mismatch', 0);
-    if (isByUrl) return { next: directFailed('mismatch') };
     const message = `What ${peer.node.url} answered for blob ${digest} is not its bytes`;
-    return { next: new SyncomError(message, { code: 'ALX_ERR_BLOB_MISMATCH', digest }) };
+    const wrong = new SyncomError(message, { code: 'ALX_ERR_BLOB_MISMATCH', digest });
+    flying.end(wrong);
+    return { next: isByUrl ? directFailed('mismatch') : wrong };
+  }
+
+  // What a download from `peer` is told as: of which blob, for which record and name, how its bytes come.
+  #download(peer, digest, named, source) {
+    return {
+      direction: 'download',
+      url: peer.node.url,
+      digest,
+      id: named.id ?? null,
+      attachment: named.name ?? null,
+      via: source.via,
+    };
   }
 
   /**
@@ -812,30 +856,26 @@ class BlobTransfers {
       } catch (error) {
         return { next: error };
       }
-      const told = {
-        direction: 'download',
-        url: peer.node.url,
-        digest,
-        id: named.id ?? null,
-        attachment: named.name ?? null,
-        via: source.via,
-      };
-      const chunks = this.#counted(source.chunks, told, source.size);
+      const flying = this.#begin(this.#download(peer, digest, named, source), source.size);
+      const chunks = this.#counted(source.chunks, flying);
       const kept = await keep(view, chunks, { digest, length: source.size, signal: this.#manager.ending() });
       // Whatever was not kept: the peer's stream, or the response behind its URL, is let go of — `keep` lets go of
       // what it iterated, and a counting wrapper that was never begun says nothing to what it wraps.
       if (kept.outcome !== 'kept') await letGo(source.chunks);
       if (kept.outcome === 'kept') {
+        flying.end();
         // Kept: what this node pushed the register of goes on to the hosts that wait for it.
         this.blobLanded(digest);
         if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', kept.size);
         return { done: { size: kept.size, via: peer.node.url } };
       }
-      // This node's own store: nothing a peer mends.
-      if (kept.outcome === 'store') throw kept.error;
-      // The stream broke on its way: no word on the bytes.
-      if (kept.outcome === 'stalled') return { next: kept.error };
-      return this.#mismatched(peer, digest, source.via === 'direct');
+      // This node's own store (nothing a peer mends), or a stream that broke on its way (no word on the bytes).
+      if (kept.outcome === 'store' || kept.outcome === 'stalled') {
+        flying.end(kept.error);
+        if (kept.outcome === 'store') throw kept.error;
+        return { next: kept.error };
+      }
+      return this.#mismatched(peer, digest, source.via === 'direct', flying);
     }).finally(() => this.#fetching.delete(digest));
     // The same transfer for whoever asks meanwhile; a digest that is none is refused before any is noted.
     if (isDigest(digest)) this.#fetching.set(digest, fetching);
@@ -900,17 +940,21 @@ class BlobTransfers {
       let bytes = null;
       let size = 0;
       let isByUrl = false;
+      let flying = null;
       try {
         const source = await this.#blobSource(peer.link, answer, MAX_BLOB_BYTES, isDirect);
         ({ size } = source);
         isByUrl = source.via === 'direct';
-        bytes = await collect(source.chunks, size);
+        flying = this.#begin(this.#download(peer, digest, named, source), size);
+        bytes = await collect(this.#counted(source.chunks, flying), size);
       } catch (error) {
+        flying?.end(error);
         return { next: error };
       }
       if (bytes === null || bytes.length !== size || (await hashBytes(bytes)) !== digest) {
-        return this.#mismatched(peer, digest, isByUrl);
+        return this.#mismatched(peer, digest, isByUrl, flying);
       }
+      flying.end();
       const store = this.#storage[DB]?.blobs;
       if (store !== undefined) {
         try {

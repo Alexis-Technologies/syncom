@@ -1649,6 +1649,14 @@ class SyncManager extends Emitter {
   }
 
   /**
+   * The transfers of a blob's bytes under way, to and from the peers this node dials: `[{ direction, url, digest,
+   * id, attachment, via, bytes, size }]` — what the `transfer` event tells of each, as it stands now.
+   */
+  transfers() {
+    return this.#transfers.transfers();
+  }
+
+  /**
    * The bytes of a blob asked of the peers this node dials, by digest (`syncom/blob`), WHOLE: checked against the
    * digest and kept in this node's blobs store where it has one. Within `MAX_BLOB_BYTES`: a larger blob is
    * `fetchBlob`'s. None has them: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`).

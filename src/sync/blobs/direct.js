@@ -222,7 +222,7 @@ const directGet = async ({ fetch: fetcher, origins, timeout }, answer, ending = 
  * `reading` (`{ size, chunks }`) sent to the URL a host answered (`{ url, method, headers }`). Resolves to true
  * once the store took it, to false where this platform has no body for a blob that size — nothing was sent.
  * `sent(bytes)` is told how far the request is where the platform says (never past the truth: a browser's Blob
- * says nothing until it is answered), and the whole once the store took it.
+ * says nothing until it is answered) — 0 as the request is made, the whole once the store took it.
  */
 const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sent = NOOP, ending = null) => {
   const url = urlOf(put?.url, origins);
@@ -251,6 +251,8 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sen
   const init = { method: 'PUT', headers: { ...headers, ...made.headers }, body: made.body };
   if (made.duplex !== undefined) init.duplex = made.duplex;
   if (made.span !== undefined) watch.within(made.span);
+  // The request is made from here: told, so that whoever shows a transfer has its start before its bytes.
+  sent(0);
   const response = await asked(fetcher, url, init, watch);
   watch.over();
   await response.body?.cancel().catch(() => {});

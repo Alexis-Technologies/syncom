@@ -269,22 +269,18 @@ export interface SyncEvents {
   }) => void;
   bootstrap: (event: { url: string; records: number }) => void;
   /**
-   * How far a blob's bytes are on their way to a peer (`upload`) or from one into this node's store (`download`, a
-   * `fetchBlob`): `bytes` of `size`, told once a mebibyte at most and once more when the last went. `id` and
-   * `attachment` name the record and the attachment where the transfer was named by them; `url` is the peer's
-   * whichever way the bytes go.
+   * A blob's bytes on their way to a peer (`upload`) or from one (`download`: a `fetchBlob` into this node's store,
+   * a `fetchBytes`), from its start to its end: `phase` is `'start'`, then `'progress'` once a mebibyte at most,
+   * then `'end'` — or `'failed'`, with the `error`, where it broke. A transfer that failed and is made again — by
+   * another peer, or over the link after a URL — is another transfer, from its own start.
    */
-  transfer: (event: {
-    direction: 'upload' | 'download';
-    url: string;
-    digest: string;
-    id: string | null;
-    attachment: string | null;
-    /** How the bytes go: over the link, or straight to or from a URL the host signed (`sync.direct`). */
-    via: 'link' | 'direct';
-    bytes: number;
-    size: number;
-  }) => void;
+  transfer: (
+    event: BlobTransfer & {
+      phase: 'start' | 'progress' | 'end' | 'failed';
+      /** Why it failed: on `phase: 'failed'` alone. */
+      error?: unknown;
+    },
+  ) => void;
   /**
    * Hosting side: ops of a peer this node would not take — outside the
    * scopes its hello granted (`scope`), signed but not by their origin
@@ -424,6 +420,11 @@ export interface SyncManager {
     options?: { id?: string; name?: string; expires?: number },
   ): Promise<{ url: string; expires: number | null; public: boolean; size: number; type: string; via: string }>;
   /**
+   * The transfers of a blob's bytes under way, to and from the peers this node dials: each as the `transfer` event
+   * tells it, with how far it is now. A copy: nothing of it moves.
+   */
+  transfers(): BlobTransfer[];
+  /**
    * The bytes of a blob asked of the connected peers by digest, whole (64 MiB at most), checked and kept in this
    * node's blobs store where it has one; `ALX_ERR_BLOB_NOT_FOUND` where none holds them.
    */
@@ -438,6 +439,22 @@ export interface SyncManager {
    */
   presence(instance: PresenceCarried): () => void;
   unit(options?: SyncUnitOptions): SyncUnit;
+}
+
+/** A transfer of a blob's bytes to or from a peer this node dials: what `sync.transfers()` lists and the `transfer` event tells. */
+export interface BlobTransfer {
+  direction: 'upload' | 'download';
+  /** The peer's url, whichever way the bytes go. */
+  url: string;
+  digest: string;
+  /** The record and the attachment the transfer was named by, or null where a fetch named none. */
+  id: string | null;
+  attachment: string | null;
+  /** How the bytes go: over the link, or straight to or from a URL the host signed (`sync.direct`). */
+  via: 'link' | 'direct';
+  /** The bytes so far, of `size`. */
+  bytes: number;
+  size: number;
 }
 
 /** `sync.shared()`: the topics, the consumer's cursors, the relay's watermark (the last log position every op at or below which is in the topic) and the counts. */

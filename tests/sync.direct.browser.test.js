@@ -79,15 +79,16 @@ describe('a direct transfer (browser)', () => {
     assert.strictEqual(await directPut(direct, put, blobOf(4 * MIB), (bytes) => told.push(bytes)), true);
     assert.ok(seen[0] instanceof Blob);
     assert.strictEqual(seen[0].size, 4 * MIB);
-    // Laid together first, the Blob told the whole upload done before a byte left: nothing is said until it went.
-    assert.deepStrictEqual(told, [4 * MIB]);
+    // Laid together first, the Blob told the whole upload done before a byte left: the request made, and nothing
+    // more said until it went.
+    assert.deepStrictEqual(told, [0, 4 * MIB]);
     // The same request with a mebibyte to send has a mebibyte's time: given up.
     const late = [];
     await assert.rejects(
       directPut(direct, put, blobOf(MIB), (bytes) => late.push(bytes)),
       { ...FAILED, reason: 'stalled' },
     );
-    assert.deepStrictEqual(late, []);
+    assert.deepStrictEqual(late, [0]);
     // And a blob past what a page holds at once has no direct body at all: nothing is asked.
     seen.length = 0;
     let isRead = false;
@@ -122,7 +123,7 @@ describe('a direct transfer (browser)', () => {
     const reported = [];
     const told = [];
     dialer.sync.on('error', (error) => reported.push(error.code));
-    dialer.sync.on('transfer', (event) => told.push([event.direction, event.via, event.bytes, event.size]));
+    dialer.sync.on('transfer', (event) => told.push([event.phase, event.direction, event.via, event.bytes]));
     await dialer.sync.addNode({ url: 'mem://host' });
     await dialer.sync.start();
     await dialer.sync.awaitInitialReplication();
@@ -140,8 +141,13 @@ describe('a direct transfer (browser)', () => {
       [['PUT', 200, String(bytes.length)]],
     );
     assert.strictEqual(sha((await host.attachments.get(id, 'film.bin', { fetch: false })).bytes), entry.digest);
-    // A Blob goes with no word of how far it is: told once, when the store took it.
-    assert.deepStrictEqual(told, [['upload', 'direct', bytes.length, bytes.length]]);
+    // A Blob goes with no word of how far it is: its start as the request is made, and its end when the store took
+    // it — the one step between them told as it ends.
+    assert.deepStrictEqual(told, [
+      ['start', 'upload', 'direct', 0],
+      ['progress', 'upload', 'direct', bytes.length],
+      ['end', 'upload', 'direct', bytes.length],
+    ]);
     // And back by a URL: kept in this node's store as its chunks came, named by the hasher of this platform.
     await dialer[DB].blobs.remove(entry.digest);
     signing.requests.length = 0;

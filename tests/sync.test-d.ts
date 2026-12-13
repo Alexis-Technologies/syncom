@@ -1,6 +1,6 @@
 import { expectError, expectType } from 'tsd';
 import { sync as syncPlugin, SyncManager, isSyncLink } from '../src/sync/sync.js';
-import type { SyncUnitOptions } from '../src/sync/sync.js';
+import type { BlobTransfer, SyncUnitOptions } from '../src/sync/sync.js';
 import type {
   Plugin,
   SyncApi,
@@ -89,7 +89,11 @@ sync.on('transfer', (event) => {
   expectType<string | null>(event.attachment);
   expectType<number>(event.bytes);
   expectType<number>(event.size);
+  expectType<'start' | 'progress' | 'end' | 'failed'>(event.phase);
+  expectType<unknown>(event.error);
 });
+expectType<BlobTransfer[]>(sync.transfers());
+expectType<'link' | 'direct'>(sync.transfers()[0].via);
 expectType<Promise<Uint8Array>>(sync.fetchBytes('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
 expectError(sync.unit({ query: { regex: 'maybe' } }));
 expectError(sync.unit({ allow: { hello: false } }));

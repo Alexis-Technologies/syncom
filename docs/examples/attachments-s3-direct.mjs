@@ -56,8 +56,8 @@ const film = new Uint8Array(1024 * 1024).map((unused, index) => (index * 31) % 2
 const transfers = [];
 laptop.sync.on('transfer', (told) => transfers.push(told));
 // #region upload
-laptop.sync.on('transfer', ({ direction, via, bytes, size }) => {
-  if (bytes === size) console.log(direction, via, size); // upload direct 1048576
+laptop.sync.on('transfer', ({ phase, direction, via, size }) => {
+  if (phase === 'end') console.log(direction, via, size); // upload direct 1048576
 });
 
 const task = await laptop.insert({ title: 'Edit the trailer' });
@@ -68,7 +68,7 @@ console.log(await server.attachments.has(task, 'trailer.mp4')); // true: the ser
 // #endregion upload
 assert.equal(await server.attachments.has(task, 'trailer.mp4'), true);
 assert.deepEqual(
-  transfers.filter((told) => told.bytes === told.size).map((told) => [told.direction, told.via, told.size]),
+  transfers.filter((told) => told.phase === 'end').map((told) => [told.direction, told.via, told.size]),
   [['upload', 'direct', film.length]],
 );
 

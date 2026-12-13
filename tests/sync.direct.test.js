@@ -461,6 +461,7 @@ describe('a direct transfer', () => {
     );
     assert.strictEqual(await db[DB].blobs.has(entry.digest), true, 'kept in this node’s store');
     assert.ok(told.length >= 6, `${told.length} words of progress`);
+    assert.deepStrictEqual([told[0].phase, told[0].bytes, told[0].via], ['start', 0, 'direct']);
     assert.deepStrictEqual(
       { ...told.at(-1) },
       {
@@ -472,13 +473,21 @@ describe('a direct transfer', () => {
         via: 'direct',
         bytes: film.length,
         size: film.length,
+        phase: 'end',
       },
     );
+    // A whole read is a transfer like any other: `get()` told nothing of its bytes.
+    told.length = 0;
     // A whole read does the same.
     await db[DB].blobs.remove(entry.digest);
     requests.length = 0;
     assert.strictEqual(sha((await db.attachments.get(id, 'film.bin')).bytes), entry.digest);
     assert.strictEqual(requests.length, 1);
+    assert.deepStrictEqual(
+      [told[0].phase, told.at(-1).phase, told.at(-1).bytes, told.at(-1).via],
+      ['start', 'end', film.length, 'direct'],
+    );
+    assert.deepStrictEqual(db.sync.transfers(), [], 'none in flight once it ended');
     // A blob the store does not hold is not signed for: the one answer of a host that lacks it.
     await host.transact((tx) =>
       tx.update(id, { '_attachments/gone.bin': { digest: 'a'.repeat(64), type: 'x', length: 1 } }),
@@ -598,8 +607,10 @@ describe('a direct transfer', () => {
         via: 'direct',
         bytes: film.length,
         size: film.length,
+        phase: 'end',
       },
     );
+    assert.deepStrictEqual([told[0].phase, told[0].bytes], ['start', 0]);
     assert.ok(told.every((event) => event.via === 'direct'));
     assert.strictEqual(db.sync.peers()[0].pending, 0);
     // Told that the bytes are in its store, the hub sends them on to the host it dials.

@@ -222,7 +222,7 @@ and shows up in the logs, and loses no file.
 The options that matter: `direct: { get: false }` or `{ put: false }` on either side turns one direction off;
 `expires` on the unit is how long a transfer URL is good for, 60 seconds by default; `timeout` on the device gives
 a transfer up when no byte has moved for that long, 30 seconds by default. A browser cannot watch an upload's bytes
-leave, so there an upload has that long for every mebibyte it carries, and reports its progress once, when it is done.
+leave, so there an upload has that long for every mebibyte it carries, and reports no step between its start and its end.
 
 A URL is a request the device makes to wherever the server says, so the device holds it to a policy. Without
 `origins` a URL must be `https:`, and under Node.js it may not point at an address written as numbers, at

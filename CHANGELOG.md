@@ -57,6 +57,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **The `transfer` event has a `phase` (code review №8, O-7).** It told ticks alone — `bytes` of `size`, once a
+  mebibyte and once more at the end — so a listener knew neither that a transfer had begun nor that it was over,
+  and one that broke stood at its last step for good; `db.attachments.get()` of bytes this node lacked told
+  nothing at all. A transfer is told from its `start` (`bytes` 0) through `progress` to its `end` — or `failed`,
+  with the `error` — for an upload, a `fetchBlob` and a `fetchBytes` alike. A listener that read `bytes === size`
+  as "done" reads `phase === 'end'`: the last step of a blob of whole mebibytes has the same bytes. A direct
+  upload that falls back to the link is a `failed` transfer and another from its own `start`, where it climbed to
+  the whole and began again. `sync.transfers()` lists the transfers under way (`BlobTransfer`). Budgets, by
+  measure: `/sync` 48.2 → 48.4 KB (48.371 measured, 188 B of it), `/all` 205.75 → 205.95 (205.931, 206 B).
 - **A blob sealed at rest binds its length to its key (code review №8, S-6).** The key of a sealed blob is
   sealed at `<n>:<path>/blobs/<digest>#<bytes at rest>`, where it was the place alone. A blob sealed by an earlier
   build does not open (`ALX_ERR_DECRYPT_FAILED`, `reason: 'key'`): the format's number stays 1, nothing is
