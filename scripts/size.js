@@ -724,7 +724,10 @@ const ENTRIES = [
   // 203.75 with a direct failure said by reason, direction and the cause's name and code alone, `peers().direct`,
   // `received/absent` (code review №8, O-4, O-5; 2026-12-13) (203.746 KB measured, 56 B of it). 203.75, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 203.75 },
+  // 203.9 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
+  // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (203.850 KB measured, 106 B of it).
+  // 203.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 203.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1034,7 +1037,10 @@ const ENTRIES = [
   // 46.8 with a direct failure said by reason, direction and the cause's name and code alone, `peers().direct`,
   // `received/absent` (code review №8, O-4, O-5; 2026-12-13) (46.797 KB measured, 62 B of it). 46.8, raised by
   // measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 46.8 },
+  // 46.95 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
+  // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (46.943 KB measured, 150 B of it).
+  // 46.95, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 46.95 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1306,7 +1312,10 @@ const ENTRIES = [
     // 11.15 with a sweep that hears every op landing while it runs and a host that holds the digest it answers for
     // (`#heard`, `#hold`, host.js `held`; code review №8, R-3; 2026-12-13) (11.133 KB measured, 130 B of it). 11.15,
     // raised by measure.
-    budget: 11.15,
+    // 11.5 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
+    // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (11.482 KB measured, 358 B of it).
+    // 11.5, raised by measure.
+    budget: 11.5,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

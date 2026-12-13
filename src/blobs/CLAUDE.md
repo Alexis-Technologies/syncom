@@ -154,13 +154,18 @@ disposition?, variant }`: `responseOf` (response.js, the rule a signed link foll
   parts) is parts no head names: `collect`'s, a day on. A whole `get` of a blob a stream made larger than a whole
   blob may be is `ALX_ERR_BLOB_TOO_LARGE`; one whose part is gone is not there, and a stream of it fails
   (`ALX_ERR_BLOB_NOT_FOUND`), never ends short.
-- **A store never hashes, so one writer checks: `keep`.** Under the at-rest wrapper a keyspace holds ciphertext, and
-  a digest names the plain bytes — the check cannot be a store's. Every stream into a keyspace goes through `keep`
-  (src/blobs/pipe.js), which answers what happened instead of throwing, because the answers part ways at every
-  caller: `short`, `long` and `mismatch` are a word on the BYTES (a peer is refused for good), `stalled` is the
-  stream's own failure and `store` the keyspace's (asked again) — telling a broken stream as wrong bytes dropped an
-  upload for good, the other way round retried a forgery for ever. Whatever is not `kept` is aborted, and the
-  stream let go of. A chunk is read only when the one before it was written: the store holds the sender back.
+- **A store never hashes, so one writer checks: `keep`.** Under the at-rest wrapper a keyspace holds ciphertext, and a
+  digest names the plain bytes — the check cannot be a store's. Every stream into a keyspace goes through `keep`
+  (src/blobs/pipe.js), which answers what happened instead of throwing, because the answers part ways at every caller:
+  `short`, `long` and `mismatch` are a word on the BYTES (a peer is refused for good), `stalled` is the stream's own
+  failure and `store` the keyspace's (asked again) — telling a broken stream as wrong bytes dropped an upload for
+  good, the other way round retried a forgery for ever. Whatever is not `kept` is aborted, and the stream let go of. A
+  chunk is read only when the one before it was written: the store holds the sender back. `keep` takes a `signal` and
+  RACES it with every chunk it asks for: it ends the stream the moment it aborts (`stalled`, its reason the `error`),
+  whether or not a chunk comes — a source that stands still holds no session open past it. On every way out the
+  session is aborted FIRST and the stream let go of after, and the letting go is not waited for where the stream's own
+  answer is what never came (`isAsking`): a generator's `return()` stands behind the `next()` it has not answered, and
+  waited for, it held the session open with it.
 - **Nothing outside this zone requires the contract's checks to tell a store.** `atRest(store)` of the encryption
   subpath tells a store from a backend by its `open` and checks its `name` and `remove` by hand
   (src/encryption/encryption.js `atRestStore`): the encryption block is one of `/all`'s, and a require of this zone

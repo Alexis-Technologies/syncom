@@ -14,6 +14,8 @@ const syncom = require('../src/all/all.js');
 const { attachments, FIELD } = require('../src/attachments/attachments.js');
 const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
+const { keep } = require('../src/blobs/pipe.js');
+const { chunksOf } = require('../src/attachments/streams.js');
 const { DB } = require('../src/symbols.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
@@ -310,6 +312,79 @@ describe('attachments as streams', () => {
     assert.deepStrictEqual(await db.attachments.list(id), []);
     assert.strictEqual((await db.get(id))._attachments, undefined);
     assert.strictEqual(db.attachments.stats().pending, 0);
+  });
+
+  it('should end a put at its signal though its source stands still — an abort, a timeout — with the session gone and the source let go of', async (t) => {
+    const { store, seen } = counting();
+    const db = await open(t, { engine: blobsEngine(syncom.memoryEngine(), store) });
+    const id = await db.insert({ title: 'a film' });
+    // An upload's body that sends a megabyte and then stands still: no chunk, no end, no error.
+    const stalling = () => {
+      const state = { isCancelled: false };
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(pattern(MIB, 1));
+        },
+        pull: () => new Promise(() => {}),
+        cancel() {
+          state.isCancelled = true;
+        },
+      });
+      return { body, state };
+    };
+    // An abort: heard at once, not at the next chunk — which never comes.
+    const first = stalling();
+    const controller = new AbortController();
+    const reason = new DOMException('the user gave up', 'AbortError');
+    const putting = db.attachments.put(id, 'film.bin', first.body, { signal: controller.signal });
+    await waitUntil(() => seen.sessions === 1);
+    const started = Date.now();
+    controller.abort(reason);
+    await assert.rejects(putting, (error) => error === reason);
+    assert.ok(Date.now() - started < 1000, 'at the abort');
+    await waitUntil(() => first.state.isCancelled);
+    assert.deepStrictEqual([seen.sessions, seen.aborted], [1, 1], 'the session is gone');
+    assert.deepStrictEqual(await db[DB].blobs.list(), []);
+    assert.deepStrictEqual([db.attachments.stats().pending, (await db.get(id))[FIELD]], [0, undefined]);
+    // A timeout is a signal like any other; and a source that cannot be told to stop (a generator that waits) is
+    // left where it stands — the put ends all the same.
+    const never = (async function* never() {
+      yield pattern(1000, 2);
+      await new Promise(() => {});
+    })();
+    await assert.rejects(db.attachments.put(id, 'film.bin', never, { signal: AbortSignal.timeout(40) }), {
+      name: 'TimeoutError',
+    });
+    assert.deepStrictEqual([seen.sessions, seen.aborted], [2, 2]);
+    // A compressed put the same: the signal is heard through the transform.
+    const zipped = await open(t, {
+      engine: blobsEngine(syncom.memoryEngine(), store),
+      plugins: [attachments({ compression: 'gzip' })],
+    });
+    const zid = await zipped.insert({ title: 'compressed' });
+    const second = stalling();
+    await assert.rejects(zipped.attachments.put(zid, 'a.bin', second.body, { signal: AbortSignal.timeout(40) }), {
+      name: 'TimeoutError',
+    });
+    await waitUntil(() => second.state.isCancelled);
+    assert.deepStrictEqual([seen.sessions, seen.aborted], [3, 3]);
+    // The pipe itself, as a host or a fetch uses it: a stream that stands still is `stalled` with the signal's
+    // reason, the session aborted — and nothing waits for a source that never answers.
+    const blobs = await store.open('/keep-signal');
+    const third = stalling();
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(new Error('the node is closing')), 30);
+    const kept = await keep(blobs, chunksOf(third.body), { signal: stop.signal });
+    assert.deepStrictEqual([kept.outcome, kept.error.message, kept.size], ['stalled', 'the node is closing', MIB]);
+    await waitUntil(() => third.state.isCancelled);
+    assert.strictEqual(seen.aborted, 4);
+    // A signal aborted already ends it before a chunk is asked for; one that never aborts changes nothing.
+    const fourth = stalling();
+    const early = await keep(blobs, chunksOf(fourth.body), { signal: AbortSignal.abort(new Error('closed')) });
+    assert.deepStrictEqual([early.outcome, early.size], ['stalled', 0]);
+    const bytes = pattern(70_000, 5);
+    const quiet = await keep(blobs, [bytes], { signal: new AbortController().signal });
+    assert.deepStrictEqual([quiet.outcome, quiet.digest], ['kept', sha(bytes)]);
   });
 
   it('should read an attachment as a stream — whole, by a range, larger than a whole read holds — and hold it to what the register says', async (t) => {

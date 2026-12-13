@@ -20,6 +20,10 @@
 // `before(digest)` is told the digest the bytes have once they all went, and awaited BEFORE the commit: whoever
 // must have named a blob by the time it shows — a put that a sweep may not overtake — does so there. What it
 // throws ends the stream as a commit that failed would (`store`, its `error`): nothing is committed.
+// `signal` ends the stream the moment it aborts — `stalled`, its reason the `error` — whether or not a chunk comes:
+// raced with every chunk asked for, so a source that stands still (a peer that stopped sending, a URL that hangs)
+// holds no session open past it. The session is aborted FIRST and the stream let go of after — and not waited for
+// where its own answer is what never came: a `return()` stands behind the `next()` a source has not answered.
 // Requires stream.js, crypto/hasher.js and argument-errors.js only.
 
 const { streamed } = require('./stream.js');
@@ -31,7 +35,7 @@ const NOOP = () => {};
 // The stream let go of: its source told that no more is read.
 const release = (iterator) => Promise.resolve(iterator.return?.()).then(NOOP, NOOP);
 
-const keep = async (blobs, chunks, { digest, length, before } = {}) => {
+const keep = async (blobs, chunks, { digest, length, before, signal = null } = {}) => {
   const store = streamed(blobs);
   const limit = length === undefined ? store.maxBytes : Math.min(length, store.maxBytes);
   // The stream's iterator first: it is what is let go of where no session opens — a source handed in is a source
@@ -52,17 +56,41 @@ const keep = async (blobs, chunks, { digest, length, before } = {}) => {
   }
   const hasher = createHasher();
   let size = 0;
-  // Every way out but the commit: the stream let go of, the session gone.
+  // The signal as a promise that rejects with its reason the moment it aborts.
+  let stopped = null;
+  let onAbort = null;
+  if (signal !== null) {
+    stopped = new Promise((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    stopped.catch(NOOP);
+  }
+  // A chunk was asked for and has not come.
+  let isAsking = false;
+  // Every way out but the commit: the session gone, the stream let go of.
   const give = async (answer) => {
-    await release(iterator);
+    signal?.removeEventListener('abort', onAbort);
+    const letting = release(iterator);
     await session.abort().catch(NOOP);
+    if (!isAsking) await letting;
     return answer;
   };
   for (;;) {
     let step = null;
     try {
-      step = await iterator.next();
+      if (signal !== null && signal.aborted) throw signal.reason;
+      isAsking = true;
+      const asked = iterator.next();
+      if (stopped === null) step = await asked;
+      else {
+        Promise.resolve(asked).catch(NOOP);
+        step = await Promise.race([asked, stopped]);
+      }
+      isAsking = false;
     } catch (error) {
+      // What the source itself threw is its answer; the signal's reason leaves the chunk asked for.
+      if (signal === null || !signal.aborted) isAsking = false;
       return give({ outcome: 'stalled', size, error });
     }
     if (step.done === true) break;
@@ -90,6 +118,7 @@ const keep = async (blobs, chunks, { digest, length, before } = {}) => {
   } catch (error) {
     return give({ outcome: 'store', size, error });
   }
+  signal?.removeEventListener('abort', onAbort);
   return { outcome: 'kept', size, digest: actual };
 };
 

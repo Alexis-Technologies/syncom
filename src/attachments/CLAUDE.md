@@ -82,28 +82,31 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   database over an engine without blobs opens as before.
 - **Bytes in hand are whole; bytes that come in pieces are held whole nowhere.** `store(name, source, options)` is the
   first half of every put — the bytes into the store, the register answered and NOT written — and parts by what it was
-  handed (`isStreamSource`): a Uint8Array, an ArrayBuffer, a view or a text is hashed at once and `put` whole (64 MiB);
-  a Blob, a ReadableStream or an iterable of chunks goes through `counted` (each chunk a Uint8Array or an
-  ArgumentError; the plain length counted into the register; `onProgress` once a `PROGRESS_STEP`; the signal asked at
-  every chunk), through `compressed` where the plugin compresses, and into `keep` (src/blobs/pipe.js) with no digest
-  and no length — so the cap is the store's `maxBytes`, `long` is `ALX_ERR_BLOB_TOO_LARGE`, and what the source or the
-  store threw is thrown as it came. Nothing of a put that did not finish is kept, and a put refused before its bytes — a
-  name that is none, a sealed record, a record that is not there or an id that is none (the core's own refusal: an
-  `update` of nothing where `has(id)` is false, which changes nothing if the record came to be meanwhile), a signal
-  aborted already — reads none: the source is the caller's still. The
-  sweep's race is closed by `keep`'s `before(digest)`, awaited once the digest is known and BEFORE the commit: `put`
-  counts itself into `#pending` and waits for `#removing` there, with no await between the two — for a stream the
-  digest is known only when the last byte went, and committed first, a removal in flight would take what the register
-  is about to name (the bytes cannot be read again). `stream(id, name, { start, end, fetch, signal })` reads through
-  `streamed(blobs).read()`: a plain blob by the range itself, its size held to the register BEFORE a byte is handed
-  out (the reading let go of, `letGo` — an object store's body is a connection); a compressed one from its start
-  through `inflated` and `sliced`, which throws the moment the bytes pass `length` (`inflated`), where they end short
-  of it (`length`), and reads no further than a range that ends before the blob does. Bytes this node lacks are
-  fetched INTO its store first (`sync.fetchBlob`) and read from there; `get` stays the whole read (`sync.fetchBytes`)
-  and refuses a register past 64 MiB by its length alone, before the store is asked. A signal ends a WAIT for a fetch
-  (`unlessAborted`: the fetch goes on — one transfer for everyone who asked, its bytes kept) and a stream at its next
-  chunk. `sweep()` ends with `streamed(blobs).collect()` — the sessions nobody finished, old enough that none may
-  still commit (src/blobs/CLAUDE.md) — counted as `sessions` in `attachments.sweep`, never in a dry run.
+  handed (`isStreamSource`): a Uint8Array, an ArrayBuffer, a view or a text is hashed at once and `put` whole (64
+  MiB); a Blob, a ReadableStream or an iterable of chunks goes through `counted` (each chunk a Uint8Array or an
+  ArgumentError; the plain length counted into the register; `onProgress` once a `PROGRESS_STEP`; the signal RACED
+  with every chunk asked for — `stopOf`: read only as a chunk came, it was not heard by a put whose body stood still,
+  and neither an abort nor a timeout ended it; the source is told at once, and not waited for where its own answer is
+  what never came — a `return()` stands behind the `next()` a generator has not answered, which is why `readerChunks`
+  is an iterator of its own whose `return()` cancels the reader), through `compressed` where the plugin compresses,
+  and into `keep` (src/blobs/pipe.js) with no digest and no length — so the cap is the store's `maxBytes`, `long` is
+  `ALX_ERR_BLOB_TOO_LARGE`, and what the source or the store threw is thrown as it came. Nothing of a put that did not
+  finish is kept, and a put refused before its bytes — a name that is none, a sealed record, a record that is not
+  there or an id that is none (the core's own refusal: an `update` of nothing where `has(id)` is false, which changes
+  nothing if the record came to be meanwhile), a signal aborted already — reads none: the source is the caller's
+  still. The sweep's race is closed by `keep`'s `before(digest)`, awaited once the digest is known and BEFORE the
+  commit: `put` counts itself into `#pending` and waits for `#removing` there, with no await between the two — for a
+  stream the digest is known only when the last byte went, and committed first, a removal in flight would take what
+  the register is about to name (the bytes cannot be read again). `stream(id, name, { start, end, fetch, signal })`
+  reads through `streamed(blobs).read()`: a plain blob by the range itself, its size held to the register BEFORE a
+  byte is handed out (the reading let go of, `letGo` — an object store's body is a connection); a compressed one from
+  its start through `inflated` and `sliced`, which throws the moment the bytes pass `length` (`inflated`), where they
+  end short of it (`length`), and reads no further than a range that ends before the blob does. Bytes this node lacks
+  are fetched INTO its store first (`sync.fetchBlob`) and read from there; `get` stays the whole read
+  (`sync.fetchBytes`) and refuses a register past 64 MiB by its length alone, before the store is asked. A signal ends
+  a WAIT for a fetch (`unlessAborted`: the fetch goes on — one transfer for everyone who asked, its bytes kept) and a
+  stream at its next chunk. `sweep()` ends with `streamed(blobs).collect()` — the sessions nobody finished, old enough
+  that none may still commit (src/blobs/CLAUDE.md) — counted as `sessions` in `attachments.sweep`, never in a dry run.
 - **Compression is the plugin's, said on the register.** `attachments({ compression })` stores the compressed bytes, whose
   digest is the blob's, with `encoding` on the register and `length` the plain length; a read inflates by what the register
   says — and only as far as it says (`inflate(stored, encoding, limit)`, `sliced` for a stream) — so a node without the

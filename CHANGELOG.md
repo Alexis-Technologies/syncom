@@ -2143,6 +2143,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A signal ends a put whose source stands still (code review №8, R-7).** `put(…, { signal })` read its signal
+  only as a chunk came. A body that stalled — a network that stopped, an upload paused for good — heard neither an
+  abort nor `AbortSignal.timeout`: the put stayed pending, the source was not cancelled, and the session stayed
+  open (over a bucket, a multipart upload and its parts). The signal is raced with every chunk asked for, in the
+  stream that counts a put's bytes and in `keep`, which takes a `signal` of its own: the put rejects with the
+  signal's reason at once, the session is aborted first, and the source is told — and not waited for where its
+  own answer is what never came. A `ReadableStream` handed to a put is cancelled even while a read of it waits.
+  Budgets, by measure: `/attachments` 11.15 → 11.5 KB (11.482 measured, 358 B of it), `/sync` 46.8 → 46.95
+  (46.943, 150 B), `/all` 203.75 → 203.9 (203.850, 106 B).
 - **A direct upload is given up where no byte moves — not where its one chunk took long (code review №8, R-8).**
   The idle timer of an upload to a signed URL was rearmed when the request PULLED its body, not as bytes moved. A
   blob handed to the request as one chunk — every browser `Blob`; the files engine under Node.js, which reads a

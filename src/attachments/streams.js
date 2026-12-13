@@ -23,25 +23,47 @@ const isStreamSource = (value) => {
   );
 };
 
+const NOOP = () => {};
+const END = Object.freeze({ done: true, value: undefined });
+
 // The chunks of a ReadableStream through its reader — an async iterable on every platform, which the stream itself
-// is not everywhere — and let go of whatever ends the loop: a reader that stops early cancels the stream, so its
-// source is told.
-const readerChunks = async function* readerChunks(stream) {
-  const reader = stream.getReader();
-  let isDone = false;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        isDone = true;
-        return;
-      }
-      yield value;
-    }
-  } finally {
-    if (!isDone) await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
+// is not everywhere — and let go of whatever ends the reading: a reader that stops early cancels the stream, so its
+// source is told. ONE iterator, and no generator: a generator's `return()` stands behind the `next()` it has not
+// answered, so a stream whose source stood still could not be cancelled at all — `return()` here cancels the
+// reader at once, which answers the read that was waiting.
+const readerChunks = (stream) => {
+  let iterator = null;
+  const taken = () => {
+    const reader = stream.getReader();
+    let isOver = false;
+    return {
+      async next() {
+        if (isOver) return END;
+        const step = await reader.read();
+        if (!step.done) return { done: false, value: step.value };
+        isOver = true;
+        reader.releaseLock();
+        return END;
+      },
+      async return() {
+        if (isOver) return END;
+        isOver = true;
+        await reader.cancel().catch(NOOP);
+        try {
+          reader.releaseLock();
+        } catch {
+          // A read still waits on it: the cancel answers it, and the lock goes with the reader.
+        }
+        return END;
+      },
+    };
+  };
+  return {
+    [Symbol.asyncIterator]() {
+      iterator ??= taken();
+      return iterator;
+    },
+  };
 };
 
 /** A source of pieces as one async iterable: a Blob's stream, a ReadableStream, an iterable of either kind. */
@@ -54,28 +76,71 @@ const chunksOf = (source) => {
   })();
 };
 
+// The signal as a promise that rejects with its reason the moment it aborts, and the function that stops listening.
+const stopOf = (signal) => {
+  let onAbort = null;
+  const stopped = new Promise((resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  // Raced, never awaited alone: no rejection of it is left unhandled.
+  stopped.catch(NOOP);
+  return { stopped, unlisten: () => signal.removeEventListener('abort', onAbort) };
+};
+
 /**
  * `chunks` as they go by, each held to a Uint8Array and counted: `onBytes(length)` at every chunk, `onProgress({
  * bytes, size })` once a mebibyte at most and once more when the last went (`size` null where nobody knows it), and
- * the signal's reason thrown at the first chunk after it aborted — the source let go of with it. With a signal
- * alone it is a stream that a signal ends.
+ * the signal's reason thrown THE MOMENT it aborts — the source let go of with it. With a signal alone it is a
+ * stream that a signal ends. The signal is raced with every chunk asked for: read only as a chunk came, it was not
+ * heard by a put whose body stood still — neither an abort nor a timeout ended it, and its session (a multipart
+ * upload, over a bucket) stayed open.
  */
 const counted = async function* counted(chunks, { signal = null, onProgress = null, onBytes = null, size = null }) {
+  const iterator = (chunks[Symbol.asyncIterator] ?? chunks[Symbol.iterator]).call(chunks);
+  const stop = signal === null ? null : stopOf(signal);
   let bytes = 0;
   let last = 0;
-  for await (const chunk of chunks) {
-    if (signal !== null && signal.aborted) throw signal.reason;
-    if (!(chunk instanceof Uint8Array)) {
-      throw new ArgumentError('attachments: a stream of bytes is chunks of Uint8Array');
+  let isDone = false;
+  // A chunk was asked for and has not come: the source's `return()` may stand behind it for good.
+  let isAsking = false;
+  try {
+    for (;;) {
+      if (signal !== null && signal.aborted) throw signal.reason;
+      isAsking = true;
+      const asked = iterator.next();
+      let step = null;
+      if (stop === null) step = await asked;
+      else {
+        // Left unanswered where the signal wins: what the source says of it later is nobody's to hear.
+        Promise.resolve(asked).catch(NOOP);
+        step = await Promise.race([asked, stop.stopped]);
+      }
+      isAsking = false;
+      if (step.done) {
+        isDone = true;
+        break;
+      }
+      const chunk = step.value;
+      if (!(chunk instanceof Uint8Array)) {
+        throw new ArgumentError('attachments: a stream of bytes is chunks of Uint8Array');
+      }
+      bytes += chunk.length;
+      if (onBytes !== null) onBytes(chunk.length);
+      yield chunk;
+      if (onProgress === null || bytes - last < PROGRESS_STEP) continue;
+      last = bytes;
+      onProgress({ bytes, size });
     }
-    bytes += chunk.length;
-    if (onBytes !== null) onBytes(chunk.length);
-    yield chunk;
-    if (onProgress === null || bytes - last < PROGRESS_STEP) continue;
-    last = bytes;
-    onProgress({ bytes, size });
+  } finally {
+    stop?.unlisten();
+    // Left before its end — the signal, a reader that stopped, a chunk that is none: the source is told. Waited
+    // for, so that it is let go of before this ends — but not where its own answer is what never came.
+    if (!isDone) {
+      const letting = Promise.resolve(iterator.return?.()).catch(NOOP);
+      if (!isAsking) await letting;
+    }
   }
-  if (signal !== null && signal.aborted) throw signal.reason;
   if (onProgress !== null && (last !== bytes || bytes === 0)) onProgress({ bytes, size });
 };
 
