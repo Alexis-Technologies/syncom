@@ -132,9 +132,9 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   and holds the blob — the seam's `blobStore()?.presign`, past the read-only wrapper, so a follower signs as its
   writer does; `check` first, a URL to nothing is no link — else by a host this node dials
   (`sync.blobLink` → `syncom/blob { link: true, expires? }` → `linkedBlob` in src/sync/reads.js: through the door
-  of the bytes (`blobEntry`), only under `unit({ direct })` with `get` (403 `NO_LINKS`), the time asked clamped to
+  of the bytes (`blobHeld`), only under `unit({ direct })` with `get` (403 `NO_LINKS`), the time asked clamped to
   `direct.maxExpires`, 503 `SIGN_FAILED` where the store cannot sign — there are no bytes to answer instead), and
-  in a follower tab by the leader (`blobUrl`). Nobody: `ALX_ERR_BLOB_URL_UNAVAILABLE`. What the register does not
+  in a follower tab by the leader (its `attachment` procedure). Nobody: `ALX_ERR_BLOB_URL_UNAVAILABLE`. What the register does not
   decide is src/blobs/response.js, the one rule for whoever signs: (1) a `type` that is no media type is not said
   (octet-stream) — it would be a response header of the writer's making; (2) only a raster image, sound and video
   are SHOWN, everything else is `attachment` — an SVG or an HTML shown under a URL the application handed out is

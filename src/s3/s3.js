@@ -115,7 +115,6 @@ const checkSizes = ({ maxBytes, partSize, concurrency }) => {
   }
 };
 
-// The options of the store, held to what they are; answers the prefix as the keys begin with it.
 // What `publicUrl` and its companions make of the store: null without it — and then none of them may be given.
 const publicOf = ({ publicUrl, publicAccess = 'all', publicBucket, publicTypes = [] }, bucket) => {
   if (publicUrl === undefined) {
@@ -157,6 +156,7 @@ const publicOf = ({ publicUrl, publicAccess = 'all', publicBucket, publicTypes =
   };
 };
 
+// The options of the store, held to what they are; answers the prefix as the keys begin with it.
 const checkOptions = ({ client, sdk, bucket, prefix, input, presigner }) => {
   if (client === null || typeof client !== 'object' || typeof client.send !== 'function') {
     throw new ArgumentError("s3Blobs(): client must be an S3Client of '@aws-sdk/client-s3' (send)");

@@ -193,6 +193,42 @@ describe('docs paths', () => {
     assert.deepStrictEqual(missing, []);
   });
 
+  // A note names the code by its identifiers, and a rename leaves the old name behind: `blobEntry` and `blobUrl`
+  // stood in a note long after the code called them `blobHeld` and `attachment` (review №8, M-6), and the core's
+  // named four functions that were gone. Every camelCase name a note puts in backticks is a word of the sources,
+  // of the types, of the tests' helpers or of a config — or one of the few that are another package's.
+  it('should find every identifier a CLAUDE.md names in backticks among the words of the code', () => {
+    // wrpc's option, the AWS SDK client's, RxDB's: named where syncom's own behaviour is set against them.
+    const FOREIGN = new Set(['streamIdleTimeout', 'systemClockOffset', 'awaitBeforeReads']);
+    const words = new Set();
+    const WORD = /[#A-Za-z_$][A-Za-z0-9_$]*/g;
+    const read = (file) => {
+      for (const word of readFileSync(path.join(ROOT, file), 'utf8').match(WORD) ?? []) words.add(word);
+    };
+    const walk = (dir) => {
+      for (const entry of readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+        const file = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(file);
+        else if (/\.(js|mjs|d\.ts)$/.test(entry.name)) read(file);
+      }
+    };
+    for (const dir of ['src', 'tests/utils', 'tests/suites', 'scripts', 'bench/support']) walk(dir);
+    for (const file of ['index.d.ts', 'browser.d.ts', 'package.json', '.oxfmtrc.json', '.oxlintrc.json']) read(file);
+    const NAMED = /`(#?[a-z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*)(?:\(\))?`/g;
+    const missing = [];
+    let checked = 0;
+    for (const note of notes()) {
+      for (const match of readFileSync(path.join(ROOT, note), 'utf8').matchAll(NAMED)) {
+        const name = match[1];
+        checked++;
+        if (FOREIGN.has(name) || words.has(name) || words.has(name.replace(/^#/, ''))) continue;
+        missing.push(`${note}: \`${name}\``);
+      }
+    }
+    assert.ok(checked > 500, `${checked} names checked`);
+    assert.deepStrictEqual(missing, []);
+  });
+
   // The notes are split by folder: the root indexes every nested CLAUDE.md, and
   // none grows past what an agent reads at once (src/CLAUDE.md, the core's, is
   // the one allowed more).

@@ -1750,7 +1750,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   read-only database included: 60 seconds by default, a week at most); otherwise a host this node dials does
   (`sync.blobLink()`, `syncom/blob` with `link: true`) — only for a peer that may read the blob, only under
   `unit({ direct })`, for the time asked within its `direct.maxExpires` (403 `NO_LINKS`, 400 `BAD_EXPIRES`, 503
-  `SIGN_FAILED`); in a follower tab the leader gets it (`blobUrl`). Nobody signs: the new
+  `SIGN_FAILED`); in a follower tab the leader gets it (its `attachment` procedure). Nobody signs: the new
   `ALX_ERR_BLOB_URL_UNAVAILABLE`. The response says the register's type and the encoding of a compressed attachment,
   with two things a register does not decide: a type that is no media type is answered as
   `application/octet-stream`, and anything but a raster image, audio or video is a download, never shown in the
@@ -3629,6 +3629,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **A note that names code no longer there fails a guard (code review №8, M-6).** `tests/package/docs-paths.test.js`
+  holds every camelCase name a CLAUDE.md puts in backticks to the words of the sources, the types, the tests'
+  helpers and the configs. It found what the review had: `blobEntry` and `blobUrl` in the attachments note (the
+  code says `blobHeld` and the `attachment` procedure), and four functions of the core's note that were renamed
+  long ago. With it: the door's header no longer calls `fetchBlob` a 64 MiB door, a comment of the S3 store stands
+  over its own function again, and `BlobRange` has its JSDoc back.
 - **The blobs run over the browser halves (code review №8, G-3).** Two modules of this work are split by
   platform — the hasher that names a stream (`crypto/hasher`) and the body of a direct upload
   (`sync/blobs/direct-body`) — and no browser twin ran a blob, an attachment or a direct transfer.

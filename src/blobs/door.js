@@ -5,16 +5,17 @@
 // hex — 64 lowercase characters, nothing else: a digest is a file name in the
 // files engine and a filter everywhere else, and a register a peer wrote
 // names one (src/attachments). A blob is a Uint8Array of at most
-// MAX_BLOB_BYTES (64 MiB): what a peer may be asked for over `syncom/blob`,
-// what every door that takes PLAIN bytes takes (attachments.put, fetchBlob, the
-// at-rest wrapper's put) — the one cap, here; a store under the wrapper holds
+// MAX_BLOB_BYTES (64 MiB): what a peer is asked for WHOLE over `syncom/blob`,
+// what every door that takes plain bytes whole takes (attachments.put of bytes in
+// hand, fetchBytes, the at-rest wrapper's put, a stream into a store that keeps a
+// blob whole) — the one cap, here; a blob that streams is as large as its store takes; a store under the wrapper holds
 // the sealed bytes, SEAL_OVERHEAD more (what `sealedLength` of
 // src/encryption/sealed-blobs.js adds to a blob at the cap), so an engine's
 // store takes MAX_STORED_BYTES, and a blob at the cap is stored at rest. Required by the engines, the
 // at-rest wrapper, the served store, the attachments plugin and the dialer's
-// `fetchBlob`; a module of its own so that engine.js, which every block
-// bundles, carries none of it. `checkBlobBytes` takes the caller's `typed`
-// (src/errors.js) for ALX_ERR_BLOB_TOO_LARGE: a size is data. Requires argument-errors.js only.
+// fetches; a module of its own so that engine.js, which every block
+// bundles, carries none of it. ALX_ERR_BLOB_TOO_LARGE is a DataError: a size is
+// data. Requires argument-errors.js only.
 
 const { ArgumentError, DataError } = require('../argument-errors.js');
 

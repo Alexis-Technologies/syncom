@@ -128,7 +128,6 @@ export interface EngineLease {
   subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
 }
 
-/** The bounds of a blob's read, a slice's: `start` 0 and `end` the blob's size by default, in whole bytes. */
 /**
  * What a published copy says of itself. A caller of the door (`db.blobs.publication.publish`) says a register's
  * `type` and `encoding`; the door decides the rest and hands a store all four: the type where it is a media type
@@ -201,6 +200,7 @@ export interface BlobPresign {
   check(digest: string, options?: { fresh?: boolean }): Promise<{ size: number; sha256: string | null } | null>;
 }
 
+/** The bounds of a blob's read, a slice's: `start` 0 and `end` the blob's size by default, in whole bytes. */
 export interface BlobRange {
   start?: number;
   end?: number;

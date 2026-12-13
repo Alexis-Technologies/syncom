@@ -162,7 +162,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   node's `pendingMax`), and `mergeEntry` joins a side alone with an empty entry rather than copy it, so data its meta
   does not back never comes along. A `for...in` or a bare `obj[key]` over peer-shaped data is a bug.
 - **The chain is optional, the log is not.** Without the `chain` plugin, or under `createDatabase({ chain: false })`
-  with it, `core.chain` is null: `persistLocal`/`seal` in `src/commit.js` and `#persistBatch` write `block: null`,
+  with it, `core.chain` is null: `land`/`seal` in `src/commit.js` and `#persistBatch` write `block: null`,
   `verify` is forced off, `validate()` throws `ALX_ERR_NO_CHAIN` (the message says which of the two). A new place that reads
   the chain must take null. A cold read is verified against its block (`validate(id, data, block)` through
   `EntryStore`'s `verify`): the block read, parsed and hashed once and kept (`#blockOf`, `VERIFIED_BLOCKS`), so the N
@@ -247,7 +247,7 @@ elem }` while a peer's lands unreachable — not composed, not in a diff
   What crosses modules: a `remove` carries the tags this node observed
   (`observedTags`, built in `prepareOp` INSIDE the queue — outside it a
   concurrent apply could add between the two); `applyBase` drops a slot below
-  `base` and clamps a surviving component below it, `applySeq` prunes a block
+  `base` and clamps a surviving component below it, `applyBlock` prunes a block
   at once (`prune`, the same on either side of a reset) and a block's `ts` is
   derived from what it holds, so a cut never bumps it — which is what makes
   meta, not only data, order-free. Mixing two kinds on one field throws
@@ -264,7 +264,7 @@ run/from, content }` (`content` naming the kind even when empty), `assign`
   `{ start, end, key, value, many? } | { off }`, `tree` `~` `{ node, parent,
 fi }` — what is the op's own origin's named short (a run by its stamp, an element `ts:offset`;
   src/text/kind.js `fullRefs` lays the origin back where an op enters the engine). An index, a sibling or a range is resolved in `prepareOp` INSIDE the
-  queue (`resolveSplice`/`resolveMove`/`resolveMark`/`resolveTree` in
+  queue (`resolveSplice`/`resolveMove`/`resolveMark` of src/text/kind.js and the tree plugin's `resolve`, from
   `src/commit.js`: `ALX_ERR_OUT_OF_RANGE`, `ALX_ERR_CYCLE`, `ALX_ERR_NOT_FOUND`, and `ALX_ERR_SURROGATE` for an
   index of a text between the halves of a pair — `wholeCharacters` in
   src/text/kind.js, over the rendered text; `spliceArgs` refuses content with
@@ -547,7 +547,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   a value with the separator or not a string/number/boolean ALX_ERR_INVALID_ID with `entity`/`field`) and writes through the
   core — `insert` as a `write` with `expect: ABSENT` (ALX_ERR_EXISTS decided inside the queue, an encrypted write too),
   `upsert`/`set` as a `write`, the operators expanded in the queue (`operate`), `modify` as the difference, a bulk as
-  ONE `transact` with a verdict per row (`ownVerdict`: a row's own refusal is its verdict, anything else fails the
+  ONE `transact` with a verdict per row (`ROW_CODES`: a row's own refusal is its verdict, anything else fails the
   batch) — MAX_BATCH (10 000) rows a transaction; the fields of a composite id and `$type` are immutable
   (`immutables` in src/commit.js). `addCollections`/`removeCollection` are `Catalog.define` (the postings, unique keys
   and sorted indexes of the type dropped and built once; the records re-indexed in pages inside the queue behind the
