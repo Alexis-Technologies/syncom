@@ -1171,6 +1171,8 @@ describe('a blob’s bytes between a node and its host', () => {
         ['STREAM_STALLED', digest, 413],
       ],
     );
+    // Whose upload it was, and of which record: a failure with a digest alone could be asked of nobody.
+    assert.ok(failed.every((event) => event.id === named.id && event.node.startsWith('peer-')));
     const refused = warned.filter((event) => event.event === 'sync.blobPut.refused');
     assert.deepStrictEqual(
       refused.map((event) => [event.code, event.reason]),
@@ -1426,6 +1428,147 @@ describe('a blob’s bytes between a node and its host', () => {
     isBroken = false;
     await dialer.sync.sync();
     await waitUntil(() => host[DB].blobs.has(entry.digest));
+  });
+});
+
+describe('what a transfer of a blob leaves in telemetry', () => {
+  // A writer of a test's: the spans it was handed, the blobs counted with whether each was timed, and what a gauge
+  // reads now.
+  const writing = () => {
+    const spans = [];
+    const counted = [];
+    const readers = [];
+    const writer = {
+      ...DISABLED,
+      enabled: true,
+      withSpan: (name, attributes, fn) => {
+        const span = { name, attributes: { ...attributes }, error: null, isEnded: false };
+        spans.push(span);
+        return fn(span);
+      },
+      recordError: (span, error) => {
+        span.error = error;
+      },
+      endSpan: (span, attributes) => {
+        Object.assign(span.attributes, attributes);
+        span.isEnded = true;
+      },
+      recordBlob: (direction, result, bytes, elapsed) => void counted.push([`${direction}/${result}`, typeof elapsed]),
+      gauges: (read) => void readers.push(read),
+    };
+    const gauge = (key) => readers.map((read) => read()[key]).find((value) => typeof value === 'number');
+    // The spans of transfers, as `[name, size, via, result, error code, ended]`.
+    const transfers = () =>
+      spans
+        .filter((span) => span.name.startsWith('syncom.blob.'))
+        .map(({ name, attributes, error, isEnded }) => [
+          name,
+          attributes['syncom.blob.size'],
+          attributes['syncom.via'],
+          attributes['syncom.result'] ?? null,
+          error === null ? null : error.code,
+          isEnded,
+        ]);
+    return { writer, spans, counted, gauge, transfers };
+  };
+
+  it('should make a span of every transfer — its size, how the bytes went, how it ended — time it, and count the write session it holds open', async (t) => {
+    const { writer, spans, counted, gauge, transfers } = writing();
+    // The dialer's store, whose sessions hold their writes while the gate is closed.
+    const inner = memoryBlobs();
+    const gate = { open: null, held: 0, isClosed: false };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    const store = {
+      name: 'gated',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        const write = async (options) => {
+          const session = await blobs.write(options);
+          const held = async (chunk) => {
+            if (gate.isClosed) {
+              gate.held++;
+              await gate.opened;
+            }
+            return session.write(chunk);
+          };
+          return { ...session, write: held };
+        };
+        return { ...blobs, write };
+      },
+    };
+    const host = await open(t, syncom.memoryEngine());
+    const unit = host.sync.unit({ access: 'public' });
+    const dialer = await open(t, blobsEngine(syncom.memoryEngine(), store), {
+      telemetry: writer,
+      sync: { connect: () => new MemoryLink(unit, { streams: true }), autoStart: false },
+    });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    // Up: one span, ended as it went, and the upload timed.
+    const id = await dialer.insert({ title: 'a film' });
+    await dialer.attachments.put(id, 'up.bin', pattern(70_000, 1));
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual(transfers(), [['syncom.blob.upload', 70_000, 'link', 'ok', null, true]]);
+    assert.deepStrictEqual(
+      counted.filter(([what]) => what.startsWith('uploaded')),
+      [['uploaded/ok', 'number']],
+    );
+    // Down, into a store that holds its writes: the span is open and a write session counted for as long as it is.
+    const down = pattern(90_000, 2);
+    const wrong = pattern(50_000, 3);
+    const digests = [await hashBytes(down), await hashBytes(wrong)];
+    await host.update(id, {
+      [`${FIELD}/down.bin`]: { digest: digests[0], type: 'application/octet-stream', length: down.length },
+      [`${FIELD}/wrong.bin`]: { digest: digests[1], type: 'application/octet-stream', length: wrong.length },
+    });
+    await host[DB].blobs.put(digests[0], down);
+    // Other bytes under the second digest: what the host serves for it is not the blob.
+    await host[DB].blobs.put(digests[1], pattern(50_000, 4));
+    await waitUntil(async () => (await dialer.get(id))?._attachments?.['wrong.bin'] !== undefined);
+    spans.length = 0;
+    assert.strictEqual(gauge('sessions'), 0);
+    gate.isClosed = true;
+    const fetching = dialer.sync.fetchBlob(digests[0], { id, name: 'down.bin' });
+    await waitUntil(() => gate.held === 1);
+    assert.strictEqual(gauge('sessions'), 1);
+    assert.deepStrictEqual(transfers(), [['syncom.blob.download', 90_000, 'link', null, null, false]]);
+    gate.open();
+    assert.deepStrictEqual(await fetching, { size: 90_000, via: 'mem://host' });
+    assert.strictEqual(gauge('sessions'), 0);
+    assert.deepStrictEqual(transfers(), [['syncom.blob.download', 90_000, 'link', 'ok', null, true]]);
+    assert.deepStrictEqual(counted.at(-1), ['fetched/ok', 'number']);
+    // A transfer that failed ends its span as failed, with why.
+    spans.length = 0;
+    await assert.rejects(dialer.sync.fetchBlob(digests[1], { id, name: 'wrong.bin' }), { failed: 1 });
+    assert.deepStrictEqual(transfers(), [
+      ['syncom.blob.download', 50_000, 'link', 'failed', 'ALX_ERR_BLOB_MISMATCH', true],
+    ]);
+    assert.strictEqual(gauge('sessions'), 0);
+  });
+
+  it('should count a blob as served when its last piece went, not when its stream was announced: a reader that lets go was served none', async (t) => {
+    const { writer, counted } = writing();
+    const bytes = pattern(3 * MIB, 5);
+    const { host, digest, named, peer } = await hosting(t, bytes, { telemetry: writer });
+    await host[DB].blobs.put(digest, bytes);
+    const link = await peer();
+    const served = () => counted.filter(([what]) => what.startsWith('served'));
+    // Announced, a few pieces written, and the reader gone: counted as it ended, and as what it was.
+    const first = await link.call('syncom/blob', named);
+    await new Promise((resolve) => void setTimeout(resolve, 20));
+    assert.deepStrictEqual(served(), [], 'a stream announced is no blob served');
+    link.stream(first.id).terminate();
+    await waitUntil(() => served().length === 1);
+    assert.deepStrictEqual(served(), [['served/failed', 'undefined']]);
+    // Read to its end: served, and timed.
+    const second = await link.call('syncom/blob', named);
+    let size = 0;
+    for await (const chunk of link.stream(second.id)) size += chunk.length;
+    assert.strictEqual(size, bytes.length);
+    await waitUntil(() => served().length === 2);
+    assert.deepStrictEqual(served()[1], ['served/ok', 'number']);
   });
 });
 

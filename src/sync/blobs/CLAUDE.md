@@ -81,7 +81,11 @@ true)`: now), and a hello, which clears the backoff with the link it was (`reche
   ticks alone: a download that broke left its listener at the last step for good, and a whole fetch (`fetchBytes`)
   told nothing. Every way out of a transfer ends it; one made again — the next peer, the link after a URL — is
   another. A URL's failure is handed to a listener WITHOUT its cause (`directFailed(reason)`): what a fetch threw may
-  name the URL, which is signed.
+  name the URL, which is signed. A transfer is a SPAN too (`syncom.blob.upload`/`download`: size, via, then result)
+  and is timed by whoever counts it `ok` (`recordBlob`'s fourth argument, `syncom.blob.duration`); a host counts
+  `served/ok` when its pump ends WHOLE — counted as the stream was announced, a reader that let go at the first piece
+  was a blob served — and `keeping.open` (the manager's, a unit's `taken` and `fetchBlob` around `keep`) is the gauge
+  `syncom.blob.sessions`.
 - **`landed` is told by whoever finds the bytes here, not only by whoever kept them.** `host.landed(digest)` is what
   sends a blob on — the manager's `blobLanded` to the hosts that wait for it, a follower's word to its writer
   (`SharedHub.landed`) — and `publishSoon` what lays a public copy. Both ran only where THIS call kept the bytes, so
@@ -103,7 +107,8 @@ true)`: now), and a hello, which clears the backoff with the link it was (`reche
   `STORE_FAILED` through `coded` — the answer `keep`'s `store` outcome already had (`taken`, `sync.blobPut.failed`):
   no refusal, a fetch asks the next peer, an upload stays queued. A new ask of the store in these two procedures goes
   through it; what signs (`signedBlob`, `signedPut`, `linkedBlob`) keeps its own events, since a store that cannot
-  sign serves the bytes instead.
+  sign serves the bytes instead — each with the `node` and the `id`, like `sync.blobPut.failed`; a copy that cannot be
+  laid is said ONCE a run of failures (`publishFailed`, `host.isPublishing`).
 - **A unit may bound the transfers it carries at once; by default it bounds none.** A transfer is bytes passing
   through the host: an upload being kept, a download being read out, a report of a direct upload being checked — each
   holds a session's buffers or a reading of the store (over a bucket `(concurrency + 1) × partSize`, or a connection

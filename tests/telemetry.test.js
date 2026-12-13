@@ -365,6 +365,16 @@ describe('createTelemetry: what enables it', () => {
       const total = await labelled(collect, 'syncom.blob.bytes', { 'syncom.direction': direction });
       assert.strictEqual(total, bytes.length * expected, `${direction} bytes`);
     }
+    // A blob that crossed a link is a span of the transfer — its size, how the bytes went, how it ended — and is
+    // timed by whoever counts it: C1's fetch, and what H1 served.
+    const download = spans().find((span) => span.name === 'syncom.blob.download');
+    assert.ok(download, 'a span of the download');
+    assert.deepStrictEqual(
+      ['syncom.blob.size', 'syncom.via', 'syncom.result'].map((key) => download.attributes[key]),
+      [bytes.length, 'link', 'ok'],
+    );
+    const timed = (await points('syncom.blob.duration')).map((sample) => sample.attributes['syncom.direction']);
+    assert.deepStrictEqual(timed.sort(), ['fetched', 'served']);
     // The store's bytes swapped under the register: a mismatch, counted.
     await c1[DB].blobs.remove(entry.digest);
     await c1[DB].blobs.put(entry.digest, new Uint8Array(3));
@@ -1313,12 +1323,13 @@ describe('What the engine adds beyond the write path', () => {
       throw new Error('read boom');
     });
     assert.doesNotThrow(() => observed({ observe: hostile }), 'a reader that throws is contained');
-    // The last gauge registered reads what is owed the dialed hosts (the sync plugin's own reader hands that key
-    // alone); a key that is no number is observed by none.
-    createTelemetry({ meter: observing }).gauges(() => ({ uploads: 3, cache: 'not a number' }));
+    // The last gauge registered reads the write sessions held open for a blob on its way (the sync plugin's own
+    // reader hands that key and what is owed the dialed hosts, and no other); a key that is no number is observed
+    // by none.
+    createTelemetry({ meter: observing }).gauges(() => ({ uploads: 3, sessions: 2, cache: 'not a number' }));
     const seen = [];
     observed({ observe: (value) => seen.push(value) });
-    assert.deepStrictEqual(seen, [3]);
+    assert.deepStrictEqual(seen, [2]);
     observed({ observe: hostile });
   });
 });

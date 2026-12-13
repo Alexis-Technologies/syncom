@@ -736,8 +736,10 @@ describe('a direct transfer', () => {
     hazard.sign = new Error('no credentials');
     assert.strictEqual((await call({ direct: true })).put, undefined);
     assert.deepStrictEqual(
-      warned.filter((event) => event.event === 'sync.blobPut.sign.failed').map((event) => [event.digest, event.err]),
-      [[digest, hazard.sign]],
+      warned
+        .filter((event) => event.event === 'sync.blobPut.sign.failed')
+        .map((event) => [event.digest, event.id, event.node, event.err]),
+      [[digest, id, 'probe', hazard.sign]],
     );
   });
 

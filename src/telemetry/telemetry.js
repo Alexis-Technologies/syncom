@@ -129,8 +129,9 @@ const GAUGES = Object.freeze([
   ['syncom.deferred', 'deferred', 'Records whose files wait for the deferred window'],
   ['syncom.held', 'held', 'Records held in memory after a file write failed'],
   ['syncom.uploads.pending', 'uploads', 'Attachments whose bytes a dialed host still waits for, over every node'],
+  ['syncom.blob.sessions', 'sessions', 'Write sessions held open for a blob crossing a link: kept by a host, fetched'],
 ]);
-const GAUGE_UNITS = Object.freeze({ log: '{entry}', catalog: '{entry}', uploads: '{blob}' });
+const GAUGE_UNITS = Object.freeze({ log: '{entry}', catalog: '{entry}', uploads: '{blob}', sessions: '{session}' });
 
 // Label sets for the fixed-attribute samples, built once: they ride on every
 // write when metrics are on.
@@ -214,6 +215,7 @@ const createTelemetry = (telemetry) => {
   let readRows = null;
   let blobs = null;
   let blobBytes = null;
+  let blobDuration = null;
   let tabsCalls = null;
   let tabsFailovers = null;
   let connectorRows = null;
@@ -375,6 +377,10 @@ const createTelemetry = (telemetry) => {
       blobBytes = meter.createCounter('syncom.blob.bytes', {
         unit: 'By',
         description: 'Bytes of the blobs put, read, served to a peer and fetched from one, by direction',
+      });
+      blobDuration = meter.createHistogram('syncom.blob.duration', {
+        unit: 'ms',
+        description: 'How long a blob took to cross a link whole — uploaded, fetched, served, received — by direction',
       });
       tabsCalls = meter.createCounter('syncom.tabs.calls', {
         unit: '{call}',
@@ -612,9 +618,11 @@ const createTelemetry = (telemetry) => {
       record(readRows, rows, { 'syncom.procedure': procedure });
     },
 
-    recordBlob(direction, result, bytes) {
+    // `elapsed`: how long the transfer took, where whoever counts it timed one (a blob that crossed a link).
+    recordBlob(direction, result, bytes, elapsed) {
       add(blobs, 1, { 'syncom.direction': direction, 'syncom.result': result });
       if (bytes > 0) add(blobBytes, bytes, { 'syncom.direction': direction });
+      if (elapsed !== undefined) record(blobDuration, elapsed, { 'syncom.direction': direction });
     },
 
     recordForward(result) {

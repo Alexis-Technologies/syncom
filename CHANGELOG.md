@@ -174,6 +174,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A transfer of a blob is a span, and is timed (code review №8, O-9, O-11).** `syncom.blob.upload` and
+  `syncom.blob.download` — one a transfer this node makes, with `syncom.blob.size` and `syncom.via`, ended with
+  `syncom.result` (`ok`, or `failed` with the error); `syncom.blob.duration` (ms, by `syncom.direction`) for every
+  blob counted as having crossed a link whole — uploaded, fetched, served, received (`recordBlob`'s fourth
+  argument, for a writer of your own); `syncom.blob.sessions`, a gauge of the write sessions held open for a blob
+  on its way. Budgets, by measure, with the two fixes of the same task (a blob counted as served when its last
+  piece went; a host's failure lines): `/sync` 48.4 → 48.7 KB (48.664 measured, 300 B of it), `/all` 205.95 → 206.4
+  (206.393, 473 B), `/telemetry` 5.05 → 5.2 (5.168, 132 B).
 - **A unit may bound the transfers of blobs it carries at once: `limits.blobsAtOnce` and `limits.blobsPerPeer`
   (code review №8, SC-1).** A transfer is bytes passing through the host — an upload being kept, a download being
   read out, a report of a direct upload being checked — and each holds a session's buffers or a reading of the
@@ -2168,6 +2176,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A blob is counted as served when its last piece went (code review №8, O-9).** A host counted `served` / `ok`
+  with the blob's size the moment it announced the stream: a reader that let go at the first piece, a link that
+  closed and a read that failed under the pump were all blobs served. It counts when the pump is over — `ok` with
+  the size where it went whole, `failed` where it did not.
+- **A host's failure to sign, to keep or to publish names the peer and the record, and a failed publication is
+  said once (code review №8, O-11).** `sync.blob.sign.failed`, `sync.blobPut.sign.failed`, `sync.blobPut.failed`,
+  `sync.blob.publish.failed` and `sync.blob.public.failed` carry `node` and `id` beside the digest. And a bucket
+  that was away logged `sync.blob.publish.failed` for every upload a unit took and every link a reader asked: a
+  unit says it once a run of failures, and again only after a copy was laid or found.
 - **A sweep says what it took, and one that fails halfway says how far it got (code review №8, O-6).**
   `db.attachments.sweep()` removes blobs one by one, and a store that failed on the third left two blobs gone and
   not a line in the log: not how many, not which, not why. It logs `attachments.sweep.failed` (`removed`,

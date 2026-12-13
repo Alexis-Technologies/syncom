@@ -660,6 +660,7 @@ const createUnit = (
     closing = () => false,
     ending = new AbortController().signal,
     serving = new Set(),
+    keeping = { open: 0 },
     drift,
     shared = null,
     sessions = new Map(),
@@ -729,6 +730,8 @@ const createUnit = (
     // as its promise (blobs/host.js `served`).
     ending,
     serving,
+    // The write sessions open for a blob crossing a link, counted for the gauge (the manager's: its fetches too).
+    keeping,
     drift,
     shared,
     sessions,
@@ -742,6 +745,8 @@ const createUnit = (
     verifying: new Map(),
     // The digests this unit told `landed` for by a probe it answered `have` (blobs/host.js `heldHere`): once each.
     told: new Set(),
+    // Whether the last published copy this unit asked its store for was there: a failure is said once a run of them.
+    isPublishing: true,
     // The transfers of a blob's bytes this unit carries now, in all and by node (`limits.blobsAtOnce`,
     // `limits.blobsPerPeer`: blobs/host.js `admitted`).
     transfers: { open: 0, byNode: new Map() },

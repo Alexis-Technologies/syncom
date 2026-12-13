@@ -284,8 +284,21 @@ describe('public attachments', () => {
     warned.length = 0;
     assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, false);
     assert.deepStrictEqual(
-      warned.map((event) => [event.event, event.digest, event.id]),
-      [['sync.blob.publish.failed', scan.digest, id]],
+      warned.map((event) => [event.event, event.digest, event.id, typeof event.node]),
+      [['sync.blob.publish.failed', scan.digest, id, 'string']],
+    );
+    // Said once a run of failures: the link asked next finds the bucket away still, and adds no line. Once a copy
+    // was laid again, the next failure is a line of its own.
+    assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, false);
+    assert.strictEqual(warned.length, 1);
+    hazard.publish = null;
+    assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, true);
+    copies.delete(`${host.path}\n${named(scan)}`);
+    hazard.publish = new Error('away again');
+    assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, false);
+    assert.deepStrictEqual(
+      warned.map((event) => event.err.message),
+      ['the bucket is away', 'away again'],
     );
     hazard.publish = null;
     // The host's rule has the last word: it is handed the register and the record, and decides whatever they say.

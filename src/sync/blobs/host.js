@@ -147,9 +147,23 @@ const publicUrl = async (host, state, digest, id, name, { entry, data }) => {
   if (publication === undefined) return null;
   const node = publishingOf(host.storage);
   const rule = host.direct.isPublic ?? node?.rule ?? null;
-  const failed = (error) => host.logger.warn({ event: 'sync.blob.public.failed', digest, id, err: error });
+  const failed = (error) =>
+    host.logger.warn({ event: 'sync.blob.public.failed', digest, id, node: state.node, err: error });
   if (!isPublic(publication, rule, { id, name, entry, data, node: state.node }, failed)) return null;
-  return copyUrl(publication, entry, node === null ? NOOP : node.shown);
+  const url = await copyUrl(publication, entry, node === null ? NOOP : node.shown);
+  // A copy is there: the next one that cannot be laid is said again (`publishFailed`).
+  if (url !== null) host.isPublishing = true;
+  return url;
+};
+
+// A published copy that could not be laid: said ONCE a run of failures, until one is laid again. A store that
+// publishes nothing now fails for every upload a unit takes and every link a reader asks for, and the line of each
+// said the same.
+const publishFailed = (host, state, digest, id, error) => {
+  if (host.isPublishing) {
+    host.logger.warn({ event: 'sync.blob.publish.failed', digest, id, node: state.node, err: error });
+  }
+  host.isPublishing = false;
 };
 
 /**
@@ -162,14 +176,14 @@ const publishSoon = (host, state, digest, id, name) => {
     const held = await blobHeld(host, state, digest, id, name);
     if (held !== null) await publicUrl(host, state, digest, id, name, held);
   };
-  laid().catch((error) => host.logger.warn({ event: 'sync.blob.publish.failed', digest, id, err: error }));
+  laid().catch((error) => publishFailed(host, state, digest, id, error));
 };
 
 // `{ digest, size, url, expires }`: the blob as a URL its store signed, good until `expires` (a time in
 // milliseconds), or null where the store signs none now — it holds no such blob by its own word, or the signing
 // failed (said: `sync.blob.sign.failed`) — and the bytes are served the usual way. The store is the seam's
 // (`blobStore()`): a follower's own, past the wrapper that refuses its writes.
-const signedBlob = async (host, digest) => {
+const signedBlob = async (host, state, digest, id) => {
   const presign = host.storage[SOURCE].blobStore()?.presign;
   if (presign === undefined) return null;
   const { expires } = host.direct;
@@ -182,7 +196,7 @@ const signedBlob = async (host, digest) => {
     host.otel.recordBlob('served', 'direct', 0);
     return { digest, size: there.size, url, expires: Date.now() + expires * 1000 };
   } catch (error) {
-    host.logger.warn({ event: 'sync.blob.sign.failed', digest, err: error });
+    host.logger.warn({ event: 'sync.blob.sign.failed', digest, id, node: state.node, err: error });
     return null;
   }
 };
@@ -222,7 +236,7 @@ const linkedBlob = async (host, state, args, held, notFound) => {
     try {
       open = await publicUrl(host, state, digest, id, name, held);
     } catch (error) {
-      host.logger.warn({ event: 'sync.blob.publish.failed', digest, id, err: error });
+      publishFailed(host, state, digest, id, error);
     }
     if (open !== null) {
       host.otel.recordBlob('served', 'public', 0);
@@ -238,7 +252,7 @@ const linkedBlob = async (host, state, args, held, notFound) => {
     there = await presign.check(digest);
     if (there !== null) ({ url } = await presign.get(digest, { expiresIn: seconds, ...said }));
   } catch (error) {
-    host.logger.warn({ event: 'sync.blob.sign.failed', digest, err: error });
+    host.logger.warn({ event: 'sync.blob.sign.failed', digest, id, node: state.node, err: error });
     throw coded('This host could not sign a link now', 503, 'SIGN_FAILED');
   }
   if (there === null) throw notFound();
@@ -254,6 +268,7 @@ const linkedBlob = async (host, state, args, held, notFound) => {
 const MAX_INLINE_BLOB = 4 * 1024 * 1024;
 
 const serveBlob = (host) => async (context, args) => {
+  const started = Date.now();
   const state = peerOf(host, context, 'blob');
   const said = saidOf(args);
   const no = (message, code, reason, fields = said) =>
@@ -271,7 +286,7 @@ const serveBlob = (host) => async (context, args) => {
   // the store says lies under the digest, then its signature on a read of it — the bytes never pass through here.
   // Through the same door as the bytes, and no further: a store that cannot say or sign serves them the usual way.
   if (args.direct === true && host.direct !== null && host.direct.get) {
-    const signed = await signedBlob(host, digest);
+    const signed = await signedBlob(host, state, digest, said.id);
     if (signed !== null) return signed;
   }
   const view = store === undefined ? null : streamed(store);
@@ -311,19 +326,22 @@ const serveBlob = (host) => async (context, args) => {
       // The node closes under it: the stream is let go of, which ends the pump and hands the reading back.
       const stop = () => stream.terminate?.();
       host.ending.addEventListener('abort', stop, { once: true });
-      const pumping = pumpLater(stream, reading.chunks, failed).then(() => {
+      // Counted when the pump is over, as what it was: `ok` once the last piece went — counted as the stream was
+      // announced, a blob was served whose reader let go of it at the first piece, or whose read failed under it.
+      const pumping = pumpLater(stream, reading.chunks, failed).then((isWhole) => {
         host.ending.removeEventListener('abort', stop);
         host.serving.delete(pumping);
+        if (isWhole === true) host.otel.recordBlob('served', 'ok', size, Date.now() - started);
+        else host.otel.recordBlob('served', 'failed', 0);
         return void release();
       });
       host.serving.add(pumping);
       isHandedOn = true;
-      host.otel.recordBlob('served', 'ok', size);
       return { id: stream.id, size, digest };
     }
     if (size > MAX_INLINE_BLOB) throw tooLong(size);
     const bytes = await ask('read', () => collect(reading.chunks, size));
-    host.otel.recordBlob('served', 'ok', size);
+    host.otel.recordBlob('served', 'ok', size, Date.now() - started);
     return { digest, size, base64: toBase64(bytes) };
   } finally {
     if (!isHandedOn) {
@@ -376,7 +394,7 @@ const noteSigned = (state, digest) => {
 // A URL a peer may PUT the blob to, where it asked for one and this host answers them (`unit({ direct })`):
 // `{ url, method, headers, expires }`, signed by the store for exactly these bytes — their length and their SHA-256
 // — or undefined where the store signs none now (said: `sync.blobPut.sign.failed`) and the bytes come over the link.
-const signedPut = async (host, state, store, digest, size) => {
+const signedPut = async (host, state, store, { digest, id }, size) => {
   if (store.presign === undefined) return undefined;
   const { expires } = host.direct;
   try {
@@ -384,7 +402,7 @@ const signedPut = async (host, state, store, digest, size) => {
     noteSigned(state, digest);
     return { ...put, expires: Date.now() + expires * 1000 };
   } catch (error) {
-    host.logger.warn({ event: 'sync.blobPut.sign.failed', digest, err: error });
+    host.logger.warn({ event: 'sync.blobPut.sign.failed', digest, id, node: state.node, err: error });
     return undefined;
   }
 };
@@ -486,9 +504,11 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
 const taken = async (host, state, store, source, said, no) => {
   const release = admitted(host, state, 'received');
   let kept = null;
+  host.keeping.open++;
   try {
-    kept = await keep(store, source, { ...said, signal: host.ending });
+    kept = await keep(store, source, { digest: said.digest, length: said.length, signal: host.ending });
   } finally {
+    host.keeping.open--;
     release();
   }
   if (kept.outcome === 'kept') return kept;
@@ -499,7 +519,15 @@ const taken = async (host, state, store, source, said, no) => {
   host.otel.recordBlob('received', result, 0);
   // Not this peer's doing, and no refusal: told as a failure of the call, which its dialer makes again.
   if (answer[1] === 503) {
-    host.logger.warn({ event: 'sync.blobPut.failed', reason: answer[2], digest: said.digest, err: kept.error });
+    const { digest, id } = said;
+    host.logger.warn({
+      event: 'sync.blobPut.failed',
+      reason: answer[2],
+      digest,
+      id,
+      node: state.node,
+      err: kept.error,
+    });
     throw coded(answer[0], answer[1], answer[2]);
   }
   throw no(answer[0], answer[1], answer[2]);
@@ -549,6 +577,7 @@ const held = (host, digest) => {
 };
 
 const takeBlob = (host) => async (context, args) => {
+  const started = Date.now();
   const { storage, limits } = host;
   const state = peerOf(host, context, 'blobPut');
   const said = saidOf(args);
@@ -603,7 +632,7 @@ const takeBlob = (host) => async (context, args) => {
     if (!isStreamed && base64 === undefined) {
       const probe = { digest, have: false, stream: streams(client) };
       const isUrlAsked = canSign && args.direct === true && size !== undefined;
-      const put = isUrlAsked ? await signedPut(host, state, store, digest, size) : undefined;
+      const put = isUrlAsked ? await signedPut(host, state, store, said, size) : undefined;
       if (put !== undefined) probe.put = put;
       return probe;
     }
@@ -616,8 +645,8 @@ const takeBlob = (host) => async (context, args) => {
       source = [bytes];
       length = bytes.length;
     }
-    const kept = await taken(host, state, store, source, { digest, length }, no);
-    host.otel.recordBlob('received', 'ok', kept.size);
+    const kept = await taken(host, state, store, source, { digest, id: said.id, length }, no);
+    host.otel.recordBlob('received', 'ok', kept.size, Date.now() - started);
     host.told.add(digest);
     host.landed(digest);
     publishSoon(host, state, digest, id, name);

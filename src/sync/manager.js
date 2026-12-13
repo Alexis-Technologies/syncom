@@ -139,6 +139,8 @@ class SyncManager extends Emitter {
   #dialing = new AbortController();
   #hosting = new AbortController();
   #serving = new Set();
+  // The write sessions open for a blob crossing a link, this node's units' and its own fetches': `{ open }`.
+  #keeping = { open: 0 };
   #feeds = new Set();
   #onChange = null;
   #isStarted = false;
@@ -206,9 +208,12 @@ class SyncManager extends Emitter {
       fail: (peer, error) => this.#fail(peer, error),
       settle: () => this.#settle(),
       ending: () => this.#dialing.signal,
+      keeping: this.#keeping,
     });
-    // What this node still owes the hosts it dials, for the gauge (the writer reads the key it knows and no other).
-    this.#otel.gauges(() => ({ uploads: this.#transfers.pending }));
+    // What this node still owes the hosts it dials, and the write sessions it holds open for a blob on its way — an
+    // upload a unit is keeping, a blob being fetched into the store — for the gauges (the writer reads the keys it
+    // knows and no other).
+    this.#otel.gauges(() => ({ uploads: this.#transfers.pending, sessions: this.#keeping.open }));
     return this.#init();
   }
 
@@ -1851,6 +1856,7 @@ class SyncManager extends Emitter {
       closing: () => this.#isClosing,
       ending: this.#hosting.signal,
       serving: this.#serving,
+      keeping: this.#keeping,
       drift: (schema, peer) => this.#drift(schema, peer),
       shared: this.#shared,
       sessions: this.#sessions,

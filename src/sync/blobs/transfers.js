@@ -123,7 +123,7 @@ class BlobTransfers {
   // `sync.direct` (./direct.js): whether this node asks a host for a URL in place of the bytes; null: never.
   #direct = null;
 
-  constructor({ storage, otel, peers, emitter, direct, fail, settle, ending }) {
+  constructor({ storage, otel, peers, emitter, direct, fail, settle, ending, keeping }) {
     this.#storage = storage;
     this.#otel = otel;
     this.#peers = peers;
@@ -131,7 +131,8 @@ class BlobTransfers {
     // `ending()`: the signal that ends what this node transfers now — the manager's, aborted as it stops. A request
     // to a URL goes over no link and a stream is kept by a store that knows no link, so closing the links ended
     // neither: a fetch went on into a database that had closed.
-    this.#manager = { fail, settle, ending };
+    // `keeping`: the write sessions open for a blob crossing a link (`{ open }`, the manager's gauge).
+    this.#manager = { fail, settle, ending, keeping };
     this.#direct = dialerDirect(direct);
     this.#uploads = new UploadQueue(storage[DB].kv, storage.logger, () => storage.readOnly);
   }
@@ -387,10 +388,11 @@ class BlobTransfers {
     const atOnce = peer.slots;
     try {
       if (item.error !== null) throw item.error;
+      const started = Date.now();
       const sent = await this.#uploadOne(peer, store, digest, entry, hasStreams(store) ? item.size : null);
       if (sent === null) return;
       this.#uploads.settle(url, digest);
-      if (sent > 0) this.#otel.recordBlob('uploaded', 'ok', sent);
+      if (sent > 0) this.#otel.recordBlob('uploaded', 'ok', sent, Date.now() - started);
     } catch (error) {
       if (error?.code === UPLOAD_NOT_YET) {
         peer.deferred = true;
@@ -571,6 +573,21 @@ class BlobTransfers {
       notify(this.#emitter, this.#storage.logger, 'transfer', event);
     };
     tell('start');
+    // The transfer as a span, from here to its end: its size and how the bytes go, then how it ended.
+    let endSpan = null;
+    const otel = this.#otel;
+    if (otel.enabled) {
+      const attributes = { 'syncom.blob.size': size, 'syncom.via': told.via };
+      const spanned = (handle) =>
+        new Promise((resolve) => {
+          endSpan = (error) => {
+            if (error !== null) otel.recordError(handle, error);
+            otel.endSpan(handle, { 'syncom.result': error === null ? 'ok' : 'failed' });
+            resolve();
+          };
+        });
+      void otel.withSpan(`syncom.blob.${told.direction}`, attributes, spanned);
+    }
     let last = 0;
     return {
       moved: (bytes) => {
@@ -581,6 +598,7 @@ class BlobTransfers {
       },
       end: (error = null) => {
         if (!this.#flying.delete(transfer)) return;
+        endSpan?.(error);
         if (error !== null) return void tell('failed', error);
         // It went whole: a reader that had all it wanted never asked for the chunk after the last.
         transfer.bytes = size;
@@ -849,7 +867,9 @@ class BlobTransfers {
     const running = this.#fetching.get(digest);
     if (running !== undefined) return running;
     const view = streamed(store);
+    const keeping = this.#manager.keeping;
     const fetching = this.#askForBlob('fetchBlob', digest, named, async (peer, answer, isDirect) => {
+      const started = Date.now();
       let source = null;
       try {
         source = await this.#blobSource(peer.link, answer, view.maxBytes, isDirect);
@@ -858,7 +878,9 @@ class BlobTransfers {
       }
       const flying = this.#begin(this.#download(peer, digest, named, source), source.size);
       const chunks = this.#counted(source.chunks, flying);
+      keeping.open++;
       const kept = await keep(view, chunks, { digest, length: source.size, signal: this.#manager.ending() });
+      keeping.open--;
       // Whatever was not kept: the peer's stream, or the response behind its URL, is let go of — `keep` lets go of
       // what it iterated, and a counting wrapper that was never begun says nothing to what it wraps.
       if (kept.outcome !== 'kept') await letGo(source.chunks);
@@ -866,7 +888,7 @@ class BlobTransfers {
         flying.end();
         // Kept: what this node pushed the register of goes on to the hosts that wait for it.
         this.blobLanded(digest);
-        if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', kept.size);
+        if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', kept.size, Date.now() - started);
         return { done: { size: kept.size, via: peer.node.url } };
       }
       // This node's own store (nothing a peer mends), or a stream that broke on its way (no word on the bytes).
@@ -937,6 +959,7 @@ class BlobTransfers {
    */
   fetchBytes(digest, named = {}) {
     return this.#askForBlob('fetchBytes', digest, named, async (peer, answer, isDirect) => {
+      const started = Date.now();
       let bytes = null;
       let size = 0;
       let isByUrl = false;
@@ -965,7 +988,7 @@ class BlobTransfers {
           this.#storage.logger.warn({ event: 'sync.blob.keep.failed', digest, err: error });
         }
       }
-      if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', bytes.length);
+      if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', bytes.length, Date.now() - started);
       return { done: bytes };
     });
   }

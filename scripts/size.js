@@ -748,7 +748,10 @@ const ENTRIES = [
   // 205.95 with a transfer told from its start to its end or its failure (`#begin`), a whole fetch counted too,
   // `sync.transfers()` (code review №8, O-7; 2026-12-13) (205.931 KB measured, 206 B of it). 205.95, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 205.95 },
+  // 206.4 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
+  // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13)
+  // (206.393 KB measured, 473 B of it). 206.4, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.4 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1081,7 +1084,10 @@ const ENTRIES = [
   // B of it). 48.2, raised by measure.
   // 48.4 with a transfer told from its start to its end or its failure (`#begin`), a whole fetch counted too,
   // `sync.transfers()` (code review №8, O-7; 2026-12-13) (48.371 KB measured, 188 B of it). 48.4, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.4 },
+  // 48.7 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
+  // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13) (48.664
+  // KB measured, 300 B of it). 48.7, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.7 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1120,7 +1126,10 @@ const ENTRIES = [
     platform: 'browser',
     // 5.05 with the gauge of what is owed the dialed hosts, `syncom.uploads.pending`, and the gauges' units as a
     // table (code review №8, O-11; 2026-12-13) (5.039 KB measured, 70 B of it). 5.05, raised by measure.
-    budget: 5.05,
+    // 5.2 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
+    // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13)
+    // (5.168 KB measured, 132 B of it). 5.2, raised by measure.
+    budget: 5.2,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
