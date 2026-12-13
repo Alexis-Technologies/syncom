@@ -73,7 +73,7 @@ assert.match(held[0], /^[0-9a-f]{64}$/);
 assert.equal(new TextDecoder().decode((await onDisk.attachments.get(report, 'report.csv')).bytes), 'day,tasks\n1,4\n');
 // What is under the folder and is no blob is neither listed nor swept: the wrapper answers the digests alone.
 await writeFile('./attachments/db-board/README.txt', 'not a blob');
-assert.deepEqual(await onDisk.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0 });
+assert.deepEqual(await onDisk.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0, sessions: 0 });
 await onDisk.close();
 
 // #region sealed

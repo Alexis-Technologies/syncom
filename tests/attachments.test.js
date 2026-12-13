@@ -910,7 +910,7 @@ describe('Attachments', () => {
     // follower (the inbox), it sends them on.
     await waitUntil(() => u.attachments.has(id, 'photo.bin'));
     // The follower wrote them where the writer holds the record that names them: a sweep takes nothing.
-    assert.deepStrictEqual(await w.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0 });
+    assert.deepStrictEqual(await w.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0, sessions: 0 });
     assert.strictEqual(await f[DB].blobs.has(entry.digest), true);
 
     // The writer's consumer stopped: a page the follower forwarded stays in the inbox, the record names nothing
@@ -1346,13 +1346,14 @@ describe('Attachments', () => {
     assert.strictEqual((await store.list()).length, 5);
     // A dry run counts: with the tags, the tag's copy keeps d.txt; without, it goes too.
     const dry = await db.attachments.sweep({ dryRun: true });
-    assert.deepStrictEqual(dry, { blobs: 5, marked: 2, removed: 3, pending: 0 });
+    assert.deepStrictEqual(dry, { blobs: 5, marked: 2, removed: 3, pending: 0, sessions: 0 });
     assert.strictEqual((await store.list()).length, 5, 'a dry run removes nothing');
     assert.deepStrictEqual(await db.attachments.sweep({ dryRun: true, tags: false }), {
       blobs: 5,
       marked: 1,
       removed: 4,
       pending: 0,
+      sessions: 0,
     });
     // A put in flight — its blob stored, its register held in the queue — is kept by the sweep that runs meanwhile.
     const heldId = await db.insert({ title: 'held' });
@@ -1376,7 +1377,7 @@ describe('Attachments', () => {
       gate = null;
     }
     await held;
-    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 3, marked: 3, removed: 0, pending: 0 });
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 3, marked: 3, removed: 0, pending: 0, sessions: 0 });
     assert.deepStrictEqual(
       [...(await db.attachments.get(kept, 'a.txt')).bytes],
       [...bytesOf('named by a live record')],
@@ -1402,6 +1403,73 @@ describe('Attachments', () => {
     const sweep = closing.attachments;
     await closing.close();
     await assert.rejects(() => sweep.sweep(), { code: 'ALX_ERR_CLOSED' });
+  });
+
+  it('should say a sweep that failed halfway — what it had taken, and why — and every blob a sweep removes', async (t2) => {
+    // The memory engine, whose store fails to remove one blob of a test's choosing.
+    let failing = null;
+    const inner = syncom.memoryEngine();
+    const breaking = {
+      name: inner.name,
+      capabilities: inner.capabilities,
+      open: async (path, options) => {
+        const opened = await inner.open(path, options);
+        const remove = async (digest) => {
+          if (digest === failing) throw Object.assign(new Error('the store is down'), { code: 'EIO' });
+          return opened.blobs.remove(digest);
+        };
+        return { ...opened, blobs: { ...opened.blobs, remove } };
+      },
+      remove: (path) => inner.remove(path),
+    };
+    const lines = [];
+    const said = (level) => (event) => void lines.push([level, event]);
+    const logger = { debug: said('debug'), info: said('info'), warn: said('warn'), error: said('error') };
+    const db = await syncom.createDatabase({
+      engine: breaking,
+      path: 'falls',
+      logger,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t2.after(() => db.close().catch(() => {}));
+    // Three blobs no record names, in the order the store lists them.
+    const digests = [];
+    for (const text of ['one', 'two', 'three']) {
+      digests.push(await hashBytes(bytesOf(text)));
+      await db[DB].blobs.put(digests.at(-1), bytesOf(text));
+    }
+    digests.sort();
+    const of = (name) => lines.filter(([, event]) => event.event === name);
+    failing = digests[1];
+    lines.length = 0;
+    await assert.rejects(db.attachments.sweep(), { code: 'EIO' });
+    // One blob was gone by then, and the sweep said so — which, how many, and what stopped it — where it had
+    // removed blobs and said nothing.
+    assert.deepStrictEqual(
+      of('attachments.sweep.removed').map(([level, event]) => [level, event.digest]),
+      [['debug', digests[0]]],
+    );
+    assert.deepStrictEqual(
+      of('attachments.sweep.failed').map(([level, event]) => [level, event.removed, event.unpublished, event.err.code]),
+      [['warn', 1, 0, 'EIO']],
+    );
+    assert.deepStrictEqual(of('attachments.sweep'), [], 'no word that it ran');
+    assert.deepStrictEqual(await db[DB].blobs.list(), [digests[1], digests[2]]);
+    // The store holds again: the rest goes, each blob said.
+    failing = null;
+    lines.length = 0;
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 2, marked: 0, removed: 2, pending: 0, sessions: 0 });
+    assert.deepStrictEqual(
+      of('attachments.sweep.removed').map(([, event]) => event.digest),
+      [digests[1], digests[2]],
+    );
+    assert.deepStrictEqual([of('attachments.sweep').length, of('attachments.sweep.failed').length], [1, 0]);
+    // A dry run removes nothing, and says of no blob that it did.
+    await db[DB].blobs.put(digests[0], bytesOf('one'));
+    lines.length = 0;
+    assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 1);
+    assert.deepStrictEqual(of('attachments.sweep.removed'), []);
   });
 
   it('should keep the blob of a put that lands while a sweep runs: as the records are read, as the store is listed, as a blob of its digest is removed; a blob stored once the sweep began is no candidate', async (t2) => {
@@ -1503,7 +1571,7 @@ describe('Attachments', () => {
     assert.ok(forwarded !== null);
     assert.strictEqual(await store.has(forwarded.entry.digest), true);
     same((await db.attachments.get(id, 'e.txt')).bytes, bytesOf('stored by another instance'));
-    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 5, marked: 5, removed: 0, pending: 0 });
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 5, marked: 5, removed: 0, pending: 0, sessions: 0 });
   });
 
   it('should seal the bytes at rest at the blob’s place and read them back whole; copyEngine carries the blobs', async (t2) => {

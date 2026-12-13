@@ -177,7 +177,13 @@ describe('the blobs store over S3', () => {
     fake.objects().set('attachments/blobs/app/README.txt', { bytes: bytesFor('not a blob'), input: {} });
     assert.deepStrictEqual(await again[DB].blobs.list(), [entry.digest]);
     await again.attachments.remove(id, 'big.bin');
-    assert.deepStrictEqual(await again.attachments.sweep(), { blobs: 1, marked: 0, removed: 1, pending: 0 });
+    assert.deepStrictEqual(await again.attachments.sweep(), {
+      blobs: 1,
+      marked: 0,
+      removed: 1,
+      pending: 0,
+      sessions: 0,
+    });
     assert.deepStrictEqual([...fake.objects().keys()], ['attachments/blobs/app/README.txt']);
     // Another database of the same bucket is another keyspace; a drop takes its own, whatever lies there.
     const other = await open('other');

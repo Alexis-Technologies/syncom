@@ -593,7 +593,7 @@ describe('attachments as streams', () => {
     assert.strictEqual((await renamed).digest, sha(stray));
     assert.strictEqual(await store.has(sha(stray)), true, 'and came back with the put that named it');
     assert.ok((await whole(await db.attachments.stream(id, 'b.bin'))).equals(Buffer.from(stray)));
-    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 2, marked: 2, removed: 0, pending: 0 });
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 2, marked: 2, removed: 0, pending: 0, sessions: 0 });
   });
 
   it('should take away with a sweep what a write session left that nobody finished, once it is too old to commit', async (t) => {
@@ -607,13 +607,14 @@ describe('attachments as streams', () => {
     const session = await db[DB].blobs.write();
     await session.write(pattern(2 * MIB));
     assert.ok((await db[DB].estimate()).usage >= held + 2 * MIB);
-    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0 });
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0, sessions: 0 });
     assert.strictEqual(infos.at(-1).sessions, 0, 'not while it may still commit');
     assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 0);
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * 3600 * 1000 });
     assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 0);
     assert.ok((await db[DB].estimate()).usage >= held + 2 * MIB, 'a dry run takes nothing');
-    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0 });
+    // Taken, and said where the caller reads it: the result, not the log alone.
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0, sessions: 1 });
     assert.deepStrictEqual([infos.at(-1).event, infos.at(-1).sessions], ['attachments.sweep', 1]);
     assert.strictEqual((await db[DB].estimate()).usage, held);
     assert.strictEqual((await db.attachments.get(id, 'kept.bin')).bytes.length, 1000);

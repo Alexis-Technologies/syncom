@@ -27,6 +27,7 @@ await db.attachments.remove('t1', 'notes.txt');
 const swept = await db.attachments.sweep({ dryRun: true, tags: false });
 expectType<AttachmentSweep>(swept);
 expectType<number>(swept.removed);
+expectType<number>(swept.sessions);
 expectType<string>(db.attachments.field('notes.txt'));
 const counts: AttachmentStats = db.attachments.stats();
 expectType<number>(counts.puts);

@@ -99,7 +99,7 @@ describe('every path to a blob, over a store of its own', () => {
     );
     await db.attachments.remove(id, 'a.txt');
     assert.strictEqual(store.size('app'), 1, 'a removed name leaves its bytes for the sweep');
-    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 1, marked: 0, removed: 1, pending: 0 });
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 1, marked: 0, removed: 1, pending: 0, sessions: 0 });
     assert.strictEqual(store.size('app'), 0);
     // A reopen reads what the store kept.
     await db.attachments.put(id, 'b.txt', bytesOf('kept across a reopen'));

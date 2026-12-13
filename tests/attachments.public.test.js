@@ -152,6 +152,7 @@ describe('public attachments', () => {
       removed: 0,
       pending: 0,
       unpublished: 1,
+      sessions: 0,
     });
     assert.strictEqual((await read(stale)).status, 200, 'a dry run takes nothing back');
     assert.strictEqual((await db.attachments.sweep()).unpublished, 1);
@@ -237,6 +238,7 @@ describe('public attachments', () => {
       'marked',
       'pending',
       'removed',
+      'sessions',
     ]);
   });
 

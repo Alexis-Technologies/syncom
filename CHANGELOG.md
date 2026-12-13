@@ -2168,6 +2168,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A sweep says what it took, and one that fails halfway says how far it got (code review №8, O-6).**
+  `db.attachments.sweep()` removes blobs one by one, and a store that failed on the third left two blobs gone and
+  not a line in the log: not how many, not which, not why. It logs `attachments.sweep.failed` (`removed`,
+  `unpublished` — what it had taken by then — `dryRun`, `ms`, `err`) and throws the failure as before; every blob
+  removed and every copy taken back is a debug line (`attachments.sweep.removed`, `attachments.sweep.unpublished`);
+  and the write sessions it collected, which only the info line told, are `sessions` in the result
+  (`AttachmentSweep`) and `syncom.attachments.sessions` on the span. Budget, by measure: `/attachments` 11.6 →
+  11.7 KB (11.676 measured, 84 B of it).
 - **A host's refusal of a blob names the blob, and what a host takes away is said (code review №8, O-3).** The
   log line of a refused `syncom/blob` or `syncom/blobPut` carried a code, a reason and the node: a 404, a 413 or
   a `BLOB_MISMATCH` could be traced to no blob. It carries `digest`, `id`, `name` and `size` as the call said

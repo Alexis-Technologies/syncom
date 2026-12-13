@@ -390,6 +390,7 @@ describe('createTelemetry: what enables it', () => {
     assert.strictEqual(sweep.attributes['syncom.attachments.blobs'], swept.blobs);
     assert.strictEqual(sweep.attributes['syncom.attachments.marked'], swept.marked);
     assert.strictEqual(sweep.attributes['syncom.attachments.removed'], 0);
+    assert.strictEqual(sweep.attributes['syncom.attachments.sessions'], swept.sessions);
     assert.strictEqual(c1.attachments.stats().sweeps, 1);
     assertNoIdentityLabels(await collect());
   });

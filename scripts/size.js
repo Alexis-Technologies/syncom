@@ -1362,7 +1362,10 @@ const ENTRIES = [
     // 11.6 with a peer passed by a fetch said in the log with its outcome, the fetch's error counting who failed, and
     // the plugin's error keeping what the fetch said (code review №8, O-2; 2026-12-13) (11.594 KB measured, 94 B of
     // it). 11.6, raised by measure.
-    budget: 11.6,
+    // 11.7 with a sweep that says what it took — a line a blob removed, `attachments.sweep.failed` where it falls
+    // halfway — and `sessions` in its result (code review №8, O-6; 2026-12-13) (11.676 KB measured, 84 B of it).
+    // 11.7, raised by measure.
+    budget: 11.7,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

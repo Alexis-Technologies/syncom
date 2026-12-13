@@ -395,6 +395,7 @@ class Attachments {
       'syncom.attachments.blobs': result.blobs,
       'syncom.attachments.marked': result.marked,
       'syncom.attachments.removed': result.removed,
+      'syncom.attachments.sessions': result.sessions,
     }));
   }
 
@@ -491,6 +492,8 @@ class Attachments {
     };
     const shown = publication === undefined ? null : { copies: new Set(), found: [], isShown };
     if (shown !== null) this.#showing.add(shown.copies);
+    // What this sweep TOOK, as against what it counted: said where it fails halfway.
+    const took = { removed: 0, unpublished: 0 };
     try {
       const digests = await this.#blobs.list();
       const copies = shown === null ? [] : await publication.list();
@@ -509,6 +512,8 @@ class Attachments {
         } finally {
           this.#removing.delete(digest);
         }
+        took.removed++;
+        this.#logger.debug({ event: 'attachments.sweep.removed', digest });
       }
       for (const digest of this.#pending.keys()) marked.add(digest);
       // A copy no live register publishes any more — its blob, as what the copy says — is taken back: until here
@@ -520,17 +525,25 @@ class Attachments {
         // Named by a register that landed while this sweep ran: whether it publishes is the next sweep's to say.
         if (sweep.landed.has(digest)) continue;
         unpublished++;
-        if (!dryRun) await publication.unpublish(digest, variant);
+        if (dryRun) continue;
+        await publication.unpublish(digest, variant);
+        took.unpublished++;
+        this.#logger.debug({ event: 'attachments.sweep.unpublished', digest, variant });
       }
       const result = { blobs: digests.length, marked: marked.size, removed, pending: this.#pending.size };
       // Counted only where the store publishes: a store that does not has no copy to speak of.
       if (shown !== null) result.unpublished = unpublished;
       // What a write session left that nobody finished — an upload cut off, a put that failed halfway — is no blob
       // and in no list: the store takes it away once it is too old to be committed.
-      const sessions = dryRun ? 0 : await streamed(this.#blobs).collect();
+      result.sessions = dryRun ? 0 : await streamed(this.#blobs).collect();
       this.#stats.sweeps++;
-      this.#logger.info({ event: 'attachments.sweep', ...result, sessions, dryRun, ms: Date.now() - started });
+      this.#logger.info({ event: 'attachments.sweep', ...result, dryRun, ms: Date.now() - started });
       return result;
+    } catch (error) {
+      // A sweep that fell halfway took what it took: removed blobs are gone, and it said nothing — not how many,
+      // not which (the debug lines), not why.
+      this.#logger.warn({ event: 'attachments.sweep.failed', ...took, dryRun, ms: Date.now() - started, err: error });
+      throw error;
     } finally {
       this.#sweeps.delete(sweep);
       if (this.#sweeps.size === 0) {

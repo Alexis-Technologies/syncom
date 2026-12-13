@@ -111,8 +111,10 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   stays the whole read (`sync.fetchBytes`) and refuses a register past 64 MiB by its length alone, before the store is
   asked. A signal ends a WAIT for a fetch (`unlessAborted`: the fetch goes on — one transfer for everyone who asked,
   its bytes kept) and a stream at its next chunk. `sweep()` ends with `streamed(blobs).collect()` — the sessions
-  nobody finished, old enough that none may still commit (src/blobs/CLAUDE.md) — counted as `sessions` in
-  `attachments.sweep`, never in a dry run.
+  nobody finished, old enough that none may still commit (src/blobs/CLAUDE.md) — counted as `sessions` in the result,
+  on the span and in `attachments.sweep`, never in a dry run. A sweep says what it TOOK: a debug line a blob removed
+  and a copy taken back, and `attachments.sweep.failed` (`took`: how many of each by then, the error) where it falls
+  halfway — the removals stand, and it had said nothing.
 - **Compression is the plugin's, said on the register.** `attachments({ compression })` stores the compressed bytes, whose
   digest is the blob's, with `encoding` on the register and `length` the plain length; a read inflates by what the register
   says — and only as far as it says (`inflate(stored, encoding, limit)`, `sliced` for a stream) — so a node without the

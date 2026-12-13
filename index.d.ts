@@ -3583,6 +3583,8 @@ export interface AttachmentSweep {
   marked: number;
   removed: number;
   pending: number;
+  /** The write sessions nobody finished that the store took away with the sweep: none under `dryRun`. */
+  sessions: number;
   /** The published copies taken back: those no live register publishes. Only over a store that publishes. */
   unpublished?: number;
 }
