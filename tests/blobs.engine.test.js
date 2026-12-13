@@ -233,6 +233,64 @@ describe('every path to a blob, over a store of its own', () => {
     same((await follower.attachments.get(id, 'notes.txt')).bytes, bytes);
   });
 
+  it('should open one handle for a follower tab’s puts however many come together, and close it with the tab', async (t2) => {
+    // The follower's engine: the same medium, its opens and closes counted (IndexedDB: a connection each), an open
+    // a round trip — so two puts that come together both find no handle yet.
+    const inner = syncom.memoryEngine();
+    const handles = { opened: 0, closed: 0, isCounting: false };
+    const counted = {
+      ...inner,
+      async open(path, options) {
+        const db = await inner.open(path, options);
+        if (!handles.isCounting) return db;
+        handles.opened++;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const close = async () => {
+          handles.closed++;
+          return db.close();
+        };
+        return { ...db, close };
+      },
+    };
+    const locks = createFakeLocks();
+    const port = createLeaderPort();
+    const open = async (engine) => {
+      const tab = await openShared({
+        createDatabase: syncom.createDatabase,
+        engine,
+        path: 'raw',
+        logger: false,
+        defer: 0,
+        schema: { entities: { Task: {} } },
+        plugins: [attachments()],
+        channel: port.dial,
+        election: { locks },
+        grace: 20,
+        failover: 3000,
+      });
+      if (tab.leader) port.mount(tab.serve());
+      t2.after(() => tab.close().catch(() => {}));
+      return tab;
+    };
+    const leader = await open(inner);
+    const follower = await open(counted);
+    assert.deepStrictEqual([leader.leader, follower.leader], [true, false]);
+    const id = await leader.insert({ $type: 'Task', title: 'with files' });
+    await waitUntil(() => follower.hasRecord(id));
+    handles.isCounting = true;
+    const entries = await Promise.all([
+      follower.attachments.put(id, 'a.txt', bytesOf('one')),
+      follower.attachments.put(id, 'b.txt', bytesOf('two')),
+      follower.attachments.put(id, 'c.txt', bytesOf('three')),
+    ]);
+    assert.strictEqual(entries.length, 3);
+    await follower.attachments.put(id, 'd.txt', bytesOf('four'));
+    assert.deepStrictEqual([handles.opened, handles.closed], [1, 0], 'one handle, whoever came first');
+    await follower.close();
+    assert.deepStrictEqual([handles.opened, handles.closed], [1, 1], 'and none left open behind the tab');
+    assert.strictEqual(Object.keys((await leader.get(id))._attachments).length, 4);
+  });
+
   it('should copy the blobs between two paths of one wrapped engine, a keyspace each, and take a failed copy’s blobs away alone', async (t2) => {
     const store = memoryBlobs();
     const engine = blobsEngine(syncom.memoryEngine(), store);

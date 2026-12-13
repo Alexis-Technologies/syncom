@@ -1360,7 +1360,9 @@ const ENTRIES = [
     // 9.45 with what is public as one rule of the node, asked by the plugin and by a sync host alike
     // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
     // tab's refusal; code review №8, S-2; 2026-12-13) (9.429 KB measured, 88 B of it). 9.45, raised by measure.
-    budget: 9.45,
+    // 9.5 with the promise of a follower's raw blobs handle kept, so puts that come together share one (`#openRaw`;
+    // code review №8, R-12; 2026-12-13) (9.483 KB measured, 56 B of it). 9.5, raised by measure.
+    budget: 9.5,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.

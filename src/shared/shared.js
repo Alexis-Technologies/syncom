@@ -836,19 +836,29 @@ class Shared extends Emitter {
     return this.#local;
   }
   // The engine's blobs store opened for this instance's own puts (a follower's database refuses a write): lazily,
-  // closed with the facade.
+  // ONCE, closed with the facade. What is kept is the PROMISE of the open: a handle kept only once it was open let
+  // two puts that came together each open their own, and one was never closed — over IndexedDB a connection left
+  // open, which holds up `deleteDatabase` for good. An open that fails is tried again by the next put.
   async [RAW_BLOBS]() {
-    if (this.#raw === null) {
-      const engine = this.#options.engine;
-      if (engine === undefined || engine === null) {
-        throw new ArgumentError('shared.attachments.put() on a follower needs the engine (openShared({ engine }))');
-      }
-      this.#raw = await engine.open(this.#path, { logger: this.#logger() });
-      if (this.#raw.blobs === undefined) {
-        throw new ArgumentError('shared.attachments: the engine has no blobs store (capabilities.blobs)');
-      }
+    const opening = (this.#raw ??= this.#openRaw());
+    try {
+      return (await opening).blobs;
+    } catch (error) {
+      if (this.#raw === opening) this.#raw = null;
+      throw error;
     }
-    return this.#raw.blobs;
+  }
+
+  async #openRaw() {
+    const engine = this.#options.engine;
+    if (engine === undefined || engine === null) {
+      throw new ArgumentError('shared.attachments.put() on a follower needs the engine (openShared({ engine }))');
+    }
+    const raw = await engine.open(this.#path, { logger: this.#logger() });
+    if (raw.blobs !== undefined) return raw;
+    // No store to put into: the handle is given back, not left open behind the refusal.
+    await Promise.resolve(raw.close?.()).catch(NOOP);
+    throw new ArgumentError('shared.attachments: the engine has no blobs store (capabilities.blobs)');
   }
 
   /**
@@ -1158,7 +1168,10 @@ class Shared extends Emitter {
     this.#isLeader = false;
     try {
       if (db !== null) await db.close();
-      if (this.#raw !== null) await Promise.resolve(this.#raw.close()).catch(NOOP);
+      // The handle of this instance's own puts: opened, or on its way — awaited, then closed.
+      const raw = this.#raw === null ? null : await this.#raw.catch(() => null);
+      this.#raw = null;
+      if (raw !== null) await Promise.resolve(raw.close()).catch(NOOP);
     } finally {
       this.#election?.release();
     }

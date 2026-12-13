@@ -59,11 +59,13 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   rule the caller did not pass; any other method of the plugin is an ArgumentError, the procedure is no door to
   `sweep`). `SharedCollection`, `SharedAttachments` and `SharedLocal` are the facade's: readers the current
   instance's, writers through `[CALL]` or `[WRITE]`, the same answer on either role; `SharedAttachments.put` writes
-  the blob into the engine's blobs store through a raw handle of the engine (`[RAW_BLOBS]`, lazily, closed with the
-  facade: a follower's database refuses the write, a blob is content-addressed and outside the write set) and forwards
-  the register (`Attachments.store(name, bytes, { blobs })` keeps the bytes there and answers the register) — the
-  bytes never cross the channel, in pieces where they come in pieces: the instance that has them writes them. `get`
-  and `stream` are one `#read`: this instance's read with `fetch: false`, and on `ALX_ERR_BLOB_NOT_FOUND` the leader's
+  the blob into the engine's blobs store through a raw handle of the engine (`[RAW_BLOBS]`: lazily, ONCE — what is
+  kept is the promise of the open, so puts that come together share one handle, where each opened its own and one was
+  never closed (over IndexedDB a connection left open holds up `deleteDatabase`) — closed with the facade: a
+  follower's database refuses the write, a blob is content-addressed and outside the write set) and forwards the
+  register (`Attachments.store(name, bytes, { blobs })` keeps the bytes there and answers the register) — the bytes
+  never cross the channel, in pieces where they come in pieces: the instance that has them writes them. `get` and
+  `stream` are one `#read`: this instance's read with `fetch: false`, and on `ALX_ERR_BLOB_NOT_FOUND` the leader's
   `fetchBlob`, then the read again.
 - **A promotion opens the leader beside the follower, then swaps.** Granted the lock, the instance opens the
   database as the leader (the follower holds no lock, so both stand; `ALX_ERR_LOCKED` — the old leader still letting go —

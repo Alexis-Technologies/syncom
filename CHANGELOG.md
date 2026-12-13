@@ -2143,6 +2143,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A follower tab opens one handle of the engine for its puts (code review №8, R-12).** The handle a follower
+  writes its attachments' bytes through was kept only once it was open, so the first two puts of a tab that came
+  together each opened their own — and one was never closed: over IndexedDB a connection left open, which holds up
+  `deleteDatabase`. The promise of the open is what is kept; an engine without a blobs store has its handle given
+  back before the refusal. Budget, by measure: `/shared` 9.45 → 9.5 KB (9.483 measured, 56 B of it).
 - **A node that closes ends the transfers of blobs it makes and serves (code review №8, R-9).** `close()` and
   `stop()` neither waited for nor cut a blob's transfer. A peer's upload went on after `await db.close()` had
   resolved: the bytes landed in the store of a closed database (over SQLite the engine opened its file again for
