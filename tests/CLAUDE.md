@@ -22,7 +22,11 @@ collections twin asserts `require('../src/utils.js') === require('../src/utils.b
 never primes: it holds both halves by their own paths. The browser
 half has no async context (`taskScope` of utils.browser.js): a write through the database from inside `transact()`
 or `modify()` is not told apart there and would wait for the queue it holds — a suite skips such a case when its
-factory carries `createStorage.browser === true`, never runs it blind. Cross-platform behaviour goes in `tests/suites/`
+factory carries `createStorage.browser === true`, never runs it blind. The browser half hashes through Web Crypto,
+a turn of the event loop per digest — a record read cold is verified against its chain block that way — so a live
+query there delivers in turns of the loop where Node's delivers in microtasks: a test waits for the delivery it
+means (`waitUntil`), never for a time (`tick()`), which a loaded machine outruns (it did, 2026-12-12: one full run in
+three). Cross-platform behaviour goes in `tests/suites/`
 and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
 `hooks`, `fsi`, `sync-engine`, `signatures`, `signing`, each with a `*.test.js`
 and a `*.browser.test.js`
