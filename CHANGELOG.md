@@ -2143,6 +2143,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A node that closes ends the transfers of blobs it makes and serves (code review №8, R-9).** `close()` and
+  `stop()` neither waited for nor cut a blob's transfer. A peer's upload went on after `await db.close()` had
+  resolved: the bytes landed in the store of a closed database (over SQLite the engine opened its file again for
+  them), and a request to a signed URL — which goes over no link — ran on until its own timeout. The manager ends
+  what it makes at every `stop()` (a fetch under way rejects with `ALX_ERR_CLOSED`; a peer let go of under an
+  upload is no failure, and the bytes go at the next start) and what it serves at `close()` (an upload being taken
+  and a download being read out are cut, the session aborted and the reading handed back), waits up to five
+  seconds for them to let go, and answers a `syncom/blob` or `syncom/blobPut` that comes after with 503 `CLOSING`.
+  The signal that ends a stream is one listener for the whole of it (`stoppable`): raced with `Promise.race`
+  against one promise of the signal's, as the fix before this one did, every chunk of a stream stayed in memory for
+  as long as the signal stood — 256 MiB over a WebSocket were held by the process. Budgets, by measure: `/sync`
+  46.95 → 47.5 KB (47.460 measured, 529 B of it), `/all` 203.9 → 204.4 (204.383, 546 B), `/blobs` 6.7 → 6.8 (6.773,
+  117 B).
 - **A signal ends a put whose source stands still (code review №8, R-7).** `put(…, { signal })` read its signal
   only as a chunk came. A body that stalled — a network that stopped, an upload paused for good — heard neither an
   abort nor `AbortSignal.timeout`: the put stayed pending, the source was not cancelled, and the session stayed

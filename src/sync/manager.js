@@ -53,6 +53,9 @@ const DEFAULT_MAX_PAGE_BYTES = 256 * 1024 * 1024;
 // A failed recovery waits this long (doubling, by timestamp) before the next.
 const RECOVER_BACKOFF = 1000;
 const MAX_RECOVER_BACKOFF = 60_000;
+// How long a stop waits for the transfers of blobs it ended to let go — a session aborted, a stream terminated, a
+// read of the store handed back — before it goes on without them.
+const STOP_WAIT = 5000;
 
 // The hooks a manager accepts (`createDatabase({ sync: { hooks } })`).
 // `beforeSend({ op, peer })` sees every op about to go to a peer: `false`
@@ -128,6 +131,14 @@ class SyncManager extends Emitter {
   #wakers = new Set();
   // The storage is closing (`close()`): what this node hosts ends with it.
   #isClosing = false;
+  // What ends a blob's transfer with the manager. `#dialing`: the transfers this node MAKES — aborted, and made anew,
+  // at every stop. `#hosting`: the ones it SERVES — at close, a unit serving for as long as the database is open.
+  // `#serving` is those in flight, each as its promise. Nothing else ended them: a request to a URL goes over no
+  // link, and a peer's upload went on into the engine once `close()` had answered (over SQLite the engine opened
+  // its file again for it).
+  #dialing = new AbortController();
+  #hosting = new AbortController();
+  #serving = new Set();
   #feeds = new Set();
   #onChange = null;
   #isStarted = false;
@@ -194,6 +205,7 @@ class SyncManager extends Emitter {
       direct: this.#options.direct,
       fail: (peer, error) => this.#fail(peer, error),
       settle: () => this.#settle(),
+      ending: () => this.#dialing.signal,
     });
     // What this node still owes the hosts it dials, for the gauge (the writer reads the key it knows and no other).
     this.#otel.gauges(() => ({ uploads: this.#transfers.pending }));
@@ -487,14 +499,39 @@ class SyncManager extends Emitter {
   // stops it. What the storage's close calls; stop() alone leaves the hosting as it is.
   async close() {
     this.#isClosing = true;
+    // What this node serves of blobs ends here: an upload being kept, a download being read out.
+    this.#hosting.abort(new SyncomError('The database is closing', { code: 'ALX_ERR_CLOSED' }));
     const wakers = [...this.#wakers];
     for (const wake of wakers) wake();
-    await this.stop();
+    try {
+      await this.stop();
+    } finally {
+      await this.#within([...this.#serving]);
+    }
+  }
+
+  // Resolves once every one of `work` settled, or STOP_WAIT went by: a transfer that was ended lets go of what it
+  // held, and a stop waits for that — not for ever.
+  async #within(work) {
+    if (work.length === 0) return;
+    let timer = null;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(resolve, STOP_WAIT);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.allSettled(work), late]);
+    clearTimeout(timer);
   }
 
   async stop() {
     this.#isStarted = false;
     this.#rejectWaiters(new SyncomError('Replication stopped before the wait was met', { code: 'ALX_ERR_CLOSED' }));
+    // The transfers this node makes end with it: the passes that send bytes up, the fetches — a signal of their
+    // own each run, so a start after this stop is another.
+    const ended = this.#transfers.fetches();
+    for (const peer of this.#peers.values()) ended.push(peer.sending);
+    this.#dialing.abort(new SyncomError('Replication stopped', { code: 'ALX_ERR_CLOSED' }));
+    this.#dialing = new AbortController();
     // A copy: a peer disconnected leaves the map as the loop goes.
     const urls = [...this.#peers.keys()];
     for (const url of urls) this.#disconnect(url);
@@ -509,6 +546,7 @@ class SyncManager extends Emitter {
       }
     };
     if (this.#shared !== null) await step(() => this.#shared.stop());
+    await step(() => this.#within(ended));
     await step(() => this.#registry.drain());
     await step(() => this.#transfers.drain());
     await step(() => this.#savingRevoked);
@@ -1803,6 +1841,8 @@ class SyncManager extends Emitter {
       wakers: this.#wakers,
       feeds: this.#feeds,
       closing: () => this.#isClosing,
+      ending: this.#hosting.signal,
+      serving: this.#serving,
       drift: (schema, peer) => this.#drift(schema, peer),
       shared: this.#shared,
       sessions: this.#sessions,

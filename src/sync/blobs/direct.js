@@ -103,10 +103,17 @@ const urlOf = (text, origins) => {
 
 // A request given up once no byte moved for `timeout` ms: `moved()` at every chunk, `over()` at its end.
 // `within(span)`: nothing will say that bytes move from here on, so the whole of it has `span` timeouts instead.
-const watched = (timeout) => {
+// `ending` — a signal of the caller's (the manager that stops) — gives it up with its own reason the moment it
+// aborts: a request to a URL goes over no link, so closing the links ended none.
+const watched = (timeout, ending = null) => {
   const controller = new AbortController();
   let timer = null;
   let isTimed = false;
+  const ended = () => controller.abort(ending.reason);
+  if (ending !== null) {
+    if (ending.aborted) ended();
+    else ending.addEventListener('abort', ended, { once: true });
+  }
   const arm = (ms) => {
     clearTimeout(timer);
     timer = setTimeout(() => controller.abort(directFailed('stalled')), Math.min(ms, MAX_TIMER));
@@ -119,11 +126,24 @@ const watched = (timeout) => {
     isTimed = true;
     arm(timeout * span);
   };
+  const over = () => {
+    clearTimeout(timer);
+    ending?.removeEventListener('abort', ended);
+  };
   moved();
-  return { signal: controller.signal, moved, within, over: () => clearTimeout(timer) };
+  return { signal: controller.signal, moved, within, over };
 };
 
 const NOOP = () => {};
+
+// What a request threw, as this module tells it: its own failure as it is, the reason a watch was given up with (no
+// byte moved — or the caller's own, which is no failure of the URL and is thrown as it came), else the network's.
+const failureOf = (error, watch) => {
+  if (error?.code === 'ALX_ERR_DIRECT_FAILED') return error;
+  if (!watch.signal.aborted) return directFailed('network', { cause: error });
+  const { reason } = watch.signal;
+  return reason?.code === 'ALX_ERR_DIRECT_FAILED' ? reason : (reason ?? directFailed('stalled'));
+};
 
 // The platform's fetch asked, its own failure (the network, a redirect, a body that broke) told as this module's.
 const asked = async (fetcher, url, init, watch) => {
@@ -131,9 +151,7 @@ const asked = async (fetcher, url, init, watch) => {
     return await fetcher(url, { ...init, redirect: 'error', credentials: 'omit', signal: watch.signal });
   } catch (error) {
     watch.over();
-    throw error?.code === 'ALX_ERR_DIRECT_FAILED'
-      ? error
-      : directFailed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
+    throw failureOf(error, watch);
   }
 };
 
@@ -161,9 +179,7 @@ const chunksOf = (response, watch) => {
           step = await reader.read();
         } catch (error) {
           await over();
-          throw error?.code === 'ALX_ERR_DIRECT_FAILED'
-            ? error
-            : directFailed(watch.signal.aborted ? 'stalled' : 'network', { cause: error });
+          throw failureOf(error, watch);
         }
         if (step.done) {
           await over();
@@ -190,9 +206,9 @@ const chunksOf = (response, watch) => {
  * The blob behind the URL a host answered (`{ url, size }`), as a source of chunks: `{ size, chunks }`. The size
  * is the host's word and the bytes are nobody's: the caller counts and hashes them.
  */
-const directGet = async ({ fetch: fetcher, origins, timeout }, answer) => {
+const directGet = async ({ fetch: fetcher, origins, timeout }, answer, ending = null) => {
   const url = urlOf(answer?.url, origins);
-  const watch = watched(timeout);
+  const watch = watched(timeout, ending);
   const response = await asked(fetcher, url, { method: 'GET' }, watch);
   if (response.status !== OK || response.body === null) {
     watch.over();
@@ -208,7 +224,7 @@ const directGet = async ({ fetch: fetcher, origins, timeout }, answer) => {
  * `sent(bytes)` is told how far the request is where the platform says (never past the truth: a browser's Blob
  * says nothing until it is answered), and the whole once the store took it.
  */
-const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sent = NOOP) => {
+const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sent = NOOP, ending = null) => {
   const url = urlOf(put?.url, origins);
   const said = put.headers === undefined ? {} : put.headers;
   if (put.method !== 'PUT' || said === null || typeof said !== 'object') throw directFailed('url');
@@ -220,7 +236,7 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sen
     if (name === 'content-type' && said[name] !== BINARY) throw directFailed('url');
     headers[name] = said[name];
   }
-  const watch = watched(timeout);
+  const watch = watched(timeout, ending);
   let made = null;
   try {
     made = await bodyOf(reading, watch.moved, sent);

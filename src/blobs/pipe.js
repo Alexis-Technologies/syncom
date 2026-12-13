@@ -26,7 +26,7 @@
 // where its own answer is what never came: a `return()` stands behind the `next()` a source has not answered.
 // Requires stream.js, crypto/hasher.js and argument-errors.js only.
 
-const { streamed } = require('./stream.js');
+const { stoppable, streamed } = require('./stream.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -56,21 +56,13 @@ const keep = async (blobs, chunks, { digest, length, before, signal = null } = {
   }
   const hasher = createHasher();
   let size = 0;
-  // The signal as a promise that rejects with its reason the moment it aborts.
-  let stopped = null;
-  let onAbort = null;
-  if (signal !== null) {
-    stopped = new Promise((resolve, reject) => {
-      onAbort = () => reject(signal.reason);
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
-    stopped.catch(NOOP);
-  }
+  // The signal, raced with every chunk asked for.
+  const stop = signal === null ? null : stoppable(signal);
   // A chunk was asked for and has not come.
   let isAsking = false;
   // Every way out but the commit: the session gone, the stream let go of.
   const give = async (answer) => {
-    signal?.removeEventListener('abort', onAbort);
+    stop?.unlisten();
     const letting = release(iterator);
     await session.abort().catch(NOOP);
     if (!isAsking) await letting;
@@ -82,11 +74,7 @@ const keep = async (blobs, chunks, { digest, length, before, signal = null } = {
       if (signal !== null && signal.aborted) throw signal.reason;
       isAsking = true;
       const asked = iterator.next();
-      if (stopped === null) step = await asked;
-      else {
-        Promise.resolve(asked).catch(NOOP);
-        step = await Promise.race([asked, stopped]);
-      }
+      step = stop === null ? await asked : await stop.raced(asked);
       isAsking = false;
     } catch (error) {
       // What the source itself threw is its answer; the signal's reason leaves the chunk asked for.
@@ -118,7 +106,7 @@ const keep = async (blobs, chunks, { digest, length, before, signal = null } = {
   } catch (error) {
     return give({ outcome: 'store', size, error });
   }
-  signal?.removeEventListener('abort', onAbort);
+  stop?.unlisten();
   return { outcome: 'kept', size, digest: actual };
 };
 

@@ -4,8 +4,10 @@
 // bytes in hand — a Blob, a ReadableStream, an async iterable or an iterable of chunks (a Node.js Readable, an
 // upload's body) — read as one async iterable of Uint8Arrays, counted on the way and stopped by a signal; and the
 // platform's CompressionStream and DecompressionStream laid over such chunks, so an attachment is compressed as it
-// is stored and inflated as it is read, never held whole to be either. Requires argument-errors.js only.
+// is stored and inflated as it is read, never held whole to be either. Requires blobs/stream.js and
+// argument-errors.js only.
 
+const { stoppable } = require('../blobs/stream.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 // How often a count of bytes is told (`onProgress`): once this many went since the last word, and at the end.
@@ -76,29 +78,17 @@ const chunksOf = (source) => {
   })();
 };
 
-// The signal as a promise that rejects with its reason the moment it aborts, and the function that stops listening.
-const stopOf = (signal) => {
-  let onAbort = null;
-  const stopped = new Promise((resolve, reject) => {
-    onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-  // Raced, never awaited alone: no rejection of it is left unhandled.
-  stopped.catch(NOOP);
-  return { stopped, unlisten: () => signal.removeEventListener('abort', onAbort) };
-};
-
 /**
  * `chunks` as they go by, each held to a Uint8Array and counted: `onBytes(length)` at every chunk, `onProgress({
  * bytes, size })` once a mebibyte at most and once more when the last went (`size` null where nobody knows it), and
  * the signal's reason thrown THE MOMENT it aborts — the source let go of with it. With a signal alone it is a
- * stream that a signal ends. The signal is raced with every chunk asked for: read only as a chunk came, it was not
+ * stream that a signal ends. The signal is raced with every chunk asked for (`stoppable`): read only as a chunk came, it was not
  * heard by a put whose body stood still — neither an abort nor a timeout ended it, and its session (a multipart
  * upload, over a bucket) stayed open.
  */
 const counted = async function* counted(chunks, { signal = null, onProgress = null, onBytes = null, size = null }) {
   const iterator = (chunks[Symbol.asyncIterator] ?? chunks[Symbol.iterator]).call(chunks);
-  const stop = signal === null ? null : stopOf(signal);
+  const stop = signal === null ? null : stoppable(signal);
   let bytes = 0;
   let last = 0;
   let isDone = false;
@@ -109,13 +99,7 @@ const counted = async function* counted(chunks, { signal = null, onProgress = nu
       if (signal !== null && signal.aborted) throw signal.reason;
       isAsking = true;
       const asked = iterator.next();
-      let step = null;
-      if (stop === null) step = await asked;
-      else {
-        // Left unanswered where the signal wins: what the source says of it later is nobody's to hear.
-        Promise.resolve(asked).catch(NOOP);
-        step = await Promise.race([asked, stop.stopped]);
-      }
+      const step = stop === null ? await asked : await stop.raced(asked);
       isAsking = false;
       if (step.done) {
         isDone = true;

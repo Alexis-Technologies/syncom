@@ -854,6 +854,8 @@ host answers base64 in the answer itself, one message, for a blob of 4 MiB at mo
 size, open the read, or read the bytes of an inline answer — answers 503 `STORE_FAILED`, as
 [`blobPut`](#blobput) does where its store cannot say whether it holds the bytes or what lies under a reported
 upload: no refusal, said in the host's log (`sync.blob.failed`), and the caller asks the next peer or sends again.
+A host that is closing answers 503 `CLOSING`, here and for [`blobPut`](#blobput): no bytes are served or taken for
+a database on its way out, what is in flight is ended, and the caller asks another host or this one again later.
 A host whose unit bounds the transfers it carries at once
 (`limits.blobsAtOnce`, `limits.blobsPerPeer`) answers 503 `BUSY` past them, here and for
 [`blobPut`](#blobput)'s bytes: no refusal — the caller asks again, and a probe, a URL and a link take no slot.

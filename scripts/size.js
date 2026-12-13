@@ -340,7 +340,10 @@ const ENTRIES = [
   // 2026-12-13) (6.610 KB measured, 716 B of it). 6.65, raised by measure.
   // 6.7 with the one check of a link's seconds (`isSeconds` of response.js), a week this node's bound only where it
   // signs (code review №8, M-9; 2026-12-13) (6.652 KB measured, 43 B of it). 6.7, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 6.7 },
+  // 6.8 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it serves,
+  // a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code review
+  // №8, R-9; 2026-12-13) (6.773 KB measured, 117 B of it). 6.8, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 6.8 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -727,7 +730,10 @@ const ENTRIES = [
   // 203.9 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
   // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (203.850 KB measured, 106 B of it).
   // 203.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 203.9 },
+  // 204.4 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it
+  // serves, a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code
+  // review №8, R-9; 2026-12-13) (204.383 KB measured, 546 B of it). 204.4, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 204.4 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1040,7 +1046,10 @@ const ENTRIES = [
   // 46.95 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
   // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (46.943 KB measured, 150 B of it).
   // 46.95, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 46.95 },
+  // 47.5 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it serves,
+  // a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code review
+  // №8, R-9; 2026-12-13) (47.460 KB measured, 529 B of it). 47.5, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 47.5 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

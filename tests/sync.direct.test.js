@@ -1023,6 +1023,29 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual(failures, []);
   });
 
+  it('should give up a request to a URL the moment the node stops: it goes over no link, so closing the links ended none', async (t) => {
+    const { host, unit, origin, hazard } = await hosting(t);
+    const id = await host.insert({ title: 'a film' });
+    const entry = await host.attachments.put(id, 'film.bin', [pattern(2 * MIB + 5, 3)]);
+    // A link with no stream, so the bytes come by the URL or not at all — and the store behind the URL never answers.
+    const { db } = await dialing(t, unit, { direct: { origins: [origin], timeout: 60_000 } });
+    await waitUntil(() => db.hasRecord(id));
+    hazard.hang = true;
+    const fetching = db.sync.fetchBlob(entry.digest, { id, name: 'film.bin' });
+    fetching.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const started = Date.now();
+    await db.sync.stop();
+    // Not after the minute no byte may stand still: at the stop, with the stop's own word — no failure of the URL.
+    await assert.rejects(fetching, { code: 'ALX_ERR_CLOSED' });
+    assert.ok(Date.now() - started < 2000);
+    hazard.hang = false;
+    // Another run is another: started again, the node fetches.
+    await db.sync.start();
+    await db.sync.awaitInitialReplication();
+    assert.strictEqual((await db.sync.fetchBlob(entry.digest, { id, name: 'film.bin' })).size, 2 * MIB + 5);
+  });
+
   it('should say a URL that failed by its reason, its direction and the name of what the fetch threw — never the URL — and list the peer as asked for none meanwhile', async (t) => {
     const { host, unit, origin, tickets } = await hosting(t);
     const id = await host.insert({ title: 'a film' });

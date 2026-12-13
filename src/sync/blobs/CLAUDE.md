@@ -139,6 +139,22 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   a gap — a failed push leaves the peer `behind`, and the push that recovers it is from the vector, so the host then
   holds every op this node had for it: what an answer lost and what a restart found on disk are confirmed there,
   before `uploadSoon`). Never set it at hello: the handshake's push is what brings the page.
+- **A transfer ends with the manager, and a close waits for it to let go.** Closing the links ended nothing that goes
+  over no link: a request to a signed URL ran on to its own timeout, a stream was kept by a store that knows no link,
+  and a peer's upload went on INTO THE ENGINE once `close()` had answered (the blobs store is the engine's, outside
+  the queue that refuses a write of a closed database: over SQLite the engine opened its file again for it). The
+  manager holds two controllers (src/sync/manager.js). `#dialing` ends what this node MAKES — `ending()` in
+  transfers.js, handed to `keep` (a fetch), `directGet` and `directPut` (`watched(timeout, ending)`: the caller's
+  reason is thrown as it came, no failure of the URL) — aborted AND MADE ANEW at every `stop()`, so a transfer holds
+  the signal of its own run (`#askForBlob` reads it once: asked for anew after a stop, it would be the next run's, not
+  aborted); a fetch under way rejects with the stop's `ALX_ERR_CLOSED`, and an upload whose peer was let go of under
+  it is no failure (`peer.closed` in `#sent`): its entry waits on disk. `#hosting` ends what this node SERVES, at
+  `close()` alone — a unit serves for as long as the database is open: `host.ending` is `keep`'s signal in `taken`
+  (the answer 503 `STREAM_STALLED`), ends the check of a reported upload, and terminates the stream a download is
+  pumped into (which hands the reading back); and `served` (host.js) refuses a `blob` or a `blobPut` that comes after
+  with 503 `CLOSING` through `coded`. `stop()` and `close()` then WAIT for what they ended — the passes, the fetches,
+  `host.serving` — `STOP_WAIT` at most (`#within`): a session aborted and a reading handed back before the answer,
+  never a wait for ever. No timer but that one.
 - **What waits is the node's, and on disk.** What waits is the NODE's, not the peer's, and on disk, EVERY entry of it
   (uploads.js: a key an entry in the `uploads` kv namespace — `<digest>.<node>`, the node 20 characters of the SHA-256
   of its url, lower case; the value `{ v, url, id, name, at }`, `at` the order noted — written ONCE when the entry is

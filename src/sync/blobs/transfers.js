@@ -99,12 +99,15 @@ class BlobTransfers {
   // `sync.direct` (./direct.js): whether this node asks a host for a URL in place of the bytes; null: never.
   #direct = null;
 
-  constructor({ storage, otel, peers, emitter, direct, fail, settle }) {
+  constructor({ storage, otel, peers, emitter, direct, fail, settle, ending }) {
     this.#storage = storage;
     this.#otel = otel;
     this.#peers = peers;
     this.#emitter = emitter;
-    this.#manager = { fail, settle };
+    // `ending()`: the signal that ends what this node transfers now — the manager's, aborted as it stops. A request
+    // to a URL goes over no link and a stream is kept by a store that knows no link, so closing the links ended
+    // neither: a fetch went on into a database that had closed.
+    this.#manager = { fail, settle, ending };
     this.#direct = dialerDirect(direct);
     this.#uploads = new UploadQueue(storage[DB].kv, storage.logger, () => storage.readOnly);
   }
@@ -179,6 +182,11 @@ class BlobTransfers {
 
   #fail(peer, error) {
     this.#manager.fail(peer, error);
+  }
+
+  /** The fetches under way, each as its promise: what a stop waits for, within its time. */
+  fetches() {
+    return [...this.#fetching.values()];
   }
 
   #settle() {
@@ -362,6 +370,9 @@ class BlobTransfers {
         peer.deferred = true;
         return;
       }
+      // The peer was let go of under the upload (a stop, a node removed): no failure of the bytes, which wait on
+      // disk for its next hello.
+      if (peer.closed) return;
       // The host carries fewer for one peer than this node sent it at once: one at a time from here on, and this
       // one again behind the rest — no failure, the bound was this node's to find. (Sent alone and still told to
       // wait, the host is busy with others: owed, like any failure.)
@@ -474,7 +485,7 @@ class BlobTransfers {
       // How far it is, is the request's to say — the bytes it TOOK, never the chunks the body was handed (laid
       // together first, a browser's Blob had told the whole upload done before a byte left).
       const sent = this.#teller({ ...told, via: 'direct' }, size);
-      if (!(await directPut(this.#direct, put, reading, sent))) return false;
+      if (!(await directPut(this.#direct, put, reading, sent, this.#manager.ending()))) return false;
       await peer.link.call('syncom/blobPut', { ...args, size, done: true });
       return true;
     } catch (error) {
@@ -596,7 +607,10 @@ class BlobTransfers {
     let cause = null;
     // The first peer that said the blob is larger than this node takes: what the fetch says where none served it.
     let tooLarge = null;
+    // The signal of THIS run: a stop aborts it and makes another for the next.
+    const ending = this.#manager.ending();
     for (const peer of this.#peers.values()) {
+      if (ending.aborted) break;
       if (!peer.connected || peer.link === null) continue;
       asked++;
       // A URL is asked for where this node asks for them and the peer's last one did not fail; one that does not
@@ -619,6 +633,8 @@ class BlobTransfers {
         this.#noDirect(peer, digest, cause, 'download');
       }
     }
+    // The node stopped under the fetch: its reason is the fetch's — no peer lacked the blob.
+    if (ending.aborted) throw ending.reason;
     // A size is a peer's word: one that named more than this node takes was passed like any other that did not serve
     // the blob, and its word stands only where nobody served it.
     if (tooLarge !== null) throw tooLarge;
@@ -705,7 +721,7 @@ class BlobTransfers {
         via: source.via,
       };
       const chunks = this.#counted(source.chunks, told, source.size);
-      const kept = await keep(view, chunks, { digest, length: source.size });
+      const kept = await keep(view, chunks, { digest, length: source.size, signal: this.#manager.ending() });
       // Whatever was not kept: the peer's stream, or the response behind its URL, is let go of — `keep` lets go of
       // what it iterated, and a counting wrapper that was never begun says nothing to what it wraps.
       if (kept.outcome !== 'kept') await letGo(source.chunks);
@@ -830,7 +846,7 @@ class BlobTransfers {
         throw new SyncomError('A blob behind a URL, of no size', { code: 'ALX_ERR_BAD_PAGE' });
       }
       if (answer.size > max) throw tooLarge(answer.size);
-      return { ...(await directGet(this.#direct, answer)), via: 'direct' };
+      return { ...(await directGet(this.#direct, answer, this.#manager.ending())), via: 'direct' };
     }
     if (typeof answer.base64 === 'string') {
       if (answer.base64.length > (max / 3) * 4 + 4) throw tooLarge(Math.floor((answer.base64.length / 4) * 3));

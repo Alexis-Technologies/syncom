@@ -804,6 +804,116 @@ describe('a sweep sees every register that lands while it runs', () => {
   });
 });
 
+describe('a node that closes ends the transfers of blobs it makes and serves', () => {
+  it('should end an upload it is taking and a download it is serving at close(), wait for both to let go, and take no byte for a database that closed', async (t) => {
+    const taking = recording();
+    const reads = tracking();
+    // Two hosts, so that each store says its own: one takes an upload, the other serves a download.
+    const up = await open(t, blobsEngine(syncom.memoryEngine(), taking.store));
+    const bytes = pattern(3 * MIB, 3);
+    const digest = await hashBytes(bytes);
+    const id = await up.insert({ [`${FIELD}/f`]: { digest, type: 'application/octet-stream', length: bytes.length } });
+    const link = new MemoryLink(up.sync.unit({ access: 'public' }), { streams: true });
+    await link.call('syncom/hello', { node: 'peer-1', version: 1 });
+    const stream = link.createStream('syncom/blobPut', bytes.length);
+    const answered = link.call('syncom/blobPut', { digest, id, name: 'f', stream: stream.id, size: bytes.length });
+    answered.catch(() => {});
+    await stream.writeAll(bytes.subarray(0, MIB + 5));
+    await waitUntil(() => taking.seen.chunks.length > 0);
+    // The upload is under way — a megabyte in — and the database closes.
+    await up.close();
+    // By the time close() answered, the call was answered (no refusal of the bytes: the stream broke) and its
+    // session was gone.
+    await assert.rejects(answered, { code: 503, reason: 'STREAM_STALLED' });
+    assert.deepStrictEqual([taking.seen.sessions, taking.seen.aborted], [1, 1]);
+    // The peer's link is still up — the transport is the application's to close — and the rest of the bytes come:
+    // nothing of them lands, and a call made now is told the host is closing. (The call went on into the engine
+    // once: a closed database's store took the blob, and over SQLite its file was opened again for it.)
+    await stream.writeAll(bytes.subarray(MIB + 5)).catch(() => {});
+    const closing = { code: 503, reason: 'CLOSING' };
+    await assert.rejects(link.call('syncom/blobPut', { digest, id, name: 'f', size: bytes.length }), closing);
+    await assert.rejects(link.call('syncom/blob', { digest, id, name: 'f' }), closing);
+    assert.strictEqual(await (await taking.inner.open(up[DB].path)).has(digest), false);
+    assert.strictEqual(taking.seen.sessions, 1, 'no session was opened after the close');
+
+    // A download being read out: the stream is let go of, and the reading of the store handed back.
+    const down = await open(t, blobsEngine(syncom.memoryEngine(), reads.store));
+    const film = pattern(8 * MIB, 4);
+    const did = await down.insert({ title: 'a film' });
+    const entry = await down.attachments.put(did, 'film.bin', [film]);
+    const reader = new MemoryLink(down.sync.unit({ access: 'public' }), { streams: true });
+    await reader.call('syncom/hello', { node: 'peer-2', version: 1 });
+    reads.seen.opened = 0;
+    reads.seen.released = 0;
+    const answer = await reader.call('syncom/blob', { digest: entry.digest, id: did, name: 'film.bin' });
+    const readable = reader.stream(answer.id);
+    const iterator = readable[Symbol.asyncIterator]();
+    await iterator.next();
+    assert.deepStrictEqual([reads.seen.opened, reads.seen.released], [1, 0], 'being read out');
+    await down.close();
+    assert.deepStrictEqual([reads.seen.opened, reads.seen.released], [1, 1], 'let go of by the time close() answered');
+    // The reader hears that its sender let go; it is no end of the blob.
+    const rest = async () => {
+      let size = 0;
+      for (;;) {
+        const step = await iterator.next();
+        if (step.done) return size;
+        size += step.value.length;
+      }
+    };
+    const got = await rest().then(
+      (size) => size,
+      () => -1,
+    );
+    assert.ok(got < film.length, 'never the whole');
+  });
+
+  it('should let go of a peer under an upload without calling it a failure, and send the bytes once it dials again', async (t) => {
+    // A host whose store takes its time over every chunk: an upload stands in the middle when the dialer stops.
+    const inner = memoryBlobs();
+    const seen = { chunks: 0 };
+    const store = {
+      name: 'slow',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        return {
+          ...blobs,
+          async write(options) {
+            const session = await blobs.write(options);
+            const write = async (chunk) => {
+              seen.chunks++;
+              await new Promise((resolve) => setTimeout(resolve, 10));
+              return session.write(chunk);
+            };
+            return { ...session, write };
+          },
+        };
+      },
+    };
+    const host = await open(t, blobsEngine(syncom.memoryEngine(), store));
+    const { dialer, reported } = await dialHost(t, syncom.memoryEngine(), host);
+    const id = await dialer.insert({ title: 'a film' });
+    const entry = await dialer.attachments.put(id, 'film.bin', pattern(4 * MIB, 8));
+    await waitUntil(() => seen.chunks > 2);
+    const started = Date.now();
+    await dialer.sync.stop();
+    assert.ok(Date.now() - started < 2000, 'the pass ended with the link: a stop does not wait for the bytes');
+    assert.strictEqual(await host[DB].blobs.has(entry.digest), false);
+    // No failure of the upload: the peer was let go of under it, and the entry waits on disk.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepStrictEqual(
+      reported.filter((error) => error.code === 'ALX_ERR_BLOB_UPLOAD_FAILED'),
+      [],
+    );
+    assert.strictEqual((await dialer[DB].kv.list('uploads')).length, 1);
+    await dialer.sync.start();
+    await waitUntil(() => host[DB].blobs.has(entry.digest), { timeout: 20_000 });
+    await dialer.sync.awaitInSync();
+    assert.strictEqual((await dialer[DB].kv.list('uploads')).length, 0);
+  });
+});
+
 describe('a size is a peer’s word', () => {
   it('should ask the next peer where one names a size past what this node takes, and say so only where none served the blob', async (t) => {
     const honest = await open(t, syncom.memoryEngine());

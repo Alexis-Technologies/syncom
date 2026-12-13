@@ -21,8 +21,9 @@ src/blobs/engine.js       blobsEngine(engine, store): the engine contract with `
 src/blobs/memory.js       memoryBlobs(): the store in memory, heads and parts in Maps a path, the stream members over chunked.js;
                           `paths`, `size(path)` — requires chunked.js only
 src/blobs/stream.js       the stream members of a keyspace (maxBytes, size, read, write, collect: all or none — hasStreams),
-                          streamed(blobs): the same members over a keyspace that has the whole ones alone, and letGo(chunks): a
-                          reading nobody reads on, its source told so — requires door.js, bounds.js and argument-errors.js only
+                          streamed(blobs): the same members over a keyspace that has the whole ones alone, letGo(chunks): a
+                          reading nobody reads on, its source told so, and stoppable(signal): a signal raced with every chunk
+                          asked for — requires door.js, bounds.js and argument-errors.js only
 src/blobs/bounds.js       what every keyspace that streams answers with: a read's range as a slice's bounds (rangeOf), a blob past
                           the cap (tooLarge), a session that is over (sessionOver), and sessionDoor: the one door of a write
                           session, laid over every session a keyspace makes — requires door.js and argument-errors.js only
@@ -161,11 +162,13 @@ disposition?, variant }`: `responseOf` (response.js, the rule a signed link foll
   failure and `store` the keyspace's (asked again) — telling a broken stream as wrong bytes dropped an upload for
   good, the other way round retried a forgery for ever. Whatever is not `kept` is aborted, and the stream let go of. A
   chunk is read only when the one before it was written: the store holds the sender back. `keep` takes a `signal` and
-  RACES it with every chunk it asks for: it ends the stream the moment it aborts (`stalled`, its reason the `error`),
-  whether or not a chunk comes — a source that stands still holds no session open past it. On every way out the
-  session is aborted FIRST and the stream let go of after, and the letting go is not waited for where the stream's own
-  answer is what never came (`isAsking`): a generator's `return()` stands behind the `next()` it has not answered, and
-  waited for, it held the session open with it.
+  RACES it with every chunk it asks for (`stoppable`: one listener, a promise a chunk — raced with `Promise.race`
+  against one promise of the signal's, every chunk stayed in memory for as long as the signal stood, and a host's
+  `keep` holds the manager's for a database's life): it ends the stream the moment it aborts (`stalled`, its reason
+  the `error`), whether or not a chunk comes — a source that stands still holds no session open past it. On every way
+  out the session is aborted FIRST and the stream let go of after, and the letting go is not waited for where the
+  stream's own answer is what never came (`isAsking`): a generator's `return()` stands behind the `next()` it has not
+  answered, and waited for, it held the session open with it.
 - **Nothing outside this zone requires the contract's checks to tell a store.** `atRest(store)` of the encryption
   subpath tells a store from a backend by its `open` and checks its `name` and `remove` by hand
   (src/encryption/encryption.js `atRestStore`): the encryption block is one of `/all`'s, and a require of this zone

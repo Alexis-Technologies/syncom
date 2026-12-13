@@ -83,6 +83,32 @@ const letGo = async (chunks) => {
   }
 };
 
+/**
+ * A signal that ends a stream the moment it aborts, whether or not a chunk comes: `raced(asked)` is `asked` — the
+ * chunk asked for — or a rejection with the signal's reason if that comes first; `unlisten()` once the stream is
+ * over. ONE listener of the signal for the whole stream, and nothing kept of a chunk once it came: a `Promise.race`
+ * of every chunk against one promise of the signal's keeps every chunk it was raced with for as long as the signal
+ * stands (256 MiB went by, and the process held them).
+ */
+const stoppable = (signal) => {
+  // What rejects the chunk asked for now, or null between two.
+  let rejectChunk = null;
+  const onAbort = () => {
+    if (rejectChunk !== null) rejectChunk(signal.reason);
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+  const raced = (asked) =>
+    new Promise((resolve, reject) => {
+      rejectChunk = reject;
+      const settled = (settle) => (value) => {
+        rejectChunk = null;
+        settle(value);
+      };
+      Promise.resolve(asked).then(settled(resolve), settled(reject));
+    });
+  return { raced, unlisten: () => signal.removeEventListener('abort', onAbort) };
+};
+
 /** `blobs` with the stream members: its own where it has them, else over its whole `get` and `put`. */
 const streamed = (blobs) => {
   if (hasStreams(blobs)) return blobs;
@@ -124,4 +150,4 @@ const streamed = (blobs) => {
   return Object.freeze(view);
 };
 
-module.exports = { STREAM_METHODS, hasStreams, letGo, streamed };
+module.exports = { STREAM_METHODS, hasStreams, letGo, stoppable, streamed };

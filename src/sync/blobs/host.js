@@ -239,7 +239,7 @@ const linkedBlob = async (host, state, { digest, id, name, expires: asked }, hel
 // binary stream alone (413 `NEEDS_STREAM`): the peer dials a transport that has one.
 const MAX_INLINE_BLOB = 4 * 1024 * 1024;
 
-const blob = (host) => async (context, args) => {
+const serveBlob = (host) => async (context, args) => {
   const state = peerOf(host, context, 'blob');
   if (host.allow.blob === false) {
     throw refuseCall(host, 'blob', 'This host serves no blobs', 403, 'NOT_SERVED', state.node);
@@ -293,9 +293,19 @@ const blob = (host) => async (context, args) => {
       // The opening packet is out; a piece written in this tick would race the caller's chance to attach a
       // consumer. A part is read only when the transport took the one before: a slow reader holds the reads back.
       const failed = (error) => {
+        // Ended with the node: said by nobody, the close is its own word.
+        if (host.ending.aborted) return;
         host.logger.warn({ event: 'sync.blob.stream.failed', digest, id: args.id, node: state.node, err: error });
       };
-      void pumpLater(stream, reading.chunks, failed).then(release);
+      // The node closes under it: the stream is let go of, which ends the pump and hands the reading back.
+      const stop = () => stream.terminate?.();
+      host.ending.addEventListener('abort', stop, { once: true });
+      const pumping = pumpLater(stream, reading.chunks, failed).then(() => {
+        host.ending.removeEventListener('abort', stop);
+        host.serving.delete(pumping);
+        return void release();
+      });
+      host.serving.add(pumping);
       isHandedOn = true;
       host.otel.recordBlob('served', 'ok', size);
       return { id: stream.id, size, digest };
@@ -374,7 +384,7 @@ const signedPut = async (host, state, store, digest, size) => {
 // URL has it); where it did not, the blob is read back and hashed here. Only bytes PROVEN wrong are taken away: a
 // blob is one for every record that names its digest, and a peer's word — its size, say — removes nobody's.
 const ABSENT = Object.freeze({ found: 'absent', size: 0 });
-const uploaded = async (store, digest) => {
+const uploaded = async (store, digest, ending) => {
   const there = await store.presign.check(digest);
   if (there === null) return ABSENT;
   let { sha256 } = there;
@@ -382,7 +392,11 @@ const uploaded = async (store, digest) => {
     const hasher = createHasher();
     const reading = await streamed(store).read(digest);
     if (reading === null) return ABSENT;
-    for await (const chunk of reading.chunks) await hasher.update(chunk);
+    for await (const chunk of reading.chunks) {
+      // The node closes under the check: the reading is let go of by the loop's own way out.
+      if (ending.aborted) throw ending.reason;
+      await hasher.update(chunk);
+    }
     sha256 = hasher.digest();
   }
   if (sha256 === digest) return { found: 'kept', size: there.size };
@@ -394,7 +408,7 @@ const uploaded = async (store, digest) => {
 const verified = (host, store, digest) => {
   const running = host.verifying.get(digest);
   if (running !== undefined) return running;
-  const checking = uploaded(store, digest).finally(() => host.verifying.delete(digest));
+  const checking = uploaded(store, digest, host.ending).finally(() => host.verifying.delete(digest));
   host.verifying.set(digest, checking);
   return checking;
 };
@@ -457,7 +471,7 @@ const taken = async (host, state, store, source, said, no) => {
   const release = admitted(host, state, 'received');
   let kept = null;
   try {
-    kept = await keep(store, source, said);
+    kept = await keep(store, source, { ...said, signal: host.ending });
   } finally {
     release();
   }
@@ -515,7 +529,7 @@ const held = (host, digest) => {
   return node === null ? NOOP : node.hold(digest);
 };
 
-const blobPut = (host) => async (context, args) => {
+const takeBlob = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = peerOf(host, context, 'blobPut');
   const no = (message, code, reason) => refuseCall(host, 'blobPut', message, code, reason, state.node);
@@ -594,5 +608,23 @@ const blobPut = (host) => async (context, args) => {
     if (readable !== null) await readable.terminate();
   }
 };
+
+// A procedure that carries a blob's bytes, as the unit mounts it. Refused once the node closes (503 `CLOSING`, no
+// refusal: the peer asks another host, or this one again) — the blobs store is the engine's, outside the queue that
+// refuses a write of a closed database, and took a peer's bytes for one — and in flight for as long as it runs:
+// `close()` ends what is in flight (`host.ending`) and waits for it to let go (`host.serving`).
+const served = (host, handler) => async (context, args) => {
+  if (host.closing()) throw coded('This host is closing', 503, 'CLOSING');
+  const running = handler(context, args);
+  host.serving.add(running);
+  try {
+    return await running;
+  } finally {
+    host.serving.delete(running);
+  }
+};
+
+const blob = (host) => served(host, serveBlob(host));
+const blobPut = (host) => served(host, takeBlob(host));
 
 module.exports = { namedBlobs, blobNamed, publishSoon, MAX_INLINE_BLOB, blob, blobPut };

@@ -658,6 +658,8 @@ const createUnit = (
     wakers,
     feeds,
     closing = () => false,
+    ending = new AbortController().signal,
+    serving = new Set(),
     drift,
     shared = null,
     sessions = new Map(),
@@ -723,6 +725,10 @@ const createUnit = (
     wakers,
     feeds,
     closing,
+    // What ends the transfers of blobs this unit serves (the manager's, aborted at close) and those in flight, each
+    // as its promise (blobs/host.js `served`).
+    ending,
+    serving,
     drift,
     shared,
     sessions,
