@@ -2126,6 +2126,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Bytes a host holds that nobody reported are sent on all the same (code review №8, R-6).** `landed` — what
+  sends a blob on from a hub to its own hosts, tells a follower's writer and lays a public copy — ran only where the
+  call itself kept the bytes. A direct upload whose `done` was lost with the link lay in the hub's bucket, the
+  dialer's next probe was answered `have`, the dialer settled, and the hub never sent the bytes upstream. A probe
+  answered `have` tells now, once a digest; a node that dials asks its store again, at every hello, for what a peer
+  waits for and it lacked (only `landed` and a restart did); and a follower tries its word to the writer three times
+  before it logs `shared.landed.failed`. Budgets, by measure: `/sync` 44.35 → 44.5 KB (44.485 measured, 178 B of
+  it), `/all` 201.2 → 201.4 (201.356, 194 B).
 - **A peer's word on a blob's size no longer ends a fetch for every peer (code review №8, S-5).** A host that
   answered `syncom/blob` with a size past what the dialer takes made `fetchBlob` and `fetchBytes` throw
   `ALX_ERR_BLOB_TOO_LARGE` there and then — a regression of this branch: on `main` it was the next peer's turn — so

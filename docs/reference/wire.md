@@ -713,7 +713,8 @@ stream it is announced, or of the bytes), and a `size` that is no size is 400 `B
 host holds them, so they cross once, and `stream` whether this connection carries a binary stream (a persistent,
 binary transport). With them the host keeps them and answers `have: true` (also when it held
 them already — before a byte is read). Kept, the bytes go on to the hosts this host pushed the entry to, the same
-way.
+way — and so do bytes a probe finds held that nobody reported (an upload that went to a URL and whose `done` was
+lost with the link): the answer `have` tells the host that they landed, once a digest.
 
 **The bytes cross as bytes.** Where the probe said `stream: true` and the link has `createStream`, the caller
 announces a stream of the transport's (a wrpc binary stream — the link's [`createStream`](#the-link-contract)) of `size` bytes, sends the call naming it

@@ -666,6 +666,67 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual([seen.checks, seen.reads, seen.most], [2, 2, 1]);
   });
 
+  it('should send on bytes a probe finds in the store though nobody reported them: an upload whose report was lost with the link', async (t) => {
+    // device → hub (a bucket that signs) → upstream. The device's PUT lands in the hub's bucket, and its `done` is
+    // lost with the link: the hub's next answer to the device is `have` — and that answer is what tells the hub.
+    const signing = await createPresignStore(t);
+    const upstream = await open(t, syncom.memoryEngine());
+    const hub = await open(t, blobsEngine(syncom.memoryEngine(), signing.store), {
+      sync: {
+        connect: () => new MemoryLink(upstream.sync.unit({ access: 'public' }), { streams: true }),
+        autoStart: false,
+      },
+    });
+    const reported = [];
+    hub.sync.on('error', (error) => reported.push(error.code));
+    await hub.sync.addNode({ url: 'mem://upstream' });
+    await hub.sync.start();
+    await hub.sync.awaitInitialReplication();
+    const unit = hub.sync.unit({ access: 'public', limits: { bytesPerBlob: Infinity }, direct: true });
+    let lost = 0;
+    const connect = () => {
+      const link = new MemoryLink(unit, { streams: true });
+      const { call } = link;
+      link.call = (name, args) => {
+        if (name === 'syncom/blobPut' && args.done === true && lost === 0) {
+          lost++;
+          return Promise.reject(Object.assign(new Error('the link went'), { code: 503 }));
+        }
+        return call.call(link, name, args);
+      };
+      return link;
+    };
+    const device = await open(t, syncom.memoryEngine(), {
+      sync: { connect, autoStart: false, direct: { origins: [signing.origin] } },
+    });
+    device.sync.on('error', () => {});
+    await device.sync.addNode({ url: 'mem://hub' });
+    await device.sync.start();
+    await device.sync.awaitInitialReplication();
+    const id = await device.insert({ title: 'a film' });
+    const entry = await device.attachments.put(id, 'film.bin', pattern(50_000, 3));
+    await waitUntil(() => lost === 1 && hub[DB].blobs.has(entry.digest));
+    assert.strictEqual(await upstream[DB].blobs.has(entry.digest), false, 'the hub was told nothing yet');
+    // The device's next push takes up what the failed pass left: a probe, answered `have`.
+    await device.update(id, { title: 'a film, edited' });
+    await waitUntil(() => upstream[DB].blobs.has(entry.digest));
+    assert.deepStrictEqual(reported, []);
+    // And a hub that lacked the bytes when it first looked asks its store again once it greets its host anew.
+    const later = pattern(20_000, 4);
+    const second = sha(later);
+    await hub.update(id, { '_attachments/late.bin': { digest: second, type: 'x', length: later.length } });
+    await waitUntil(async () => (await upstream.get(id))?._attachments?.['late.bin'] !== undefined);
+    await hub.sync.awaitInSync();
+    // The bytes arrive in the hub's store with no word to anybody.
+    await (await signing.store.open(hub[DB].path)).put(second, later);
+    await hub.update(id, { title: 'another push, and nothing told' });
+    await hub.sync.awaitInSync();
+    assert.strictEqual(await upstream[DB].blobs.has(second), false);
+    await hub.sync.stop();
+    await hub.sync.start();
+    await waitUntil(() => upstream[DB].blobs.has(second));
+  });
+
   it('should send the bytes over the link where the URL does not take them or the host does not find them there, and ask that host for no URL until it is greeted again', async (t) => {
     const { host, unit, origin, requests, hazard } = await hosting(t);
     const warnings = [];

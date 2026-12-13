@@ -65,6 +65,10 @@ const RECENT = 256;
 // A failed append, read or apply waits this long before the next try, doubling.
 const BACKOFF = 1000;
 const MAX_BACKOFF = 60_000;
+// How often a follower tries to tell its writer of bytes it kept (`landed`) before it says that it could not, and
+// how long it waits before the second try (doubling): a log that hiccuped answers within a second.
+const LANDED_TRIES = 3;
+const LANDED_BACKOFF = 250;
 // An entry whose apply a rule refuses this many times in a row leaves its topic stuck (a hook that throws, a bug);
 // the engine's refusals — the medium down, a lease late, a group the log refused — are tried again until they land.
 const MAX_APPLY_RETRIES = 3;
@@ -1013,15 +1017,31 @@ class SharedHub {
 
   /**
    * Bytes a read-only hub kept in the engine's store (a peer's upload), told to the writer through the inbox: the
-   * store is the one it reads, and it may dial hosts that wait for them. Best effort — untold, they go up at the
-   * writer's next look at what waits (a restart).
+   * store is the one it reads, and it may dial hosts that wait for them. Tried LANDED_TRIES times, backed off, while
+   * the hub runs; untold after that (said: `shared.landed.failed`), they go up at the writer's next look at what
+   * waits — its next hello to the host that waits for them.
    */
   landed(digest) {
     if (!this.#storage.readOnly || this.#inbox === false) return;
+    void this.#tellLanded(digest);
+  }
+
+  async #tellLanded(digest) {
     const text = landedText(this.#storage.nodeId, [digest]);
-    this.#log
-      .append(this.#inbox, text, { headers: { by: this.#token } })
-      .catch((error) => this.#logger.warn({ event: 'shared.landed.failed', topic: this.#inbox, digest, err: error }));
+    let failure = null;
+    for (let attempt = 0, backoff = LANDED_BACKOFF; attempt < LANDED_TRIES; attempt++, backoff *= 2) {
+      const signal = this.#controller?.signal ?? null;
+      if (attempt > 0) await sleep(backoff * (0.75 + Math.random() / 2), signal);
+      if (signal?.aborted) break;
+      try {
+        await this.#log.append(this.#inbox, text, { headers: { by: this.#token } });
+        return;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (failure === null) return;
+    this.#logger.warn({ event: 'shared.landed.failed', topic: this.#inbox, digest, err: failure });
   }
 
   /** Resolves once the consumer passed the entry `id`; rejects after `timeout` ms. */

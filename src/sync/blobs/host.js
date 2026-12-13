@@ -366,6 +366,21 @@ const verified = (host, store, digest) => {
   return checking;
 };
 
+// Bytes this host holds and a peer was just told it need not send. They may have come by a way that told nobody: a
+// direct upload whose `done` was lost with the link lies in the store, and the next probe is answered `have` — the
+// peer settles, and unless the answer tells `landed` too, a hub never sends them on to its own hosts, a follower
+// never tells its writer, and no public copy is laid. Told ONCE a digest (`host.told`, MAX_TOLD of them): a probe is
+// cheap to repeat, and what `landed` reaches (a follower's inbox) is not.
+const MAX_TOLD = 4096;
+const heldHere = (host, state, digest, id, name) => {
+  const { told } = host;
+  if (told.has(digest)) return;
+  if (told.size >= MAX_TOLD) told.clear();
+  told.add(digest);
+  host.landed(digest);
+  publishSoon(host, state, digest, id, name);
+};
+
 // A peer's word that the bytes went to a URL (`done`), answered. Checked against the store only where THIS session
 // was signed a URL for the digest, and once: a word about bytes costs a HEAD and, where the store kept no SHA-256 of
 // the whole (whatever came over the link), a read of the blob — a peer that repeated it had the host read a blob it
@@ -374,6 +389,7 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
   const absent = () => coded('Nothing was uploaded under that digest', 409, 'NOT_UPLOADED');
   if (!(canSign && state.signed?.delete(digest) === true)) {
     if (!(await store.has(digest))) throw absent();
+    heldHere(host, state, digest, id, name);
     return { digest, have: true };
   }
   // A check may read the blob back: a transfer through this host like any other.
@@ -389,6 +405,7 @@ const reported = async (host, state, store, { digest, id, name }, canSign, no) =
   if (checked.found === 'absent') throw absent();
   // What the store holds, never the size the peer said.
   host.otel.recordBlob('received', 'direct', checked.size);
+  host.told.add(digest);
   host.landed(digest);
   publishSoon(host, state, digest, id, name);
   return { digest, have: true };
@@ -484,7 +501,10 @@ const blobPut = (host) => async (context, args) => {
       throw no('No record of yours names it', 404, 'NOT_NAMED');
     }
     if (done === true) return await reported(host, state, store, { digest, id, name }, canSign, no);
-    if (await store.has(digest)) return { digest, have: true };
+    if (await store.has(digest)) {
+      heldHere(host, state, digest, id, name);
+      return { digest, have: true };
+    }
     if (!isStreamed && base64 === undefined) {
       const probe = { digest, have: false, stream: streams(client) };
       const isUrlAsked = canSign && args.direct === true && size !== undefined;
@@ -503,6 +523,7 @@ const blobPut = (host) => async (context, args) => {
     }
     const kept = await taken(host, state, store, source, { digest, length }, no);
     host.otel.recordBlob('received', 'ok', kept.size);
+    host.told.add(digest);
     host.landed(digest);
     publishSoon(host, state, digest, id, name);
     return { digest, have: true };

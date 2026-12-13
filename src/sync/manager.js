@@ -902,6 +902,7 @@ class SyncManager extends Emitter {
     // Greeted anew: what the host refused for good before is asked again, and a URL may be asked of it again.
     peer.terminal = false;
     peer.direct = true;
+    this.#transfers.recheck(peer);
     node.remote = { id: answer.node, epoch: answer.epoch, schema };
     // The host asks for proof of this node's key before it takes or hands anything: the challenge signed.
     if (typeof answer.challenge === 'string') await this.#prove(peer, answer);

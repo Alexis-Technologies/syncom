@@ -50,6 +50,17 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
   them, so "in sync" still means the bytes went. The `transfer` event (`#counted`: the chunks counted as the next is
   asked for, told once a `TRANSFER_STEP` and at the end, built only while something listens) is progress, never
   completion.
+- **`landed` is told by whoever finds the bytes here, not only by whoever kept them.** `host.landed(digest)` is what
+  sends a blob on — the manager's `blobLanded` to the hosts that wait for it, a follower's word to its writer
+  (`SharedHub.landed`) — and `publishSoon` what lays a public copy. Both ran only where THIS call kept the bytes, so
+  bytes that came with no word to anybody were never sent on: a direct upload whose `done` was lost with the link lies
+  in the store, the next probe is answered `have`, the dialer settles — and the hub held them for good. So a probe
+  (and a `done` with no URL behind it) answered `have` tells too (`heldHere`), ONCE a digest (`host.told`,
+  `MAX_TOLD`): a probe is cheap to repeat, and an entry in a follower's inbox is not. The dialing side has the same
+  gap from the other end — a word is lost with a link — so `recheck(peer)` at every hello has the next pass ask the
+  store again for what the peer waits for and this node lacked (`waiting` is derived; it was set straight by
+  `blobLanded` and a restart alone). A follower tries its word to the writer `LANDED_TRIES` times (src/sync/shared.js)
+  before it says `shared.landed.failed`; untold, the writer finds the bytes at its next hello.
 - **A unit may bound the transfers it carries at once; by default it bounds none.** A transfer is bytes passing
   through the host: an upload being kept, a download being read out, a report of a direct upload being checked — each
   holds a session's buffers or a reading of the store (over a bucket `(concurrency + 1) × partSize`, or a connection

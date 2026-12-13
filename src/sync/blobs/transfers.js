@@ -89,6 +89,14 @@ class BlobTransfers {
     return this.#uploads.of(url);
   }
 
+  /**
+   * A peer greeted anew: what it waits for and this node lacked is asked of the store again at its next pass. The
+   * bytes may have come by a way that told nobody (`blobLanded` is one word, and a word is lost with a link).
+   */
+  recheck(peer) {
+    for (const entry of peer.uploads.values()) entry.waiting = false;
+  }
+
   #fail(peer, error) {
     this.#manager.fail(peer, error);
   }

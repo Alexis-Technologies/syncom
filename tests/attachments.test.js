@@ -924,7 +924,9 @@ describe('Attachments', () => {
     await log.append('syncom.inbox', JSON.stringify({ v: 1, node: 'x', landed: ['no digest', 7] }), {
       headers: { by: 'a hand' },
     });
-    log.fail('syncom.inbox');
+    // Down for every try (three): said. Down for one alone, the writer is told at the second — a hiccup of the log
+    // is no bytes left untold.
+    log.fail('syncom.inbox', 3);
     assert.deepStrictEqual(await probe.call('syncom/blobPut', { ...named, base64: toBase64(held) }), {
       digest: r1.digest,
       have: true,

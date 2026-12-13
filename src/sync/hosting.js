@@ -734,6 +734,8 @@ const createUnit = (
     landed: landed ?? (() => {}),
     // The uploads being checked against the store, by digest: one check a digest at a time (blobs/host.js).
     verifying: new Map(),
+    // The digests this unit told `landed` for by a probe it answered `have` (blobs/host.js `heldHere`): once each.
+    told: new Set(),
     // The transfers of a blob's bytes this unit carries now, in all and by node (`limits.blobsAtOnce`,
     // `limits.blobsPerPeer`: blobs/host.js `admitted`).
     transfers: { open: 0, byNode: new Map() },
