@@ -88,7 +88,9 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   first half of every put — the bytes into the store, the register answered and NOT written — and parts by what it was
   handed (`isStreamSource`): a Uint8Array, an ArrayBuffer, a view or a text is hashed at once and `put` whole (64
   MiB); a Blob, a ReadableStream or an iterable of chunks goes through `counted` (each chunk a Uint8Array or an
-  ArgumentError; the plain length counted into the register; `onProgress` once a `PROGRESS_STEP`; the signal RACED
+  ArgumentError; the plain length counted into the register; `onProgress` once a `PROGRESS_STEP` — a caller's
+  listener, so CONTAINED (`#progressOf`: a throw or a rejection is `listener.error` and the put goes on; thrown
+  through, it failed a put whose bytes were in the store already, with no register to name them); the signal RACED
   with every chunk asked for — `stoppable` of src/blobs/stream.js, one listener a stream and never a `Promise.race`
   against one promise of the signal's, which keeps every chunk raced with it: read only as a chunk came, it was not
   heard by a put whose body stood still, and neither an abort nor a timeout ended it; the source is told at once, and
@@ -99,22 +101,24 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   as it came. Nothing of a put that did not finish is kept, and a put refused before its bytes — a name that is none,
   a sealed record, a record that is not there or an id that is none (the core's own refusal: an `update` of nothing
   where `has(id)` is false, which changes nothing if the record came to be meanwhile), a signal aborted already —
-  reads none: the source is the caller's still. The sweep's race is closed by `keep`'s `before(digest)`, awaited once
-  the digest is known and BEFORE the commit: `put` counts itself into `#pending` and waits for `#removing` there, with
-  no await between the two — for a stream the digest is known only when the last byte went, and committed first, a
-  removal in flight would take what the register is about to name (the bytes cannot be read again). `stream(id, name,
-{ start, end, fetch, signal })` reads through `streamed(blobs).read()`: a plain blob by the range itself, its size
-  held to the register BEFORE a byte is handed out (the reading let go of, `letGo` — an object store's body is a
-  connection); a compressed one from its start through `inflated` and `sliced`, which throws the moment the bytes pass
-  `length` (`inflated`), where they end short of it (`length`), and reads no further than a range that ends before the
-  blob does. Bytes this node lacks are fetched INTO its store first (`sync.fetchBlob`) and read from there; `get`
-  stays the whole read (`sync.fetchBytes`) and refuses a register past 64 MiB by its length alone, before the store is
-  asked. A signal ends a WAIT for a fetch (`unlessAborted`: the fetch goes on — one transfer for everyone who asked,
-  its bytes kept) and a stream at its next chunk. `sweep()` ends with `streamed(blobs).collect()` — the sessions
-  nobody finished, old enough that none may still commit (src/blobs/CLAUDE.md) — counted as `sessions` in the result,
-  on the span and in `attachments.sweep`, never in a dry run. A sweep says what it TOOK: a debug line a blob removed
-  and a copy taken back, and `attachments.sweep.failed` (`took`: how many of each by then, the error) where it falls
-  halfway — the removals stand, and it had said nothing.
+  reads none: the source is the caller's still. A put that did not land is counted as what ended it — `put/aborted`
+  for the caller's signal, `put/failed` for anything else but a refused argument. The sweep's race is closed by
+  `keep`'s `before(digest)`, awaited once the digest is known and BEFORE the commit: `put` counts itself into
+  `#pending` and waits for `#removing` there, with no await between the two — for a stream the digest is known only
+  when the last byte went, and committed first, a removal in flight would take what the register is about to name (the
+  bytes cannot be read again). `stream(id, name, { start, end, fetch, signal })` reads through
+  `streamed(blobs).read()`: a plain blob by the range itself, its size held to the register BEFORE a byte is handed
+  out (the reading let go of, `letGo` — an object store's body is a connection); a compressed one from its start
+  through `inflated` and `sliced`, which throws the moment the bytes pass `length` (`inflated`), where they end short
+  of it (`length`), and reads no further than a range that ends before the blob does. Bytes this node lacks are
+  fetched INTO its store first (`sync.fetchBlob`) and read from there; `get` stays the whole read (`sync.fetchBytes`)
+  and refuses a register past 64 MiB by its length alone, before the store is asked. A signal ends a WAIT for a fetch
+  (`unlessAborted`: the fetch goes on — one transfer for everyone who asked, its bytes kept) and a stream at its next
+  chunk. `sweep()` ends with `streamed(blobs).collect()` — the sessions nobody finished, old enough that none may
+  still commit (src/blobs/CLAUDE.md) — counted as `sessions` in the result, on the span and in `attachments.sweep`,
+  never in a dry run. A sweep says what it TOOK: a debug line a blob removed and a copy taken back, and
+  `attachments.sweep.failed` (`took`: how many of each by then, the error) where it falls halfway — the removals
+  stand, and it had said nothing.
 - **Compression is the plugin's, said on the register.** `attachments({ compression })` stores the compressed bytes, whose
   digest is the blob's, with `encoding` on the register and `length` the plain length; a read inflates by what the register
   says — and only as far as it says (`inflate(stored, encoding, limit)`, `sliced` for a stream) — so a node without the

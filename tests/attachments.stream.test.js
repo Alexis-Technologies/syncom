@@ -17,6 +17,7 @@ const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
 const { keep } = require('../src/blobs/pipe.js');
 const { chunksOf } = require('../src/attachments/streams.js');
 const { DB } = require('../src/symbols.js');
+const { DISABLED } = require('../src/telemetry/writer.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { pattern } = require('./suites/blobs.js');
@@ -246,6 +247,56 @@ describe('attachments as streams', () => {
     const once = [];
     await db.attachments.put(id, 'c.txt', 'in hand', { onProgress: (event) => once.push(event) });
     assert.deepStrictEqual(once, [{ bytes: 7, size: 7 }]);
+  });
+
+  it('should contain an onProgress that throws — the put lands, the listener’s failure is said — and count a put that failed or was stopped as what ended it', async (t) => {
+    const warned = [];
+    const logger = { warn: (event) => warned.push(event), error: () => {}, info: () => {}, debug: () => {} };
+    const counted = [];
+    const telemetry = {
+      ...DISABLED,
+      enabled: true,
+      recordBlob: (direction, result) => void counted.push(`${direction}/${result}`),
+    };
+    const db = await open(t, { logger, telemetry });
+    const id = await db.insert({ title: 'listened to' });
+    const bytes = pattern(2 * MIB + 5, 3);
+    // A listener that throws at every word, one whose promise rejects, over a stream and over bytes in hand: the
+    // bytes were in the store by then, and a put that failed there left them with no register to name them.
+    const boom = new Error('the progress bar is gone');
+    const hostile = [
+      () => {
+        throw boom;
+      },
+      () => Promise.reject(boom),
+    ];
+    for (const [index, onProgress] of hostile.entries()) {
+      const piped = await db.attachments.put(id, `piped-${index}.bin`, streamOf(bytes, 65_536).chunks, { onProgress });
+      assert.strictEqual(piped.length, bytes.length);
+      const held = await db.attachments.put(id, `held-${index}.txt`, 'in hand', { onProgress });
+      assert.strictEqual(held.length, 7);
+    }
+    await new Promise((resolve) => void setImmediate(resolve));
+    assert.strictEqual((await db.attachments.list(id)).length, 4, 'every put landed');
+    // Three words of a stream a little past two mebibytes and one of bytes in hand, for each of the two listeners.
+    assert.deepStrictEqual(
+      warned.map((event) => [event.event, event.name, event.err]),
+      Array.from({ length: 8 }, () => ['listener.error', 'onProgress', boom]),
+    );
+    await assert.rejects(db.attachments.put(id, 'a.bin', bytes, { onProgress: 'loud' }), INVALID_ARGUMENT);
+    assert.deepStrictEqual(counted, ['put/ok', 'put/ok', 'put/ok', 'put/ok'], 'an argument refused is no put');
+    // A put that did not land is counted as what ended it: the caller's signal, or anything else.
+    counted.length = 0;
+    const controller = new AbortController();
+    const stopping = db.attachments.put(id, 'stopped.bin', streamOf(pattern(3 * MIB), 65_536).chunks, {
+      signal: controller.signal,
+      onProgress: () => controller.abort(new Error('closed')),
+    });
+    await assert.rejects(stopping, { message: 'closed' });
+    const broken = Object.assign(new Error('the upload was cut'), { code: 'ECONNRESET' });
+    const cut = streamOf(bytes, 100_000, { fail: broken, failAt: 300_000 }).chunks;
+    await assert.rejects(db.attachments.put(id, 'cut.bin', cut), { code: 'ECONNRESET' });
+    assert.deepStrictEqual(counted, ['put/aborted', 'put/failed']);
   });
 
   it('should keep nothing of a put that did not finish — a signal, a source that failed, a chunk that is none, more than the store takes — name nothing on the record, and read no byte of a source it refuses at the door', async (t) => {

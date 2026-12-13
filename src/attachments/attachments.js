@@ -284,6 +284,23 @@ class Attachments {
     return `${FIELD}/${checkName(name)}`;
   }
 
+  // A caller's `onProgress`, contained like every listener: one that throws — or answers a promise that rejects —
+  // is said (`listener.error`) and the put goes on. Thrown through, it failed a put whose bytes were already in the
+  // store, with no register to name them.
+  #progressOf(listener) {
+    if (listener === undefined || listener === null) return null;
+    if (typeof listener !== 'function') throw new ArgumentError('attachments.put(): onProgress is a function');
+    const failed = (error) => this.#logger.warn({ event: 'listener.error', name: 'onProgress', err: error });
+    return (progress) => {
+      try {
+        const told = listener(progress);
+        if (typeof told?.then === 'function') told.then(undefined, failed);
+      } catch (error) {
+        failed(error);
+      }
+    };
+  }
+
   /**
    * The bytes of `source` kept in the blobs store — compressed where the plugin was told to — and the register that
    * names them, NOT written: `{ entry, field, stored }` (`stored` how many bytes the store holds). `put` is this and
@@ -296,7 +313,8 @@ class Attachments {
    * shows.
    */
   async store(name, source, options = {}) {
-    const { type = DEFAULT_TYPE, signal = null, onProgress = null, blobs = this.#blobs, before = null } = options;
+    const { type = DEFAULT_TYPE, signal = null, blobs = this.#blobs, before = null } = options;
+    const onProgress = this.#progressOf(options.onProgress);
     const field = this.field(name);
     if (typeof type !== 'string' || type.length === 0) {
       throw new ArgumentError('attachments.put(): type must be a media type');
@@ -370,6 +388,13 @@ class Attachments {
       const otel = this.#otel();
       if (otel.enabled) otel.recordBlob('put', 'ok', stored);
       return entry;
+    } catch (error) {
+      // A put that did not land is counted as what ended it: the caller's signal, or anything else — but for an
+      // argument that was refused, which is no put.
+      if (error?.code !== 'ALX_ERR_INVALID_ARGUMENT') {
+        this.#otel().recordBlob('put', options.signal?.aborted === true ? 'aborted' : 'failed', 0);
+      }
+      throw error;
     } finally {
       // Ended under a sweep: marked in it, whatever its scan had read by then.
       if (release !== null) release();

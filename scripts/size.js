@@ -1374,7 +1374,9 @@ const ENTRIES = [
     // 11.7 with a sweep that says what it took — a line a blob removed, `attachments.sweep.failed` where it falls
     // halfway — and `sessions` in its result (code review №8, O-6; 2026-12-13) (11.676 KB measured, 84 B of it).
     // 11.7, raised by measure.
-    budget: 11.7,
+    // 11.8 with a put's `onProgress` contained (`#progressOf`) and a put that did not land counted as aborted or
+    // failed (code review №8, O-10; 2026-12-13) (11.793 KB measured, 120 B of it). 11.8, raised by measure.
+    budget: 11.8,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

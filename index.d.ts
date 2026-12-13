@@ -3464,7 +3464,10 @@ export interface AttachmentPutOptions {
   access?: 'public';
   /** Stops a put of bytes that come in pieces at the next chunk: it rejects with the signal's reason and keeps nothing. */
   signal?: AbortSignal | null;
-  /** Told once a mebibyte at most while the bytes go by, and once more when the last went. */
+  /**
+   * Told once a mebibyte at most while the bytes go by, and once more when the last went. Contained like any
+   * listener: one that throws, or whose promise rejects, is logged (`listener.error`) and the put goes on.
+   */
   onProgress?: ((progress: AttachmentProgress) => void) | null;
 }
 

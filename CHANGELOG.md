@@ -2176,6 +2176,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An `onProgress` that throws no longer fails the put (code review №8, O-10).** A put's `onProgress` was
+  called bare: one that threw — a progress bar gone with its page — rejected the put, for bytes in hand after the
+  blob was in the store, leaving it with no register to name it; the `transfer` event's listeners were contained
+  all along. It is contained the same way (`listener.error`, `name: 'onProgress'`; a rejected promise too), and
+  an `onProgress` that is no function is an `ArgumentError`. A put that did not land was counted nowhere: it is
+  `syncom.blobs` `put` / `aborted` where the caller's signal ended it and `put` / `failed` otherwise. Budget, by
+  measure: `/attachments` 11.7 → 11.8 KB (11.793 measured, 120 B of it).
 - **A blob is counted as served when its last piece went (code review №8, O-9).** A host counted `served` / `ok`
   with the blob's size the moment it announced the stream: a reader that let go at the first piece, a link that
   closed and a read that failed under the pump were all blobs served. It counts when the pump is over — `ok` with
