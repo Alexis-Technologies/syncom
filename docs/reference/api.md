@@ -1390,7 +1390,7 @@ syncom requires nothing of the SDK and keeps no credential.
 | Option | Notes |
 | --- | --- |
 | `client` | An `S3Client` of `@aws-sdk/client-s3` — anything with `send(command)`. Its region, endpoint (an S3-compatible service is an endpoint), credentials, retries, timeouts and request handler are its own: the store has no option for any of them and never retries |
-| `sdk` | The `@aws-sdk/client-s3` module, or an object with the eleven command classes the store makes — `PutObjectCommand`, `GetObjectCommand`, `HeadObjectCommand`, `DeleteObjectCommand`, `ListObjectsV2Command`, `CreateMultipartUploadCommand`, `UploadPartCommand`, `CompleteMultipartUploadCommand`, `AbortMultipartUploadCommand`, `ListMultipartUploadsCommand` and `CopyObjectCommand` — each checked when the store is made |
+| `sdk` | The `@aws-sdk/client-s3` module, or an object with the twelve command classes the store makes — `PutObjectCommand`, `GetObjectCommand`, `HeadObjectCommand`, `DeleteObjectCommand`, `DeleteObjectsCommand`, `ListObjectsV2Command`, `CreateMultipartUploadCommand`, `UploadPartCommand`, `CompleteMultipartUploadCommand`, `AbortMultipartUploadCommand`, `ListMultipartUploadsCommand` and `CopyObjectCommand` — each checked when the store is made |
 | `bucket` | The bucket's name |
 | `prefix` | What every key begins with: segments of letters, digits, `.`, `_` and `-`, with or without a closing `/`; none by default |
 | `input` | Fields added to the command that makes an object — a `PutObject`, the beginning of a multipart upload, the copy of a finished stream: `ServerSideEncryption`, `SSEKMSKeyId`, `StorageClass`… The store's own (the bucket, the key, the body, its length, its type) are laid over them |

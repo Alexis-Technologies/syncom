@@ -202,7 +202,7 @@ own blobs store is left unread, and the wrapped engine keeps the engine's `name`
 | Member | Contract |
 | --- | --- |
 | `name` | A non-empty string |
-| `open(path, { logger }?)` | Resolves to the blobs of the database at `path`: the five functions above, and a `close()` if the store needs one. It makes no round trip |
+| `open(path, { logger }?)` | Resolves to the blobs of the database at `path`: the five functions above, and a `close()` if the store needs one. It makes no round trip. A keyspace may also have `removeMany(digests)` — the blobs gone in as few asks as the store has for it, which is what `db.attachments.sweep()` calls where it is there (a bucket: a thousand keys a request, where a sweep was a request a blob). It removes the blobs alone: a keyspace that keeps published copies takes a blob's copies with it in `remove`, and never here, since a sweep takes back the copies it listed before it removes a blob |
 | `remove(path)` | Removes every blob of the database at `path`, and no other path's |
 
 A store has no `capabilities`; that member is what tells it from an engine. Each path is a keyspace of its own:

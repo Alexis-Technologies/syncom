@@ -8,7 +8,7 @@ A store for the attachments' bytes in a bucket, asked through the application's 
 src/s3/s3.js              @alexify/syncom/s3 — s3Blobs({ client, sdk, bucket, prefix, input, maxBytes, partSize, concurrency }): the
                           options checked, one command a call through client.send, a blob absent as null/false, a list read page by
                           page; the stream members — size (a HEAD), read (one GetObject, ranged), write (./session.js), collect —
-                          and remove(path), eight objects at a time, the uploads on their way aborted; `presign` where a
+                          and remove(path), a thousand keys a request, the uploads on their way aborted; `presign` where a
                           presigner was given, `publication` where a `publicUrl` was — requires store.js, session.js,
                           presign.js, publication.js, failure.js, blobs/door.js, argument-errors.js only
 src/s3/presign.js         the keyspace's `presign`: put (a URL for one PutObject held to the blob's length and SHA-256 as signed
@@ -49,10 +49,15 @@ src/s3/failure.js         storeFailed: the one construction of ALX_ERR_BLOB_STOR
   and a blob's digest is of its STORED bytes (the attachments plugin compresses before it hashes). The store's own
   fields are laid over `input`, which therefore names neither the bucket, the key, the body nor the type.
 - **Absent is an answer; everything else the service refuses is one error.** A read's `NoSuchKey` is `null`; a HEAD
-  has no body to say why, so its 404 is `false` whatever name the client gives it — and an absent BUCKET reads as
-  an absent blob there, while a read and a write of it fail loudly. Whatever else is refused is `storeFailed`:
+  has no body to say why, so its 404 is `false` whatever name the client gives it — and an absent BUCKET reads as an
+  absent blob there, while a read and a write of it fail loudly. Whatever else is refused is `storeFailed`:
   `ALX_ERR_BLOB_STORE_FAILED` with the SDK error's `name` as `reason`, its status, what was asked and the error as
-  `cause`. Nothing of the request — no header, no credential, no signed URL — goes into the message or a field.
+  `cause`. Nothing of the request — no header, no credential, no signed URL — goes into the message or a field. MANY
+  objects go a thousand keys a request (`removedKeys`: DeleteObjects, `Quiet`) — a keyspace's `removeMany`, which a
+  sweep calls, and `remove(path)` — where a request a key was 3 s for 500 blobs 5 ms away; there the request may go
+  and a key of it not (`Errors`): the first such key is the failure of the whole, its `Code` the `reason`.
+  `removeMany` removes the blobs ALONE, never a copy (src/blobs/store.js): `remove(digest)` is what takes a blob's
+  copies with it.
 - **A whole read is bounded twice.** By the `ContentLength` the service announces, before a byte is read, and by the
   bytes as they come (`bytesOf`, which lets go of the body past the bound): what lies under a digest's key need not
   be what a database put there, and an announced length is the service's word. Past the cap it is the door's own

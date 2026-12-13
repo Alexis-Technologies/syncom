@@ -129,6 +129,13 @@ const publicationDoor = ({ publication }) => {
   };
 };
 
+// Many blobs removed at once, where the store has a way: every digest checked before the store is asked.
+const manyDoor = (blobs) => async (digests) => {
+  if (!Array.isArray(digests)) throw new ArgumentError('blobs.removeMany: an array of digests');
+  for (let i = 0; i < digests.length; i++) checkDigest(digests[i], 'blobs.removeMany');
+  return blobs.removeMany(digests);
+};
+
 // The door over a store's blobs: what `db.blobs` is under the wrapper.
 const blobsDoor = (blobs) =>
   Object.freeze({
@@ -143,6 +150,7 @@ const blobsDoor = (blobs) =>
       return blobs.put(digest, checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES));
     },
     remove: async (digest) => blobs.remove(checkDigest(digest, 'blobs.remove')),
+    ...(typeof blobs.removeMany === 'function' ? { removeMany: manyDoor(blobs) } : null),
   });
 
 // Both closed, each whatever the other did: the first failure is the one thrown.

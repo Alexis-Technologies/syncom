@@ -53,6 +53,20 @@ const runBlobStoreTests = ({ create, root }) => {
     assert.strictEqual(await blobs.has(A), false);
   });
 
+  it('should remove many blobs at once where the keyspace has a way, as a removal of each would: no failure for one that is not there, nothing for none', async (t) => {
+    const blobs = await create().open(await root());
+    // Optional (src/blobs/store.js): a keyspace without it is swept a blob at a time.
+    if (blobs.removeMany === undefined) return void t.skip('the keyspace removes one blob at a time');
+    for (const digest of [A, B, C]) await blobs.put(digest, new Uint8Array([digest.charCodeAt(0)]));
+    await blobs.removeMany([]);
+    assert.deepStrictEqual(sorted(await blobs.list()), [A, B, C]);
+    await blobs.removeMany([A, C, 'd'.repeat(64)]);
+    assert.deepStrictEqual(await blobs.list(), [B]);
+    assert.deepStrictEqual([await blobs.has(A), await blobs.get(C), (await blobs.get(B))[0]], [false, null, 98]);
+    await blobs.removeMany([A, B]);
+    assert.deepStrictEqual(await blobs.list(), []);
+  });
+
   it('should keep a blob of no bytes, and read back every byte value', async () => {
     const blobs = await create().open(await root());
     await blobs.put(A, new Uint8Array(0));

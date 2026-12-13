@@ -409,7 +409,9 @@ signed it, for one object and one method, so the devices get no AWS credential. 
 credentials (an instance role, a web identity), a URL also ends when they do, whatever time it was signed for. `s3:ListBucket` is there for two reasons. `sweep()` and `dropDatabase()` list the keys. And without
 it S3 answers 403 instead of 404 for an object that does not exist, so the store cannot tell "not here" from "not
 allowed" and reports every absent attachment as a failure. `s3:ListBucketMultipartUploads` is what `sweep()` and
-`dropDatabase()` find the unfinished uploads with.
+`dropDatabase()` find the unfinished uploads with. Both remove what they found a thousand keys a request
+(`DeleteObjects`), which `s3:DeleteObject` allows: a sweep of a thousand blobs nobody names is one request, not a
+thousand.
 
 ## Set the prefix, the encryption and the storage class
 
@@ -436,7 +438,7 @@ checksum headers needs `requestChecksumCalculation: 'WHEN_REQUIRED'` on the clie
 
 ## Keep the bundle small
 
-The store needs eleven command classes, not the whole SDK. Where a bundler builds your server or a serverless
+The store needs twelve command classes, not the whole SDK. Where a bundler builds your server or a serverless
 function, hand it only those:
 
 <<< @/examples/attachments-s3-connect.mjs#commands

@@ -57,6 +57,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`s3Blobs()` asks for a twelfth command class, `DeleteObjectsCommand` (code review №8, SC-6).** An `sdk`
+  object that names the commands by hand — to keep a bundle small — names it too, or the store refuses to be made
+  (`ALX_ERR_INVALID_ARGUMENT`, naming the class). The `@aws-sdk/client-s3` module itself has it.
 - **The `transfer` event has a `phase` (code review №8, O-7).** It told ticks alone — `bytes` of `size`, once a
   mebibyte and once more at the end — so a listener knew neither that a transfer had begun nor that it was over,
   and one that broke stood at its last step for good; `db.attachments.get()` of bytes this node lacked told
@@ -1503,6 +1506,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A sweep removes blobs a batch at a time (code review №8, SC-6).** `db.attachments.sweep()` removed one blob a
+  request — and over a store that publishes copies three, one of them twice: 500 blobs nobody named took 3 s at
+  5 ms a request and 11 s at 20. A keyspace may have `removeMany(digests)` now (`Blobs.removeMany`, optional: the
+  wrapper hands it on behind its door, the at-rest keyspace too), and a sweep removes a thousand blobs a call
+  through it; the S3 store sends `DeleteObjects`, a thousand keys a request, for it and for `remove(path)` — the
+  same 500 blobs are one request. A key the service does not remove fails the call with that key and the
+  service's word for it. The published copies no register publishes are taken back BEFORE the blobs, from the
+  list the sweep took: `removeMany` removes the blobs alone, and a sweep cut between the two leaves a blob nobody
+  names, never a copy that outlives its blob. `bench/attachments.js` has the two sweeps side by side. Budgets, by
+  measure: `/blobs` 6.8 → 6.9 KB (6.876 measured, 102 B of it), `/attachments` 11.8 → 11.95 (11.902, 112 B),
+  `/encryption` 14.65 → 14.7 (14.653, 35 B), `/all` 206.4 → 206.45 (206.436, 44 B); `/s3` stays within its own
+  (7.790 of 7.8, 124 B).
 - **A sealed attachment is read in two asks of its store, and a small one in one (code review №8, P-3).** A
   stream read of a blob sealed at rest asked the keyspace under it three times — the size, the key off the end,
   the segments — where a plain blob takes one: over a bucket a `HeadObject` and two `GetObject`s for every

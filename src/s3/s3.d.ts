@@ -8,19 +8,21 @@ export type { BlobStore } from '../blobs/blobs.js';
 
 /** What the store asks of the client: the `send` of an `S3Client` of `@aws-sdk/client-s3`. */
 export interface S3ClientLike {
-  // The SDK types `send` per command; the store makes eleven of them and reads each answer by its field names.
+  // The SDK types `send` per command; the store makes twelve of them and reads each answer by its field names.
   send(command: any, ...rest: any[]): Promise<any>;
 }
 
 /** A command class of `@aws-sdk/client-s3`: made with its input. */
 export type S3CommandClass = new (input: any) => object;
 
-/** The command classes the store makes: the `@aws-sdk/client-s3` module itself, or an object with these eleven. */
+/** The command classes the store makes: the `@aws-sdk/client-s3` module itself, or an object with these twelve. */
 export interface S3Sdk {
   PutObjectCommand: S3CommandClass;
   GetObjectCommand: S3CommandClass;
   HeadObjectCommand: S3CommandClass;
   DeleteObjectCommand: S3CommandClass;
+  /** A thousand keys a request: what a sweep removes blobs with, and `remove(path)` a database's. */
+  DeleteObjectsCommand: S3CommandClass;
   ListObjectsV2Command: S3CommandClass;
   /** A stream is a multipart upload: begun, sent a part at a time, completed — or aborted. */
   CreateMultipartUploadCommand: S3CommandClass;
@@ -36,7 +38,7 @@ export interface S3Sdk {
 export interface S3BlobsOptions {
   /** The application's `S3Client`: its region, endpoint, credentials, retries and request handler are its own. */
   client: S3ClientLike;
-  /** `@aws-sdk/client-s3`, or an object with the eleven command classes (what a bundler keeps tree-shaken). */
+  /** `@aws-sdk/client-s3`, or an object with the twelve command classes (what a bundler keeps tree-shaken). */
   sdk: S3Sdk;
   bucket: string;
   /** What every key begins with — segments of letters, digits, `.`, `_` and `-`; none by default. */

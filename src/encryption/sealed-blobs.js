@@ -428,6 +428,13 @@ const sealedKeyspace = (blobs, placeOf, sealKey, openKey) => {
     },
     remove: async (digest) => blobs.remove(checkDigest(digest, 'blobs.remove')),
   };
+  // Many at once where the keyspace under it has a way: a digest is a name, in the clear.
+  if (typeof blobs.removeMany === 'function') {
+    whole.removeMany = async (digests) => {
+      for (let i = 0; i < digests.length; i++) checkDigest(digests[i], 'blobs.removeMany');
+      return blobs.removeMany(digests);
+    };
+  }
   if (typeof blobs.write !== 'function') return whole;
   return { ...sealedStreams(blobs, placeOf, sealKey, openKey), ...whole };
 };

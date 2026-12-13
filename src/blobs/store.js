@@ -4,7 +4,10 @@
 // its engine — an object store, a bucket, another disk. A store is a factory of keyspaces, one object shared by
 // every database that opens through it, as an engine is: `store.open(path)` answers the blobs of the database at
 // `path` — `get(digest)`, `has`, `list()`, `put(digest, bytes)`, `remove(digest)`, the contract of an engine's own
-// (src/engine.js `blobs`) — and `store.remove(path)` takes every blob of that database away. A keyspace is a path's
+// (src/engine.js `blobs`) — and `store.remove(path)` takes every blob of that database away. A keyspace MAY have
+// `removeMany(digests)`: the blobs gone in as few asks as the store has for it (a bucket: a thousand a request),
+// which is what a sweep calls where it is there. It takes the BLOBS ALONE — a keyspace that publishes copies takes
+// a blob's with it in `remove`, never here: a sweep has listed the copies and takes them back itself, first. A keyspace is a path's
 // ALONE: what one path put, no other lists, reads or removes. A sweep removes what the list shows and no record of
 // ITS database names, a copy that failed takes its target's blobs away, a dropped branch its own — over a keyspace
 // two paths shared, each of them would take the other's. `open` makes no round trip: a database is opened to be
@@ -49,6 +52,9 @@ const checkBlobs = (blobs, label) => {
     if (!isObject || typeof blobs[BLOBS_METHODS[i]] !== 'function') {
       throw new ArgumentError(`${label}: the blobs store's keyspace has no ${BLOBS_METHODS[i]}`);
     }
+  }
+  if (blobs.removeMany !== undefined && typeof blobs.removeMany !== 'function') {
+    throw new ArgumentError(`${label}: the blobs store's removeMany is a function, where it has one`);
   }
   return blobs;
 };

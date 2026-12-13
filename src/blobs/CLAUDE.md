@@ -76,9 +76,11 @@ disposition?, variant }`: `responseOf` (response.js, the rule a signed link foll
 - **A keyspace is a path's alone.** `store.open(path)` answers the blobs of ONE database and `store.remove(path)`
   takes them all: `attachments.sweep()` removes whatever the list shows and no record of its database names, a
   `copyEngine` that failed removes its target (`to.remove(targetPath)`), a dropped branch its own path. A store that
-  shared one keyspace between two paths would lose a database's blobs to each of those. `open` makes no round trip
-  — a database is opened to be probed, copied and dropped — and a store has NO `capabilities`: an engine has the
-  same `name`, `open` and `remove`, and that member is what `isBlobStore` tells them apart by.
+  shared one keyspace between two paths would lose a database's blobs to each of those. A keyspace MAY have
+  `removeMany(digests)` — handed on behind the door (`manyDoor`: every digest checked) and by the sealed keyspace —
+  which a sweep calls where it is there; it takes the BLOBS ALONE, never a published copy (store.js says why). `open`
+  makes no round trip — a database is opened to be probed, copied and dropped — and a store has NO `capabilities`: an
+  engine has the same `name`, `open` and `remove`, and that member is what `isBlobStore` tells them apart by.
 - **A keyspace may sign URLs, and the door hands that on.** `presign` — `put`, `get`, `check`, all three or an
   ArgumentError at `open` — is what a keyspace over a bucket has where its store was given a presigner
   (src/s3/CLAUDE.md); `blobsDoor` hands it on frozen, every digest checked before the store signs anything for

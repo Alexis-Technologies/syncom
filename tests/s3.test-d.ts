@@ -17,13 +17,14 @@ const store = s3Blobs({ client, sdk, bucket: 'bucket' });
 expectType<BlobStore>(store);
 await createDatabase({ engine: blobsEngine(memoryEngine(), store) });
 
-// The eleven command classes alone are an sdk; the prefix, the fields of a new object and how a stream is taken
+// The twelve command classes alone are an sdk; the prefix, the fields of a new object and how a stream is taken
 // are optional.
 const {
   PutObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   ListObjectsV2Command,
   CreateMultipartUploadCommand,
   UploadPartCommand,
@@ -33,8 +34,9 @@ const {
   CopyObjectCommand,
 } = sdk;
 const whole = { PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command };
-const eleven = {
+const twelve = {
   ...whole,
+  DeleteObjectsCommand,
   CreateMultipartUploadCommand,
   UploadPartCommand,
   CompleteMultipartUploadCommand,
@@ -44,7 +46,7 @@ const eleven = {
 };
 expectAssignable<S3BlobsOptions>({
   client,
-  sdk: eleven,
+  sdk: twelve,
   bucket: 'bucket',
   prefix: 'attachments',
   input: { ServerSideEncryption: 'aws:kms', StorageClass: 'STANDARD_IA' },

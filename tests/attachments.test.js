@@ -9,6 +9,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { attachments, FIELD } = require('../src/attachments/attachments.js');
+const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { atRestEngine } = require('../src/encryption/at-rest-engine.js');
 const { atRest } = require('../src/encryption/encryption.js');
 const { copyEngine } = require('../src/engines/copy.js');
@@ -1403,6 +1404,70 @@ describe('Attachments', () => {
     const sweep = closing.attachments;
     await closing.close();
     await assert.rejects(() => sweep.sweep(), { code: 'ALX_ERR_CLOSED' });
+  });
+
+  it('should remove a sweep’s blobs a batch at a time where the store removes many at once, and store anew the bytes of a put that begins under the batch', async (t2) => {
+    // A store whose keyspace removes many at once, each call noted and held at a gate.
+    const inner = memoryBlobs();
+    const batches = [];
+    const gate = { open: null, reached: null };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    gate.waiting = new Promise((resolve) => void (gate.reached = resolve));
+    const store = {
+      name: 'batching',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        const removeMany = async (digests) => {
+          batches.push([...digests]);
+          gate.reached();
+          await gate.opened;
+          for (const digest of digests) await blobs.remove(digest);
+        };
+        // (Its single removal is never asked: a store that has the batch is swept by it.)
+        const remove = async () => assert.fail('a blob removed alone');
+        return { ...blobs, removeMany, remove };
+      },
+    };
+    const db = await syncom.createDatabase({
+      engine: blobsEngine(syncom.memoryEngine(), store),
+      path: 'batched',
+      logger: false,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t2.after(() => db.close().catch(() => {}));
+    const id = await db.insert({ title: 'kept' });
+    const kept = await db.attachments.put(id, 'kept.txt', bytesOf('named by a record'));
+    // Five blobs no record names, as the store lists them.
+    const loose = [];
+    for (const text of ['one', 'two', 'three', 'four', 'five']) {
+      loose.push(await hashBytes(bytesOf(text)));
+      await db[DB].blobs.put(loose.at(-1), bytesOf(text));
+    }
+    loose.sort();
+    const sweeping = db.attachments.sweep();
+    await gate.waiting;
+    // The batch is on its way. A put of bytes it is removing begins now: it waits for the batch, and stores them.
+    let isPut = false;
+    const putting = db.attachments.put(id, 'back.txt', bytesOf('two')).then((entry) => {
+      isPut = true;
+      return entry;
+    });
+    await new Promise((resolve) => void setTimeout(resolve, 20));
+    assert.strictEqual(isPut, false, 'not while its bytes are being removed');
+    gate.open();
+    const swept = await sweeping;
+    const back = await putting;
+    assert.deepStrictEqual(batches, [loose], 'one ask of the store for the five');
+    assert.deepStrictEqual([swept.blobs, swept.removed], [6, 5]);
+    assert.deepStrictEqual((await db[DB].blobs.list()).sort(), [kept.digest, back.digest].sort());
+    assert.deepStrictEqual([...(await db.attachments.get(id, 'back.txt')).bytes], [...bytesOf('two')]);
+    // A dry run counts the same way, and asks the store to remove nothing.
+    await db[DB].blobs.put(loose[0], bytesOf('again'));
+    batches.length = 0;
+    assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 1);
+    assert.deepStrictEqual(batches, []);
   });
 
   it('should say a sweep that failed halfway — what it had taken, and why — and every blob a sweep removes', async (t2) => {

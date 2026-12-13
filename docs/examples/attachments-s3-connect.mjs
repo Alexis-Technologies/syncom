@@ -32,6 +32,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   ListObjectsV2Command,
   CreateMultipartUploadCommand,
   UploadPartCommand,
@@ -42,12 +43,13 @@ import {
 } from '@aws-sdk/client-s3';
 import { s3Blobs } from '@alexify/syncom/s3';
 
-// The eleven commands the store sends, so a bundler keeps these and drops the rest of the SDK.
+// The twelve commands the store sends, so a bundler keeps these and drops the rest of the SDK.
 const commands = {
   PutObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   ListObjectsV2Command,
   CreateMultipartUploadCommand,
   UploadPartCommand,

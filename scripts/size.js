@@ -343,7 +343,10 @@ const ENTRIES = [
   // 6.8 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it serves,
   // a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code review
   // №8, R-9; 2026-12-13) (6.773 KB measured, 117 B of it). 6.8, raised by measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 6.8 },
+  // 6.9 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects in
+  // the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13) (6.876
+  // KB measured, 102 B of it). 6.9, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 6.9 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -751,7 +754,10 @@ const ENTRIES = [
   // 206.4 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
   // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13)
   // (206.393 KB measured, 473 B of it). 206.4, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.4 },
+  // 206.45 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
+  // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
+  // (206.436 KB measured, 44 B of it). 206.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -893,7 +899,10 @@ const ENTRIES = [
     // 14.65 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a
     // reading held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review
     // №8, S-6, M-4, P-3; 2026-12-13) (14.619 KB measured, 814 B of it). 14.65, raised by measure.
-    budget: 14.65,
+    // 14.7 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
+    // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
+    // (14.653 KB measured, 35 B of it). 14.7, raised by measure.
+    budget: 14.7,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1376,7 +1385,10 @@ const ENTRIES = [
     // 11.7, raised by measure.
     // 11.8 with a put's `onProgress` contained (`#progressOf`) and a put that did not land counted as aborted or
     // failed (code review №8, O-10; 2026-12-13) (11.793 KB measured, 120 B of it). 11.8, raised by measure.
-    budget: 11.8,
+    // 11.95 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
+    // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
+    // (11.902 KB measured, 112 B of it). 11.95, raised by measure.
+    budget: 11.95,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

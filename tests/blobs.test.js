@@ -14,6 +14,7 @@ const { runEngineTests } = require('./suites/engine.js');
 const { runBlobStoreTests } = require('./suites/blob-store.js');
 const { runBlobStreamTests, bytesOf, pattern } = require('./suites/blobs.js');
 const { hasStreams, streamed } = require('../src/blobs/stream.js');
+const { atRest } = require('../src/encryption/encryption.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 let n = 0;
@@ -418,6 +419,45 @@ describe('a blobs store of its own', () => {
     const nothing = { name: 'nothing', open: async () => null, remove: async () => {} };
     await assert.rejects(() => blobsEngine(counted, nothing).open('x'), { ...INVALID_ARGUMENT, message: /no get/ });
     assert.strictEqual(closes, 3);
+    // `removeMany` is a keyspace's to have or not; where it has one it is a function.
+    const five = { get() {}, has() {}, list() {}, put() {}, remove() {} };
+    const odd = { name: 'odd', open: async () => ({ ...five, removeMany: true }), remove: async () => {} };
+    await assert.rejects(() => blobsEngine(counted, odd).open('x'), { ...INVALID_ARGUMENT, message: /removeMany/ });
+  });
+
+  it('should hand on a keyspace’s removeMany behind the door — every digest checked first — and none where the store has none', async () => {
+    const asked = [];
+    const inner = memoryBlobs();
+    const batching = {
+      name: 'batching',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        const removeMany = async (digests) => {
+          asked.push([...digests]);
+          for (const digest of digests) await blobs.remove(digest);
+        };
+        return { ...blobs, removeMany };
+      },
+    };
+    const { blobs } = await blobsEngine(memoryEngine(), batching).open('many');
+    const digests = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)];
+    for (const digest of digests) await blobs.put(digest, new Uint8Array([1]));
+    await blobs.removeMany(digests.slice(0, 2));
+    assert.deepStrictEqual([asked, await blobs.list()], [[digests.slice(0, 2)], [digests[2]]]);
+    // What is no list of digests never reaches the store.
+    for (const wrong of [digests[2], [digests[2], '../etc'], [7], null]) {
+      await assert.rejects(blobs.removeMany(wrong), INVALID_ARGUMENT);
+    }
+    assert.strictEqual(asked.length, 1);
+    // Sealed at rest the keyspace hands it on the same way: a digest is a name, in the clear.
+    const sealed = await atRest(batching, { key: new Uint8Array(32).fill(3) }).open('sealed');
+    await sealed.put(digests[0], new Uint8Array([1, 2, 3]));
+    await sealed.removeMany([digests[0]]);
+    assert.strictEqual(await sealed.has(digests[0]), false);
+    await assert.rejects(sealed.removeMany(['not a digest']), INVALID_ARGUMENT);
+    // A store without one has none behind the door: a sweep then removes a blob at a time.
+    assert.strictEqual((await blobsEngine(memoryEngine(), memoryBlobs()).open('plain')).blobs.removeMany, undefined);
   });
 
   it('should refuse what is no engine, what is no store, an engine where the store goes and an engine wrapped already', () => {

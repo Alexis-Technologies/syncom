@@ -43,6 +43,7 @@ const COMMANDS = [
   'GetObjectCommand',
   'HeadObjectCommand',
   'DeleteObjectCommand',
+  'DeleteObjectsCommand',
   'ListObjectsV2Command',
   'CreateMultipartUploadCommand',
   'UploadPartCommand',
@@ -57,8 +58,8 @@ const MAX_PREFIX = 256;
 const MAX_KEY = 1024;
 const DIGEST_LENGTH = 64;
 const NOT_FOUND = 404;
-// How many objects of a path are removed at a time.
-const REMOVALS_AT_ONCE = 8;
+// How many keys one DeleteObjects takes: the service's own bound.
+const KEYS_A_REQUEST = 1000;
 const MIB = 1024 * 1024;
 // What S3 takes: every part of a multipart upload but its last is 5 MiB at least, and one CopyObject — how a stream
 // whose digest was not known lands under it — copies 5 GiB at most.
@@ -230,19 +231,24 @@ const uploadsOver = async ({ sdk, bucket, ask }, under) => {
   }
 };
 
-// Every object whose key begins with `under` removed, a few at a time.
-const removedUnder = async (asked, under) => {
-  const { sdk, bucket, ask } = asked;
-  const keys = await keysOf(asked, under);
-  for (let from = 0; from < keys.length; from += REMOVALS_AT_ONCE) {
-    const removals = [];
-    for (let i = from; i < keys.length && i < from + REMOVALS_AT_ONCE; i++) {
-      const key = keys[i];
-      removals.push(ask('remove', key, new sdk.DeleteObjectCommand({ Bucket: bucket, Key: key })));
-    }
-    await Promise.all(removals);
+// The objects of `keys` removed, as many a request as the service takes (DeleteObjects: a thousand). One request a
+// key was a thousand round trips for a thousand blobs — a sweep of 500 took 3 s at 5 ms a request, and 11 s at 20.
+// The request may go and a key of it not: the service's word for the first that did not is the failure of the whole.
+const removedKeys = async ({ sdk, bucket, ask }, keys, under) => {
+  for (let from = 0; from < keys.length; from += KEYS_A_REQUEST) {
+    const objects = [];
+    for (let i = from; i < keys.length && i < from + KEYS_A_REQUEST; i++) objects.push({ Key: keys[i] });
+    const batch = { Bucket: bucket, Delete: { Objects: objects, Quiet: true } };
+    const answer = await ask('remove', under, new sdk.DeleteObjectsCommand(batch));
+    const refused = answer?.Errors;
+    if (!Array.isArray(refused) || refused.length === 0) continue;
+    const key = typeof refused[0].Key === 'string' ? refused[0].Key : under;
+    throw storeFailed('remove', key, null, typeof refused[0].Code === 'string' ? refused[0].Code : 'unknown');
   }
 };
+
+// Every object whose key begins with `under` removed.
+const removedUnder = async (asked, under) => removedKeys(asked, await keysOf(asked, under), under);
 
 // Everything whose key begins with `under` gone: the uploads still on their way aborted, the objects removed.
 const emptied = async (asked, under) => {
@@ -341,6 +347,12 @@ const wholeUnder = (under, asked) => {
     async remove(digest) {
       const key = under + digest;
       await ask('remove', key, new sdk.DeleteObjectCommand({ Bucket: bucket, Key: key }));
+    },
+    // The blobs ALONE (../blobs/store.js): a sweep, which calls this, takes the published copies back itself.
+    async removeMany(digests) {
+      const keys = [];
+      for (let i = 0; i < digests.length; i++) keys.push(under + digests[i]);
+      await removedKeys(asked, keys, under);
     },
   };
 };

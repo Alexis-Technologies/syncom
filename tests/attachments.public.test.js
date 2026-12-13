@@ -468,20 +468,24 @@ describe('public attachments', () => {
 
   it('should keep, in a sweep under way, the copy a host answered a peer with meanwhile', async (t) => {
     const signing = await createPresignStore(t, { publicAccess: 'marked' });
-    // A store whose removals wait at a gate: the sweep stands between its scan and the copies it takes back.
-    const gate = { open: null, reached: null };
+    // A store whose first copy taken back waits at a gate: the sweep stands between its scan and the copies it has
+    // still to take back.
+    const gate = { open: null, reached: null, isArmed: true };
     gate.opened = new Promise((resolve) => void (gate.open = resolve));
     gate.waiting = new Promise((resolve) => void (gate.reached = resolve));
     const gated = {
       ...signing.store,
       async open(path) {
         const blobs = await signing.store.open(path);
-        const remove = async (digest) => {
-          gate.reached();
-          await gate.opened;
-          return blobs.remove(digest);
+        const unpublish = async (digest, variant) => {
+          if (gate.isArmed) {
+            gate.isArmed = false;
+            gate.reached();
+            await gate.opened;
+          }
+          return blobs.publication.unpublish(digest, variant);
         };
-        return { ...blobs, remove };
+        return { ...blobs, publication: { ...blobs.publication, unpublish } };
       },
     };
     const host = await syncom.createDatabase({
@@ -494,27 +498,34 @@ describe('public attachments', () => {
     t.after(() => host.close().catch(() => {}));
     const unit = host.sync.unit({ access: 'public', direct: true });
     const id = await host.insert({ title: 'a profile' });
-    const entry = await host.attachments.put(id, 'avatar.png', pattern(700, 8), {
-      type: 'image/png',
-      access: 'public',
-    });
-    const key = `${host.path}\n${named(entry)}`;
-    // The mark is taken back: the copy stays until a sweep. And a blob nobody names, for the sweep to remove.
-    await host.attachments.unpublish(id, 'avatar.png');
+    // Two public attachments, in the order a sweep reaches their copies: by digest.
+    const put = async (name, salt) => {
+      const entry = await host.attachments.put(id, name, pattern(700, salt), { type: 'image/png', access: 'public' });
+      return { name, entry, key: `${host.path}\n${named(entry)}` };
+    };
+    const pair = [await put('avatar.png', 8), await put('cover.png', 9)];
+    pair.sort((one, other) => (one.entry.digest < other.entry.digest ? -1 : 1));
+    const [early, late] = pair;
+    // Both marks are taken back: the copies stay until a sweep. And a blob nobody names, for the sweep to remove.
+    await host.attachments.unpublish(id, early.name);
+    await host.attachments.unpublish(id, late.name);
     const loose = pattern(50, 5);
     await host[DB].blobs.put(sha(loose), loose);
-    assert.strictEqual(signing.copies.has(key), true);
+    assert.deepStrictEqual([signing.copies.has(early.key), signing.copies.has(late.key)], [true, true]);
     const sweeping = host.attachments.sweep();
     await gate.waiting;
-    // The sweep listed the copy and read the record as not public. Now a peer's op marks it, and a peer asks a link.
-    await host.update(id, { '_attachments/avatar.png': entry });
+    // The sweep listed both copies and read the record as not public; it is taking the first back. Now a peer's op
+    // marks the second, and a peer asks a link to it.
+    await host.update(id, { [`_attachments/${late.name}`]: late.entry });
     const context = { client: { data: {} } };
     await unit.hello.handler(context, { node: 'reader', scopes: ['*'], protocol: 1 });
-    const link = await unit.blob.handler(context, { digest: entry.digest, id, name: 'avatar.png', link: true });
+    const link = await unit.blob.handler(context, { digest: late.entry.digest, id, name: late.name, link: true });
     assert.deepStrictEqual([link.public, link.expires], [true, null]);
     gate.open();
     const swept = await sweeping;
-    assert.deepStrictEqual([swept.removed, swept.unpublished, signing.copies.has(key)], [1, 0, true]);
+    // One copy taken back, the one a peer was answered with kept — and the blob nobody names removed after them.
+    assert.deepStrictEqual([swept.removed, swept.unpublished], [1, 1]);
+    assert.deepStrictEqual([signing.copies.has(early.key), signing.copies.has(late.key)], [false, true]);
     assert.strictEqual((await read(link.url)).status, 200, 'the URL the peer holds is still read');
   });
 

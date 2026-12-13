@@ -27,28 +27,31 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   (`#mark`): the live rows (`all()` minus `gone`) read `SWEEP_PAGE` at a time through `loadMany` (a sealed record's
   data as the key here opens it), every valid register's digest marked; with `tags` the copies of every tag in
   `tags.json` and of `.pending` (the engine's `copies`, the record file's `data`; a sealed copy reads as none) — then
-  every digest LISTED that nothing holds removed. Three things hold one beside the marks, and the order is the rule:
-  marks taken first and the list last, a put that began and landed in between was listed, unmarked and in flight no
-  more, and its blob went under the register that named it (a store slow to list — an object store, pages of it —
+  every digest LISTED that nothing holds removed (`#remove`): A BATCH AT A TIME where the store removes many at once
+  (`removeMany`, optional in the contract — a bucket's DeleteObjects; `REMOVED_AT_ONCE`), one by one where it does not
+  — a request a blob was 3 s for 500 blobs 5 ms away. Three things hold one beside the marks, and the order is the
+  rule: marks taken first and the list last, a put that began and landed in between was listed, unmarked and in flight
+  no more, and its blob went under the register that named it (a store slow to list — an object store, pages of it —
   widens that). A put in flight is asked of `#pending` (a count per digest between the blob's put and the register's
-  landing) as each blob is REACHED, never once ahead of the loop; a put that ENDED while the sweep ran left its digest
-  in that sweep's marks (`#sweeps`: the scan had read its record already); and a removal is in flight under its digest
-  (`#removing`) until it is done, so a put of those very bytes waits for it and stores them anew — `#hold` adds itself
-  to `#pending` and looks at `#removing` with no await between the two, as the sweep looks at `#pending` and sets
-  `#removing`. A local put is ONE way a register lands; the marks covered it alone once, and a sweep took the blob
-  from under a register a peer had just pushed (the host had answered `have`, so nobody sent the bytes again). EVERY
-  other way is an op the storage announces — a peer's page, a snapshot's merge, a patch (`restore`, `applyPatches`, an
-  undo) — so while a sweep runs the plugin listens to `change` (`#heard`, syncom's own listener through LISTEN, on
-  only while `#sweeps` is not empty) and marks what each op names in every sweep under way (and remembers it as
-  `landed`: its published copy is not that sweep's to take back). And what a sync host is ANSWERING for is held as a
-  put is (`#hold` through the plugin's seam, `blobPut` from the record that names the digest to its answer —
-  src/sync/blobs/host.js `held`): a sweep that reaches the digest leaves it, and one that is removing it now is waited
-  for, so the host's probe then says the bytes are not here. Do not add a way for a register to land that neither
-  announces an op nor holds. What stays this instance's alone: the log is NOT marked (a register restored AFTER its
-  bytes were swept names bytes a peer may hold, else `ALX_ERR_BLOB_NOT_FOUND`), and a follower's put in flight is not
-  the leader's to see — said in the guide. A sealed record (`row.encrypted`) takes no attachment: `put` is
-  `ALX_ERR_ENCRYPTED` before the blob is stored — the store holds bytes the record's key does not cover. Nothing of a
-  blob is an op, and a peer's op never carries bytes.
+  landing) as each blob's BATCH is REACHED, never once ahead of the loop — and every digest of the batch is in
+  `#removing` from there, with no await between; a put that ENDED while the sweep ran left its digest in that sweep's
+  marks (`#sweeps`: the scan had read its record already); and a removal is in flight under its digest (`#removing`)
+  until it is done, so a put of those very bytes waits for it and stores them anew — `#hold` adds itself to `#pending`
+  and looks at `#removing` with no await between the two, as the sweep looks at `#pending` and sets `#removing`. A
+  local put is ONE way a register lands; the marks covered it alone once, and a sweep took the blob from under a
+  register a peer had just pushed (the host had answered `have`, so nobody sent the bytes again). EVERY other way is
+  an op the storage announces — a peer's page, a snapshot's merge, a patch (`restore`, `applyPatches`, an undo) — so
+  while a sweep runs the plugin listens to `change` (`#heard`, syncom's own listener through LISTEN, on only while
+  `#sweeps` is not empty) and marks what each op names in every sweep under way (and remembers it as `landed`: its
+  published copy is not that sweep's to take back). And what a sync host is ANSWERING for is held as a put is (`#hold`
+  through the plugin's seam, `blobPut` from the record that names the digest to its answer — src/sync/blobs/host.js
+  `held`): a sweep that reaches the digest leaves it, and one that is removing it now is waited for, so the host's
+  probe then says the bytes are not here. Do not add a way for a register to land that neither announces an op nor
+  holds. What stays this instance's alone: the log is NOT marked (a register restored AFTER its bytes were swept names
+  bytes a peer may hold, else `ALX_ERR_BLOB_NOT_FOUND`), and a follower's put in flight is not the leader's to see —
+  said in the guide. A sealed record (`row.encrypted`) takes no attachment: `put` is `ALX_ERR_ENCRYPTED` before the
+  blob is stored — the store holds bytes the record's key does not cover. Nothing of a blob is an op, and a peer's op
+  never carries bytes.
 - **Bytes are believed by digest alone, and a register only as far as it is one.** A node that reads a register whose
   bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { id, name })`, `syncom/blob { digest, id, name }`
   — a host serves a digest only where a live record in the peer's scopes names it, src/sync/blobs/host.js `blobNamed`;
@@ -168,12 +171,14 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   `publish`) — which is what makes the other three best-effort, and what serves a register that came any other way or
   changed its mark. A public `url()` is `{ url, expires: null, public: true }` and ignores `expires`; a blob the
   publishing store lacks has no copy (`publish` → null), and the link is asked of whoever signs, as before. `sweep()`
-  takes back every copy no LIVE register publishes AS WHAT THE COPY SAYS (a tag's copy keeps a blob, never a
-  publication; `copyKey(digest, variant)`: the public registers a page marked are gathered and their variants worked
-  out after it, the hash being async) — the copies listed before the records are read, as the blobs are; a copy laid
-  while it runs joins its set (`#showing`: the plugin's `#copy` adds it, and a host's `publicUrl` through the seam's
-  `shown(digest, variant)`, both as `copyUrl`'s `onCopy` — it answered a peer `public: true` for a copy the sweep
-  under way then took back) — and says `unpublished` only over a store that publishes. Until a sweep, an unpublished
-  attachment's URL is read by whoever has it: say so wherever `unpublish` is promised. A host whose UNIT alone names a
-  rule passes the same function to `sweep`, or its sweep takes back what that unit publishes (the next link lays it
-  again); under the node's rule there is nothing to pass.
+  takes back — BEFORE it removes a blob, and from the list it took: `removeMany` is the blobs alone, a sweep cut
+  between the two leaves a blob nobody names and never a copy that outlives its blob, and after the blobs each copy of
+  a removed blob was taken back twice — every copy no LIVE register publishes AS WHAT THE COPY SAYS (a tag's copy
+  keeps a blob, never a publication; `copyKey(digest, variant)`: the public registers a page marked are gathered and
+  their variants worked out after it, the hash being async) — the copies listed before the records are read, as the
+  blobs are; a copy laid while it runs joins its set (`#showing`: the plugin's `#copy` adds it, and a host's
+  `publicUrl` through the seam's `shown(digest, variant)`, both as `copyUrl`'s `onCopy` — it answered a peer `public:
+true` for a copy the sweep under way then took back) — and says `unpublished` only over a store that publishes.
+  Until a sweep, an unpublished attachment's URL is read by whoever has it: say so wherever `unpublish` is promised. A
+  host whose UNIT alone names a rule passes the same function to `sweep`, or its sweep takes back what that unit
+  publishes (the next link lays it again); under the node's rule there is nothing to pass.

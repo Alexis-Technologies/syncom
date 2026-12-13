@@ -239,6 +239,12 @@ export interface Blobs {
   put(digest: string, bytes: Uint8Array): Promise<void>;
   /** A digest that is not there is removed already. */
   remove(digest: string): Promise<void>;
+  /**
+   * Many blobs removed in as few asks as the keyspace has for it — a bucket takes a thousand keys a request — where
+   * it has a way: optional, and what a sweep calls where it is there. The blobs ALONE: a keyspace that keeps
+   * published copies takes a blob's with it in `remove`, never here (a sweep takes back the copies it listed).
+   */
+  removeMany?(digests: string[]): Promise<void>;
   /** How large one blob may be through `write`, in bytes. */
   readonly maxBytes?: number;
   /** The blob's bytes, or `null` where it is not there. */

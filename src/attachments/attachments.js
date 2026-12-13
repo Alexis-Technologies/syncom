@@ -53,6 +53,8 @@ const DEFAULT_LINK = 60;
 const DEFAULT_TYPE = 'application/octet-stream';
 // A sweep reads the live records this many at a time (one read of the engine each page).
 const SWEEP_PAGE = 500;
+// And removes this many blobs a batch, over a store that removes many at once (`removeMany`).
+const REMOVED_AT_ONCE = 1000;
 const TAGS_FILE = 'tags.json';
 // The copies a tag has not taken yet (src/versions/tags.js PENDING): records as they were, named by no tag yet.
 const PENDING_TAG = '.pending';
@@ -523,26 +525,11 @@ class Attachments {
       const digests = await this.#blobs.list();
       const copies = shown === null ? [] : await publication.list();
       await this.#mark(seam, tags, marked, shown);
-      let removed = 0;
-      for (let i = 0; i < digests.length; i++) {
-        const digest = digests[i];
-        if (marked.has(digest) || this.#pending.has(digest)) continue;
-        removed++;
-        if (dryRun) continue;
-        // In flight under its digest until it is done: a put of these bytes that begins meanwhile waits for it.
-        const removal = this.#blobs.remove(digest);
-        this.#removing.set(digest, removal);
-        try {
-          await removal;
-        } finally {
-          this.#removing.delete(digest);
-        }
-        took.removed++;
-        this.#logger.debug({ event: 'attachments.sweep.removed', digest });
-      }
-      for (const digest of this.#pending.keys()) marked.add(digest);
       // A copy no live register publishes any more — its blob, as what the copy says — is taken back: until here
-      // its URL was read by whoever had it.
+      // its URL was read by whoever had it. The copies go BEFORE the blobs, and from this list alone: a blob removed
+      // below takes no copy with it (`removeMany` is the blobs alone), and a sweep cut between the two leaves a
+      // blob nobody names — the next sweep's — never a copy that outlives its blob. (After the blobs, each copy of
+      // a removed blob was taken back twice: by the store's `remove`, then here.)
       let unpublished = 0;
       for (let i = 0; i < copies.length; i++) {
         const { digest, variant } = copies[i];
@@ -555,6 +542,8 @@ class Attachments {
         took.unpublished++;
         this.#logger.debug({ event: 'attachments.sweep.unpublished', digest, variant });
       }
+      const removed = await this.#remove(digests, marked, took, dryRun);
+      for (const digest of this.#pending.keys()) marked.add(digest);
       const result = { blobs: digests.length, marked: marked.size, removed, pending: this.#pending.size };
       // Counted only where the store publishes: a store that does not has no copy to speak of.
       if (shown !== null) result.unpublished = unpublished;
@@ -577,6 +566,37 @@ class Attachments {
       }
       if (shown !== null) this.#showing.delete(shown.copies);
     }
+  }
+
+  // The blobs of `digests` that nothing holds, removed — or counted, in a dry run: answers how many. Where the store
+  // removes many at once (`removeMany`: a bucket takes a thousand keys a request) they go a batch at a time, else
+  // one by one. A blob is asked of the marks and of the puts in flight as its batch is REACHED, never ahead of the
+  // loop, and is in flight under its digest (`#removing`) from there to the end of its batch's removal with no
+  // await between the two: a put of those very bytes that begins meanwhile waits for it and stores them anew.
+  async #remove(digests, marked, took, dryRun) {
+    const hasMany = typeof this.#blobs.removeMany === 'function';
+    const size = hasMany ? REMOVED_AT_ONCE : 1;
+    let removed = 0;
+    for (let from = 0; from < digests.length; from += size) {
+      const batch = [];
+      for (let i = from; i < digests.length && i < from + size; i++) {
+        if (!marked.has(digests[i]) && !this.#pending.has(digests[i])) batch.push(digests[i]);
+      }
+      removed += batch.length;
+      if (dryRun || batch.length === 0) continue;
+      const removal = hasMany ? this.#blobs.removeMany(batch) : this.#blobs.remove(batch[0]);
+      for (let i = 0; i < batch.length; i++) this.#removing.set(batch[i], removal);
+      try {
+        await removal;
+      } finally {
+        for (let i = 0; i < batch.length; i++) this.#removing.delete(batch[i]);
+      }
+      took.removed += batch.length;
+      for (let i = 0; i < batch.length; i++) {
+        this.#logger.debug({ event: 'attachments.sweep.removed', digest: batch[i] });
+      }
+    }
+    return removed;
   }
 
   #ruleFailed(id, name, digest, error) {

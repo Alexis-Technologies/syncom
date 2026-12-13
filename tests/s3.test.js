@@ -213,6 +213,7 @@ describe('the blobs store over S3', () => {
       'GetObjectCommand',
       'HeadObjectCommand',
       'DeleteObjectCommand',
+      'DeleteObjectsCommand',
       'ListObjectsV2Command',
       'CreateMultipartUploadCommand',
       'UploadPartCommand',
@@ -227,7 +228,7 @@ describe('the blobs store over S3', () => {
         message: new RegExp(`sdk\\.${name} must be a command class`),
       });
     }
-    // The eleven classes are all a store asks of the sdk.
+    // The twelve classes are all a store asks of the sdk.
     const picked = Object.fromEntries(classes.map((name) => [name, sdk[name]]));
     assert.strictEqual(s3Blobs({ ...base, sdk: picked }).name, 's3');
     // How a stream is taken, held to what S3 takes: a part 5 MiB at least, a blob 5 GiB at most.
@@ -280,11 +281,16 @@ describe('the blobs store over S3', () => {
       fake.sent.map((call) => call.input.ContinuationToken),
       [undefined, `blobs/paged/${digests[2]}`, `blobs/paged/${digests[5]}`],
     );
-    // remove(path) walks the same pages and removes them eight at a time.
+    // remove(path) walks the same pages and removes what they list in one request: a thousand keys a DeleteObjects,
+    // where it was a request a key.
     fake.sent.length = 0;
     await store.remove('paged');
     assert.strictEqual(fake.objects().size, 0);
-    assert.strictEqual(fake.sent.filter((call) => call.command === 'DeleteObjectCommand').length, 8);
+    const removals = fake.sent.filter((call) => call.command.startsWith('DeleteObject'));
+    assert.deepStrictEqual(
+      removals.map((call) => [call.command, call.input.Delete.Objects.length, call.input.Delete.Quiet]),
+      [['DeleteObjectsCommand', 8, true]],
+    );
     // A truncated page with no token, an empty one, or the token it was asked with: a failure, never a loop.
     for (const token of [undefined, '', 'same']) {
       const broken = fresh();
@@ -375,12 +381,65 @@ describe('the blobs store over S3', () => {
     // A command the fake does not know is told so, like any refusal.
     fake.fail(null);
     await assert.rejects(() => fake.client.send(new fake.sdk.GetBucketLocationCommand({})), { name: 'NotImplemented' });
-    // One removal of several that fails fails remove(path).
+    // One key of several that the service does not remove fails remove(path): the request went, the key did not —
+    // told with the key and the service's word for it. A request that fails whole names what it was asked under.
     for (const digest of [A, B]) await blobs.put(digest, new Uint8Array([1]));
-    fake.fail((command, input) =>
-      command === 'DeleteObjectCommand' && input.Key.endsWith(B) ? serviceError('AccessDenied', 403) : null,
+    fake.refuse(`blobs/errors/${B}`);
+    await assert.rejects(() => store.remove('errors'), {
+      ...FAILED,
+      operation: 'remove',
+      key: `blobs/errors/${B}`,
+      reason: 'AccessDenied',
+    });
+    assert.deepStrictEqual(await blobs.list(), [B], 'the key beside it went');
+    fake.refuse();
+    fake.fail((command) => (command === 'DeleteObjectsCommand' ? serviceError('SlowDown', 503) : null));
+    await assert.rejects(() => store.remove('errors'), {
+      ...FAILED,
+      operation: 'remove',
+      key: 'blobs/errors/',
+      reason: 'SlowDown',
+      retry: true,
+    });
+    fake.fail(null);
+  });
+
+  it('should remove many blobs in as few requests as the service takes — a thousand keys each — and the blobs alone', async () => {
+    const { fake, store } = fresh({ pageSize: 1000 });
+    const blobs = await store.open('many');
+    assert.strictEqual(typeof blobs.removeMany, 'function');
+    // Laid straight into the bucket: 2100 objects of the keyspace, and one of another path beside them.
+    const digests = [];
+    for (let i = 0; i < 2100; i++) digests.push(i.toString(16).padStart(64, '0'));
+    for (const digest of digests) fake.objects().set(`blobs/many/${digest}`, { bytes: new Uint8Array(1), input: {} });
+    await (await store.open('other')).put(A, new Uint8Array([1]));
+    fake.sent.length = 0;
+    await blobs.removeMany(digests.slice(0, 2050));
+    assert.deepStrictEqual(
+      fake.sent.map((call) => [call.command, call.input.Delete.Objects.length]),
+      [
+        ['DeleteObjectsCommand', 1000],
+        ['DeleteObjectsCommand', 1000],
+        ['DeleteObjectsCommand', 50],
+      ],
     );
-    await assert.rejects(() => store.remove('errors'), { ...FAILED, operation: 'remove', key: `blobs/errors/${B}` });
+    assert.deepStrictEqual(await blobs.list(), digests.slice(2050));
+    assert.strictEqual(await (await store.open('other')).has(A), true);
+    // None named: nothing asked. One that is not there: no failure, as for a removal of one.
+    fake.sent.length = 0;
+    await blobs.removeMany([]);
+    assert.strictEqual(fake.sent.length, 0);
+    await blobs.removeMany([digests[0], digests[2050]]);
+    assert.deepStrictEqual(await blobs.list(), digests.slice(2051));
+    // A key the service does not remove fails the call, with its name.
+    fake.refuse(`blobs/many/${digests[2060]}`);
+    await assert.rejects(blobs.removeMany(digests.slice(2051, 2070)), {
+      ...FAILED,
+      operation: 'remove',
+      key: `blobs/many/${digests[2060]}`,
+      reason: 'AccessDenied',
+    });
+    fake.refuse();
   });
 
   it('should leave a peer’s upload to be sent again when the hub’s bucket refuses the write: a failure of the store is no refusal of the bytes', async (t2) => {

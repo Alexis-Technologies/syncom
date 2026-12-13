@@ -74,6 +74,7 @@ const createFakeS3 = (options = {}) => {
   // body that is neither is a connection still held: `opened - ended - released`.
   const bodies = { opened: 0, ended: 0, released: 0 };
   let failure = null;
+  const refused = new Set();
   let held2 = null;
   let announced = null;
   let hidden = [];
@@ -91,6 +92,7 @@ const createFakeS3 = (options = {}) => {
   class GetObjectCommand extends Command {}
   class HeadObjectCommand extends Command {}
   class DeleteObjectCommand extends Command {}
+  class DeleteObjectsCommand extends Command {}
   class ListObjectsV2Command extends Command {}
   class CreateMultipartUploadCommand extends Command {}
   class UploadPartCommand extends Command {}
@@ -195,6 +197,22 @@ const createFakeS3 = (options = {}) => {
     DeleteObjectCommand({ Bucket, Key }) {
       objectsOf(Bucket).delete(Key);
       return {};
+    },
+    // A thousand keys a request, as the service takes them; a key `refuse(key)` named is answered as an error of
+    // its own beside the keys that went — the request itself succeeds.
+    DeleteObjectsCommand({ Bucket, Delete }) {
+      const asked = Delete?.Objects;
+      if (!Array.isArray(asked) || asked.length === 0 || asked.length > 1000) throw serviceError('MalformedXML', 400);
+      const objects = objectsOf(Bucket);
+      const answer = { Deleted: [], Errors: [] };
+      for (const { Key } of asked) {
+        if (refused.has(Key)) answer.Errors.push({ Key, Code: 'AccessDenied', Message: 'Access Denied' });
+        else {
+          objects.delete(Key);
+          if (Delete.Quiet !== true) answer.Deleted.push({ Key });
+        }
+      }
+      return answer;
     },
     ListObjectsV2Command({ Bucket, Prefix = '', ContinuationToken }) {
       const keys = [...objectsOf(Bucket).keys()].filter((key) => key.startsWith(Prefix)).sort();
@@ -404,6 +422,7 @@ const createFakeS3 = (options = {}) => {
       GetObjectCommand,
       HeadObjectCommand,
       DeleteObjectCommand,
+      DeleteObjectsCommand,
       ListObjectsV2Command,
       CreateMultipartUploadCommand,
       UploadPartCommand,
@@ -429,6 +448,11 @@ const createFakeS3 = (options = {}) => {
     /** The fields a GetObject's answer leaves out, as a browser does of a header it was not shown. */
     hide(...names) {
       hidden = names;
+    },
+    /** The keys a DeleteObjects answers an error of their own for (`AccessDenied`), the rest of its keys going. */
+    refuse(...keys) {
+      refused.clear();
+      for (const key of keys) refused.add(key);
     },
     /** `rule(command, input)` answers an error to throw for that command, or nothing; null takes the rule away. */
     fail(rule) {
