@@ -599,8 +599,8 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     assert.deepStrictEqual((await successor.get(id))[FIELD], { 'f.bin': entry });
     assert.strictEqual(await successor[DB].blobs.has(entry.digest), false);
     // Gone from what waits: another push, the feed's lull and a reconnect ask nothing more.
-    const queued = await dialer[DB].kv.get('', 'uploads.json');
-    assert.deepStrictEqual(JSON.parse(queued), { v: 1, nodes: {} });
+    await dialer.sync.awaitInSync();
+    assert.deepStrictEqual(await dialer[DB].kv.list('uploads'), []);
     await dialer.update(id, { n: 1 });
     await waitUntil(async () => (await successor.get(id)).n === 1, { timeout: 10_000 });
     await dialer.sync.awaitInSync();

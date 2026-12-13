@@ -503,8 +503,9 @@ a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](.
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
 `revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
-[revoke](#the-revoke-event)), `uploads.json` `{ v: 1, nodes: { "<url>": [["<digest>", "<id>", "<name>"], …] } }` (the
-attachments each dialed node still waits for the bytes of, oldest first — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
+[revoke](#the-revoke-event)), `uploads/<digest>.<node>` `{ v: 1, url, id, name, at }` (an attachment a dialed node still
+waits for the bytes of, a key each: `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the
+order noted — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
 `connector/<name>` `{ pull, pushed, known: { "<id>": "<22 base64url characters of the SHA-256>" | null }, refused: ["<id>"] }`
 (a connector's checkpoint: the backend's position, this node's log position pushed through, the backend's state per
 record as a digest, the ids whose state the database refused to land — [connectors](../guide/connectors)), `moved.json` `{ to: { path, engine }, at }` (a
@@ -805,11 +806,11 @@ writer has landed them — and at the next push or hello. The wait is the host's
 the bytes taken or the 404, so nothing is asked for ever. An op pushed again (a host whose vector lacks it) is noted
 again.
 
-What waits is saved, so a restart takes it up: `uploads.json` of the root kv namespace holds, per dialed node, the
-`[digest, id, name]` of every entry in the order noted. It is written when an entry is noted and when one goes — its
-bytes went up, the host refused them for good, the bound let it go, its node was removed — one write in flight and
-the next after it, never awaited by the push; a write that fails is logged (`sync.uploads.failed`) and a file that
-does not read is read as none (`sync.uploads.unreadable`). The first hello after an open uploads what the file
+What waits is saved, so a restart takes it up, and there is no bound on it: the `uploads` kv namespace holds a key
+for every entry — `<digest>.<node>` → `{ v: 1, url, id, name, at }` — written once when the entry is noted and
+removed once when it goes: its bytes went up, the host refused them for good, its node was removed. The writes run
+one after another, never awaited by the push; one that fails is logged (`sync.uploads.failed`), and an entry that
+does not read is said and passed (`sync.uploads.unreadable`). The first hello after an open uploads what the file
 holds behind its push, empty or not: no new write is needed, and an entry refused for good is never asked again.
 Whether this node holds the bytes is not stored; the blobs store says it at the first upload after an open. A crash
 between a push's answer and the write of its entries loses those entries.

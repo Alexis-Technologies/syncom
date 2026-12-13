@@ -547,10 +547,16 @@ describe('Attachments', () => {
     assert.strictEqual(failed.retry, false, 'a refusal is final');
   });
 
-  // What a node still has to upload, as the root kv holds it (src/sync/blobs/uploads.js).
+  // What a node still has to upload, as the `uploads` namespace holds it (src/sync/blobs/uploads.js: a key an
+  // entry): by node, each `[digest, id, name]`, in the order noted.
   const queued = async (db) => {
-    const text = await db[DB].kv.get('', 'uploads.json');
-    return text === null ? null : JSON.parse(text);
+    const keys = await db[DB].kv.list('uploads');
+    const rows = [];
+    for (const key of keys) rows.push({ key, ...JSON.parse(await db[DB].kv.get('uploads', key)) });
+    rows.sort((a, b) => a.at - b.at);
+    const nodes = {};
+    for (const row of rows) (nodes[row.url] ??= []).push([row.key.slice(0, 64), row.id, row.name]);
+    return { v: 1, nodes };
   };
 
   it('should keep what waits to go up across a restart: a dialer closed before its bytes went up uploads them at the next hello, with no new write', async (t2) => {
@@ -602,7 +608,7 @@ describe('Attachments', () => {
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false);
   });
 
-  it('should not ask again after a restart for an upload refused for good; one whose record names it no more is refused once (404) and gone; the queue keeps 1024 entries a node, the oldest let go, and a node removed takes its entries', async (t2) => {
+  it('should not ask again after a restart for an upload refused for good; one whose record names it no more is refused once (404) and gone; the queue keeps every entry, the oldest first, and a node removed takes its entries', async (t2) => {
     const { MemoryLink } = require('./utils/memory-link.js');
     const strict = await createStorage(t2, 'S');
     const unit = strict.sync.unit({ access: 'public', limits: { bytesPerBlob: 10 } });
@@ -657,8 +663,9 @@ describe('Attachments', () => {
     );
     await waitUntil(async () => (await queued(unnamed)).nodes['mem://S'] === undefined);
     await unnamed.close();
-    // The bound: 1030 registers whose bytes this node lacks (written by hand, as a relay holds them) leave the
-    // newest 1024 waiting — in memory and on disk — and nothing is asked of the host for them.
+    // No bound: 1500 registers whose bytes this node lacks (written by hand, as a relay holds them) all wait — in
+    // memory and on disk, the oldest first — and nothing is asked of the host for them. (Past 1024 the oldest was
+    // let go without a word once, and its bytes never went up.)
     const digestOf = (n) => n.toString(16).padStart(64, '0');
     const relay = await open();
     await relay.sync.start();
@@ -666,19 +673,20 @@ describe('Attachments', () => {
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false, 'nor after another restart');
     const many = await relay.insert({ title: 'many' });
     const delta = {};
-    for (let i = 0; i < 1030; i++) delta[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
+    for (let i = 0; i < 1500; i++) delta[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
     await relay.update(many, delta);
     await relay.sync.awaitInSync();
-    await waitUntil(async () => (await queued(relay))?.nodes['mem://S']?.length === 1024);
+    await waitUntil(async () => (await queued(relay))?.nodes['mem://S']?.length === 1500);
     const kept = (await queued(relay)).nodes['mem://S'];
-    assert.deepStrictEqual(kept[0], [digestOf(6), many, 'f6'], 'the six oldest were let go');
-    assert.deepStrictEqual(kept[1023], [digestOf(1029), many, 'f1029']);
+    assert.deepStrictEqual(kept[0], [digestOf(0), many, 'f0'], 'the oldest is kept, and is the first');
+    assert.deepStrictEqual(kept[1499], [digestOf(1499), many, 'f1499']);
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false, 'bytes this node lacks are not offered');
     await relay.close();
     const third = await open();
     await third.sync.start();
     await third.sync.awaitInitialReplication();
-    assert.strictEqual((await queued(third)).nodes['mem://S'].length, 1024, 'the bound holds across a restart');
+    const reread = (await queued(third)).nodes['mem://S'];
+    assert.deepStrictEqual([reread.length, reread[0][2], reread[1499][2]], [1500, 'f0', 'f1499'], 'across a restart');
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false);
     // The bytes of one of them come by another way (a local put of the same bytes): named again, it is looked
     // at again and goes up.
@@ -695,8 +703,68 @@ describe('Attachments', () => {
     await waitUntil(async () => (await queued(third)).nodes['mem://S'] === undefined);
   });
 
-  it('should say so of an uploads.json that does not read and read it as none, leaving out a row that is none; a save that fails is logged and fails neither the push nor the upload', async (t2) => {
+  it('should send up every attachment made offline, however many, at one small write of the queue an entry', async (t2) => {
     const { MemoryLink } = require('./utils/memory-link.js');
+    const host = await createStorage(t2, 'H');
+    const unit = host.sync.unit({ access: 'public' });
+    // An engine that counts what the queue writes: the `uploads` namespace, a key an entry.
+    const plain = syncom.memoryEngine();
+    const written = { puts: 0, removes: 0, bytes: 0, largest: 0 };
+    const counting = Object.freeze({
+      name: 'counting',
+      capabilities: plain.capabilities,
+      open: async (path, options) => {
+        const db = await plain.open(path, options);
+        const put = (ns, key, value, hints) => {
+          if (ns === 'uploads') {
+            written.puts++;
+            written.bytes += value.length;
+            written.largest = Math.max(written.largest, value.length);
+          }
+          return db.kv.put(ns, key, value, hints);
+        };
+        const remove = (ns, key) => {
+          if (ns === 'uploads') written.removes++;
+          return db.kv.remove(ns, key);
+        };
+        return Object.freeze({ ...db, kv: { ...db.kv, put, remove } });
+      },
+      remove: (path) => plain.remove(path),
+    });
+    const told = [];
+    const dialer = await createStorage(t2, 'D', {
+      engine: counting,
+      sync: { connect: () => new MemoryLink(unit), autoStart: false },
+    });
+    dialer.sync.on('error', (error) => told.push(error.code));
+    await dialer.sync.addNode({ url: 'mem://H' });
+    // Three thousand attachments made before the node ever dialed: past 1024 the oldest was let go without a word
+    // once — 1976 of these never reached the host, with nothing pending and nothing said.
+    const COUNT = 3000;
+    const id = await dialer.insert({ title: 'made offline' });
+    const delta = {};
+    for (let i = 0; i < COUNT; i++) {
+      const bytes = bytesOf(`attachment ${i}`);
+      const digest = await hashBytes(bytes);
+      await dialer[DB].blobs.put(digest, bytes);
+      delta[`${FIELD}/f${i}`] = { digest, type: 'text/plain', length: bytes.length };
+    }
+    await dialer.update(id, delta);
+    await dialer.sync.start();
+    await waitUntil(async () => (await host[DB].blobs.list()).length === COUNT, { timeout: 60_000 });
+    await waitUntil(async () => (await dialer[DB].kv.list('uploads')).length === 0, { timeout: 60_000 });
+    assert.deepStrictEqual(told, []);
+    assert.strictEqual(await host.attachments.has(id, 'f0'), true, 'the oldest among them');
+    // One write an entry when it is noted and one removal when it went — never the whole queue again: the bytes
+    // written grow with the entries, where one file of them all cost 53.6 MiB for a thousand.
+    assert.deepStrictEqual([written.puts, written.removes], [COUNT, COUNT]);
+    assert.ok(written.largest < 300, `${written.largest} bytes an entry`);
+    assert.ok(written.bytes < COUNT * 300, `${written.bytes} bytes for ${COUNT} entries`);
+  });
+
+  it('should say so of an entry of the queue that does not read and pass it, taking up the ones that do; a write that fails is logged and fails neither the push nor the upload', async (t2) => {
+    const { MemoryLink } = require('./utils/memory-link.js');
+    const { hashText } = require('../src/crypto/digest.js');
     const host = await createStorage(t2, 'H');
     const unit = host.sync.unit({ access: 'public' });
     const warnings = [];
@@ -715,44 +783,56 @@ describe('Attachments', () => {
     await first.sync.awaitInSync();
     await first[DB].blobs.put(digest, bytes);
     await first.close();
-    // The file as a hand or another build could leave it: one row that is one, the rest none.
+    // The namespace as a hand or another build could leave it: one entry that is one, the rest none — a text that
+    // does not read, another version, a row with a field that is none, a row under another node's key, a node that
+    // is registered no more.
     const raw = await engine.open(`${t2.name}/A`, { logger });
-    const write = (value) => raw.kv.put('', 'uploads.json', typeof value === 'string' ? value : JSON.stringify(value));
-    const rows = [[digest, id, 'f'], ['no digest', id, 'f'], 'no row', ['a'.repeat(64), 7, 'f'], [digest, id]];
-    await write({ v: 1, nodes: { 'mem://H': rows, 'mem://gone': [[digest, id, 'f']], 'mem://bad': 'no list' } });
+    const keyOf = (url, of) => `${of}.${hashText(url).slice(0, 20).toLowerCase()}`;
+    const row = (url, fields = {}) => JSON.stringify({ v: 1, url, id, name: 'f', at: 1, ...fields });
+    const stray = 'b'.repeat(64);
+    await raw.kv.put('uploads', keyOf('mem://H', digest), row('mem://H'));
+    await raw.kv.put('uploads', keyOf('mem://H', 'c'.repeat(64)), '{nope');
+    await raw.kv.put('uploads', keyOf('mem://H', 'd'.repeat(64)), row('mem://H', { v: 2 }));
+    await raw.kv.put('uploads', keyOf('mem://H', 'e'.repeat(64)), row('mem://H', { id: 7 }));
+    await raw.kv.put('uploads', keyOf('mem://H', 'f'.repeat(64)), row('mem://H', { at: 0 }));
+    await raw.kv.put('uploads', keyOf('mem://elsewhere', stray), row('mem://H'));
+    await raw.kv.put('uploads', keyOf('mem://gone', stray), row('mem://gone'));
+    await raw.close();
+    warnings.length = 0;
     const second = await createStorage(t2, 'A', { sync, logger });
     await second.sync.start();
     await waitUntil(() => host[DB].blobs.has(digest));
     assert.deepStrictEqual(
       dial.calls.filter((method) => method === 'syncom/blobPut'),
       ['syncom/blobPut', 'syncom/blobPut'],
-      'the one row that is one went up',
+      'the one entry that is one went up',
     );
-    await waitUntil(async () => (await queued(second)).nodes['mem://H'] === undefined);
-    assert.deepStrictEqual(await queued(second), { v: 1, nodes: {} }, 'a node that is not registered keeps none');
+    // Said, each by its key: what does not parse, and a row that is none. Another version is another build's.
+    const unreadable = warnings.filter((event) => event.event === 'sync.uploads.unreadable').map((event) => event.key);
+    assert.deepStrictEqual(
+      unreadable.sort(),
+      [
+        keyOf('mem://H', 'c'.repeat(64)),
+        keyOf('mem://H', 'e'.repeat(64)),
+        keyOf('mem://H', 'f'.repeat(64)),
+        keyOf('mem://elsewhere', stray),
+      ].sort(),
+    );
+    // What went up is gone from the disk, and so is the entry of a node that is registered no more; what did not
+    // read is left where it is.
+    await waitUntil(async () => (await second[DB].kv.list('uploads')).length === 5);
+    assert.strictEqual(await second[DB].kv.has('uploads', keyOf('mem://H', digest)), false);
+    assert.strictEqual(await second[DB].kv.has('uploads', keyOf('mem://gone', stray)), false);
     await second.close();
-    // A text that does not read, another version, no nodes: said where it does not parse, read as none.
-    for (const value of ['{nope', { v: 2, nodes: { 'mem://H': [[digest, id, 'f']] } }, { v: 1, nodes: [] }, 'null']) {
-      await write(value);
-      warnings.length = 0;
-      const opened = await createStorage(t2, 'A', { sync, logger });
-      const unreadable = warnings.filter((event) => event.event === 'sync.uploads.unreadable').length;
-      assert.strictEqual(unreadable, value === '{nope' ? 1 : 0);
-      await opened.sync.start();
-      await opened.sync.awaitInitialReplication();
-      assert.strictEqual(dial.calls.includes('syncom/blobPut'), false, 'nothing waits');
-      await opened.close();
-    }
-    await raw.close();
     // A medium that refuses the file: logged, and the push and the upload go on without it.
     const plain = syncom.memoryEngine();
     const refusing = Object.freeze({
-      name: 'no-uploads-file',
+      name: 'no-uploads',
       capabilities: plain.capabilities,
       open: async (path, options) => {
         const db = await plain.open(path, options);
         const put = (ns, key, value, hints) =>
-          key === 'uploads.json' ? Promise.reject(new Error('disk full')) : db.kv.put(ns, key, value, hints);
+          ns === 'uploads' ? Promise.reject(new Error('disk full')) : db.kv.put(ns, key, value, hints);
         return Object.freeze({ ...db, kv: { ...db.kv, put } });
       },
       remove: (path) => plain.remove(path),
@@ -883,7 +963,10 @@ describe('Attachments', () => {
     }
     await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f', size: 1 }), unnamed);
     await assert.rejects(probe.call('syncom/blobPut', named), unnamed);
-    // And bounded: of 1030 registers one node pushed in a page, the follower waits for the newest 1024.
+    // And bounded: of 1030 registers one node pushed in a page, the follower remembers the newest 1024 — and what it
+    // let go it FORGOT, never refused. A dialer's queue has no bound, so it asks for the six too: "not named" is
+    // final there, and the bytes of a register the writer was about to land would never go up. Every miss of that
+    // node is "not yet" for as long as what was forgotten may be on its way; another node's is the one 404 still.
     const bulk = new MemoryLink(units.get('F'));
     await bulk.call('syncom/hello', { node: 'bulk', version: 1 });
     const digestOf = (n) => n.toString(16).padStart(64, '0');
@@ -891,9 +974,16 @@ describe('Attachments', () => {
     for (let i = 0; i < 1030; i++) many[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
     await bulk.call('syncom/push', { ops: packOps([{ ...op(1, 'p3', many), origin: 'bulk' }]) });
     const one = (n) => bulk.call('syncom/blobPut', { digest: digestOf(n), id: 'p3', name: `f${n}`, size: 1 });
-    await assert.rejects(one(5), unnamed);
+    await assert.rejects(one(5), notYet, 'forgotten, not refused');
     await assert.rejects(one(6), notYet);
     await assert.rejects(one(1029), notYet);
+    await assert.rejects(other.call('syncom/blobPut', { digest: digestOf(5), id: 'p3', name: 'f5', size: 1 }), unnamed);
+    Date.now = () => now() + 31_000;
+    try {
+      await assert.rejects(one(5), unnamed, 'past its time, a register the writer did not land is not named');
+    } finally {
+      Date.now = now;
+    }
     // A, behind the same follower: its upload waits without a word, and goes up once the writer is back — at the
     // lull of the feed after its own ops passed, with no new write.
     const calls = (method) => link.calls.filter((called) => called === method).length;

@@ -2,26 +2,38 @@
 
 // The attachments a dialed node waits for the bytes of, on disk. A push names them — every `_attachments/<name>`
 // register a page the host took sets — and the bytes follow it (src/sync/blobs/transfers.js `#upload`); what has not gone
-// up yet is kept here per node, by digest (the record and the name that named it), `MAX_UPLOADS` a node, the oldest
-// let go, and saved as `uploads.json` of the root kv namespace:
+// up yet is kept here per node, by digest (the record and the name that named it), each a key of its own in the
+// `uploads` kv namespace:
 //
-//   { "v": 1, "nodes": { "<url>": [["<digest>", "<id>", "<name>"], …] } }     each list oldest first
+//   uploads/<digest>.<node>     { "v": 1, "url": "<url>", "id": "<id>", "name": "<name>", "at": <n> }
 //
-// so a restart takes them up again at the next hello, where memory alone forgot them and the host kept a register
-// naming bytes it would never get. Saved when an entry is noted and when one goes — uploaded, refused for good, let
-// go past the bound, its node removed — coalesced: one save in flight, the next after it. A save is never awaited
-// by a push, and one that fails is logged (`sync.uploads.failed`), never thrown. `waiting` — this node lacks the
-// bytes — is not stored: the blobs store says it again at the first upload after an open. A file of its own, not a
-// field of the node's registry entry (src/sync/registry.js): that one is rewritten at every page received, and a
-// relay may hold a thousand of these for long. Requires blobs/door.js only.
+// `<node>` 20 characters of the SHA-256 of the node's url — a key names one entry of one node — and `at` its place
+// in the order noted. So a restart takes them up again at the next hello, where memory alone forgot them and the
+// host kept a register naming bytes it would never get.
+//
+// NO BOUND, and a key an entry (the owner's decision of 2026-12-13). There was one file of them all and 1024 a node:
+// past it the oldest was let go without a word — no event, no line, never noted again — so of 1500 attachments made
+// offline 476 never reached the host, with `pending: 0`; and the file was written whole at every note and every
+// settle, O(n²) bytes (53.6 MiB of writes for a thousand entries). A key is written ONCE, when its entry is noted,
+// and removed ONCE, when the entry goes — uploaded, refused for good, its node removed: n entries are n small
+// writes. The writes run one after another on the queue's own chain (a put and the removal of its key never
+// cross), never awaited by a push, and one that fails is logged (`sync.uploads.failed`), never thrown. `waiting` —
+// this node lacks the bytes — and `parked` are not stored: the blobs store and the link say them again at the
+// first upload after an open. A namespace of its own, not a field of the node's registry entry
+// (src/sync/registry.js): that one is rewritten at every page received, and a relay may hold thousands of these for
+// long. Requires blobs/door.js and crypto/digest.js only.
 
 const { isDigest } = require('../../blobs/door.js');
+const { hashText } = require('../../crypto/digest.js');
 
-const UPLOADS_FILE = 'uploads.json';
+const NAMESPACE = 'uploads';
 const UPLOADS_VERSION = 1;
-// The attachments a node waits for the bytes of beyond this: the oldest let go — a reader of them fetches them
-// from a peer that holds them.
-const MAX_UPLOADS = 1024;
+const DIGEST_LENGTH = 64;
+const NODE_KEY = 20;
+// The key of the entry a node waits for a digest by: lower case — a key is a file's name on a file system that
+// folds case.
+const keyOf = (url, digest) => `${digest}.${hashText(url).slice(0, NODE_KEY).toLowerCase()}`;
+const byOrder = (a, b) => a.at - b.at;
 
 class UploadQueue {
   #kv;
@@ -30,8 +42,10 @@ class UploadQueue {
   // By node url: a Map digest → `{ id, name, waiting, parked }`, in the order noted. `parked`: the bytes cannot
   // go over the peer's link as it is (too large for a message, and no stream) — passed over until its next hello.
   #nodes = new Map();
+  // The writes of the keys, one after another.
   #saving = Promise.resolve();
-  #isQueued = false;
+  // The place of the next entry in the order noted.
+  #next = 1;
 
   /** `kv` the database's; `frozen()` says whether nothing may be written (a database that turned read-only). */
   constructor(kv, logger, frozen) {
@@ -40,36 +54,52 @@ class UploadQueue {
     this.#frozen = frozen;
   }
 
+  // The entry under `key` as `{ url, digest, id, name, at }`, or null: a text that does not read, a row that is
+  // none, one that lies under another's key — said (`sync.uploads.unreadable`) and left where it is.
+  async #read(key) {
+    let row = null;
+    try {
+      const text = await this.#kv.get(NAMESPACE, key);
+      if (text !== null) row = JSON.parse(text);
+    } catch (error) {
+      this.#logger.warn({ event: 'sync.uploads.unreadable', key, err: error });
+      return null;
+    }
+    if (row === null || typeof row !== 'object' || row.v !== UPLOADS_VERSION) return null;
+    const { url, id, name, at } = row;
+    const digest = key.slice(0, DIGEST_LENGTH);
+    const isRow = typeof url === 'string' && typeof id === 'string' && typeof name === 'string';
+    if (!isRow || !Number.isSafeInteger(at) || at < 1 || !isDigest(digest) || keyOf(url, digest) !== key) {
+      this.#logger.warn({ event: 'sync.uploads.unreadable', key, err: null });
+      return null;
+    }
+    return { url, digest, id, name, at };
+  }
+
   /**
-   * What the root kv holds, read: the entries of every node `held(url)` still registers. A text that does not read
-   * is said (`sync.uploads.unreadable`) and read as none; a row that is no `[digest, id, name]` is left out.
+   * What the namespace holds, read: the entries of every node `held(url)` still registers, in the order noted. An
+   * entry of a node that is registered no more is removed.
    */
   async load(held) {
-    let parsed = null;
+    let keys = [];
     try {
-      const text = await this.#kv.get('', UPLOADS_FILE);
-      if (text !== null) parsed = JSON.parse(text);
+      keys = await this.#kv.list(NAMESPACE);
     } catch (error) {
-      this.#logger.warn({ event: 'sync.uploads.unreadable', err: error });
+      this.#logger.warn({ event: 'sync.uploads.unreadable', key: null, err: error });
+      return;
     }
-    if (parsed === null || typeof parsed !== 'object' || parsed.v !== UPLOADS_VERSION) return;
-    const { nodes } = parsed;
-    if (nodes === null || typeof nodes !== 'object' || Array.isArray(nodes)) return;
-    const urls = Object.keys(nodes);
-    for (let i = 0; i < urls.length; i++) {
-      const rows = nodes[urls[i]];
-      if (!held(urls[i]) || !Array.isArray(rows)) continue;
-      const queue = this.of(urls[i]);
-      for (let j = 0; j < rows.length; j++) {
-        const row = rows[j];
-        if (!Array.isArray(row)) continue;
-        const digest = row[0];
-        const id = row[1];
-        const name = row[2];
-        if (!isDigest(digest) || typeof id !== 'string' || typeof name !== 'string') continue;
-        queue.set(digest, { id, name, waiting: false, parked: false });
-        if (queue.size > MAX_UPLOADS) queue.delete(queue.keys().next().value);
-      }
+    const rows = [];
+    for (let i = 0; i < keys.length; i++) {
+      const row = await this.#read(keys[i]);
+      if (row === null) continue;
+      if (held(row.url)) rows.push(row);
+      else this.#erase(keys[i]);
+    }
+    rows.sort(byOrder);
+    for (let i = 0; i < rows.length; i++) {
+      const { url, digest, id, name, at } = rows[i];
+      this.of(url).set(digest, { id, name, waiting: false, parked: false });
+      if (at >= this.#next) this.#next = at + 1;
     }
   }
 
@@ -92,15 +122,15 @@ class UploadQueue {
       return;
     }
     queue.set(digest, { id, name, waiting: false, parked: false });
-    if (queue.size > MAX_UPLOADS) queue.delete(queue.keys().next().value);
-    this.#save();
+    const text = JSON.stringify({ v: UPLOADS_VERSION, url, id, name, at: this.#next++ });
+    this.#chain(() => this.#kv.put(NAMESPACE, keyOf(url, digest), text, { atomic: true }));
   }
 
   /** An entry gone: its bytes went up, or the host refused them for good. */
   settle(url, digest) {
     const queue = this.#nodes.get(url);
     if (queue === undefined || !queue.delete(digest)) return;
-    this.#save();
+    this.#erase(keyOf(url, digest));
   }
 
   /** A node removed: nothing waits for it. */
@@ -108,7 +138,7 @@ class UploadQueue {
     const queue = this.#nodes.get(url);
     if (queue === undefined) return;
     this.#nodes.delete(url);
-    if (queue.size > 0) this.#save();
+    for (const digest of queue.keys()) this.#erase(keyOf(url, digest));
   }
 
   /** Bytes that landed here: no node's entry waits for them any more — a link that is down takes them up at its next push. */
@@ -119,39 +149,22 @@ class UploadQueue {
     }
   }
 
-  #save() {
-    if (this.#isQueued || this.#frozen()) return;
-    this.#isQueued = true;
-    this.#saving = this.#saving.then(() => this.#write());
+  #erase(key) {
+    this.#chain(() => this.#kv.remove(NAMESPACE, key));
   }
 
-  async #write() {
-    this.#isQueued = false;
-    const nodes = Object.create(null);
-    for (const pair of this.#nodes) {
-      const url = pair[0];
-      const queue = pair[1];
-      if (queue.size === 0) continue;
-      const rows = [];
-      for (const upload of queue) {
-        const digest = upload[0];
-        const entry = upload[1];
-        rows.push([digest, entry.id, entry.name]);
-      }
-      nodes[url] = rows;
-    }
-    try {
-      const text = JSON.stringify({ v: UPLOADS_VERSION, nodes });
-      await this.#kv.put('', UPLOADS_FILE, text, { atomic: true });
-    } catch (error) {
+  // One write of the namespace behind the one before it; a failure is said and the chain goes on.
+  #chain(write) {
+    if (this.#frozen()) return;
+    this.#saving = this.#saving.then(write).catch((error) => {
       this.#logger.warn({ event: 'sync.uploads.failed', err: error });
-    }
+    });
   }
 
-  /** Resolves once every save asked for is done. */
+  /** Resolves once every write asked for is done. */
   drain() {
     return this.#saving;
   }
 }
 
-module.exports = { MAX_UPLOADS, UploadQueue };
+module.exports = { UploadQueue };

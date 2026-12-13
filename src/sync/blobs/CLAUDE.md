@@ -15,8 +15,9 @@ src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers t
                           (#askForBlob, #blobSource); the `transfer` event (#counted) — requires direct.js, host.js, uploads.js,
                           chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js, door.js, response.js, stream.js
                           and pipe.js only
-src/sync/blobs/uploads.js UploadQueue — the attachments each dialed node waits for the bytes of, on disk (`uploads.json` of the root
-                          kv: `[digest, id, name]` per node, oldest first, MAX_UPLOADS a node), saves coalesced — requires door.js only
+src/sync/blobs/uploads.js UploadQueue — the attachments each dialed node waits for the bytes of, on disk: a key an entry in the
+                          `uploads` kv namespace (`<digest>.<node>` → `{ v, url, id, name, at }`), written once and removed once,
+                          no bound — requires door.js and digest.js only
 src/sync/blobs/direct.js  a blob's bytes straight to and from a URL a host signed (`sync.direct`): dialerDirect (the dialer's
                           option), directGet and directPut over the platform's fetch — the URL held to https or a named origin,
                           followed nowhere, sent no cookies, given up when no byte moves; ALX_ERR_DIRECT_FAILED — requires
@@ -103,15 +104,22 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   (`#receive`, on the chain for bytes) — which is why `sharedChanges` resets `idle` on the peer's own op: the lull
   after an echo is told, though the echo makes no page. No timer and no count on the dialer: the wait is the host's to
   end.
-- **What waits is the node's, and on disk.** What waits is the NODE's, not the peer's, and on disk (uploads.js:
-  `uploads.json` of the root kv, written when an entry is noted and when one goes — uploaded, refused for good, past
-  `MAX_UPLOADS`, its node removed — coalesced, never awaited by a push, a failed write logged): `peer.uploads` is the
-  node's Map, so a peer dialed again — a reconnect, a restart — takes up what the one before left, at its hello's
-  push, empty or not (`#serializePush` stays the one door). Not a field of the registry entry: that file is rewritten
-  at every page received, and a relay holds a thousand of these for long. `waiting` (this node lacks the bytes) is
-  derived, never stored: the store's read says it at the first pass after an open, `blobLanded` clears it on every
-  node's entry — a link that is down takes the bytes up at its next push — and an entry named again is looked at again
-  (`note`).
+- **What waits is the node's, and on disk.** What waits is the NODE's, not the peer's, and on disk, EVERY entry of it
+  (uploads.js: a key an entry in the `uploads` kv namespace — `<digest>.<node>`, the node 20 characters of the SHA-256
+  of its url, lower case; the value `{ v, url, id, name, at }`, `at` the order noted — written ONCE when the entry is
+  noted and removed ONCE when it goes: uploaded, refused for good, its node removed; on a chain of the queue's own,
+  never awaited by a push, a failed write logged). NO BOUND, by the owner's decision of 2026-12-13: it was one file
+  and 1024 a node, the oldest let go without a word — of 1500 attachments made offline 476 never reached the host,
+  `pending: 0`, no event — and the file written whole at every note and every settle, O(n²) bytes. A cap here is a
+  silent loss: never bring one back without a way to say what it let go. The bound that remains is the other side's
+  and is no loss — a follower hub remembers `MAX_EXPECTED` registers a node (src/sync/shared.js) and FORGETS the rest:
+  a node some of whose registers it let go is answered 425 for every miss until they are past their time (`lost`),
+  since the 404 it answered once is final at a dialer that now asks for all it owes. So `peer.uploads` is the node's
+  Map, so a peer dialed again — a reconnect, a restart — takes up what the one before left, at its hello's push, empty
+  or not (`#serializePush` stays the one door). Not a field of the registry entry: that file is rewritten at every
+  page received, and a relay holds thousands of these for long. `waiting` (this node lacks the bytes) is derived,
+  never stored: the store's read says it at the first pass after an open, `blobLanded` clears it on every node's entry
+  — a link that is down takes the bytes up at its next push — and an entry named again is looked at again (`note`).
 - **A blob crosses as bytes, in pieces, and neither end holds it whole.** A blob's bytes cross as BYTES, IN PIECES,
   where the transport carries a stream (src/sync/chunks.js, over wrpc's binary streams — nothing of a transport is
   written here; the pieces, the pacing and the stop are wrpc's, 3.1 or later): a download is the host's

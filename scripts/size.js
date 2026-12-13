@@ -315,7 +315,10 @@ const ENTRIES = [
     // 13.35 with every blob hashed as it is copied (crypto/hasher.browser.js: SHA-256 of bytes in pieces — Web
     // Crypto hashes whole bytes alone), by the user's decision (2026-12-12) (13.305 KB measured, 1 039 B of it).
     // 13.35, raised by measure.
-    budget: 13.35,
+    // 13.4 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
+    // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2,
+    // SC-3; 2026-12-13) (13.354 KB measured, 6 B of it). 13.4, raised by measure.
+    budget: 13.4,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -700,7 +703,10 @@ const ENTRIES = [
   // 202.25 with what a published copy says decided at the door and its variant in the copy's name, a register one
   // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8,
   // S-4; 2026-12-13) (202.205 KB measured, 369 B of it). 202.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 202.25 },
+  // 202.45 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
+  // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2, SC-3;
+  // 2026-12-13) (202.403 KB measured, 176 B of it). 202.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 202.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -986,7 +992,10 @@ const ENTRIES = [
   // 45.35 with what a published copy says decided at the door and its variant in the copy's name, a register one
   // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8,
   // S-4; 2026-12-13) (45.319 KB measured, 384 B of it). 45.35, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 45.35 },
+  // 45.5 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in KV_NAMESPACES
+  // — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2, SC-3; 2026-12-13)
+  // (45.479 KB measured, 136 B of it). 45.5, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 45.5 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1180,7 +1189,10 @@ const ENTRIES = [
     // 11.15 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
     // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (11.125 KB measured).
     // 11.15, raised by measure.
-    budget: 11.15,
+    // 11.2 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
+    // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2,
+    // SC-3; 2026-12-13) (11.156 KB measured, 7 B of it). 11.2, raised by measure.
+    budget: 11.2,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },

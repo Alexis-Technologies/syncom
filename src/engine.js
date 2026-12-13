@@ -151,6 +151,7 @@ const KV_NAMESPACES = Object.freeze([
   'tombstones',
   'shared',
   'connector',
+  'uploads',
 ]);
 
 // A kv key, a tag's name, a piece's name: a text that names one thing and

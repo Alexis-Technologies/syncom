@@ -103,7 +103,7 @@ engine refuse anything else with a `TypeError` before a store sees it. The names
 
 | Namespace | Keys |
 | --- | --- |
-| `''` | `node.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json`, `revoked.json`, `uploads.json`, `moved.json`, `copy.json` |
+| `''` | `node.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json`, `revoked.json`, `moved.json`, `copy.json` |
 | `keys` | `public.pem`, `private.pem` (RSA, the encryption plugin), `sign-public.pem`, `sign-private.pem` (Ed25519, the signing plugin) |
 | `blockchain` | `<hash>.json` per block, `.blockchain.json` the tail |
 | `index` | `catalog.json` |
@@ -113,6 +113,7 @@ engine refuse anything else with a `TypeError` before a store sees it. The names
 | `tombstones` | `<id>` per folded tombstone |
 | `shared` | `cursor.json`, a hub's cursor in a shared log |
 | `connector` | `<name>` per connector checkpoint |
+| `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, id, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
 | `tags/<tag>/index` | `catalog.json`, a tag's catalog |
 
 What the root namespace's keys hold:
@@ -125,7 +126,6 @@ What the root namespace's keys hold:
 | `branch.json` | `{ format: 1, parent, forkedAt, createdAt }`, in a branch only (see [Branches](./versions#branches)) |
 | `lock.json` | `{ pid, id, since }` while an instance holds the database through the lock key outside a browser (see [One instance per database](#one-instance-per-database)) |
 | `revoked.json` | `{ v: 1, nodes: { [node]: scopes } }`: the scopes a host took back, per peer |
-| `uploads.json` | `{ v: 1, nodes: { [url]: [[digest, id, name], …] } }`: the attachments each dialed node still waits for the bytes of, oldest first, 1 024 a node (see [`blobPut`](./wire#blobput)) |
 | `moved.json` | `{ to: { path, engine }, at }`: where `rotateAtRest()` copied the database; the directory opens nowhere until `dropDatabase()` (`ALX_ERR_MOVED`) |
 | `copy.json` | `{ from, started }` while `copyEngine()` writes a target; a target that holds it without an identity is a copy cut short |
 

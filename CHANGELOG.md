@@ -57,6 +57,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`uploads` is a kv namespace of a database (code review №8, SC-2).** `KV_NAMESPACES` names it: `copyEngine`
+  copies it, the files engine keeps it as a directory and `engine.remove(path)` sweeps it. `uploads.json` of the
+  root namespace is read no more, and `MAX_UPLOADS` is gone.
 - **The publication of a blobs store is by digest and variant (code review №8, S-4).** `BlobPublication`:
   `url(digest, variant?)`, `published(digest, variant?)`, `unpublish(digest, variant?)`, `list()` → `[{ digest,
   variant }]` (it answered digests), and `publish(digest, words)` — at the door a register's `{ type, encoding }`
@@ -2133,6 +2136,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Nothing a node owes a host is let go of, however much it is (code review №8, SC-2, SC-3).** What waited to go
+  up was one file, `uploads.json`, and 1024 entries a node: past it the oldest was dropped without a word — no
+  event, no log line, never noted again. Of 1500 attachments made offline 476 never reached the host (of 3000,
+  1976), with `pending: 0`. And the file was written whole at every note and every settle: 53.6 MiB of writes for a
+  thousand entries. The queue has no bound now and a key an entry — `uploads/<digest>.<node>` in a kv namespace of
+  its own, written once when the entry is noted and removed once when it goes — so n entries are n small writes.
+  A follower hub, which remembers 1024 forwarded registers a node, forgets the rest instead of refusing them: such
+  a node's misses are 425 `NOT_YET` until they are past their time, where the 404 it answered was final at a dialer.
+  `sync.uploads.unreadable` names the `key` of the entry that did not read. Budgets, by measure: `/sync` 45.35 →
+  45.5 KB (45.479 measured, 136 B of it), `/all` 202.25 → 202.45 (202.403, 176 B), and the namespace's name in
+  every bundle that carries the engine contract: `/engines` 13.35 → 13.4 (13.354, 6 B), `/connector` 11.15 → 11.2
+  (11.156, 7 B).
 - **A link's time is checked one way, and the tabs' `sweep` is typed as the plugin's (code review №8, M-9, M-3).**
   `expires` was checked in three places with three bounds: `db.attachments.url(id, name, { expires: 700000 })` was
   refused on a node that signs nothing, where `sync.blobLink` passed the same number on to a host that clamps it.

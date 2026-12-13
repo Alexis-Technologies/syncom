@@ -87,7 +87,10 @@ const FORWARD_TTL = 30_000;
 // is above the watermark, so the next start appends it again.
 const DEFAULT_STOP_WAIT = 5000;
 // What a read-only hub remembers of the pages one node pushed and it forwarded (`expect`), the oldest let go past
-// it: what a dialer keeps to upload to one host (MAX_UPLOADS, src/sync/blobs/uploads.js) — it asks for no more.
+// it. A dialer's queue of what it owes has no bound (src/sync/blobs/uploads.js), so it may ask for more than is
+// remembered here: what was let go is FORGOTTEN, never refused — a node some of whose registers were let go is
+// answered "not yet" for every miss until they are past their time (`lost`), since "not named" is final at a dialer
+// and the bytes of a register the writer was about to land would never go up.
 const MAX_EXPECTED = 1024;
 const NOOP = () => {};
 
@@ -994,12 +997,15 @@ class SharedHub {
   expect(node, key) {
     const now = Date.now();
     let held = this.#expected.get(node);
-    if (held === undefined) this.#expected.set(node, (held = { keys: new Map(), at: now }));
+    if (held === undefined) this.#expected.set(node, (held = { keys: new Map(), at: now, lost: 0 }));
     held.at = now;
     held.keys.delete(key);
     held.keys.set(key, now);
-    // The node's own bound: one peer's pages never cost another its wait.
-    if (held.keys.size > MAX_EXPECTED) held.keys.delete(held.keys.keys().next().value);
+    // The node's own bound: one peer's pages never cost another its wait. What goes is forgotten, and said so.
+    if (held.keys.size > MAX_EXPECTED) {
+      held.keys.delete(held.keys.keys().next().value);
+      held.lost = now;
+    }
   }
 
   /**
@@ -1007,11 +1013,14 @@ class SharedHub {
    * yet" rather than "not named", to the node that said it and to no other. Past FORWARD_TTL it is forgotten.
    */
   expects(node, key) {
-    const keys = this.#expected.get(node)?.keys;
-    const at = keys?.get(key);
-    if (at === undefined) return false;
-    if (Date.now() - at <= FORWARD_TTL) return true;
-    keys.delete(key);
+    const held = this.#expected.get(node);
+    if (held === undefined) return false;
+    const now = Date.now();
+    const at = held.keys.get(key);
+    // Not remembered: named by no page — or by one let go past the bound, which this hub cannot tell from it.
+    if (at === undefined) return now - held.lost <= FORWARD_TTL;
+    if (now - at <= FORWARD_TTL) return true;
+    held.keys.delete(key);
     return false;
   }
 

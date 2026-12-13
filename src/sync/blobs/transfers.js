@@ -122,8 +122,8 @@ class BlobTransfers {
   }
 
   // The attachments a page the host took names — every register a pushed op sets — kept for #upload by digest
-  // (the first record and name naming it), MAX_UPLOADS a node, the oldest let go, and saved (./uploads.js):
-  // noted here, an entry outlives the process. An op the host refused names nothing it holds; a withheld op names
+  // (the first record and name naming it), as many as there are, and saved (./uploads.js: a key an entry): noted
+  // here, an entry outlives the process. An op the host refused names nothing it holds; a withheld op names
   // nothing. A page a hub forwarded is noted like any other: the hub takes the bytes once its writer landed the page
   // ("not yet" until then, #upload), or says for good that it takes none.
   noteUploads(peer, page, answer) {
