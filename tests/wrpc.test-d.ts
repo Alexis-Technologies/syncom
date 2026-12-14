@@ -7,6 +7,7 @@ const link = createWrpcLink(client);
 expectType<WrpcLink>(link);
 expectAssignable<SyncLink>(link);
 expectType<Promise<unknown>>(link.call('syncom/hello', { node: 'a' }));
+expectType<Promise<unknown>>(link.call('syncom/blobPut', { digest: 'd' }, { timeout: 60_000 }));
 expectType<AsyncIterable<Uint8Array>>(link.stream('id'));
 expectType<WrpcClientLike>(link.client);
 expectType<'subscription'>(SYNC_INTROSPECTION.syncom.changes.kind);

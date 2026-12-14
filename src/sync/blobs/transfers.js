@@ -10,7 +10,7 @@
 // Requires direct.js, host.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
 // door.js, response.js, stream.js, bounds.js and pipe.js only.
 
-const { directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
+const { MAX_TIMER, directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
 const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
 const { UploadQueue } = require('./uploads.js');
 const { pump, drain, collect } = require('../chunks.js');
@@ -635,9 +635,17 @@ class BlobTransfers {
   // stream, and the transport stops the writer: the rest is neither read nor sent. A link that went with bytes on
   // their way fails the call (503). A read that fails under the pump is this node's failure, not the host's word:
   // the stream is let go of and the read's error is what is thrown — whatever the host makes of a stream cut short.
+  // The call is answered once the last byte is kept, so it lasts as long as the bytes take: no clock of the link's
+  // bounds it (wrpc's `callTimeout` is 7 s, and an upload that took longer failed with 408 and went up again whole,
+  // for good), the longest a timer holds does. The stream bounds it instead: wrpc ends one that stands still, and the
+  // host answers that it stalled; past the last byte the answer is the host's store committing, bounded by its own.
   async #streamUp(link, args, reading) {
     const stream = link.createStream('syncom/blobPut', reading.size);
-    const taking = link.call('syncom/blobPut', { ...args, stream: stream.id, size: reading.size });
+    const taking = link.call(
+      'syncom/blobPut',
+      { ...args, stream: stream.id, size: reading.size },
+      { timeout: MAX_TIMER },
+    );
     // Awaited once the bytes went: a refusal that comes first is no unhandled rejection meanwhile.
     taking.catch(() => {});
     try {

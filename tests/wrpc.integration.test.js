@@ -297,6 +297,42 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await carryLarge(t2, { h, written, dial: connect({ reconnect: false }), url: hostH.url });
   });
 
+  it('should keep an upload that takes longer than the client’s callTimeout: the call that names the stream waits as long as its bytes move', async (t2) => {
+    // The call that names an upload's stream is answered once the host kept the last byte. It was bounded by the
+    // client's callTimeout (7 s by default): a 256 MiB upload that took 8 s under coverage failed with 408 and went
+    // up again whole. Here the call may wait 800 ms and the host's store stands for two seconds in the middle —
+    // far inside wrpc's stream timeouts (30 s idle), far past the call's.
+    let stalls = 0;
+    const written = hollowStore({
+      stall: (bytes) => {
+        if (stalls > 0 || bytes < MIB) return undefined;
+        stalls++;
+        return new Promise((resolve) => setTimeout(resolve, 2000));
+      },
+    });
+    const plugins = [attachments()];
+    const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins });
+    const hostH = await host(t2, h, { access: 'public' });
+    const mine = hollowStore();
+    const a = await openTemp(t2, {
+      engine: blobsEngine(syncom.memoryEngine(), mine.store),
+      plugins,
+      sync: { connect: connect({ reconnect: false, callTimeout: 800 }), autoStart: false },
+    });
+    const errors = [];
+    a.sync.on('error', (error) => errors.push(error));
+    await a.sync.addNode({ url: hostH.url });
+    await a.sync.start();
+    await a.sync.awaitInitialReplication();
+    const id = await a.insert({ title: 'a film' });
+    const size = 8 * MIB;
+    await a.attachments.put(id, 'film.bin', film(size, { made: 0 }));
+    await waitUntil(() => h.attachments.has(id, 'film.bin'), { timeout: 20_000 });
+    assert.strictEqual(stalls, 1, 'the store stood once, in the middle of the stream');
+    assert.deepStrictEqual([written.stats.sessions, written.stats.written], [1, size], 'one stream, sent once');
+    assert.deepStrictEqual(errors, [], 'no upload failed');
+  });
+
   it('should leave an upload to be sent again where the host’s store stands still past the stream’s idle timeout: wrpc ends the stream, the host answers that it stalled, and the bytes arrive when they are next tried', async (t2) => {
     // The first write of the first session stands for a second and a half; every other is taken at once.
     let stalls = 0;

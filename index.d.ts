@@ -2300,7 +2300,11 @@ export function compareVectors(a: VersionVector, b: VersionVector): -1 | 0 | 1 |
  * WrpcClient does all three; `@alexify/syncom/wrpc` wraps one into this.
  */
 export interface SyncLink {
-  call(method: string, args: unknown): Promise<unknown>;
+  /**
+   * A call to the host. `options.timeout` is wrpc's per-call deadline in ms, in place of the client's `callTimeout`:
+   * the call that names an upload's stream passes the longest a timer holds, since it lasts as long as its bytes.
+   */
+  call(method: string, args: unknown, options?: SyncCallOptions): Promise<unknown>;
   subscribe(
     method: string,
     args: unknown,
@@ -2327,6 +2331,12 @@ export interface SyncLink {
 }
 
 export type SyncLinkEvent = 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke';
+
+/** What the engine hands a link's `call` beside the arguments — a wrpc `CallOptions` shape; a link may ignore it. */
+export interface SyncCallOptions {
+  /** The call's own deadline in ms, from 1 to 2^31 − 1: what a WrpcClient's `callTimeout` is for one call. */
+  timeout?: number;
+}
 
 /**
  * The writing end of a link's stream — a wrpc (3.1 or later) writable's shape. `writeAll` writes every byte in

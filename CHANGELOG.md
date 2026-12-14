@@ -2220,6 +2220,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An upload that takes longer than the client's `callTimeout` is no longer failed by it.** The call that names
+  an attachment's stream (`syncom/blobPut`) is answered once the host kept the last byte, and over wrpc it was
+  bounded like any call — 7 s by default: an upload that took longer failed with 408 (`ALX_ERR_BLOB_UPLOAD_FAILED`,
+  `retry: true`) and went up again whole, so a file too large to cross in 7 s never landed without a `callTimeout`
+  raised for every call. That call now passes wrpc's per-call `timeout`, the longest a timer holds: it waits as long
+  as its bytes move, and wrpc's stream timeouts end a stream that stands still. The link contract's `call` takes
+  `options` (`SyncCallOptions`, `{ timeout }`), and `createWrpcLink` hands them to `client.call`. A 256 MiB upload in
+  CI that took 8 s under coverage was how it showed.
 - **A stream into a store that keeps a blob whole is held to the cap of bytes in hand (code review №8, M-2).** Over
   such a store — the files engine's, a served engine's — a stream put was bound by `MAX_STORED_BYTES` (64 MiB and
   the 1 084 bytes a seal adds) where `put(bytes)`, `get()`, a hub's limit and `fetchBytes` go by `MAX_BLOB_BYTES`:

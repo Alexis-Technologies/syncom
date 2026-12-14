@@ -1324,7 +1324,7 @@ unit:
 
 ```ts
 interface SyncLink {
-  call(method: string, args: unknown): Promise<unknown>;
+  call(method: string, args: unknown, options?: { timeout?: number }): Promise<unknown>;
   subscribe(method, args, { lastEventId, onData(value, eventId), onError, onEnd }): { unsubscribe() };
   stream?(id: string): AsyncIterable<Uint8Array>; // binary-capable transports: a stream the host announced
   createStream?(name: string, size: number): SyncLinkWritable; // binary-capable transports: a stream to the host
@@ -1350,6 +1350,15 @@ reader let go of the stream, `closed`, `error`, `end()`, `terminate()`)
 ([`blobPut`](#blobput)). A link without them is a text link: pages come
 inline and bytes as base64, within what one message of the transport may
 hold.
+
+A call's `options` are wrpc's `CallOptions`, and `timeout` is the one the
+engine passes: the call's own deadline in place of the client's
+`callTimeout`. The call that names an upload's stream is answered once the
+host kept the last byte, so it lasts as long as the bytes take, and it
+passes the longest a timer holds (2^31 − 1 ms). The stream bounds it
+instead: wrpc ends one that stands still, and the host answers
+`STREAM_STALLED`. Every other call keeps the client's deadline. A link that
+has no deadline of its own ignores `options`.
 
 ## Guarantees and limits
 

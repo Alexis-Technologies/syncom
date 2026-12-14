@@ -52,7 +52,8 @@ Here the server restarts for a deploy while the laptop keeps writing:
 The laptop's offline write reached the server, and its feed resumed from its saved position without a
 snapshot. Keep wrpc's `reconnect` and `heartbeat` on (they are by default) for every client you hand to
 syncom; tune `reconnect: { minDelay, maxDelay }` for how fast clients come back, and `callTimeout` for how
-long one call may take.
+long one call may take. An attachment's upload is the exception: its call lasts as long as its bytes move, however
+long that is, and wrpc's `streamIdleTimeout` ends a stream that stands still.
 
 ## Fall back to Server-Sent Events
 
@@ -131,7 +132,9 @@ not need a wrpc codec: ops already travel as compact positional arrays.
   stops the sender through it.
 - **Plain HTTP cannot replicate.** wrpc's `transport: 'http'` has no subscriptions, so it serves only the
   thin client's reads. Use the WebSocket or SSE for a node that replicates.
-- **Timeouts are wrpc's.** syncom adds no timer of its own around a call; set `callTimeout` on the client.
+- **Timeouts are wrpc's.** syncom adds no timer of its own around a call; set `callTimeout` on the client. The
+  call an attachment's bytes go up with passes a deadline of its own, the longest a timer holds: it is answered
+  once the host kept the last byte, and a large file takes longer than 7 s.
 
 ## Coming from RxDB
 

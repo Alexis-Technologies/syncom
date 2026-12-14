@@ -113,6 +113,7 @@ export type {
   SyncomCounter,
   SyncomHistogram,
   SyncLink,
+  SyncCallOptions,
   SyncLinkEvent,
   SyncLinkWritable,
   OutboundOptions,
