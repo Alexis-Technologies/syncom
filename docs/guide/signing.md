@@ -86,6 +86,9 @@ whatever path it took. It does not prove more than that:
   Check it against what your `authorize` established, in a `beforeApply` [hook](./hooks).
 - A snapshot carries records, not ops: a node that bootstraps signs the joined state as ops of its own. Under
   `'require'` that is the one way unverified state enters a node, from a host it chose to bootstrap from.
+- What a snapshot covers is proved. The host hands over the signature of the last op of every stream it counts as
+  included, and under `'require'` the node refuses a stream without one (`ALX_ERR_WORD_UNPROVEN`). Under `'verify'`
+  it takes the host's word, and the nodes that read it take that word in turn, so dial only hosts you trust.
 - Delivery is not proved. A peer can withhold an op, which shows as a gap, or present it with its payload
   stripped, as a purge would leave it, which applies as a no-op: suppression, not forgery.
 

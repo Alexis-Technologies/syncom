@@ -6,7 +6,7 @@ description: "The sync protocol byte by byte: the op and its slots, signatures, 
 # Wire format
 
 What travels between two nodes and what lies on disk, byte by byte: the op
-and its twenty slots, the payload of every type, what a signature covers,
+and its twenty-one slots, the payload of every type, what a signature covers,
 the per-stream chain, the log and record files, the procedures and the
 events, the bounds a node holds a peer to, and what may change
 without breaking a peer.
@@ -27,7 +27,7 @@ Every write is one op, a plain JSON object:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `origin` | string | The node that made it — its Ed25519 public key (43 base64url characters, canonical last character; a point of small order or a y past the prime is no key — no one holds its private half — and an op signed under one is forged) when the node signs, else its `getId()` id; a stream name: 1 to 128 characters, no `@`, no control character |
-| `seq` | integer ≥ 1 | Its sequence number on that origin, per scope: the vector key is `origin@scope` (`origin` alone for the global scope `*`), and the ops born of a snapshot run in `origin@~` |
+| `seq` | integer ≥ 1 | Its sequence number on that origin, per scope: the vector key is `origin@scope` (`origin` alone for the global scope `*`), and the ops born of a joined state (`merge`, `advance`) run in streams of their own, one per source and scope: `origin@~@from`, `origin@~@from@scope` (`origin@~` and `origin@~@@scope` where no source is named) |
 | `ts` | integer ≥ 1 | `Date.now()` when made, never below a stamp the node had seen |
 | `type` | string | One of the sixteen below |
 | `id` | string | The record, `[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}` — a file name on three platforms; every type but `advance` has one |
@@ -37,7 +37,7 @@ Every write is one op, a plain JSON object:
 | `key` | string | A field op's field — a name, or a path of names joined by `/` (at most 16 segments, 512 characters) |
 | `value` | any | A field op's argument, by type |
 | `vector` | object | An `advance`'s version vector |
-| `from` | string | The node whose snapshot a `merge`/`advance` joined — a claim, carried as is |
+| `from` | string | The node whose state a `merge`/`advance` joined — a claim, and a stream name: it is part of the op's stream |
 | `v` | integer ≥ 1 | The writer's schema version; absent without a schema and on `merge`/`advance`. On a `write` and a `version` it is the version the record is of from the op's stamp on |
 | `actor` | string | Who made it, as the writer claims — signed, never verified |
 | `sig` | string | 86 base64url characters: the Ed25519 signature of the [header](#what-a-signature-covers) |
@@ -45,6 +45,7 @@ Every write is one op, a plain JSON object:
 | `nonce` | string | 16 to 64 base64url characters (a UUID, as written); gone with the payload when the op is scrubbed |
 | `msg` | string | A transaction's message, at most 1 024 characters, on every op of the transaction, signed |
 | `prev` | string | 43 base64url characters: the [fingerprint](#the-per-stream-chain) of the op before it in its stream, signed; absent on a stream's first op, and where the writer holds no op before it |
+| `proofs` | array | An `advance`'s alone: for each stream its `vector` names, `[header, sig]` of an op of that stream at the seq named or past it — the [header](#what-a-signature-covers) as an array, and its signature. Outside the op's own digest and signature: each proof is signed by its own origin. Taken off as the op is logged by anybody but its writer |
 
 `origin`, `seq`, `ts`, `type`, `scope`, `v`, `id` (or an `advance`'s
 `vector`), `sig`, `digest`, `nonce`, `msg` and `prev` are checked by shape, and every
@@ -137,7 +138,7 @@ engine reads it, so a short name never names another origin's run; a full
 name of the op's own is read alike. A `remove`'s add stamp is the `ts`
 of the `add` this node had seen, per origin.
 
-### Packed: the twenty slots
+### Packed: the twenty-one slots
 
 A push and a `changes` page carry ops packed — one positional array per
 op, the type as its code, `null`
@@ -153,6 +154,7 @@ for an absent field, no key names repeated per op:
 | 6 | `scope` | 12 | `from` | 18 | `msg` |
 | | | | | 19 | `prev` |
 | | | | | 20 | `scrubbed` (`1`, or `2` withheld) |
+| | | | | 21 | `proofs` |
 
 The ops above, packed (`packOps` in `src/sync/wire.js`; `unpackOps` is the way
 back, and takes a row of fewer than five slots as nothing):
@@ -168,8 +170,8 @@ back, and takes a row of fewer than five slots as nothing):
 
 Slots were appended in this order — `v` was the thirteenth, `actor` the
 fourteenth, the signature's three the fifteenth to seventeenth, `msg` the
-eighteenth, `prev` the nineteenth, `scrubbed` the twentieth — and are never
-reordered: a reader of fewer slots ignores the rest, a reader of more takes
+eighteenth, `prev` the nineteenth, `scrubbed` the twentieth, an `advance`'s
+`proofs` the twenty-first — and are never reordered: a reader of fewer slots ignores the rest, a reader of more takes
 an absent slot as `null`. `scrubbed` is `1` on an op whose payload a purge
 took (its id's entries, or an op that landed on a purged record), `2` on one
 a rule withheld — its sender's `beforeSend`, a host's `authorizeWrite`, a host
@@ -276,8 +278,8 @@ digest. A signed op's header carries the digest, so its fingerprint covers
 the payload too; an unsigned op's covers the header alone — its stamp, seq,
 type and record — so two unsigned ops that differ in payload alone are one
 op to it. Every op names the fingerprint of the op before it in its
-**stream** (`origin`, `origin@scope`, or `origin@~` for the `merge` and
-`advance` ops a bootstrap makes) as `prev` — the `set`'s `prev` is the
+**stream** (`origin`, `origin@scope`, or `origin@~@from…` for the `merge` and
+`advance` ops a joined state makes) as `prev` — the `set`'s `prev` is the
 `write`'s fingerprint, `SmNVKTkH…` — so a fingerprint covers the whole
 stream up to its op: a hash chain per stream, under the signature. A
 stream's first op names none, and so does an op whose writer holds no op
@@ -325,7 +327,7 @@ the segments are written `atomic` (a temporary file renamed into place on
 | `open/<seq>-<token>.jsonl` | A journal, where the backend has `append`: one log file per line, a line per group of appends; named by its first seq (ten digits zero-padded) and a token unique to the open and the journal; begun again at every roll and after a failed append, removed once every group in it is sealed, rewritten only by a scrub |
 | `open/<seq>.json` | A group in a file of its own, where the backend has no `append`; named by its first seq |
 | `seg-<from>.json` | A sealed segment: the open groups rolled together once 64 of them accumulate (`log.rollAfter`) — their lines as they were journaled, one per line, then a trailer `{"lines":<n>,"to":<last seq>,"c":"<crc32>"}`, `c` the CRC-32 of the lines' checksums one after another |
-| `index.json` | `{ epoch, floor, next, vector, heads, droppedHeld, latestTs, droppedTs }` — what the files cannot say: the epoch, the floor, and the vector, heads and stamps of what compaction dropped; written where compaction dropped something and at a close, not at every roll. The segments are what the directory lists, each read whole; one whose start does not meet the floor or the end of the one before is a file gone (`log.segment.missing`), one wholly below the floor was compacted and is removed |
+| `index.json` | `{ epoch, floor, next, vector, heads, latestTs, droppedTs }` — what the files cannot say: the epoch, the floor, and the vector, heads and stamps of what compaction dropped; written where compaction dropped something and at a close, not at every roll. The segments are what the directory lists, each read whole; one whose start does not meet the floor or the end of the one before is a file gone (`log.segment.missing`), one wholly below the floor was compacted and is removed |
 
 Every log file is `{"e":[…],"c":"<crc32>"}` — the entries as a JSON array
 and the CRC-32 (IEEE, zlib's) of that array's text as eight lowercase hex
@@ -378,7 +380,7 @@ close, with the sixteen ops sealed into one segment — `heads` the stream's
 newest op and its fingerprint, kept once the op itself is compacted away:
 
 ```json
-{"epoch":"mvqe40dinmi2cx","floor":1,"next":17,"vector":{"VLH7Ywu…":16},"heads":{"VLH7Ywu…":[16,"vP8rexFGNozvq4vFd4wYEitJ9-7aoVUnJYyLenq1g8o"]},"droppedHeld":0,"latestTs":1793087684892,"droppedTs":0}
+{"epoch":"mvqe40dinmi2cx","floor":1,"next":17,"vector":{"VLH7Ywu…":16},"heads":{"VLH7Ywu…":[16,"vP8rexFGNozvq4vFd4wYEitJ9-7aoVUnJYyLenq1g8o"]},"latestTs":1793087684892,"droppedTs":0}
 ```
 
 An **event id** is `<epoch>.<seq>` — `mvqe40dinmi2cx.16` — the epoch
@@ -499,7 +501,9 @@ the kind plugins it was opened with), `keys/sign-public.pem` and
 `schema.json`, `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
 stamp, rows }` — derived, rebuilt when stale; a row is `[id, type, v, encrypted, fields, gone, seventh]`, cut after
 its last cell that says something: the seventh a live record's search text, or the stamp of a tombstone's delete —
-a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](../guide/cleanup)), `local/` (the
+a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](../guide/cleanup)), `proofs/<xx>.json`
+`{ format: 1, proofs: { "<stream>": [header, sig] } }` (what proves a stream whose ops the log let go of, or that was
+taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC-32 of the stream's key), `local/` (the
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
 `revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
@@ -568,8 +572,12 @@ to be signed under the caller's key and answered with `prove` before
 anything else is taken or handed. `revoked` names the scopes the host took
 back from this node (`sync.revoke`): asked for again, they are not granted.
 
-`vector` is the caller's whole version vector; `scopes` the scopes it
-asks to be held to (`['*']` for all); `token` its registered credential,
+`vector`, both ways, is the version vector as far as the two have to do with
+each other: the global streams, those of the scopes asked for — of those
+granted, in the answer — and the caller's own streams of every scope, which is
+how a rewound node finds out (`proof`). It names no other scope. `scopes` are
+the scopes the caller asks to be held to (`['*']` for all, and the vector is
+whole then); `token` its registered credential,
 for the host's `authorize`; `schema` `{ version, hash }` or `null`; `kinds`
 the names of the kind plugins it runs.
 
@@ -581,9 +589,9 @@ its open.
 
 `proof` is there only when the caller's node id is a signing key and the
 host's `vector` holds more of one of the caller's own streams (`node`,
-`node@scope`, `node@~`) than the caller's `vector` says — a directory
+`node@scope`, `node@~@from…`) than the caller's `vector` says — a directory
 restored from an older copy. It is the newest op of each such stream the
-host's log still retains, packed in the [twenty slots](#packed-the-twenty-slots):
+host's log still retains, packed in the [twenty-one slots](#packed-the-twenty-one-slots):
 the caller's own op at the seq the host claims, signed by the caller's key.
 The caller moves a stream past the host's (`ALX_ERR_REWOUND`) only when that op is
 well formed, its origin, stream and seq are the claim's and its signature
@@ -625,7 +633,7 @@ that answers 428 to five fresh hellos in a row is reported once as
 
 ```
 → { ops: [packed…] }
-← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused }
+← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused, gapped }
 ```
 
 `refused` names the ops the host refused and took — `{ origin, seq, scope,
@@ -635,16 +643,20 @@ the host holds it (null for none) and `kinds`, `{ field: kind }` for its fields
 that are no registers (absent where every field is one: a reading does not
 tell a counter's sum from a number); `'scope'` for a record the host reads as
 outside the pusher's scopes, without `current` (handing the record over would
-be a read outside the grant). Each is logged there as a withheld scrub
+be a read outside the grant); `'ahead'` for an op of a schema version more than
+the host's `schema.aheadMax` ahead of the one it runs, under `ahead: 'hold'`,
+without `current` too. Each is logged there as a withheld scrub
 (skipped, scrubbed, slot 20 `2`) and relayed as a no-op, so the stream has no
 gap. The pusher reports each (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and sets
 itself straight after a rule's refusal of its own op: the fields the op
 touched brought back to `current` through the kinds' own ops — each made the
 kind `kinds` says, a field of another kind here unset and made again — or the
 record forgotten where the host holds nothing; an op whose `actor` is `revert` is
-reported and reverted no further. A refusal of scope is reported alone.
+reported and reverted no further. A refusal of scope or of a version is
+reported alone.
 
-`vector` carries the keys the page touched, not the host's whole vector.
+`vector` carries the keys the page touched, and those a relay's `advance` in it
+moved, not the host's whole vector.
 An op that declares a scope hello did not grant is refused before anything
 reads it (`outOfScope`, not logged: a stream the peer may not write here);
 one whose record the host reads as outside the grant is counted in
@@ -942,7 +954,7 @@ one client and nothing can come first).
 
 ```
 → { cursor: null | lastId, scopes? }
-← { records: [{ id, data, meta }…], cursor: null | lastId, eventId, vector? }
+← { records: [{ id, data, meta }…], cursor: null | lastId, eventId, vector?, proofs? }
 ```
 
 Records in id order, tombstones included, each with its `meta`; `cursor`
@@ -968,7 +980,7 @@ until the next handshake asks again); a host whose `hello.kinds` lack one of
 the dialer's kinds is refused (`ALX_ERR_KINDS_MISMATCH`, the peer `terminal`), since
 its pages would lack those fields. The dialer pages from `cursor: null` and
 joins each page as one batch — one log append, one chain block, every
-record a `merge` op of its own in its `@~` stream — adopts the host's
+record a `merge` op of its own, in the `@~` stream of that host and the record's scope — adopts the host's
 `vector` as of the first page (its own streams' keys left out), and
 subscribes again from that page's `eventId`; whatever landed while it paged
 replays and folds in as a no-op. A record the dialer keeps sealed is left as
@@ -982,10 +994,41 @@ not move on (`'cursor'`) stops the bootstrap with `ALX_ERR_BAD_PAGE`; a streamed
 `ALX_ERR_STREAMS_UNSUPPORTED`. The joined state enters the dialer's own log as
 `merge` and `advance` ops, so a third node resuming from the dialer gets it
 too — bootstrap is transitive — and those ops never travel back to the node
-the snapshot came from. An `advance` moves a node's vector only when it is
-the feed host's own op, read from that host's subscription; pushed by a
-peer, or relayed from another log, it is logged and relayed but grants
-nothing.
+the snapshot came from. They are numbered by source and scope, so a peer
+that is sent neither its own state back nor the scopes it does not take sees
+no hole in what it is sent.
+
+An `advance` is its origin's word that the state it joined covers the streams
+its `vector` names. There is one a scope, in the stream of that scope's
+`merge` ops, so a node that has the word has the state it speaks of, and a
+peer is told of no scope it does not take. It moves a node's vector only when
+it is the feed host's own op, read from that host's subscription, and for the
+scopes read there — also where the node holds it already, relayed to it before
+it read that host, or read for fewer scopes. A
+node that takes it says it again: an `advance` of its own, `from` that host,
+of what it took and no more, right behind the host's in its log — so whoever
+reads this node has it from the one node it reads, however long the chain. A
+word relayed as it came, or pushed, is logged and relayed and grants nothing:
+it would let any peer have a third node's later ops dropped as duplicates.
+
+A word is believed on a **proof** for each stream: the header and the
+signature of an op its origin made at that seq or past it, in the op's
+`proofs` (at most 100 streams an op) and beside the `vector` of a snapshot's
+first page. A node that checks signatures refuses a stream whose proof does
+not check, and under `signatures: 'require'` one without a proof too: the
+rest of the word is taken, the refused streams are told
+(`ALX_ERR_WORD_UNPROVEN`), and their later ops are a gap there. A proof at
+the very seq named gives the stream its head, which the next op's `prev` is
+held to. A node keeps what it was proved, and the last op of a stream its
+log lets go of, for whoever reads it.
+
+Two hosts stand in for the one a node reads. Over a [shared log](#the-shared-log)
+the hubs take each other's word, and a feed page names the hub that appended
+it (`by`), whose word its reader takes as its host's. And a host may name the
+nodes whose word it takes from a push (`unit({ relays })`), their keys proved.
+A pusher answered a gap in a stream it joined as state says its word on it
+again, the same op, once a stream and a hello: a host that has named it since
+takes it then, and the pusher goes on from the vector of the answer.
 
 ### `changes`
 
@@ -1006,7 +1049,7 @@ read yet), and again after every page with ops: the dialer's `caughtUp`.
 feed when the cursor cannot be resumed — another epoch, or compacted past
 it — and the dialer pages `snapshot` instead. Over a [shared log](#the-shared-log)
 the position is the log's entry id, one page per entry (its ops narrowed to
-the scopes, less the subscriber's own, which make no page but are followed by
+the scopes, with `by`, the node id of the hub that appended it where that is another, less the subscriber's own, which make no page but are followed by
 an idle page at the next lull; an empty page at least every 64
 entries passed), a subscription with no cursor is told to bootstrap, and a
 position the log no longer has — another log's, trimmed past — ends the
@@ -1210,15 +1253,16 @@ What the hubs of a mesh append to one log (`sync.sharedLog`,
 one JSON text, its headers one string:
 
 ```
-value    { "v": 1, "node": "<the appender's node id>", "ops": [packed…], "scopes"?: ["…"] }
+value    { "v": 1, "node": "<the appender's node id>", "ops": [packed…], "scopes"?: ["…"], "relay"?: true }
          { "v": 1, "node": "<the appender's node id>", "mark": true }
 headers  { "by": "<the appender's token, one per process>" }
 ```
 
-`ops` are the [twenty slots](#packed-the-twenty-slots), at most the
+`ops` are the [twenty-one slots](#packed-the-twenty-one-slots), at most the
 appender's `pageSize` (500) an entry, in the order the appender accepted
 them; `scopes` rides on an inbox entry alone — the scopes the forwarding
-hub granted the client, what the landing hub bounds the ops to. A `mark`
+hub granted the client, what the landing hub bounds the ops to — and so does
+`relay`, of a client the forwarding hub's unit names in `relays`. A `mark`
 positions a snapshot: the id its append answered is the first page's
 `eventId`. `{ v: 1, node, revoke: { node, scopes } }` is a revocation for
 every hub to fold (`sync.revoke`). `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a
@@ -1482,10 +1526,10 @@ has no deadline of its own ignores `options`.
   claim in `beforeApply` — `({ op, peer }) => op.actor === userOf(peer.node)`
   — and skip the op otherwise.
 - **A held op lives in the log.** With `ahead: 'hold'` an op from a newer
-  schema version waits as a flagged entry; retention that drops its segment
-  before the upgrade loses it, which `schemaInfo.held.lost` reports once —
-  hence a schema with `ahead: 'hold'` refuses `sync.retention.ops` below
-  1 000 (but 0).
+  schema version — a `merge` by its record's `meta.v` — waits as a flagged
+  entry, and the log keeps it, and every entry after it, past any retention
+  until the node runs that version. A node that holds for long keeps a long
+  log: `'hold'` bridges a rollout.
 
 ## Bounds
 
@@ -1523,7 +1567,7 @@ a snapshot buys nothing an op could not:
 
 `hello` carries `version: 1` both ways, and a host answers another version
 with 400 `PROTOCOL`. Version 1 is the wire as the first publication will
-have it: the sixteen types and the twenty slots above, the header under
+have it: the sixteen types and the twenty-one slots above, the header under
 its version number `1` with `prev` in it, the log file with its hash, the
 index with every field it is written with, the `enc1:` ciphertext bound to
 its file name, the presence format `p: 1`, the catalog file's `format: 1`,

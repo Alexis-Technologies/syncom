@@ -62,8 +62,20 @@ const runBranchTests = (assert, createStorage, branchPath) => {
     assert.deepStrictEqual((await parent.get(post.id)).hits, 3);
     assert.deepStrictEqual((await parent.get(post.id)).title, 'from the branch');
     assert.strictEqual(await child.get(other), null);
-    assert.deepStrictEqual(await merge(child, { into: parent }), { ops: 0, pages: 0, joined: false });
-    assert.deepStrictEqual(await merge(parent, { into: child }), { ops: 0, pages: 0, joined: false });
+    assert.deepStrictEqual(await merge(child, { into: parent }), {
+      ops: 0,
+      pages: 0,
+      joined: false,
+      blobs: 0,
+      missing: [],
+    });
+    assert.deepStrictEqual(await merge(parent, { into: child }), {
+      ops: 0,
+      pages: 0,
+      joined: false,
+      blobs: 0,
+      missing: [],
+    });
     // A branch has a history and tags of its own.
     assert.ok((await child.history(post.id)).versions.length > 0);
     await child.tag('on-branch');
@@ -127,7 +139,13 @@ const runBranchTests = (assert, createStorage, branchPath) => {
     const up = await merge(child, { into: parent });
     assert.ok(up.ops >= 1 && !up.joined);
     assert.deepStrictEqual(await parent.get(id), { n: 8, fromBranch: true });
-    assert.deepStrictEqual(await merge(child, { into: parent }), { ops: 0, pages: 0, joined: false });
+    assert.deepStrictEqual(await merge(child, { into: parent }), {
+      ops: 0,
+      pages: 0,
+      joined: false,
+      blobs: 0,
+      missing: [],
+    });
   });
 
   it('should fork at a version where the parent stood, and refuse the fork once compaction passed it', async (t2) => {
@@ -317,7 +335,13 @@ const runBranchTests = (assert, createStorage, branchPath) => {
     const result = await merge(parent, { into: child });
     assert.strictEqual(result.joined, true, 'joined as state, not fed gaps');
     assert.deepStrictEqual(await dump(child), await dump(parent));
-    assert.deepStrictEqual(await merge(parent, { into: child }), { ops: 0, pages: 0, joined: false });
+    assert.deepStrictEqual(await merge(parent, { into: child }), {
+      ops: 0,
+      pages: 0,
+      joined: false,
+      blobs: 0,
+      missing: [],
+    });
   });
 };
 

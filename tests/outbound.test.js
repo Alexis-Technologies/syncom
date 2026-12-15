@@ -10,7 +10,7 @@ const { openLog } = require('./utils/log.js');
 const { memory } = require('../src/memory/memory.js');
 const { outbound } = require('../src/sync/outbound.js');
 const { isOpInScope } = require('../src/scope.js');
-const { hasInVector, opKey, isBootstrapOp } = require('../src/vector.js');
+const { hasInVector, opKey } = require('../src/vector.js');
 const { prng } = require('./utils/mesh.js');
 
 // The walk outbound() was: every retained entry, in log order.
@@ -20,7 +20,7 @@ const walked = (log, { exclude, vector, scopes = null, own, allStreams = false }
   for (const { op } of log.scan()) {
     if (op.origin === exclude || op.from === exclude) continue;
     if (!isOpInScope(op, scopes)) continue;
-    if ((allStreams || op.origin === own) && !isBootstrapOp(op)) first[opKey(op)] ??= op.seq;
+    if (allStreams || op.origin === own) first[opKey(op)] ??= op.seq;
     if (hasInVector(vector, op)) continue;
     ops.push(op);
   }
@@ -39,7 +39,7 @@ describe('outbound()', () => {
       for (let i = 0; i < 400; i++) {
         const origin = origins[Math.floor(random() * origins.length)];
         const boot = random() < 0.1;
-        const scope = boot ? undefined : scopes[Math.floor(random() * scopes.length)];
+        const scope = scopes[Math.floor(random() * scopes.length)];
         const op = boot
           ? { origin, type: 'merge', id: `r${i % 20}`, from: origins[Math.floor(random() * origins.length)], scope }
           : { origin, type: 'set', id: `r${i % 20}`, data: { i }, scope };

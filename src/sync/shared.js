@@ -44,16 +44,17 @@
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
 // Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js,
-// hooks.js and random.js only.
+// hooks.js, random.js and symbols.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { DEFAULT_PAGE_SIZE } = require('./protocol.js');
+const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
-const { vectorAdvance, opKey, parseEventId } = require('../vector.js');
+const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
 const { isPlainObject, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { randomText } = require('../random.js');
+const { SOURCE } = require('../symbols.js');
 
 const DEFAULT_TOPIC = 'syncom';
 // The kv namespace and key of the cursor.
@@ -131,9 +132,11 @@ const normalizeShared = (value) => {
   return { log: given.log, topic, inbox, stopWait };
 };
 
-const entryText = (node, ops, scopes = null) => {
+const entryText = (node, ops, scopes = null, isRelay = false) => {
   const entry = { v: ENTRY_VERSION, node, ops: packOps(ops) };
   if (scopes !== null) entry.scopes = scopes;
+  // Of the inbox: a pusher the follower's unit names in `relays`, its key proved there.
+  if (isRelay) entry.relay = true;
   return JSON.stringify(entry);
 };
 const markText = (node) => JSON.stringify({ v: ENTRY_VERSION, node, mark: true });
@@ -207,7 +210,7 @@ const parseEntry = (text) => {
   }
   if (Array.isArray(value.landed)) return { node: value.node, ops: [], scopes: null, landed: value.landed };
   if (!Array.isArray(value.ops)) return undefined;
-  return { node: value.node, ops: unpackOps(value.ops), scopes: scopesOf(value.scopes) };
+  return { node: value.node, ops: unpackOps(value.ops), scopes: scopesOf(value.scopes), relay: value.relay === true };
 };
 
 // A failure of the shared log as the manager reports it: `reason` names the half.
@@ -269,6 +272,8 @@ class SharedHub {
   #ringBase = 0;
   #feedWaiters = new Set();
   #stuck = { topic: false, inbox: false };
+  // The streams a gap was told of since the hub started (`#gapped`).
+  #toldGaps = new Set();
   // A topic whose entry fails on the engine and is tried again, backed off (told once per run).
   #retrying = { topic: false, inbox: false };
   #inboxPassed = 0;
@@ -332,6 +337,7 @@ class SharedHub {
     this.#controller = new AbortController();
     this.#stuck = { topic: false, inbox: false };
     this.#retrying = { topic: false, inbox: false };
+    this.#toldGaps.clear();
     if (!this.#isLoaded) await this.#load();
     // The loops begin on the next turn of the event loop: what the first read
     // says — a cursor gone, a broker down — reaches a listener attached right
@@ -464,6 +470,9 @@ class SharedHub {
     // Nothing of a hub that cannot write is its own to relay (a lost lease: what is announced after it is held).
     if (this.#storage.readOnly) return;
     vectorAdvance(this.#relayed, op);
+    // This hub's own word of what a state it joined covers: its reads reflect that too. Left out, a client that joined
+    // this hub's snapshot was handed a vector without the state's source, and every later op of it was a gap.
+    if (op.type === 'advance' && op.origin === this.#storage.nodeId) vectorMerge(this.#relayed, op.vector);
     if (via !== null && via !== undefined && via.shared === true) {
       if (seq !== null) this.#cover(seq);
       return;
@@ -699,7 +708,7 @@ class SharedHub {
           }
         } else if (this.#storage.readOnly) {
           if (name === 'inbox') return false;
-          this.#shadowAdvance(parsed.ops);
+          await this.#shadowAdvance(parsed.ops, parsed.node);
         } else if (parsed.landed !== undefined) {
           // A follower kept bytes in the store this hub reads: sent on to the hosts this hub dials.
           for (let i = 0; i < parsed.landed.length; i++) this.#manager.adoptBlob?.(parsed.landed[i]);
@@ -733,6 +742,13 @@ class SharedHub {
     const isInbox = name === 'inbox';
     const bound = isInbox ? parsed.scopes : null;
     const options = { via, peer: via, bound };
+    // The hubs of one log are one host between them: each takes the others' word of what a state they joined covers,
+    // or every later op of its source, read from the topic, is a gap here and for the clients of this hub. A pusher's
+    // only where the follower that forwarded it was told to.
+    if (!isInbox || parsed.relay === true) {
+      options.adoptFrom = parsed.node;
+      options.scopes = bound;
+    }
     // The inbox is a client's push a follower could not land: the writer's rule rules it as it rules a push.
     if (isInbox && typeof this.#manager.authorizeWrite === 'function') options.authorize = this.#manager.authorizeWrite;
     let backoff = 0;
@@ -746,13 +762,14 @@ class SharedHub {
           this.#otel.recordSharedLag(Math.max(0, Date.now() - newestTs(parsed.ops)));
         }
         if (isInbox) await this.#judged(topic, entry, parsed, result);
+        else if (result.gapped !== undefined) this.#gapped(topic, entry, result.gapped);
         return true;
       } catch (error) {
         if (!this.#isRunning) return false;
         if (this.#storage.readOnly) {
           // The lease went while the entry was applied: from here on the topic is shadowed, the inbox left.
           if (name === 'inbox') return false;
-          this.#shadowAdvance(parsed.ops);
+          await this.#shadowAdvance(parsed.ops, parsed.node);
           return true;
         }
         // Closed under the apply: the loop ends with the hub.
@@ -804,8 +821,8 @@ class SharedHub {
     const tell = (reason, count) => {
       if (count > 0) notify(this.#manager, this.#logger, 'refused', { node, reason, count, via: 'inbox' });
     };
-    // `refused` names the scope's refusals too, each counted in `outOfScope`.
-    tell('rule', result.refused === undefined ? 0 : result.refused.length - result.outOfScope);
+    tell('rule', refusedFor(result.refused, 'rule'));
+    tell('ahead', refusedFor(result.refused, 'ahead'));
     tell('scope', result.outOfScope);
     tell('forged', result.forged);
     tell('unsigned', result.unsigned);
@@ -830,14 +847,31 @@ class SharedHub {
   }
 
   // The shadow vector moved by what the topic holds — the one way it moves — and the holds it passed let go of.
-  #shadowAdvance(ops) {
+  async #shadowAdvance(ops, node) {
     const shadow = (this.#shadow ??= { ...this.#storage.vector });
     for (let i = 0; i < ops.length; i++) {
       vectorAdvance(shadow, ops[i]);
+      // What the writer took with the word of the hub that appended it: by the rule it took it by, or its own whole.
+      if (ops[i].type === 'advance' && ops[i].origin === node) {
+        const { vector } = ops[i];
+        const isOwn = node === this.#storage.nodeId;
+        const news = isOwn ? vector : (await this.#wordOf(ops[i], (key) => seqAt(shadow, key), null)).news;
+        if (news !== null) vectorMerge(shadow, news);
+      }
       const key = opKey(ops[i]);
       const held = this.#forwarded.get(key);
       if (held !== undefined && held.seq <= shadow[key]) this.#forwarded.delete(key);
     }
+  }
+
+  // Ops of a stream read from the topic past what this hub holds of it: gone here, and told once a stream. A hub
+  // counted them and said nothing.
+  #gapped(topic, entry, streams) {
+    const untold = untoldOf(streams, this.#toldGaps);
+    if (untold === null) return;
+    this.#logger.warn({ event: 'shared.gaps', topic, id: entry.id, streams: untold });
+    const message = `The shared log ${topic} holds ops past what this hub has of their streams: they are not taken`;
+    notify(this.#manager, this.#logger, 'error', failed('gap', message, { topic, cursor: entry.id, streams: untold }));
   }
 
   // The holds a writer's `dropped` entry names, let go of: the client's stream is read from the shadow again.
@@ -1068,6 +1102,28 @@ class SharedHub {
     });
   }
 
+  // What this hub holds of a stream as `forward` counts it: what the page moved, else the shadow, or what was
+  // forwarded past it and the topic has not shown yet.
+  #heldOf(key, shadow, seqs) {
+    if (Object.hasOwn(seqs, key)) return seqs[key];
+    const shown = seqAt(shadow, key);
+    const forwarded = this.#forwarded.get(key);
+    return forwarded !== undefined && forwarded.seq > shown ? forwarded.seq : shown;
+  }
+
+  // The streams a relay's word covers past what is held, laid into `seqs`: by the writer's own rule, the pusher's
+  // scopes included — what the writer does not take is another client's to bring. False where it says nothing new.
+  async #foretold(op, shadow, seqs, scopes) {
+    const { news } = await this.#wordOf(op, (key) => this.#heldOf(key, shadow, seqs), scopes);
+    if (news !== null) Object.assign(seqs, news);
+    return news !== null;
+  }
+
+  // What the writer takes of a word, asked of the database it writes: the same rule over the same keys.
+  #wordOf(op, heldOf, scopes) {
+    return this.#storage[SOURCE].wordOf(op, heldOf, scopes);
+  }
+
   /**
    * A client's push on a hub that cannot write, forwarded to the inbox for a
    * writer to land: held to the shadow vector as a push is held to the log's
@@ -1076,7 +1132,7 @@ class SharedHub {
    * itself moves on topic entries alone, so a writer's refusal is never acked
    * for good, and a hold lapses after FORWARD_TTL. Answers what a push answers.
    */
-  async forward(ops, node, scopes) {
+  async forward(ops, node, scopes, isRelay = false) {
     const shadow = this.vector();
     const now = Date.now();
     for (const item of this.#forwarded) {
@@ -1111,26 +1167,30 @@ class SharedHub {
         continue;
       }
       const key = opKey(op);
-      const shown = Object.hasOwn(shadow, key) ? shadow[key] : 0;
-      const forwarded = this.#forwarded.get(key);
-      let held = shown;
-      if (Object.hasOwn(seqs, key)) held = seqs[key];
-      else if (forwarded !== undefined && forwarded.seq > shown) held = forwarded.seq;
+      const held = this.#heldOf(key, shadow, seqs);
+      const isWord = isRelay && op.type === 'advance' && op.origin === node;
       if (op.seq <= held) {
         result.duplicates++;
+        // A relay's word said again (src/sync/manager.js `#sayAgain`): the writer's to take now, if it says anything.
+        if (isWord && (await this.#foretold(op, shadow, seqs, scopes))) taking.push(op);
         continue;
       }
       if (op.seq !== held + 1) {
         result.gaps++;
+        if (result.gapped === undefined) result.gapped = {};
+        if (!Object.hasOwn(result.gapped, key)) result.gapped[key] = { held, offered: op.seq };
         continue;
       }
       seqs[key] = op.seq;
       taking.push(op);
+      // The word of a relay: the ops behind it are judged by it, here as at the writer.
+      if (isWord) await this.#foretold(op, shadow, seqs, scopes);
     }
     if (taking.length === 0) return result;
     const headers = { by: this.#token };
     for (let i = 0; i < taking.length; i += this.#pageSize) {
-      await this.#log.append(this.#inbox, entryText(node, taking.slice(i, i + this.#pageSize), scopes), { headers });
+      const text = entryText(node, taking.slice(i, i + this.#pageSize), scopes, isRelay);
+      await this.#log.append(this.#inbox, text, { headers });
     }
     for (const key of Object.keys(seqs)) this.#forwarded.set(key, { seq: seqs[key], at: now });
     result.vector = seqs;

@@ -82,6 +82,15 @@ export interface PeerView {
   terminal: boolean;
   /** The last failure on the way to this peer, or null. */
   lastError: { code: string | number | null; message: string; at: number } | null;
+  /**
+   * The streams with a gap in them, by key (64 at most a direction): `held` of each on the side that took none of what
+   * followed, and the first seq `offered` past it. `pull`: of this peer's feed, here; `push`: of this node's, there. A
+   * stream leaves once it goes on. Nothing waits for one — `awaitInSync()` resolves over it — so look here.
+   */
+  gaps: {
+    pull: Record<string, { held: number; offered: number }>;
+    push: Record<string, { held: number; offered: number }>;
+  };
   direction: 'both' | 'pull' | 'push';
   /** The host's feed read to its end since the last page with ops (its idle page) — what `awaitInSync()` waits for. */
   caughtUp: boolean;
@@ -149,6 +158,12 @@ export interface SyncUnitOptions {
    * `UNPROVEN`. On by default under `sync.signatures: 'require'`; needs the signing plugin.
    */
   prove?: boolean;
+  /**
+   * The node ids whose word this host takes, from a push, of what the state they push covers: your own servers that
+   * read one host and push to this one. Without it a third node's later ops, pushed by them, are a gap here
+   * (`ALX_ERR_GAP` at the pusher). A node named here can have another's ops dropped, so it needs `prove: true`.
+   */
+  relays?: readonly string[] | null;
   /**
    * Serve `query` and `count` — a thin client's read of this host's records through the query plugin, in its scopes —
    * and whether a `$regex` is taken from the wire: `true` is `{ regex: false }` (refused, 400 `REGEX`); `'safe'` takes

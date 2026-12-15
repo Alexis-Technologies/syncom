@@ -27,7 +27,7 @@ const notes = () => {
 };
 
 // The skills are alexiskills', linked from node_modules (CLAUDE.md, Skills): their paths are other projects'.
-const guides = () => [...notes(), 'CONTRIBUTING.md'];
+const guides = () => [...notes(), 'CONTRIBUTING.md', 'SECURITY.md'];
 
 describe('docs paths', () => {
   it('should find every src/ path the guides name', () => {

@@ -4,10 +4,11 @@
 // caller builds: `createStorage(t, name, options)` gives the SAME directory
 // for the same name within one subtest (reopen cases).
 
-const { it } = require('node:test');
+const { describe, it } = require('node:test');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
 const { MemoryLink } = require('../utils/memory-link.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
+const { packOps } = require('../../src/sync/wire.js');
 
 const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
 const standard = (validate) => ({ '~standard': { version: 1, vendor: 'test', validate } });
@@ -532,7 +533,7 @@ const runSchemaTests = (assert, createStorage) => {
     storage.on('change', (op) => ops.push(op));
     const seen = [];
     const plain = await createStorage(t2, 'B', { hooks: { beforeWrite: (ctx) => void seen.push(ctx.v) } });
-    assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null });
+    assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null, waiting: null });
     assert.strictEqual(plain.schemaInfo, null);
     const post = await storage.Post.insert({ title: 'a' });
     await storage.update(post.id, { title: 'b' });
@@ -594,7 +595,7 @@ const runSchemaTests = (assert, createStorage) => {
     const first = await createStorage(t2, 'A', { schema: v2 });
     const { hash } = first.schemaInfo;
     assert.match(hash, /^[0-9a-f]{64}$/);
-    assert.deepStrictEqual(first.schemaInfo, { version: 2, hash, previous: null, held: null });
+    assert.deepStrictEqual(first.schemaInfo, { version: 2, hash, previous: null, held: null, waiting: null });
     await first.close();
     const same = await createStorage(t2, 'A', { schema: v2 });
     assert.deepStrictEqual(same.schemaInfo.previous, null, 'the same version and snapshot: nothing to report');
@@ -617,6 +618,7 @@ const runSchemaTests = (assert, createStorage) => {
       hash: null,
       previous: { version: 2, hash },
       held: null,
+      waiting: null,
     });
     await unversioned.close();
     const none = await createStorage(t2, 'A');
@@ -1429,12 +1431,8 @@ const runSchemaTests = (assert, createStorage) => {
       () => createStorage(t2, 'G8', { schema: { version: 2, migrations: [] } }),
       /migrations must be an object/,
     );
-    await assert.rejects(
-      () => createStorage(t2, 'G9', { schema: { ahead: 'hold' }, sync: { retention: { ops: 10 } } }),
-      /ahead 'hold' needs sync.retention.ops of 1000 or more/,
-    );
-    const kept = await createStorage(t2, 'G10', { schema: { ahead: 'hold' }, sync: { retention: { ops: 0 } } });
-    assert.strictEqual(kept.schemaInfo.held, null, "retention.ops 0 keeps everything, so 'hold' is fine");
+    const kept = await createStorage(t2, 'G9', { schema: { ahead: 'hold' }, sync: { retention: { ops: 10 } } });
+    assert.strictEqual(kept.schemaInfo.held, null, 'any retention: what is held is kept past it');
     await assert.rejects(() => e.migrate({ entities: 'Post' }), INVALID_ARGUMENT);
     await assert.rejects(() => e.migrate({ batch: 0 }), INVALID_ARGUMENT);
     assert.deepStrictEqual(
@@ -1491,7 +1489,7 @@ const runSchemaTests = (assert, createStorage) => {
     await c.sync.stop();
     await b.close();
     const upgraded = await createStorage(t2, 'B', { schema: v2 });
-    assert.deepStrictEqual(upgraded.schemaInfo.held, { replayed: 1, lost: 0 });
+    assert.deepStrictEqual(upgraded.schemaInfo.held, { replayed: 1 });
     assert.deepStrictEqual(upgraded.schemaInfo.previous, { version: 1, hash: null });
     assert.deepStrictEqual(await upgraded.get(post.id), { n: 1, $type: 'Post' });
     assert.deepStrictEqual(await upgraded.get('mine'), { mine: true, $type: 'Post' });
@@ -1503,11 +1501,7 @@ const runSchemaTests = (assert, createStorage) => {
     assert.deepStrictEqual(await upgraded.get(post.id), { n: 1, $type: 'Post' });
     await upgraded.close();
     const again = await createStorage(t2, 'B', { schema: v2 });
-    assert.deepStrictEqual(
-      again.schemaInfo.held,
-      { replayed: 0, lost: 0 },
-      'a held op stays flagged, re-applied as a no-op',
-    );
+    assert.deepStrictEqual(again.schemaInfo.held, { replayed: 0 }, 'a held op stays flagged, re-applied as a no-op');
     assert.deepStrictEqual(await again.get(post.id), { n: 1, $type: 'Post' });
     await again.close();
     await assert.rejects(() => createStorage(t2, 'B', { schema: { version: 1, ahead: 'hold' } }), {
@@ -1516,7 +1510,271 @@ const runSchemaTests = (assert, createStorage) => {
       message: /ahead 'hold' cannot downgrade/,
     });
     const noHeld = await createStorage(t2, 'B', { schema: { version: 1 } });
-    assert.strictEqual(noHeld.schemaInfo.held, null, 'nothing held for version 1');
+    assert.deepStrictEqual(noHeld.schemaInfo.held, { replayed: 0 }, "with 'apply' nothing is held: it landed already");
+  });
+
+  describe("ahead 'hold', whichever way the newer record comes", () => {
+    const older = { version: 1, entities: { Post: {} } };
+    const holding = { ...older, ahead: 'hold' };
+    const newer = {
+      version: 2,
+      entities: { Post: {} },
+      migrations: { 2: { Post: { up: ({ title, ...rest }) => ({ ...rest, name: title }) } } },
+    };
+    // A log that keeps next to nothing: a peer that was never here bootstraps.
+    const compacting = { defer: 0, sync: { log: { rollAfter: 1 }, retention: { ops: 2 } } };
+    const meshOf = (t2, names, nodes) => createMesh(t2, names, [], createStorage, { nodes });
+    const dial = async (mesh, from, to) => {
+      await mesh.get(from).sync.addNode({ url: `mem://${to}` });
+      await settle([mesh.get(to), mesh.get(from)]);
+    };
+    const filled = async (db, count, from = 0) => {
+      const ids = [];
+      for (let i = 0; i < count; i++) ids.push((await db.Post.insert({ name: `n${i + from}` })).id);
+      return ids;
+    };
+    const readsOf = async (db, ids) => {
+      const names = [];
+      for (const id of ids) names.push((await db.Post.get(id))?.name ?? null);
+      return names;
+    };
+    const none = (count) => Array.from({ length: count }, () => null);
+    const all = (count) => Array.from({ length: count }, (_, i) => `n${i}`);
+
+    it('should hold the newer records of a bootstrap, take the others, and land them on the upgrade', async (t2) => {
+      const mesh = await meshOf(t2, ['A', 'B'], { A: { schema: newer, ...compacting }, B: { schema: holding } });
+      const [a, b] = [mesh.get('A'), mesh.get('B')];
+      const ids = await filled(a, 4);
+      const gone = await a.Post.insert({ name: 'gone' });
+      await a.Post.delete(gone.id);
+      // A record of version 1 the host still holds as it was written.
+      const writer = await createStorage(t2, 'W', { schema: older });
+      await writer.Post.set('old', { title: 'old' });
+      await a.applyRemote(writer.log.since().map((entry) => entry.op));
+      await filled(a, 3, 4);
+      const boots = [];
+      const events = [];
+      const changes = [];
+      b.sync.on('bootstrap', (event) => boots.push(event.records));
+      b.on('schema', (event) => events.push([event.kind, event.held, event.op.type]));
+      b.on('change', (op, via, { changes: own }) => changes.push([op.type, own.length]));
+      await dial(mesh, 'B', 'A');
+      assert.deepStrictEqual(boots, [9], 'the whole state came');
+      assert.deepStrictEqual(await readsOf(b, ids), none(4));
+      assert.deepStrictEqual(await b.list(), ['old'], 'nothing newer is listed');
+      assert.deepStrictEqual(await b.Post.get('old'), { title: 'old', $type: 'Post' });
+      assert.strictEqual(b.log.held().length, 7);
+      assert.ok(b.log.held().every((entry) => entry.op.type === 'merge' && entry.held === 2 && entry.skipped === true));
+      assert.deepStrictEqual(
+        events,
+        none(7).map(() => ['ahead', true, 'merge']),
+      );
+      assert.strictEqual(
+        changes.filter(([type, own]) => type === 'merge' && own === 0).length,
+        7,
+        'told, changing nothing',
+      );
+      assert.strictEqual(b.vector[a.nodeId], a.vector[a.nodeId], 'the host offers none of it again');
+      // Joined again, it is held already.
+      const length = b.log.length;
+      await b.mergeSnapshot((await a.snapshot()).records, { from: a.nodeId });
+      assert.strictEqual(b.log.length, length, 'the same state is held once');
+      const [after] = await filled(a, 1, 50);
+      await a.Post.update(ids[0], { name: 'renamed' });
+      await settle([a, b]);
+      assert.strictEqual(await b.Post.get(after), null);
+      await b.close();
+      const upgraded = await createStorage(t2, 'B', { schema: newer });
+      assert.deepStrictEqual(upgraded.schemaInfo.held, { replayed: 8 });
+      assert.deepStrictEqual(await readsOf(upgraded, [...ids, after]), ['renamed', 'n1', 'n2', 'n3', 'n50']);
+      assert.deepStrictEqual(await upgraded.Post.get('old'), { name: 'old', $type: 'Post' }, 'through the lens now');
+      assert.strictEqual(await upgraded.get(gone.id), null);
+      assert.deepStrictEqual((await upgraded.list()).sort(), (await a.list()).sort());
+    });
+
+    it('should hold a newer record a relay joined, and pass it on', async (t2) => {
+      const mesh = await meshOf(t2, ['A', 'B', 'C', 'D'], {
+        A: { schema: newer, ...compacting },
+        B: { schema: newer },
+        C: { schema: holding },
+        D: { schema: newer },
+      });
+      const ids = await filled(mesh.get('A'), 6);
+      assert.ok(mesh.get('A').log.floor > 1, 'B has to bootstrap');
+      await dial(mesh, 'B', 'A');
+      await dial(mesh, 'C', 'B');
+      const c = mesh.get('C');
+      assert.deepStrictEqual(await readsOf(c, ids), none(6));
+      assert.deepStrictEqual([...new Set(c.log.held().map((entry) => entry.op.type))], ['merge']);
+      const d = mesh.get('D');
+      await dial(mesh, 'D', 'C');
+      assert.deepStrictEqual(await readsOf(d, ids), all(6), 'by the feed of a node that holds it');
+    });
+
+    it('should serve what it holds in a snapshot, so a node that joins through it misses nothing', async (t2) => {
+      const mesh = await meshOf(t2, ['A', 'B'], { A: { schema: older }, B: { schema: holding } });
+      const a = mesh.get('A');
+      await a.Post.set('p1', { title: 'n0', likes: 1 });
+      await a.Post.set('zz', { title: 'n1' });
+      await dial(mesh, 'B', 'A');
+      await a.sync.stop();
+      const b = mesh.get('B');
+      const upgraded = await createStorage(t2, 'A2', { schema: newer });
+      await upgraded.applyRemote(a.log.since().map((entry) => entry.op));
+      await upgraded.migrate();
+      await upgraded.Post.set('a0', { name: 'n2' });
+      await upgraded.Post.set('q', { name: 'n3' });
+      await b.applyRemote(upgraded.log.since().map((entry) => entry.op));
+      assert.deepStrictEqual(await b.Post.get('p1'), { title: 'n0', likes: 1, $type: 'Post' }, 'its own version here');
+      // Page by page, in id order, the held records among the others, each once.
+      const records = [];
+      let cursor = null;
+      do {
+        const page = await b.snapshot({ cursor, limit: 1 });
+        assert.ok(page.records.length <= 1);
+        records.push(...page.records);
+        ({ cursor } = page);
+      } while (cursor !== null);
+      assert.deepStrictEqual(
+        records.map((record) => record.id),
+        ['a0', 'p1', 'q', 'zz'],
+      );
+      const joined = await createStorage(t2, 'N', { schema: newer });
+      await joined.mergeSnapshot(JSON.parse(JSON.stringify(records)), { from: b.nodeId });
+      await joined.adoptVector(b.vector, { from: b.nodeId });
+      assert.deepStrictEqual(await readsOf(joined, ['p1', 'zz', 'a0', 'q']), all(4));
+      assert.strictEqual((await joined.Post.get('p1')).likes, 1);
+      assert.strictEqual((await joined.migrate()).migrated, 0, 'of version 2, every one');
+      assert.deepStrictEqual((await b.list()).sort(), ['p1', 'zz'], 'and nothing of it is read here');
+    });
+
+    it('should keep what it holds past any retention, and let it go once it landed', async (t2) => {
+      const a = await createStorage(t2, 'A', { schema: newer });
+      const ids = await filled(a, 12);
+      const ops = a.log.since().map((entry) => entry.op);
+      const b = await createStorage(t2, 'B', { schema: holding, ...compacting });
+      for (const op of ops) await b.applyRemote([op]);
+      for (let i = 0; i < 12; i++) await b.Post.set('mine', { i });
+      assert.strictEqual(b.log.held().length, 12);
+      assert.strictEqual(b.log.floor, 1, 'the log stands from the first op it holds');
+      await b.close();
+      const upgraded = await createStorage(t2, 'B', { schema: newer, ...compacting });
+      assert.deepStrictEqual(upgraded.schemaInfo.held, { replayed: 12 });
+      assert.deepStrictEqual(await readsOf(upgraded, ids), all(12));
+      for (let i = 0; i < 6; i++) await upgraded.Post.set('mine', { i });
+      assert.ok(upgraded.log.floor > 12, 'compacted as any log');
+    });
+
+    it('should delete and purge at once: neither has a shape to hold', async (t2) => {
+      const a = await createStorage(t2, 'A', { schema: older });
+      await a.Post.set('secret', { title: 'SECRET' });
+      await a.Post.set('plain', { title: 'plain' });
+      const b = await createStorage(t2, 'B', { schema: holding });
+      await b.applyRemote(a.log.since().map((entry) => entry.op));
+      const seen = a.log.length;
+      await a.close();
+      const a2 = await createStorage(t2, 'A', { schema: newer });
+      await a2.Post.set('secret', { name: 'SECRET too' });
+      const written = a2.log.since().slice(seen);
+      await a2.purge('secret');
+      await a2.Post.delete('plain');
+      const erased = a2.log.since().slice(seen + written.length);
+      // Held first, its payload goes with the purge; offered after it, it never enters the log.
+      for (const pages of [
+        [written, erased],
+        [erased.slice(0, 0), written.concat(erased)],
+      ]) {
+        for (const page of pages) await b.applyRemote(page.map((entry) => entry.op));
+      }
+      assert.strictEqual(await b.get('secret'), null);
+      assert.strictEqual(await b.get('plain'), null);
+      const inLog = () => JSON.stringify(b.log.since()).includes('SECRET');
+      assert.strictEqual(inLog(), false, 'a held payload is scrubbed as any other');
+      const late = {
+        origin: 'late',
+        seq: 1,
+        ts: Date.now(),
+        type: 'set',
+        id: 'secret',
+        v: 2,
+        data: { name: 'SECRET' },
+      };
+      await b.applyRemote([late]);
+      assert.strictEqual(inLog(), false, 'what lands on a purged record is logged without its payload');
+      assert.strictEqual(b.log.held().filter((entry) => !entry.scrubbed).length, 0);
+    });
+
+    it('should ask the host’s rule and its scopes about an op it would hold, against the record as it is held', async (t2) => {
+      const asked = [];
+      const scope = (id, data) => data.team ?? '*';
+      const host = await createStorage(t2, 'H', { schema: holding, sync: { scope } });
+      const unit = host.sync.unit({
+        access: 'public',
+        authorizeWrite: ({ op, peer, current, after }) => {
+          asked.push([op.seq, current?.owner ?? null, after?.owner ?? null]);
+          return (current?.owner ?? peer.node) === peer.node;
+        },
+      });
+      const pusher = (node, scopes) => {
+        const link = new MemoryLink(unit);
+        const op = (seq, type, id, data) => ({ origin: node, seq, ts: Date.now() + seq, type, id, v: 2, data });
+        return {
+          greet: () => link.call('syncom/hello', { node, version: 1, scopes }),
+          push: (...args) => link.call('syncom/push', { ops: packOps([op(...args)]) }),
+        };
+      };
+      const ann = pusher('ann');
+      const eve = pusher('eve');
+      await ann.greet();
+      await eve.greet();
+      assert.strictEqual((await ann.push(1, 'write', 'r1', { owner: 'ann', $type: 'Post' })).refused, undefined);
+      assert.strictEqual(host.log.held().length, 1);
+      const answer = await eve.push(1, 'set', 'r1', { owner: 'eve' });
+      assert.deepStrictEqual(
+        answer.refused.map((refusal) => [refusal.seq, refusal.reason]),
+        [[1, 'rule']],
+      );
+      assert.deepStrictEqual(asked, [
+        [1, null, 'ann'],
+        [1, 'ann', 'eve'],
+      ]);
+      assert.strictEqual(host.log.held().length, 1, 'a refused op is held for no one');
+      // A record held here and nowhere read still has a scope: a peer granted another may not write it.
+      await ann.push(2, 'write', 'r2', { owner: 'ann', team: 'red', $type: 'Post' });
+      const blue = pusher('blue', ['blue']);
+      await blue.greet();
+      assert.strictEqual((await blue.push(1, 'set', 'r2', { team: 'blue' })).outOfScope, 1);
+      await host.close();
+      const upgraded = await createStorage(t2, 'H', { schema: newer });
+      assert.strictEqual((await upgraded.get('r1')).owner, 'ann');
+      assert.strictEqual((await upgraded.get('r2')).team, 'red');
+    });
+
+    it("should apply what it held once it is opened with ahead 'apply'", async (t2) => {
+      const a = await createStorage(t2, 'A', { schema: newer });
+      const ids = await filled(a, 3);
+      const b = await createStorage(t2, 'B', { schema: holding });
+      await b.applyRemote(a.log.since().map((entry) => entry.op));
+      await b.close();
+      const applying = await createStorage(t2, 'B', { schema: older });
+      assert.deepStrictEqual(await readsOf(applying, ids), all(3));
+      assert.deepStrictEqual(applying.schemaInfo.held, { replayed: 3 });
+      assert.deepStrictEqual(await applying.repair(ids[0]), { ops: 1, alive: true });
+    });
+
+    it("should tell a newer record a bootstrap applied, with ahead 'apply', as it tells an op", async (t2) => {
+      const a = await createStorage(t2, 'A', { schema: newer });
+      await filled(a, 2);
+      const b = await createStorage(t2, 'B', { schema: older });
+      const events = [];
+      b.on('schema', (event) => events.push([event.kind, event.held, event.op.type]));
+      await b.mergeSnapshot((await a.snapshot()).records, { from: a.nodeId });
+      assert.deepStrictEqual(events, [
+        ['ahead', false, 'merge'],
+        ['ahead', false, 'merge'],
+      ]);
+      assert.strictEqual((await b.list()).length, 2);
+    });
   });
 };
 

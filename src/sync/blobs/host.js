@@ -7,11 +7,10 @@
 // the call, or the peer's word that they went to a URL this host signed (`uploaded`: never believed). `namedBlobs`
 // is the registers an op's data names — what a dialer uploads and a forwarding hub waits for — and `publishSoon`
 // lays the published copy of what this host took. The rules are the zone's (the CLAUDE.md beside this file).
-// Requires rules.js, protocol.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
+// Requires rules.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js, response.js,
 // public.js, register.js, stream.js and pipe.js only.
 
 const { coded, refuseCall, peerOf } = require('../rules.js');
-const { ATTACHMENTS_FIELD } = require('../protocol.js');
 const { streams, pumpLater, collect, drain } = require('../chunks.js');
 const { isInScope } = require('../../scope.js');
 const { isPlainObject, own } = require('../../shape.js');
@@ -21,7 +20,7 @@ const { createHasher } = require('../../crypto/hasher.js');
 const { isDigest, MAX_BLOB_BYTES } = require('../../blobs/door.js');
 const { responseOf, isSeconds } = require('../../blobs/response.js');
 const { isPublic, copyUrl } = require('../../blobs/public.js');
-const { isRegister } = require('../../blobs/register.js');
+const { FIELD, PREFIX, isRegister } = require('../../blobs/register.js');
 const { hasStreams, letGo, streamed } = require('../../blobs/stream.js');
 const { keep } = require('../../blobs/pipe.js');
 
@@ -85,32 +84,26 @@ const admitted = (host, state, direction) => {
 // The attachments an op's data names — the `_attachments/<name>` registers, kept apart as an op and a record file
 // keep every path — each `[name, digest]`, pushed onto `out`: what a dialer uploads after a push, and what a hub
 // that forwarded the page waits for its writer to land.
-const ATTACHMENTS_PREFIX = `${ATTACHMENTS_FIELD}/`;
 const namedBlobs = (data, out) => {
   for (const key of Object.keys(data)) {
     const entry = data[key];
-    if (key.startsWith(ATTACHMENTS_PREFIX) && isPlainObject(entry) && isDigest(entry.digest)) {
-      out.push([key.slice(ATTACHMENTS_PREFIX.length), entry.digest]);
+    if (key.startsWith(PREFIX) && isPlainObject(entry) && isDigest(entry.digest)) {
+      out.push([key.slice(PREFIX.length), entry.digest]);
     }
   }
 };
 
-// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door. A
-// register is a peer's word, believed only as far as it is one (`isRegister`: a type, a length, an encoding the
-// plugin makes, an `access` the vocabulary has) — what is none is no register here either, the one 404.
-const blobHeld = async (host, state, digest, id, name) => {
-  if (typeof id !== 'string' || typeof name !== 'string') return null;
-  const { row, load } = host.storage[SOURCE];
-  const held = row(id);
-  if (held === null || held.gone === true || held.encrypted === true) return null;
+// The register `name` of the record `id` as `read` reads it, where it is one, names `digest` and the record is in the
+// peer's scopes: `{ entry, data }`, or null.
+const namedIn = async (host, state, digest, id, name, read) => {
   let data = null;
   try {
-    data = await load(id);
+    data = await read(id);
   } catch {
     return null;
   }
   if (data === null) return null;
-  const named = data[ATTACHMENTS_FIELD];
+  const named = data[FIELD];
   const entry = isPlainObject(named) ? own(named, name) : undefined;
   if (!isRegister(entry) || entry.digest !== digest) return null;
   if (state.scopes === null) return { entry, data };
@@ -119,6 +112,22 @@ const blobHeld = async (host, state, digest, id, name) => {
   } catch {
     return null;
   }
+};
+
+// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door. A
+// register is a peer's word, believed only as far as it is one (`isRegister`: a type, a length, an encoding the
+// plugin makes, an `access` the vocabulary has) — what is none is no register here either, the one 404. A record held
+// here for a newer schema version names its blobs too: refused, an upload is dropped for good, and the record landed
+// with the host's upgrade naming bytes nobody had sent.
+const blobHeld = async (host, state, digest, id, name) => {
+  if (typeof id !== 'string' || typeof name !== 'string') return null;
+  const { row, load, loadHeld } = host.storage[SOURCE];
+  const held = row(id);
+  if (held !== null && held.encrypted === true) return null;
+  const isHere = held !== null && held.gone !== true;
+  return (
+    (isHere && (await namedIn(host, state, digest, id, name, load))) || namedIn(host, state, digest, id, name, loadHeld)
+  );
 };
 
 const blobNamed = async (host, state, digest, id, name) => (await blobHeld(host, state, digest, id, name)) !== null;

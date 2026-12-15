@@ -128,6 +128,7 @@ const GAUGES = Object.freeze([
   ['syncom.inflight', 'inflight', 'Local ops appended and not landed yet'],
   ['syncom.deferred', 'deferred', 'Records whose files wait for the deferred window'],
   ['syncom.held', 'held', 'Records held in memory after a file write failed'],
+  ['syncom.schema.waiting', 'waiting', 'Ops held for a newer schema version, kept in the log until this node runs it'],
   ['syncom.uploads.pending', 'uploads', 'Attachments whose bytes a dialed host still waits for, over every node'],
   ['syncom.blob.sessions', 'sessions', 'Write sessions held open for a blob crossing a link: kept by a host, fetched'],
 ]);
@@ -182,6 +183,7 @@ const createTelemetry = (telemetry) => {
   let writeDuration = null;
   let opsReceived = null;
   let opsRejected = null;
+  let wordStreams = null;
   let conflicts = null;
   let limited = null;
   let lag = null;
@@ -206,6 +208,7 @@ const createTelemetry = (telemetry) => {
   let pipelineLag = null;
   let cleanupTombstones = null;
   let dumpPages = null;
+  let carriedBlobs = null;
   let insertsNamed = null;
   let sharedOps = null;
   let sharedEntries = null;
@@ -235,6 +238,10 @@ const createTelemetry = (telemetry) => {
       opsReceived = meter.createCounter('syncom.ops.received', {
         unit: '{op}',
         description: 'Peer ops offered to this node, by outcome',
+      });
+      wordStreams = meter.createCounter('syncom.word.streams', {
+        unit: '{stream}',
+        description: 'Streams a peer said a state it joined covers, by whether its word was taken',
       });
       opsRejected = meter.createCounter('syncom.ops.rejected', {
         unit: '{op}',
@@ -334,6 +341,11 @@ const createTelemetry = (telemetry) => {
         unit: '{tombstone}',
         description: 'Tombstones a cleanup sweep took, by result: folded, dropped',
       });
+      carriedBlobs = meter.createCounter('syncom.blobs.carried', {
+        unit: '{blob}',
+        description:
+          'Attachments an import, a branch or a merge needed and lacked, by whether their bytes were brought',
+      });
       dumpPages = meter.createCounter('syncom.dump.pages', {
         unit: '{page}',
         description: 'Pages of a dump, by kind: export, import',
@@ -420,6 +432,7 @@ const createTelemetry = (telemetry) => {
       writeDuration = null;
       opsReceived = null;
       opsRejected = null;
+      wordStreams = null;
       conflicts = null;
       limited = null;
       lag = null;
@@ -488,6 +501,10 @@ const createTelemetry = (telemetry) => {
 
     recordMalformed() {
       add(opsReceived, 1, OUTCOME_MALFORMED);
+    },
+
+    recordWord(result, count) {
+      add(wordStreams, count, { 'syncom.result': result });
     },
 
     recordRejected(reason) {
@@ -586,6 +603,11 @@ const createTelemetry = (telemetry) => {
 
     recordCleanup(result, count) {
       if (count > 0) add(cleanupTombstones, count, { 'syncom.result': result });
+    },
+
+    recordCarry(brought, missing) {
+      if (brought > 0) add(carriedBlobs, brought, { 'syncom.result': 'brought' });
+      if (missing > 0) add(carriedBlobs, missing, { 'syncom.result': 'missing' });
     },
 
     recordDump(kind) {

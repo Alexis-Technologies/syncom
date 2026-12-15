@@ -116,7 +116,7 @@ is no conflict handler. One API in Node.js and the browser.
 - [App state](https://syncomjs.vercel.app/guide/state): Keep app settings and UI state by name and path with createState(), synced across a user's devices or kept on one device only.
 - [Local documents](https://syncomjs.vercel.app/guide/local): Keep values on one device beside the records with db.local and collection.local, never logged, never synced, never seen by a peer.
 - [Cleanup](https://syncomjs.vercel.app/guide/cleanup): Why a deleted record leaves a tombstone, when syncom can safely fold it away, and how cleanup() keeps years of deletions small.
-- [JSON import and export](https://syncomjs.vercel.app/guide/import-export): Export a database or some collections as JSON with exportJSON() and exportPages(), and import it back with importJSON() as a merge or as new writes.
+- [JSON import and export](https://syncomjs.vercel.app/guide/import-export): Export a database or some collections as JSON, with or without the attachments' bytes, and import it back as a merge or as new writes.
 - [Backup](https://syncomjs.vercel.app/guide/backup): Back up a syncom database to a file and restore it, copy a whole node while it is closed, and what syncom does not do for you.
 - [Leader election](https://syncomjs.vercel.app/guide/leader-election): Pick one tab or process to lead among several over one database, hand leadership on when it goes away, and run work only where it leads.
 - [Hooks and events](https://syncomjs.vercel.app/guide/hooks): Run your code inside a write, a read or a peer's batch with hooks, watch what happened with events, and know which of the two to reach for.

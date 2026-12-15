@@ -98,25 +98,66 @@ const vectorMerge = (a, b) => {
 // out: `origin` for the global scope, `origin@scope` otherwise.
 const vectorKey = (origin, scope) => (scope && scope !== '*' ? `${origin}@${scope}` : origin);
 
-// Ops born from joining a snapshot (`merge`, `advance`) run in a stream of
-// their own: they never travel back to the node the snapshot came from, and
-// a stream that node never sees must not be one whose holes it would count.
-const BOOT_SCOPE = '~';
+// Ops born from joining a state (`merge`, `advance`) run in streams of their
+// own, one per SOURCE and scope: `origin@~@from`, `origin@~@from@scope` (no
+// name where nobody says the source: `origin@~`, `origin@~@@scope`). They
+// never travel back to the node the state came from, and a peer is sent the
+// scopes it takes alone: in one stream for them all, what a peer was not sent
+// was a hole in what it was, and everything behind it was refused as a gap —
+// a client of one scope behind a hub that had bootstrapped, or had a dump
+// merged into it, was left with next to nothing. A name holds no `@`
+// (src/shape.js isStreamName, a boot op's `from` too), so no two streams
+// spell one key.
+const BOOT = '~';
 const isBootstrapOp = (op) => op.type === 'merge' || op.type === 'advance';
-const opKey = (op) => vectorKey(op.origin, isBootstrapOp(op) ? BOOT_SCOPE : op.scope);
+const opKey = (op) => {
+  if (!isBootstrapOp(op)) return vectorKey(op.origin, op.scope);
+  const { origin, from, scope } = op;
+  const isScoped = scope !== undefined && scope !== null && scope !== '*';
+  if (!isScoped) return from ? `${origin}@${BOOT}@${from}` : `${origin}@${BOOT}`;
+  return `${origin}@${BOOT}@${from ?? ''}@${scope}`;
+};
 
-// The scope a vector key belongs to: null for the global scope and for the
-// bootstrap stream, which every subscriber takes.
+// The scope a vector key belongs to: null for the global scope — and for a
+// joined state's ops of it, its `advance` among them, which every subscriber takes.
 const keyScope = (key) => {
   const at = key.indexOf('@');
   if (at === -1) return null;
-  const scope = key.slice(at + 1);
-  return scope === BOOT_SCOPE ? null : scope;
+  const rest = key.slice(at + 1);
+  if (rest === BOOT) return null;
+  if (!rest.startsWith(`${BOOT}@`)) return rest;
+  const last = rest.indexOf('@', BOOT.length + 1);
+  return last === -1 ? null : rest.slice(last + 1);
+};
+
+// The part of a vector that a peer of `scopes` is told, or tells: the global streams, those of its scopes, and — of every
+// scope — those of `node`, whose own they are: what a host holds of them past the node's own log is what a rewound node
+// finds itself out by. Whole where the scopes are every one (null, or `'*'` among them). A hello answered the host's
+// whole once: every other tenant's scopes by name, who writes in them and how much, to a client of one.
+const scopedVector = (vector, scopes, node = null) => {
+  if (!scopes || scopes.includes('*')) return vector;
+  const asked = new Set(scopes);
+  const out = {};
+  const keys = Object.keys(vector);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const scope = keyScope(key);
+    if (scope === null || asked.has(scope) || (node !== null && key.startsWith(`${node}@`))) out[key] = vector[key];
+  }
+  return out;
 };
 
 // The seq a vector holds for a stream, by its own keys alone: a peer's origin `constructor` or `toString` once read
 // the prototype's function there, and that stream never applied.
 const seqAt = (vector, key) => (Object.hasOwn(vector, key) ? vector[key] : 0);
+
+// Whether `vector` holds everything `said` names — a word's vector — as far as it names it.
+const covers = (vector, said) => {
+  for (const key of Object.keys(said)) {
+    if (seqAt(vector, key) < said[key]) return false;
+  }
+  return true;
+};
 
 // Whether an op is news to a node holding `vector`.
 const hasInVector = (vector, op) => seqAt(vector, opKey(op)) >= op.seq;
@@ -171,6 +212,9 @@ module.exports = {
   isBootstrapOp,
   opKey,
   keyScope,
+  scopedVector,
+  seqAt,
+  covers,
   hasInVector,
   isNextInVector,
   vectorAdvance,

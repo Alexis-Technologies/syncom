@@ -93,7 +93,7 @@ const createMesh = async (names, edges, options = {}) => {
   return { storages, links, units, servers, connect, get: (name) => storages.get(name), close };
 };
 
-/** Whether every database's vector is the same — a node's bootstrap stream (`@~`) never reaches the node it came from. */
+/** Whether every database's vector is the same — a joined state's streams (`@~`) never reach the node it came from. */
 const sameVectors = (storages) => {
   const list = listOf(storages);
   const vectors = [];
@@ -103,7 +103,7 @@ const sameVectors = (storages) => {
     for (const key of Object.keys(vectors[i])) keys.add(key);
   }
   for (const key of keys) {
-    if (key.endsWith('@~')) continue;
+    if (key.endsWith('@~') || key.includes('@~@')) continue;
     const first = vectors[0][key] ?? 0;
     for (let i = 1; i < vectors.length; i++) {
       if ((vectors[i][key] ?? 0) !== first) return false;

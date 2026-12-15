@@ -70,7 +70,9 @@ the second, as a [JSON import](./import-export) would:
 <<< @/examples/migration-storage.mjs#merge
 
 The target is a new node that holds the same records, with their full merge state, so it converges with the old
-node's peers like any node that joined by bootstrap.
+node's peers like any node that joined by bootstrap. The bytes of the [attachments](./attachments) come along when both
+databases run the attachments plugin. The result says how many files were copied (`blobs`) and lists the digests of
+those the source did not hold (`missing`).
 
 ## Limitations
 

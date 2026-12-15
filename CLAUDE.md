@@ -213,7 +213,7 @@ Where syncom keeps a way of its own, on purpose:
   condition would never see the browser typings); `layered().close()` closes the layers it was handed (the composite
   owns them, as layered.js documents); `new Function` in `src/contracts/contracts.js` (a contract of the node's own
   chain alone, SECURITY.md); no `Symbol.asyncDispose` until the first release settles the API.
-- **`max-lines-per-function` warns 57 times in `src/`**: the sequential protocols (the open sequence, the write paths,
+- **`max-lines-per-function` warns 58 times in `src/`**: the sequential protocols (the open sequence, the write paths,
   the hosting procedures) stay long, as `js-conventions` allows; a new warning is a reason to look, not a failure.
 
 ## Release process

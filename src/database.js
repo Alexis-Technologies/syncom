@@ -12,6 +12,9 @@
 const { Emitter, generateUUID, createLogger, taskScope, estimateStorage, persistStorage } = require('./utils.js');
 const { sha256, hashText } = require('./crypto/digest.js');
 const { OpLog, isAppliedHere } = require('./log.js');
+const { isWaiting, heldOver, heldIds, waitingOf } = require('./hold.js');
+const { ProofStore } = require('./proofs.js');
+const { takenOf } = require('./word.js');
 const { EntryStore } = require('./entries.js');
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
@@ -20,7 +23,7 @@ const fieldMethods = require('./fields.js');
 const patchMethods = require('./patches.js');
 const blame = require('./blame.js');
 const { applyBatch, checkPage } = require('./apply.js');
-const { snapshotPage, mergeBatch, adopt } = require('./bootstrap.js');
+const { snapshotPage, mergeBatch, adopt, readingOf } = require('./bootstrap.js');
 const { applyOp, isAlive, kindOf, kindsOf } = require('./ops.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
@@ -198,6 +201,8 @@ class Database extends Emitter {
   // The schema plugin's `migrateRecord`: what a local write to a record of an older version runs first (src/commit.js).
   #upgrade = null;
   #ahead = 'apply';
+  #aheadMax = Infinity;
+  #proofs = null;
   #held = null;
   #actor;
   #getId;
@@ -389,17 +394,9 @@ class Database extends Emitter {
     if (schema === null) return;
     this.#version = normalized.version;
     this.#ahead = normalized.ahead;
+    this.#aheadMax = normalized.aheadMax;
     this.#lens = normalized.view;
     this.#upgrade = normalized.upgrade ?? null;
-    // A held op lives in the log until this node runs its version;
-    // retention that would drop it first makes the hold a silent loss.
-    const retention = options.sync?.retention;
-    const retained = retention === 'all' ? Infinity : retention?.ops;
-    if (this.#ahead === 'hold' && retained !== undefined && retained > 0 && retained < 1000) {
-      throw new ArgumentError(
-        "createDatabase({ schema }): ahead 'hold' needs sync.retention.ops of 1000 or more, or 0",
-      );
-    }
   }
 
   // The text index of a searchable entity, from the injected factory; null for one without search fields.
@@ -538,6 +535,7 @@ class Database extends Emitter {
     // A directory with tags needs the plugin that keeps their copies: opened
     // without it, the next change would leave a tag reading what it was not.
     if (this.#tags === null && (await this.#hasTags())) throw missing('a storage with tags', 'versions');
+    this.#proofs = new ProofStore(kvNamespace(db.kv, 'proofs'), this.#logger);
     this.#log = await new OpLog(this.#path, {
       ...this.#options.sync?.log,
       retention: this.#options.sync?.retention,
@@ -554,6 +552,7 @@ class Database extends Emitter {
       // A group that did not reach the disk: what was built on its seqs is
       // dropped before the tickets reject, so the next write starts over.
       onFail: (_error, from) => this.#takenBack(from),
+      keepProofs: (proofs) => this.#proofs.keep(proofs),
     });
     // The clock picks up where the log left off: every stamp this node ever
     // logged is below what it will stamp next, whatever the wall clock says.
@@ -616,6 +615,7 @@ class Database extends Emitter {
       inflight: this.#inflightCount,
       deferred: this.#window.size,
       held: this.#entries.heldIds().size,
+      waiting: waitingOf(this.#core)?.ops ?? 0,
     }));
   }
 
@@ -657,6 +657,8 @@ class Database extends Emitter {
       logger: this.#logger,
       otel: this.#otel,
       log: this.#log,
+      // What proves how far the streams went whose ops the log let go of, or never had (src/proofs.js).
+      proofs: this.#proofs,
       chain: this.#chain,
       // The hooks the plugins set up: the sealing of records, the hash
       // (SHA-256 of a value's JSON, Web Crypto), the signature of an op.
@@ -671,6 +673,7 @@ class Database extends Emitter {
       // (the schema plugin's migrateRecord; null without a schema).
       upgrade: this.#upgrade,
       ahead: this.#ahead,
+      aheadMax: this.#aheadMax,
       maxSkew: this.#maxSkew,
       limits: this.#limits,
       plugins: this.#plugins,
@@ -1017,28 +1020,31 @@ class Database extends Emitter {
    */
   get schemaInfo() {
     if (this.#version === null) return null;
-    return { version: this.#version, hash: this.#schemaHash, previous: this.#schemaPrevious, held: this.#held };
+    return {
+      version: this.#version,
+      hash: this.#schemaHash,
+      previous: this.#schemaPrevious,
+      held: this.#held,
+      waiting: waitingOf(this.#core),
+    };
   }
 
-  // Ops held for a newer schema version (`ahead: 'hold'`) that this node
-  // now runs: applied in log order, as if they had just arrived. The log
-  // keeps them flagged, so a later open applies them again as no-ops; what
-  // compaction dropped before the upgrade is counted as lost, once.
+  // Ops held for a newer schema version (`ahead: 'hold'`) that this node now runs — every one of them, once it
+  // holds no more: applied in log order, as if they had just arrived. The log keeps them flagged, so a later open
+  // applies them again as no-ops; what waits still is kept past any retention, for as long as it waits.
   async #replayHeld() {
-    if (this.#version === null) return;
-    const lost = this.#log.droppedHeld;
     const held = this.#log.held();
     const entries = [];
     for (let i = 0; i < held.length; i++) {
-      if (held[i].held <= this.#version) entries.push(held[i]);
+      if (isAppliedHere(held[i], this.#core)) entries.push(held[i]);
     }
-    if (entries.length === 0 && lost === 0) return;
+    if (this.#ahead === 'hold') this.#log.pin((entry) => isWaiting(this.#core, entry));
+    if (entries.length === 0) return;
     const touched = await this.#fold(entries);
     if (touched.size > 0) {
       await this.#persistBatch(touched, entries[0].seq, entries[entries.length - 1].seq);
     }
-    if (lost > 0) await this.#log.resetDroppedHeld();
-    this.#held = { replayed: touched.size, lost };
+    this.#held = { replayed: touched.size };
     this.#logger.info({ event: 'schema.held', ...this.#held });
   }
 
@@ -1378,12 +1384,34 @@ class Database extends Emitter {
         }
         return out;
       },
+      // A record that is not this database's — a dump's — as it would read here, through the lens from its meta's
+      // version, or from `version` where it has no meta (src/bootstrap.js readingOf): what an insert writes.
+      reading: (record, version) => readingOf(this.#core, record, version),
+      // The records something is held of for a newer schema version (src/hold.js), and one of them as a reader of that
+      // version will read it — null where nothing is held of it, or where it is gone: whose attachments' bytes are
+      // taken, served and kept before anything of it reads here.
+      heldIds: () => heldIds(this.#core),
+      loadHeld: async (id) => {
+        if (this.#ahead !== 'hold') return null;
+        const current = await this.#current(id);
+        if (current?.encrypted) return null;
+        const entry = heldOver(this.#core, id, current);
+        return entry !== current && isAlive(entry) ? this.#view(id, entry) : null;
+      },
       // The sealed records of a collection, by id: what a query reads whole at the key holder.
       sealed: (entity) => catalog.sealed(entity),
       // A page of a peer's ops checked as a push checks them — well-formed, signed as `sync.signatures` asks, under the
       // key that is the origin — without applying one: `{ verdicts }` by position (VERDICT.OK, UNSIGNED, FORGED). What
       // a hub that cannot write asks before it forwards a page to the inbox.
       checkOps: (ops) => checkPage({ core: this.#core, signatures: this.#signatures }, ops),
+      // What this node takes of a peer's word (src/word.js `takenOf`) past what `heldOf` says is held, in `scopes`:
+      // what a hub that cannot write asks of one it forwards, or reads from its topic, as its writer does.
+      wordOf: (op, heldOf, scopes) => takenOf(this.#core, op, heldOf, scopes),
+      // The proofs of the streams of `vector`, as far as it goes, for whoever is told of it: the log's, else what was
+      // kept of them. A stream nobody signed, or that was taken without one, has none.
+      proofsOf: (vector) => this.#proofsOf(vector),
+      // A peer's vector adopted as its word, with the proofs that came with it: `adoptVector` is the caller's own.
+      adoptWord: (vector, options) => this.#run(() => adopt(this.#core, vector, { ...options, isChecked: true })),
       // The record brought to what a host holds of it (the dialer's revert of a refused op): the fields named —
       // every one for null — made to read as `target` (the host's data, flat) reads AND to be the kind the host
       // holds them as (`options.kinds`: its fields that are no registers), through the kinds' patches: a counter
@@ -2709,7 +2737,7 @@ class Database extends Emitter {
     let start = -1;
     for (let i = 0; i < retained.length; i++) {
       const held = retained[i];
-      if (!isAppliedHere(held, this.#version)) continue;
+      if (!isAppliedHere(held, this.#core)) continue;
       const { type } = held.op;
       if (start === -1 && (type === 'purge' || (!held.scrubbed && WHOLE.has(type)))) start = entries.length;
       entries.push(held);
@@ -3002,7 +3030,7 @@ class Database extends Emitter {
   }
 
   snapshot(options = {}) {
-    return snapshotPage(this.#core, options);
+    return snapshotPage(this.#core, options, heldIds(this.#core));
   }
 
   /**
@@ -3024,7 +3052,34 @@ class Database extends Emitter {
    * not a positive safe integer.
    */
   adoptVector(vector, options = {}) {
-    return this.#run(() => adopt(this.#core, vector, { via: options.via, from: options.from }));
+    const { via, from, proofs } = options;
+    return this.#run(() => adopt(this.#core, vector, { via, from, proofs }));
+  }
+
+  async #proofsOf(vector) {
+    const proofs = [];
+    const unknown = [];
+    const keys = Object.keys(vector);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      let proof = this.#log.proofOf(key, vector[key]);
+      // An op of this node's own on its way to the disk may not be signed yet, and a vector may count it: waited for
+      // then alone, or a snapshot would stand behind every write in flight.
+      if (
+        proof === null &&
+        this.#core.sign !== null &&
+        this.#log.entryOf(key, vector[key])?.op.origin === this.#nodeId
+      ) {
+        await this.#drained();
+        proof = this.#log.proofOf(key, vector[key]);
+      }
+      if (proof === null) unknown.push(key);
+      else proofs.push(proof);
+    }
+    if (unknown.length > 0) {
+      for (const proof of (await this.#proofs.read(unknown)).values()) proofs.push(proof);
+    }
+    return proofs;
   }
 
   // The streams of this node's own a host holds more of (ALX_ERR_REWOUND), moved
@@ -3034,7 +3089,7 @@ class Database extends Emitter {
   // op it logs, or null; its `vector` is what moved.
   [REWIND](vector, options = {}) {
     const { via, from, proofs = null } = options;
-    return this.#run(() => adopt(this.#core, vector, { via, from, own: true, proofs }));
+    return this.#run(() => adopt(this.#core, vector, { via, from, own: true, returned: proofs }));
   }
 
   /**

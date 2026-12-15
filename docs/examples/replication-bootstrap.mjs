@@ -61,8 +61,8 @@ const tablet = await open('tablet'); // a new device: its first sync joins a sna
 console.log(await tablet.Task.count({})); // 31
 // #endregion newcomer
 assert.equal(await tablet.Task.count({}), 31);
-// A node that bootstrapped keeps the joined records in a stream of its own (`<origin>@~`).
-assert.ok(Object.keys(tablet.vector).some((key) => key.endsWith('@~')));
+// A node that bootstrapped keeps the joined records in streams of its own (`<origin>@~@<host>`).
+assert.ok(Object.keys(tablet.vector).some((key) => key.includes('@~@')));
 
 await tablet.close();
 await phone.close();

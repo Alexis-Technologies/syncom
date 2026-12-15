@@ -60,6 +60,8 @@ expectType<Promise<void>>(sync.awaitDocumentPushed('id'));
 expectType<SyncUnit>(sync.unit({ allow: { push: false } }));
 expectType<SyncUnit>(sync.unit({ query: { regex: 'safe' }, limits: { rowsPerQuery: Infinity } }));
 expectType<SyncUnit>(sync.unit({ query: true }));
+expectType<SyncUnit>(sync.unit({ prove: true, relays: ['node-id'] }));
+expectError(sync.unit({ relays: 'node-id' }));
 expectType<SyncUnit>(sync.unit({ allow: { blob: 'any' } }));
 expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
 expectType<SyncProcedure>(sync.unit().blobPut);

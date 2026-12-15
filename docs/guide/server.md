@@ -36,7 +36,8 @@ wrpc's own authentication, `context.session` is available here too, and the toke
 ### Decide what a peer may write
 
 `authorizeWrite` sees every op a peer pushes, with the record as the host holds it (`current`) and as
-the op would leave it (`after`). Return `false` to refuse that op. This rule keeps deletes for the
+the op would leave it (`after`). Return `false` to refuse that op. A host that
+[holds newer versions](./migration-schema) asks the rule too, with the record as it will read after the upgrade. This rule keeps deletes for the
 server alone.
 
 <<< @/examples/server.mjs#rules

@@ -41,13 +41,11 @@ const { keep } = require('../blobs/pipe.js');
 const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
 const { WEEK, responseOf, variantOf, isSeconds } = require('../blobs/response.js');
 const { isPublic, copyUrl } = require('../blobs/public.js');
-const { ENCODINGS, PUBLIC, isRegister } = require('../blobs/register.js');
+const { FIELD, ENCODINGS, PUBLIC, isName, isRegister, registersOf } = require('../blobs/register.js');
 const { SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { traced } = require('../telemetry/writer.js');
 
-const FIELD = '_attachments';
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 // How long a URL this node signs for a reader is good for where none is said: a minute.
 const DEFAULT_LINK = 60;
 const DEFAULT_TYPE = 'application/octet-stream';
@@ -61,7 +59,7 @@ const PENDING_TAG = '.pending';
 const encoder = new TextEncoder();
 
 const checkName = (name) => {
-  if (typeof name !== 'string' || !NAME.test(name)) {
+  if (!isName(name)) {
     throw new ArgumentError(
       `attachments: a name is a text of up to 128 letters, digits, '.', '_', '@' or '-' — not ${JSON.stringify(name)}`,
     );
@@ -128,24 +126,14 @@ const wholeOf = async (chunks, limit = Infinity) => {
 const compress = (bytes, encoding) => wholeOf(compressed([bytes], encoding));
 const inflate = (bytes, encoding, limit) => wholeOf(inflated([bytes], encoding), limit);
 
-// The digests a record's registers name, added to `marked`: what a sweep keeps. A reader's view nests the field
-// (`_attachments: { name: entry }`); a stored record file keeps every path apart (`'_attachments/name': entry`).
-const PREFIX = `${FIELD}/`;
+// The digests a record's registers name, added to `marked`: what a sweep keeps.
 const markOf = (data, marked, shown = null) => {
   if (!isPlainObject(data)) return;
-  const mark = (name, entry) => {
-    if (!isRegister(entry)) return;
+  registersOf(data, (name, entry) => {
     marked.add(entry.digest);
     // What a public register says names its copy (a hash: asked for once the page is marked).
     if (shown !== null && shown.rule(name, entry, data)) shown.found.push(entry);
-  };
-  const held = data[FIELD];
-  if (isPlainObject(held)) {
-    for (const name of Object.keys(held)) mark(name, held[name]);
-  }
-  for (const key of Object.keys(data)) {
-    if (key.startsWith(PREFIX)) mark(key.slice(PREFIX.length), data[key]);
-  }
+  });
 };
 
 const attachments = ({ compression = null, isPublic: given = null } = {}) => {
@@ -204,13 +192,32 @@ class Attachments {
 
   // The plugin's own seam, as a database has one: what it lends whoever else publishes on this node — a sync host
   // (src/sync/blobs/host.js `publicUrl`) — the node's rule, and the word that a copy of `digest` was laid, which the
-  // sweeps under way keep. A symbol keeps it off `db.attachments`' surface.
+  // sweeps under way keep. And the bytes by digest, for a dump (src/dump/dump.js), which names blobs and no record
+  // of this database: `read` a stored blob as a reading, `take` one in. A symbol keeps it off `db.attachments`' surface.
   get [SOURCE]() {
     return {
       rule: this.#rule,
       shown: (digest, variant) => this.#shown(digest, variant),
       hold: (digest) => this.#hold(digest),
+      read: (digest) => streamed(this.#blobs).read(digest),
+      take: (digest, source, signal) => this.#take(digest, source, signal),
     };
+  }
+
+  // The bytes of `source` kept under `digest` if they are its own, as they are stored (compressed already, where
+  // the register says so); ALX_ERR_BLOB_MISMATCH where they are not, and what the source or the store threw as it came.
+  async #take(digest, source, signal = null) {
+    const chunks = isStreamSource(source) ? chunksOf(source) : [checkBlobBytes(bytesOf(source), 'attachments')];
+    const kept = await keep(this.#blobs, chunks, { digest, signal });
+    if (kept.outcome === 'kept') return;
+    if (kept.outcome === 'long') throw tooLarge('attachments', kept.size, kept.limit);
+    if (kept.outcome !== 'mismatch') throw kept.error;
+    this.#stats.mismatches++;
+    throw new SyncomError(`The bytes given for blob ${digest} hash to ${kept.actual}`, {
+      code: 'ALX_ERR_BLOB_MISMATCH',
+      digest,
+      reason: 'digest',
+    });
   }
 
   // Bytes somebody is about to answer for — a local put between its blob and its register, a sync host between the
@@ -453,6 +460,8 @@ class Attachments {
       if (page.length >= SWEEP_PAGE) await markPage();
     }
     if (page.length > 0) await markPage();
+    // What is held for a newer schema version names its blobs before anything of it reads here.
+    for (const id of seam.heldIds()) markOf(await seam.loadHeld(id), marked);
     if (!tags) return;
     // A tag's copies: the records as they were, their registers too (a sealed copy reads as none here).
     const names = [PENDING_TAG];

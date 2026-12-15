@@ -37,7 +37,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | `@alexify/syncom/telemetry` | the OpenTelemetry adapter: `{ api }` or `{ tracer, meter }` into the writer the engine records through; `createTelemetry()` | `createDatabase({ plugins: [telemetry], telemetry })` |
 | `@alexify/syncom/attachments` | bytes beside a record in the engine's blobs store, named on it as a register that replicates; fetched from a peer on demand, checked by digest | `createDatabase({ plugins: [attachments({ compression })] })` |
 | `@alexify/syncom/state` | persistent app state by name and path, over a record (replicated, a path a register) or a local document | `createState(db, name)` |
-| `@alexify/syncom/dump` | a database as JSON and back: `exportJSON`/`exportPages`, `importJSON` (merge or insert), `migrateStorage` between engines | functions over a database |
+| `@alexify/syncom/dump` | a database as JSON and back: `exportJSON`/`exportPages`, the attachments' bytes by `exportBlobs`, `importJSON` (merge or insert), `migrateStorage` between engines | functions over a database |
 | `@alexify/syncom/pipeline` | a handler over every change of a collection, once, in order, checkpointed: a derived collection | `createPipeline(db, { name, source, handler })` |
 | `@alexify/syncom/cleanup` | tombstone cleanup: an old, acknowledged tombstone folded whole into the `tombstones` kv namespace | `cleanup(db, options)` |
 | `@alexify/syncom/connector` | a collection kept in step with a backend of its own through `pull` and `push` handlers | `replicate(db, { name, collection, pull, push })` |
@@ -127,32 +127,32 @@ fails when one passes its budget or when a bare import reaches a browser bundle.
 carries the core modules it stands on, so the rows do not add up: in an app bundle those are counted once,
 and the script checks it (the core and every block bundled together weigh what `/all` weighs, within
 0.3 KB). The editor adapters carry the generic binding under them, and neither bundles its editor. The
-numbers below were measured on 2026-12-13; `pnpm size` prints the current ones with their budgets.
+numbers below were measured on 2026-12-15; `pnpm size` prints the current ones with their budgets.
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
-| the core | 81.7 KB | `/all` | 206.6 KB |
-| `/text` | 45.1 KB | `/tree` | 9.0 KB |
-| `/sync` | 48.7 KB | `/versions` | 42.5 KB |
-| `/query` | 18.1 KB | `/schema` | 8.9 KB |
-| `/signing` | 7.2 KB | `/chain` | 4.2 KB |
-| `/encryption` | 14.7 KB | `/telemetry` | 5.2 KB |
+| the core | 82.8 KB | `/all` | 212.8 KB |
+| `/text` | 45.3 KB | `/tree` | 9.2 KB |
+| `/sync` | 51.0 KB | `/versions` | 45.2 KB |
+| `/query` | 18.1 KB | `/schema` | 9.0 KB |
+| `/signing` | 7.3 KB | `/chain` | 4.2 KB |
+| `/encryption` | 14.7 KB | `/telemetry` | 5.4 KB |
 | `/local` | 3.2 KB | `/state` | 3.1 KB |
 | `/memory` | 6.2 KB | `/layered` | 1.7 KB |
-| `/idb` | 7.9 KB | `/engines` | 13.4 KB |
+| `/idb` | 7.9 KB | `/engines` | 13.5 KB |
 | `/wrpc` | 1.0 KB | `/contracts` | 1.3 KB |
 | `/search` | 1.3 KB | `/order` | 1.2 KB |
-| `/undo` | 9.2 KB | `/branch` | 5.2 KB |
+| `/undo` | 9.3 KB | `/branch` | 7.7 KB |
 | `/presence` | 4.8 KB | `/editor` | 4.8 KB |
 | `/codemirror` | 6.7 KB | `/prosemirror` | 8.0 KB |
-| `/store` | 1.5 KB | `/inspect` | 5.5 KB |
-| `/dump` | 9.3 KB | `/pipeline` | 4.0 KB |
-| `/cleanup` | 3.5 KB | `/connector` | 11.2 KB |
+| `/store` | 1.5 KB | `/inspect` | 5.6 KB |
+| `/dump` | 11.8 KB | `/pipeline` | 4.0 KB |
+| `/cleanup` | 3.8 KB | `/connector` | 11.2 KB |
 | `/connector/couchdb` | 1.9 KB | `/connector/graphql` | 1.0 KB |
 | `/connector/mongodb` | 1.6 KB | `/connector/supabase` | 2.0 KB |
 | `/connector/firestore` | 2.2 KB | `/connector/appwrite` | 2.0 KB |
 | `/connector/gdrive` | 2.7 KB | `/connector/onedrive` | 2.3 KB |
-| `/attachments` | 11.9 KB | `/shared` | 9.5 KB |
+| `/attachments` | 12.1 KB | `/shared` | 9.5 KB |
 | `/testing` | 10.2 KB | `/mcp` | 3.1 KB |
 | `/blobs` | 7.0 KB | `/s3` | 8.0 KB |
 

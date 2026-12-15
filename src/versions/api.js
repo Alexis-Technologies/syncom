@@ -61,7 +61,7 @@ const applied = async (core, id) => {
   let purge = null;
   for (let i = 0; i < logged.length; i++) {
     const entry = logged[i];
-    if (!isAppliedHere(entry, core.version)) continue;
+    if (!isAppliedHere(entry, core)) continue;
     entries.push(entry);
     if (purge === null && entry.op.type === 'purge') purge = entry;
   }

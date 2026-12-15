@@ -47,8 +47,8 @@ each skipped when its subpath is absent — plus syncom over a fake WebRTC data 
 (`tests/utils/fake-channel.js`) attached to an `RpcServer` and to a
 `PeerHost`, and skips when `@alexify/wrpc` (3.x) is not installed. Two things bite there: two nodes'
 clocks are independent, so "later" needs a `tick()` between writes on
-different nodes; and `settle()` ignores `@~` vector keys, because a node's
-bootstrap stream never reaches the node it bootstrapped from.
+different nodes; and `settle()` ignores `@~` vector keys, because the streams
+of a joined state never reach the node it came from.
 
 The S3 blobs store runs over the AWS SDK in memory (`tests/utils/fake-aws-sdk.js`: the command classes, the outputs
 and the errors in the SDK's shapes — a ranged GetObject's 206 and `ContentRange`, `InvalidRange`, a multipart upload

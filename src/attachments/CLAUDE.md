@@ -25,7 +25,8 @@ src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob
   is no reference count) until `sweep({ dryRun, tags })`: a mark-and-sweep through the `[SOURCE]` seam — `guard('a
 sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.list()` FIRST, then the marks
   (`#mark`): the live rows (`all()` minus `gone`) read `SWEEP_PAGE` at a time through `loadMany` (a sealed record's
-  data as the key here opens it), every valid register's digest marked; with `tags` the copies of every tag in
+  data as the key here opens it), every valid register's digest marked, and the registers of what is held for a newer
+  schema version (`heldIds`, `loadHeld`); with `tags` the copies of every tag in
   `tags.json` and of `.pending` (the engine's `copies`, the record file's `data`; a sealed copy reads as none) — then
   every digest LISTED that nothing holds removed (`#remove`): A BATCH AT A TIME where the store removes many at once
   (`removeMany`, optional in the contract — a bucket's DeleteObjects; `REMOVED_AT_ONCE`), one by one where it does not
@@ -160,8 +161,8 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   bare error once. It was two rules: `#copy` asked the store alone, so a host whose unit published nothing laid a
   copy, with a URL that does not end, for its own `url()` (and for a tab's, through `attachment`). A unit's rule rules
   that unit ALONE — never the node's own calls — which is why the node's rule is the plugin's option, and a host
-  reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown }` — `publishingOf` in
-  src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
+  reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown }`, beside `hold` and a dump's
+  `read` and `take` by digest — `publishingOf` in src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
   (`seam.load(id)`, read only where a rule is), `node` null for the node's own call. In a follower tab a rule of the
   call is a function, which crosses no channel: refused there (src/shared/shared.js `#leaders`), never dropped — the
   leader's rule decides. The copy is laid in four places and they must stay four: at a local put or `publish()`

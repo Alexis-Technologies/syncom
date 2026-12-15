@@ -70,7 +70,11 @@ const runSignatureTests = (assert, createStorage) => {
     // comes again, intact. (Made in seq order: the stamps follow the clock.)
     const second = await peer.sign(unsignedOp(null, 2, 'r2', { b: 2 }));
     const later = await peer.sign(unsignedOp(null, 3, 'r2', { b: 4 }));
-    assert.deepStrictEqual(await storage.applyRemote([later]), { ...nothing, gaps: 1 });
+    assert.deepStrictEqual(await storage.applyRemote([later]), {
+      ...nothing,
+      gaps: 1,
+      gapped: { [later.origin]: { held: 1, offered: 3 } },
+    });
     assert.strictEqual((await storage.applyRemote([second, later])).applied, 2);
     assert.deepStrictEqual(await storage.get('r2'), { b: 4 });
     assert.strictEqual(errors.length, 1);
@@ -187,7 +191,12 @@ const runSignatureTests = (assert, createStorage) => {
     };
     const second = await peer.sign(unsignedOp(null, 2, 'r1', { e: 1 }));
     const third = await peer.sign(unsignedOp(null, 3, 'r1', { e: 2 }));
-    assert.deepStrictEqual(await verifying.applyRemote([second, third]), { ...nothing, gaps: 1, forged: 1 });
+    assert.deepStrictEqual(await verifying.applyRemote([second, third]), {
+      ...nothing,
+      gaps: 1,
+      forged: 1,
+      gapped: { [third.origin]: { held: 1, offered: 3 } },
+    });
     identity.verify = verify;
     assert.strictEqual((await verifying.applyRemote([second, third])).applied, 2);
   });

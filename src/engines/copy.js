@@ -419,4 +419,4 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
   return answer;
 };
 
-module.exports = { copyEngine };
+module.exports = { letGo, copyEngine };

@@ -132,8 +132,18 @@ as a no-op.
 <FigBootstrap />
 
 The joined state enters the dialer's own log as `merge` and `advance` ops, so a third node that syncs
-from the dialer gets it too: a bootstrap is transitive. Those ops run in the dialer's `@~` stream and
-never travel back to the node the snapshot came from. A `beforeBootstrap` hook can refuse a bootstrap,
+from the dialer gets it too: a bootstrap is transitive. Those ops run in streams of their own (`@~`), one for
+each source and [scope](./partial-sync), and never travel back to the node the snapshot came from.
+
+The `advance` is the dialer's word that the state it joined covers the host's ops up to a point, so that the next
+op after it is taken and not refused as a gap. A node takes that word only from a host it reads, then gives its own to
+whoever reads it, so it holds along a chain of any length. It takes no such word from a node that pushes to it:
+a client could otherwise have someone else's writes dropped. If one of your servers reads a second server and
+pushes to a third, name it on the third with [`unit({ relays })`](../reference/api#unit-options), or let the third
+read it. Otherwise the writes that follow do not arrive, and the pushing server's sync `error` event says so
+(`ALX_ERR_GAP`). Either one can be done later: what was missed arrives at the next connection.
+
+A `beforeBootstrap` hook can refuse a bootstrap,
 and the dialer refuses one by itself from a host that runs fewer field kinds than it does
 (`ALX_ERR_KINDS_MISMATCH`), since that host's snapshot would lack those fields. A record the dialer keeps
 [encrypted](./encryption) is left as it is, and a record with a stamp past the skew bound is left

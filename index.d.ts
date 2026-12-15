@@ -391,6 +391,9 @@ export type ClockStamp = readonly [number, string];
 /** The highest per-origin sequence number a node has applied. */
 export type VersionVector = { readonly [origin: string]: number };
 
+/** What proves that a stream went as far as an op: the op's header as signed (`[version, origin, seq, …]`) and its signature. */
+export type StreamProof = readonly [header: readonly unknown[], sig: string];
+
 export type SyncOpType =
   | 'write'
   | 'set'
@@ -585,6 +588,8 @@ export interface SyncOp {
   scope?: string;
   /** `advance`: the vector a joined snapshot covered. */
   vector?: VersionVector;
+  /** `advance`: what proves each stream of `vector` that far; on the op of the node that wrote it alone. */
+  proofs?: StreamProof[];
   /** `merge`/`advance`: the node whose snapshot this came from. */
   from?: string;
   /** `write`/`set`: the fields; `version`: the registers a migration wrote; `merge`: the joined entry's data. */
@@ -824,6 +829,8 @@ export type SyncomErrorCode =
   | 'ALX_ERR_BAD_SIGNATURE'
   | 'ALX_ERR_UNSIGNED'
   | 'ALX_ERR_EQUIVOCATION'
+  | 'ALX_ERR_GAP'
+  | 'ALX_ERR_WORD_UNPROVEN'
   | 'ALX_ERR_BAD_ENVELOPE'
   | 'ALX_ERR_BLOCK_NOT_FOUND'
   | 'ALX_ERR_NOT_CONTRACT'
@@ -1018,9 +1025,6 @@ export interface OpLog {
   ): Promise<LogEntry[]>;
   /** The entries held for a newer schema version, oldest first. */
   held(): LogEntry[];
-  /** Held entries compaction dropped since the last reset — lost for good. */
-  readonly droppedHeld: number;
-  resetDroppedHeld(): Promise<void>;
   /** Strips the payload of every entry of `id`, in memory and on disk; resolves to how many. */
   scrub(ids: string | readonly string[]): Promise<number>;
   /**
@@ -1422,10 +1426,16 @@ export interface Schema<T extends { readonly [K in keyof T]: object } = {}> {
   migrations?: { [version: number]: Migration | { [entity: string]: Migration } };
   /**
    * An op from a newer schema version: `'apply'` (default) applies it as it
-   * is, unvalidated; `'hold'` keeps it in the log until this node runs that
-   * version (needs `sync.retention.ops` of 1000 or more).
+   * is, unvalidated; `'hold'` keeps it in the log, past any retention, until
+   * this node runs that version.
    */
   ahead?: 'apply' | 'hold';
+  /**
+   * With `ahead: 'hold'`: how many versions ahead of this node's a peer's push may be held for (10 by default;
+   * `Infinity` for any). One further ahead is refused (`reason: 'ahead'`): what is held keeps the whole log behind it,
+   * and the version is only the peer's word. What a host this node reads sends is held whatever it says.
+   */
+  aheadMax?: number;
   /**
    * What lenses a record older than `version` on read: the migrations, the
    * entity's Standard Schema validator (aliases, defaults), or both (default).
@@ -1455,8 +1465,13 @@ export interface SchemaInfo {
 /** `storage.schemaInfo`: the schema this node runs, and what `schema.json` held before this open when that differed. */
 export interface SchemaStatus extends SchemaInfo {
   previous: SchemaInfo | null;
-  /** Ops held for this version and applied at open (`replayed`), and held ops compaction had dropped (`lost`); `null` when none. */
-  held: { replayed: number; lost: number } | null;
+  /** The records the ops held for this version changed as they were applied at open (`replayed`); `null` when none were held. */
+  held: { replayed: number } | null;
+  /**
+   * What waits under `ahead: 'hold'` for a newer version: the ops, the records they are of, how many ops of each
+   * version, and the stamp of the oldest — the log keeps it and everything after it. `null` for nothing.
+   */
+  readonly waiting: { ops: number; records: number; versions: { [version: number]: number }; since: number } | null;
 }
 
 /** The peer whose whole state is about to be joined. */
@@ -2397,7 +2412,22 @@ export interface ApplyRemoteResult {
    */
   equivocations: number;
   /** Ops a host's `authorizeWrite` refused — scrubbed and skipped here, named for the pusher with the record as it is; there only when something was. */
-  refused?: Array<{ origin: string; seq: number; scope: string | null; id: string; current: RecordData | null }>;
+  refused?: Array<{
+    origin: string;
+    seq: number;
+    scope: string | null;
+    id: string;
+    actor: string | null;
+    /** `authorizeWrite` said no, the record is outside the pusher's scopes, or the op's schema version too far ahead (`schema.aheadMax`). */
+    reason: 'rule' | 'scope' | 'ahead';
+    /** The record as it is here (`null` for none), and its fields that are no registers: for `'rule'` alone. */
+    current?: RecordData | null;
+    kinds?: Record<string, string>;
+  }>;
+  /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
+  gapped?: Record<string, { held: number; offered: number }>;
+  /** The streams moved by the word of `adoptFrom` on what a state it joined covers, by key; there only when something was. */
+  adopted?: VersionVector;
 }
 
 /** The events a Database emits; listeners are contained. */
@@ -3053,7 +3083,11 @@ export interface Database {
       }) => boolean | Promise<boolean>;
     },
   ): Promise<ApplyRemoteResult>;
-  adoptVector(vector: VersionVector, options?: { via?: PeerRef | null; from?: string }): Promise<SyncOp | null>;
+  /** Records what a joined snapshot covers: the `advance` ops logged, one a scope, and the streams that moved; `null` where none did. */
+  adoptVector(
+    vector: VersionVector,
+    options?: { via?: PeerRef | null; from?: string; proofs?: StreamProof[] | null },
+  ): Promise<{ ops: SyncOp[]; vector: VersionVector } | null>;
   snapshot(options?: {
     cursor?: string | null;
     limit?: number;

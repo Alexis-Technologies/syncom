@@ -31,6 +31,7 @@ const flaky = (unit, control) => {
   link.call = async (method, args) => {
     if (method === 'syncom/push') {
       control.inflight = (control.inflight ?? 0) + 1;
+      control.calls = (control.calls ?? 0) + 1;
       control.maxInflight = Math.max(control.maxInflight ?? 0, control.inflight);
       try {
         if (control.hang) return await new Promise(() => {});
@@ -38,13 +39,16 @@ const flaky = (unit, control) => {
           control.failNext = false;
           throw Object.assign(new Error('flaky link'), { code: 503 });
         }
-        return await call(method, args);
+        const answer = await call(method, args);
+        if (control.gate) await control.gate;
+        return answer;
       } finally {
         control.inflight--;
       }
     }
     return call(method, args);
   };
+  control.reconnect = () => link.reconnect();
   return link;
 };
 
@@ -101,6 +105,38 @@ describe('a failed push and the recovery at the next sign of life', () => {
     assert.strictEqual(pushed, 1);
     assert.deepStrictEqual(await host.get(third), { n: 3 });
     assert.strictEqual(dialer.sync.peers()[0].behind, false);
+  });
+
+  it('should push an op written while a peer is caught up, by a recovery, a sync() or a handshake', async (t2) => {
+    for (const way of ['recovery', 'sync()', 'handshake']) {
+      const host = await openTemp(t2);
+      const unit = host.sync.unit({ access: 'public' });
+      const control = {};
+      const dialer = await openTemp(t2, { sync: { autoStart: false, connect: () => flaky(unit, control) } });
+      dialer.sync.on('error', () => {});
+      await dialer.sync.addNode({ url: 'mem://host' });
+      await dialer.sync.start();
+      await waitUntil(() => dialer.sync.peers()[0]?.caughtUp);
+      control.failNext = true;
+      await dialer.insert({ n: 'lost' });
+      await waitUntil(() => dialer.sync.peers()[0].behind);
+      // The push that catches the host up stands until it is let go of; a write lands behind its back.
+      let release = null;
+      control.gate = new Promise((resolve) => void (release = resolve));
+      const before = control.calls;
+      let caughtUp = null;
+      if (way === 'recovery') await host.insert({ n: 'a sign of life' });
+      else if (way === 'sync()') caughtUp = dialer.sync.sync('mem://host');
+      else caughtUp = control.reconnect();
+      await waitUntil(() => control.calls > before);
+      const during = await dialer.insert({ n: 'during' });
+      control.gate = null;
+      release();
+      await caughtUp;
+      await waitUntil(() => host.hasRecord(during)).catch(() => assert.fail(way));
+      await dialer.sync.awaitInSync();
+      assert.strictEqual(dialer.sync.peers()[0].behind, false);
+    }
   });
 
   it('should never overlap pushes to one peer: handshake, relay and sync() take turns', async (t2) => {

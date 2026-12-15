@@ -250,10 +250,18 @@ describe("A dialer's own streams, which its host cannot move", () => {
     const claimed = { [own]: 2 ** 53 - 2, [`${own}@x`]: 9, [`${own}@~`]: 4, other: 3, big: 2 ** 53, zero: 0 };
     const result = await node.applyRemote([advance('host', 1, claimed)], { adoptFrom: 'host' });
     assert.strictEqual(result.applied, 1);
-    assert.deepStrictEqual(node.vector, { [own]: 1, 'host@~': 1, other: 3 });
+    const word = `${own}@~@host`;
+    assert.deepStrictEqual(node.vector, { [own]: 1, 'host@~': 1, [word]: 1, other: 3 });
     // A snapshot's vector, adopted after a join: the same rule.
     await node.adoptVector({ [own]: 1000, [`${own}@y`]: 5, third: 1e300, fourth: 2.5, fifth: 2 });
-    assert.deepStrictEqual(node.vector, { [own]: 1, 'host@~': 1, other: 3, fifth: 2, [`${own}@~`]: 1 });
+    assert.deepStrictEqual(node.vector, {
+      [own]: 1,
+      'host@~': 1,
+      [word]: 1,
+      other: 3,
+      fifth: 2,
+      [`${own}@~`]: 1,
+    });
     // Its stream runs on from where its log has it.
     const ops = [];
     node.on('change', (op) => ops.push(op));

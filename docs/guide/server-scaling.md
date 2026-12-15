@@ -33,6 +33,12 @@ whole retained log, or [bootstraps](./sync-protocol#join-from-a-snapshot) once t
 past the beginning. That is correct, only more expensive. A hub that restarts keeps its epoch, so its
 own clients resume from their cursors.
 
+A hub in the middle, one that dials two others, carries the ops of each to the other as a push. If it joined one
+of them from a snapshot, the other hub has to take its word for what that snapshot covered before it accepts the
+writes that follow. Name the middle hub on both: `sync.unit({ prove: true, relays: [middleHubId] })`. Without it the
+middle hub's sync `error` event reports `ALX_ERR_GAP`. Name only hubs you run, because a node on that list can make a
+hub skip another node's writes.
+
 ## Serve every hub from one log
 
 What hubs that dial each other cannot give you is a cursor that is valid on every hub. A shared log

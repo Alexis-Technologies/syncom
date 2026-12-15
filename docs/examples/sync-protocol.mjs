@@ -108,7 +108,7 @@ await wait(async () => (await phone.Task.select({}).fetch()).length === 34);
 const types = new Set();
 for (const entry of phone.log.since(null)) types.add(entry.op.type);
 assert.ok(types.has('merge') && types.has('advance'));
-assert.ok(phone.vector[`${phone.nodeId}@~`] > 0);
+assert.ok(phone.vector[`${phone.nodeId}@~@${server.nodeId}`] > 0);
 
 await phone.close();
 await laptop.close();

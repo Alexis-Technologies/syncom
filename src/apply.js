@@ -11,9 +11,12 @@
 
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
-const { keyScope, opKey } = require('./vector.js');
+const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('./hold.js');
+const { opKey } = require('./vector.js');
+const { sayingOf, takenOf, tellWords } = require('./word.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
+const { link } = require('./commit.js');
 const { ENTRIES } = require('./symbols.js');
 const { isInScope } = require('./scope.js');
 const { traced, now } = require('./telemetry/writer.js');
@@ -80,8 +83,17 @@ const openBatch = (core, options = {}) => {
     deltas: new Map(),
     changes: new Map(),
     adopted: null,
+    heard: null,
+    told: null,
+    heads: null,
+    proofs: null,
+    news: null,
+    words: null,
+    taken: null,
+    gapped: null,
     skipped: null,
     held: null,
+    states: null,
     purged: null,
     duplicates: 0,
     gaps: 0,
@@ -257,26 +269,69 @@ const report = (batch, event, reason, error) => {
   core.emit('error', error);
 };
 
-// The peer joined a snapshot covering these seqs; so, through its merges,
-// have we — when the op is that peer's own and came down its feed (the
-// merges came first), for the scopes we take from it. Pushed or relayed, an
-// advance is logged and passed on but grants nothing: the vector is the one
-// thing a peer must not be able to move on another node's behalf. Nor this
-// node's own streams, whoever says so: a seq moved there is a gap at every
-// other peer, or a stream past a safe integer and malformed everywhere.
-const adopt = (batch, op) => {
-  if (batch.adoptFrom === null || op.origin !== batch.adoptFrom) return;
-  const { vector, core } = batch;
-  const own = `${core.nodeId}@`;
-  for (const key of Object.keys(op.vector)) {
-    const seq = op.vector[key];
-    if (key === '__proto__' || key === core.nodeId || key.startsWith(own)) continue;
-    const scope = keyScope(key);
-    const isTaken = scope === null || isInScope(scope, batch.scopes);
-    if (isTaken && Number.isSafeInteger(seq) && seq > 0 && seqIn(batch, key) < seq) {
-      vector[key] = seq;
-      (batch.adopted ??= {})[key] = seq;
+// A peer's word on a state it joined (src/word.js), on its way in: what of it is taken decided here — a proof is checked
+// off the loop — and given its effect by `adopt`, once the op is admitted. Only the one this node reads is listened to,
+// `adoptFrom`: the word of a node the host does not name, or one handed on, is logged and passed on and grants nothing —
+// the vector is the one thing a peer must not be able to move on another node's behalf. Its proofs go no further than
+// this node: whoever reads its speaker asks that one, whoever reads this node has this one's own word, with them in it.
+const hear = async (batch, op) => {
+  const { core, scopes } = batch;
+  batch.heard = null;
+  if (batch.adoptFrom !== null && op.origin === batch.adoptFrom) {
+    batch.heard = await takenOf(core, op, (key) => seqIn(batch, key), scopes);
+  }
+  if (op.proofs === undefined) return op;
+  const said = { ...op };
+  delete said.proofs;
+  return said;
+};
+
+// What was taken of it, in force: the vector, the heads its proofs name, what backs it for whoever asks this node.
+const adopt = (batch) => {
+  const { heard } = batch;
+  if (heard === null) return;
+  batch.heard = null;
+  const told = (batch.told ??= { streams: 0, refused: null });
+  if (heard.refused !== null) {
+    if (told.refused === null) told.refused = heard.refused;
+    else {
+      told.refused.missing += heard.refused.missing;
+      told.refused.forged += heard.refused.forged;
     }
+  }
+  const { news, heads, proofs } = heard;
+  if (news === null) return;
+  told.streams += Object.keys(news).length;
+  Object.assign(batch.vector, news);
+  batch.adopted = Object.assign(batch.adopted ?? {}, news);
+  batch.heads = Object.assign(batch.heads ?? {}, heads);
+  for (const key of Object.keys(heads)) {
+    const prints = (batch.prints ??= new Map()).get(key) ?? new Map();
+    prints.set(heads[key][0], heads[key][1]);
+    batch.prints.set(key, prints);
+  }
+  batch.proofs ??= new Map();
+  for (const pair of proofs) batch.proofs.set(pair[0], pair[1]);
+  batch.news = heard;
+};
+
+// This node's own word for what it has just taken from its host, right behind the host's in the log: an `advance` of
+// its own, of what it took and no more. Whoever reads this node takes its word alone (`hear`), and the host's op,
+// relayed, says nothing to them — two nodes from a bootstrap every later op of the source was a gap, for good. Behind
+// the host's and nowhere later: the source's next op may be the next of this very page.
+const vouch = async (batch) => {
+  const { core } = batch;
+  const { news, proofs } = batch.news;
+  batch.news = null;
+  const ops = sayingOf(core, news, proofs, { from: batch.adoptFrom, seqOf: (key) => seqIn(batch, key) });
+  const { fps, headers } = await link(ops, (key, seq) => heldAt(batch, key, seq), core.sign !== null);
+  batch.words ??= new Set();
+  for (let i = 0; i < ops.length; i++) {
+    if (core.sign !== null) await core.sign(ops[i]);
+    batch.fps.set(ops[i], fps[i]);
+    batch.headers.set(ops[i], headers[i]);
+    accept(batch, ops[i]);
+    batch.words.add(ops[i]);
   }
 };
 
@@ -358,10 +413,17 @@ const admit = (batch, op, fp) => {
     const held = heldAt(batch, key, op.seq);
     if (held !== undefined && held !== fp) return equivocates(batch, op, 'seq', held, fp);
     batch.duplicates++;
+    // The word of the one this node reads, heard before from somebody else, or for fewer scopes: logged then and
+    // granting nothing, it was a duplicate ever after, and every later op of what it covers a gap, for good.
+    if (op.type === 'advance') adopt(batch);
     return false;
   }
-  if (seqIn(batch, key) + 1 !== op.seq) {
+  const upTo = seqIn(batch, key);
+  if (upTo + 1 !== op.seq) {
     batch.gaps++;
+    // The first of each stream, for whoever tells it (src/sync/manager.js): an own key, whatever the origin's name.
+    if (batch.gapped === null) batch.gapped = {};
+    if (!Object.hasOwn(batch.gapped, key)) batch.gapped[key] = { held: upTo, offered: op.seq };
     return false;
   }
   const before = op.seq > 1 ? heldAt(batch, key, op.seq - 1) : undefined;
@@ -374,7 +436,7 @@ const admit = (batch, op, fp) => {
     if (held !== null && held > batch.horizon) return skewed(batch, op, held);
   }
   if (op.type !== 'advance') return true;
-  adopt(batch, op);
+  adopt(batch);
   accept(batch, op);
   return false;
 };
@@ -468,7 +530,8 @@ const reportLost = (batch, op, entry, lost) => {
 // What a record reads as for a hook: its data while alive, else null.
 const visibleOf = (entry) => (entry && isAlive(entry) ? entry.data : null);
 
-// Refused on a host — by its rule (`reason: 'rule'`) or as outside the pusher's scopes (`'scope'`): the op logged as
+// Refused on a host — by its rule (`reason: 'rule'`), as outside the pusher's scopes (`'scope'`) or of a schema version
+// too far ahead of the host's (`'ahead'`): the op logged as
 // a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its stream goes
 // on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is told by it,
 // never reverted again (the pusher's log may have compacted the op by then). `current` — the record as it is here —
@@ -504,26 +567,56 @@ const refused = async (batch, op, current) => {
   return true;
 };
 
+// The record a pushed op is judged against, by the scopes of its pusher and by the host's rule: as it is here — or,
+// for an op that is to be held and for a record nothing of which is applied here, as it will be once what is held of
+// it lands. An op of a newer version was held before anybody was asked: a peer that said one wrote what it liked,
+// and it landed with the host's own upgrade. Kept for the batch, and moved by every op of it (`moved`): a fold of
+// what is held for each op of a page would be the square of it.
+const judgedOf = (batch, op, current) => {
+  const { core } = batch;
+  if (core.ahead !== 'hold' || current?.encrypted) return current;
+  if (current !== null && !isHeld(core, op)) return current;
+  const states = (batch.states ??= new Map());
+  let state = states.get(op.id);
+  if (state === undefined) states.set(op.id, (state = heldOver(core, op.id, current)));
+  return state;
+};
+
+// The state an op of the batch leaves what it is judged by in, where anything was judged.
+const moved = (batch, op) => {
+  const state = batch.states?.get(op.id);
+  if (state !== undefined) batch.states.set(op.id, applyOp(state, op, batch.core.limits).entry);
+};
+
+// Logged and relayed, flagged with the version it waits for, applied nowhere until then.
+const hold = (batch, op) => {
+  skip(batch, op);
+  (batch.held ??= new Map()).set(op, versionOf(op));
+  moved(batch, op);
+  batch.core.emit('schema', { kind: 'ahead', op, held: true });
+};
+
 // One admitted op, applied to the record it names.
 const applyOne = async (batch, op) => {
   const { core } = batch;
-  // From a newer schema version than this node runs: applied as it is
+  // Of a newer schema version than this node runs: applied as it is
   // (registers are forward-tolerant; the validator does not know the
-  // shape), or held in the log until this node runs that version.
-  const isAhead = core.version !== null && Number.isInteger(op.v) && op.v > core.version;
-  // Checked before anything else may log the op, a held one included.
+  // shape), or held in the log until this node runs that version — past
+  // every check an op passes here, and no further (src/hold.js).
+  const isAhead = isNewer(core, op);
+  // A peer's push, of a version this node will not wait for: refused as a rule refuses one, the stream whole.
+  if (batch.bound !== null && isTooNew(core, op)) {
+    core.otel.recordRejected('ahead');
+    return void refuse(batch, op, 'ahead');
+  }
+  // Checked before anything else may log the op.
   if (batch.bound !== null) {
     const current = await currentOf(batch, op);
     if (current === undefined) return;
-    if (outOfBounds(batch, op, current)) {
+    if (outOfBounds(batch, op, judgedOf(batch, op, current))) {
       batch.outOfScope++;
       return void refuse(batch, op, 'scope');
     }
-  }
-  if (isAhead && core.ahead === 'hold') {
-    skip(batch, op);
-    (batch.held ??= new Map()).set(op, op.v);
-    return void core.emit('schema', { kind: 'ahead', op, held: true });
   }
   // An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host (its rule, a record
   // outside the pusher's scopes), landed on a purged record — is a header alone: logged and relayed as one
@@ -563,7 +656,8 @@ const applyOne = async (batch, op) => {
   // The host's rule on what a peer may write, asked before anything else may apply the op: refused, the op is
   // logged as a scrub leaves it — skipped and scrubbed, a no-op for every node behind this one, no gap in its
   // stream — and named in the answer, with the record as it stands here, for the pusher to set itself straight.
-  if (batch.authorize !== null && (await refused(batch, op, current))) return;
+  if (batch.authorize !== null && (await refused(batch, op, judgedOf(batch, op, current)))) return;
+  if (isAhead && core.ahead === 'hold') return hold(batch, op);
   // A `false` from beforeApply skips the op HERE only. A throw aborts the
   // batch — nothing is durable yet, so the peer sees a failed push and
   // offers the page again.
@@ -593,6 +687,7 @@ const applyOne = async (batch, op) => {
   }
   if (isAhead) core.emit('schema', { kind: 'ahead', op, held: false });
   accept(batch, op);
+  moved(batch, op);
   core.otel.recordLag(op.ts);
   // A purge, and anything that lands on a purged record, is scrubbed from
   // this log too, once the batch is durable.
@@ -628,7 +723,11 @@ const persist = async (batch) => {
   batch.entries = entries;
   const first = entries[0].seq;
   const last = entries[entries.length - 1].seq;
-  if (batch.adopted) await core.log.advance(batch.adopted);
+  if (batch.adopted) {
+    core.log.adoptHeads(batch.heads);
+    await core.proofs.keep(batch.proofs);
+    await core.log.advance(batch.adopted);
+  }
   let hasLanded = true;
   if (touched.size > 0) {
     hasLanded = await core.persist(touched, first, last);
@@ -648,15 +747,16 @@ const persist = async (batch) => {
 // the listeners (the relay among them) hear about every op.
 const announce = async (batch, result) => {
   const { core, via, peer, accepted, touched } = batch;
+  const ops = batch.taken ?? accepted;
   try {
-    await core.hook('afterApply', { via, peer, ops: accepted, ...result });
+    await core.hook('afterApply', { via, peer, ops, ...result });
   } finally {
     for (const pair of touched) {
       const id = pair[0];
       const entry = pair[1];
       core.refresh(id, isAlive(entry) ? entry.data : null, batch.deltas.get(id), null, entry);
     }
-    core.emit('apply', { via, peer, ops: accepted, ...result });
+    core.emit('apply', { via, peer, ops, ...result });
     const changes = [];
     const { entries } = batch;
     for (let i = 0; i < accepted.length; i++) {
@@ -665,15 +765,15 @@ const announce = async (batch, result) => {
       core.emit('change', op, via, { changes: own, seq: entries === undefined ? null : entries[i].seq });
       for (const change of own) changes.push({ id: op.id, ...change });
     }
-    if (accepted.length > 0 && core.listening('transaction')) {
-      const ts = accepted[accepted.length - 1].ts;
+    if (ops.length > 0 && core.listening('transaction')) {
+      const ts = ops[ops.length - 1].ts;
       // Announced inside the queue: the log's last position is the batch's.
       const event = {
         local: false,
         via,
         source: null,
         message: null,
-        ops: accepted,
+        ops,
         changes,
         ts,
         eventId: core.log.lastEventId,
@@ -688,20 +788,32 @@ const applyRemote = async (core, ops, options) => {
   const batch = openBatch(core, options);
   const { verdicts, fps, headers } = await checkPage(batch, ops);
   for (let i = 0; i < ops.length; i++) {
-    const op = ops[i];
+    let op = ops[i];
     if (verdicts[i] !== OK) {
       refuseSignature(batch, op, verdicts[i]);
       continue;
     }
-    if (!admit(batch, op, fps[i])) continue;
+    if (op?.type === 'advance' && fps[i] !== null) op = await hear(batch, op);
     batch.headers.set(op, headers[i]);
+    const isApplied = admit(batch, op, fps[i]);
+    if (batch.news !== null) await vouch(batch);
+    if (!isApplied) continue;
     await applyOne(batch, op);
   }
   reportSignatures(batch);
   reportEquivocations(batch);
   reportKinds(batch);
+  if (batch.told !== null) tellWords(core, batch.adoptFrom, batch.told);
+  // What the page brought: this node's own words in it are none of it.
+  const { words } = batch;
+  if (words !== null) {
+    batch.taken = [];
+    for (let i = 0; i < batch.accepted.length; i++) {
+      if (!words.has(batch.accepted[i])) batch.taken.push(batch.accepted[i]);
+    }
+  }
   const result = {
-    applied: batch.accepted.length,
+    applied: (batch.taken ?? batch.accepted).length,
     skipped: batch.skipped?.size ?? 0,
     duplicates: batch.duplicates,
     gaps: batch.gaps,
@@ -713,6 +825,9 @@ const applyRemote = async (core, ops, options) => {
   };
   // What a host's rule refused, for the pusher: there only when something was.
   if (batch.refused !== null) result.refused = batch.refused;
+  if (batch.gapped !== null) result.gapped = batch.gapped;
+  // The streams moved by the word of the one this node reads: there only where any was.
+  if (batch.adopted !== null) result.adopted = batch.adopted;
   await persist(batch);
   await announce(batch, result);
   return result;

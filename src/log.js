@@ -33,7 +33,7 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 const { formatEventId, parseEventId, vectorAdvance, opKey } = require('./vector.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
-const { scrubOp } = require('./header.js');
+const { scrubOp, proofOf } = require('./header.js');
 const { fileOf, readFile, segmentOf, readSegment } = require('./files/journal.js');
 const { randomText } = require('./random.js');
 
@@ -53,8 +53,8 @@ const fpAt = (fps, byIndex, i, op) => {
   return byIndex ? fps[i] : fps.get(op);
 };
 
-const isAppliedHere = (entry, version) =>
-  !entry.skipped || (entry.held !== undefined && version !== null && entry.held <= version);
+const isAppliedHere = (entry, { version, ahead }) =>
+  !entry.skipped || (entry.held !== undefined && (ahead !== 'hold' || entry.held <= version));
 
 class OpLog {
   // The medium: the files engine's journals and segments (src/files/journal.js),
@@ -80,7 +80,6 @@ class OpLog {
   #log;
   #rollFailures = 0;
   #otel;
-  #droppedHeld = 0;
   // The newest stamp among the ops compaction dropped, or that this open
   // could not read: what a reader of the past checks before it trusts the
   // log to be whole from some point on (see `droppedTs`).
@@ -115,8 +114,13 @@ class OpLog {
   // Record id → the seqs of its entries: what a scrub rewrites, found
   // without a walk over everything retained.
   #byId = new Map();
+  // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
+  #held = new Map();
+  // Whether the log is past its retention for a pin's sake, and that was said.
+  #isPinned = false;
   #onRoll = null;
   #onFail = null;
+  #keepProofs = null;
   // Set by `readOnly()`: the medium refuses, close() writes nothing.
   #isFrozen = false;
 
@@ -133,6 +137,8 @@ class OpLog {
     const retention = options.retention === 'all' ? { ops: Infinity } : options.retention;
     this.#retention = { ops: DEFAULT_RETENTION_OPS, ...retention };
     this.#otel = writerOf(options.telemetry);
+    // Handed the proofs of the streams a compaction drops the last op of (src/proofs.js), before it drops them.
+    this.#keepProofs = typeof options.keepProofs === 'function' ? options.keepProofs : null;
     // The storage asks for `sealApplied`: a roll then seals only the batches
     // it has marked applied (see `applied`), so an op whose record write
     // failed stays in the open files, replayed at every reopen until it
@@ -154,7 +160,6 @@ class OpLog {
       this.#floor = index.floor;
       this.#vector = index.vector;
       this.#takeHeads(index.heads);
-      this.#droppedHeld = index.droppedHeld;
       // Seeded from the index; what the files hold only moves it up.
       this.#latestTs = index.latestTs;
       this.#droppedTs = index.droppedTs;
@@ -270,6 +275,7 @@ class OpLog {
   }
 
   #indexEntry(entry) {
+    if (entry.held !== undefined) this.#held.set(entry.seq, entry);
     const id = entry.op?.id;
     if (typeof id !== 'string') return;
     let seqs = this.#byId.get(id);
@@ -278,6 +284,7 @@ class OpLog {
   }
 
   #unindexEntry(entry) {
+    this.#held.delete(entry.seq);
     const id = entry.op?.id;
     if (typeof id !== 'string') return;
     const seqs = this.#byId.get(id);
@@ -410,6 +417,21 @@ class OpLog {
     if (fp !== undefined) return fp;
     const head = this.#heads.get(key);
     return head !== undefined && head[0] === seq ? head[1] : undefined;
+  }
+
+  /**
+   * The proof (src/header.js `proofOf`) that the stream `key` went as far as `seq`: of its newest op this log retains that
+   * is signed — one on its way to the disk may not be yet — or null where it retains none so far.
+   */
+  proofOf(key, seq) {
+    const stream = this.#streams.get(key);
+    if (stream === undefined) return null;
+    const { entries, head } = stream;
+    for (let i = entries.length - 1; i >= head && entries[i].op.seq >= seq; i--) {
+      const proof = proofOf(entries[i].op);
+      if (proof !== null) return proof;
+    }
+    return null;
   }
 
   /** `[seq, fingerprint]` of the newest op of the stream `key` this log held, or undefined. */
@@ -830,10 +852,14 @@ class OpLog {
       const isOverAge = cutoff !== null && lastTs < cutoff;
       const tooMany = ops ? this.#entries.length > ops : false;
       if (!(tooMany && overOps) && !isOverAge) break;
-      if (this.#keeps(oldest.to)) break;
+      const keeper = this.#keeperOf(oldest.to);
+      if (keeper === 'pin') this.#sayPinned();
+      if (keeper !== null) break;
+      this.#isPinned = false;
+      // Written first: a drop that fails after it leaves proofs of what the log holds still, no harm.
+      if (this.#keepProofs !== null) await this.#keepProofs(this.#lastProofs(oldest.to));
       for (const entry of this.#entries) {
         if (entry.seq > oldest.to) break;
-        if (entry.held !== undefined) this.#droppedHeld++;
         if (typeof entry.op?.ts === 'number' && entry.op.ts > this.#droppedTs) this.#droppedTs = entry.op.ts;
         this.#unindexEntry(entry);
         this.#unprint(entry);
@@ -847,17 +873,40 @@ class OpLog {
     return dropped;
   }
 
-  // Whether an entry up to `to` must stay: the segment that holds it does.
-  #keeps(to) {
-    if (this.#keep === null && this.#pins.size === 0) return false;
+  // The proofs of the streams whose last op is among the entries up to `to`, by stream: what their drop takes away.
+  #lastProofs(to) {
+    const proofs = new Map();
+    for (const pair of this.#streams) {
+      const { entries } = pair[1];
+      const last = entries[entries.length - 1];
+      if (last.seq > to) continue;
+      const proof = proofOf(last.op);
+      if (proof !== null) proofs.set(pair[0], proof);
+    }
+    return proofs;
+  }
+
+  // What an entry up to `to` must stay for, and with it the segment that holds it: a peer that has not got it yet
+  // (`'retain'`), a pin (`'pin'`), or nothing (null).
+  #keeperOf(to) {
+    if (this.#keep === null && this.#pins.size === 0) return null;
     for (const entry of this.#entries) {
-      if (entry.seq > to) return false;
-      if (this.#keep !== null && this.#keep(entry)) return true;
+      if (entry.seq > to) return null;
+      if (this.#keep !== null && this.#keep(entry)) return 'retain';
       for (const pin of this.#pins) {
-        if (pin(entry)) return true;
+        if (pin(entry)) return 'pin';
       }
     }
-    return false;
+    return null;
+  }
+
+  // A log kept by a pin to twice what it is to retain, said once while it lasts: what is held for a newer schema version
+  // holds everything behind it, and nothing else would say why the log grows. A reader of the past is done by then.
+  #sayPinned() {
+    const { ops } = this.#retention;
+    if (this.#isPinned || !ops || this.#entries.length <= ops * 2) return;
+    this.#isPinned = true;
+    this.#log?.warn?.({ event: 'log.pinned', length: this.#entries.length, retention: ops, floor: this.#floor });
   }
 
   /**
@@ -897,7 +946,6 @@ class OpLog {
       next: this.#next,
       vector: this.#vector,
       heads: Object.fromEntries(this.#heads),
-      droppedHeld: this.#droppedHeld,
       latestTs: this.#latestTs,
       droppedTs: this.#droppedTs,
     };
@@ -906,11 +954,7 @@ class OpLog {
 
   /** The entries held for a newer schema version, oldest first. */
   held() {
-    const held = [];
-    for (let i = 0; i < this.#entries.length; i++) {
-      if (this.#entries[i].held !== undefined) held.push(this.#entries[i]);
-    }
-    return held;
+    return [...this.#held.values()];
   }
 
   /**
@@ -956,19 +1000,6 @@ class OpLog {
   /** Every record id the retained entries name, unsorted. */
   ids() {
     return [...this.#byId.keys()];
-  }
-
-  /** How many held entries compaction has dropped — lost for good — since the last reset. */
-  get droppedHeld() {
-    return this.#droppedHeld;
-  }
-
-  resetDroppedHeld() {
-    return this.#serialize(async () => {
-      if (this.#droppedHeld === 0) return;
-      this.#droppedHeld = 0;
-      await this.#writeIndex();
-    });
   }
 
   /**
@@ -1177,9 +1208,9 @@ class OpLog {
   }
 }
 
-// Whether this node applied a log entry: not skipped, or held for a schema
-// version this node has since reached (and replayed). What a replay, a
-// repair and a version of the past read the log by.
+// Whether this node applied a log entry: not skipped, or held for a newer schema version and landed since —
+// this node runs that version now, or holds nothing any more (`ahead` `'apply'`). `node` is `{ version, ahead }`,
+// what it runs. What a replay, a repair and a version of the past read the log by.
 module.exports = {
   OpLog,
   isAppliedHere,

@@ -57,6 +57,43 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`branchInfo().missing` is `{ count, sample }`.** It listed every digest a branch was made without: a fork with
+  `attachments: false` of a store of 5 000 files wrote 335 KB of them into `branch.json`, read whole at every
+  `branchInfo()`. It counts them and names the first hundred.
+- **An `advance` is an op a scope.** A word on a joined state runs in the stream of that scope's merges
+  (`origin@~@from@scope`), so whoever has it has the state it speaks of, and a peer is told of no scope it does not
+  take; it was one op that named them all. `adoptVector()` answers `{ ops, vector }` in place of the one op, and
+  `applyRemote()` `adopted`, the streams such a word moved. Budgets, by measure: the core 82.8 → 83.1 KB (83.063
+  measured, 307 B of it), `/all` 208.75 → 209.4 (209.362, 645 B), `/sync` 49.8 → 50.3 (50.292, 540 B), `/branch` 6.55 →
+  6.75 (6.730, 186 B), `/text` 45.2 → 45.45 (45.440, 287 B), `/tree` 9.1 → 9.35 (9.342, 279 B), `/versions` 43.35 →
+  43.65 (43.617, 282 B), `/cleanup` 3.65 → 3.95 (3.902, 272 B).
+- **The ops of a joined state run in a stream per source and scope.** A `merge` and an `advance` are of
+  `origin@~@from` — `origin@~@from@scope` for a record's scope — where they all shared `origin@~`; `from` is a stream
+  name, or the op is malformed. A vector of a node that joined a scoped host has a key a scope. A development
+  database of an earlier build that joined a state numbers those ops the old way: it is deleted, not migrated. `applyRemote()` answers
+  `gapped` beside `gaps`, and a push's answer too.
+- **`ahead: 'hold'` holds whatever carries data of a newer version, and loses none of it.** A bootstrap applied a newer
+  host's records at once, and so did the `merge` a relay had made of one: only an op that said its version was held. Now
+  a snapshot's record, a relayed `merge` and an imported dump's record are held by the version of the record. What is
+  held stays in the log past any retention until the node runs that version — it was dropped, and no peer offered it
+  again — so `sync.retention.ops` may be anything under `'hold'`, and `schemaInfo.held` is `{ replayed }`: `lost`, and
+  the log's `droppedHeld` and `resetDroppedHeld()`, are gone. `snapshot()` serves a record with what is held of it: a
+  node that joined through a holder took its vector and never got those records. A `delete` and a `purge` are not held.
+  Opened with `ahead: 'apply'`, a node applies what it held. A newer record that a snapshot applied under `'apply'` is
+  told (`schema` `{ kind: 'ahead', held: false }`) as an op is. The log grows from the first held op on: about 42 MB for
+  50 000 small writes. Budgets, by measure: the core 81.9 → 82.4 KB (82.375 measured, 522 B of it), `/all` 206.9 →
+  207.5 (207.479, 606 B), `/versions` 42.7 → 43.2 (43.178, 512 B), `/attachments` 12.1 → 12.15 (12.117, 25 B).
+- **A dump of another schema version is read, not refused.** `importJSON()` compared the hash of `schema.snapshot`
+  alone: a backup of yesterday's version was `ALX_ERR_SCHEMA_MISMATCH` after an upgrade, though a merge reads it through
+  the lens as it reads a peer's records, and two databases without a snapshot were never compared at all, so an insert
+  between two versions landed in the old shape under the new version and no migration ever saw it. Now an older version
+  comes in either way; a newer one by `merge`, and is refused to an `insert` (it would be migrated twice after an
+  upgrade), whole and before anything lands; one version under two hashes is
+  refused unless `force: true`, which takes nothing else. The error says `reason` — `'version'` or `'hash'` — and
+  `expected`/`given` are the versions or the hashes. `dump.schema.version` says what version records without a meta are
+  of. Budgets, by measure: the core 81.7 → 81.9 KB (81.865 measured, 200 B of it), `/all` 206.65 → 206.9 (206.883,
+  300 B), `/sync` 48.8 → 48.85 (48.814, 67 B), `/versions` 42.55 → 42.7 (42.678, 140 B), `/dump` 9.3 → 10.25 (10.208,
+  981 B), `/attachments` 11.95 → 12 (11.965, 60 B).
 - **`s3Blobs()` asks for a twelfth command class, `DeleteObjectsCommand` (code review №8, SC-6).** An `sdk`
   object that names the commands by hand — to keep a bundle small — names it too, or the store refuses to be made
   (`ALX_ERR_INVALID_ARGUMENT`, naming the class). The `@aws-sdk/client-s3` module itself has it.
@@ -177,6 +214,45 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`signal` and `onProgress` of `branch()`, `merge()`, `importJSON()` and `migrateStorage({ mode: 'merge' })`.** A
+  signal stops the call between two pages or amid a file: a fork leaves nothing, the others go on from there when they
+  are called again. `onProgress({ blobs, digest, size })` hears of each file. The files go four at once between stores
+  that stream, where each waited for the one before: a fork of 200 files over a store 20 ms away took 9.1 s and takes
+  2.5 s. A store that holds a file whole, as the files engine does, is still given one at a time. The first failure
+  stops the rest. `syncom.blobs.carry` is the span and `syncom.blobs.carried` the count. Budgets, by measure: `/branch`
+  7.05 → 7.7 KB (7.661 measured, 657 B of it), `/dump` 11.2 → 11.85 (11.828, 655 B), `/all` 212.75 → 212.85 (212.816,
+  98 B), `/telemetry` 5.3 → 5.4 (5.373, 94 B).
+- **`peers()` says which streams have a gap.** `gaps` is `{ pull, push }`, the streams whose ops are not taken since
+  earlier ones are missing, with what is `held` and the first seq `offered`, until the stream goes on and through a
+  restart too. A node with a gap looked healthy: `awaitInSync()` resolved, nothing was pending, and the error was the
+  last one only until the next.
+- **`schema.aheadMax`, and what waits is told.** Under `ahead: 'hold'` an op held for a newer version keeps the log, and
+  everything after it, until the node runs that version. The version is the writer's word, so one op of a version nobody
+  will ever run, from any client that may write, stopped a host's compaction for good: 40 001 entries in place of 262.
+  A pushed op, or a `merge` by its record's version, more than `aheadMax` versions ahead (10 by default) is refused:
+  its header is logged and relayed, the pusher hears `ALX_ERR_WRITE_REFUSED` with `reason: 'ahead'` and keeps its record.
+  What a host this node reads sends is held whatever it says. `schemaInfo.waiting` is `{ ops, records, versions, since }`,
+  `syncom.schema.waiting` the gauge, and `log.pinned` (warn) says once that the log is at twice its retention for it.
+  Held entries are indexed: a page of a snapshot walked the whole log for them.
+- **`unit({ relays })`: whose word a host takes from a push.** A node that reads one host and pushes to another hands
+  over the state it joined, and the writes that follow are a gap there, since a pusher's word on what a state covers
+  is never taken. A host names its own servers in `relays` (with `prove: true`) and takes theirs.
+- **`ALX_ERR_GAP`.** Ops past what their receiver holds of a stream are told as a sync `error`, once a stream and a
+  hello: they were a line of the log (`sync.gaps`, `sync.push.gaps`), and on a hub reading its topic nothing at all —
+  there it is `ALX_ERR_SHARED_LOG_FAILED` `gap` (`shared.gaps`). Budgets, by measure, of this and the streams of a
+  joined state: the core 82.4 → 82.8 KB (82.763 measured, 397 B of it), `/all` 207.5 → 208.75 (208.732, 1 283 B),
+  `/sync` 48.85 → 49.8 (49.765, 944 B), `/versions` 43.2 → 43.35 (43.342, 168 B), `/text` 45.1 → 45.2 (45.160, 85 B),
+  `/tree` 9.05 → 9.1 (9.069, 76 B), `/cleanup` 3.55 → 3.65 (3.637, 94 B), `/presence` 4.8 → 4.85 (4.812, 19 B),
+  `/signing` 7.2 → 7.25 (7.210, 18 B).
+- **A dump's attachments have their bytes: `exportBlobs()` and `importJSON({ blobs })`.** A dump holds an attachment's
+  entry alone, and a database restored from one listed files it could not read (`ALX_ERR_BLOB_NOT_FOUND`), with no word
+  of it. `exportBlobs(db, dump, { skip })` hands out the bytes the dump's live records name, a blob at a time — each
+  digest once, no other blob of the store, `chunks: null` for one this node does not hold — and `importJSON(db, dump, {
+  blobs })` takes them: a function of a digest, asked only for what the store lacks, or an iterable (`exportBlobs()`'
+  own). Each is checked by digest (`ALX_ERR_BLOB_MISMATCH`) and stored ahead of the records, held against a `sweep()`
+  until they land; a failure lands no record, and the same import goes on from there. The answer is `{ mode, records,
+  blobs, missing }`, and `dump.blobs.missing` (warn) says where bytes are nowhere. Budgets, by measure: `/dump` 10.25 →
+  11.1 KB (11.066 measured, 879 B of it), `/attachments` 12 → 12.1 (12.093, 131 B).
 - **A transfer of a blob is a span, and is timed (code review №8, O-9, O-11).** `syncom.blob.upload` and
   `syncom.blob.download` — one a transfer this node makes, with `syncom.blob.size` and `syncom.via`, ended with
   `syncom.result` (`ok`, or `failed` with the error); `syncom.blob.duration` (ms, by `syncom.direction`) for every
@@ -2220,6 +2296,50 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Nothing goes to a host that asks for proof of the key before the proof.** The dialer signed the challenge after it
+  had taken the host as greeted, so an op that landed in between — a bootstrap's word, a write — was pushed first and
+  refused 403 `UNPROVEN`, told as an `error`, the peer behind until it recovered; the bytes owed went the same way. The
+  pushes and the uploads to such a host now wait for the proof. Budgets, by measure: `/all` 212.85 → 212.9 KB (212.862
+  measured, 47 B of it), `/sync` 51.05 → 51.1 (51.059, 36 B).
+- **An op written while a peer is caught up is pushed.** After a failed push the next one goes by the host's vector. An
+  op written while that push was under way was neither in it nor queued: the host lacked it until the next `hello`,
+  while `awaitInSync()` resolved and `peers()` said nothing was pending. The same held for `sync()` and a handshake.
+- **A joined state goes to nobody that has it.** A client that had joined one hub and was handed to another of the same
+  shared log pushed it the whole state back, and the hub passed it on to every client: 20 clients with 200 records made
+  80 000 `merge` ops of each other's and grew the hub's log twentyfold, at every move. The word a client gives on a
+  state went the same way. A push leaves a state out where the receiver's vector covers all its words name, whoever it
+  was joined from; a host that lacks any of it is still given the whole.
+- **A hub tells a gap again after a restart.** It told one once in its life.
+- **The word on a joined state is taken whenever the node that said it is read.** An `advance` granted what it covers
+  only as it was first logged. Handed on by another node, or read for fewer scopes, it granted nothing then and was a
+  duplicate ever after: a node that began to read its author, or took a scope more, was refused every later op of the
+  state's source (`ALX_ERR_GAP`), and a host that named the pusher in `relays` only once it had read the error's advice
+  stayed without them. A duplicate grants now, and a pusher says its word again, the same op, once a stream and a hello.
+- **A read-only hub holds back no stream its relay does not write.** It took a relay's word for every scope, so the ops
+  another client pushed in a scope of its own were counted as duplicates until the hold lapsed.
+- **What a node joined as state reaches every node behind it, and so does what comes after.** A node that had
+  bootstrapped, or had a dump merged into it, handed its peers one numbered stream with holes in it — another scope's
+  records, a peer's own state — and a peer took a hole for a loss and refused the rest: a client of one scope behind
+  such a hub got 1 record of 3, or none. And the word that a state covers its source's ops was taken by the next node
+  alone: two nodes from a bootstrap, on the second hub of a shared log and for a client that joined that hub's
+  snapshot, every later write of the source was dropped for good. The streams are apart, each node gives its own word
+  to whoever reads it, the hubs of a log take each other's, and a hub's snapshot carries it in its vector.
+- **A branch has the bytes of its attachments, and a merge carries them.** `branch()` joined the records alone: the
+  draft listed files it could not read (`ALX_ERR_BLOB_NOT_FOUND`), and a merge back left the parent naming the draft's
+  files with no bytes, in silence. The bytes are copied with the records — at the present, at a tag, at a version —
+  into the branch's own store, checked by digest and held against a `sweep()` of either side (`attachments: false`
+  leaves them), and `merge()` brings those the other side lacks, either way. `merge()` answers `blobs` and `missing`,
+  `branchInfo()` `missing`, and `branch.blobs.missing` (warn) says where bytes are nowhere.
+  Budgets, by measure: `/branch` 5.2 → 6.55 KB (6.507 measured, 1 404 B of it), `/dump` 11.1 → 11.2 (11.151, 133 B).
+- **An attachment of a held record keeps its bytes.** A host under `ahead: 'hold'` refused the upload for good ("no
+  record of yours names it") and, once upgraded, named bytes it never had; `sweep()` did not count what is held either.
+- **`migrateStorage({ mode: 'merge' })` brings the attachments' bytes.** It moved the records alone, so the new node
+  named files it did not hold; it answers `blobs` and `missing` as an import does.
+- **`syncom.dump.pages` counts the pages of a merge.** An import was counted under `insert` alone.
+- **An insert of a dump writes what each record reads as.** It wrote the stored data: a tree whose nodes have fields and
+  a list whose elements do came out as an object of ids, and a dump made with `meta: false` laid every attachment in one
+  `_attachments` register — `attachments.remove()` of a name took nothing, and a sync never uploaded the bytes. A record
+  with a `meta` that is not syncom's is written by its data.
 - **An upload that takes longer than the client's `callTimeout` is no longer failed by it.** The call that names
   an attachment's stream (`syncom/blobPut`) is answered once the host kept the last byte, and over wrpc it was
   bounded like any call — 7 s by default: an upload that took longer failed with 408 (`ALX_ERR_BLOB_UPLOAD_FAILED`,
@@ -3407,6 +3527,28 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A peer is told of no scope it was not granted.** `hello` answered the host's whole vector, so a client of one scope
+  learned the name of every other, who writes there and how many ops; a host that had joined a state said each of them
+  twice. The vector at `hello` and beside a snapshot holds the global streams, those of the scopes granted and the
+  caller's own; the caller's `hello` is narrowed the same way. At 4 000 scopes the answer was 646 KB, for a client of one.
+- **A word on a joined state is taken on proof.** An `advance` says that the state a node joined covers the ops of other
+  nodes up to a seq, and whoever takes it drops those ops as duplicates. It was believed on its speaker's name, and said
+  again by everybody who took it: one host that lied, or was restored wrong, silenced a writer at every node behind it,
+  with no error anywhere, though a node read that writer's ops from an honest host itself. Now each stream of it comes
+  with the header and the signature of an op its origin made at that seq or past it, in the op (`proofs`, slot 21) and
+  on a snapshot's first page. Under `sync.signatures: 'require'` a stream without one is refused, under `'verify'` one
+  that does not check (`ALX_ERR_WORD_UNPROVEN`, `sync.word.refused`); under `'verify'` a word with no proof is still
+  believed, and SECURITY.md says so. `sync.word.taken` and `syncom.word.streams` tell what was taken. The last op of a
+  stream the log lets go of leaves its proof in the `proofs` kv namespace. A word is some 775 bytes a scope: 2.9 MB for
+  a hub that joins 4 000 scopes. Budgets, by measure: the core 83.1 → 85.15 KB (85.119 measured, 2 106 B of it), `/all`
+  209.4 → 211.65 (211.618, 2 310 B), `/versions` 43.65 → 44.9 (44.874, 1 287 B), `/signing` 7.25 → 7.35 (7.312, 104 B),
+  `/telemetry` 5.2 → 5.25 (5.243, 77 B), `/sync` 50.3 → 50.35 (50.324, 33 B), `/engines` 13.45 → 13.5 (13.456, 21 B),
+  `/undo` 9.25 → 9.3 (9.260, 17 B).
+- **An op held for a newer schema version no longer escapes the host's rule.** Under `ahead: 'hold'` an op was held
+  before `authorizeWrite` was asked: a peer that claimed a newer version wrote what the rule refuses, and it landed when
+  the host was upgraded. It is judged first now, against the record as what is held leaves it, as are its scopes.
+- **A purge reaches a node that holds newer versions at once.** It was held with the rest: the record was read on until
+  the upgrade, and its payload stayed in the log after it.
 - **A sealed blob cut to another length opens nothing (code review №8, S-6).** A read tells a blob's size and
   opens a range without reading its last segment, and the size came from the length at rest, which nothing
   authenticated: somebody who could write the store — not the key — cut a blob to its first segments and laid its

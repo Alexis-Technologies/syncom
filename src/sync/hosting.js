@@ -18,7 +18,7 @@
 // hello, the push, the snapshot, the two feeds, the presence and the unit.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { opKey } = require('../vector.js');
+const { opKey, scopedVector } = require('../vector.js');
 const { notify } = require('../hooks.js');
 const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
 const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js');
@@ -45,7 +45,7 @@ const {
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
-const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf } = require('./protocol.js');
+const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
 const { parseEntry, sleep } = require('./shared.js');
 
 // The scopes a hello may ask for: every op of a feed is matched against them.
@@ -117,7 +117,8 @@ const streamed = (host, client, page, pageBytes) => {
   // The opening packet is already out; writing in this tick would race the
   // caller's chance to attach a consumer. In pieces, as a blob goes.
   sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.snapshot.stream.failed', err: error }));
-  return { id: stream.id, size: bytes.length, cursor: page.cursor, eventId: page.eventId, vector: page.vector };
+  const { cursor, eventId, vector, proofs } = page;
+  return { id: stream.id, size: bytes.length, cursor, eventId, vector, proofs };
 };
 
 // What a dialer that lost part of its log needs to move its streams past
@@ -235,9 +236,10 @@ const greet = async (host, context, args, keep) => {
   // client moved between hubs keeps its cursor; a hub that cannot write
   // answers the vector as the log moved it, not its own as of its open.
   const { shared } = host;
+  const whole = (shared === null ? null : shared.vector()) ?? storage.vector;
   const answer = {
     node: storage.nodeId,
-    vector: (shared === null ? null : shared.vector()) ?? storage.vector,
+    vector: scopedVector(whole, scopes, args.node),
     epoch: shared === null ? storage.log.epoch : shared.epoch,
     version: PROTOCOL,
     schema: schemaOf(storage.schemaInfo),
@@ -252,6 +254,24 @@ const greet = async (host, context, args, keep) => {
   if (revoked !== null && revoked.length > 0) answer.revoked = revoked;
   return answer;
 };
+
+// The pushers whose word a unit takes of what their state covers (`unit({ relays })`), as a Set, or null for none. A
+// node id is a claim until its key is proved, so a unit that names one asks for the proof.
+const normalizeRelays = (relays, isProving) => {
+  if (relays === undefined || relays === null) return null;
+  if (!Array.isArray(relays)) throw new ArgumentError('unit({ relays }): an array of node ids');
+  const nodes = new Set();
+  for (let i = 0; i < relays.length; i++) {
+    if (!isStreamName(relays[i])) throw new ArgumentError('unit({ relays }): an array of node ids');
+    nodes.add(relays[i]);
+  }
+  if (nodes.size === 0) return null;
+  if (!isProving) throw new ArgumentError('unit({ relays }): needs prove: true — a node id is a claim until then');
+  return nodes;
+};
+
+// Whether the peer of a session is one this unit takes that word of: named, and its key proved.
+const isRelay = (host, state) => host.relays !== null && state.proven === true && host.relays.has(state.node);
 
 const push = (host) => async (context, args) => {
   const { storage, limits } = host;
@@ -297,7 +317,7 @@ const push = (host) => async (context, args) => {
     }
     if (forged > 0) refuseOps(host, node, 'forged', forged);
     if (unsigned > 0) refuseOps(host, node, 'unsigned', unsigned);
-    const result = await host.shared.forward(taking, node, scopes);
+    const result = await host.shared.forward(taking, node, scopes, isRelay(host, state));
     // The attachments the page names are the writer's to land yet: their bytes are "not yet" this hub's to take
     // (`blobPut`), rather than unnamed.
     const named = [];
@@ -321,10 +341,12 @@ const push = (host) => async (context, args) => {
   // node scopes them — the scope an op declares is only the peer's word.
   const options = { via, scopes, peer: via, bound: scopes };
   if (host.authorizeWrite !== null) options.authorize = host.authorizeWrite;
-  const result = await storage.applyRemote(granted, options);
-  // `refused` names the scope's refusals too, each counted in `outOfScope`.
-  const rules = result.refused === undefined ? 0 : result.refused.length - result.outOfScope;
-  if (rules > 0) refuseOps(host, node, 'rule', rules);
+  if (isRelay(host, state)) options.adoptFrom = node;
+  const { adopted = null, ...result } = await storage.applyRemote(granted, options);
+  for (const reason of ['rule', 'ahead']) {
+    const refusals = refusedFor(result.refused, reason);
+    if (refusals > 0) refuseOps(host, node, reason, refusals);
+  }
   if (result.outOfScope > 0) refuseOps(host, node, 'scope', result.outOfScope);
   if (result.forged > 0) announceRefused(host, node, 'forged', result.forged);
   if (result.unsigned > 0) announceRefused(host, node, 'unsigned', result.unsigned);
@@ -336,6 +358,10 @@ const push = (host) => async (context, args) => {
     const key = opKey(op);
     const seq = storage.log.seqOf(key);
     if (seq > 0) vector[key] = seq;
+  }
+  // And the streams a relay's word moved: what the pusher may go on from.
+  if (adopted !== null) {
+    for (const key of Object.keys(adopted)) vector[key] = storage.log.seqOf(key);
   }
   return { vector, ...result, outOfScope: outOfScope + result.outOfScope };
 };
@@ -382,18 +408,19 @@ const snapshot = (host) => async (context, args) => {
   }
   const cursor = args?.cursor ?? null;
   const position = host.shared !== null && cursor === null ? await positioned(host, state.node) : null;
-  const page = await host.storage.snapshot({
-    cursor,
-    limit: host.pageSize,
-    scopes: grant(args?.scopes, state.scopes),
-  });
+  const scopes = grant(args?.scopes, state.scopes);
+  const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes });
   if (position !== null) {
     page.eventId = position;
     page.vector = host.shared.vector();
   }
   // The vector rides on the first page only: the dialer adopts it as of
-  // the start, and a hub's is too large to repeat.
+  // the start, and a hub's is too large to repeat — with what proves it.
   if (cursor !== null) page.vector = undefined;
+  else {
+    page.vector = scopedVector(page.vector, scopes);
+    page.proofs = await host.storage[SOURCE].proofsOf(page.vector);
+  }
   return streamed(host, context?.client, page, host.pageBytes);
 };
 
@@ -457,7 +484,11 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         feed.cursor = cursor;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
-        yield host.track(cursor, { ops: packOps(sent), eventId: cursor });
+        // Whose word of what a state covers these ops may carry: the hub that appended them — as good as this one's,
+        // which takes it itself (src/sync/shared.js #apply).
+        const page = { ops: packOps(sent), eventId: cursor };
+        if (parsed !== null && parsed !== undefined && parsed.node !== host.storage.nodeId) page.by = parsed.node;
+        yield host.track(cursor, page);
       }
       // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
     } catch (error) {
@@ -704,6 +735,7 @@ const createUnit = (
       throw new ArgumentError(`unit({ presence: { ${name} } }): a positive number`);
     }
   }
+  const relays = normalizeRelays(options.relays, proving);
   const limits = normalizeLimits(options.limits);
   const allow = normalizeAllow(options.allow);
   const direct = unitDirect(options.direct);
@@ -753,6 +785,7 @@ const createUnit = (
     authorize,
     authorizeWrite,
     prove: proving,
+    relays,
     query: serveQuery,
     limits,
     allow,

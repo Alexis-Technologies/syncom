@@ -13,6 +13,7 @@ const { memory } = require('../../src/memory/memory.js');
 const MEMBERS = [
   'actorOf',
   'ahead',
+  'aheadMax',
   'alive',
   'catalog',
   'chain',
@@ -55,6 +56,7 @@ const MEMBERS = [
   'persist',
   'pipelined',
   'plugins',
+  'proofs',
   'refresh',
   'run',
   'saveCatalog',

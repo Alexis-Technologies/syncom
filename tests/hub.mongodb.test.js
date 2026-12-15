@@ -189,7 +189,9 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     });
     t2.after(() => c.close().catch(() => {}));
     const errors = [];
+    const bootstraps = [];
     c.sync.on('error', (error) => errors.push(error));
+    c.sync.on('bootstrap', (event) => bootstraps.push(event));
     await c.sync.addNode({ url: 'mem://LB' });
     await c.sync.start();
     await waitUntil(() => errors.some((error) => error.code === 403 && error.reason === 'READ_ONLY'), {
@@ -199,7 +201,9 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await c.sync.stop();
     units.set('LB', units.get('W'));
     await c.sync.start();
-    await waitUntil(() => c.hasRecord(seeded), { timeout: 5000 });
+    // The records land with the pages, the cursor is saved after the word on them: stopped between the two, the client
+    // has no cursor and the follower serves it no snapshot. The wait is for the bootstrap's end.
+    await waitUntil(() => bootstraps.length > 0 && c.hasRecord(seeded), { timeout: 5000 });
     await c.sync.stop();
     units.set('LB', units.get('F'));
     await c.sync.start();
@@ -594,8 +598,10 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     );
     const asked = () => dial.calls.filter((method) => method === 'syncom/blobPut').length;
     assert.strictEqual(asked(), 1, 'the probe alone: no byte was sent');
-    // The push went on — forwarded, landed by the successor — and the store took nothing: the hub did not try.
-    await waitUntil(() => successor.hasRecord(id), { timeout: 10_000 });
+    // The push went on — forwarded, landed by the successor — and the store took nothing: the hub did not try. The
+    // record and its attachment are two ops, which a loaded machine pushes apart and the successor lands a poll apart:
+    // the wait is for the field, not for the record.
+    await waitUntil(async () => (await successor.get(id))?.[FIELD] !== undefined, { timeout: 10_000 });
     assert.deepStrictEqual((await successor.get(id))[FIELD], { 'f.bin': entry });
     assert.strictEqual(await successor[DB].blobs.has(entry.digest), false);
     // Gone from what waits: another push, the feed's lull and a reconnect ask nothing more.

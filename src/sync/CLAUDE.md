@@ -22,7 +22,7 @@ src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a bl
                           a tick on) and drain (a stream handed on as it comes) for a blob neither end holds; sendAll and collect
                           for bytes held whole — no requires
 src/sync/blobs/           a blob's bytes between two nodes — host.js, transfers.js, uploads.js, direct.js: a zone, its own CLAUDE.md
-src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, ATTACHMENTS_FIELD, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
+src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage, untoldOf, refusedFor — what both halves of the sync protocol
                           agree on — no requires
 src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports
                           them — no requires
@@ -34,7 +34,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
                           entry), the consumer (the topic and the inbox → applyRemote; a read-only hub shadows the vector), the marker a
                           snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the
                           bytes a follower kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js,
-                          protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js only
+                          protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js only
 ```
 
 ## Rules
@@ -56,9 +56,46 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   would hand the write to every peer of the declared scope. A local op takes the scope of
   the record as it leaves it (`scopeData` in `src/commit.js`, re-read after
   validation), never of a `set`'s delta alone. `applyRemote`'s `scopes`
-  option only gates `advance` adoption, and adoption needs
-  `adoptFrom === op.origin` — the host a feed is read from. Never adopt on the
-  push path.
+  option only gates `advance` adoption (the next rule).
+- **A peer is told of its own scopes alone.** The vector at `hello`, both ways, and beside a snapshot goes through
+  `scopedVector` (src/vector.js): the global streams, the scopes granted, and the caller's own streams of EVERY scope —
+  `#rewind` and `proofOf` stand on those. Whole, it named every tenant of a hub to a client of one, and was 646 KB at
+  4 000 scopes. Never answer `storage.vector` as it is.
+- **What a node joined as state is numbered by source and scope, and its word for it is its own.** `opKey`
+  (src/vector.js) gives a `merge` the stream `origin@~@from@scope`: a peer is never sent its own state back nor a scope
+  it does not take, and in ONE stream for them all every such op was a hole — a client of one scope behind a hub that
+  had bootstrapped, or had a dump merged into it, refused what followed as gaps and was left with next to nothing. So a
+  stream is withheld whole or sent whole (`outbound`); never filter ops INSIDE one. The `advance` grants only where
+  `op.origin === adoptFrom` (never loosen it: a peer whose word moved a vector could have any node's later ops dropped
+  as duplicates), by ONE rule, `takenOf` (src/word.js: a page's, a snapshot's, a forwarding hub's, a shadow's — the
+  copy that forgot the scopes held another client's ops back), and `vouch` (src/apply.js) says it again as this node's
+  own, of what it took, RIGHT BEHIND the host's in the log — the source's next op may be the next of the same page.
+  Relayed as it came it said nothing to the node after, and two nodes from a bootstrap every later op was lost. A word
+  is an op A SCOPE (`sayingOf`), in the stream of that scope's merges: whoever holds it holds the state it speaks of. It
+  grants WHENEVER its origin is the one read, a DUPLICATE too (`admit`): relayed by another node first, or read for
+  fewer scopes, it was logged granting nothing, and never granted again. A host that names a pusher only now has the
+  pusher's word in its vector and is never offered it, so `#sayAgain` (the manager) sends the same op once a stream and
+  a hello — never a new one, which would cover ops this log let go of and the host never had. A
+  word is taken on PROOF, a stream at a time: the header and signature of an op of it at the seq named or past it
+  (`proofOf`, src/header.js), in the op's `proofs` and on a snapshot's first page; one that does not check refuses its
+  stream, none does under `'require'` (`ALX_ERR_WORD_UNPROVEN`). Said again by everybody who took it, an unproven word
+  silenced a writer at every node behind one host that lied. The proofs stay with the speaker (`hear` takes them off a
+  word handed on), and src/proofs.js keeps those of the streams the log holds no op of. `adoptFrom` is the host a feed is read from; over
+  a shared log the hub that appended the entry (`#apply`, a page's `by`: the hubs are one host between them, and
+  `#relayed`, a snapshot's vector, moves with a hub's own word); on a push only a session the unit names in `relays`
+  and that proved its key (`isRelay`; an inbox entry's `relay` carries it to the writer).
+- **A joined state never goes to a receiver that has it** (`coveredBy`, src/sync/outbound.js): every stream of it in the
+  peer's scopes ends in a word the receiver's vector covers. Told by the VECTOR alone, never by who the state came from:
+  a client that joined one hub of a shared log and reconnected to another handed it the whole state, and the hub handed
+  that to every client — 80 000 merges for 20 clients of 200 records. A list of the hubs' ids would not do: a shared
+  log's `epoch` is its topic's name, the same in two clusters, and the second would never be given the state. Such a
+  stream is as good as acked (this log's retention waits for none of it), and one the receiver was sent a part of is
+  sent to its end. `#fanOut` keeps silent on it until a word says more than the host has; the push then is by the
+  vector, the stream from its start.
+- **A gap is an `error`, never a log line.** Its ops are gone for the receiver — the cursor moves on — so `#gapped`
+  tells `ALX_ERR_GAP` once a stream and a hello: the dialer of its feed, and of a push only for a stream this log
+  cannot give the host the next op of (`#beyond`; the rest the next push by the vector carries). A hub tells its
+  topic's (`ALX_ERR_SHARED_LOG_FAILED` `gap`), once a stream and a start.
 - **`via` is a descriptor, never the link.** `peer.ref` (`{ url, node }`,
   `node` filled by hello) is what `change`, `apply` and the apply hooks get
   on the dialing side; the host's is `state.ref` (`url` null). `#fanOut`
@@ -86,7 +123,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
 - **The shared log is a bus, never a second log.** What a hub appends to the topic (src/sync/shared.js) is what its
   own log already holds — every op it accepted, per `#fanOut`, except what came FROM the topic (`via.shared`) — and
   what it applies from the topic goes through `applyRemote` like a push (`via`/`peer` the appending hub, `bound`
-  the inbox entry's scopes, never `adoptFrom`). The topic's ids are the positions a client resumes by, so a hub
+  the inbox entry's scopes; `adoptFrom` as the rule of a word above says). The topic's ids are the positions a client resumes by, so a hub
   over a shared log answers `epoch: shared:<topic>` at hello, serves `changes` from the topic alone (one page per
   entry, labelled with the entry's id — never split: a resume would skip the rest; through `SharedHub.read()`: the
   consumer's one read of the log serves every feed from the ring of the entries it passed last, `RING`, woken as it
@@ -152,7 +189,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   hands a `challenge` at hello and refuses push, blobPut, snapshot, changes, query, count and blob (403 `UNPROVEN`)
   until `syncom/prove` carries its signature under the peer's key — `[1, 'prove', challenge, host, node]`, both ids
   bound in — which the dialer answers before it pushes (`#prove`; no signing plugin: `ALX_ERR_UNPROVEN` reported,
-  nothing pushed); the rooms are joined and the presence handed at the proof, not at hello (`joinRooms`,
+  nothing pushed), begun before the peer counts as greeted and with the push and the upload chains held behind it
+  (`#proveFirst`): an op that landed right after hello went to the host first and was refused; the rooms are joined and the presence handed at the proof, not at hello (`joinRooms`,
   `state.keep`), and an unproven presence update is `PRESENCE_UNPROVEN`.
 - **A revoke is the manager's, durable and shared.** `sync.revoke(node, scopes)` lives on the manager, never on the
   unit (a function on the unit would be a procedure on the wire): the sessions a unit greeted are the manager's Map by

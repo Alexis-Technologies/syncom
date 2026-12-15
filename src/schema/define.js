@@ -18,8 +18,11 @@ const { ValidationError, ArgumentError, describeIssues } = require('../errors.js
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const SCHEMA_KEYS = new Set(['version', 'entities', 'snapshot', 'migrations', 'ahead', 'lens']);
+const SCHEMA_KEYS = new Set(['version', 'entities', 'snapshot', 'migrations', 'ahead', 'aheadMax', 'lens']);
 const AHEAD = new Set(['apply', 'hold']);
+// How many versions ahead of its own a node that holds waits for, where nothing is said: a rollout's, and no more — what
+// waits keeps the log, and a version nobody will ever run kept it for good.
+const AHEAD_MAX = 10;
 const LENS = new Set(['migrations', 'validate', 'both']);
 const ENTITY_KEYS = [
   'schema',
@@ -471,13 +474,23 @@ const defineEntity = (name, def, validator, names = new Set()) => {
   return deriveRefs(normalizeEntity(name, def, validator === undefined ? null : validator), known);
 };
 
+// `schema.aheadMax`: a count of versions, or Infinity; for a node that holds, since one that applies waits for nothing.
+const aheadMaxOf = (value, ahead) => {
+  if (value === undefined) return AHEAD_MAX;
+  if (value !== Infinity && !(Number.isInteger(value) && value >= 1)) {
+    throw new ArgumentError('createDatabase({ schema }): aheadMax must be a positive integer or Infinity');
+  }
+  if (ahead !== 'hold') throw new ArgumentError("createDatabase({ schema }): aheadMax is for ahead 'hold'");
+  return value;
+};
+
 /**
  * `createDatabase({ schema, validator })` normalized: `{ version, entities, snapshot,
- * migrations, ahead, lens }` — the entities a Map of `{ name, schema,
+ * migrations, ahead, aheadMax, lens }` — the entities a Map of `{ name, schema,
  * standard, validator, idField, index, unique, fields, search }`, `snapshot` whatever
  * JSON describes the schema (hashed by the storage, exchanged in hello),
  * `migrations` the up-chain, `ahead` what to do with an op from a newer
- * version, `lens` which steps read an older record. Unknown keys, a malformed
+ * version, `aheadMax` how many versions newer one a peer pushes may be held, `lens` which steps read an older record. Unknown keys, a malformed
  * definition and a schema this engine cannot validate are TypeErrors here, at
  * open — a schema that silently never validates would be a validation that
  * silently never runs.
@@ -489,7 +502,8 @@ const normalizeSchema = (schema, { validator } = {}) => {
   const compiler = validator === undefined ? null : validator;
   const entities = new Map();
   if (schema === undefined || schema === null) {
-    return { version: 1, entities, snapshot: undefined, migrations: null, ahead: 'apply', lens: 'both' };
+    const none = { version: 1, entities, snapshot: undefined, migrations: null };
+    return { ...none, ahead: 'apply', aheadMax: AHEAD_MAX, lens: 'both' };
   }
   if (!isObject(schema)) throw new ArgumentError('createDatabase({ schema }): schema must be an object');
   for (const key of Object.keys(schema)) {
@@ -501,6 +515,7 @@ const normalizeSchema = (schema, { validator } = {}) => {
   }
   const ahead = schema.ahead === undefined ? 'apply' : schema.ahead;
   if (!AHEAD.has(ahead)) throw new ArgumentError("createDatabase({ schema }): ahead must be 'apply' or 'hold'");
+  const aheadMax = aheadMaxOf(schema.aheadMax, ahead);
   const lens = schema.lens === undefined ? 'both' : schema.lens;
   if (!LENS.has(lens)) {
     throw new ArgumentError("createDatabase({ schema }): lens must be 'migrations', 'validate' or 'both'");
@@ -529,7 +544,7 @@ const normalizeSchema = (schema, { validator } = {}) => {
     const def = entry[1];
     entities.set(name, deriveRefs(def, names));
   }
-  return { version, entities, snapshot: schema.snapshot, migrations, ahead, lens };
+  return { version, entities, snapshot: schema.snapshot, migrations, ahead, aheadMax, lens };
 };
 
 module.exports = { toIssues, normalizeValidator, deriveIdField, derivedIndexes, defineEntity, normalizeSchema };

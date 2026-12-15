@@ -15,7 +15,7 @@ src/plugin.js             createPlugins — the registry one createDatabase() bu
 src/contracts/contracts.js the @alexify/syncom/contracts subpath — never back in the barrel
 src/local/local.js        @alexify/syncom/local — the local plugin: db.local over the `local` kv namespace, never an op (its own CLAUDE.md)
 src/state/state.js        @alexify/syncom/state — createState(db, name): app state by path over a record or a local document (its own CLAUDE.md)
-src/dump/dump.js          @alexify/syncom/dump — exportJSON/exportPages/importJSON/migrateStorage: a database as JSON and back (its own CLAUDE.md)
+src/dump/dump.js          @alexify/syncom/dump — exportJSON/exportPages/exportBlobs/importJSON/migrateStorage: a database as JSON and back, its attachments' bytes beside it (its own CLAUDE.md)
 src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name, source, handler }): a collection's turns handled once, checkpointed (its own CLAUDE.md)
 src/cleanup/cleanup.js    @alexify/syncom/cleanup — cleanup(db, options): old, acknowledged tombstones folded whole into the tombstones kv namespace (its own CLAUDE.md)
 src/attachments/attachments.js @alexify/syncom/attachments — attachments({ compression }): db.attachments over the engine's blobs store, the record's `_attachments/<name>` register, the bytes fetched from a peer on demand (its own CLAUDE.md)
@@ -56,8 +56,7 @@ src/shape.js              isPlainObject, own, asJson, isRecordId, isStreamName, 
 src/paths.js              field paths: isPath, ancestorsOf, isUnder, valueAt, MAX_PATHS — no requires
 src/compose.js            compose (the paths nested for a reader), decompose (a reading back to the fields) — requires paths.js
 src/args.js               spliceArgs, treeArgs, markArgs, setElements, jsonValue, isNodeId — the write API’s argument checks, shared by Database and realize() in patch.js — requires paths.js and argument-errors.js only
-src/order/order.js        the @alexify/syncom/order subpath — fractional indexes over a 62-letter alphabet (Loro's rule, MIT), as
-                          strings, for ordering records — requires argument-errors.js only; the tree plugin uses it for a node's place
+src/order/order.js        the @alexify/syncom/order subpath — fractional indexes over a 62-letter alphabet (Loro's rule, MIT), as strings, for ordering records — requires argument-errors.js only; the tree plugin uses it for a node's place
 src/patch.js              patches — the one vocabulary of diff()/applyPatches()/restore(): diffViews by kind, realize() to an op — requires shape.js, args.js, paths.js, plugin.js and argument-errors.js only
 src/symbols.js            COMMIT / REFRESH / SOURCE — the module-private seams between Database and what it hands out — no requires
 src/lazy.js               lazyField, putLazy, copyData, assignData — a field read when it is read (a list's, `mod.lazy`): an accessor the data and the delta share, copied as it is — no requires
@@ -79,12 +78,16 @@ src/document.js           Reference, Document — what the application holds of 
 src/collection.js         Collection — an entity's records, `db.<Entity>`; public API + SOURCE/CURSOR only
 src/commit.js             the one local write path: prepare → validate → issue (in the queue) → land → announce (outside it, in log order) (`storage[COMMIT]`); `commitAtOnce`, the same write made at once on an idle queue (LOG-9), and `transact`
 src/apply.js              a peer's batch: admit → apply one by one → persist → announce (`storage.applyRemote`)
-src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path
+src/hold.js               what is of a newer schema version and held (`ahead: 'hold'`, the rule in src/schema/CLAUDE.md): versionOf an op, isNewer, isHeld, isWaiting, heldOver (a record as it will be), heldIds — requires ops.js, log.js and shape.js only
+src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path; readingOf, a dump's record as it would read here
 src/errors.js             SyncomError (`(message, { code, cause, ...fields })`: a field never its own name, code or stack, never `__proto__`), ValidationError and describeIssues (its message), isQuotaError, the TypeError family re-exported — requires argument-errors.js only
 src/argument-errors.js    ArgumentError, ArgumentRangeError (ALX_ERR_INVALID_ARGUMENT), DataError (`(message, { code, details })`, a DataErrorCode): what a module that throws nothing else requires — no requires
 src/wire-error.js         packError/unpackError — an error as JSON between two sides of this package (the tabs' channel, the remote engine) — requires errors.js only
 src/ops.js                the record-level model: applyOp / mergeEntry / isAlive
 src/vector.js             clocks, version vectors, event ids
+src/word.js               what a peer's word on a state it joined tells and on what proof (the rule in src/sync/CLAUDE.md): newsOf, sayingOf,
+                          takenOf, tellWords — requires vector.js, scope.js, header.js, shape.js, crypto/digest.js, errors.js only
+src/proofs.js             ProofStore — the proofs of the streams the log holds no op of, sharded in the `proofs` kv namespace — requires crc32.js only
 src/log.js                OpLog — the persisted operation log over the store an engine hands it (a journal, rows; it builds none): seqs reserved at append
 src/                      ships as-is — no build step, CommonJS, 'use strict'; the CLAUDE.md files are left out of the package
 ```
@@ -183,14 +186,14 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   and an op that lands on a record purged BEFORE it is stripped (`scrubOp`, src/header.js) and
   appended `scrubbed` — never logged or relayed with its payload. Never log a payload for a
   purged id through another path.
-- **`packOps` is 20 positional slots, both halves together.** `v` (13), `actor` (14), `sig`, `digest` and `nonce`
+- **`packOps` is 21 positional slots, both halves together.** `v` (13), `actor` (14), `sig`, `digest` and `nonce`
   (15–17), `msg` (18, a transaction's message, ≤ `MAX_MESSAGE` in `src/shape.js`, in the signed header), `prev` (19,
   the fingerprint of the op before it in its stream, in the signed header), `scrubbed` (20: `1` on an op whose
   payload was taken — `scrubOp` in src/header.js sets it; `applyOne` logs and relays such an op skipped and scrubbed,
   applies nothing, a `purge` excepted — never malformed, so a withheld or refused op travels as a header and leaves
   no gap; `2` on a rule's scrub — `withholdOp`: `withheld: true` beside `scrubbed`, kept in the log line's rest —
-  which applies nowhere, a purge included: `beforeSend`, `authorizeWrite`, a record outside the pusher's scopes)
-  were appended; a reader of fewer slots ignores the rest, a reader of more takes an absent slot as null. Append,
+  which applies nowhere, a purge included: `beforeSend`, `authorizeWrite`, a record outside the pusher's scopes),
+  `proofs` (21, an `advance`'s: src/word.js; outside the header and the digest) were appended; a reader of fewer slots ignores the rest, a reader of more takes an absent slot as null. Append,
   never reorder — the shape is on the wire between every pair of peers (the log itself stores keyed
   `{ seq, op, fp }` JSON; `packOps` — src/sync/wire.js — is for `push` and `changes` only). An op type is one
   character in `TYPE_CODES`/`CODE_TYPES` (`+`/`-` are the set ops, `v` the `version` op). Once the
@@ -330,8 +333,8 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   refusal carries `detail` (`pending`/`run`/`field`/`cuts`/`marks`/`moves`/`counter`/`paths`), `count`
   and `max`.
 - **Ops from one origin apply in seq order; seqs run per origin AND scope**
-  (`origin@scope` vector keys), and ops born from a snapshot (`merge`,
-  `advance`) run in their own `origin@~` stream. `applyRemote` skips
+  (`origin@scope` vector keys), and ops born from a joined state (`merge`,
+  `advance`) by source AND scope (`origin@~@from@scope`, src/sync/CLAUDE.md). `applyRemote` skips
   duplicates and gaps; resume from the last event id fills the gaps.
 - **Log first, then data — and the queue is free at the append.** `OpLog.append`
   reserves the seqs and moves the vector AT ONCE (synchronously; the next op
@@ -424,34 +427,9 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   key (`storage[SIGNER]`) — or under `sync.rewind: 'adopt'`; unproven, the
   stream stays, `ALX_ERR_REWOUND` says `adopted: {}` and `peer.rewound` keeps it from
   that host until the next hello. Never adopt a host's word on own keys.
-- **A log file is whole or it is nothing.** `fileOf`/`readFile` in src/files/journal.js
-  (src/log.js re-exports them) are the ONLY writer and reader of a log file's text: `{"e":[…],"c":"…"}`,
-  the entries positional (`[seq, fp, header, payload, rest?, flags?]` — the header the
-  text `link` fingerprinted, handed to `log.enqueue` as `headers`; `opOf` in src/header.js
-  reads an op back) and `c` the CRC-32 (src/crc32.js) of their text, last, checked BEFORE
-  they are parsed. A segment (`segmentOf`/`readSegment`) is the lines its groups were
-  journaled as — each open group keeps its `line` until sealed, and a scrub or a rewritten
-  journal writes it again first (`lineOf` in journal.js, LOG-10) — and a trailer `{"lines","to","c"}`, read
-  whole or not at all; a mismatch is
-  `log.segment.unreadable`/`log.open.unreadable` with `reason: 'checksum'`,
-  counted in `corrupt`, never read in part — an open group file so is moved to `log/corrupt/`,
-  never deleted; a read that fails other than ENOENT fails the open (`readOrNull`, `ALX_ERR_CORRUPT`). A file without a hash is not
-  whole. The segments are what the directory lists — the index names none and is written where
-  compaction dropped something; a gap among them is `log.segment.missing`. `retention: 'all'` is `{ ops: Infinity }`
-  (`retainedOps` Infinity) — normalized in the OpLog constructor, nowhere else.
-  Where the fsi has `append` the open groups are a JOURNAL, a log file per
-  line: `open/<pad(first)>-<session><counter>.jsonl` — a name no failed
-  group's line is in, begun again at every roll (`#seal`) and after a failed
-  append (`append` in journal.js), removed once none of its groups is open. The journal's `groups`
-  holds the groups `{ first, last, file, line }` — each with the line it was journaled as, until it is
-  sealed (LOG-10) — never the files. `load` (`loadSegments`, then `loadOpen`)
-  reads the names NEWEST FIRST and `adopt` keeps the first copy of a seq —
-  that is what shadows the line of a group whose append failed after it
-  landed (its seqs went to a newer journal); a torn LAST line is left out
-  (`log.open.torn`), a line inside that does not read is `#isLost`; a later
-  open never appends to an older journal. `scrub` rewrites a segment or a journal whole — from the file's
-  own entries with the scrubbed ones swapped where the log answers less (a proxy; src/files/CLAUDE.md) — never short. A wrapper that cannot append a file in place
-  (`atRest`: one ciphertext per file) must not pass `append` through.
+- **A log file is whole or it is nothing**: its text has one writer and one reader, both the files engine's
+  ([src/files/CLAUDE.md](./files/CLAUDE.md), the rule of the same name). Here: `retention: 'all'` is `{ ops: Infinity }`
+  (`retainedOps` Infinity), normalized in the OpLog constructor and nowhere else.
 - **Data crosses the boundary as JSON copies.** `src/commit.js` copies
   `payload.data` and `src/bootstrap.js` a record's `data`/`meta` (`asJson`)
   before anything keeps a reference; `#read` and `Cursor.fetch()` hand out

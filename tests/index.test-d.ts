@@ -106,7 +106,7 @@ expectError(syncom.createDatabase({ schema: { version: 2, migrations: { 2: { up:
 expectType<Promise<{ migrated: number; counters: number; sets: number; lists: number; texts: number; trees: number }>>(
   storage.migrate({ entities: ['Post'], batch: 10 }),
 );
-expectType<{ replayed: number; lost: number } | null>(storage.schemaInfo!.held);
+expectType<{ replayed: number } | null>(storage.schemaInfo!.held);
 storage.on('schema', (event) => {
   if (event.kind === 'ahead') {
     expectType<boolean>(event.held);
@@ -115,7 +115,6 @@ storage.on('schema', (event) => {
 });
 expectType<syncom.LogEntry[]>(log.held());
 expectType<number | undefined>(log.held()[0].held);
-expectType<number>(log.droppedHeld);
 expectType<Promise<syncom.LogEntry[]>>(log.append([], { skipped: null, held: new Map() }));
 expectType<syncom.SchemaStatus | null>(storage.schemaInfo);
 expectType<syncom.SchemaInfo | null>(storage.schemaInfo!.previous);
@@ -484,6 +483,9 @@ expectError(syncom.createDatabase({ hooks: { beforeWrite: 'x' } }));
 expectError(syncom.createDatabase({ hooks: { beforeWrite: () => 'not an object' } }));
 expectType<Promise<syncom.ApplyRemoteResult>>(storage.applyRemote([], { peer: { url: null, node: 'n' } }));
 storage.applyRemote([]).then((result) => expectType<number>(result.skipped));
+storage
+  .applyRemote([])
+  .then((result) => expectType<Record<string, { held: number; offered: number }> | undefined>(result.gapped));
 // A link's `send` (presence) is optional; the host's events ride on `on`/`off` beside the link's own.
 declare const someLink: syncom.SyncLink;
 expectType<void | undefined>(someLink.send?.('syncom/presence', { node: 'a' }));
@@ -631,7 +633,16 @@ expectAssignable<StorageOptions>({ sync: { maxSkew: Infinity } });
 expectError(syncom.createDatabase({ sync: { maxSkew: '1h' } }));
 expectAssignable<StorageOptions>({ sync: { pendingMax: 8192 } });
 expectError(syncom.createDatabase({ sync: { pendingMax: 'many' } }));
+expectType<Promise<{ ops: syncom.SyncOp[]; vector: syncom.VersionVector } | null>>(storage.adoptVector({ a: 1 }));
+storage.applyRemote([]).then(({ refused }) => expectType<'rule' | 'scope' | 'ahead' | undefined>(refused?.[0]?.reason));
+expectType<number | undefined>(storage.schemaInfo?.waiting?.ops);
+expectAssignable<syncom.Schema>({ version: 2, ahead: 'hold', aheadMax: 3 });
+expectError<syncom.Schema>({ version: 2, ahead: 'hold', aheadMax: '3' });
+const proof: syncom.StreamProof = [[1, 'a', 1], 'sig'];
+storage.adoptVector({ a: 1 }, { from: 'b', proofs: [proof] });
+expectError(storage.adoptVector({ a: 1 }, { proofs: ['sig'] }));
 storage.applyRemote([], { adoptFrom: 'host' }).then((result) => {
+  expectType<syncom.VersionVector | undefined>(result.adopted);
   expectType<number>(result.malformed);
   expectType<number>(result.gaps);
 });

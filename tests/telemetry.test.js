@@ -259,9 +259,10 @@ describe('createTelemetry: what enables it', () => {
     pipeline.stop();
     assert.ok((await countOf('syncom.pipeline.turns', 'syncom.result', 'handled')) >= 2);
     assert.ok((await points('syncom.pipeline.lag')).length > 0);
-    const { exportJSON } = require('../src/dump/dump.js');
-    await exportJSON(storage);
+    const { exportJSON, importJSON } = require('../src/dump/dump.js');
+    for (const mode of ['merge', 'insert']) await importJSON(storage, await exportJSON(storage), { mode });
     assert.ok((await countOf('syncom.dump.pages', 'syncom.kind', 'export')) >= 1);
+    assert.strictEqual(await countOf('syncom.dump.pages', 'syncom.kind', 'import'), 2, 'a page a mode');
     const { cleanup } = require('../src/cleanup/cleanup.js');
     await storage.Post.delete('p1');
     const sweeper = cleanup(storage, { minimumDeletedTime: 0, awaitSync: false });
@@ -894,6 +895,7 @@ describe('Storage telemetry', () => {
       forged: 1,
       outOfScope: 0,
       equivocations: 0,
+      gapped: { peer: { held: 1, offered: 3 } },
     });
     const [span] = named('syncom.apply');
     assert.strictEqual(span.attributes['syncom.ops.count'], 6);
