@@ -208,6 +208,7 @@ const createTelemetry = (telemetry) => {
   let pipelineLag = null;
   let cleanupTombstones = null;
   let dumpPages = null;
+  let carriedBlobs = null;
   let insertsNamed = null;
   let sharedOps = null;
   let sharedEntries = null;
@@ -339,6 +340,11 @@ const createTelemetry = (telemetry) => {
       cleanupTombstones = meter.createCounter('syncom.cleanup.tombstones', {
         unit: '{tombstone}',
         description: 'Tombstones a cleanup sweep took, by result: folded, dropped',
+      });
+      carriedBlobs = meter.createCounter('syncom.blobs.carried', {
+        unit: '{blob}',
+        description:
+          'Attachments an import, a branch or a merge needed and lacked, by whether their bytes were brought',
       });
       dumpPages = meter.createCounter('syncom.dump.pages', {
         unit: '{page}',
@@ -597,6 +603,11 @@ const createTelemetry = (telemetry) => {
 
     recordCleanup(result, count) {
       if (count > 0) add(cleanupTombstones, count, { 'syncom.result': result });
+    },
+
+    recordCarry(brought, missing) {
+      if (brought > 0) add(carriedBlobs, brought, { 'syncom.result': 'brought' });
+      if (missing > 0) add(carriedBlobs, missing, { 'syncom.result': 'missing' });
     },
 
     recordDump(kind) {

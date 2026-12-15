@@ -76,9 +76,14 @@ export interface ImportOptions {
   batch?: number;
   /**
    * The bytes of the attachments the records name, stored ahead of the records: bytes that are not their digest's are
-   * `ALX_ERR_BLOB_MISMATCH` and land no record. Needs the attachments plugin (`ALX_ERR_PLUGIN_MISSING`).
+   * `ALX_ERR_BLOB_MISMATCH` and land no record. Needs the attachments plugin (`ALX_ERR_PLUGIN_MISSING`). A function is
+   * asked for several at once where the store takes a blob in pieces.
    */
   blobs?: DumpBlobs | null;
+  /** Stops the import between two pages or amid a blob, with the signal's reason: what landed stays, and the same again goes on from there. */
+  signal?: AbortSignal | null;
+  /** Told of each blob as it was brought: how many by now, its digest and its size (null where the source did not say). One that throws stops nothing. */
+  onProgress?: ((event: { blobs: number; digest: string; size: number | null }) => void) | null;
 }
 
 /** The records a page at a time, in id order. */
@@ -123,5 +128,9 @@ export function migrateStorage(options: {
   to: Database;
   mode: 'merge';
   batch?: number;
+  /** Stops the import between two pages or amid a blob, with the signal's reason: what landed stays, and the same again goes on from there. */
+  signal?: AbortSignal | null;
+  /** Told of each blob as it was brought: how many by now, its digest and its size (null where the source did not say). One that throws stops nothing. */
+  onProgress?: ((event: { blobs: number; digest: string; size: number | null }) => void) | null;
 }): Promise<ImportResult & { mode: 'merge' }>;
 export const FORMAT: 1;

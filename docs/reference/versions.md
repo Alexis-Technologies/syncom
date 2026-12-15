@@ -236,7 +236,7 @@ oldest step (conflicts are read from the log's entries), so a long stack holds s
 
 ## Branches
 
-`branch(parent, { path, from, ...options })` (`@alexify/syncom/branch`) forks a database into a new directory — a
+`branch(parent, { path, from, signal, onProgress, ...options })` (`@alexify/syncom/branch`) forks a database into a new directory — a
 new identity, its own keys and log — standing at the parent's state, at a tag of it (`from: { tag }`), or at any
 version its log can still give exactly (`from: { at }`, through `atVersion()`; a record compacted past it, or a
 stream cut with nothing of it inside, is `ALX_ERR_HISTORY_GONE`, never under `retention: 'all'`). It is opened with the
@@ -247,12 +247,13 @@ parent while the pages go out is caught up as ops, so a branch of the present st
 attachments a page names go ahead of it, read from the parent's blobs store, checked by digest and kept in the
 branch's own (`attachments: false` leaves them): a blob is held against a `sweep()` of either side while it is copied,
 and bytes that are not their digest's (`ALX_ERR_BLOB_MISMATCH`) fail the fork, which leaves nothing. `branch.json`
-(`{ format: 1, parent, forkedAt: { eventId, vector, ts, tag, at }, createdAt, missing }`, the root kv namespace; `missing` the digests the branch was made without; `at` the version as given, `null` for a fork of the present or of a tag) names the
+(`{ format: 1, parent, forkedAt: { eventId, vector, ts, tag, at }, createdAt, missing }`, the root kv namespace; `missing` the attachments the branch was made without, `{ count, sample }`, the first hundred digests; `at` the version as given, `null` for a fork of the present or of a tag) names the
 parent and the position — what `branchInfo()` reads back, `null` for a database that is no branch.
 
 `merge(source, { into })` hands `into` the ops after its vector, of every stream the source holds, through
 `applyRemote` — the way a peer's push lands — so concurrent edits of one record converge by the usual rules and a
-second merge has nothing to hand over. A page goes behind the bytes of the attachments it names that `into` lacks, and
+second merge has nothing to hand over. A `signal` stops either between two pages or amid a blob, and `onProgress` hears
+of each blob; a fork that was stopped leaves nothing, a merge goes on from there. A page goes behind the bytes of the attachments it names that `into` lacks, and
 `missing` names those neither side holds — of what the records of `into` name once all of it landed, not of every op
 on the way. The ops keep their origin: a merge into a parent that dials peers reaches
 them as the branch's own ops. A source whose log no longer holds what the other needs, of any stream it carries —

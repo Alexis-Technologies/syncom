@@ -47,6 +47,8 @@ const readOf = async (db, id, name) => {
 };
 const blobsOf = async (db) => (await db[DB].blobs.list()).length;
 
+const NONE = { count: 0, sample: [] };
+
 describe('branches: the attachments', () => {
   it('should copy at the fork the bytes the branch names — at the present, at a tag, at a version — and no other', async (t) => {
     for (const name of Object.keys(MEDIA)) {
@@ -70,7 +72,7 @@ describe('branches: the attachments', () => {
         assert.strictEqual(await readOf(child, id, 'a.txt'), 'AAA');
         assert.strictEqual(await blobsOf(child), 1);
       }
-      for (const child of [present, tagged, past]) assert.deepStrictEqual((await branchInfo(child)).missing, []);
+      for (const child of [present, tagged, past]) assert.deepStrictEqual((await branchInfo(child)).missing, NONE);
       // Its own: the parent drops them, sweeps and closes.
       await parent.delete(id);
       await parent.delete(two.id);
@@ -126,7 +128,7 @@ describe('branches: the attachments', () => {
     await parent.attachments.put(id, 'kept.txt', 'kept');
     await parent[DB].blobs.remove(lost.digest);
     const child = await forkOf(t, parent, { logger });
-    assert.deepStrictEqual((await branchInfo(child)).missing, [lost.digest]);
+    assert.deepStrictEqual((await branchInfo(child)).missing, { count: 1, sample: [lost.digest] });
     assert.strictEqual(await readOf(child, id, 'kept.txt'), 'kept');
     const told = () => warned.filter((line) => line.event === 'branch.blobs.missing').map((line) => line.blobs);
     assert.deepStrictEqual(told(), [1]);
@@ -149,7 +151,7 @@ describe('branches: the attachments', () => {
     const a = await parent.attachments.put(id, 'a.txt', 'AAA');
     const child = await forkOf(t, parent, { logger, attachments: false });
     assert.strictEqual(await blobsOf(child), 0);
-    assert.deepStrictEqual((await branchInfo(child)).missing, [a.digest]);
+    assert.deepStrictEqual((await branchInfo(child)).missing, { count: 1, sample: [a.digest] });
     assert.deepStrictEqual(warned, [], 'asked for: no warning');
     await assert.rejects(readOf(child, id, 'a.txt'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
     await child.attachments.put(id, 'b.txt', 'BBB');
@@ -219,12 +221,12 @@ describe('branches: the attachments', () => {
     await left.close();
     assert.strictEqual(await readOf(parent, id, 'a.txt'), 'AAA');
     const bare = await forkOf(t, parent, { path: 'bare', plugins: [] });
-    assert.deepStrictEqual((await branchInfo(bare)).missing, [a.digest]);
+    assert.deepStrictEqual((await branchInfo(bare)).missing, { count: 1, sample: [a.digest] });
     assert.strictEqual((await bare.Post.get(id)).n, 1);
     const plain = await openAt(t, MEDIA.memory(), { plugins: [] });
     await plain.Post.set('p', { n: 1 });
     const fork = await forkOf(t, plain, { path: 'plain' });
-    assert.deepStrictEqual((await branchInfo(fork)).missing, []);
+    assert.deepStrictEqual((await branchInfo(fork)).missing, NONE);
     assert.deepStrictEqual(await merge(fork, { into: plain }), {
       ops: 0,
       pages: 0,

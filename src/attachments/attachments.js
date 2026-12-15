@@ -200,15 +200,15 @@ class Attachments {
       shown: (digest, variant) => this.#shown(digest, variant),
       hold: (digest) => this.#hold(digest),
       read: (digest) => streamed(this.#blobs).read(digest),
-      take: (digest, source) => this.#take(digest, source),
+      take: (digest, source, signal) => this.#take(digest, source, signal),
     };
   }
 
   // The bytes of `source` kept under `digest` if they are its own, as they are stored (compressed already, where
   // the register says so); ALX_ERR_BLOB_MISMATCH where they are not, and what the source or the store threw as it came.
-  async #take(digest, source) {
+  async #take(digest, source, signal = null) {
     const chunks = isStreamSource(source) ? chunksOf(source) : [checkBlobBytes(bytesOf(source), 'attachments')];
-    const kept = await keep(this.#blobs, chunks, { digest });
+    const kept = await keep(this.#blobs, chunks, { digest, signal });
     if (kept.outcome === 'kept') return;
     if (kept.outcome === 'long') throw tooLarge('attachments', kept.size, kept.limit);
     if (kept.outcome !== 'mismatch') throw kept.error;

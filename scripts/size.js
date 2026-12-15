@@ -443,7 +443,9 @@ const ENTRIES = [
     // (2026-12-15) (6.979 KB measured, 312 B of it). 7, raised by measure.
     // 7.05 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
     // `log.pinned`) (2026-12-15) (7.020 KB measured, 42 B of it). 7.05, raised by measure.
-    budget: 7.05,
+    // 7.7 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
+    // (blobs/carry.js) (2026-12-15) (7.661 KB measured, 657 B of it). 7.7, raised by measure.
+    budget: 7.7,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -828,7 +830,9 @@ const ENTRIES = [
   // `log.pinned`) (2026-12-15) (212.560 KB measured, 581 B of it). 212.6, raised by measure.
   // 212.75 with the streams a gap stands in kept for peers() (src/sync/manager.js `#gapsOf`) (2026-12-15) (212.726 KB
   // measured, 183 B of it). 212.75, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212.75 },
+  // 212.85 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
+  // (blobs/carry.js) (2026-12-15) (212.816 KB measured, 98 B of it). 212.85, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212.85 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1257,7 +1261,9 @@ const ENTRIES = [
     // of kept (src/proofs.js) (2026-12-15) (5.243 KB measured, 77 B of it). 5.25, raised by measure.
     // 5.3 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
     // `log.pinned`) (2026-12-15) (5.281 KB measured, 39 B of it). 5.3, raised by measure.
-    budget: 5.3,
+    // 5.4 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
+    // (blobs/carry.js) (2026-12-15) (5.373 KB measured, 94 B of it). 5.4, raised by measure.
+    budget: 5.4,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1404,7 +1410,9 @@ const ENTRIES = [
   // raised by measure.
   // 11.2 with the order of an import a module a branch shares (blobs/carry.js), each blob held at its source too while a
   // move reads it (2026-12-15) (11.151 KB measured, 133 B of it). 11.2, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 11.2 },
+  // 11.85 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
+  // (blobs/carry.js) (2026-12-15) (11.828 KB measured, 655 B of it). 11.85, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 11.85 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

@@ -298,9 +298,11 @@ describe('dumps: the blobs imported', () => {
         const blobs = (digest) => (asked++ === 1 ? fail() : files.get(digest));
         await assert.rejects(importJSON(target, dump, { mode, blobs }), error);
         assert.deepStrictEqual(await target.list(), []);
-        assert.strictEqual((await target[SOURCE].blobStore().list()).length, 1, 'what came before it is kept');
+        const kept = (await target[SOURCE].blobStore().list()).length;
+        assert.ok(kept < 3, 'what came beside it is kept, and nothing of what did not');
         asked = 2;
-        assert.strictEqual((await importJSON(target, dump, { mode, blobs })).blobs, 2, 'and is not asked for again');
+        const { blobs: brought } = await importJSON(target, dump, { mode, blobs });
+        assert.strictEqual(brought, 3 - kept, 'and is not asked for again');
       }
     }
   });

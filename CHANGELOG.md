@@ -57,6 +57,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`branchInfo().missing` is `{ count, sample }`.** It listed every digest a branch was made without: a fork with
+  `attachments: false` of a store of 5 000 files wrote 335 KB of them into `branch.json`, read whole at every
+  `branchInfo()`. It counts them and names the first hundred.
 - **An `advance` is an op a scope.** A word on a joined state runs in the stream of that scope's merges
   (`origin@~@from@scope`), so whoever has it has the state it speaks of, and a peer is told of no scope it does not
   take; it was one op that named them all. `adoptVector()` answers `{ ops, vector }` in place of the one op, and
@@ -211,6 +214,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`signal` and `onProgress` of `branch()`, `merge()`, `importJSON()` and `migrateStorage({ mode: 'merge' })`.** A
+  signal stops the call between two pages or amid a file: a fork leaves nothing, the others go on from there when they
+  are called again. `onProgress({ blobs, digest, size })` hears of each file. The files go four at once between stores
+  that stream, where each waited for the one before: a fork of 200 files over a store 20 ms away took 9.1 s and takes
+  2.5 s. A store that holds a file whole, as the files engine does, is still given one at a time. The first failure
+  stops the rest. `syncom.blobs.carry` is the span and `syncom.blobs.carried` the count. Budgets, by measure: `/branch`
+  7.05 → 7.7 KB (7.661 measured, 657 B of it), `/dump` 11.2 → 11.85 (11.828, 655 B), `/all` 212.75 → 212.85 (212.816,
+  98 B), `/telemetry` 5.3 → 5.4 (5.373, 94 B).
 - **`peers()` says which streams have a gap.** `gaps` is `{ pull, push }`, the streams whose ops are not taken since
   earlier ones are missing, with what is `held` and the first seq `offered`, until the stream goes on and through a
   restart too. A node with a gap looked healthy: `awaitInSync()` resolved, nothing was pending, and the error was the

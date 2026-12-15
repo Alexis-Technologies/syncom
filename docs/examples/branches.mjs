@@ -38,13 +38,13 @@ const handed = await merge(review, { into: board });
 console.log(handed.blobs, handed.missing); // 1 []: the one file board did not have
 
 const light = await branch(board, { path: 'board-light', schema, attachments: false }); // the records alone
-console.log((await branchInfo(light)).missing.length); // 2: the files this branch is without
+console.log((await branchInfo(light)).missing.count); // 2: the files this branch is without
 // #endregion attachments
 assert.deepEqual([handed.blobs, handed.missing], [1, []]);
 const textOf = async (db, name) => new TextDecoder().decode((await db.attachments.get(task.id, name)).bytes);
 assert.equal(await textOf(review, 'plan.txt'), 'Ship on Friday');
 assert.equal(await textOf(board, 'notes.txt'), 'Looks good');
-assert.equal((await branchInfo(light)).missing.length, 2);
+assert.equal((await branchInfo(light)).missing.count, 2);
 await drop(review);
 await drop(light);
 
@@ -58,7 +58,8 @@ assert.equal((await atVersion.Task.get(task.id)).title, 'Plan the release');
 
 // #region info
 console.log(await branchInfo(draft));
-// { parent: '<board's node id>', forkedAt: { eventId, vector, ts, tag: null, at: null }, createdAt, missing: [] }
+// { parent: '<board's node id>', forkedAt: { eventId, vector, ts, tag: null, at: null }, createdAt,
+//   missing: { count: 0, sample: [] } }
 console.log(await branchInfo(board)); // null: board is no branch
 await drop(draft); // closed, and its files removed
 // #endregion info

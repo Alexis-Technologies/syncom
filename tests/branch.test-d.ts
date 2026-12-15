@@ -10,7 +10,13 @@ expectType<Promise<MergeResult>>(merge(parent, { into: parent }));
 expectType<Promise<BranchInfo | null>>(branchInfo(parent));
 expectType<Promise<void>>(drop(parent));
 expectType<Promise<Database>>(branch(parent, { path: '/tmp/e', attachments: false }));
-expectType<string[]>((await branchInfo(parent))!.missing);
+expectType<{ count: number; sample: string[] }>((await branchInfo(parent))!.missing);
+merge(parent, {
+  into: parent,
+  signal: AbortSignal.timeout(1),
+  onProgress: ({ size }) => expectType<number | null>(size),
+});
+expectError(branch(parent, { path: 'b', onProgress: 'each' }));
 expectType<number>((await merge(parent, { into: parent })).blobs);
 expectError(branch(parent, { path: '/tmp/f', attachments: 'no' }));
 expectError(branch(parent, {}));

@@ -44,8 +44,12 @@ room: every file is read, checked against its SHA-256 and written again. On a lo
 per second, but over [a bucket](./attachments-s3) each file is a download and an upload. If the draft does not need the
 files, fork with `attachments: false`. A merge still brings back whatever you attach in the draft.
 
-When bytes are nowhere to copy from, you are told. `branchInfo(db).missing` lists the digests the branch was made
-without, and `missing` in the result of `merge()` those that neither side holds.
+Between two buckets up to four files go at once. `branch()` and `merge()` take a `signal` to stop a long copy and an
+`onProgress` callback that hears of each file. A fork that was stopped leaves nothing behind, and a merge that was
+stopped goes on from where it stood when you call it again.
+
+When bytes are nowhere to copy from, you are told. `branchInfo(db).missing` counts the files the branch was made
+without and names the first hundred, and `missing` in the result of `merge()` lists those that neither side holds.
 
 ## Fork from the past
 

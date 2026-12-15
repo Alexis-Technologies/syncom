@@ -18,7 +18,7 @@
 
 const { outbound, unreachable } = require('../sync/outbound.js');
 const { asJson, isPlainObject } = require('../shape.js');
-const { landBehind, carriedFrom } = require('../blobs/carry.js');
+const { carrying, landBehind, carriedFrom } = require('../blobs/carry.js');
 const { registersOf } = require('../blobs/register.js');
 const { DEFAULT_PAGE_SIZE } = require('../sync/protocol.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -26,6 +26,8 @@ const { PLUGINS, DB, SOURCE } = require('../symbols.js');
 
 const FILE = 'branch.json';
 const FORMAT = 1;
+// The digests `branch.json` names of those the branch was made without.
+const MAX_NAMED = 100;
 
 const isStorage = (value) =>
   value !== null &&
@@ -39,13 +41,14 @@ const isStorage = (value) =>
 // What is handed from `source` to `into`, each page behind the bytes its records or ops name — none brought where
 // `isCarrying` is false. `told()` is the blobs brought and the digests `into` names in the end whose bytes are
 // nowhere: an op names what a later one took off again, and those bytes may be swept at the source by then.
-const carrierOf = (source, into, isCarrying = true) => {
-  const bring = isCarrying ? carriedFrom(source) : null;
+const carrierOf = (source, into, carried, isCarrying = true) => {
+  const bring = isCarrying ? carriedFrom(source, carried) : null;
   const seam = into[SOURCE];
   // The digests lacked, each with the records that named it on the way.
   const lackedBy = new Map();
   let blobs = 0;
   const land = async (items, run) => {
+    carried.stop();
     const named = new Map();
     for (let i = 0; i < items.length; i++) {
       const { id, data } = items[i];
@@ -140,13 +143,15 @@ const handOver = async (source, into, carrier) => {
  * when the source's log no longer holds what `into` would need — `joined:
  * true` for a join of the source's state and vector; the attachments' blobs
  * brought along, and the digests what came names whose bytes neither has.
+ * `signal` stops it between two pages or amid a blob: what landed stays, and
+ * the same merge goes on from there; `onProgress` hears of every blob.
  */
-const merge = async (source, { into } = {}) => {
+const merge = async (source, { into, signal, onProgress } = {}) => {
   if (!isStorage(source) || !isStorage(into)) {
     throw new ArgumentError('merge() takes two storages: merge(source, { into })');
   }
   if (source === into) throw new ArgumentError('merge(): a storage does not merge into itself');
-  const carrier = carrierOf(source, into);
+  const carrier = carrierOf(source, into, carrying({ signal, onProgress }, into[SOURCE].logger, 'merge()'));
   const result = await handOver(source, into, carrier);
   return { ...result, ...(await carrier.told()) };
 };
@@ -162,7 +167,8 @@ const merge = async (source, { into } = {}) => {
  * `branchInfo()`. Writes `branch.json` there; rejects with `ALX_ERR_BRANCH_EXISTS` when one is there
  * already.
  */
-const branch = async (parent, { path, from = null, attachments: isCarrying = true, ...options } = {}) => {
+const branch = async (parent, given = {}) => {
+  const { path, from = null, attachments: isCarrying = true, signal, onProgress, ...options } = given;
   if (!isStorage(parent) || typeof parent.constructor !== 'function') {
     throw new ArgumentError('branch() takes a storage');
   }
@@ -171,10 +177,12 @@ const branch = async (parent, { path, from = null, attachments: isCarrying = tru
     throw new ArgumentError('branch(): from is { tag } or { at }');
   }
   if (typeof isCarrying !== 'boolean') throw new ArgumentError('branch(): attachments is true or false');
+  const carried = carrying({ signal, onProgress }, parent[SOURCE].logger, 'branch()');
+  carried.stop();
   // Where the branch stores its bytes: the engine given, the parent's, or the
   // files engine over a backend given — the parent's engine by default.
-  const { fsi, engine: given, ...rest } = options;
-  const engine = given ?? (fsi === undefined ? parent.engine : null);
+  const { fsi, engine: own, ...rest } = options;
+  const engine = own ?? (fsi === undefined ? parent.engine : null);
   // A branch opens in a directory of its own: one that holds a branch, or
   // files already — another storage, say — is not taken over and merged into.
   const probe = engine === null ? null : await engine.open(path, { logger: null });
@@ -201,7 +209,7 @@ const branch = async (parent, { path, from = null, attachments: isCarrying = tru
   const where = engine === null ? { fsi } : { engine };
   const child = await new Database({ ...rest, ...where, path, sync, plugins });
   const origin = parent.nodeId;
-  const carrier = carrierOf(parent, child, isCarrying);
+  const carrier = carrierOf(parent, child, carried, isCarrying);
   let forkedAt = null;
   try {
     if (from !== null) {
@@ -227,7 +235,9 @@ const branch = async (parent, { path, from = null, attachments: isCarrying = tru
       };
     }
     const { missing } = await carrier.told();
-    const info = { format: FORMAT, parent: origin, forkedAt, createdAt: Date.now(), missing };
+    // Counted whole and named in part: a fork of a large store without its bytes named every one, in a file read whole.
+    const told = { count: missing.length, sample: missing.slice(0, MAX_NAMED) };
+    const info = { format: FORMAT, parent: origin, forkedAt, createdAt: Date.now(), missing: told };
     await child[DB].kv.put('', FILE, JSON.stringify(info), { atomic: true });
   } catch (error) {
     // Nothing half-made stays: a retry opens a new identity, not this one.
@@ -248,7 +258,7 @@ const branchInfo = async (storage) => {
   } catch (error) {
     throw new SyncomError(`${FILE} is unreadable`, { code: 'ALX_ERR_CORRUPT', cause: error });
   }
-  if (!parsed || parsed.format !== FORMAT || typeof parsed.parent !== 'string' || !Array.isArray(parsed.missing)) {
+  if (!parsed || parsed.format !== FORMAT || typeof parsed.parent !== 'string' || !isPlainObject(parsed.missing)) {
     throw new SyncomError(`${FILE} is not a branch file`, { code: 'ALX_ERR_CORRUPT' });
   }
   const { parent, forkedAt, createdAt, missing } = parsed;

@@ -34,6 +34,7 @@ wrpc's spans around the actual calls.
 | `syncom.transact` | `transact()`: `fn` run, every op made (each a `syncom.commit` child), the group appended | `syncom.ops.count` |
 | `syncom.cleanup.sweep` | one sweep of the tombstone cleanup (`run()`, or the timer's): what it folded, dropped and skipped | `syncom.cleanup.folded`, `syncom.cleanup.dropped`, `syncom.cleanup.skipped` |
 | `syncom.attachments.sweep` | one `db.attachments.sweep()`: the store listed, the live registers and the tags' copies marked, the rest removed (`dryRun` removes none) | `syncom.attachments.blobs`, `syncom.attachments.marked`, `syncom.attachments.removed`, `syncom.attachments.sessions` |
+| `syncom.blobs.carry` | the attachments' bytes an import, a branch or a merge lacks, brought ahead of a page of its records | `syncom.blobs.lacked` |
 | `syncom.blob.upload`, `syncom.blob.download` | one transfer of a blob's bytes to or from a peer this node dials (an upload; a `fetchBlob`, a `fetchBytes`), from its start to its end — what the [`transfer`](./events) event tells. A transfer made again (the next peer, the link after a URL) is another span | `syncom.blob.size`, `syncom.via` (`link`, `direct`), and at its end `syncom.result` (`ok`, `failed`: the span is marked failed, with the error) |
 
 † off the span when `includeIdentity` is false (so is `syncom.scope`).
@@ -88,6 +89,7 @@ appears on one.
 | `syncom.pipeline.turns` | Counter | `{turn}` | `syncom.result` (`handled` / `failed`) — the batches a pipeline handed its handler |
 | `syncom.pipeline.lag` | Histogram | `ms` | — (a live turn's last op's stamp to its handler done: skew plus the handler's wait, a trend; a replay has no stamp) |
 | `syncom.cleanup.tombstones` | Counter | `{tombstone}` | `syncom.result` (`folded` / `dropped`) — what a cleanup sweep took |
+| `syncom.blobs.carried` | Counter | `{blob}` | `syncom.result` (`brought` / `missing` — nowhere to bring it from) — the attachments an import, a branch, a merge or a move needed and the store lacked |
 | `syncom.dump.pages` | Counter | `{page}` | `syncom.kind` (`export` / `import`) — the pages of `exportPages()`/`exportJSON()` and `importJSON()` |
 | `syncom.word.streams` | Counter | `{stream}` | `syncom.result` (`taken` / `missing` — refused for want of a proof / `forged` — refused for one that does not check) — the streams a host said a state it joined covers |
 | `syncom.insert.named` | Counter | `{insert}` | `syncom.result` (`ok` / `exists` — a live record held the id) — an insert under an id the data named, through the database or a transaction |

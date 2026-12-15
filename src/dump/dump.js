@@ -32,7 +32,7 @@ const { isPlainObject, isRecordId } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { letGo, copyEngine } = require('../engines/copy.js');
 const { isDigest } = require('../blobs/door.js');
-const { landBehind, carriedFrom } = require('../blobs/carry.js');
+const { carrying, carryEach, landBehind, carriedFrom } = require('../blobs/carry.js');
 const { FIELD, PREFIX, isName, isRegister, registersOf } = require('../blobs/register.js');
 
 const FORMAT = 1;
@@ -193,19 +193,20 @@ const dismiss = async (chunks) => {
   else await letGo({ chunks });
 };
 
-// The blobs lacked, asked for by digest: each taken is lacked no more (a Set is walked whole under a delete).
-const pull = async (lent, blobs, lacked) => {
-  for (const digest of lacked) {
+// The blobs lacked, asked for by digest, some at once: each taken is lacked no more.
+const pull = (lent, blobs, lacked, carried, atOnce) =>
+  carryEach(lacked, atOnce, carried, async (digest, signal) => {
     const bytes = await blobs(digest);
-    if (isNone(bytes)) continue;
-    await lent.take(digest, bytes);
+    if (isNone(bytes)) return;
+    await lent.take(digest, bytes, signal);
     lacked.delete(digest);
-  }
-};
+    carried.told(digest, null);
+  });
 
 // The blobs lacked, picked out of what comes (`exportBlobs`' own shape), and the source left once there is none.
-const pick = async (lent, blobs, lacked) => {
+const pick = async (lent, blobs, lacked, carried) => {
   for await (const blob of blobs) {
+    carried.stop();
     if (isNone(blob) || !isDigest(blob.digest)) {
       throw new ArgumentError('importJSON(): blobs come as { digest, chunks }, the digest a SHA-256 as hex');
     }
@@ -215,8 +216,9 @@ const pick = async (lent, blobs, lacked) => {
       await dismiss(chunks);
       continue;
     }
-    await lent.take(digest, chunks);
+    await lent.take(digest, chunks, carried.signal);
     lacked.delete(digest);
+    carried.told(digest, blob.size ?? null);
     if (lacked.size === 0) return;
   }
 };
@@ -301,13 +303,19 @@ const insertPage = async (db, page, version) => {
  * (`checkSchema`; `force` takes another hash of this version, and nothing
  * else). `blobs` brings the bytes of the attachments the records name that
  * are not here: a function of a digest, or `{ digest, chunks }` as they come
- * (`exportBlobs`). Resolves to `{ mode, records, blobs, missing }`: the blobs
- * brought, and the digests whose bytes are nowhere.
+ * (`exportBlobs`); a function is asked for some at once. `signal` stops the
+ * import between two pages or amid a blob: what landed stays, and the same
+ * import goes on from there; `onProgress` hears of every blob. Resolves to
+ * `{ mode, records, blobs, missing }`: the blobs brought, and the digests
+ * whose bytes are nowhere.
  */
-const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAGE, blobs = null } = {}) => {
+const importJSON = async (db, dump, options = {}) => {
+  const { mode = 'merge', force = false, batch = PAGE, blobs = null, signal, onProgress } = options;
   if (!isDatabase(db)) throw new ArgumentError('importJSON() takes a database');
   if (mode !== 'merge' && mode !== 'insert') throw new ArgumentError("importJSON(): mode is 'merge' or 'insert'");
   if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('importJSON(): batch must be a positive integer');
+  // Its shape first: what is no dump at all is an argument refused like any other.
+  if (!isPlainObject(dump)) throw new ArgumentError('importJSON() takes a dump: { records }');
   if (dump.format !== undefined && dump.format !== FORMAT) {
     throw new ArgumentError(`importJSON(): a dump of format ${dump.format}; this build reads format ${FORMAT}`);
   }
@@ -318,6 +326,8 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
   const given = isPlainObject(dump.schema) ? dump.schema : null;
   const source = db[SOURCE];
   source.guard('importJSON()');
+  const carried = carrying({ signal, onProgress }, source.logger, 'importJSON()');
+  carried.stop();
   const mine = db.schemaInfo;
   // What a record without a meta is of: the version of the node that read it out, or this one's where nobody says.
   const version = Number.isInteger(given?.version) ? given.version : (mine?.version ?? 1);
@@ -331,6 +341,7 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
   }
   const land = async () => {
     for (let i = 0; i < records.length; i += batch) {
+      carried.stop();
       const page = records.slice(i, i + batch);
       if (source.otel?.enabled) source.otel.recordDump('import');
       if (mode === 'merge') await db.mergeSnapshot(page);
@@ -341,7 +352,9 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
   // Bytes to take and no plugin to take them: ALX_ERR_PLUGIN_MISSING, where the dump names any.
   if (blobs !== null && digests.size > 0) void db.attachments;
   const bring =
-    blobs === null ? null : (lent, lacked) => (typeof blobs === 'function' ? pull : pick)(lent, blobs, lacked);
+    blobs === null
+      ? null
+      : (lent, lacked, atOnce) => (typeof blobs === 'function' ? pull : pick)(lent, blobs, lacked, carried, atOnce);
   const { brought, lacked } = await landBehind(db, digests, bring, land);
   return { mode, records: records.length, ...toldOf(db, brought, lacked) };
 };
@@ -354,18 +367,21 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
  * holds what the old one held. Resolves to what the copy counted, or `{ mode,
  * records, blobs, missing }`.
  */
-const migrateStorage = async ({ from, to, path, mode = 'copy', batch = PAGE, blobs } = {}) => {
+const migrateStorage = async (options = {}) => {
+  const { from, to, path, mode = 'copy', batch = PAGE, blobs, signal, onProgress } = options;
   if (mode === 'copy') return copyEngine(from, to, { path, batch, blobs });
   if (mode !== 'merge') throw new ArgumentError("migrateStorage(): mode is 'copy' or 'merge'");
   if (!isDatabase(from) || !isDatabase(to)) {
     throw new ArgumentError('migrateStorage({ mode: "merge" }) takes two open databases');
   }
   // The bytes go from one plugin to the other; where either is without it, the digests are told as missing.
-  const bring = carriedFrom(from);
+  const carried = carrying({ signal, onProgress }, to[SOURCE].logger, 'migrateStorage()');
+  const bring = carriedFrom(from, carried);
   const missing = new Set();
   let records = 0;
   let moved = 0;
   for await (const page of exportPages(from, { limit: batch })) {
+    carried.stop();
     const { brought, lacked } = await landBehind(to, digestsOf(to[SOURCE], page), bring, () => to.mergeSnapshot(page));
     records += page.length;
     moved += brought;
