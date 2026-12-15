@@ -147,19 +147,20 @@ describe('Hubs over a shared log', () => {
     assert.match(gone[0].cursor, /^[a-z0-9]+\.\d+$/);
     assert.strictEqual(h3again.hasRecord(c), false, 'what fell between the cursor and the trim is not here');
     const d = await h1.insert({ n: 4 });
-    await waitUntil(() => h3again.sync.shared().entries >= 1);
-    await sleep(30);
+    // The entry was passed all the same: the topic was trimmed to nothing, so the cursor is null until D's entry, and
+    // moves once its ops were offered — a count of entries moves as one is taken, before its ops are.
+    await waitUntil(() => h3again.sync.shared().cursor.topic !== null);
     assert.strictEqual(
       h3again.hasRecord(d),
       false,
       'a gap of the stream: nothing of it applies until the hole is filled',
     );
-    assert.strictEqual(h3again.sync.shared().cursor.topic !== null, true, 'the entry was passed all the same');
     // A bootstrap from H1 fills the hole: H1 has a shared log, so H3's fresh subscription bootstraps from its snapshot.
+    // The records land with the pages, the event after the word on them and the saved cursor: the wait is for both.
     const bootstraps = [];
     h3again.sync.on('bootstrap', (event) => bootstraps.push(event));
     await h3again.sync.addNode({ url: 'mem://H1' });
-    await waitUntil(() => h3again.hasRecord(c) && h3again.hasRecord(d));
+    await waitUntil(() => bootstraps.length > 0 && h3again.hasRecord(c) && h3again.hasRecord(d));
     assert.strictEqual(bootstraps.length, 1);
     assert.deepStrictEqual(await h3again.get(d), { n: 4 });
     const e = await h1.insert({ n: 5 });

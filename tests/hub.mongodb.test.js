@@ -189,7 +189,9 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     });
     t2.after(() => c.close().catch(() => {}));
     const errors = [];
+    const bootstraps = [];
     c.sync.on('error', (error) => errors.push(error));
+    c.sync.on('bootstrap', (event) => bootstraps.push(event));
     await c.sync.addNode({ url: 'mem://LB' });
     await c.sync.start();
     await waitUntil(() => errors.some((error) => error.code === 403 && error.reason === 'READ_ONLY'), {
@@ -199,7 +201,9 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await c.sync.stop();
     units.set('LB', units.get('W'));
     await c.sync.start();
-    await waitUntil(() => c.hasRecord(seeded), { timeout: 5000 });
+    // The records land with the pages, the cursor is saved after the word on them: stopped between the two, the client
+    // has no cursor and the follower serves it no snapshot. The wait is for the bootstrap's end.
+    await waitUntil(() => bootstraps.length > 0 && c.hasRecord(seeded), { timeout: 5000 });
     await c.sync.stop();
     units.set('LB', units.get('F'));
     await c.sync.start();
