@@ -214,6 +214,21 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **Quill.** `@alexify/syncom/quill`: `createQuill(storage, id, path, { Quill }, options)` — Quill 2's own class,
+  injected — and `attach(quill)`. The document is held as the ProseMirror adapter holds one: a marker per block-level
+  node, a line a textblock (`header` a heading, a run of code lines one code block), the quote or the list it stands
+  in containers, an item a line's own, its other formats the textblock's attrs; `bold` is `strong` and `italic` `em`,
+  an image a slot of ProseMirror's image, a video a leaf. So a field reads the same in Quill, in ProseMirror and in
+  `blocks()`, and a heading or a list on the last line, which the binding over Quill's own deltas refused, is held. An
+  edit inside lines leaves op by op through a layout of the lines, any other as the difference of two readings; a
+  peer's change lands the same two ways, silently, with the selection carried; what Quill shows otherwise goes with
+  the editor's next edit, never as an answer; a marker Quill has no blot for, or an image URL its `sanitize` would
+  change, is a placeholder that keeps it. `commands(undoManager)` gives undo and redo and the key bindings for
+  Quill's keyboard module, ahead of its history, which is made to record this editor's edits alone — it took a peer's
+  text back. `cursors(presence)` drives the editor's quill-cursors module. `formats` maps lines, marks and embeds of
+  your own; `quillToSpans`/`spansToQuill` are exported. Quill and quill-cursors are optional peer dependencies;
+  the typings describe what the adapter reads of them, as quill 2.0's own do not compile under `nodenext`. Budget:
+  `/quill` 11.5 KB (11.0 measured).
 - **`signal` and `onProgress` of `branch()`, `merge()`, `importJSON()` and `migrateStorage({ mode: 'merge' })`.** A
   signal stops the call between two pages or amid a file: a fork leaves nothing, the others go on from there when they
   are called again. `onProgress({ blobs, digest, size })` hears of each file. The files go four at once between stores

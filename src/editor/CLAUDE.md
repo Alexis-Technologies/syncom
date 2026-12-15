@@ -26,7 +26,7 @@ src/editor/editor.js      the @alexify/syncom/editor subpath — the editor-agno
   editor's. A storage's `applyDelta(…, { expect, revision })` (EDIT-4) is for a caller without a
   handle: a whole document's delta made over a reading it holds.
 - **An editor adapter injects its editor and fits the field to its schema.** `/prosemirror`
-  (and `/codemirror`) take the editor's modules as an argument and require nothing of them
+  (and `/codemirror`, `/quill`) take the editor's modules as an argument and require nothing of them
   — the packages are devDependencies for skip-guarded tests and optional peerDependencies for
   their types. A ProseMirror document is a marker per block-level node in document order
   (`docToSpans`/`spansToDoc`); what the schema cannot hold is left out when it is read back.

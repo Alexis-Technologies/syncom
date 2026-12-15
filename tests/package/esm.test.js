@@ -24,6 +24,7 @@ const ENTRIES = [
   'src/store/store.js',
   'src/prosemirror/prosemirror.js',
   'src/codemirror/codemirror.js',
+  'src/quill/quill.js',
   'src/contracts/contracts.js',
   'src/idb/idb.js',
   'src/all/all.js',

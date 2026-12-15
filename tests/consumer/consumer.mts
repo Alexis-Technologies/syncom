@@ -51,6 +51,7 @@ import * as entry46 from '@alexify/syncom/testing';
 import * as entry47 from '@alexify/syncom/mcp';
 import * as entry48 from '@alexify/syncom/blobs';
 import * as entry49 from '@alexify/syncom/s3';
+import * as entry50 from '@alexify/syncom/quill';
 
 export const entries: object[] = [
   entry0,
@@ -103,4 +104,5 @@ export const entries: object[] = [
   entry47,
   entry48,
   entry49,
+  entry50,
 ];

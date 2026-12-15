@@ -481,6 +481,15 @@ const ENTRIES = [
     // 7.5 with what the adapters share (createFit, undoSteps, failureReporter in editor.js; 2026-10-27). 8, raised by name.
     budget: 8,
   },
+  // The Quill adapter: the editor binding it stands on and the document model — a line as a textblock with its
+  // containers, the layout that carries an index across the markers — the placeholders, the undo bindings and the
+  // cursors. Quill and quill-cursors are injected, never bundled. 11.5, set by measure (11.0 measured, 2026-12-16).
+  {
+    label: 'quill — browser (@alexify/syncom/quill)',
+    entry: 'src/quill/quill.js',
+    platform: 'browser',
+    budget: 11.5,
+  },
   // The ProseMirror adapter: the editor binding it stands on (4.9) and the document as one text with block
   // markers, the replace step, the cursors' decorations, the undo commands. ProseMirror itself is injected, never
   // bundled. The plan said 6; the binding under it is most of it, so 8, raised by name (7.5 measured).

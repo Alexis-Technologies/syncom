@@ -54,6 +54,7 @@ const keywords = [
   'full-text-search',
   'collaborative-text',
   'rich-text',
+  'quill',
   'fractional-index',
   'undo',
   'branches',
