@@ -12,6 +12,7 @@
 const { Emitter, generateUUID, createLogger, taskScope, estimateStorage, persistStorage } = require('./utils.js');
 const { sha256, hashText } = require('./crypto/digest.js');
 const { OpLog, isAppliedHere } = require('./log.js');
+const { isWaiting, heldOver, heldIds } = require('./hold.js');
 const { EntryStore } = require('./entries.js');
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
@@ -391,15 +392,6 @@ class Database extends Emitter {
     this.#ahead = normalized.ahead;
     this.#lens = normalized.view;
     this.#upgrade = normalized.upgrade ?? null;
-    // A held op lives in the log until this node runs its version;
-    // retention that would drop it first makes the hold a silent loss.
-    const retention = options.sync?.retention;
-    const retained = retention === 'all' ? Infinity : retention?.ops;
-    if (this.#ahead === 'hold' && retained !== undefined && retained > 0 && retained < 1000) {
-      throw new ArgumentError(
-        "createDatabase({ schema }): ahead 'hold' needs sync.retention.ops of 1000 or more, or 0",
-      );
-    }
   }
 
   // The text index of a searchable entity, from the injected factory; null for one without search fields.
@@ -1020,25 +1012,22 @@ class Database extends Emitter {
     return { version: this.#version, hash: this.#schemaHash, previous: this.#schemaPrevious, held: this.#held };
   }
 
-  // Ops held for a newer schema version (`ahead: 'hold'`) that this node
-  // now runs: applied in log order, as if they had just arrived. The log
-  // keeps them flagged, so a later open applies them again as no-ops; what
-  // compaction dropped before the upgrade is counted as lost, once.
+  // Ops held for a newer schema version (`ahead: 'hold'`) that this node now runs — every one of them, once it
+  // holds no more: applied in log order, as if they had just arrived. The log keeps them flagged, so a later open
+  // applies them again as no-ops; what waits still is kept past any retention, for as long as it waits.
   async #replayHeld() {
-    if (this.#version === null) return;
-    const lost = this.#log.droppedHeld;
     const held = this.#log.held();
     const entries = [];
     for (let i = 0; i < held.length; i++) {
-      if (held[i].held <= this.#version) entries.push(held[i]);
+      if (isAppliedHere(held[i], this.#core)) entries.push(held[i]);
     }
-    if (entries.length === 0 && lost === 0) return;
+    if (this.#ahead === 'hold') this.#log.pin((entry) => isWaiting(this.#core, entry));
+    if (entries.length === 0) return;
     const touched = await this.#fold(entries);
     if (touched.size > 0) {
       await this.#persistBatch(touched, entries[0].seq, entries[entries.length - 1].seq);
     }
-    if (lost > 0) await this.#log.resetDroppedHeld();
-    this.#held = { replayed: touched.size, lost };
+    this.#held = { replayed: touched.size };
     this.#logger.info({ event: 'schema.held', ...this.#held });
   }
 
@@ -1381,8 +1370,17 @@ class Database extends Emitter {
       // A record that is not this database's — a dump's — as it would read here, through the lens from its meta's
       // version, or from `version` where it has no meta (src/bootstrap.js readingOf): what an insert writes.
       reading: (record, version) => readingOf(this.#core, record, version),
-      // Whether what comes of a newer schema version is held here, not applied (`schema.ahead: 'hold'`).
-      isHolding: () => this.#ahead === 'hold',
+      // The records something is held of for a newer schema version (src/hold.js), and one of them as a reader of that
+      // version will read it — null where nothing is held of it, or where it is gone: whose attachments' bytes are
+      // taken, served and kept before anything of it reads here.
+      heldIds: () => heldIds(this.#core),
+      loadHeld: async (id) => {
+        if (this.#ahead !== 'hold') return null;
+        const current = await this.#current(id);
+        if (current?.encrypted) return null;
+        const entry = heldOver(this.#core, id, current);
+        return entry !== current && isAlive(entry) ? this.#view(id, entry) : null;
+      },
       // The sealed records of a collection, by id: what a query reads whole at the key holder.
       sealed: (entity) => catalog.sealed(entity),
       // A page of a peer's ops checked as a push checks them — well-formed, signed as `sync.signatures` asks, under the
@@ -2714,7 +2712,7 @@ class Database extends Emitter {
     let start = -1;
     for (let i = 0; i < retained.length; i++) {
       const held = retained[i];
-      if (!isAppliedHere(held, this.#version)) continue;
+      if (!isAppliedHere(held, this.#core)) continue;
       const { type } = held.op;
       if (start === -1 && (type === 'purge' || (!held.scrubbed && WHOLE.has(type)))) start = entries.length;
       entries.push(held);
@@ -3007,7 +3005,7 @@ class Database extends Emitter {
   }
 
   snapshot(options = {}) {
-    return snapshotPage(this.#core, options);
+    return snapshotPage(this.#core, options, heldIds(this.#core));
   }
 
   /**

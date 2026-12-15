@@ -97,7 +97,7 @@ export function exportBlobs(
 /**
  * A dump (or a foreign `{ records: [{ id, data }] }`) into `db`. `schema.version` says what version records without
  * a meta are of; this database's where nobody says. `ALX_ERR_SCHEMA_MISMATCH`, before anything lands: an insert of a
- * newer version (or a merge of one under `schema.ahead: 'hold'`) — `reason` `'version'` — and a dump of this version
+ * newer version — `reason` `'version'` — and a dump of this version
  * under another hash, unless forced — `'hash'`.
  */
 export function importJSON(

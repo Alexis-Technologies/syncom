@@ -312,7 +312,7 @@ describe('dumps: the version a dump is of', () => {
     }
   });
 
-  it('should merge a dump of a newer version, and refuse it where newer versions are held', async (t) => {
+  it('should merge a dump of a newer version, each record of its own version', async (t) => {
     const source = await memoryAt(t, { schema: second });
     const { id } = await source.Post.insert({ name: 'new' });
     const dump = carried(await exportJSON(source));
@@ -320,13 +320,35 @@ describe('dumps: the version a dump is of', () => {
     await importJSON(target, dump);
     assert.deepStrictEqual(await target.Post.get(id), { name: 'new', $type: 'Post' });
     assert.strictEqual((await target[SOURCE].entry(id)).meta.v, 2, 'of its own version: an upgrade lenses it no more');
-    const holding = await memoryAt(t, { schema: { ...first, ahead: 'hold' } });
-    const refusal = { code: 'ALX_ERR_SCHEMA_MISMATCH', reason: 'version', expected: 1, given: 2 };
-    for (const force of [false, true]) await assert.rejects(importJSON(holding, dump, { force }), refusal);
-    await isEmpty(holding, 'held');
-    // A newer tombstone has no shape to hold.
-    await source.delete(id);
-    assert.strictEqual((await importJSON(holding, carried(await exportJSON(source)))).records, 1);
+  });
+
+  it('should hold the newer records of a merged dump where newer versions are held, and dump them on', async (t) => {
+    const source = await memoryAt(t, { schema: second });
+    const { id } = await source.Post.insert({ name: 'new' });
+    const engine = memoryEngine();
+    const options = { engine, path: 'held', schema: { ...first, ahead: 'hold' } };
+    const holding = await memoryAt(t, options);
+    const own = await holding.Post.insert({ title: 'old' });
+    const dump = carried(await exportJSON(source));
+    assert.strictEqual((await importJSON(holding, dump)).records, 1);
+    assert.strictEqual(await holding.get(id), null);
+    assert.strictEqual(holding.log.held().length, 1);
+    // Its own dump holds both, and comes back to a node of the same version.
+    const again = carried(await exportJSON(holding));
+    assert.deepStrictEqual(again.records.map((record) => record.id).sort(), [id, own.id].sort());
+    assert.deepStrictEqual(
+      (await exportJSON(holding, { meta: false })).records.map((record) => record.id),
+      [own.id],
+      'what reads here alone',
+    );
+    const restored = await memoryAt(t, { schema: { ...first, ahead: 'hold' } });
+    await importJSON(restored, again);
+    assert.deepStrictEqual(await restored.list(), [own.id]);
+    assert.strictEqual(restored.log.held().length, 1);
+    await holding.close();
+    const upgraded = await memoryAt(t, { engine, path: 'held', schema: second });
+    assert.deepStrictEqual(await upgraded.Post.get(id), { name: 'new', $type: 'Post' });
+    assert.deepStrictEqual(await upgraded.Post.get(own.id), { name: 'old', $type: 'Post' });
   });
 
   it('should refuse to insert a dump of a newer version, whole and whatever the caller forces: it would be stamped as this one', async (t) => {

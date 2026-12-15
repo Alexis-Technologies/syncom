@@ -21,8 +21,8 @@
 //   corrupt/<name>      an open group file that read whole but failed its
 //                       checksum: kept aside as the evidence, its entries
 //                       lost from this node (`droppedTs`, `corrupt`)
-//   index.json          { epoch, floor, next, vector, heads, droppedHeld,
-//                       latestTs, droppedTs } — a summary; the files are the
+//   index.json          { epoch, floor, next, vector, heads, latestTs,
+//                       droppedTs } — a summary; the files are the
 //                       source of truth and anything the index lacks is
 //                       rebuilt from a directory listing
 //
@@ -134,7 +134,6 @@ const indexOf = (index) => {
   if (index === null || typeof index !== 'object' || Array.isArray(index)) return null;
   if (typeof index.epoch !== 'string' || !Number.isSafeInteger(index.floor) || index.floor < 1) return null;
   if (!isMap(index.vector) || !isMap(index.heads)) return null;
-  if (!Number.isSafeInteger(index.droppedHeld) || index.droppedHeld < 0) return null;
   if (typeof index.latestTs !== 'number' || typeof index.droppedTs !== 'number') return null;
   return index;
 };

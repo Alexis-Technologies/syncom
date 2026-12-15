@@ -214,11 +214,7 @@ const runHistoryTests = (assert, createStorage) => {
     // original event ids.
     await b.close();
     const upgraded = await createStorage(t2, 'B', { schema: v2 });
-    assert.deepStrictEqual(
-      upgraded.schemaInfo.held,
-      { replayed: 1, lost: 0 },
-      'one record, replayed from both held ops',
-    );
+    assert.deepStrictEqual(upgraded.schemaInfo.held, { replayed: 1 }, 'one record, replayed from both held ops');
     const { versions, exact } = await upgraded.history(post.id);
     assert.strictEqual(exact, true);
     assert.deepStrictEqual(

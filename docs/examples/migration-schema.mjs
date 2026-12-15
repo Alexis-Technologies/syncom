@@ -153,10 +153,10 @@ console.log(await held.get('phone').Task.get(later.id)); // null: held, not appl
 await held.close();
 
 const upgraded = await createDatabase({ engine, path: 'hold/phone', schema: v2Schema });
-console.log(upgraded.schemaInfo.held); // { replayed: 1, lost: 0 }
+console.log(upgraded.schemaInfo.held); // { replayed: 1 }
 console.log(await upgraded.Task.get(later.id)); // { name: 'Wait for version 2', $type: 'Task' }
 // #endregion hold
-assert.deepEqual(upgraded.schemaInfo.held, { replayed: 1, lost: 0 });
+assert.deepEqual(upgraded.schemaInfo.held, { replayed: 1 });
 assert.deepEqual(await upgraded.Task.get(later.id), { name: 'Wait for version 2', $type: 'Task' });
 await upgraded.close();
 

@@ -304,18 +304,16 @@ const mismatched = (message, reason, expected, given) =>
   new SyncomError(`importJSON(): ${message}`, { code: 'ALX_ERR_SCHEMA_MISMATCH', reason, expected, given });
 
 // Whether this database can read what the dump holds, decided whole before anything lands. An older version always:
-// the lens reads it. A newer one only as a merge, which keeps the version a record is of — unless newer versions
-// are held here, and a merge has no op to hold; an insert would stamp it as this version, and the next upgrade
-// would migrate it twice. One version under two hashes is two schemas no migration stands between: the caller's word.
+// the lens reads it. A newer one as a merge alone, which keeps the version a record is of (and is held where newer
+// versions are); an insert would stamp it as this version, and the next upgrade would migrate it twice. One version under two hashes is two schemas no migration stands between: the caller's word.
 const checkSchema = (source, records, { mode, force, given, mine, version }) => {
-  if (mode === 'insert' || source.isHolding()) {
-    const remedy = mode === 'insert' ? 'merge it, or upgrade this node' : "ahead 'hold' takes it after an upgrade";
+  if (mode === 'insert') {
     for (let i = 0; i < records.length; i++) {
       const { id } = records[i];
       const meta = metaOf(records[i]);
       const held = meta === null ? version : (meta.v ?? 1);
       if (!(held > mine.version) || !isLive(source, records[i])) continue;
-      const message = `record ${id} is of schema version ${held}, this database runs ${mine.version}: ${remedy}`;
+      const message = `record ${id} is of schema version ${held}, this database runs ${mine.version}: merge it, or upgrade this node`;
       throw mismatched(message, 'version', mine.version, held);
     }
   }

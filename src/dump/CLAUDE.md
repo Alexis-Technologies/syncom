@@ -27,9 +27,9 @@ src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snaps
   fields became an object. Each attachment is laid as a path of its own (`laid`): in one `_attachments` register a
   `remove` took nothing and no peer was sent the bytes. A `meta` without a clock is somebody else's field (`metaOf`).
 - **Only what cannot be read right is refused, and before anything lands** (`checkSchema`). An older version never is.
-  A newer one: an insert always (it would be stamped as this version, and an upgrade would migrate it twice), a merge
-  only under `ahead: 'hold'` (a merge op has no version to hold it by) — `reason: 'version'`, which `force` does not
-  take. This version under another hash is two schemas with no migration between them: `reason: 'hash'`, and `force` is
+  A newer one is refused to an insert (it would be stamped as this version, and an upgrade would migrate it twice) —
+  `reason: 'version'`, which `force` does not take — and never to a merge, which keeps the version: under `ahead:
+'hold'` the record is held as a bootstrap's is, and a holder's own dump, which carries what it holds, comes back. This version under another hash is two schemas with no migration between them: `reason: 'hash'`, and `force` is
   the caller's word that they read the same. The version is compared first: by the hash alone two databases without a
   snapshot, one a version behind the other, were let through, and the insert between them was wrong in silence.
 - **A blob goes before the record that names it, and is held until that lands** (`landBehind`, an import's and a merge

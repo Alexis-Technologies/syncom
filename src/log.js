@@ -53,8 +53,8 @@ const fpAt = (fps, byIndex, i, op) => {
   return byIndex ? fps[i] : fps.get(op);
 };
 
-const isAppliedHere = (entry, version) =>
-  !entry.skipped || (entry.held !== undefined && version !== null && entry.held <= version);
+const isAppliedHere = (entry, { version, ahead }) =>
+  !entry.skipped || (entry.held !== undefined && (ahead !== 'hold' || entry.held <= version));
 
 class OpLog {
   // The medium: the files engine's journals and segments (src/files/journal.js),
@@ -80,7 +80,6 @@ class OpLog {
   #log;
   #rollFailures = 0;
   #otel;
-  #droppedHeld = 0;
   // The newest stamp among the ops compaction dropped, or that this open
   // could not read: what a reader of the past checks before it trusts the
   // log to be whole from some point on (see `droppedTs`).
@@ -154,7 +153,6 @@ class OpLog {
       this.#floor = index.floor;
       this.#vector = index.vector;
       this.#takeHeads(index.heads);
-      this.#droppedHeld = index.droppedHeld;
       // Seeded from the index; what the files hold only moves it up.
       this.#latestTs = index.latestTs;
       this.#droppedTs = index.droppedTs;
@@ -833,7 +831,6 @@ class OpLog {
       if (this.#keeps(oldest.to)) break;
       for (const entry of this.#entries) {
         if (entry.seq > oldest.to) break;
-        if (entry.held !== undefined) this.#droppedHeld++;
         if (typeof entry.op?.ts === 'number' && entry.op.ts > this.#droppedTs) this.#droppedTs = entry.op.ts;
         this.#unindexEntry(entry);
         this.#unprint(entry);
@@ -897,7 +894,6 @@ class OpLog {
       next: this.#next,
       vector: this.#vector,
       heads: Object.fromEntries(this.#heads),
-      droppedHeld: this.#droppedHeld,
       latestTs: this.#latestTs,
       droppedTs: this.#droppedTs,
     };
@@ -956,19 +952,6 @@ class OpLog {
   /** Every record id the retained entries name, unsorted. */
   ids() {
     return [...this.#byId.keys()];
-  }
-
-  /** How many held entries compaction has dropped — lost for good — since the last reset. */
-  get droppedHeld() {
-    return this.#droppedHeld;
-  }
-
-  resetDroppedHeld() {
-    return this.#serialize(async () => {
-      if (this.#droppedHeld === 0) return;
-      this.#droppedHeld = 0;
-      await this.#writeIndex();
-    });
   }
 
   /**
@@ -1177,9 +1160,9 @@ class OpLog {
   }
 }
 
-// Whether this node applied a log entry: not skipped, or held for a schema
-// version this node has since reached (and replayed). What a replay, a
-// repair and a version of the past read the log by.
+// Whether this node applied a log entry: not skipped, or held for a newer schema version and landed since —
+// this node runs that version now, or holds nothing any more (`ahead` `'apply'`). `node` is `{ version, ahead }`,
+// what it runs. What a replay, a repair and a version of the past read the log by.
 module.exports = {
   OpLog,
   isAppliedHere,

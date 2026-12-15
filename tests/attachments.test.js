@@ -37,6 +37,35 @@ describe('Attachments', () => {
     return storage;
   };
 
+  it('should take, serve and keep the bytes of an attachment a record held for a newer schema version names', async (t2) => {
+    const schema = { version: 1, entities: { Post: {} } };
+    const mesh = await createMesh(t2, ['H', 'A', 'B'], [['A', 'H']], createStorage, {
+      nodes: {
+        H: { schema: { ...schema, ahead: 'hold' } },
+        A: { schema: { ...schema, version: 2 } },
+        B: { schema: { ...schema, version: 2 } },
+      },
+    });
+    const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
+    const errors = [];
+    a.sync.on('error', (error) => errors.push(error.code));
+    const post = await a.Post.insert({ name: 'new' });
+    const { digest } = await a.attachments.put(post.id, 'f.txt', bytesOf('held'), { type: 'text/plain' });
+    await settle([h, a]);
+    await waitUntil(() => h[DB].blobs.has(digest));
+    assert.deepStrictEqual(errors, []);
+    assert.strictEqual(await h.get(post.id), null, 'the record is held');
+    assert.strictEqual((await h.attachments.sweep()).removed, 0, 'named by what is held');
+    await b.sync.addNode({ url: 'mem://H' });
+    await settle([h, b]);
+    same((await b.attachments.get(post.id, 'f.txt')).bytes, bytesOf('held'));
+    await h.close();
+    const upgraded = await createStorage(t2, 'H', { schema: { ...schema, version: 2 } });
+    same((await upgraded.attachments.get(post.id, 'f.txt', { fetch: false })).bytes, bytesOf('held'));
+    await upgraded.attachments.remove(post.id, 'f.txt');
+    assert.strictEqual((await upgraded.attachments.sweep()).removed, 1, 'landed, it is marked by its record alone');
+  });
+
   it("should store a blob at the cap at rest — what the seal adds is the store's to hold — and refuse one past it with BLOB_TOO_LARGE at the door", async (t2) => {
     const sealed = atRest(syncom.memoryEngine(), { key: new Uint8Array(32).fill(3) });
     const db = await syncom.createDatabase({

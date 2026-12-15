@@ -11,6 +11,7 @@
 
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
+const { versionOf, isNewer, isHeld, heldOver } = require('./hold.js');
 const { keyScope, opKey } = require('./vector.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
@@ -82,6 +83,7 @@ const openBatch = (core, options = {}) => {
     adopted: null,
     skipped: null,
     held: null,
+    states: null,
     purged: null,
     duplicates: 0,
     gaps: 0,
@@ -504,26 +506,51 @@ const refused = async (batch, op, current) => {
   return true;
 };
 
+// The record a pushed op is judged against, by the scopes of its pusher and by the host's rule: as it is here — or,
+// for an op that is to be held and for a record nothing of which is applied here, as it will be once what is held of
+// it lands. An op of a newer version was held before anybody was asked: a peer that said one wrote what it liked,
+// and it landed with the host's own upgrade. Kept for the batch, and moved by every op of it (`moved`): a fold of
+// what is held for each op of a page would be the square of it.
+const judgedOf = (batch, op, current) => {
+  const { core } = batch;
+  if (core.ahead !== 'hold' || current?.encrypted) return current;
+  if (current !== null && !isHeld(core, op)) return current;
+  const states = (batch.states ??= new Map());
+  let state = states.get(op.id);
+  if (state === undefined) states.set(op.id, (state = heldOver(core, op.id, current)));
+  return state;
+};
+
+// The state an op of the batch leaves what it is judged by in, where anything was judged.
+const moved = (batch, op) => {
+  const state = batch.states?.get(op.id);
+  if (state !== undefined) batch.states.set(op.id, applyOp(state, op, batch.core.limits).entry);
+};
+
+// Logged and relayed, flagged with the version it waits for, applied nowhere until then.
+const hold = (batch, op) => {
+  skip(batch, op);
+  (batch.held ??= new Map()).set(op, versionOf(op));
+  moved(batch, op);
+  batch.core.emit('schema', { kind: 'ahead', op, held: true });
+};
+
 // One admitted op, applied to the record it names.
 const applyOne = async (batch, op) => {
   const { core } = batch;
-  // From a newer schema version than this node runs: applied as it is
+  // Of a newer schema version than this node runs: applied as it is
   // (registers are forward-tolerant; the validator does not know the
-  // shape), or held in the log until this node runs that version.
-  const isAhead = core.version !== null && Number.isInteger(op.v) && op.v > core.version;
-  // Checked before anything else may log the op, a held one included.
+  // shape), or held in the log until this node runs that version — past
+  // every check an op passes here, and no further (src/hold.js).
+  const isAhead = isNewer(core, op);
+  // Checked before anything else may log the op.
   if (batch.bound !== null) {
     const current = await currentOf(batch, op);
     if (current === undefined) return;
-    if (outOfBounds(batch, op, current)) {
+    if (outOfBounds(batch, op, judgedOf(batch, op, current))) {
       batch.outOfScope++;
       return void refuse(batch, op, 'scope');
     }
-  }
-  if (isAhead && core.ahead === 'hold') {
-    skip(batch, op);
-    (batch.held ??= new Map()).set(op, op.v);
-    return void core.emit('schema', { kind: 'ahead', op, held: true });
   }
   // An op scrubbed before it came — withheld by its sender's `beforeSend`, refused by a host (its rule, a record
   // outside the pusher's scopes), landed on a purged record — is a header alone: logged and relayed as one
@@ -563,7 +590,8 @@ const applyOne = async (batch, op) => {
   // The host's rule on what a peer may write, asked before anything else may apply the op: refused, the op is
   // logged as a scrub leaves it — skipped and scrubbed, a no-op for every node behind this one, no gap in its
   // stream — and named in the answer, with the record as it stands here, for the pusher to set itself straight.
-  if (batch.authorize !== null && (await refused(batch, op, current))) return;
+  if (batch.authorize !== null && (await refused(batch, op, judgedOf(batch, op, current)))) return;
+  if (isAhead && core.ahead === 'hold') return hold(batch, op);
   // A `false` from beforeApply skips the op HERE only. A throw aborts the
   // batch — nothing is durable yet, so the peer sees a failed push and
   // offers the page again.
@@ -593,6 +621,7 @@ const applyOne = async (batch, op) => {
   }
   if (isAhead) core.emit('schema', { kind: 'ahead', op, held: false });
   accept(batch, op);
+  moved(batch, op);
   core.otel.recordLag(op.ts);
   // A purge, and anything that lands on a purged record, is scrubbed from
   // this log too, once the batch is durable.

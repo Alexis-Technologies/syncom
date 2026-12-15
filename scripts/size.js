@@ -248,7 +248,10 @@ const ENTRIES = [
   // 81.9 with a record that is not this database's read as it would read here (src/bootstrap.js `readingOf`, the seam's
   // `reading` and `isHolding`): what a dump's insert writes (2026-12-15) (81.865 KB measured, 200 B of it). 81.9, raised
   // by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.9 },
+  // 82.4 with one rule of what is held for a newer schema version (src/hold.js): a snapshot's record and a relay's merge
+  // held as an op is, served in a snapshot, kept past any retention, judged before it is held (2026-12-15) (82.375 KB
+  // measured, 522 B of it). 82.4, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 82.4 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -778,7 +781,8 @@ const ENTRIES = [
   // measured, 131 B of it). 206.65, raised by measure.
   // 206.9 with the same `readingOf` and the one definition of the attachments' field (src/blobs/register.js; 2026-12-15)
   // (206.883 KB measured, 300 B of it). 206.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.9 },
+  // 207.5 with the same (src/hold.js; 2026-12-15) (207.479 KB measured, 606 B of it). 207.5, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 207.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1248,7 +1252,9 @@ const ENTRIES = [
     // alexiskills review, E12; 2026-11-28) (42.528 KB measured). 42.55, raised by measure.
     // 42.7 with `readingOf` in src/bootstrap.js, which the snapshot of a tag bundles (2026-12-15) (42.678 KB measured,
     // 140 B of it). 42.7, raised by measure.
-    budget: 42.7,
+    // 43.2 with src/hold.js, which src/bootstrap.js bundles here (2026-12-15) (43.178 KB measured, 512 B of it). 43.2,
+    // raised by measure.
+    budget: 43.2,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1435,7 +1441,9 @@ const ENTRIES = [
     // 60 B of it). 12, raised by measure.
     // 12.1 with a blob read and taken by digest for a dump (the seam's `read` and `take`; 2026-12-15) (12.093 KB measured,
     // 131 B of it). 12.1, raised by measure.
-    budget: 12.1,
+    // 12.15 with a sweep that marks what is held for a newer schema version (2026-12-15) (12.117 KB measured, 25 B of
+    // it). 12.15, raised by measure.
+    budget: 12.15,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

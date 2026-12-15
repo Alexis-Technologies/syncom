@@ -71,3 +71,15 @@ src/schema/entity.js      project / unproject / foldSet — the record as its va
   the same milliseconds both stay — documented). `migrate()` runs one record a transaction (`core.transact`),
   read again inside the queue, and counts per kind the fields laid again. Never bring the whole-record write back
   to "simplify" this, and never lay a field the lens did not change.
+- **`ahead: 'hold'` is one rule for both ways a record comes, and what is held is lost nowhere** (src/hold.js,
+  the core's). `versionOf` says what version the DATA of an op is of: `op.v`, a live `merge`'s `meta.v` (its writer
+  made nothing, so it has no `v`), none of a `delete`, a `purge` or a merge of a record that is gone. `applyOne` and `mergeOne` both
+  ask it; by `op.v` alone a bootstrap — and every `merge` a relay had made — was applied at once. A held op is a
+  flagged log entry and nothing else: (1) the log PINS it until it lands (`#replayHeld`: this node runs its version, or
+  opens with `'apply'` — `isAppliedHere`, the one reading of the flag), whatever the retention; dropped, it was gone for
+  good, since this node's vector counts it; (2) `snapshot()` serves a record with what is held of it (`heldOver`,
+  `heldIds`): whoever joins through this node adopts that vector and is never offered those ops again; (3) it is held
+  LAST in `applyOne`, behind the pusher's scopes, the purge's scrub and `authorizeWrite`, judged against `judgedOf` (the
+  held state, kept for the batch): held first, a peer that claimed a newer version wrote what no rule was asked about;
+  (4) the same state joined twice is one op (`mergeOne` applies it over the held state). A reader of records that
+  decides what may be thrown away or refused — a sweep, the blob door — reads `[SOURCE].loadHeld` too.

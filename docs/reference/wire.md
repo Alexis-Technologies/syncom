@@ -325,7 +325,7 @@ the segments are written `atomic` (a temporary file renamed into place on
 | `open/<seq>-<token>.jsonl` | A journal, where the backend has `append`: one log file per line, a line per group of appends; named by its first seq (ten digits zero-padded) and a token unique to the open and the journal; begun again at every roll and after a failed append, removed once every group in it is sealed, rewritten only by a scrub |
 | `open/<seq>.json` | A group in a file of its own, where the backend has no `append`; named by its first seq |
 | `seg-<from>.json` | A sealed segment: the open groups rolled together once 64 of them accumulate (`log.rollAfter`) — their lines as they were journaled, one per line, then a trailer `{"lines":<n>,"to":<last seq>,"c":"<crc32>"}`, `c` the CRC-32 of the lines' checksums one after another |
-| `index.json` | `{ epoch, floor, next, vector, heads, droppedHeld, latestTs, droppedTs }` — what the files cannot say: the epoch, the floor, and the vector, heads and stamps of what compaction dropped; written where compaction dropped something and at a close, not at every roll. The segments are what the directory lists, each read whole; one whose start does not meet the floor or the end of the one before is a file gone (`log.segment.missing`), one wholly below the floor was compacted and is removed |
+| `index.json` | `{ epoch, floor, next, vector, heads, latestTs, droppedTs }` — what the files cannot say: the epoch, the floor, and the vector, heads and stamps of what compaction dropped; written where compaction dropped something and at a close, not at every roll. The segments are what the directory lists, each read whole; one whose start does not meet the floor or the end of the one before is a file gone (`log.segment.missing`), one wholly below the floor was compacted and is removed |
 
 Every log file is `{"e":[…],"c":"<crc32>"}` — the entries as a JSON array
 and the CRC-32 (IEEE, zlib's) of that array's text as eight lowercase hex
@@ -378,7 +378,7 @@ close, with the sixteen ops sealed into one segment — `heads` the stream's
 newest op and its fingerprint, kept once the op itself is compacted away:
 
 ```json
-{"epoch":"mvqe40dinmi2cx","floor":1,"next":17,"vector":{"VLH7Ywu…":16},"heads":{"VLH7Ywu…":[16,"vP8rexFGNozvq4vFd4wYEitJ9-7aoVUnJYyLenq1g8o"]},"droppedHeld":0,"latestTs":1793087684892,"droppedTs":0}
+{"epoch":"mvqe40dinmi2cx","floor":1,"next":17,"vector":{"VLH7Ywu…":16},"heads":{"VLH7Ywu…":[16,"vP8rexFGNozvq4vFd4wYEitJ9-7aoVUnJYyLenq1g8o"]},"latestTs":1793087684892,"droppedTs":0}
 ```
 
 An **event id** is `<epoch>.<seq>` — `mvqe40dinmi2cx.16` — the epoch
@@ -1482,10 +1482,10 @@ has no deadline of its own ignores `options`.
   claim in `beforeApply` — `({ op, peer }) => op.actor === userOf(peer.node)`
   — and skip the op otherwise.
 - **A held op lives in the log.** With `ahead: 'hold'` an op from a newer
-  schema version waits as a flagged entry; retention that drops its segment
-  before the upgrade loses it, which `schemaInfo.held.lost` reports once —
-  hence a schema with `ahead: 'hold'` refuses `sync.retention.ops` below
-  1 000 (but 0).
+  schema version — a `merge` by its record's `meta.v` — waits as a flagged
+  entry, and the log keeps it, and every entry after it, past any retention
+  until the node runs that version. A node that holds for long keeps a long
+  log: `'hold'` bridges a rollout.
 
 ## Bounds
 

@@ -144,10 +144,18 @@ If applying ops from a newer version is wrong for your app, hold them instead:
 <<< @/examples/migration-schema.mjs#hold
 
 With `ahead: 'hold'` the phone keeps the newer ops in its log, relays them to its own peers, and applies them on
-the first open that runs that version. `schemaInfo.held` reports how many were applied (`replayed`) and how many
-the log had already dropped before the upgrade (`lost`). Holding needs a log that keeps ops long enough, so
-`sync.retention.ops` must be 1000 or more, or `0` to keep everything; anything else is a `TypeError` at open. A
-database that ran a newer version cannot be reopened on an older one with `'hold'` (`ALX_ERR_DOWNGRADE`).
+the first open that runs that version. It makes no difference how a newer record arrives: an op, the
+[snapshot](./sync-protocol) of a first sync, or an [imported dump](./import-export). Until the upgrade the phone reads
+the record as it last was under its own version, or not at all if it never had one. `schemaInfo.held.replayed` says how
+many records the upgrade brought in. A database that ran a newer version cannot be reopened on an older one with
+`'hold'` (`ALX_ERR_DOWNGRADE`); open it with `ahead: 'apply'` and what it held is applied as it is.
+
+Two things do not wait. A delete and a purge carry no data in a newer shape, so they take effect at once.
+
+Nothing the phone holds is lost: its log keeps every held op until the upgrade, past any `sync.retention`, and a node
+that joins through the phone receives them too. The cost is a log that grows from the first held op on, in memory and
+on disk. Holding 50,000 small writes took about 40 MB when this was measured, so treat `'hold'` as a way to bridge a
+rollout, not as a permanent setting.
 
 ## Catch two builds that disagree
 

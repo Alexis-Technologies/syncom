@@ -1018,9 +1018,6 @@ export interface OpLog {
   ): Promise<LogEntry[]>;
   /** The entries held for a newer schema version, oldest first. */
   held(): LogEntry[];
-  /** Held entries compaction dropped since the last reset — lost for good. */
-  readonly droppedHeld: number;
-  resetDroppedHeld(): Promise<void>;
   /** Strips the payload of every entry of `id`, in memory and on disk; resolves to how many. */
   scrub(ids: string | readonly string[]): Promise<number>;
   /**
@@ -1455,8 +1452,8 @@ export interface SchemaInfo {
 /** `storage.schemaInfo`: the schema this node runs, and what `schema.json` held before this open when that differed. */
 export interface SchemaStatus extends SchemaInfo {
   previous: SchemaInfo | null;
-  /** Ops held for this version and applied at open (`replayed`), and held ops compaction had dropped (`lost`); `null` when none. */
-  held: { replayed: number; lost: number } | null;
+  /** The records the ops held for this version changed as they were applied at open (`replayed`); `null` when none were held. */
+  held: { replayed: number } | null;
 }
 
 /** The peer whose whole state is about to be joined. */

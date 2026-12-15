@@ -382,10 +382,11 @@ describe('OpLog', () => {
     }
   });
 
-  it('should flag, list and keep held entries through a reopen, and count them when compacted away', async () => {
+  it('should flag, list and keep held entries through a reopen, and past any retention while they are pinned', async () => {
     const dir = await createTemp();
     try {
-      const log = await openLog(dir, { rollAfter: 2, retention: { ops: 4 } });
+      const options = { rollAfter: 2, retention: { ops: 4 } };
+      const log = await openLog(dir, options);
       const ops = [op('A', 1, { v: 2 }), op('A', 2)];
       const entries = await log.append(ops, { skipped: new Set([ops[0]]), held: new Map([[ops[0], 2]]) });
       assert.deepStrictEqual(entries, [
@@ -393,25 +394,19 @@ describe('OpLog', () => {
         { seq: 2, op: ops[1] },
       ]);
       assert.deepStrictEqual(log.held(), [entries[0]]);
-      assert.strictEqual(log.droppedHeld, 0);
       await log.close();
 
-      const reopened = await openLog(dir, { rollAfter: 2, retention: { ops: 4 } });
-      assert.deepStrictEqual(reopened.held(), [{ seq: 1, op: ops[0], skipped: true, held: 2 }]);
-      // Append past retention: the segment holding it is dropped, and that is counted.
+      const reopened = await openLog(dir, options);
+      const held = [{ seq: 1, op: ops[0], skipped: true, held: 2 }];
+      assert.deepStrictEqual(reopened.held(), held);
+      const unpin = reopened.pin((entry) => entry.held === 2);
       for (let seq = 3; seq <= 14; seq++) await reopened.append([op('A', seq)]);
-      assert.deepStrictEqual(reopened.held(), []);
-      assert.strictEqual(reopened.droppedHeld, 1);
+      assert.deepStrictEqual(reopened.held(), held);
+      assert.strictEqual(reopened.floor, 1);
+      unpin();
+      for (let seq = 15; seq <= 18; seq++) await reopened.append([op('A', seq)]);
+      assert.deepStrictEqual(reopened.held(), [], 'let go of: the segments go as any');
       await reopened.close();
-
-      const again = await openLog(dir, { rollAfter: 2, retention: { ops: 4 } });
-      assert.strictEqual(again.droppedHeld, 1, 'persisted with the index');
-      await again.resetDroppedHeld();
-      assert.strictEqual(again.droppedHeld, 0);
-      await again.resetDroppedHeld();
-      await again.close();
-      const index = JSON.parse(await fs.readFile(path.join(dir, 'log', 'index.json'), 'utf8'));
-      assert.strictEqual(index.droppedHeld, 0);
     } finally {
       await cleanupTemp(dir);
     }

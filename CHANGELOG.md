@@ -57,12 +57,23 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`ahead: 'hold'` holds whatever carries data of a newer version, and loses none of it.** A bootstrap applied a newer
+  host's records at once, and so did the `merge` a relay had made of one: only an op that said its version was held. Now
+  a snapshot's record, a relayed `merge` and an imported dump's record are held by the version of the record. What is
+  held stays in the log past any retention until the node runs that version — it was dropped, and no peer offered it
+  again — so `sync.retention.ops` may be anything under `'hold'`, and `schemaInfo.held` is `{ replayed }`: `lost`, and
+  the log's `droppedHeld` and `resetDroppedHeld()`, are gone. `snapshot()` serves a record with what is held of it: a
+  node that joined through a holder took its vector and never got those records. A `delete` and a `purge` are not held.
+  Opened with `ahead: 'apply'`, a node applies what it held. A newer record that a snapshot applied under `'apply'` is
+  told (`schema` `{ kind: 'ahead', held: false }`) as an op is. The log grows from the first held op on: about 42 MB for
+  50 000 small writes. Budgets, by measure: the core 81.9 → 82.4 KB (82.375 measured, 522 B of it), `/all` 206.9 →
+  207.5 (207.479, 606 B), `/versions` 42.7 → 43.2 (43.178, 512 B), `/attachments` 12.1 → 12.15 (12.117, 25 B).
 - **A dump of another schema version is read, not refused.** `importJSON()` compared the hash of `schema.snapshot`
   alone: a backup of yesterday's version was `ALX_ERR_SCHEMA_MISMATCH` after an upgrade, though a merge reads it through
   the lens as it reads a peer's records, and two databases without a snapshot were never compared at all, so an insert
   between two versions landed in the old shape under the new version and no migration ever saw it. Now an older version
   comes in either way; a newer one by `merge`, and is refused to an `insert` (it would be migrated twice after an
-  upgrade) and to a merge under `schema.ahead: 'hold'`, whole and before anything lands; one version under two hashes is
+  upgrade), whole and before anything lands; one version under two hashes is
   refused unless `force: true`, which takes nothing else. The error says `reason` — `'version'` or `'hash'` — and
   `expected`/`given` are the versions or the hashes. `dump.schema.version` says what version records without a meta are
   of. Budgets, by measure: the core 81.7 → 81.9 KB (81.865 measured, 200 B of it), `/all` 206.65 → 206.9 (206.883,
@@ -2240,6 +2251,8 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An attachment of a held record keeps its bytes.** A host under `ahead: 'hold'` refused the upload for good ("no
+  record of yours names it") and, once upgraded, named bytes it never had; `sweep()` did not count what is held either.
 - **`migrateStorage({ mode: 'merge' })` brings the attachments' bytes.** It moved the records alone, so the new node
   named files it did not hold; it answers `blobs` and `missing` as an import does.
 - **`syncom.dump.pages` counts the pages of a merge.** An import was counted under `insert` alone.
@@ -3434,6 +3447,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **An op held for a newer schema version no longer escapes the host's rule.** Under `ahead: 'hold'` an op was held
+  before `authorizeWrite` was asked: a peer that claimed a newer version wrote what the rule refuses, and it landed when
+  the host was upgraded. It is judged first now, against the record as what is held leaves it, as are its scopes.
+- **A purge reaches a node that holds newer versions at once.** It was held with the rest: the record was read on until
+  the upgrade, and its payload stayed in the log after it.
 - **A sealed blob cut to another length opens nothing (code review №8, S-6).** A read tells a blob's size and
   opens a range without reading its last segment, and the size came from the length at rest, which nothing
   authenticated: somebody who could write the store — not the key — cut a blob to its first segments and laid its

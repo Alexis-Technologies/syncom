@@ -93,17 +93,12 @@ const namedBlobs = (data, out) => {
   }
 };
 
-// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door. A
-// register is a peer's word, believed only as far as it is one (`isRegister`: a type, a length, an encoding the
-// plugin makes, an `access` the vocabulary has) — what is none is no register here either, the one 404.
-const blobHeld = async (host, state, digest, id, name) => {
-  if (typeof id !== 'string' || typeof name !== 'string') return null;
-  const { row, load } = host.storage[SOURCE];
-  const held = row(id);
-  if (held === null || held.gone === true || held.encrypted === true) return null;
+// The register `name` of the record `id` as `read` reads it, where it is one, names `digest` and the record is in the
+// peer's scopes: `{ entry, data }`, or null.
+const namedIn = async (host, state, digest, id, name, read) => {
   let data = null;
   try {
-    data = await load(id);
+    data = await read(id);
   } catch {
     return null;
   }
@@ -117,6 +112,22 @@ const blobHeld = async (host, state, digest, id, name) => {
   } catch {
     return null;
   }
+};
+
+// The register that names `digest` as `name` on the live record `id` in the peer's scopes, or null: the door. A
+// register is a peer's word, believed only as far as it is one (`isRegister`: a type, a length, an encoding the
+// plugin makes, an `access` the vocabulary has) — what is none is no register here either, the one 404. A record held
+// here for a newer schema version names its blobs too: refused, an upload is dropped for good, and the record landed
+// with the host's upgrade naming bytes nobody had sent.
+const blobHeld = async (host, state, digest, id, name) => {
+  if (typeof id !== 'string' || typeof name !== 'string') return null;
+  const { row, load, loadHeld } = host.storage[SOURCE];
+  const held = row(id);
+  if (held !== null && held.encrypted === true) return null;
+  const isHere = held !== null && held.gone !== true;
+  return (
+    (isHere && (await namedIn(host, state, digest, id, name, load))) || namedIn(host, state, digest, id, name, loadHeld)
+  );
 };
 
 const blobNamed = async (host, state, digest, id, name) => (await blobHeld(host, state, digest, id, name)) !== null;

@@ -107,8 +107,8 @@ a second time, so it is refused before anything is written:
 
 <<< @/examples/import-export.mjs#newer
 
-A database that [holds newer versions](./migration-schema) (`ahead: 'hold'`) refuses the merge as well. Upgrade it,
-then import the dump.
+A database that [holds newer versions](./migration-schema) (`ahead: 'hold'`) takes the merge and holds those records:
+they appear once it is upgraded. Its own dumps carry what it holds, so a backup of it loses nothing.
 
 One case is yours to decide. If you use `schema.snapshot`, a dump also records the hash of it, and a dump with the
 same version number but another hash is refused with `reason: 'hash'`: the two schemas differ and no migration

@@ -460,6 +460,8 @@ class Attachments {
       if (page.length >= SWEEP_PAGE) await markPage();
     }
     if (page.length > 0) await markPage();
+    // What is held for a newer schema version names its blobs before anything of it reads here.
+    for (const id of seam.heldIds()) markOf(await seam.loadHeld(id), marked);
     if (!tags) return;
     // A tag's copies: the records as they were, their registers too (a sealed copy reads as none here).
     const names = [PENDING_TAG];

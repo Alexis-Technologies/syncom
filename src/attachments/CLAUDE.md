@@ -25,7 +25,8 @@ src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob
   is no reference count) until `sweep({ dryRun, tags })`: a mark-and-sweep through the `[SOURCE]` seam — `guard('a
 sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.list()` FIRST, then the marks
   (`#mark`): the live rows (`all()` minus `gone`) read `SWEEP_PAGE` at a time through `loadMany` (a sealed record's
-  data as the key here opens it), every valid register's digest marked; with `tags` the copies of every tag in
+  data as the key here opens it), every valid register's digest marked, and the registers of what is held for a newer
+  schema version (`heldIds`, `loadHeld`); with `tags` the copies of every tag in
   `tags.json` and of `.pending` (the engine's `copies`, the record file's `data`; a sealed copy reads as none) — then
   every digest LISTED that nothing holds removed (`#remove`): A BATCH AT A TIME where the store removes many at once
   (`removeMany`, optional in the contract — a bucket's DeleteObjects; `REMOVED_AT_ONCE`), one by one where it does not

@@ -106,7 +106,7 @@ expectError(syncom.createDatabase({ schema: { version: 2, migrations: { 2: { up:
 expectType<Promise<{ migrated: number; counters: number; sets: number; lists: number; texts: number; trees: number }>>(
   storage.migrate({ entities: ['Post'], batch: 10 }),
 );
-expectType<{ replayed: number; lost: number } | null>(storage.schemaInfo!.held);
+expectType<{ replayed: number } | null>(storage.schemaInfo!.held);
 storage.on('schema', (event) => {
   if (event.kind === 'ahead') {
     expectType<boolean>(event.held);
@@ -115,7 +115,6 @@ storage.on('schema', (event) => {
 });
 expectType<syncom.LogEntry[]>(log.held());
 expectType<number | undefined>(log.held()[0].held);
-expectType<number>(log.droppedHeld);
 expectType<Promise<syncom.LogEntry[]>>(log.append([], { skipped: null, held: new Map() }));
 expectType<syncom.SchemaStatus | null>(storage.schemaInfo);
 expectType<syncom.SchemaInfo | null>(storage.schemaInfo!.previous);

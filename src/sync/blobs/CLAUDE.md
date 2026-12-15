@@ -34,8 +34,8 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
 
 - **A blob is served and taken through one door: the record that names it.** `blob` serves a digest under `allow.blob`
   `'named'` (the default) only where a live record in the peer's scopes names it under the name the call gives
-  (`blobNamed`: the catalog's row, the seam's `load`, `FIELD` of src/blobs/register.js, a register that IS one —
-  `isRegister` of src/blobs/register.js, the plugin's own check: by its digest alone a register without a type threw
+  (`blobNamed`: the catalog's row, the seam's `load` — and `loadHeld`, for a record held for a newer schema version —
+  `FIELD` and `isRegister` of src/blobs/register.js, the plugin's own check: by its digest alone a register without a type threw
   in the procedure and an `encoding` of a peer's making went into a link and onto a published copy — and the scope
   function) — one 404 for every miss, so nothing is told — and by digest alone under `'any'`. `blobPut` takes bytes
   through the same door (404 `NOT_NAMED`; `allow.push`, a blobs store, `limits.bytesPerBlob` and the cap, the digest

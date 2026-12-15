@@ -19,6 +19,7 @@ const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { isPlainObject, asJson, isRecordId, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
 const { isUnder } = require('./paths.js');
+const { isNewer, heldOver } = require('./hold.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 const DEFAULT_LIMIT = 500;
@@ -38,14 +39,23 @@ const upperBound = (sorted, value) => {
 // One page, over the catalog, which knows every entry with a file — live
 // records, tombstones, sealed ones — in id order: no directory listing per
 // page, no load of what the row already says is sealed. `cursor` is the
-// last id of the previous page; `null` back means done.
-const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null } = {}) => {
+// last id of the previous page; `null` back means done. `held` is the ids
+// something is held of for a newer schema version (src/hold.js), sorted: such
+// a record goes out as it will be, whether or not anything of it reads here
+// — the vector beside the page says this node has those ops.
+const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null } = {}, held = []) => {
   const { catalog, log } = core;
   const ids = catalog.all();
   const records = [];
   let last = cursor;
-  for (let index = cursor === null ? 0 : upperBound(ids, cursor); index < ids.length; index++) {
-    const id = ids[index];
+  let index = cursor === null ? 0 : upperBound(ids, cursor);
+  let at = cursor === null ? 0 : upperBound(held, cursor);
+  while (index < ids.length || at < held.length) {
+    // The two lists as one, in id order.
+    const isWaiting = at < held.length && (index >= ids.length || held[at] <= ids[index]);
+    const id = isWaiting ? held[at] : ids[index];
+    if (isWaiting) at++;
+    if (ids[index] === id) index++;
     last = id;
     if (catalog.row(id)?.encrypted) continue;
     let entry = null;
@@ -57,7 +67,9 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
       core.logger.warn({ event: 'snapshot.skipped', id, err: error });
       continue;
     }
-    if (!entry || entry.encrypted) continue;
+    if (entry?.encrypted) continue;
+    if (isWaiting) entry = heldOver(core, id, entry);
+    if (!entry) continue;
     // A page for every scope reads no record's scope; one for some does, and a
     // scope function that throws on a record leaves that record out — never
     // the page, which would fail every snapshot of this node while the record
@@ -79,15 +91,15 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
 };
 
 /** One page of this node's state for a peer: `storage.snapshot(options)`. */
-const snapshotPage = (core, options = {}) => {
+const snapshotPage = (core, options = {}, held = undefined) => {
   const { otel } = core;
-  if (!otel.enabled) return pageOf(core, options);
+  if (!otel.enabled) return pageOf(core, options, held);
   const attributes = { 'syncom.limit': options.limit ?? DEFAULT_LIMIT };
   return traced(
     otel,
     'syncom.snapshot',
     attributes,
-    () => pageOf(core, options),
+    () => pageOf(core, options, held),
     (page) => ({ 'syncom.records': page.records.length, 'syncom.done': page.cursor === null }),
   );
 };
@@ -95,6 +107,9 @@ const snapshotPage = (core, options = {}) => {
 // One snapshot record as a merge op of this node's own: run through the
 // write hooks, stamped above everything this node holds for it and above
 // the joined meta. A record that is refused or changes nothing leaves no op.
+// One of a newer schema version is held, where newer versions are: the op is
+// minted over what is held of the record already — the same state twice is
+// one op — logged, and applied to nothing.
 const mergeOne = async (batch, record) => {
   const { core, via, from } = batch;
   const { otel } = core;
@@ -126,11 +141,14 @@ const mergeOne = async (batch, record) => {
     // Sealed here for this node alone: a peer's state of it is not taken.
     return void core.logger.warn({ event: 'sync.record.encrypted', id });
   }
+  const isAhead = isNewer(core, { type: 'merge', meta });
+  const isHeld = isAhead && core.ahead === 'hold';
+  const base = isHeld ? (batch.states.get(id) ?? heldOver(core, id, current)) : current;
   const visible = current && isAlive(current) ? current.data : null;
   const context = { type: 'merge', id, data, meta, current: visible, encrypted: false, source: null, via, from };
   context.v = core.version;
   context.actor = null;
-  if ((await core.hook('beforeWrite', context)) !== undefined) {
+  if (!isHeld && (await core.hook('beforeWrite', context)) !== undefined) {
     throw new ArgumentError('beforeWrite may only replace data for write and set');
   }
   const scope = core.scopeOf(id, data ?? current?.data ?? {});
@@ -143,7 +161,7 @@ const mergeOne = async (batch, record) => {
   if (from) op.from = from;
   if (data !== undefined) op.data = data;
   if (meta !== undefined) op.meta = meta;
-  const { entry, changed, delta, rejected, changes } = applyOp(current, op, core.limits);
+  const { entry, changed, delta, rejected, changes } = applyOp(base, op, core.limits);
   // A block of a kind no plugin here knows is left out of what this node
   // holds: told once per record, since the field is gone for its peers too.
   for (const refusal of rejected) {
@@ -157,6 +175,12 @@ const mergeOne = async (batch, record) => {
   }
   op.seq = ++batch.seq;
   batch.ops.push(op);
+  if (isHeld) {
+    batch.states.set(id, entry);
+    batch.held.set(op, meta.v);
+    batch.pending.push({ ctx: null, op, startedMs, changes: [], isAhead });
+    return;
+  }
   batch.touched.set(id, entry);
   // A record the snapshot carries as purged: what this node held of it —
   // a peer's ops taken before the purge — is scrubbed once the batch is durable.
@@ -165,7 +189,7 @@ const mergeOne = async (batch, record) => {
   let joined = batch.deltas.get(id);
   if (joined === undefined) batch.deltas.set(id, (joined = {}));
   assignData(joined, delta);
-  batch.pending.push({ ctx: context, op, startedMs, changes });
+  batch.pending.push({ ctx: context, op, startedMs, changes, isAhead });
 };
 
 /**
@@ -186,6 +210,9 @@ const mergeBatch = async (core, records, via, from) => {
     deltas: new Map(),
     pending: [],
     purged: null,
+    // What is held of it: the ops by the version they wait for, and the records as those leave them.
+    held: new Map(),
+    states: new Map(),
   };
   for (const record of records) await mergeOne(batch, record);
   if (batch.ops.length === 0) return;
@@ -197,12 +224,12 @@ const mergeBatch = async (core, records, via, from) => {
   if (core.sign !== null) {
     for (const op of batch.ops) await core.sign(op);
   }
-  const ticket = core.log.enqueue(batch.ops, { fps, headers });
+  const ticket = core.log.enqueue(batch.ops, { fps, headers, skipped: batch.held, held: batch.held });
   await ticket.done;
   const { entries } = ticket;
   const first = entries[0].seq;
   const last = entries[entries.length - 1].seq;
-  if (await core.persist(batch.touched, first, last)) core.log.applied(first, last);
+  if (batch.touched.size === 0 || (await core.persist(batch.touched, first, last))) core.log.applied(first, last);
   if (batch.purged) {
     // The purged ids together: every log file holding one of them rewritten once.
     const purged = [];
@@ -215,7 +242,14 @@ const mergeBatch = async (core, records, via, from) => {
   // all are durable — and the turn after them; the first failure is thrown once.
   let failed = null;
   for (let i = 0; i < batch.pending.length; i++) {
-    const { ctx: context, op, startedMs, changes: own } = batch.pending[i];
+    const { ctx: context, op, startedMs, changes: own, isAhead } = batch.pending[i];
+    if (isAhead) core.emit('schema', { kind: 'ahead', op, held: context === null });
+    // Held: told, so that whoever relays this log hears of it, and changing nothing.
+    if (context === null) {
+      core.emit('change', op, via, { changes: own, seq: entries[i].seq });
+      if (core.otel.enabled) core.otel.recordCommit('merge', 'held', now() - startedMs, 'queue');
+      continue;
+    }
     try {
       await core.hook('afterWrite', context, op);
     } catch (error) {
