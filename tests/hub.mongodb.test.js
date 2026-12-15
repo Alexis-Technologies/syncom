@@ -594,8 +594,10 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     );
     const asked = () => dial.calls.filter((method) => method === 'syncom/blobPut').length;
     assert.strictEqual(asked(), 1, 'the probe alone: no byte was sent');
-    // The push went on — forwarded, landed by the successor — and the store took nothing: the hub did not try.
-    await waitUntil(() => successor.hasRecord(id), { timeout: 10_000 });
+    // The push went on — forwarded, landed by the successor — and the store took nothing: the hub did not try. The
+    // record and its attachment are two ops, which a loaded machine pushes apart and the successor lands a poll apart:
+    // the wait is for the field, not for the record.
+    await waitUntil(async () => (await successor.get(id))?.[FIELD] !== undefined, { timeout: 10_000 });
     assert.deepStrictEqual((await successor.get(id))[FIELD], { 'f.bin': entry });
     assert.strictEqual(await successor[DB].blobs.has(entry.digest), false);
     // Gone from what waits: another push, the feed's lull and a reconnect ask nothing more.

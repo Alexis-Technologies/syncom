@@ -5,7 +5,6 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { performance } = require('node:perf_hooks');
 const { setTimeout: sleep } = require('node:timers/promises');
 const syncom = require('../src/all/all.js');
 const { memoryEngine } = require('../src/memory/memory.js');
@@ -19,7 +18,8 @@ const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
 const DELAY = 10;
 
-// A store a round trip away: every ask of it, and every commit, takes DELAY; `peak` is the most readings open at once.
+// A store a round trip away: every ask of it, and every commit, takes DELAY; `peak` is the most readings and commits
+// under way at once — a blob carried is one, then the other, so it counts what goes at once, whatever the machine's pace.
 const distant = (control) => {
   const store = memoryBlobs();
   const slow =
@@ -28,25 +28,31 @@ const distant = (control) => {
       await sleep(DELAY);
       return fn(...args);
     };
+  const underWay = async (run) => {
+    control.open = (control.open ?? 0) + 1;
+    control.peak = Math.max(control.peak ?? 0, control.open);
+    try {
+      return await run();
+    } finally {
+      control.open--;
+    }
+  };
   return {
     name: 'distant',
     remove: (path) => store.remove(path),
     async open(path) {
       const blobs = await store.open(path);
-      const read = async (...args) => {
-        control.open = (control.open ?? 0) + 1;
-        control.peak = Math.max(control.peak ?? 0, control.open);
-        control.reads = (control.reads ?? 0) + 1;
-        await sleep(DELAY);
-        await control.onRead?.(...args);
-        const reading = await blobs.read(...args);
-        control.open--;
-        return reading;
-      };
+      const read = (...args) =>
+        underWay(async () => {
+          control.reads = (control.reads ?? 0) + 1;
+          await sleep(DELAY);
+          await control.onRead?.(...args);
+          return blobs.read(...args);
+        });
       const write = async (...args) => {
         const session = await blobs.write(...args);
         const { write: put, commit, abort } = session;
-        return { write: put, abort, commit: slow(commit) };
+        return { write: put, abort, commit: (...more) => underWay(() => slow(commit)(...more)) };
       };
       return { ...blobs, has: slow(blobs.has), read, write };
     },
@@ -79,20 +85,18 @@ describe('attachments carried between two databases', () => {
     for await (const { digest, chunks } of exportBlobs(db, dump)) {
       files.set(digest, Buffer.concat(await Array.fromAsync(chunks)));
     }
+    // The targets count with the source: an import's bytes come from a function, so its commits are what goes at once.
     const ways = {
       fork: () => branch(db, { path: 'F' }),
-      move: async () => migrateStorage({ from: db, to: await openAt(t, 'M'), mode: 'merge' }),
-      import: async () => importJSON(await openAt(t, 'I'), dump, { blobs: (digest) => files.get(digest) }),
+      move: async () => migrateStorage({ from: db, to: await openAt(t, 'M', control), mode: 'merge' }),
+      import: async () => importJSON(await openAt(t, 'I', control), dump, { blobs: (digest) => files.get(digest) }),
     };
     for (const [name, way] of Object.entries(ways)) {
       control.peak = 0;
-      const start = performance.now();
       const result = await way();
-      const took = performance.now() - start;
       if (name === 'fork') t.after(() => result.close());
-      // One at a time it was two round trips a blob: 800 ms at the least.
-      assert.ok(took < 40 * 2 * DELAY * 0.6, `${name} took ${Math.round(took)} ms`);
-      assert.ok(control.peak <= 4, `${name}: ${control.peak} at once`);
+      // Not a time: one CI runner at half the pace of the others took 697 ms for a fork a bound of 480 ms expected.
+      assert.ok(control.peak > 1 && control.peak <= 4, `${name}: ${control.peak} at once`);
     }
   });
 
