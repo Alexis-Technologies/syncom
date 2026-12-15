@@ -439,8 +439,8 @@
         },
         "ui": {
           "mark": "✅",
-          "text": "`/store` for React, Svelte, Vue, Solid and Angular (`toObservable`), signals by recipe; `/prosemirror`, `/codemirror` and `/editor` for editors; `/mcp` hands an agent tools",
-          "source": "src/store/store.js; src/mcp/mcp.js; src/prosemirror/prosemirror.js; src/codemirror/codemirror.js; docs/guide/frameworks.md; docs/guide/editors.md; docs/guide/mcp.md"
+          "text": "`/store` for React, Svelte, Vue, Solid and Angular (`toObservable`), signals by recipe; `/prosemirror`, `/codemirror`, `/quill` and `/editor` for editors; `/mcp` hands an agent tools",
+          "source": "src/store/store.js; src/mcp/mcp.js; src/prosemirror/prosemirror.js; src/codemirror/codemirror.js; src/quill/quill.js; docs/guide/frameworks.md; docs/guide/editors.md; docs/guide/mcp.md"
         },
         "richText": {
           "mark": "✅",

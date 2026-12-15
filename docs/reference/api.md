@@ -1799,6 +1799,29 @@ builds on. See [Editors](../guide/editors).
 | `createCodeMirror(storage, id, path, { state, view? }, options?)` | The @codemirror modules are the caller's, injected. `{ extension, source, binding, attach(view), cursors(presence, { field, className, render }?) → { extension, stop() }, commands(undoManager) → { undo, redo, keys }, stop() }`; `options` as `createTextBinding`'s |
 | `deltaOfChanges(changeSet)`, `changesOfDelta(delta)` | A ChangeSet as a delta over the document before it, and a delta as change specs |
 
+## Quill (subpath)
+
+`@alexify/syncom/quill` — a Quill 2 editor bound to a text field. See [Editors](../guide/editors#bind-quill).
+
+| Member | Notes |
+| --- | --- |
+| `createQuill(storage, id, path, { Quill }, options?)` | Quill's class is the caller's, injected. `{ source, binding, attach(quill), cursors(presence, { field, label, color, onError }?) → { stop() }, commands(undoManager, { onError }?) → { undo, redo, bindings }, indexOf(index), posOf(index), stop() }`; `options` as `createTextBinding`'s, and `formats` (`{ lines, marks, embeds }`) over `DEFAULT_FORMATS`. `attach` sets Quill's `history.options.userOnly`; `bindings` go into `modules.keyboard.bindings`; `cursors` needs the editor's quill-cursors module (`modules/cursors`) |
+| `quillToSpans(ops, { formats }?)`, `spansToQuill(spans, { formats }?)` | A Quill document (inserts alone) as typed spans with ProseMirror's block markers, and back; a marker Quill has no blot for is a `syncom-embed` or `syncom-block` placeholder holding it |
+| `DEFAULT_FORMATS` | What the document maps by default, in the table below |
+
+| Quill | The field |
+| --- | --- |
+| a line | `paragraph`; its formats other than the ones below are the marker's `attrs` (`align`, `direction`, `indent`) |
+| `header: n` | `heading { level: n }` |
+| `code-block` (a run of lines) | one `code_block`, its lines joined by `\n`; a language other than `plain` as `attrs.language` |
+| `blockquote` (a run of lines) | a `blockquote` container, a `paragraph` with `parents: ['blockquote']` per line |
+| `list: bullet` / `ordered` (a run of lines) | a `bullet_list {}` / `ordered_list { order: 1 }` container, a `list_item` and a `paragraph` per line; `indent` nests a list in the item before |
+| `list: checked` / `unchecked` | as `bullet`, the item `{ checked: true }` / `{ checked: false }` |
+| `bold`, `italic`, `code`, `link` | the marks `strong`, `em`, `code`, `link { href, title: null }`; any other inline format a mark of its own name |
+| `{ image: src }` (its `alt`, `title`) | an embed `image { src, alt, title }` |
+| `{ video: src }` | a leaf block `video { src }` |
+| `{ formula: value }`, another embed `{ name: value }` | an embed `{ type: name, attrs: { value } }` |
+
 ## Store (subpath)
 
 `@alexify/syncom/store` — a source of syncom's as a framework store. See [Frameworks](../guide/frameworks).

@@ -1033,8 +1033,8 @@
         },
         "editors": {
           "mark": "✅",
-          "text": "`/prosemirror` and `/codemirror` (the editor's modules injected), `/editor` for any editor through a three-function adapter",
-          "source": "src/prosemirror/prosemirror.js:221; src/codemirror/codemirror.js:81; src/editor/editor.js:469; docs/guide/editors.md"
+          "text": "`/prosemirror`, `/codemirror` and `/quill` (the editor's modules injected), `/editor` for any editor through a three-function adapter",
+          "source": "src/prosemirror/prosemirror.js:221; src/codemirror/codemirror.js:81; src/quill/quill.js:319; src/editor/editor.js:469; docs/guide/editors.md"
         },
         "cursor": {
           "mark": "✅",

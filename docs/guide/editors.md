@@ -8,11 +8,11 @@ description: Bind ProseMirror, CodeMirror, Quill or your own editor to a text fi
 An editor holds its own document and a syncom [text field](./text) holds another. `@alexify/syncom/editor`
 keeps the two the same: what the user types is made on the field at once and logged a moment later, and
 every other writer's change, a peer's or your own code's, reaches the editor as a delta it applies. Nothing
-is lost and nothing lands twice. The ProseMirror and CodeMirror adapters are built on that binding, and any
-editor that reports its edits as deltas can use it directly.
+is lost and nothing lands twice. The ProseMirror, CodeMirror and Quill adapters are built on that binding, and
+any editor that reports its edits as deltas can use it directly.
 
 The adapters take the editor's own modules as arguments, so `@alexify/syncom` bundles none of them:
-install `prosemirror-*` or `@codemirror/*` next to it as you would anyway.
+install `prosemirror-*`, `@codemirror/*` or `quill` next to it as you would anyway.
 
 ## Bind any editor
 
@@ -22,10 +22,10 @@ apply a delta without reporting it back, and report its own edits as deltas.
 <<< @/examples/editors.mjs#binding
 
 A delta is in Quill's form, `[{ retain }, { insert, attributes }, { delete }]`, over the document as it was.
-Marks travel as attributes, and an embed or a block marker as `{ insert: { embed: marker } }`. For Quill
-itself the adapter is a few lines of glue:
-
-<<< @/examples/editors-browser.mjs#quill
+Marks travel as attributes, and an embed or a block marker as `{ insert: { embed: marker } }`. An edit the
+binding cannot take, one that is no delta, reloads the editor from the field and reaches `onError`; it is never
+thrown back into the editor's call. Quill speaks deltas too, but its document and the field's differ in ways a
+few lines of glue cannot bridge, so use [its adapter](#bind-quill).
 
 The binding opens a [text handle](./text#edit-from-a-keystroke-handler) on the field and loads the editor
 from it. An edit the editor reports is applied to the handle at once, so it is never refused as stale and
@@ -76,6 +76,44 @@ as line breaks, so a field holding them comes to hold `\n` with the editor's nex
 leave CodeMirror's history out and use `cm.commands(undo)`, whose `keys` go into `keymap.of()`, and
 `cm.cursors(presence)` for the room's carets.
 
+## Bind Quill
+
+<<< @/examples/editors-quill.mjs#quill
+
+`createQuill(db, id, field, { Quill })` takes Quill 2's own class and `attach(quill)` starts the binding over an
+editor. The field holds the document the way the [ProseMirror adapter](#bind-prosemirror) does: each line of Quill
+is a textblock marker (a paragraph, a heading with its level, a code block for a run of code lines), and the quote
+or the list a line stands in is a container marker, so a list keeps its items and its nesting. Inline formats are
+marks under ProseMirror's names (`bold` is `strong`, `italic` is `em`, a link is `{ href, title }`), an image is
+ProseMirror's image and a video is a block of its own. One field therefore reads the same in Quill and in
+ProseMirror, and `db.blocks()` sees Quill's headings and lists.
+
+Typing, a cut or a format inside lines goes to the field op by op. Enter, a join, a line's format and a block embed
+go as the difference between the document before and after, which costs time linear in its size. A peer's change
+reaches Quill silently and Quill moves the selection through it.
+
+Opening an editor writes nothing. Quill always shows at least one line, so an empty field shows an empty paragraph
+whose marker goes out with the first edit; a paragraph's text with a line break in it, an image inside a code
+block and a container Quill cannot hold are fitted the same way, never as an answer to a peer. What Quill has no
+blot for, such as ProseMirror's horizontal rule or an image whose URL Quill's sanitizer would rewrite, is shown as a
+placeholder (`.syncom-embed` inline, `.syncom-block` for a block, with the marker's type in `data-type`) that keeps
+it as it is. Style them as you like.
+
+Undo is the database's. `commands(undo)` returns `undo()`, `redo()` and `bindings` for Quill's keyboard module, which
+take Mod-z, Mod-Shift-z and Mod-y ahead of Quill's own history. The adapter also makes Quill's history record this
+editor's edits alone (`history.userOnly`), so a toolbar that calls `quill.history.undo()` never takes a peer's text
+back. `cursors(presence)` drives the editor's quill-cursors module: register it and enable it as above, and each
+node's caret shows with the name and colour its presence state carries (`name`, `color`) or ones you pick with
+`label` and `color`.
+
+Formats of your own map through `formats`:
+
+<<< @/examples/editors-quill.mjs#formats
+
+A mark of your own keeps its Quill name unless you map it, an embed is a marker of the type you name with the
+embed's value under `key`, and a line format is an attribute of the line's textblock. `quillToSpans()` and
+`spansToQuill()` convert a Quill document and the field's spans directly.
+
 ## Two editors, two nodes
 
 Each binding sees the other's edits as deltas, whatever the order they arrive in:
@@ -102,7 +140,7 @@ Tokens are what a [presence](./presence) state carries. On the node that renders
 
 <<< @/examples/editors.mjs#presence
 
-The ProseMirror and CodeMirror adapters do this for you with `cursorPlugin()` and `cursors()`. For another
+The ProseMirror, CodeMirror and Quill adapters do this for you with `cursorPlugin()` and `cursors()`. For another
 editor, publish `selectionToTokens()` on every selection change and draw what `presenceCursors()` returns.
 
 ## Edit a whole document of blocks
@@ -134,3 +172,8 @@ undo stack into commands, and `failureReporter()` routes an adapter's own failur
 - A delta of many pieces is many ops in one transaction; keystrokes typed one after another are one op.
 - A stacking mark (`many: true`) is not a delta's; the binding leaves such marks as they are.
 - The binding touches one field. The record's other fields and its deletion are the database's as ever.
+- Quill and ProseMirror share a field through the formats both hold. A format one of them lacks, such as Quill's
+  `align` in ProseMirror or a ProseMirror node Quill has no blot for, is fitted by that editor's next edit. Bind one
+  field to one kind of editor where that matters.
+- Two editors' first edits over a field without markers each send the paragraph Quill shows, which leaves one empty
+  line more.

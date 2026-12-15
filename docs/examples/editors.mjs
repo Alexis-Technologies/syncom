@@ -189,3 +189,51 @@ assert.equal((await phone.get(doc)).code, 'setup()\nrun()\ncheck()\n');
 left.binding.stop();
 right.binding.stop();
 await mesh.close();
+
+// Quill in Node: the regions of docs/examples/editors-quill.mjs over jsdom, a stand-in for the page's DOM. Quill
+// listens on `document` as it loads, so jsdom's window is laid on the globals before Quill is imported.
+const { JSDOM } = await import('jsdom');
+const { window } = new JSDOM('<!doctype html><body><div id="editor"></div></body>', {
+  pretendToBeVisual: true,
+  url: 'https://example.test/',
+});
+for (const name of Object.getOwnPropertyNames(window)) {
+  if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value: window[name], configurable: true });
+}
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+window.ResizeObserver ??= class {
+  observe() {}
+  disconnect() {}
+};
+globalThis.ResizeObserver = window.ResizeObserver;
+const { default: Quill } = await import('quill');
+const { default: QuillCursors } = await import('quill-cursors');
+const { createQuill } = await import('@alexify/syncom/quill');
+const notes = await createDatabase({ engine: memoryEngine(), schema: { entities: { Task: {} } } });
+const { id: noteId } = await notes.Task.insert({ title: 'Release notes' });
+Quill.register('modules/cursors', QuillCursors);
+const quillBinding = createQuill(notes, noteId, 'notes', { Quill });
+const { bindings } = quillBinding.commands(
+  createUndo(notes, { trackedSources: [quillBinding.source], records: [noteId] }),
+);
+const quill = new Quill(window.document.querySelector('#editor'), {
+  modules: { keyboard: { bindings }, cursors: true },
+});
+const room = createPresence(notes);
+const quillCursors = quillBinding.cursors(room);
+await quillBinding.attach(quill).ready;
+quill.insertText(0, 'Release notes\nShip it', 'user');
+quill.formatLine(0, 1, 'header', 1, 'user');
+quill.formatLine(14, 1, 'list', 'bullet', 'user'); // the last line
+await quillBinding.binding.flush();
+assert.deepEqual(
+  (await notes.blocks(noteId, 'notes')).map((block) => block.type),
+  ['heading', 'bullet_list', 'list_item', 'paragraph'],
+);
+await notes.splice(noteId, 'notes', quillBinding.indexOf(14), 0, 'Now: '); // a peer's edit lands in Quill
+await new Promise((resolve) => setTimeout(resolve, 30));
+assert.equal(quill.getText(), 'Release notes\nNow: Ship it\n');
+quillCursors.stop();
+quillBinding.stop();
+room.destroy();
+await notes.close();

@@ -49,7 +49,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | `@alexify/syncom/branch` | forks and merges: `branch`, `merge`, `branchInfo`, `drop` | functions over a database |
 | `@alexify/syncom/order` | fractional indexes for ordering records: `between`, `spread`, `compare`, `isKey` | functions |
 | `@alexify/syncom/presence` | who is here and what they point at: a state per node, signed, relayed by a host's rooms, never logged | `createPresence(db)`; carried by `db.sync.presence()` |
-| `@alexify/syncom/editor`, `/prosemirror`, `/codemirror` | an editor bound to a text field: the generic binding and its deltas, and adapters for ProseMirror and CodeMirror 6 (their modules injected) | functions over a database |
+| `@alexify/syncom/editor`, `/prosemirror`, `/codemirror`, `/quill` | an editor bound to a text field: the generic binding and its deltas, and adapters for ProseMirror, CodeMirror 6 and Quill 2 (their modules injected) | functions over a database |
 | `@alexify/syncom/store` | a query, a record or a presence as one store: Svelte's contract and React's `useSyncExternalStore` | `toStore(source)`, `fromEvents`, `toObservable` |
 | `@alexify/syncom/inspect` | a record's anatomy, raw (`inspect`), an anonymized copy for a bug report (`anonymize`), and `indexAdvisor` | functions over a database |
 | `@alexify/syncom/memory` | `memory()`, the backend in memory, and `memoryEngine()`, the engine in memory | `createDatabase({ fsi })`, `createDatabase({ engine })` |
@@ -126,8 +126,9 @@ run over both halves.
 fails when one passes its budget or when a bare import reaches a browser bundle. A block measured alone
 carries the core modules it stands on, so the rows do not add up: in an app bundle those are counted once,
 and the script checks it (the core and every block bundled together weigh what `/all` weighs, within
-0.3 KB). The editor adapters carry the generic binding under them, and neither bundles its editor. The
-numbers below were measured on 2026-12-15; `pnpm size` prints the current ones with their budgets.
+0.3 KB). The editor adapters carry the generic binding under them, and none bundles its editor. The
+numbers below were measured on 2026-12-15 (`/quill` on 2026-12-16); `pnpm size` prints the current ones with their
+budgets.
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
@@ -155,5 +156,6 @@ numbers below were measured on 2026-12-15; `pnpm size` prints the current ones w
 | `/attachments` | 12.1 KB | `/shared` | 9.5 KB |
 | `/testing` | 10.2 KB | `/mcp` | 3.1 KB |
 | `/blobs` | 7.0 KB | `/s3` | 8.0 KB |
+| `/quill` | 11.0 KB | | |
 
 `/sqlite` and `/mongodb` are Node only and carry no browser budget (8.1 KB and 11.7 KB bundled for Node).
