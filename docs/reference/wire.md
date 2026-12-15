@@ -572,8 +572,12 @@ to be signed under the caller's key and answered with `prove` before
 anything else is taken or handed. `revoked` names the scopes the host took
 back from this node (`sync.revoke`): asked for again, they are not granted.
 
-`vector` is the caller's whole version vector; `scopes` the scopes it
-asks to be held to (`['*']` for all); `token` its registered credential,
+`vector`, both ways, is the version vector as far as the two have to do with
+each other: the global streams, those of the scopes asked for — of those
+granted, in the answer — and the caller's own streams of every scope, which is
+how a rewound node finds out (`proof`). It names no other scope. `scopes` are
+the scopes the caller asks to be held to (`['*']` for all, and the vector is
+whole then); `token` its registered credential,
 for the host's `authorize`; `schema` `{ version, hash }` or `null`; `kinds`
 the names of the kind plugins it runs.
 

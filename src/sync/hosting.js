@@ -18,7 +18,7 @@
 // hello, the push, the snapshot, the two feeds, the presence and the unit.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { opKey } = require('../vector.js');
+const { opKey, scopedVector } = require('../vector.js');
 const { notify } = require('../hooks.js');
 const { GLOBAL_SCOPE, isOpInScope } = require('../scope.js');
 const { isKeyId, isPlainObject, isStreamName, VERDICT } = require('../shape.js');
@@ -236,9 +236,10 @@ const greet = async (host, context, args, keep) => {
   // client moved between hubs keeps its cursor; a hub that cannot write
   // answers the vector as the log moved it, not its own as of its open.
   const { shared } = host;
+  const whole = (shared === null ? null : shared.vector()) ?? storage.vector;
   const answer = {
     node: storage.nodeId,
-    vector: (shared === null ? null : shared.vector()) ?? storage.vector,
+    vector: scopedVector(whole, scopes, args.node),
     epoch: shared === null ? storage.log.epoch : shared.epoch,
     version: PROTOCOL,
     schema: schemaOf(storage.schemaInfo),
@@ -406,11 +407,8 @@ const snapshot = (host) => async (context, args) => {
   }
   const cursor = args?.cursor ?? null;
   const position = host.shared !== null && cursor === null ? await positioned(host, state.node) : null;
-  const page = await host.storage.snapshot({
-    cursor,
-    limit: host.pageSize,
-    scopes: grant(args?.scopes, state.scopes),
-  });
+  const scopes = grant(args?.scopes, state.scopes);
+  const page = await host.storage.snapshot({ cursor, limit: host.pageSize, scopes });
   if (position !== null) {
     page.eventId = position;
     page.vector = host.shared.vector();
@@ -418,7 +416,10 @@ const snapshot = (host) => async (context, args) => {
   // The vector rides on the first page only: the dialer adopts it as of
   // the start, and a hub's is too large to repeat — with what proves it.
   if (cursor !== null) page.vector = undefined;
-  else page.proofs = await host.storage[SOURCE].proofsOf(page.vector);
+  else {
+    page.vector = scopedVector(page.vector, scopes);
+    page.proofs = await host.storage[SOURCE].proofsOf(page.vector);
+  }
   return streamed(host, context?.client, page, host.pageBytes);
 };
 

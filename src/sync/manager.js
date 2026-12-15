@@ -21,7 +21,7 @@
 
 const { Emitter } = require('../utils.js');
 const { packOps, unpackOps } = require('./wire.js');
-const { vectorAdvance, vectorMerge, keyScope, opKey, seqAt } = require('../vector.js');
+const { vectorAdvance, vectorMerge, scopedVector, opKey, seqAt } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
@@ -95,21 +95,6 @@ const directionOf = (node) => (DIRECTIONS.has(node.direction) ? node.direction :
 // Node registry entries are keyed by url; the file name is the url itself,
 // percent-encoded — unlike the old `<host>.json`, two peers on one host or a
 // url without a port cannot collide.
-// The part of a vector that concerns `scopes`: global keys (`origin`) and
-// the `origin@scope` keys of the scopes asked for.
-const scopedVector = (vector, scopes) => {
-  if (!scopes || scopes.includes(GLOBAL_SCOPE)) return vector;
-  const asked = new Set(scopes);
-  const out = {};
-  const keys = Object.keys(vector);
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    const scope = keyScope(key);
-    if (scope === null || asked.has(scope)) out[key] = vector[key];
-  }
-  return out;
-};
-
 // The peers a `sync(url)` pushes to: the one dialed at `url`, or every one.
 const peersAt = (peers, url) => {
   if (!url) return [...peers.values()];
@@ -1028,7 +1013,8 @@ class SyncManager extends Emitter {
     const { node, link } = peer;
     const answer = await link.call('syncom/hello', {
       node: this.#storage.nodeId,
-      vector: this.#storage.vector,
+      // What it holds of the scopes it asks for, and of its own streams: what the host proves past it (`proof`).
+      vector: scopedVector(this.#storage.vector, node.scopes, this.#storage.nodeId),
       version: PROTOCOL,
       scopes: node.scopes,
       // For `authorize(context, hello)`; a transport-level credential (a

@@ -3490,6 +3490,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A peer is told of no scope it was not granted.** `hello` answered the host's whole vector, so a client of one scope
+  learned the name of every other, who writes there and how many ops; a host that had joined a state said each of them
+  twice. The vector at `hello` and beside a snapshot holds the global streams, those of the scopes granted and the
+  caller's own; the caller's `hello` is narrowed the same way. At 4 000 scopes the answer was 646 KB, for a client of one.
 - **A word on a joined state is taken on proof.** An `advance` says that the state a node joined covers the ops of other
   nodes up to a seq, and whoever takes it drops those ops as duplicates. It was believed on its speaker's name, and said
   again by everybody who took it: one host that lied, or was restored wrong, silenced a writer at every node behind it,

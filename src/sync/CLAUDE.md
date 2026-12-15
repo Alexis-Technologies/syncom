@@ -57,6 +57,10 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   the record as it leaves it (`scopeData` in `src/commit.js`, re-read after
   validation), never of a `set`'s delta alone. `applyRemote`'s `scopes`
   option only gates `advance` adoption (the next rule).
+- **A peer is told of its own scopes alone.** The vector at `hello`, both ways, and beside a snapshot goes through
+  `scopedVector` (src/vector.js): the global streams, the scopes granted, and the caller's own streams of EVERY scope —
+  `#rewind` and `proofOf` stand on those. Whole, it named every tenant of a hub to a client of one, and was 646 KB at
+  4 000 scopes. Never answer `storage.vector` as it is.
 - **What a node joined as state is numbered by source and scope, and its word for it is its own.** `opKey`
   (src/vector.js) gives a `merge` the stream `origin@~@from@scope`: a peer is never sent its own state back nor a scope
   it does not take, and in ONE stream for them all every such op was a hole — a client of one scope behind a hub that

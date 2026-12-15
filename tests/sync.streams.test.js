@@ -397,6 +397,59 @@ describe('the word of a node that pushes', () => {
   });
 });
 
+describe('the vector a peer is told', () => {
+  const foreign = (vector, taken) =>
+    Object.keys(vector).filter((key) => keyScope(key) !== null && !taken.includes(keyScope(key)));
+
+  it('should name the scopes it was granted and no other, at hello and beside a snapshot, whatever the host holds', async (t2) => {
+    const { dial, get } = await meshOf(t2, ['A', 'B'], { A: compacting });
+    await filled(get('A'), 30, ['red', 'blue', 'green', 'grey', 'gold']);
+    await dial('B', 'A');
+    const link = new MemoryLink(get('B').sync.unit({ access: 'public' }));
+    const { vector } = await link.call('syncom/hello', { node: 'P', version: 1, scopes: ['red'] });
+    assert.ok(Object.keys(vector).some((key) => keyScope(key) === 'red'));
+    assert.deepStrictEqual(foreign(vector, ['red']), []);
+    const page = await link.call('syncom/snapshot', { cursor: null, scopes: ['red'] });
+    assert.deepStrictEqual(foreign(page.vector, ['red']), []);
+    // Nor a word it reads in the feed.
+    await dial('A', 'B', { scopes: ['red'], direction: 'pull' });
+    const words = get('B')
+      .log.since()
+      .filter(({ op }) => op.type === 'advance');
+    for (const { op } of words) assert.deepStrictEqual(foreign(op.vector, [op.scope ?? '*']), []);
+  });
+
+  it('should say nothing to a host of the scopes its node does not ask that host for', async (t2) => {
+    const heard = [];
+    const unit = { access: 'public', authorize: (context, hello) => heard.push(hello.vector) > 0 };
+    const { dial, get } = await meshOf(t2, ['A', 'P'], {}, { unit });
+    await filled(get('P'), 6, ['red', 'blue']);
+    await dial('P', 'A', { scopes: ['red'] });
+    const own = get('P').nodeId;
+    assert.deepStrictEqual(Object.keys(heard.at(-1)).sort(), [`${own}@blue`, `${own}@red`], 'its own streams, whole');
+    await get('P').applyRemote([
+      { origin: 'Z', seq: 1, ts: Date.now(), type: 'write', id: 'z1', scope: 'blue', data: { team: 'blue' } },
+    ]);
+    await get('P').sync.enableNode('mem://A', false);
+    await get('P').sync.enableNode('mem://A', true);
+    await waitUntil(() => heard.length > 1);
+    assert.deepStrictEqual(foreign(heard.at(-1), ['red']), [`${own}@blue`]);
+  });
+
+  it('should still tell a node what the host holds of its own streams in a scope it asks for no more', async (t2) => {
+    const engine = memoryEngine();
+    const { get, dial } = await meshOf(t2, ['A', 'P'], { P: { engine } });
+    await filled(get('P'), 4, ['red', 'blue']);
+    await dial('P', 'A', { scopes: ['red', 'blue'] });
+    const { vector } = await new MemoryLink(get('A').sync.unit({ access: 'public' })).call('syncom/hello', {
+      node: get('P').nodeId,
+      version: 1,
+      scopes: ['red'],
+    });
+    assert.strictEqual(vector[`${get('P').nodeId}@blue`], 2);
+  });
+});
+
 describe('a gap in a feed', () => {
   it('should be told as an error, once a stream, with what is held and what came', async (t2) => {
     const { errors, dial, get } = await meshOf(t2, ['H', 'C']);

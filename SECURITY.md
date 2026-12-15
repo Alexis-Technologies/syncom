@@ -91,7 +91,9 @@ These are the areas where a report matters most, roughly in order:
   or to pass a stripped op as signed under `'require'`; a relay that
   withholds an op or scrubs its payload is not (delivery is not proved). In
   scope too: a way for a peer to
-  write or read outside its scopes, to make another node apply an op twice
+  write or read outside its scopes, to learn of a scope it was not granted —
+  its name, who writes in it, how much — from a `hello`, a snapshot or a feed,
+  to make another node apply an op twice
   with a different result (idempotence), to move another node's vector
   through a `merge`/`advance` op — past what a stream's origin signed, under
   `'require'`, whoever the peer is — to move another node's clock past

@@ -259,7 +259,9 @@ const ENTRIES = [
   // measured, 307 B of it). 83.1, raised by measure.
   // 85.15 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go of
   // kept (src/proofs.js) (2026-12-15) (85.119 KB measured, 2106 B of it). 85.15, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.15 },
+  // 85.2 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (85.188 KB
+  // measured, 70 B of it). 85.2, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.2 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -808,7 +810,9 @@ const ENTRIES = [
   // measured, 645 B of it). 209.4, raised by measure.
   // 211.65 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
   // of kept (src/proofs.js) (2026-12-15) (211.618 KB measured, 2310 B of it). 211.65, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 211.65 },
+  // 211.7 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (211.667
+  // KB measured, 50 B of it). 211.7, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 211.7 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1179,7 +1183,9 @@ const ENTRIES = [
   // measured, 540 B of it). 50.3, raised by measure.
   // 50.35 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go of
   // kept (src/proofs.js) (2026-12-15) (50.324 KB measured, 33 B of it). 50.35, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.35 },
+  // 50.4 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (50.388 KB
+  // measured, 65 B of it). 50.4, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.4 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1309,7 +1315,9 @@ const ENTRIES = [
     // measured, 282 B of it). 43.65, raised by measure.
     // 44.9 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
     // of kept (src/proofs.js) (2026-12-15) (44.874 KB measured, 1287 B of it). 44.9, raised by measure.
-    budget: 44.9,
+    // 44.95 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (44.936
+    // KB measured, 63 B of it). 44.95, raised by measure.
+    budget: 44.95,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

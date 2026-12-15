@@ -130,6 +130,23 @@ const keyScope = (key) => {
   return last === -1 ? null : rest.slice(last + 1);
 };
 
+// The part of a vector that a peer of `scopes` is told, or tells: the global streams, those of its scopes, and — of every
+// scope — those of `node`, whose own they are: what a host holds of them past the node's own log is what a rewound node
+// finds itself out by. Whole where the scopes are every one (null, or `'*'` among them). A hello answered the host's
+// whole once: every other tenant's scopes by name, who writes in them and how much, to a client of one.
+const scopedVector = (vector, scopes, node = null) => {
+  if (!scopes || scopes.includes('*')) return vector;
+  const asked = new Set(scopes);
+  const out = {};
+  const keys = Object.keys(vector);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const scope = keyScope(key);
+    if (scope === null || asked.has(scope) || (node !== null && key.startsWith(`${node}@`))) out[key] = vector[key];
+  }
+  return out;
+};
+
 // The seq a vector holds for a stream, by its own keys alone: a peer's origin `constructor` or `toString` once read
 // the prototype's function there, and that stream never applied.
 const seqAt = (vector, key) => (Object.hasOwn(vector, key) ? vector[key] : 0);
@@ -187,6 +204,7 @@ module.exports = {
   isBootstrapOp,
   opKey,
   keyScope,
+  scopedVector,
   seqAt,
   hasInVector,
   isNextInVector,
