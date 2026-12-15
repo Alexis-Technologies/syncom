@@ -17,7 +17,7 @@ const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
-const { isPlainObject, asJson, isRecordId, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
+const { isPlainObject, asJson, isRecordId, isStreamName, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
 const { isUnder } = require('./paths.js');
 const { isNewer, heldOver } = require('./hold.js');
 const { ArgumentError } = require('./argument-errors.js');
@@ -173,7 +173,10 @@ const mergeOne = async (batch, record) => {
     if (otel.enabled) otel.recordCommit('merge', 'noop', now() - startedMs, 'queue');
     return;
   }
-  op.seq = ++batch.seq;
+  // Numbered within its stream: by the source and the record's scope (src/vector.js opKey).
+  const key = opKey(op);
+  op.seq = (batch.seqs.get(key) ?? core.log.seqOf(key)) + 1;
+  batch.seqs.set(key, op.seq);
   batch.ops.push(op);
   if (isHeld) {
     batch.states.set(id, entry);
@@ -192,6 +195,12 @@ const mergeOne = async (batch, record) => {
   batch.pending.push({ ctx: context, op, startedMs, changes, isAhead });
 };
 
+// The node a state is joined from names the stream of the ops made of it: an op of any other would be malformed
+// at every peer.
+const checkSource = (from) => {
+  if (from && !isStreamName(from)) throw new ArgumentError('mergeSnapshot(), adoptVector(): from is a node id');
+};
+
 /**
  * The bootstrap write path: a snapshot page as merge ops of this node's
  * own, under one turn of the mutation queue — one log append, one chain
@@ -199,12 +208,13 @@ const mergeOne = async (batch, record) => {
  * local write.
  */
 const mergeBatch = async (core, records, via, from) => {
+  checkSource(from);
   const batch = {
     core,
     via,
     from,
     horizon: Date.now() + core.maxSkew,
-    seq: core.log.seqOf(opKey({ origin: core.nodeId, type: 'merge' })),
+    seqs: new Map(),
     ops: [],
     touched: new Map(),
     deltas: new Map(),
@@ -302,6 +312,7 @@ const isOwnKey = (core, key) => key === core.nodeId || key.startsWith(`${core.no
  * without one names no predecessor.
  */
 const adopt = async (core, vector, { via = null, from = null, own = false, proofs = null } = {}) => {
+  checkSource(from);
   const known = core.log.vector;
   const news = {};
   // A peer's vector: own keys alone, read as values.

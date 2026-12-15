@@ -5,8 +5,7 @@
 // branch merge makes (src/branch/branch.js), in one place. Ops of the receiver's
 // own origin, and the merges made from its snapshot, are left out: it has
 // those by definition. `first` is the first seq this log retains of each of
-// the sender's own streams (the bootstrap stream apart — it holds holes by
-// design): a receiver behind one of them cannot be caught up from here. A
+// the sender's own streams: a receiver behind one of them cannot be caught up from here. A
 // push vouches for the sender's own streams alone — a third node's reach
 // the host another way; a branch merge has no other way, so it asks for
 // every stream (`allStreams`) and joins as state when one is out of reach.
@@ -31,16 +30,9 @@ const outbound = (log, { exclude, vector, scopes = null, own, allStreams = false
     const from = entry[2];
     const lead = list[from].op;
     if (lead.origin === exclude) continue;
-    // A stream other than the bootstrap one is of one scope: its first op's.
-    const isBoot = isBootstrapOp(lead);
-    if (!isBoot && !isOpInScope(lead, scopes)) continue;
-    if (!isBoot && (allStreams || lead.origin === own)) {
-      for (let i = from; i < list.length; i++) {
-        if (list[i].op.from === exclude) continue;
-        first[key] = list[i].op.seq;
-        break;
-      }
-    }
+    // A stream is of one scope, and one of a joined state of one source (src/vector.js opKey): the first op says both.
+    if (!isOpInScope(lead, scopes) || (isBootstrapOp(lead) && lead.from === exclude)) continue;
+    if (allStreams || lead.origin === own) first[key] = lead.seq;
     const held = Object.hasOwn(vector, key) && Number.isSafeInteger(vector[key]) ? vector[key] : 0;
     let low = from;
     let high = list.length;
@@ -49,11 +41,7 @@ const outbound = (log, { exclude, vector, scopes = null, own, allStreams = false
       if (list[mid].op.seq <= held) low = mid + 1;
       else high = mid;
     }
-    for (let i = low; i < list.length; i++) {
-      const { op } = list[i];
-      if (op.from === exclude || (isBoot && !isOpInScope(op, scopes))) continue;
-      picked.push(list[i]);
-    }
+    for (let i = low; i < list.length; i++) picked.push(list[i]);
   }
   // In log order, as the log holds them.
   picked.sort((a, b) => a.seq - b.seq);

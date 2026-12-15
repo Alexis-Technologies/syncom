@@ -895,6 +895,7 @@ describe('Storage telemetry', () => {
       forged: 1,
       outOfScope: 0,
       equivocations: 0,
+      gapped: { peer: { held: 1, offered: 3 } },
     });
     const [span] = named('syncom.apply');
     assert.strictEqual(span.attributes['syncom.ops.count'], 6);

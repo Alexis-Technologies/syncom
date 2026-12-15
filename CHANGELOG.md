@@ -57,6 +57,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **The ops of a joined state run in a stream per source and scope.** A `merge` and an `advance` are of
+  `origin@~@from` — `origin@~@from@scope` for a record's scope — where they all shared `origin@~`; `from` is a stream
+  name, or the op is malformed. A vector of a node that joined a scoped host has a key a scope. A development
+  database of an earlier build that joined a state numbers those ops the old way: it is deleted, not migrated. `applyRemote()` answers
+  `gapped` beside `gaps`, and a push's answer too.
 - **`ahead: 'hold'` holds whatever carries data of a newer version, and loses none of it.** A bootstrap applied a newer
   host's records at once, and so did the `merge` a relay had made of one: only an op that said its version was held. Now
   a snapshot's record, a relayed `merge` and an imported dump's record are held by the version of the record. What is
@@ -199,6 +204,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`unit({ relays })`: whose word a host takes from a push.** A node that reads one host and pushes to another hands
+  over the state it joined, and the writes that follow are a gap there, since a pusher's word on what a state covers
+  is never taken. A host names its own servers in `relays` (with `prove: true`) and takes theirs.
+- **`ALX_ERR_GAP`.** Ops past what their receiver holds of a stream are told as a sync `error`, once a stream and a
+  hello: they were a line of the log (`sync.gaps`, `sync.push.gaps`), and on a hub reading its topic nothing at all —
+  there it is `ALX_ERR_SHARED_LOG_FAILED` `gap` (`shared.gaps`). Budgets, by measure, of this and the streams of a
+  joined state: the core 82.4 → 82.8 KB (82.763 measured, 397 B of it), `/all` 207.5 → 208.75 (208.732, 1 283 B),
+  `/sync` 48.85 → 49.8 (49.765, 944 B), `/versions` 43.2 → 43.35 (43.342, 168 B), `/text` 45.1 → 45.2 (45.160, 85 B),
+  `/tree` 9.05 → 9.1 (9.069, 76 B), `/cleanup` 3.55 → 3.65 (3.637, 94 B), `/presence` 4.8 → 4.85 (4.812, 19 B),
+  `/signing` 7.2 → 7.25 (7.210, 18 B).
 - **A dump's attachments have their bytes: `exportBlobs()` and `importJSON({ blobs })`.** A dump holds an attachment's
   entry alone, and a database restored from one listed files it could not read (`ALX_ERR_BLOB_NOT_FOUND`), with no word
   of it. `exportBlobs(db, dump, { skip })` hands out the bytes the dump's live records name, a blob at a time — each
@@ -2251,6 +2266,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What a node joined as state reaches every node behind it, and so does what comes after.** A node that had
+  bootstrapped, or had a dump merged into it, handed its peers one numbered stream with holes in it — another scope's
+  records, a peer's own state — and a peer took a hole for a loss and refused the rest: a client of one scope behind
+  such a hub got 1 record of 3, or none. And the word that a state covers its source's ops was taken by the next node
+  alone: two nodes from a bootstrap, on the second hub of a shared log and for a client that joined that hub's
+  snapshot, every later write of the source was dropped for good. The streams are apart, each node gives its own word
+  to whoever reads it, the hubs of a log take each other's, and a hub's snapshot carries it in its vector.
 - **A branch has the bytes of its attachments, and a merge carries them.** `branch()` joined the records alone: the
   draft listed files it could not read (`ALX_ERR_BLOB_NOT_FOUND`), and a merge back left the parent naming the draft's
   files with no bytes, in silence. The bytes are copied with the records — at the present, at a tag, at a version —

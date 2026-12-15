@@ -98,20 +98,36 @@ const vectorMerge = (a, b) => {
 // out: `origin` for the global scope, `origin@scope` otherwise.
 const vectorKey = (origin, scope) => (scope && scope !== '*' ? `${origin}@${scope}` : origin);
 
-// Ops born from joining a snapshot (`merge`, `advance`) run in a stream of
-// their own: they never travel back to the node the snapshot came from, and
-// a stream that node never sees must not be one whose holes it would count.
-const BOOT_SCOPE = '~';
+// Ops born from joining a state (`merge`, `advance`) run in streams of their
+// own, one per SOURCE and scope: `origin@~@from`, `origin@~@from@scope` (no
+// name where nobody says the source: `origin@~`, `origin@~@@scope`). They
+// never travel back to the node the state came from, and a peer is sent the
+// scopes it takes alone: in one stream for them all, what a peer was not sent
+// was a hole in what it was, and everything behind it was refused as a gap —
+// a client of one scope behind a hub that had bootstrapped, or had a dump
+// merged into it, was left with next to nothing. A name holds no `@`
+// (src/shape.js isStreamName, a boot op's `from` too), so no two streams
+// spell one key.
+const BOOT = '~';
 const isBootstrapOp = (op) => op.type === 'merge' || op.type === 'advance';
-const opKey = (op) => vectorKey(op.origin, isBootstrapOp(op) ? BOOT_SCOPE : op.scope);
+const opKey = (op) => {
+  if (!isBootstrapOp(op)) return vectorKey(op.origin, op.scope);
+  const { origin, from, scope } = op;
+  const isScoped = scope !== undefined && scope !== null && scope !== '*';
+  if (!isScoped) return from ? `${origin}@${BOOT}@${from}` : `${origin}@${BOOT}`;
+  return `${origin}@${BOOT}@${from ?? ''}@${scope}`;
+};
 
-// The scope a vector key belongs to: null for the global scope and for the
-// bootstrap stream, which every subscriber takes.
+// The scope a vector key belongs to: null for the global scope — and for a
+// joined state's ops of it, its `advance` among them, which every subscriber takes.
 const keyScope = (key) => {
   const at = key.indexOf('@');
   if (at === -1) return null;
-  const scope = key.slice(at + 1);
-  return scope === BOOT_SCOPE ? null : scope;
+  const rest = key.slice(at + 1);
+  if (rest === BOOT) return null;
+  if (!rest.startsWith(`${BOOT}@`)) return rest;
+  const last = rest.indexOf('@', BOOT.length + 1);
+  return last === -1 ? null : rest.slice(last + 1);
 };
 
 // The seq a vector holds for a stream, by its own keys alone: a peer's origin `constructor` or `toString` once read

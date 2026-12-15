@@ -56,9 +56,23 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   would hand the write to every peer of the declared scope. A local op takes the scope of
   the record as it leaves it (`scopeData` in `src/commit.js`, re-read after
   validation), never of a `set`'s delta alone. `applyRemote`'s `scopes`
-  option only gates `advance` adoption, and adoption needs
-  `adoptFrom === op.origin` — the host a feed is read from. Never adopt on the
-  push path.
+  option only gates `advance` adoption (the next rule).
+- **What a node joined as state is numbered by source and scope, and its word for it is its own.** `opKey`
+  (src/vector.js) gives a `merge` the stream `origin@~@from@scope`: a peer is never sent its own state back nor a scope
+  it does not take, and in ONE stream for them all every such op was a hole — a client of one scope behind a hub that
+  had bootstrapped, or had a dump merged into it, refused what followed as gaps and was left with next to nothing. So a
+  stream is withheld whole or sent whole (`outbound`); never filter ops INSIDE one. The `advance` grants only where
+  `op.origin === adoptFrom` (never loosen it: a peer whose word moved a vector could have any node's later ops dropped
+  as duplicates), and `vouch` (src/apply.js) says it again as this node's own, of what it took, RIGHT BEHIND the
+  host's in the log — the source's next op may be the next of the same page. Relayed as it came it said nothing to the
+  node after, and two nodes from a bootstrap every later op was lost. `adoptFrom` is the host a feed is read from; over
+  a shared log the hub that appended the entry (`#apply`, a page's `by`: the hubs are one host between them, and
+  `#relayed`, a snapshot's vector, moves with a hub's own word); on a push only a session the unit names in `relays`
+  and that proved its key (`isRelay`; an inbox entry's `relay` carries it to the writer).
+- **A gap is an `error`, never a log line.** Its ops are gone for the receiver — the cursor moves on — so `#gapped`
+  tells `ALX_ERR_GAP` once a stream and a hello: the dialer of its feed, and of a push only for a stream this log
+  cannot give the host the next op of (`#beyond`; the rest the next push by the vector carries). A hub tells its
+  topic's (`ALX_ERR_SHARED_LOG_FAILED` `gap`).
 - **`via` is a descriptor, never the link.** `peer.ref` (`{ url, node }`,
   `node` filled by hello) is what `change`, `apply` and the apply hooks get
   on the dialing side; the host's is `state.ref` (`url` null). `#fanOut`

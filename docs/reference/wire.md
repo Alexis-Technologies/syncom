@@ -27,7 +27,7 @@ Every write is one op, a plain JSON object:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `origin` | string | The node that made it — its Ed25519 public key (43 base64url characters, canonical last character; a point of small order or a y past the prime is no key — no one holds its private half — and an op signed under one is forged) when the node signs, else its `getId()` id; a stream name: 1 to 128 characters, no `@`, no control character |
-| `seq` | integer ≥ 1 | Its sequence number on that origin, per scope: the vector key is `origin@scope` (`origin` alone for the global scope `*`), and the ops born of a snapshot run in `origin@~` |
+| `seq` | integer ≥ 1 | Its sequence number on that origin, per scope: the vector key is `origin@scope` (`origin` alone for the global scope `*`), and the ops born of a joined state (`merge`, `advance`) run in streams of their own, one per source and scope: `origin@~@from`, `origin@~@from@scope` (`origin@~` and `origin@~@@scope` where no source is named) |
 | `ts` | integer ≥ 1 | `Date.now()` when made, never below a stamp the node had seen |
 | `type` | string | One of the sixteen below |
 | `id` | string | The record, `[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}` — a file name on three platforms; every type but `advance` has one |
@@ -37,7 +37,7 @@ Every write is one op, a plain JSON object:
 | `key` | string | A field op's field — a name, or a path of names joined by `/` (at most 16 segments, 512 characters) |
 | `value` | any | A field op's argument, by type |
 | `vector` | object | An `advance`'s version vector |
-| `from` | string | The node whose snapshot a `merge`/`advance` joined — a claim, carried as is |
+| `from` | string | The node whose state a `merge`/`advance` joined — a claim, and a stream name: it is part of the op's stream |
 | `v` | integer ≥ 1 | The writer's schema version; absent without a schema and on `merge`/`advance`. On a `write` and a `version` it is the version the record is of from the op's stamp on |
 | `actor` | string | Who made it, as the writer claims — signed, never verified |
 | `sig` | string | 86 base64url characters: the Ed25519 signature of the [header](#what-a-signature-covers) |
@@ -276,8 +276,8 @@ digest. A signed op's header carries the digest, so its fingerprint covers
 the payload too; an unsigned op's covers the header alone — its stamp, seq,
 type and record — so two unsigned ops that differ in payload alone are one
 op to it. Every op names the fingerprint of the op before it in its
-**stream** (`origin`, `origin@scope`, or `origin@~` for the `merge` and
-`advance` ops a bootstrap makes) as `prev` — the `set`'s `prev` is the
+**stream** (`origin`, `origin@scope`, or `origin@~@from…` for the `merge` and
+`advance` ops a joined state makes) as `prev` — the `set`'s `prev` is the
 `write`'s fingerprint, `SmNVKTkH…` — so a fingerprint covers the whole
 stream up to its op: a hash chain per stream, under the signature. A
 stream's first op names none, and so does an op whose writer holds no op
@@ -581,7 +581,7 @@ its open.
 
 `proof` is there only when the caller's node id is a signing key and the
 host's `vector` holds more of one of the caller's own streams (`node`,
-`node@scope`, `node@~`) than the caller's `vector` says — a directory
+`node@scope`, `node@~@from…`) than the caller's `vector` says — a directory
 restored from an older copy. It is the newest op of each such stream the
 host's log still retains, packed in the [twenty slots](#packed-the-twenty-slots):
 the caller's own op at the seq the host claims, signed by the caller's key.
@@ -625,7 +625,7 @@ that answers 428 to five fresh hellos in a row is reported once as
 
 ```
 → { ops: [packed…] }
-← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused }
+← { vector, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations, refused, gapped }
 ```
 
 `refused` names the ops the host refused and took — `{ origin, seq, scope,
@@ -968,7 +968,7 @@ until the next handshake asks again); a host whose `hello.kinds` lack one of
 the dialer's kinds is refused (`ALX_ERR_KINDS_MISMATCH`, the peer `terminal`), since
 its pages would lack those fields. The dialer pages from `cursor: null` and
 joins each page as one batch — one log append, one chain block, every
-record a `merge` op of its own in its `@~` stream — adopts the host's
+record a `merge` op of its own, in the `@~` stream of that host and the record's scope — adopts the host's
 `vector` as of the first page (its own streams' keys left out), and
 subscribes again from that page's `eventId`; whatever landed while it paged
 replays and folds in as a no-op. A record the dialer keeps sealed is left as
@@ -982,10 +982,22 @@ not move on (`'cursor'`) stops the bootstrap with `ALX_ERR_BAD_PAGE`; a streamed
 `ALX_ERR_STREAMS_UNSUPPORTED`. The joined state enters the dialer's own log as
 `merge` and `advance` ops, so a third node resuming from the dialer gets it
 too — bootstrap is transitive — and those ops never travel back to the node
-the snapshot came from. An `advance` moves a node's vector only when it is
-the feed host's own op, read from that host's subscription; pushed by a
-peer, or relayed from another log, it is logged and relayed but grants
-nothing.
+the snapshot came from. They are numbered by source and scope, so a peer
+that is sent neither its own state back nor the scopes it does not take sees
+no hole in what it is sent.
+
+An `advance` is its origin's word that the state it joined covers the streams
+its `vector` names. It moves a node's vector only when it is the feed host's
+own op, read from that host's subscription, and for the scopes read there. A
+node that takes it says it again: an `advance` of its own, `from` that host,
+of what it took and no more, right behind the host's in its log — so whoever
+reads this node has it from the one node it reads, however long the chain. A
+word relayed as it came, or pushed, is logged and relayed and grants nothing:
+it would let any peer have a third node's later ops dropped as duplicates.
+Two hosts stand in for the one a node reads. Over a [shared log](#the-shared-log)
+the hubs take each other's word, and a feed page names the hub that appended
+it (`by`), whose word its reader takes as its host's. And a host may name the
+nodes whose word it takes from a push (`unit({ relays })`), their keys proved.
 
 ### `changes`
 
@@ -1006,7 +1018,7 @@ read yet), and again after every page with ops: the dialer's `caughtUp`.
 feed when the cursor cannot be resumed — another epoch, or compacted past
 it — and the dialer pages `snapshot` instead. Over a [shared log](#the-shared-log)
 the position is the log's entry id, one page per entry (its ops narrowed to
-the scopes, less the subscriber's own, which make no page but are followed by
+the scopes, with `by`, the node id of the hub that appended it where that is another, less the subscriber's own, which make no page but are followed by
 an idle page at the next lull; an empty page at least every 64
 entries passed), a subscription with no cursor is told to bootstrap, and a
 position the log no longer has — another log's, trimmed past — ends the
@@ -1210,7 +1222,7 @@ What the hubs of a mesh append to one log (`sync.sharedLog`,
 one JSON text, its headers one string:
 
 ```
-value    { "v": 1, "node": "<the appender's node id>", "ops": [packed…], "scopes"?: ["…"] }
+value    { "v": 1, "node": "<the appender's node id>", "ops": [packed…], "scopes"?: ["…"], "relay"?: true }
          { "v": 1, "node": "<the appender's node id>", "mark": true }
 headers  { "by": "<the appender's token, one per process>" }
 ```
@@ -1218,7 +1230,8 @@ headers  { "by": "<the appender's token, one per process>" }
 `ops` are the [twenty slots](#packed-the-twenty-slots), at most the
 appender's `pageSize` (500) an entry, in the order the appender accepted
 them; `scopes` rides on an inbox entry alone — the scopes the forwarding
-hub granted the client, what the landing hub bounds the ops to. A `mark`
+hub granted the client, what the landing hub bounds the ops to — and so does
+`relay`, of a client the forwarding hub's unit names in `relays`. A `mark`
 positions a snapshot: the id its append answered is the first page's
 `eventId`. `{ v: 1, node, revoke: { node, scopes } }` is a revocation for
 every hub to fold (`sync.revoke`). `{ v: 1, node, dropped: [[key, seq]…], inbox }` names what a

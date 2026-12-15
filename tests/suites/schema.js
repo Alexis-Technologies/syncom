@@ -1605,10 +1605,8 @@ const runSchemaTests = (assert, createStorage) => {
       const c = mesh.get('C');
       assert.deepStrictEqual(await readsOf(c, ids), none(6));
       assert.deepStrictEqual([...new Set(c.log.held().map((entry) => entry.op.type))], ['merge']);
-      // Not settled: an `advance` grants nothing two nodes away, so D's vector names A never; the records come.
       const d = mesh.get('D');
-      await d.sync.addNode({ url: 'mem://C' });
-      await waitUntil(() => ids.every((id) => d.hasRecord(id)));
+      await dial(mesh, 'D', 'C');
       assert.deepStrictEqual(await readsOf(d, ids), all(6), 'by the feed of a node that holds it');
     });
 

@@ -51,5 +51,5 @@ src/testing/mesh.js       createMesh(names, edges, { createStorage, link, sync, 
 - **Quiet is vectors AND nothing in flight, three polls in a row.** A peer's page moves the vector at the log append
   and lands its records after, inside the same `applyRemote`; `settle()` waits for every queue empty, every peer's
   `pending` zero and no peer `bootstrapping` as well (a bootstrap adopts the vector before it saves the cursor and
-  tells `bootstrap`), and ignores `@~` keys (a bootstrap stream never reaches the node it came from). A
+  tells `bootstrap`), and ignores `@~` keys (a joined state's streams never reach the node it came from). A
   timeout of `settle()` or `waitUntil()` is a plain `Error`: a test's failure, not a condition a program handles.

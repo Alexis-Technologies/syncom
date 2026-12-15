@@ -824,6 +824,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_BAD_SIGNATURE'
   | 'ALX_ERR_UNSIGNED'
   | 'ALX_ERR_EQUIVOCATION'
+  | 'ALX_ERR_GAP'
   | 'ALX_ERR_BAD_ENVELOPE'
   | 'ALX_ERR_BLOCK_NOT_FOUND'
   | 'ALX_ERR_NOT_CONTRACT'
@@ -2395,6 +2396,8 @@ export interface ApplyRemoteResult {
   equivocations: number;
   /** Ops a host's `authorizeWrite` refused — scrubbed and skipped here, named for the pusher with the record as it is; there only when something was. */
   refused?: Array<{ origin: string; seq: number; scope: string | null; id: string; current: RecordData | null }>;
+  /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
+  gapped?: Record<string, { held: number; offered: number }>;
 }
 
 /** The events a Database emits; listeners are contained. */

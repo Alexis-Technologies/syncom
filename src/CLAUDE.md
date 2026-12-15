@@ -330,8 +330,8 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   refusal carries `detail` (`pending`/`run`/`field`/`cuts`/`marks`/`moves`/`counter`/`paths`), `count`
   and `max`.
 - **Ops from one origin apply in seq order; seqs run per origin AND scope**
-  (`origin@scope` vector keys), and ops born from a snapshot (`merge`,
-  `advance`) run in their own `origin@~` stream. `applyRemote` skips
+  (`origin@scope` vector keys), and ops born from a joined state (`merge`,
+  `advance`) by source AND scope (`origin@~@from@scope`, src/sync/CLAUDE.md). `applyRemote` skips
   duplicates and gaps; resume from the last event id fills the gaps.
 - **Log first, then data — and the queue is free at the append.** `OpLog.append`
   reserves the seqs and moves the vector AT ONCE (synchronously; the next op

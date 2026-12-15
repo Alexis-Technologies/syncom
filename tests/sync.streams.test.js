@@ -1,0 +1,327 @@
+'use strict';
+
+// What a node joined as state — a bootstrap's, a dump's — on its way to the
+// nodes behind it (src/vector.js `opKey`, src/apply.js `vouch`): its merges
+// numbered by the source and the scope they are of, so what a peer is not
+// sent is no hole in what it is; the word that a state covers a stream taken
+// from the host a node reads alone, and said again as its own for whoever
+// reads it. A gap that comes all the same is an `error`, never a log line.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const syncom = require('../src/all/all.js');
+const { memoryEngine } = require('../src/memory/memory.js');
+const { exportJSON, importJSON } = require('../src/dump/dump.js');
+const { opKey, keyScope } = require('../src/vector.js');
+const { packOps } = require('../src/sync/wire.js');
+const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
+const { MemoryLink } = require('./utils/memory-link.js');
+const { createMemorySharedLog } = require('./utils/shared-log.js');
+const { INVALID_ARGUMENT } = require('./utils/errors.js');
+
+const scope = (id, data) => data.team ?? '*';
+// A log that keeps next to nothing: who was never here bootstraps.
+const compacting = { sync: { log: { rollAfter: 1 }, retention: { ops: 2 }, scope } };
+const createStorage = async (t2, name, options = {}) => {
+  const storage = await syncom.createDatabase({
+    engine: memoryEngine(),
+    path: name,
+    logger: false,
+    defer: 0,
+    ...options,
+    sync: { scope, ...options.sync },
+  });
+  t2.after(() => storage.close().catch(() => {}));
+  return storage;
+};
+const meshOf = async (t2, names, nodes = {}, options = {}) => {
+  const mesh = await createMesh(t2, names, [], createStorage, { nodes, ...options });
+  const errors = [];
+  for (const name of names) {
+    mesh.get(name).sync.on('error', (error) => errors.push([name, error.code, error]));
+  }
+  const dial = async (from, to, extra = {}) => {
+    await mesh.get(from).sync.addNode({ url: `mem://${to}`, ...extra });
+    await mesh.get(from).sync.awaitInSync({ signal: AbortSignal.timeout(5000) });
+  };
+  return { mesh, errors, dial, get: (name) => mesh.get(name) };
+};
+const filled = async (db, count, teams = [undefined]) => {
+  const ids = [];
+  for (let i = 0; i < count; i++) {
+    const team = teams[i % teams.length];
+    ids.push(await db.insert(team === undefined ? { n: i } : { n: i, team }));
+  }
+  return ids;
+};
+const hasAll = (db, ids) => ids.every((id) => db.hasRecord(id));
+const reaches = (db, id) => waitUntil(() => db.hasRecord(id));
+
+describe('the stream of an op born of a snapshot', () => {
+  it('should be its origin’s, by the source and the scope, and say its scope', () => {
+    const key = (type, extra = {}) => opKey({ origin: 'B', seq: 1, type, ...extra });
+    assert.strictEqual(key('merge', { from: 'A' }), 'B@~@A');
+    assert.strictEqual(key('advance', { from: 'A' }), 'B@~@A');
+    assert.strictEqual(key('merge', { from: 'A', scope: 'red' }), 'B@~@A@red');
+    assert.strictEqual(key('merge'), 'B@~');
+    assert.strictEqual(key('merge', { scope: 'red' }), 'B@~@@red');
+    assert.strictEqual(key('set', { scope: 'red', from: 'A' }), 'B@red', 'any other op by its scope alone');
+    for (const [name, expected] of [
+      ['B', null],
+      ['B@red', 'red'],
+      ['B@~', null],
+      ['B@~@A', null],
+      ['B@~@A@red', 'red'],
+      ['B@~@@red', 'red'],
+    ]) {
+      assert.strictEqual(keyScope(name), expected, name);
+    }
+  });
+
+  it('should refuse a merge whose source is no node id: it would name another stream', async (t2) => {
+    const db = await createStorage(t2, 'W');
+    for (const from of ['A@red', '', 7]) {
+      const op = { origin: 'B', seq: 1, ts: Date.now(), type: 'advance', from, vector: {} };
+      assert.strictEqual((await db.applyRemote([op])).malformed, 1, JSON.stringify(from));
+    }
+  });
+});
+
+describe('a joined state on its way to the nodes behind', () => {
+  it('should reach every node of a chain, and what its source writes after', async (t2) => {
+    const { errors, dial, get } = await meshOf(t2, ['A', 'B', 'C', 'D', 'E'], { A: compacting });
+    const ids = await filled(get('A'), 6);
+    assert.ok(get('A').log.floor > 1);
+    await dial('B', 'A');
+    await dial('C', 'B');
+    await dial('D', 'C');
+    await dial('E', 'D');
+    const late = await get('A').insert({ n: 'late' });
+    for (const name of ['B', 'C', 'D', 'E']) {
+      await reaches(get(name), late);
+      assert.ok(hasAll(get(name), ids), name);
+      assert.strictEqual(get(name).vector[get('A').nodeId], 7, `${name} counts every op of A`);
+    }
+    await settle(['A', 'B', 'C', 'D', 'E'].map(get));
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should take the word and the ops behind it in one page, in their order', async (t2) => {
+    const { errors, dial, get } = await meshOf(t2, ['A', 'B', 'C', 'D'], { A: compacting });
+    await filled(get('A'), 6);
+    await dial('B', 'A');
+    // Written before C ever reads B: B's advance and A's next ops come to C, and then to D, in one page.
+    const late = await filled(get('A'), 3);
+    await reaches(get('B'), late[2]);
+    await dial('C', 'B');
+    await dial('D', 'C');
+    for (const name of ['C', 'D']) assert.ok(hasAll(get(name), late), name);
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should reach a client of one scope whole, and nothing of another', async (t2) => {
+    const { errors, dial, get } = await meshOf(t2, ['A', 'B', 'C', 'D'], { A: compacting });
+    const ids = await filled(get('A'), 12, ['blue', 'red', 'green']);
+    const red = ids.filter((id, i) => i % 3 === 1);
+    await dial('B', 'A');
+    await dial('C', 'B', { scopes: ['red'] });
+    await dial('D', 'C', { scopes: ['red'] });
+    const late = await get('A').insert({ n: 'late', team: 'red' });
+    for (const name of ['C', 'D']) {
+      await reaches(get(name), late);
+      assert.deepStrictEqual((await get(name).list()).sort(), [...red, late].sort(), name);
+      const held = Object.keys(get(name).vector).filter((key) => keyScope(key) !== null);
+      assert.ok(
+        held.every((key) => keyScope(key) === 'red'),
+        'no word on a scope it does not read',
+      );
+    }
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should reach the scoped clients of a hub a dump was merged into', async (t2) => {
+    const { errors, dial, get } = await meshOf(t2, ['A', 'H', 'P']);
+    const ids = await filled(get('A'), 9, ['blue', 'red', 'green']);
+    await dial('P', 'H', { scopes: ['red'] });
+    await importJSON(get('H'), JSON.parse(JSON.stringify(await exportJSON(get('A')))));
+    const red = ids.filter((id, i) => i % 3 === 1);
+    await waitUntil(() => hasAll(get('P'), red));
+    assert.strictEqual((await get('P').list()).length, 3);
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should cross a node that reads two compacted hosts, each one’s state to the other', async (t2) => {
+    const { dial, get } = await meshOf(t2, ['A', 'B', 'Y'], { A: compacting, Y: compacting });
+    const a = await filled(get('A'), 6);
+    const y = await filled(get('Y'), 6);
+    await dial('B', 'A');
+    await dial('B', 'Y');
+    await waitUntil(() => hasAll(get('A'), y) && hasAll(get('Y'), a));
+  });
+
+  it('should reach every hub of a shared log and the clients of each', async (t2) => {
+    const log = createMemorySharedLog();
+    const hub = { sync: { sharedLog: log } };
+    const { errors, dial, get } = await meshOf(t2, ['A', 'H', 'J', 'P', 'Q'], { A: compacting, H: hub, J: hub });
+    const ids = await filled(get('A'), 6);
+    await dial('P', 'J');
+    await dial('H', 'A');
+    await waitUntil(() => hasAll(get('J'), ids) && hasAll(get('P'), ids));
+    await dial('Q', 'P');
+    const late = await filled(get('A'), 2);
+    for (const name of ['H', 'J', 'P', 'Q']) await waitUntil(() => hasAll(get(name), late));
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should say its own word only for what it took, and once', async (t2) => {
+    const { dial, get } = await meshOf(t2, ['A', 'B', 'C'], { A: compacting });
+    await filled(get('A'), 6, ['red', 'blue']);
+    await dial('B', 'A');
+    await dial('C', 'B', { scopes: ['red'] });
+    const words = () =>
+      get('C')
+        .log.since()
+        .filter((entry) => entry.op.type === 'advance' && entry.op.origin === get('C').nodeId);
+    assert.deepStrictEqual(
+      words().map(({ op }) => [op.from, op.vector]),
+      [[get('B').nodeId, { [`${get('A').nodeId}@red`]: 3 }]],
+      'nothing of blue, which it was not sent',
+    );
+    const applied = [];
+    get('C').on('apply', (event) => applied.push([event.applied, event.ops.length]));
+    const host = get('B').nodeId;
+    const again = { origin: host, seq: words()[0].seq, ts: Date.now(), type: 'advance', from: 'Z', vector: { x: 4 } };
+    await get('C').applyRemote([{ ...again, seq: 1 }], { adoptFrom: host });
+    assert.strictEqual(words().length, 2);
+    assert.deepStrictEqual(applied, [[1, 1]], 'its own op is none of the page’s');
+    await get('C').applyRemote([{ ...again, seq: 2 }], { adoptFrom: host });
+    assert.strictEqual(words().length, 2, 'nothing new in it: nothing to say');
+  });
+});
+
+describe('the word of a node that pushes', () => {
+  // B reads the compacted A and pushes to X; every unit is made of `unitOf(B's node id)`.
+  const bridged = async (t2, unitOf) => {
+    const engine = memoryEngine();
+    const named = await createStorage(t2, 'B', { engine });
+    const unit = unitOf(named.nodeId);
+    await named.close();
+    const { errors, dial, get } = await meshOf(t2, ['A', 'B', 'X'], { A: compacting, B: { engine } }, { unit });
+    const ids = await filled(get('A'), 6);
+    await dial('B', 'A');
+    await dial('B', 'X');
+    await waitUntil(() => hasAll(get('X'), ids));
+    const late = await get('A').insert({ n: 'late' });
+    await reaches(get('B'), late);
+    return { errors, get, late };
+  };
+
+  it('should not be taken by a host that does not name it, and the pusher should hear which streams were not', async (t2) => {
+    const { errors, get, late } = await bridged(t2, () => ({ access: 'public' }));
+    const gaps = () => errors.filter(([, code]) => code === 'ALX_ERR_GAP');
+    await waitUntil(() => gaps().length > 0);
+    assert.strictEqual(get('X').hasRecord(late), false);
+    await get('A').insert({ n: 'later' });
+    await settle([get('A'), get('B')]);
+    assert.strictEqual(gaps().length, 1, 'once a stream, not once a page');
+    const [name, , error] = gaps()[0];
+    assert.strictEqual(name, 'B');
+    assert.deepStrictEqual([error.direction, error.url], ['push', 'mem://X']);
+    assert.deepStrictEqual(error.streams, { [get('A').nodeId]: { held: 0, offered: 7 } });
+  });
+
+  it('should be taken by a host that names it as a relay, once its key is proved', async (t2) => {
+    const unitOf = (node) => ({ access: 'public', prove: true, relays: [node] });
+    const { errors, get, late } = await bridged(t2, unitOf);
+    await reaches(get('X'), late);
+    assert.strictEqual(get('X').vector[get('A').nodeId], 7);
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should reach the writer through a hub that cannot write', async (t2) => {
+    const log = createMemorySharedLog();
+    const engine = memoryEngine();
+    const writer = await createStorage(t2, 'HUB', { engine, sync: { sharedLog: log } });
+    const follower = await createStorage(t2, 'HUB', { engine, readOnly: true, sync: { sharedLog: log } });
+    const named = memoryEngine();
+    const before = await createStorage(t2, 'B', { engine: named });
+    const unit = follower.sync.unit({ access: 'public', prove: true, relays: [before.nodeId] });
+    await before.close();
+    const a = await createStorage(t2, 'A', compacting);
+    const ids = await filled(a, 6);
+    const links = {
+      'mem://A': () => new MemoryLink(a.sync.unit({ access: 'public' })),
+      'mem://F': () => new MemoryLink(unit),
+    };
+    const connect = (node) => links[node.url]();
+    const b = await createStorage(t2, 'B', { engine: named, sync: { connect, autoStart: false } });
+    const errors = [];
+    for (const db of [b, writer, follower]) db.sync.on('error', (error) => errors.push(error.code));
+    await b.sync.start();
+    await b.sync.addNode({ url: 'mem://A' });
+    await waitUntil(() => hasAll(b, ids));
+    await b.sync.addNode({ url: 'mem://F', direction: 'push' }); // a follower serves no snapshot
+    await waitUntil(() => hasAll(writer, ids));
+    const late = await filled(a, 2);
+    await waitUntil(() => hasAll(writer, late));
+    assert.strictEqual(writer.vector[a.nodeId], 8);
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should ask for proof wherever it names one, and for a list of node ids', async (t2) => {
+    const x = await createStorage(t2, 'X');
+    for (const relays of [['b'], 'b', [7], ['b@c']]) {
+      const prove = relays === 'b' || relays[0] !== 'b';
+      assert.throws(() => x.sync.unit({ access: 'public', prove, relays }), INVALID_ARGUMENT);
+    }
+    // Greeted under a name of the list, and never proved: nothing is taken of it at all.
+    const link = new MemoryLink(x.sync.unit({ access: 'public', prove: true, relays: ['b'] }));
+    await link.call('syncom/hello', { node: 'b', version: 1 });
+    const ops = packOps([{ origin: 'b', seq: 1, ts: Date.now(), type: 'advance', from: 'A', vector: { victim: 9 } }]);
+    await assert.rejects(link.call('syncom/push', { ops }), { code: 403 });
+    assert.deepStrictEqual(x.vector, {});
+  });
+});
+
+describe('a gap in a feed', () => {
+  it('should be told as an error, once a stream, with what is held and what came', async (t2) => {
+    const { errors, dial, get } = await meshOf(t2, ['H', 'C']);
+    await get('H').insert({ n: 1 });
+    await dial('C', 'H');
+    // A host that lost part of its log, and says so in nothing it sends: ops of Z from the fifth on.
+    const op = (seq) => ({ origin: 'Z', seq, ts: Date.now() + seq, type: 'write', id: `z${seq}`, data: { seq } });
+    const feed = get('H').log;
+    await feed.append([op(5)]);
+    await get('H').insert({ n: 2 });
+    await waitUntil(() => errors.length > 0);
+    await feed.append([op(6)]);
+    await get('H').insert({ n: 3 });
+    await settle([get('H'), get('C')]).catch(() => {});
+    assert.deepStrictEqual(
+      errors.map(([name, code]) => [name, code]),
+      [['C', 'ALX_ERR_GAP']],
+    );
+    const [[, , error]] = errors;
+    assert.deepStrictEqual([error.direction, error.url], ['pull', 'mem://H']);
+    assert.deepStrictEqual(error.streams, { Z: { held: 0, offered: 5 } });
+  });
+
+  it('should be told by a hub that reads one in its topic, once a stream', async (t2) => {
+    const log = createMemorySharedLog();
+    const hub = await createStorage(t2, 'H', { sync: { sharedLog: log } });
+    const errors = [];
+    hub.sync.on('error', (error) => errors.push(error));
+    const entry = (seq) => {
+      const op = { origin: 'Z', seq, ts: Date.now() + seq, type: 'write', id: `z${seq}`, data: { seq } };
+      return JSON.stringify({ v: 1, node: 'other-hub', ops: packOps([op]) });
+    };
+    const topic = 'syncom';
+    for (const seq of [5, 6]) await log.append(topic, entry(seq), { headers: { by: 'another' } });
+    await log.append(topic, entry(1), { headers: { by: 'another' } });
+    await reaches(hub, 'z1');
+    assert.strictEqual(errors.length, 1);
+    const [error] = errors;
+    assert.deepStrictEqual([error.code, error.reason], ['ALX_ERR_SHARED_LOG_FAILED', 'gap']);
+    assert.deepStrictEqual(error.streams, { Z: { held: 0, offered: 5 } });
+  });
+});

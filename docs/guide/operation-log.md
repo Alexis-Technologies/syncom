@@ -50,8 +50,8 @@ that syncs only the `web` scope still sees every number of that stream in order:
 The order inside a stream is what makes a log replicable. A receiver applies a stream's ops in `seq`
 order: an op it already has is a duplicate and is dropped, and one that skips ahead is a gap, which it
 also drops and receives again when the stream is read from the last position that landed. The ops a
-node makes while joining another node's snapshot (`merge` and `advance`) run in a third kind of
-stream, `origin@~`, which never travels back to the node the snapshot came from.
+node makes while joining another node's state (`merge` and `advance`) run in a third kind of
+stream, `origin@~@source`, one per source and scope, which never travels back to the node the state came from.
 
 ## What a node has seen: version vectors
 

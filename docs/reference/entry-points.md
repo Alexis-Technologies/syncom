@@ -131,9 +131,9 @@ numbers below were measured on 2026-12-15; `pnpm size` prints the current ones w
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
-| the core | 82.4 KB | `/all` | 207.5 KB |
-| `/text` | 45.1 KB | `/tree` | 9.0 KB |
-| `/sync` | 48.8 KB | `/versions` | 43.2 KB |
+| the core | 82.8 KB | `/all` | 208.7 KB |
+| `/text` | 45.2 KB | `/tree` | 9.1 KB |
+| `/sync` | 49.8 KB | `/versions` | 43.3 KB |
 | `/query` | 18.1 KB | `/schema` | 8.9 KB |
 | `/signing` | 7.2 KB | `/chain` | 4.2 KB |
 | `/encryption` | 14.7 KB | `/telemetry` | 5.2 KB |
@@ -147,7 +147,7 @@ numbers below were measured on 2026-12-15; `pnpm size` prints the current ones w
 | `/codemirror` | 6.7 KB | `/prosemirror` | 8.0 KB |
 | `/store` | 1.5 KB | `/inspect` | 5.5 KB |
 | `/dump` | 11.2 KB | `/pipeline` | 4.0 KB |
-| `/cleanup` | 3.5 KB | `/connector` | 11.2 KB |
+| `/cleanup` | 3.6 KB | `/connector` | 11.2 KB |
 | `/connector/couchdb` | 1.9 KB | `/connector/graphql` | 1.0 KB |
 | `/connector/mongodb` | 1.6 KB | `/connector/supabase` | 2.0 KB |
 | `/connector/firestore` | 2.2 KB | `/connector/appwrite` | 2.0 KB |

@@ -909,6 +909,7 @@ describe('Storage replication model', () => {
       forged: 0,
       outOfScope: 0,
       equivocations: 0,
+      gapped: { peer: { held: 1, offered: 3 } },
     });
     assert.deepStrictEqual(await storage.get('r1'), { a: 1 });
 
@@ -1500,7 +1501,10 @@ describe("Storage: what a peer's op must look like", () => {
     const claimed = JSON.parse('{"other":3,"bogus":1.5,"victim":1,"__proto__":7}');
     result = await storage.applyRemote([advance('host', 1, claimed)], { adoptFrom: 'host' });
     assert.strictEqual(result.applied, 1);
-    assert.deepStrictEqual(storage.vector, { 'client@~': 1, victim: 1, 'host@~': 1, other: 3 });
+    const word = `${storage.nodeId}@~@host`;
+    assert.deepStrictEqual(storage.vector, { 'client@~': 1, victim: 1, 'host@~': 1, [word]: 1, other: 3 });
+    const [own] = storage.log.since().filter((entry) => entry.op.origin === storage.nodeId);
+    assert.deepStrictEqual([own.op.type, own.op.from, own.op.vector], ['advance', 'host', { other: 3 }], 'said on');
     // Relayed through that host but authored by someone else: not adopted.
     result = await storage.applyRemote([advance('client', 2, { other: 9 })], { adoptFrom: 'host' });
     assert.strictEqual(result.applied, 1);
@@ -1544,7 +1548,7 @@ describe('a snapshot page joined as one batch', () => {
     assert.deepStrictEqual((await c.list()).sort(), ids.slice(0, 5).sort());
     assert.strictEqual(await c.get(ids[5]), null, 'the tombstone travelled');
     assert.strictEqual(await c.validate(), true);
-    assert.deepStrictEqual(c.vector, { [`${c.nodeId}@~`]: 6 });
+    assert.deepStrictEqual(c.vector, { [`${c.nodeId}@~@${a.nodeId}`]: 6 });
     // Again: nothing changes, nothing is appended.
     await c.mergeSnapshot(records, { via: 'L', from: a.nodeId });
     assert.strictEqual(c.log.length, 6);

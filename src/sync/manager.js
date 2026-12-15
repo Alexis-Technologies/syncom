@@ -33,7 +33,7 @@ const { NodeRegistry } = require('./registry.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { isWellFormed, VERDICT, isPlainObject } = require('../shape.js');
+const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape.js');
 const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
 const { isDigest } = require('../blobs/door.js');
@@ -792,6 +792,8 @@ class SyncManager extends Emitter {
       // Streams of this node's own the host claimed more of at the last
       // hello, without proof: nothing of them goes to it (see #rewind).
       rewound: null,
+      // The streams a gap was told of since the last hello (`#gapped`).
+      toldGaps: new Set(),
       // The host's feed read to its end since the last page with ops (its idle page), and whether this link
       // was ever in sync — what `awaitInSync` and `awaitInitialReplication` wait for.
       caughtUp: false,
@@ -906,6 +908,41 @@ class SyncManager extends Emitter {
     return new SyncomError(message, { code: 'ALX_ERR_SYNC_FAILED', url, cause: error });
   }
 
+  // Of the streams a host said a push was past: those this log cannot give it the next op of — what it holds of them it
+  // joined as state. The others it has, and the next push by the vector carries them.
+  #beyond(gapped) {
+    const streams = {};
+    if (!isPlainObject(gapped)) return streams;
+    for (const key of Object.keys(gapped)) {
+      const { held, offered } = gapped[key] ?? {};
+      if (key === '__proto__' || !Number.isSafeInteger(held) || !Number.isSafeInteger(offered)) continue;
+      if (this.#storage.log.fingerprintOf(key, held + 1) === undefined) streams[key] = { held, offered };
+    }
+    return streams;
+  }
+
+  // Ops past what the receiver holds of their stream: it took none of them and will take none after them, so whoever
+  // is on this side is told, once a stream and a hello. It was a line of the log alone, and the records behind it
+  // were missing with nobody the wiser.
+  #gapped(peer, direction, streams) {
+    const untold = {};
+    let hasAny = false;
+    for (const key of Object.keys(streams ?? {})) {
+      const name = `${direction} ${key}`;
+      if (peer.toldGaps.has(name)) continue;
+      peer.toldGaps.add(name);
+      untold[key] = streams[key];
+      hasAny = true;
+    }
+    if (!hasAny) return;
+    const { url } = peer.node;
+    const message =
+      direction === 'pull'
+        ? `${url} sent ops past what this node holds of their streams: they are not taken`
+        : `${url} lacks ops this log cannot give it, and takes none of those streams: it has to read this node or their source, or name this node in unit({ relays })`;
+    this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_GAP', direction, streams: untold }));
+  }
+
   // The same schema version with another snapshot hash on the far side: not
   // a version difference (the lens handles those) but two builds of "the
   // same" schema that disagree. Reported, never refused — `authorize` sees
@@ -976,6 +1013,7 @@ class SyncManager extends Emitter {
     const rewound = await this.#rewind(peer, answer);
     this.#ack(node, answer.vector, true);
     peer.undeliverable = false;
+    peer.toldGaps.clear();
     await this.#saveNode(node);
     notify(this, this.#storage.logger, 'peer', { url: node.url, connected: true, node: answer.node, schema });
     this.#drift(schema, { url: node.url, node: answer.node });
@@ -1239,6 +1277,8 @@ class SyncManager extends Emitter {
       peer.undeliverable = true;
       const message = `${peer.node.url} lacks ops of this node that its log no longer holds`;
       this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_UNDELIVERABLE', missing }));
+      // Told: a later write of such a stream, relayed, is the same gap and no other news.
+      for (const key of Object.keys(missing)) peer.toldGaps.add(`push ${key}`);
     }
     return missing;
   }
@@ -1296,6 +1336,7 @@ class SyncManager extends Emitter {
         // Ops the host could not take in order: it lacks earlier ones of
         // their streams, which this page did not carry.
         this.#storage.logger.warn({ event: 'sync.push.gaps', url: peer.node.url, gaps: answer.gaps });
+        this.#gapped(peer, 'push', this.#beyond(answer.gapped));
         isWhole = false;
       }
       if (Array.isArray(answer?.refused) && answer.refused.length > 0) await this.#refused(peer, answer.refused);
@@ -1509,7 +1550,8 @@ class SyncManager extends Emitter {
       via: peer.ref,
       scopes: peer.node.scopes,
       peer: { url: peer.node.url, node: peer.remote.id },
-      adoptFrom: peer.remote.id,
+      // Over a shared log the hub that appended the page, which this host takes the word of as its own.
+      adoptFrom: isStreamName(value.by) ? value.by : peer.remote.id,
     });
     // Hung up while applying: the cursor is not saved, so a restart replays
     // this page as duplicates — better than a registry write racing whoever
@@ -1525,6 +1567,7 @@ class SyncManager extends Emitter {
       // Ops of a stream this node is behind on: they are lost to it unless
       // the stream is replayed, and the counter alone is easy to miss.
       this.#storage.logger.warn({ event: 'sync.gaps', url: peer.node.url, gaps: result.gaps, cursor: eventId });
+      this.#gapped(peer, 'pull', result.gapped);
     }
     if (eventId) peer.node.cursor = eventId;
     peer.node.lastSync = Date.now();

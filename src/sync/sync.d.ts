@@ -150,6 +150,12 @@ export interface SyncUnitOptions {
    */
   prove?: boolean;
   /**
+   * The node ids whose word this host takes, from a push, of what the state they push covers: your own servers that
+   * read one host and push to this one. Without it a third node's later ops, pushed by them, are a gap here
+   * (`ALX_ERR_GAP` at the pusher). A node named here can have another's ops dropped, so it needs `prove: true`.
+   */
+  relays?: readonly string[] | null;
+  /**
    * Serve `query` and `count` — a thin client's read of this host's records through the query plugin, in its scopes —
    * and whether a `$regex` is taken from the wire: `true` is `{ regex: false }` (refused, 400 `REGEX`); `'safe'` takes
    * a pattern `safeRegex` passes (no nested quantifier, backreference or lookaround); `true` any (a trusted peer's:

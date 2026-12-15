@@ -483,6 +483,9 @@ expectError(syncom.createDatabase({ hooks: { beforeWrite: 'x' } }));
 expectError(syncom.createDatabase({ hooks: { beforeWrite: () => 'not an object' } }));
 expectType<Promise<syncom.ApplyRemoteResult>>(storage.applyRemote([], { peer: { url: null, node: 'n' } }));
 storage.applyRemote([]).then((result) => expectType<number>(result.skipped));
+storage
+  .applyRemote([])
+  .then((result) => expectType<Record<string, { held: number; offered: number }> | undefined>(result.gapped));
 // A link's `send` (presence) is optional; the host's events ride on `on`/`off` beside the link's own.
 declare const someLink: syncom.SyncLink;
 expectType<void | undefined>(someLink.send?.('syncom/presence', { node: 'a' }));

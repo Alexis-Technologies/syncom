@@ -253,6 +253,24 @@ const greet = async (host, context, args, keep) => {
   return answer;
 };
 
+// The pushers whose word a unit takes of what their state covers (`unit({ relays })`), as a Set, or null for none. A
+// node id is a claim until its key is proved, so a unit that names one asks for the proof.
+const normalizeRelays = (relays, isProving) => {
+  if (relays === undefined || relays === null) return null;
+  if (!Array.isArray(relays)) throw new ArgumentError('unit({ relays }): an array of node ids');
+  const nodes = new Set();
+  for (let i = 0; i < relays.length; i++) {
+    if (!isStreamName(relays[i])) throw new ArgumentError('unit({ relays }): an array of node ids');
+    nodes.add(relays[i]);
+  }
+  if (nodes.size === 0) return null;
+  if (!isProving) throw new ArgumentError('unit({ relays }): needs prove: true — a node id is a claim until then');
+  return nodes;
+};
+
+// Whether the peer of a session is one this unit takes that word of: named, and its key proved.
+const isRelay = (host, state) => host.relays !== null && state.proven === true && host.relays.has(state.node);
+
 const push = (host) => async (context, args) => {
   const { storage, limits } = host;
   const state = peerOf(host, context, 'push');
@@ -297,7 +315,7 @@ const push = (host) => async (context, args) => {
     }
     if (forged > 0) refuseOps(host, node, 'forged', forged);
     if (unsigned > 0) refuseOps(host, node, 'unsigned', unsigned);
-    const result = await host.shared.forward(taking, node, scopes);
+    const result = await host.shared.forward(taking, node, scopes, isRelay(host, state));
     // The attachments the page names are the writer's to land yet: their bytes are "not yet" this hub's to take
     // (`blobPut`), rather than unnamed.
     const named = [];
@@ -321,6 +339,7 @@ const push = (host) => async (context, args) => {
   // node scopes them — the scope an op declares is only the peer's word.
   const options = { via, scopes, peer: via, bound: scopes };
   if (host.authorizeWrite !== null) options.authorize = host.authorizeWrite;
+  if (isRelay(host, state)) options.adoptFrom = node;
   const result = await storage.applyRemote(granted, options);
   // `refused` names the scope's refusals too, each counted in `outOfScope`.
   const rules = result.refused === undefined ? 0 : result.refused.length - result.outOfScope;
@@ -457,7 +476,11 @@ const sharedFeed = async function* (host, state, generation, feed, signal) {
         feed.cursor = cursor;
         // `beforeSend` rules a hosted page as it rules a push: an op it says no to goes as its header.
         const sent = ops.length === 0 ? ops : await host.manager.sendable(ops, state.ref);
-        yield host.track(cursor, { ops: packOps(sent), eventId: cursor });
+        // Whose word of what a state covers these ops may carry: the hub that appended them — as good as this one's,
+        // which takes it itself (src/sync/shared.js #apply).
+        const page = { ops: packOps(sent), eventId: cursor };
+        if (parsed !== null && parsed !== undefined && parsed.node !== host.storage.nodeId) page.by = parsed.node;
+        yield host.track(cursor, page);
       }
       // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
     } catch (error) {
@@ -704,6 +727,7 @@ const createUnit = (
       throw new ArgumentError(`unit({ presence: { ${name} } }): a positive number`);
     }
   }
+  const relays = normalizeRelays(options.relays, proving);
   const limits = normalizeLimits(options.limits);
   const allow = normalizeAllow(options.allow);
   const direct = unitDirect(options.direct);
@@ -753,6 +777,7 @@ const createUnit = (
     authorize,
     authorizeWrite,
     prove: proving,
+    relays,
     query: serveQuery,
     limits,
     allow,

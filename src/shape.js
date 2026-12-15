@@ -186,6 +186,8 @@ const isWellFormed = (op) =>
   (op.scrubbed === undefined || op.scrubbed === true) &&
   (op.withheld === undefined || (op.withheld === true && op.scrubbed === true)) &&
   (op.type === 'advance' ? isPlainObject(op.vector) : isRecordId(op.id)) &&
+  // The source of a joined state is part of its stream's name.
+  ((op.type !== 'advance' && op.type !== 'merge') || op.from === undefined || isStreamName(op.from)) &&
   nestsWithin(op, MAX_WIRE_DEPTH + 1);
 
 // A value's JSON with the keys of every object sorted — what JSON.stringify
