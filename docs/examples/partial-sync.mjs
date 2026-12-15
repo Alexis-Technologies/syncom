@@ -88,6 +88,18 @@ const refusedHello = await tablet.sync.toPromise('error');
 assert.equal(refusedHello.code, 403);
 assert.equal(await tablet.Task.count({}), 0);
 
+// #region widen
+boards.bob.push('web'); // on the server
+
+await phone.sync.awaitInSync();
+await phone.sync.removeNode(url);
+await phone.sync.addNode({ url, token: 'bob', scopes: ['mobile', 'web'] });
+await phone.sync.awaitInSync();
+console.log((await phone.Task.get(landing.id)).title); // Ship the landing page
+// #endregion widen
+assert.equal((await phone.Task.get(landing.id)).title, 'Ship the landing page');
+assert.equal(await phone.Task.get(logo.id), null);
+
 // #region pull
 await reports.sync.addNode({ url, token: 'reports', direction: 'pull' });
 await reports.sync.awaitInitialReplication();
@@ -127,9 +139,9 @@ assert.equal(await laptop.Task.get(lateLogo.id), null);
 assert.deepEqual(await laptop.Task.get(retro.id), { title: 'Book the retro', done: false, $type: 'Task' });
 
 // #region last
-// Bob moves off the mobile team: the phone loses the last scope it asked for.
+// Bob leaves both teams: the phone loses the last scopes it asked for.
 for (const [node, token] of tokenOf) {
-  if (token === 'bob') server.sync.revoke(node, ['mobile']);
+  if (token === 'bob') server.sync.revoke(node, ['mobile', 'web']);
 }
 // #endregion last
 await waitUntil(async () => (await phone.Task.get(login.id)) === null);

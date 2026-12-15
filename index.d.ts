@@ -2398,6 +2398,8 @@ export interface ApplyRemoteResult {
   refused?: Array<{ origin: string; seq: number; scope: string | null; id: string; current: RecordData | null }>;
   /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
   gapped?: Record<string, { held: number; offered: number }>;
+  /** The streams moved by the word of `adoptFrom` on what a state it joined covers, by key; there only when something was. */
+  adopted?: VersionVector;
 }
 
 /** The events a Database emits; listeners are contained. */
@@ -3053,7 +3055,11 @@ export interface Database {
       }) => boolean | Promise<boolean>;
     },
   ): Promise<ApplyRemoteResult>;
-  adoptVector(vector: VersionVector, options?: { via?: PeerRef | null; from?: string }): Promise<SyncOp | null>;
+  /** Records what a joined snapshot covers: the `advance` ops logged, one a scope, and the streams that moved; `null` where none did. */
+  adoptVector(
+    vector: VersionVector,
+    options?: { via?: PeerRef | null; from?: string },
+  ): Promise<{ ops: SyncOp[]; vector: VersionVector } | null>;
   snapshot(options?: {
     cursor?: string | null;
     limit?: number;

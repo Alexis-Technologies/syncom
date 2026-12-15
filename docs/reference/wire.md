@@ -644,7 +644,8 @@ kind `kinds` says, a field of another kind here unset and made again — or the
 record forgotten where the host holds nothing; an op whose `actor` is `revert` is
 reported and reverted no further. A refusal of scope is reported alone.
 
-`vector` carries the keys the page touched, not the host's whole vector.
+`vector` carries the keys the page touched, and those a relay's `advance` in it
+moved, not the host's whole vector.
 An op that declares a scope hello did not grant is refused before anything
 reads it (`outOfScope`, not logged: a stream the peer may not write here);
 one whose record the host reads as outside the grant is counted in
@@ -987,8 +988,12 @@ that is sent neither its own state back nor the scopes it does not take sees
 no hole in what it is sent.
 
 An `advance` is its origin's word that the state it joined covers the streams
-its `vector` names. It moves a node's vector only when it is the feed host's
-own op, read from that host's subscription, and for the scopes read there. A
+its `vector` names. There is one a scope, in the stream of that scope's
+`merge` ops, so a node that has the word has the state it speaks of, and a
+peer is told of no scope it does not take. It moves a node's vector only when
+it is the feed host's own op, read from that host's subscription, and for the
+scopes read there — also where the node holds it already, relayed to it before
+it read that host, or read for fewer scopes. A
 node that takes it says it again: an `advance` of its own, `from` that host,
 of what it took and no more, right behind the host's in its log — so whoever
 reads this node has it from the one node it reads, however long the chain. A
@@ -998,6 +1003,9 @@ Two hosts stand in for the one a node reads. Over a [shared log](#the-shared-log
 the hubs take each other's word, and a feed page names the hub that appended
 it (`by`), whose word its reader takes as its host's. And a host may name the
 nodes whose word it takes from a push (`unit({ relays })`), their keys proved.
+A pusher answered a gap in a stream it joined as state says its word on it
+again, the same op, once a stream and a hello: a host that has named it since
+takes it then, and the pusher goes on from the vector of the answer.
 
 ### `changes`
 

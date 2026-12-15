@@ -49,7 +49,7 @@
 const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
-const { vectorAdvance, opKey, parseEventId, vectorMerge } = require('../vector.js');
+const { vectorAdvance, opKey, parseEventId, vectorMerge, newsOf, seqAt } = require('../vector.js');
 const { isPlainObject, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
@@ -849,8 +849,13 @@ class SharedHub {
     const shadow = (this.#shadow ??= { ...this.#storage.vector });
     for (let i = 0; i < ops.length; i++) {
       vectorAdvance(shadow, ops[i]);
-      // What the writer took with the word of the hub that appended it.
-      if (ops[i].type === 'advance' && ops[i].origin === node) vectorMerge(shadow, ops[i].vector);
+      // What the writer took with the word of the hub that appended it: by the rule it took it by, or its own whole.
+      if (ops[i].type === 'advance' && ops[i].origin === node) {
+        const own = this.#storage.nodeId;
+        const { vector } = ops[i];
+        const news = node === own ? vector : newsOf(vector, (key) => seqAt(shadow, key), { own });
+        if (news !== null) vectorMerge(shadow, news);
+      }
       const key = opKey(ops[i]);
       const held = this.#forwarded.get(key);
       if (held !== undefined && held.seq <= shadow[key]) this.#forwarded.delete(key);
@@ -1102,16 +1107,21 @@ class SharedHub {
     });
   }
 
-  // The streams a relay's word covers past the shadow, as `forward` counts what it passed on.
-  #foretold(vector, shadow, seqs) {
-    const own = this.#storage.nodeId;
-    for (const key of Object.keys(vector)) {
-      const seq = vector[key];
-      if (key === '__proto__' || key === own || key.startsWith(`${own}@`) || !Number.isSafeInteger(seq)) continue;
-      const from = Object.hasOwn(seqs, key) ? seqs : shadow;
-      const held = Object.hasOwn(from, key) ? from[key] : 0;
-      if (seq > held) seqs[key] = seq;
-    }
+  // What this hub holds of a stream as `forward` counts it: what the page moved, else the shadow, or what was
+  // forwarded past it and the topic has not shown yet.
+  #heldOf(key, shadow, seqs) {
+    if (Object.hasOwn(seqs, key)) return seqs[key];
+    const shown = seqAt(shadow, key);
+    const forwarded = this.#forwarded.get(key);
+    return forwarded !== undefined && forwarded.seq > shown ? forwarded.seq : shown;
+  }
+
+  // The streams a relay's word covers past what is held, laid into `seqs`: by the writer's own rule, the pusher's
+  // scopes included — what the writer does not take is another client's to bring. False where it says nothing new.
+  #foretold(vector, shadow, seqs, scopes) {
+    const news = newsOf(vector, (key) => this.#heldOf(key, shadow, seqs), { own: this.#storage.nodeId, scopes });
+    if (news !== null) Object.assign(seqs, news);
+    return news !== null;
   }
 
   /**
@@ -1157,13 +1167,12 @@ class SharedHub {
         continue;
       }
       const key = opKey(op);
-      const shown = Object.hasOwn(shadow, key) ? shadow[key] : 0;
-      const forwarded = this.#forwarded.get(key);
-      let held = shown;
-      if (Object.hasOwn(seqs, key)) held = seqs[key];
-      else if (forwarded !== undefined && forwarded.seq > shown) held = forwarded.seq;
+      const held = this.#heldOf(key, shadow, seqs);
+      const isWord = isRelay && op.type === 'advance' && op.origin === node;
       if (op.seq <= held) {
         result.duplicates++;
+        // A relay's word said again (src/sync/manager.js `#sayAgain`): the writer's to take now, if it says anything.
+        if (isWord && this.#foretold(op.vector, shadow, seqs, scopes)) taking.push(op);
         continue;
       }
       if (op.seq !== held + 1) {
@@ -1175,7 +1184,7 @@ class SharedHub {
       seqs[key] = op.seq;
       taking.push(op);
       // The word of a relay: the ops behind it are judged by it, here as at the writer.
-      if (isRelay && op.type === 'advance' && op.origin === node) this.#foretold(op.vector, shadow, seqs);
+      if (isWord) this.#foretold(op.vector, shadow, seqs, scopes);
     }
     if (taking.length === 0) return result;
     const headers = { by: this.#token };

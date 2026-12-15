@@ -12,7 +12,7 @@
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, latestHeld, mergeEntry, normalizeMeta, settleMeta } = require('./ops.js');
 const { ENTRIES } = require('./symbols.js');
-const { opKey } = require('./vector.js');
+const { newsOf, wordsOf, seqAt, opKey } = require('./vector.js');
 const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
@@ -296,53 +296,66 @@ const mergeBatch = async (core, records, via, from) => {
 // past that every peer would refuse its ops as malformed.
 const MAX_ADOPTED = Number.MAX_SAFE_INTEGER - 2 ** 32;
 
-// Whether `key` is a stream of this node's own: `origin`, `origin@scope`.
-const isOwnKey = (core, key) => key === core.nodeId || key.startsWith(`${core.nodeId}@`);
+// What a host holds more of this node's own streams — `origin`, `origin@scope` — as `{ key: seq }`, or null.
+const ownNewsOf = (core, vector, known) => {
+  let news = null;
+  const keys = Object.keys(vector);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const seq = vector[key];
+    if (key !== core.nodeId && !key.startsWith(`${core.nodeId}@`)) continue;
+    if (!Number.isSafeInteger(seq) || seq > MAX_ADOPTED || seqAt(known, key) >= seq) continue;
+    (news ??= {})[key] = seq;
+  }
+  return news;
+};
 
 /**
  * Records that everything up to `vector` is reflected in this node's state
- * (a snapshot of it was just joined). It travels as an `advance` op in this
- * node's own log, so a peer replaying the merges that carried the state
- * also learns which ops they cover — and does not report the next live op
- * of those origins as a gap. This node's own streams are not a peer's to
- * move: their keys are left out — but with `own`, the ALX_ERR_REWOUND path, which
- * takes them alone, up to MAX_ADOPTED (src/sync/manager.js `#rewind`), with
- * the ops its proof carried (`proofs`, checked there): each the head of its
- * stream from now on, what the next op of it chains to — a stream taken
- * without one names no predecessor.
+ * (a snapshot of it was just joined). It travels as `advance` ops in this
+ * node's own log, one a scope (src/vector.js `wordsOf`), so a peer replaying the
+ * merges that carried the state also learns which ops they cover — and does
+ * not report the next live op of those origins as a gap. This node's own
+ * streams are not a peer's to move: their keys are left out — but with `own`,
+ * the ALX_ERR_REWOUND path, which takes them alone, up to MAX_ADOPTED
+ * (src/sync/manager.js `#rewind`), with the ops its proof carried (`proofs`,
+ * checked there): each the head of its stream from now on, what the next op of
+ * it chains to — a stream taken without one names no predecessor. Answers
+ * `{ ops, vector }`, the ops logged and what moved, or null where nothing did.
  */
 const adopt = async (core, vector, { via = null, from = null, own = false, proofs = null } = {}) => {
   checkSource(from);
   const known = core.log.vector;
-  const news = {};
-  // A peer's vector: own keys alone, read as values.
-  for (const key of Object.keys(vector)) {
-    const seq = vector[key];
-    if (key === '__proto__' || isOwnKey(core, key) !== own) continue;
-    if (!Number.isSafeInteger(seq) || seq <= 0 || (own && seq > MAX_ADOPTED)) continue;
-    if ((known[key] ?? 0) < seq) news[key] = seq;
-  }
-  if (Object.keys(news).length === 0) return null;
+  const news = own ? ownNewsOf(core, vector, known) : newsOf(vector, (key) => seqAt(known, key), { own: core.nodeId });
+  if (news === null) return null;
   if (own && proofs !== null) {
     const heads = {};
     for (const proof of proofs) heads[opKey(proof)] = [proof.seq, await fingerprintOf(proof)];
     core.log.adoptHeads(heads);
   }
-  const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'advance', vector: news };
-  if (from) op.from = from;
-  // Numbered after what it adopts of its own stream (ALX_ERR_REWOUND on `@~`): the
-  // seqs below are the host's already.
-  const key = opKey(op);
-  op.seq = Math.max(known[key] ?? 0, news[key] ?? 0) + 1;
-  const { fps, headers } = await link([op], core.fingerprintOf, core.sign !== null);
-  if (core.sign !== null) await core.sign(op);
-  const ticket = core.log.enqueue([op], { fps, headers });
+  const ops = [];
+  const said = wordsOf(news);
+  for (let i = 0; i < said.length; i++) {
+    const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'advance', vector: said[i].vector };
+    if (said[i].scope !== undefined) op.scope = said[i].scope;
+    if (from) op.from = from;
+    // Numbered after what it adopts of its own stream (ALX_ERR_REWOUND on `@~`): the
+    // seqs below are the host's already.
+    const key = opKey(op);
+    op.seq = Math.max(seqAt(known, key), seqAt(news, key)) + 1;
+    ops.push(op);
+  }
+  const { fps, headers } = await link(ops, core.fingerprintOf, core.sign !== null);
+  if (core.sign !== null) {
+    for (let i = 0; i < ops.length; i++) await core.sign(ops[i]);
+  }
+  const ticket = core.log.enqueue(ops, { fps, headers });
   await ticket.done;
-  const { seq } = ticket.entries[0];
+  const { entries } = ticket;
   await core.log.advance(news);
-  core.log.applied(seq);
-  core.emit('change', op, via, { changes: [], seq });
-  return op;
+  core.log.applied(entries[0].seq, entries[entries.length - 1].seq);
+  for (let i = 0; i < ops.length; i++) core.emit('change', ops[i], via, { changes: [], seq: entries[i].seq });
+  return { ops, vector: news };
 };
 
 /**

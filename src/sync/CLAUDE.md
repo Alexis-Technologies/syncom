@@ -63,9 +63,15 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   had bootstrapped, or had a dump merged into it, refused what followed as gaps and was left with next to nothing. So a
   stream is withheld whole or sent whole (`outbound`); never filter ops INSIDE one. The `advance` grants only where
   `op.origin === adoptFrom` (never loosen it: a peer whose word moved a vector could have any node's later ops dropped
-  as duplicates), and `vouch` (src/apply.js) says it again as this node's own, of what it took, RIGHT BEHIND the
-  host's in the log — the source's next op may be the next of the same page. Relayed as it came it said nothing to the
-  node after, and two nodes from a bootstrap every later op was lost. `adoptFrom` is the host a feed is read from; over
+  as duplicates), by ONE rule, `newsOf` (src/vector.js: a page's, a snapshot's, a forwarding hub's, a shadow's — the
+  copy that forgot the scopes held another client's ops back), and `vouch` (src/apply.js) says it again as this node's
+  own, of what it took, RIGHT BEHIND the host's in the log — the source's next op may be the next of the same page.
+  Relayed as it came it said nothing to the node after, and two nodes from a bootstrap every later op was lost. A word
+  is an op A SCOPE (`wordsOf`), in the stream of that scope's merges: whoever holds it holds the state it speaks of. It
+  grants WHENEVER its origin is the one read, a DUPLICATE too (`admit`): relayed by another node first, or read for
+  fewer scopes, it was logged granting nothing, and never granted again. A host that names a pusher only now has the
+  pusher's word in its vector and is never offered it, so `#sayAgain` (the manager) sends the same op once a stream and
+  a hello — never a new one, which would cover ops this log let go of and the host never had. `adoptFrom` is the host a feed is read from; over
   a shared log the hub that appended the entry (`#apply`, a page's `by`: the hubs are one host between them, and
   `#relayed`, a snapshot's vector, moves with a hub's own word); on a push only a session the unit names in `relays`
   and that proved its key (`isRelay`; an inbox entry's `relay` carries it to the writer).
@@ -100,7 +106,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
 - **The shared log is a bus, never a second log.** What a hub appends to the topic (src/sync/shared.js) is what its
   own log already holds — every op it accepted, per `#fanOut`, except what came FROM the topic (`via.shared`) — and
   what it applies from the topic goes through `applyRemote` like a push (`via`/`peer` the appending hub, `bound`
-  the inbox entry's scopes, never `adoptFrom`). The topic's ids are the positions a client resumes by, so a hub
+  the inbox entry's scopes; `adoptFrom` as the rule of a word above says). The topic's ids are the positions a client resumes by, so a hub
   over a shared log answers `epoch: shared:<topic>` at hello, serves `changes` from the topic alone (one page per
   entry, labelled with the entry's id — never split: a resume would skip the rest; through `SharedHub.read()`: the
   consumer's one read of the log serves every feed from the ring of the entries it passed last, `RING`, woken as it

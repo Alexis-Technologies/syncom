@@ -340,7 +340,7 @@ const push = (host) => async (context, args) => {
   const options = { via, scopes, peer: via, bound: scopes };
   if (host.authorizeWrite !== null) options.authorize = host.authorizeWrite;
   if (isRelay(host, state)) options.adoptFrom = node;
-  const result = await storage.applyRemote(granted, options);
+  const { adopted = null, ...result } = await storage.applyRemote(granted, options);
   // `refused` names the scope's refusals too, each counted in `outOfScope`.
   const rules = result.refused === undefined ? 0 : result.refused.length - result.outOfScope;
   if (rules > 0) refuseOps(host, node, 'rule', rules);
@@ -355,6 +355,10 @@ const push = (host) => async (context, args) => {
     const key = opKey(op);
     const seq = storage.log.seqOf(key);
     if (seq > 0) vector[key] = seq;
+  }
+  // And the streams a relay's word moved: what the pusher may go on from.
+  if (adopted !== null) {
+    for (const key of Object.keys(adopted)) vector[key] = storage.log.seqOf(key);
   }
   return { vector, ...result, outOfScope: outOfScope + result.outOfScope };
 };

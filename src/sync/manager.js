@@ -21,7 +21,7 @@
 
 const { Emitter } = require('../utils.js');
 const { packOps, unpackOps } = require('./wire.js');
-const { vectorAdvance, vectorMerge, keyScope, opKey } = require('../vector.js');
+const { vectorAdvance, vectorMerge, keyScope, opKey, seqAt } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
@@ -794,6 +794,8 @@ class SyncManager extends Emitter {
       rewound: null,
       // The streams a gap was told of since the last hello (`#gapped`).
       toldGaps: new Set(),
+      // The streams this node's word on was said again to the host since the last hello (`#sayAgain`).
+      saidAgain: new Set(),
       // The host's feed read to its end since the last page with ops (its idle page), and whether this link
       // was ever in sync — what `awaitInSync` and `awaitInitialReplication` wait for.
       caughtUp: false,
@@ -921,6 +923,56 @@ class SyncManager extends Emitter {
     return streams;
   }
 
+  // The words this node gave of `beyond` — its own `advance` ops that cover any of those streams past what the host
+  // holds — each stream asked for once a hello.
+  #wordsOn(peer, beyond) {
+    const keys = [];
+    for (const key of Object.keys(beyond)) {
+      if (peer.saidAgain.has(key)) continue;
+      peer.saidAgain.add(key);
+      keys.push(key);
+    }
+    const words = [];
+    if (keys.length === 0) return words;
+    for (const entry of this.#storage.log.streams()) {
+      const list = entry[1];
+      if (list[entry[2]].op.origin !== this.#storage.nodeId) continue;
+      for (let i = entry[2]; i < list.length; i++) {
+        const { op } = list[i];
+        if (op.type !== 'advance') continue;
+        for (let k = 0; k < keys.length; k++) {
+          if (seqAt(op.vector, keys[k]) <= beyond[keys[k]].held) continue;
+          words.push(op);
+          break;
+        }
+      }
+    }
+    return words;
+  }
+
+  // This node's word on the streams a host is behind on, said again — the SAME ops, never another: a host that took no
+  // word from this node logged them and granted nothing, and one that names it since (`unit({ relays })`) was never
+  // offered them again, since its vector counts them. A new word would cover what this node holds as ops its log let go
+  // of, and the host never had. What the host takes of it leaves `beyond`; true where it took any.
+  async #sayAgain(peer, beyond) {
+    const words = this.#wordsOn(peer, beyond);
+    // Nothing to say, nothing taken: a host that names the same gap for ever is pushed to no more for it.
+    if (words.length === 0) return false;
+    const pageSize = this.#options.pageSize ?? DEFAULT_PAGE_SIZE;
+    for (let index = 0; index < words.length; index += pageSize) {
+      const page = await this.#outgoing(peer, words.slice(index, index + pageSize));
+      const answer = await peer.link.call('syncom/push', { ops: packOps(page) });
+      if (answer?.vector) vectorMerge(peer.remote.vector, answer.vector);
+    }
+    let hasTaken = false;
+    for (const key of Object.keys(beyond)) {
+      if (seqAt(peer.remote.vector, key) <= beyond[key].held) continue;
+      delete beyond[key];
+      hasTaken = true;
+    }
+    return hasTaken;
+  }
+
   // Ops past what the receiver holds of their stream: it took none of them and will take none after them, so whoever
   // is on this side is told, once a stream and a hello. It was a line of the log alone, and the records behind it
   // were missing with nobody the wiser.
@@ -939,7 +991,7 @@ class SyncManager extends Emitter {
     const message =
       direction === 'pull'
         ? `${url} sent ops past what this node holds of their streams: they are not taken`
-        : `${url} lacks ops this log cannot give it, and takes none of those streams: it has to read this node or their source, or name this node in unit({ relays })`;
+        : `${url} lacks ops this log cannot give it, and takes none of those streams: it has to read this node or their source, or name this node in unit({ relays }), and takes them at the next hello`;
     this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_GAP', direction, streams: untold }));
   }
 
@@ -1014,6 +1066,7 @@ class SyncManager extends Emitter {
     this.#ack(node, answer.vector, true);
     peer.undeliverable = false;
     peer.toldGaps.clear();
+    peer.saidAgain.clear();
     await this.#saveNode(node);
     notify(this, this.#storage.logger, 'peer', { url: node.url, connected: true, node: answer.node, schema });
     this.#drift(schema, { url: node.url, node: answer.node });
@@ -1320,6 +1373,7 @@ class SyncManager extends Emitter {
     const pageSize = this.#options.pageSize ?? DEFAULT_PAGE_SIZE;
     let sent = 0;
     let isWhole = true;
+    let beyond = null;
     for (let index = 0; index < ops.length; index += pageSize) {
       const page = await this.#outgoing(peer, ops.slice(index, index + pageSize));
       // What the page names is owed the host from the moment it may have the page — noted, and on disk, BEFORE the
@@ -1336,7 +1390,7 @@ class SyncManager extends Emitter {
         // Ops the host could not take in order: it lacks earlier ones of
         // their streams, which this page did not carry.
         this.#storage.logger.warn({ event: 'sync.push.gaps', url: peer.node.url, gaps: answer.gaps });
-        this.#gapped(peer, 'push', this.#beyond(answer.gapped));
+        beyond = Object.assign(this.#beyond(answer.gapped), beyond);
         isWhole = false;
       }
       if (Array.isArray(answer?.refused) && answer.refused.length > 0) await this.#refused(peer, answer.refused);
@@ -1350,6 +1404,12 @@ class SyncManager extends Emitter {
     // or not, takes up what waits — what a transport's failure left, what a restart found on disk. On a chain of
     // their own: the push is done here, and the next one does not wait for the bytes.
     this.#transfers.uploadSoon(peer);
+    if (beyond !== null) {
+      const hasTaken = await this.#sayAgain(peer, beyond);
+      this.#gapped(peer, 'push', beyond);
+      // The host has this node's word for them now: what it refused a moment ago is its to take.
+      if (hasTaken) sent += await this.#pushFromLog(peer, 'recover');
+    }
     peer.backoff = 0;
     if (sent > 0 && !peer.closed) {
       peer.node.lastSync = Date.now();

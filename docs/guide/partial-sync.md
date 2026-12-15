@@ -80,6 +80,17 @@ not cover is refused at hello, receives nothing and gets the code on its `error`
 
 <<< @/examples/partial-sync.mjs#refused
 
+## Take more scopes later
+
+Bob joins a second board. The server's `authorize` has to allow it first. Then the phone registers the server
+again with the longer list:
+
+<<< @/examples/partial-sync.mjs#widen
+
+`awaitInSync()` comes first because a removed node takes its unsent work with it. The phone keeps the records and
+the log it has. It reads the server's feed from the start, skips what it holds, and receives what the new scope
+adds.
+
 ## Why a scope is more than a filter
 
 A node that carries only some scopes still resumes its [feed](./sync-protocol#follow-the-host-s-feed)
@@ -127,8 +138,8 @@ reaches the server or any other node: the task is still on the board for everyon
 records and the scopes the node keeps stay. If a peer later sends an op of a forgotten record, the record
 is made again from that op.
 
-Revoking the last scope a node asked for works the same way. When Bob moves off the mobile team, the
-phone forgets the mobile tasks and its registry entry is left empty:
+Revoking the last scopes a node asked for works the same way. When Bob leaves both teams, the phone forgets
+their tasks and its registry entry is left empty:
 
 <<< @/examples/partial-sync.mjs#last
 

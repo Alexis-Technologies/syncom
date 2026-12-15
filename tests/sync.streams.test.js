@@ -199,6 +199,88 @@ describe('a joined state on its way to the nodes behind', () => {
   });
 });
 
+describe('a word that was in the log before anybody was to take it', () => {
+  // B joined A's state and pushed it to X, which takes no word from a push: logged there, relayed, and granting nothing.
+  const pushed = async (t2, names, options) => {
+    const mesh = await meshOf(t2, names, { A: compacting }, options);
+    const ids = await filled(mesh.get('A'), 6);
+    await mesh.dial('B', 'A');
+    await mesh.dial('B', 'X');
+    await waitUntil(() => hasAll(mesh.get('X'), ids));
+    return { ...mesh, ids };
+  };
+
+  it('should be taken once the node reads the one that said it', async (t2) => {
+    const { errors, dial, get } = await pushed(t2, ['A', 'B', 'X']);
+    const missed = await get('A').insert({ n: 'missed' });
+    await waitUntil(() => errors.some(([, code]) => code === 'ALX_ERR_GAP'));
+    errors.length = 0;
+    await dial('X', 'B');
+    const late = await get('A').insert({ n: 'late' });
+    await waitUntil(() => hasAll(get('X'), [missed, late]));
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should be taken from its own node though another handed it on first', async (t2) => {
+    const { errors, dial, get, ids } = await pushed(t2, ['A', 'B', 'X', 'C']);
+    await dial('C', 'X');
+    await waitUntil(() => hasAll(get('C'), ids));
+    await dial('C', 'B');
+    const late = await get('A').insert({ n: 'late' });
+    await reaches(get('C'), late);
+    assert.deepStrictEqual(
+      errors.filter(([, , error]) => error.direction === 'pull'),
+      [],
+    );
+  });
+
+  it('should cover the scopes a node takes later', async (t2) => {
+    const { errors, dial, get } = await meshOf(t2, ['A', 'B', 'C'], { A: compacting });
+    const ids = await filled(get('A'), 12, ['blue', 'red']);
+    await dial('B', 'A');
+    await dial('C', 'B', { scopes: ['red'] });
+    await get('C').sync.removeNode('mem://B');
+    await dial('C', 'B', { scopes: ['red', 'blue'] });
+    const late = await get('A').insert({ n: 'late', team: 'blue' });
+    await waitUntil(() => hasAll(get('C'), [...ids, late]));
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should be said again to a host that names the pusher only now', async (t2) => {
+    const engines = { B: memoryEngine(), X: memoryEngine() };
+    const a = await createStorage(t2, 'A', compacting);
+    let unit = null;
+    const units = { 'mem://A': () => a.sync.unit({ access: 'public' }), 'mem://X': () => unit };
+    const connect = (node) => new MemoryLink(units[node.url]());
+    const open = async (relays) => {
+      const x = await createStorage(t2, 'X', { engine: engines.X });
+      unit = x.sync.unit({ access: 'public', prove: true, relays });
+      const b = await createStorage(t2, 'B', { engine: engines.B, sync: { connect, autoStart: false } });
+      const errors = [];
+      b.sync.on('error', (error) => errors.push(error.code));
+      await b.sync.start();
+      return { x, b, errors };
+    };
+    const before = await open([]);
+    const ids = await filled(a, 6);
+    await before.b.sync.addNode({ url: 'mem://A' });
+    await waitUntil(() => hasAll(before.b, ids));
+    await before.b.sync.addNode({ url: 'mem://X' });
+    await waitUntil(() => hasAll(before.x, ids));
+    const missed = await a.insert({ n: 'missed' });
+    await waitUntil(() => before.errors.includes('ALX_ERR_GAP'));
+    const named = before.b.nodeId;
+    await before.b.close();
+    await before.x.close();
+    const { x, b, errors } = await open([named]);
+    const late = await a.insert({ n: 'late' });
+    await waitUntil(() => hasAll(x, [missed, late]));
+    assert.deepStrictEqual(errors, []);
+    const said = b.log.since().filter(({ op }) => op.type === 'advance' && op.origin === b.nodeId);
+    assert.strictEqual(said.length, 1, 'the same op again, not another');
+  });
+});
+
 describe('the word of a node that pushes', () => {
   // B reads the compacted A and pushes to X; every unit is made of `unitOf(B's node id)`.
   const bridged = async (t2, unitOf) => {
@@ -266,6 +348,38 @@ describe('the word of a node that pushes', () => {
     await waitUntil(() => hasAll(writer, late));
     assert.strictEqual(writer.vector[a.nodeId], 8);
     assert.deepStrictEqual(errors, []);
+  });
+
+  it('should hold back no stream of a scope the pusher does not write, at a hub that cannot write', async (t2) => {
+    const log = createMemorySharedLog();
+    const engine = memoryEngine();
+    const writer = await createStorage(t2, 'HUB', { engine, sync: { sharedLog: log } });
+    const follower = await createStorage(t2, 'HUB', { engine, readOnly: true, sync: { sharedLog: log } });
+    const named = memoryEngine();
+    const before = await createStorage(t2, 'B', { engine: named });
+    const unit = follower.sync.unit({ access: 'public', prove: true, relays: [before.nodeId] });
+    await before.close();
+    const a = await createStorage(t2, 'A', compacting);
+    const ids = await filled(a, 6, ['blue', 'red']);
+    const links = {
+      'mem://A': () => new MemoryLink(a.sync.unit({ access: 'public' })),
+      'mem://F': () => new MemoryLink(unit),
+    };
+    const b = await createStorage(t2, 'B', { engine: named, sync: { connect: (node) => links[node.url]() } });
+    await b.sync.addNode({ url: 'mem://A' });
+    await waitUntil(() => hasAll(b, ids));
+    await b.sync.addNode({ url: 'mem://F', direction: 'push', scopes: ['red'] });
+    await waitUntil(() => writer.vector[`${a.nodeId}@red`] === 3);
+    // B's state covers three ops of blue as well, which it does not write here: they are another client's to bring.
+    const link = new MemoryLink(follower.sync.unit({ access: 'public' }));
+    await link.call('syncom/hello', { node: 'C', version: 1, scopes: ['blue'] });
+    const blue = (seq) => {
+      const data = { team: 'blue', n: seq };
+      return { origin: a.nodeId, seq, scope: 'blue', ts: Date.now() + seq, type: 'write', id: `b${seq}`, data };
+    };
+    const answer = await link.call('syncom/push', { ops: packOps([blue(1), blue(2), blue(3)]) });
+    assert.deepStrictEqual([answer.applied, answer.duplicates], [3, 0]);
+    await waitUntil(() => hasAll(writer, ['b1', 'b2', 'b3']));
   });
 
   it('should ask for proof wherever it names one, and for a list of node ids', async (t2) => {

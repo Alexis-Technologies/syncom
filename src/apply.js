@@ -12,7 +12,7 @@
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
 const { versionOf, isNewer, isHeld, heldOver } = require('./hold.js');
-const { keyScope, opKey } = require('./vector.js');
+const { newsOf, wordsOf, opKey } = require('./vector.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
 const { link } = require('./commit.js');
@@ -273,19 +273,12 @@ const report = (batch, event, reason, error) => {
 // other peer, or a stream past a safe integer and malformed everywhere.
 const adopt = (batch, op) => {
   if (batch.adoptFrom === null || op.origin !== batch.adoptFrom) return;
-  const { vector, core } = batch;
-  const own = `${core.nodeId}@`;
-  for (const key of Object.keys(op.vector)) {
-    const seq = op.vector[key];
-    if (key === '__proto__' || key === core.nodeId || key.startsWith(own)) continue;
-    const scope = keyScope(key);
-    const isTaken = scope === null || isInScope(scope, batch.scopes);
-    if (isTaken && Number.isSafeInteger(seq) && seq > 0 && seqIn(batch, key) < seq) {
-      vector[key] = seq;
-      (batch.adopted ??= {})[key] = seq;
-      (batch.news ??= {})[key] = seq;
-    }
-  }
+  const { core, scopes } = batch;
+  const news = newsOf(op.vector, (key) => seqIn(batch, key), { own: core.nodeId, scopes });
+  if (news === null) return;
+  Object.assign(batch.vector, news);
+  batch.adopted = Object.assign(batch.adopted ?? {}, news);
+  batch.news = news;
 };
 
 // This node's own word for what it has just taken from its host, right behind the host's in the log: an `advance` of
@@ -295,21 +288,24 @@ const adopt = (batch, op) => {
 const vouch = async (batch) => {
   const { core, news } = batch;
   batch.news = null;
-  const op = {
-    origin: core.nodeId,
-    seq: 0,
-    ts: core.clock.now(),
-    type: 'advance',
-    from: batch.adoptFrom,
-    vector: news,
-  };
-  op.seq = seqIn(batch, opKey(op)) + 1;
-  const { fps, headers } = await link([op], (key, seq) => heldAt(batch, key, seq), core.sign !== null);
-  if (core.sign !== null) await core.sign(op);
-  batch.fps.set(op, fps[0]);
-  batch.headers.set(op, headers[0]);
-  accept(batch, op);
-  (batch.words ??= new Set()).add(op);
+  const ops = [];
+  const said = wordsOf(news);
+  for (let i = 0; i < said.length; i++) {
+    const { scope, vector } = said[i];
+    const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'advance', from: batch.adoptFrom, vector };
+    if (scope !== undefined) op.scope = scope;
+    op.seq = seqIn(batch, opKey(op)) + 1;
+    ops.push(op);
+  }
+  const { fps, headers } = await link(ops, (key, seq) => heldAt(batch, key, seq), core.sign !== null);
+  batch.words ??= new Set();
+  for (let i = 0; i < ops.length; i++) {
+    if (core.sign !== null) await core.sign(ops[i]);
+    batch.fps.set(ops[i], fps[i]);
+    batch.headers.set(ops[i], headers[i]);
+    accept(batch, ops[i]);
+    batch.words.add(ops[i]);
+  }
 };
 
 // Equivocation: the op's writer made two ops at one seq of one stream — this
@@ -390,6 +386,9 @@ const admit = (batch, op, fp) => {
     const held = heldAt(batch, key, op.seq);
     if (held !== undefined && held !== fp) return equivocates(batch, op, 'seq', held, fp);
     batch.duplicates++;
+    // The word of the one this node reads, heard before from somebody else, or for fewer scopes: logged then and
+    // granting nothing, it was a duplicate ever after, and every later op of what it covers a gap, for good.
+    if (op.type === 'advance') adopt(batch, op);
     return false;
   }
   const upTo = seqIn(batch, key);
@@ -788,6 +787,8 @@ const applyRemote = async (core, ops, options) => {
   // What a host's rule refused, for the pusher: there only when something was.
   if (batch.refused !== null) result.refused = batch.refused;
   if (batch.gapped !== null) result.gapped = batch.gapped;
+  // The streams moved by the word of the one this node reads: there only where any was.
+  if (batch.adopted !== null) result.adopted = batch.adopted;
   await persist(batch);
   await announce(batch, result);
   return result;

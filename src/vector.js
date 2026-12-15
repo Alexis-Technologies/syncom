@@ -11,6 +11,8 @@
 // its own log, the cursor a subscriber hands back to resume (the shape wrpc's
 // createEventLog uses, on purpose: it is what rides in `lastEventId`).
 
+const { isInScope } = require('./scope.js');
+
 const compareClock = (a, b) => {
   if (!a) return b ? -1 : 0;
   if (!b) return 1;
@@ -130,6 +132,49 @@ const keyScope = (key) => {
   return last === -1 ? null : rest.slice(last + 1);
 };
 
+// What a WORD tells a node — an `advance`'s vector, a snapshot's: the streams whose state it covers past what is held of
+// each (`heldOf(key)`), as `{ key: seq }`, or null where it says nothing new. One rule for whoever takes one — a page
+// (src/apply.js), a snapshot (src/bootstrap.js), a hub that forwards a push or shadows its topic (src/sync/shared.js):
+// each had its own, and the one that forgot the scopes held another client's ops back as duplicates. Never a stream of
+// `own`, the node that takes it: a seq moved there on another's word is a gap at every other peer. Of `scopes` alone
+// (null: every one), the global ones always.
+const newsOf = (vector, heldOf, { own, scopes = null }) => {
+  let news = null;
+  const keys = Object.keys(vector);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const seq = vector[key];
+    if (key === '__proto__' || key === own || key.startsWith(`${own}@`)) continue;
+    if (!Number.isSafeInteger(seq) || seq <= 0) continue;
+    const scope = keyScope(key);
+    if (scope !== null && !isInScope(scope, scopes)) continue;
+    if (heldOf(key) >= seq) continue;
+    (news ??= {})[key] = seq;
+  }
+  return news;
+};
+
+// The same news a scope at a time, as `[{ scope, vector }]` (`scope` undefined for the global one): a word is an op a
+// scope, in the stream of the merges of that scope (`opKey`), so it comes behind the state it speaks of wherever it
+// goes, and a peer is told of the scopes it takes alone — in one op for them all it named every other scope there is.
+const wordsOf = (news) => {
+  const words = [];
+  const byScope = new Map();
+  const keys = Object.keys(news);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const scope = keyScope(key) ?? undefined;
+    let word = byScope.get(scope);
+    if (word === undefined) {
+      word = { scope, vector: {} };
+      byScope.set(scope, word);
+      words.push(word);
+    }
+    word.vector[key] = news[key];
+  }
+  return words;
+};
+
 // The seq a vector holds for a stream, by its own keys alone: a peer's origin `constructor` or `toString` once read
 // the prototype's function there, and that stream never applied.
 const seqAt = (vector, key) => (Object.hasOwn(vector, key) ? vector[key] : 0);
@@ -187,6 +232,9 @@ module.exports = {
   isBootstrapOp,
   opKey,
   keyScope,
+  newsOf,
+  wordsOf,
+  seqAt,
   hasInVector,
   isNextInVector,
   vectorAdvance,

@@ -254,7 +254,10 @@ const ENTRIES = [
   // 82.8 with the streams of a joined state by source and scope (src/vector.js `opKey`, `keyScope`) and a node's own
   // word for what it took (src/apply.js `vouch`), the gaps by stream (2026-12-15) (82.763 KB measured, 397 B of it). 82.8,
   // raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 82.8 },
+  // 83.1 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+  // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (83.063 KB
+  // measured, 307 B of it). 83.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 83.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -421,7 +424,10 @@ const ENTRIES = [
     // alexiskills review, E12; 2026-11-28) (5.157 KB measured). 5.2, raised by measure.
     // 6.55 with the bytes of the attachments copied at the fork and handed over by a merge (blobs/carry.js, and register.js
     // and door.js under it; 2026-12-15) (6.507 KB measured, 1 404 B of it). 6.55, raised by measure.
-    budget: 6.55,
+    // 6.75 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+    // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (6.730 KB
+    // measured, 186 B of it). 6.75, raised by measure.
+    budget: 6.75,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -791,7 +797,10 @@ const ENTRIES = [
   // 207.5 with the same (src/hold.js; 2026-12-15) (207.479 KB measured, 606 B of it). 207.5, raised by measure.
   // 208.75 with the same, and `relays`, the hubs' word and the gaps told as errors (2026-12-15) (208.732 KB measured,
   // 1 283 B of it). 208.75, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 208.75 },
+  // 209.4 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+  // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (209.362 KB
+  // measured, 645 B of it). 209.4, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 209.4 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -842,7 +851,10 @@ const ENTRIES = [
   // alexiskills review, E12; 2026-11-28) (45.061 KB measured). 45.1, raised by measure.
   // 45.2 with the streams of a joined state by source and scope (src/vector.js `opKey`, `keyScope`; 2026-12-15) (45.160 KB
   // measured, 85 B of it). 45.2, raised by measure.
-  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.2 },
+  // 45.45 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+  // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (45.440 KB
+  // measured, 287 B of it). 45.45, raised by measure.
+  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.45 },
   // The tree kind alone, with the fractional indexes a place is made of and
   // the argument checks it shares with the core (5.1 measured).
   // 5.5 with the field-name check unset shares with it (src/args.js).
@@ -856,7 +868,10 @@ const ENTRIES = [
   // private fields, which a minifier keeps) (9.001 KB measured). 9.05, raised by measure.
   // 9.1 with the streams of a joined state by source and scope (src/vector.js `opKey`, `keyScope`; 2026-12-15) (9.069 KB
   // measured, 76 B of it). 9.1, raised by measure.
-  { label: 'tree — browser (@alexify/syncom/tree)', entry: 'src/tree/tree.js', platform: 'browser', budget: 9.1 },
+  // 9.35 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+  // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (9.342 KB
+  // measured, 279 B of it). 9.35, raised by measure.
+  { label: 'tree — browser (@alexify/syncom/tree)', entry: 'src/tree/tree.js', platform: 'browser', budget: 9.35 },
   // The security blocks, each measured ALONE — with the shape checks, the
   // PEM pair, the backend contract and the errors it shares with the core,
   // which an app bundle holds once (4.2 / 2.0 / 3.6 measured; what each
@@ -1149,7 +1164,10 @@ const ENTRIES = [
   // bundles (2026-12-15) (48.814 KB measured, 67 B of it). 48.85, raised by measure.
   // 49.8 with `unit({ relays })`, the word of the hubs of one log, `ALX_ERR_GAP` (2026-12-15) (49.765 KB measured, 944 B
   // of it). 49.8, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 49.8 },
+  // 50.3 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+  // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (50.292 KB
+  // measured, 540 B of it). 50.3, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.3 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1272,7 +1290,10 @@ const ENTRIES = [
     // raised by measure.
     // 43.35 with the streams of a joined state by source and scope (src/vector.js `opKey`, `keyScope`; 2026-12-15) (43.342
     // KB measured, 168 B of it). 43.35, raised by measure.
-    budget: 43.35,
+    // 43.65 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+    // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (43.617 KB
+    // measured, 282 B of it). 43.65, raised by measure.
+    budget: 43.65,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1573,7 +1594,10 @@ const ENTRIES = [
     // raised by measure.
     // 3.65 with the streams of a joined state by source and scope (src/vector.js `opKey`, `keyScope`; 2026-12-15) (3.637
     // KB measured, 94 B of it). 3.65, raised by measure.
-    budget: 3.65,
+    // 3.95 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
+    // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (3.902 KB
+    // measured, 272 B of it). 3.95, raised by measure.
+    budget: 3.95,
   },
 ];
 

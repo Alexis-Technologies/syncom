@@ -141,7 +141,7 @@ whoever reads it, so it holds along a chain of any length. It takes no such word
 a client could otherwise have someone else's writes dropped. If one of your servers reads a second server and
 pushes to a third, name it on the third with [`unit({ relays })`](../reference/api#unit-options), or let the third
 read it. Otherwise the writes that follow do not arrive, and the pushing server's sync `error` event says so
-(`ALX_ERR_GAP`).
+(`ALX_ERR_GAP`). Either one can be done later: what was missed arrives at the next connection.
 
 A `beforeBootstrap` hook can refuse a bootstrap,
 and the dialer refuses one by itself from a host that runs fewer field kinds than it does

@@ -87,8 +87,8 @@ with every plugin registered (see
 
 | Entry | raw | min | min+gzip | budget |
 | ----- | ---:| ---:| --------:| ------:|
-| main entry — browser (@alexify/syncom) | 628.7 KB | 240.6 KB | 82.8 KB | 82.8 KB |
-| main entry — node (@alexify/syncom) | 601.3 KB | 240.7 KB | 82.6 KB | — |
+| main entry — browser (@alexify/syncom) | 630.6 KB | 241.5 KB | 83.1 KB | 83.1 KB |
+| main entry — node (@alexify/syncom) | 603.1 KB | 241.6 KB | 82.9 KB | — |
 | wrpc adapter — browser (@alexify/syncom/wrpc) | 6.0 KB | 2.6 KB | 1.0 KB | 2.0 KB |
 | contracts — browser (@alexify/syncom/contracts) | 6.3 KB | 2.9 KB | 1.3 KB | 1.4 KB |
 | idb backend — browser (@alexify/syncom/idb) | 48.7 KB | 21.1 KB | 7.9 KB | 7.9 KB |
@@ -100,26 +100,26 @@ with every plugin registered (see
 | search — browser (@alexify/syncom/search) | 7.1 KB | 3.0 KB | 1.3 KB | 2.0 KB |
 | order — browser (@alexify/syncom/order) | 6.3 KB | 2.8 KB | 1.2 KB | 1.5 KB |
 | undo — browser (@alexify/syncom/undo) | 58.2 KB | 25.5 KB | 9.2 KB | 9.3 KB |
-| branch — browser (@alexify/syncom/branch) | 33.8 KB | 16.0 KB | 6.5 KB | 6.5 KB |
+| branch — browser (@alexify/syncom/branch) | 35.1 KB | 16.5 KB | 6.7 KB | 6.8 KB |
 | presence — browser (@alexify/syncom/presence) | 29.1 KB | 11.9 KB | 4.8 KB | 4.8 KB |
 | editor — browser (@alexify/syncom/editor) | 29.7 KB | 12.8 KB | 4.8 KB | 6.5 KB |
 | codemirror — browser (@alexify/syncom/codemirror) | 40.9 KB | 17.6 KB | 6.7 KB | 8.0 KB |
 | prosemirror — browser (@alexify/syncom/prosemirror) | 49.7 KB | 21.2 KB | 8.0 KB | 9.5 KB |
 | store — browser (@alexify/syncom/store) | 8.9 KB | 3.6 KB | 1.5 KB | 1.5 KB |
 | inspect — browser (@alexify/syncom/inspect) | 28.3 KB | 12.9 KB | 5.5 KB | 5.8 KB |
-| all — browser (@alexify/syncom/all) | 1511.5 KB | 601.3 KB | 208.7 KB | 208.8 KB |
-| text — browser (@alexify/syncom/text) | 299.7 KB | 128.6 KB | 45.2 KB | 45.2 KB |
-| tree — browser (@alexify/syncom/tree) | 53.0 KB | 23.8 KB | 9.1 KB | 9.1 KB |
+| all — browser (@alexify/syncom/all) | 1516.9 KB | 603.2 KB | 209.4 KB | 209.4 KB |
+| text — browser (@alexify/syncom/text) | 301.4 KB | 129.3 KB | 45.4 KB | 45.5 KB |
+| tree — browser (@alexify/syncom/tree) | 54.7 KB | 24.5 KB | 9.3 KB | 9.3 KB |
 | signing — browser (@alexify/syncom/signing) | 38.1 KB | 17.9 KB | 7.2 KB | 7.3 KB |
 | chain — browser (@alexify/syncom/chain) | 23.7 KB | 10.1 KB | 4.2 KB | 4.3 KB |
 | encryption — browser (@alexify/syncom/encryption) | 87.7 KB | 39.3 KB | 14.7 KB | 14.8 KB |
 | memory — browser (@alexify/syncom/memory) | 37.5 KB | 15.7 KB | 6.2 KB | 6.2 KB |
 | layered — browser (@alexify/syncom/layered) | 10.2 KB | 4.0 KB | 1.7 KB | 1.7 KB |
-| sync — browser (@alexify/syncom/sync) | 354.7 KB | 138.0 KB | 49.8 KB | 49.8 KB |
+| sync — browser (@alexify/syncom/sync) | 359.4 KB | 139.6 KB | 50.3 KB | 50.3 KB |
 | schema — browser (@alexify/syncom/schema) | 51.9 KB | 24.5 KB | 8.9 KB | 8.9 KB |
 | telemetry — browser (@alexify/syncom/telemetry) | 31.5 KB | 14.8 KB | 5.2 KB | 5.2 KB |
 | query — browser (@alexify/syncom/query) | 147.7 KB | 53.3 KB | 18.1 KB | 18.1 KB |
-| versions — browser (@alexify/syncom/versions) | 288.4 KB | 119.5 KB | 43.3 KB | 43.4 KB |
+| versions — browser (@alexify/syncom/versions) | 290.2 KB | 120.3 KB | 43.6 KB | 43.6 KB |
 | local — browser (@alexify/syncom/local) | 19.0 KB | 7.8 KB | 3.2 KB | 3.2 KB |
 | state — browser (@alexify/syncom/state) | 16.4 KB | 7.7 KB | 3.1 KB | 3.4 KB |
 | dump — browser (@alexify/syncom/dump) | 60.6 KB | 28.5 KB | 11.2 KB | 11.2 KB |
@@ -137,8 +137,8 @@ with every plugin registered (see
 | testing — browser | 65.3 KB | 26.8 KB | 10.2 KB | 10.3 KB |
 | mcp — browser | 14.6 KB | 7.0 KB | 3.1 KB | 3.1 KB |
 | pipeline — browser (@alexify/syncom/pipeline) | 22.4 KB | 9.5 KB | 4.0 KB | 4.0 KB |
-| cleanup — browser (@alexify/syncom/cleanup) | 19.3 KB | 8.4 KB | 3.6 KB | 3.6 KB |
-| core + every block, in one bundle (= /all) | — | — | 208.8 KB | 208.7 KB ± 0.3 |
+| cleanup — browser (@alexify/syncom/cleanup) | 21.0 KB | 9.0 KB | 3.9 KB | 4.0 KB |
+| core + every block, in one bundle (= /all) | — | — | 209.5 KB | 209.4 KB ± 0.3 |
 
 ## Quick Start
 

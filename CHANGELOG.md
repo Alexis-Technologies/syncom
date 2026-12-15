@@ -57,6 +57,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **An `advance` is an op a scope.** A word on a joined state runs in the stream of that scope's merges
+  (`origin@~@from@scope`), so whoever has it has the state it speaks of, and a peer is told of no scope it does not
+  take; it was one op that named them all. `adoptVector()` answers `{ ops, vector }` in place of the one op, and
+  `applyRemote()` `adopted`, the streams such a word moved. Budgets, by measure: the core 82.8 → 83.1 KB (83.063
+  measured, 307 B of it), `/all` 208.75 → 209.4 (209.362, 645 B), `/sync` 49.8 → 50.3 (50.292, 540 B), `/branch` 6.55 →
+  6.75 (6.730, 186 B), `/text` 45.2 → 45.45 (45.440, 287 B), `/tree` 9.1 → 9.35 (9.342, 279 B), `/versions` 43.35 →
+  43.65 (43.617, 282 B), `/cleanup` 3.65 → 3.95 (3.902, 272 B).
 - **The ops of a joined state run in a stream per source and scope.** A `merge` and an `advance` are of
   `origin@~@from` — `origin@~@from@scope` for a record's scope — where they all shared `origin@~`; `from` is a stream
   name, or the op is malformed. A vector of a node that joined a scoped host has a key a scope. A development
@@ -2266,6 +2273,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **The word on a joined state is taken whenever the node that said it is read.** An `advance` granted what it covers
+  only as it was first logged. Handed on by another node, or read for fewer scopes, it granted nothing then and was a
+  duplicate ever after: a node that began to read its author, or took a scope more, was refused every later op of the
+  state's source (`ALX_ERR_GAP`), and a host that named the pusher in `relays` only once it had read the error's advice
+  stayed without them. A duplicate grants now, and a pusher says its word again, the same op, once a stream and a hello.
+- **A read-only hub holds back no stream its relay does not write.** It took a relay's word for every scope, so the ops
+  another client pushed in a scope of its own were counted as duplicates until the hold lapsed.
 - **What a node joined as state reaches every node behind it, and so does what comes after.** A node that had
   bootstrapped, or had a dump merged into it, handed its peers one numbered stream with holes in it — another scope's
   records, a peer's own state — and a peer took a hole for a loss and refused the rest: a client of one scope behind
