@@ -20,7 +20,15 @@ const mesh = await createMesh(['A', 'B'], [['A', 'B']], {
   // type is said here, as an application's factory would.
   createStorage: (name, options): Promise<SyncedDatabase> =>
     createDatabase({ ...options, path: name, engine, lock: false, logger: false }),
-  link: { latency: 1, drop: () => false, duplicate: (page) => page === null, streams: true, maxMessage: 65_536 },
+  link: {
+    latency: 1,
+    drop: () => false,
+    duplicate: (page) => page === null,
+    streams: true,
+    maxMessage: 65_536,
+    // A stream the transport fails once a megabyte of it was sent, as wrpc fails one whose reader stalled.
+    failStream: ({ id, received, size }) => (id !== '' && received > 1_048_576 && size !== 0 ? 408 : undefined),
+  },
   unit: { access: 'public' },
   scopes: { A: ['*'] },
 });

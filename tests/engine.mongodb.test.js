@@ -8,11 +8,13 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { serviceSkip } = require('./utils/services.js');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { outbound } = require('../index.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { createFakeMongo, FakeCollection } = require('./utils/fake-mongo.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
+const { runBlobStreamTests, bytesOf, pattern } = require('./suites/blobs.js');
 
 // A database whose `log` collection, once `arm()`ed, lands the next bulk
 // write and then reports it failed — the acknowledgement lost on the way
@@ -267,7 +269,106 @@ const lostLeaseWritesNothing = async (client, name, path) => {
   assert.deepStrictEqual(await dump(database, path), snapshot, 'the old holder’s close wrote nothing');
 };
 
+// A blob in the two collections, read past the engine: over the fake and over the driver alike. Answers the handle.
+const blobLayout = async (client, name, path) => {
+  const engine = mongoEngine({ client, name });
+  const db = await engine.open(path, { logger: null });
+  const other = await engine.open(`${path}-other`, { logger: null });
+  const heads = engine.database.collection('blobs');
+  const parts = engine.database.collection('blobParts');
+  const PART = 4 * 1024 * 1024;
+  // Two parts and a byte: three documents of bytes and a head.
+  const big = pattern(2 * PART + 1);
+  const digest = 'c'.repeat(64);
+  await db.blobs.put(digest, big);
+  await other.blobs.put(digest, pattern(10, 5));
+  const head = await heads.findOne({ _id: JSON.stringify([path, digest]) });
+  assert.deepStrictEqual(
+    { p: head.p, digest: head.digest, size: head.size, count: head.count },
+    { p: path, digest, size: big.length, count: 3 },
+  );
+  assert.notStrictEqual(head.id, digest, 'never under the digest');
+  const laid = await parts.find({ p: path }, { sort: { n: 1 }, projection: { _id: 1, id: 1, n: 1 } }).toArray();
+  assert.deepStrictEqual(
+    laid.map((doc) => [doc._id, doc.id, doc.n]),
+    [0, 1, 2].map((part) => [JSON.stringify([path, head.id, part]), head.id, part]),
+  );
+  const back = await db.blobs.get(digest);
+  assert.ok(Buffer.from(back).equals(Buffer.from(big)), 'read back whole, in order');
+  assert.deepStrictEqual(await bytesOf(await db.blobs.read(digest, { start: PART - 2, end: PART + 2 })), [
+    ...big.subarray(PART - 2, PART + 2),
+  ]);
+  // A small blob is a head and a part, an empty one its head; has, list and remove see a blob, never its parts.
+  const small = 'd'.repeat(64);
+  const empty = 'e'.repeat(64);
+  await db.blobs.put(small, new Uint8Array([1, 2, 3]));
+  await db.blobs.put(empty, new Uint8Array(0));
+  assert.strictEqual(await heads.countDocuments({ p: path }), 3);
+  assert.strictEqual(await parts.countDocuments({ p: path }), 4);
+  assert.deepStrictEqual(await db.blobs.list(), [digest, small, empty]);
+  assert.deepStrictEqual([...(await db.blobs.get(empty))], []);
+  // A small blob costs no lookup before it is laid — its part, then its head, which decides — and its removal finds
+  // and takes the head in ONE ask of the collection, where it was a find and then a delete. (Counted where the
+  // engine's collection is the one this test holds: the driver hands out an object a call.)
+  if (engine.database.collection('blobs') === heads) {
+    const counted = { findOne: 0, findOneAndDelete: 0 };
+    const real = {};
+    for (const call of Object.keys(counted)) {
+      real[call] = heads[call];
+      heads[call] = function count(...args) {
+        counted[call]++;
+        return real[call].apply(this, args);
+      };
+    }
+    const lone = 'f'.repeat(64);
+    await db.blobs.put(lone, new Uint8Array([9]));
+    assert.deepStrictEqual(counted, { findOne: 0, findOneAndDelete: 0 });
+    await db.blobs.remove(lone);
+    assert.deepStrictEqual(counted, { findOne: 0, findOneAndDelete: 1 });
+    for (const call of Object.keys(counted)) heads[call] = real[call];
+    assert.strictEqual(await db.blobs.has(lone), false);
+    await db.blobs.remove(lone);
+  }
+  // A session's documents are named by no head; its abort takes them.
+  const session = await db.blobs.write();
+  await session.write(pattern(PART + 5));
+  assert.strictEqual(await parts.countDocuments({ p: path }), 5);
+  assert.deepStrictEqual(await db.blobs.list(), [digest, small, empty]);
+  await session.abort();
+  assert.strictEqual(await parts.countDocuments({ p: path }), 4);
+  await db.blobs.remove(digest);
+  assert.strictEqual(await parts.countDocuments({ p: path, id: head.id }), 0, 'every part gone');
+  assert.strictEqual(await db.blobs.has(digest), false);
+  assert.strictEqual(await db.blobs.get(digest), null);
+  assert.deepStrictEqual(await db.blobs.list(), [small, empty]);
+  // A head whose part is gone reads as none, whole; the other path keeps its own.
+  await parts.deleteMany({ p: path, n: 0 });
+  assert.strictEqual(await db.blobs.get(small), null);
+  assert.deepStrictEqual([...(await other.blobs.get(digest))], [...pattern(10, 5)]);
+  await engine.remove(path);
+  assert.strictEqual(await heads.countDocuments({ p: path }), 0);
+  assert.strictEqual(await parts.countDocuments({ p: `${path}-other` }), 1);
+  return db;
+};
+
 describe('MongoDB engine (the driver in memory)', () => {
+  describe('the stream members of its blobs, in parts of four mebibytes, in order', () => {
+    runBlobStreamTests({
+      open: async () => (await mongoEngine({ client: createFakeMongo() }).open(await vroot(), { logger: null })).blobs,
+      ages: 4 * 1024 * 1024 + 1,
+    });
+  });
+
+  describe('the stream members of its blobs, in transactions', () => {
+    runBlobStreamTests({
+      open: async () => {
+        const engine = mongoEngine({ client: createFakeMongo(), transactions: true });
+        return (await engine.open(await vroot(), { logger: null })).blobs;
+      },
+      ages: 4 * 1024 * 1024 + 1,
+    });
+  });
+
   describe('the contract, in order', () => {
     runEngineTests({ create: () => fresh(), root: vroot });
   });
@@ -275,56 +376,37 @@ describe('MongoDB engine (the driver in memory)', () => {
     runEngineTests({ create: () => fresh({ transactions: true }), root: vroot });
   });
 
-  it('should chunk a blob past one document and read it back whole, has, list and remove seeing one blob', async () => {
+  it('should keep a blob as a head document and its bytes as documents of blobParts under the head’s id, none past a document’s 16 MiB', async () => {
     const client = createFakeMongo();
-    const engine = mongoEngine({ client, name: 'chunked' });
-    const db = await engine.open('/c', { logger: null });
-    const collection = engine.database.collection('blobs');
-    const CHUNK = 15 * 1024 * 1024;
-    // Two parts and a byte: three documents of bytes and a head — none past the driver's 16 MiB.
-    const big = new Uint8Array(2 * CHUNK + 1);
-    for (let i = 0; i < big.length; i += 4099) big[i] = (i / 4099) & 255;
-    big[big.length - 1] = 77;
-    const digest = 'c'.repeat(64);
-    await db.blobs.put(digest, big);
-    assert.strictEqual(await collection.countDocuments({ p: '/c', digest }), 4);
-    const head = await collection.findOne({ _id: JSON.stringify(['/c', digest, 0]) });
-    assert.deepStrictEqual(
-      { parts: head.parts, length: head.length, n: head.n },
-      { parts: 3, length: big.length, n: 0 },
-    );
-    const parts = await collection.find({ p: '/c', digest, n: { $gte: 1 } }).toArray();
-    assert.ok(parts.every((doc) => doc.b.length <= CHUNK));
-    const back = await db.blobs.get(digest);
-    assert.strictEqual(back.length, big.length);
-    assert.strictEqual(back[big.length - 1], 77);
-    assert.strictEqual(back[4099 * 5000], 5000 & 255, 'a byte of the second part, where it was');
-    assert.ok(Buffer.from(back).equals(Buffer.from(big)), 'read back whole, in order');
-    // Small blobs are a part and a head; has, list and remove see a blob, never its parts.
-    const small = 'd'.repeat(64);
-    await db.blobs.put(small, new Uint8Array([1, 2, 3]));
-    await db.blobs.put('e'.repeat(64), new Uint8Array(0));
-    assert.strictEqual(await collection.countDocuments({ p: '/c', digest: small }), 2);
-    assert.strictEqual(
-      await collection.countDocuments({ p: '/c', digest: 'e'.repeat(64) }),
-      1,
-      'an empty blob is its head',
-    );
-    assert.strictEqual(await db.blobs.has(digest), true);
-    assert.strictEqual(await db.blobs.has(small), true);
-    assert.deepStrictEqual(await db.blobs.list(), [digest, small, 'e'.repeat(64)]);
-    assert.deepStrictEqual([...(await db.blobs.get('e'.repeat(64)))], []);
-    await db.blobs.remove(digest);
-    assert.strictEqual(await collection.countDocuments({ p: '/c', digest }), 0, 'every part gone');
-    assert.strictEqual(await db.blobs.has(digest), false);
-    assert.strictEqual(await db.blobs.get(digest), null);
-    assert.deepStrictEqual(await db.blobs.list(), [small, 'e'.repeat(64)]);
-    // A head without its parts (a put cut short the other way round never happens: the head goes last) reads as none.
-    await collection.deleteMany({ p: '/c', digest: small, n: 1 });
-    assert.strictEqual(await db.blobs.get(small), null);
+    const db = await blobLayout(client, 'chunked', '/c');
     // The room is the server's to know: nothing said.
     assert.strictEqual(db.estimate, undefined);
-    await db.close();
+  });
+
+  it('should answer false, not a lost lease, where two writers lay one digest’s head at once', async () => {
+    const client = createFakeMongo();
+    const engine = mongoEngine({ client, name: 'race' });
+    const db = await engine.open('/race', { logger: null });
+    const heads = engine.database.collection('blobs');
+    const digest = 'a'.repeat(64);
+    // The other writer's insert lands between this one's look and its own insert: the driver's E11000.
+    const updateOne = heads.updateOne.bind(heads);
+    let raced = 0;
+    heads.updateOne = async (filter, update, options) => {
+      if (raced++ === 0) {
+        await updateOne(filter, { $setOnInsert: { ...update.$setOnInsert, id: 'theirs-0000000000' } }, options);
+        throw Object.assign(new Error('E11000 duplicate key error'), { code: 11000 });
+      }
+      return updateOne(filter, update, options);
+    };
+    await db.blobs.put(digest, new Uint8Array([1, 2, 3]));
+    assert.strictEqual(raced, 1);
+    assert.strictEqual((await heads.findOne({ _id: JSON.stringify(['/race', digest]) })).id, 'theirs-0000000000');
+    assert.strictEqual(
+      await engine.database.collection('blobParts').countDocuments({ p: '/race' }),
+      0,
+      'the loser’s part is gone',
+    );
   });
 
   it('should report its capabilities and names: atomic with transactions, exclusive create, a change stream unless told not', () => {
@@ -608,7 +690,7 @@ describe('MongoDB engine (the driver in memory): the catalog and what does not r
   });
 });
 
-describe('MongoDB engine (the driver)', { skip: url ? false : 'MONGODB_URL unset' }, () => {
+describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, () => {
   let client = null;
   const name = `syncom-test-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   before(async () => {
@@ -621,6 +703,18 @@ describe('MongoDB engine (the driver)', { skip: url ? false : 'MONGODB_URL unset
     await client.close();
   });
   runEngineTests({ create: () => mongoEngine({ client, name, transactions: true }), root: vroot });
+
+  describe('the stream members of its blobs (the driver)', () => {
+    runBlobStreamTests({
+      open: async () =>
+        (await mongoEngine({ client, name, transactions: true }).open(await vroot(), { logger: null })).blobs,
+      ages: 4 * 1024 * 1024 + 1,
+    });
+  });
+
+  it('should keep a blob as a head document and its bytes as documents of blobParts under the head’s id (the driver)', async () => {
+    await blobLayout(client, name, '/layout');
+  });
 
   it('should wipe a log group whose write failed after it landed, never replay it, and give the seqs it left to the next group (the driver)', async () => {
     await failedGroupIsNoGroup(client.db(name), '/r16');

@@ -26,6 +26,9 @@ const CLOSING = new Set([')', ']', '}']);
 const ABBREVIATIONS = ['ctx', 'idx', 'len', 'msg', 'req', 'err', 'st', 'fi', 'seg', 'rec', 'ev', 'acc'];
 const ABBREVIATED = new RegExp(`(?<![.#\\w$])(${ABBREVIATIONS.join('|')})(?![\\w$])(?!\\s*:(?!:))`);
 const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*)/;
+// An array destructured: in a declaration (`const [a, b] =`, `for (const [key, value] of`) or as an arrow's first
+// parameter — a `(` that opens no call (nothing an identifier or a bracket ends stands before it).
+const ARRAY_PATTERN = /\b(?:const|let|var)\s*\[|(?<![\w$)\]])\(\[[^\]]*\](?:,[^)]*)?\)\s*=>/;
 
 const sources = (dir, out = []) => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -84,6 +87,9 @@ const codeOf = (line) => {
 // The abbreviation a line names as an identifier, or null.
 const abbreviationOf = (line) => ABBREVIATED.exec(codeOf(line))?.[1] ?? null;
 
+// The array pattern a line holds, as its text, or null: comments and strings set aside, as for an abbreviation.
+const arrayPatternOf = (line) => ARRAY_PATTERN.exec(codeOf(line))?.[0] ?? null;
+
 const files = sources(path.join(ROOT, 'src')).map((file) => ({
   name: path.relative(ROOT, file),
   lines: readFileSync(file, 'utf8').split('\n'),
@@ -109,6 +115,29 @@ describe('naming', () => {
     assert.equal(booleanOf("    const label = kind === 'text' ? 'a' : 'b';"), null);
     assert.equal(booleanOf('    const test = (a) => a === 1;'), null);
     assert.equal(booleanOf("    const text = 'a === b';"), null);
+  });
+
+  // No array is destructured in src/ (js-conventions, Iteration): an element is read by its index. The branch that
+  // brought the blobs' streams added six where `main` had none, and nothing said so.
+  it('should destructure no array in src/: an element is read by its index', () => {
+    const destructured = [];
+    for (const { name, lines } of files) {
+      for (let i = 0; i < lines.length; i++) {
+        if (arrayPatternOf(lines[i]) !== null) destructured.push(`${name}:${i + 1}`);
+      }
+    }
+    assert.deepEqual(destructured, []);
+  });
+
+  it('should read an array pattern off a line as the guard means it', () => {
+    assert.equal(arrayPatternOf("    const [start, end] = rangeOf(range, size, 'blobs.read()');"), 'const [');
+    assert.equal(arrayPatternOf('      for (const [digest, head] of heads) named.push(digest);'), 'const [');
+    assert.equal(arrayPatternOf('    pairs.sort(([left], [right]) => compare(left, right));'), '([left], [right]) =>');
+    assert.equal(arrayPatternOf('    const pair = [left, right];'), null);
+    assert.equal(arrayPatternOf('    stack.push([list[i], at + 1]);'), null);
+    assert.equal(arrayPatternOf('    const taken = compressed([bytes], encoding);'), null);
+    assert.equal(arrayPatternOf("    return transaction(['kv'], 'readonly', async ({ kv }) => kv.get(key));"), null);
+    assert.equal(arrayPatternOf('    // const [start, end] = bounds'), null);
   });
 
   it('should spell every binding of src/ as a word, never an abbreviation', () => {

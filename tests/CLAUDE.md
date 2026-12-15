@@ -22,7 +22,11 @@ collections twin asserts `require('../src/utils.js') === require('../src/utils.b
 never primes: it holds both halves by their own paths. The browser
 half has no async context (`taskScope` of utils.browser.js): a write through the database from inside `transact()`
 or `modify()` is not told apart there and would wait for the queue it holds — a suite skips such a case when its
-factory carries `createStorage.browser === true`, never runs it blind. Cross-platform behaviour goes in `tests/suites/`
+factory carries `createStorage.browser === true`, never runs it blind. The browser half hashes through Web Crypto,
+a turn of the event loop per digest — a record read cold is verified against its chain block that way — so a live
+query there delivers in turns of the loop where Node's delivers in microtasks: a test waits for the delivery it
+means (`waitUntil`), never for a time (`tick()`), which a loaded machine outruns (it did, 2026-12-12: one full run in
+three). Cross-platform behaviour goes in `tests/suites/`
 and is run against both halves (`schema`, `catalog`, `query`, `search`, `purge`,
 `hooks`, `fsi`, `sync-engine`, `signatures`, `signing`, each with a `*.test.js`
 and a `*.browser.test.js`
@@ -41,13 +45,73 @@ step), the recipes of `docs/guide/replication-websocket.md` and `docs/guide/repl
 `syncom/query`, two hubs over a `MemoryBroker`'s log (`@alexify/wrpc/broker`),
 each skipped when its subpath is absent — plus syncom over a fake WebRTC data channel
 (`tests/utils/fake-channel.js`) attached to an `RpcServer` and to a
-`PeerHost`, and skips when `@alexify/wrpc` (2.x) is not installed. Two things bite there: two nodes'
+`PeerHost`, and skips when `@alexify/wrpc` (3.x) is not installed. Two things bite there: two nodes'
 clocks are independent, so "later" needs a `tick()` between writes on
 different nodes; and `settle()` ignores `@~` vector keys, because a node's
 bootstrap stream never reaches the node it bootstrapped from.
 
+The S3 blobs store runs over the AWS SDK in memory (`tests/utils/fake-aws-sdk.js`: the command classes, the outputs
+and the errors in the SDK's shapes — a ranged GetObject's 206 and `ContentRange`, `InvalidRange`, a multipart upload
+hidden until it is completed with `EntityTooSmall` for a part under 5 MiB, the upload list's markers, a copy;
+`NotImplemented` for a command it lacks, so a call the store adds is added there first; `hold()` keeps a command
+waiting, `hide()` leaves a field out of an answer, `bodies` counts the bodies handed out, read to their end and let go of
+before it — one that is neither is a connection still held; `presigner` signs as the
+SDK's does and `fetch` answers its URLs as the service's HTTP side would — a PUT held to its signed headers, an
+unsigned GET only under a prefix `allowPublic(bucket, prefix)` opened, as a bucket policy does — which is what the
+examples of the S3 page run on offline), and every blobs store is
+held to one contract suite (`tests/suites/blob-store.js`), every keyspace that streams to another
+(`tests/suites/blobs.js`, through the wrapper's door for a store — the door is what spares a store its checks). A
+multipart test needs a part of S3's 5 MiB: the stream tests cut by `PART`. What the fake says of
+the SDK is an assumption until `tests/s3.service.test.js` holds the store to a real S3 API through the real client:
+it runs when `S3_BUCKET` is set (`S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` say where and
+as whom), in CI against the Versity S3 Gateway (`versity/versitygw`, a `docker run` step: it checks signatures;
+MinIO's image was refused by Docker Hub and by Quay on 2026-12-12), under a prefix of its own that it removes.
+A session's age cannot be made against a real service — the service says when an upload began, and a request
+signed a day ahead is refused — so the stream suite runs there with `ages: 0` and `collect` is held to its age by
+one test that moves this process's `Date` on and sets the client's `systemClockOffset` back by as much.
+`tests/utils/real-s3.js` makes that client and the bucket where it is absent — two files of one run may both find
+it so — and the example of the S3 page (`docs/examples/attachments-s3.mjs`) runs through it under the same variables.
+A BUCKET'S POLICY IS ITS OWNER'S: reading a published copy with no signature takes a policy that opens `*/public/*`,
+and a policy REPLACES the one before it — so a test and an example set one only where `mayOpen()` says the bucket is
+theirs to rule (a loopback endpoint, or `S3_TEST_POLICY=1`, which CI sets) and put back what was there (`openedTo`);
+with `S3_ENDPOINT` alone a shared bucket had its policy replaced by `Principal: *` and kept it. A suite over a
+service takes its `skip` from `serviceSkip(variable)` (`tests/utils/services.js`): skipped where the variable is
+unset, and a FAILURE of the file under `REQUIRE_SERVICES=1`, which CI's test job sets — a typo in a variable's name
+there switched a suite off under a green check.
+
+What sync and the attachments plugin do with a store that signs or publishes is tested over
+`tests/utils/presign-store.js`: a memory store whose URLs are a server of the test process — a ticket per signed
+URL, held to its time, its length and its checksum; a public route for published copies (`publicAccess`) — with
+hazards to make it fail (`sign`, `publish`, `lose`, `status`…). The S3 store's own signing and publishing are held
+in `tests/s3.test.js` and against a real S3 API.
+
+The blobs have twins of their own, since two of their modules are split by platform (`crypto/hasher`,
+`sync/blobs/direct-body`) and no twin ran either: `tests/blobs.browser.test.js` — the store's contract and the stream
+suite over `memoryBlobs`, an attachment put and read as a stream, bytes between two nodes, all named by the hasher in
+JavaScript — and `tests/sync.direct.browser.test.js`, where an upload's body is a Blob: timed by its size, told once,
+sent to a real URL of the test store, and past 64 MiB sent over the link (hollow stores: no byte is held). A twin
+calls `prime()` before it requires anything of `src/`; what it asserts first is that it runs over the browser's half.
+
+A blob larger than a test should hold goes through `tests/utils/hollow-store.js`: a blobs store that keeps no bytes
+— a session counts what it is handed, a read makes the bytes again from where they stand in the blob — so 256 MiB
+cross a chain of nodes (`tests/attachments.large.test.js`) and a real wrpc connection
+(`tests/wrpc.integration.test.js`) in under a second, and what is measured is what the path keeps in flight: the
+bytes a source handed out less the bytes its target took. A bound on the process's buffers is a sanity check
+beside it (garbage not yet collected is among them), never the proof.
+
 Coverage thresholds (95/95/90/95) are enforced in CI. They currently pass with
 headroom; do not lower them to land a change.
+
+A test that FAILS with a long message may not come back from `node --test --test-force-exit`: seen on Node.js
+24.14.1 (2026-12-13) with `tests/package/docs-paths.test.js` failing on 35 lines after another test of its file had
+passed — the runner's own process at 100% CPU, its child gone, nothing printed, four runs of four. The same file run
+in one process (`node tests/package/docs-paths.test.js`, with `--test-name-pattern` for one test) answers at once,
+so read a failure that way when the runner says nothing; the gates keep both flags.
+
+A run may also END GREEN with a file cut short: seen once on Node.js 24.14.1 (2026-12-13) with `tests/blobs.test.js`
+— its nested suites reported, the ten tests after them and the file's own closing line never did, exit code 0, the
+total ten short. Nothing in the output says so but the total: hold a run to the count of the run before it (a
+change that adds three tests adds three), and run the suite again where it fell.
 
 `INVARIANTS.md` names, for every guarantee (an id `PREFIX-n`, the prefix from the
 prefix registry at its top), the tests that hold it; `tests/package/invariants.test.js` fails when an

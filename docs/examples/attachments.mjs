@@ -45,10 +45,16 @@ assert.equal(new TextDecoder().decode(notes.bytes), 'Steps to reproduce: …');
 
 // #region remove
 await board.attachments.remove(task.id, 'screenshot.png'); // the name leaves the record; the bytes stay
-console.log(await board.attachments.sweep({ dryRun: true })); // { blobs: 2, marked: 1, removed: 1, pending: 0 }
+console.log(await board.attachments.sweep({ dryRun: true })); // { blobs: 2, marked: 1, removed: 1, pending: 0, sessions: 0 }
 await board.attachments.sweep(); // removes every blob no record names
 // #endregion remove
-assert.deepEqual(await board.attachments.sweep({ dryRun: true }), { blobs: 1, marked: 1, removed: 0, pending: 0 });
+assert.deepEqual(await board.attachments.sweep({ dryRun: true }), {
+  blobs: 1,
+  marked: 1,
+  removed: 0,
+  pending: 0,
+  sessions: 0,
+});
 assert.equal(await board.attachments.get(task.id, 'screenshot.png'), null);
 await board.close();
 

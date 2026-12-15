@@ -19,7 +19,8 @@
 // an `END`. With `lookback` ms a pull run starts that far before its
 // checkpoint — a row that became visible late, a transaction that committed
 // after a newer stamp was pulled, is pulled after all (lookback.js; the
-// modified column must read as a date). Requires lookback.js and errors.js only.
+// modified column must read as a date). Requires lookback.js, errors.js and
+// argument-errors.js only.
 
 const { checkLookback, lookbackPull } = require('./lookback.js');
 const { ArgumentError } = require('../argument-errors.js');

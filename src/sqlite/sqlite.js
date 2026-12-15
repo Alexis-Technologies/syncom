@@ -11,8 +11,9 @@
 // row keyed by the database's path `p` first; a write set is ONE transaction,
 // a group of the op log one, a listing one statement over a primary-key range.
 // Every statement goes through one lane, so two write sets never interleave
-// their statements on the one connection. Requires engine.js and errors.js
-// only — node:sqlite is required inside the factory, when no driver is given.
+// their statements on the one connection. Requires engine.js, blobs/chunked.js
+// and errors.js only — node:sqlite is required inside the factory, when no
+// driver is given.
 //
 //   table    primary key        holds
 //   kv       (p, ns, key)       value — the small named texts (node.json, schema.json, the keys, the lock…)
@@ -22,13 +23,17 @@
 //   log      (p, seq)           first, entry — an entry of the op log (JSON) and the first seq of its group
 //   meta     (p, key)           value — the log's index and sealed segments, the catalog's indexes and stamp
 //   catalog  (p, id)            row — the catalog's row of a record (JSON), a row at a time
+//   blobs    (p, digest)        id, size, count — a blob's head: the id of its parts, its bytes, how many parts
+//   blob_parts (p, id, n)       bytes — a part of a blob, a megabyte but the last (a table with rowids)
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
-const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
+const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
 const MEMORY = ':memory:';
-const TABLES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs'];
+const TABLES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blob_parts'];
+// A blob's part: a row of `blob_parts`, and what a stream of a blob holds in hand at a time.
+const BLOB_PART = 1024 * 1024;
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS kv (p TEXT NOT NULL, ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, ns, key)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS records (p TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, id)) WITHOUT ROWID',
@@ -37,7 +42,10 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS log (p TEXT NOT NULL, seq INTEGER NOT NULL, first INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (p, seq)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS meta (p TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, key)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS catalog (p TEXT NOT NULL, id TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (p, id)) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS blobs (p TEXT NOT NULL, digest TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (p, digest)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS blobs (p TEXT NOT NULL, digest TEXT NOT NULL, id TEXT NOT NULL, size INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (p, digest)) WITHOUT ROWID',
+  // A table with rowids, alone among these: a row is a megabyte, and a WITHOUT ROWID table keeps its rows in the
+  // key's own tree — 64 MiB of parts read in 53 ms there against 12 here, and written a third slower (measured).
+  'CREATE TABLE IF NOT EXISTS blob_parts (p TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (p, id, n))',
 ];
 const SQL = {
   kvGet: 'SELECT value FROM kv WHERE p = ? AND ns = ? AND key = ?',
@@ -59,13 +67,16 @@ const SQL = {
   copyPut: 'INSERT OR REPLACE INTO copies (p, tag, id, text) VALUES (?, ?, ?, ?)',
   copyRemove: 'DELETE FROM copies WHERE p = ? AND tag = ? AND id = ?',
   copyDrop: 'DELETE FROM copies WHERE p = ? AND tag = ?',
-  blobGet: 'SELECT bytes FROM blobs WHERE p = ? AND digest = ?',
-  blobHas: 'SELECT 1 AS held FROM blobs WHERE p = ? AND digest = ? LIMIT 1',
+  blobHead: 'SELECT id, size, count FROM blobs WHERE p = ? AND digest = ?',
+  blobHeads: 'SELECT digest, id FROM blobs WHERE p = ?',
+  blobHeadPut: 'INSERT INTO blobs (p, digest, id, size, count) VALUES (?, ?, ?, ?, ?)',
+  blobHeadRemove: 'DELETE FROM blobs WHERE p = ? AND digest = ?',
+  blobPart: 'SELECT bytes FROM blob_parts WHERE p = ? AND id = ? AND n = ?',
+  blobPartPut: 'INSERT OR REPLACE INTO blob_parts (p, id, n, bytes) VALUES (?, ?, ?, ?)',
+  blobPartsRemove: 'DELETE FROM blob_parts WHERE p = ? AND id = ?',
+  blobPartIds: 'SELECT DISTINCT id FROM blob_parts WHERE p = ?',
   pageCount: 'PRAGMA page_count',
   pageSize: 'PRAGMA page_size',
-  blobList: 'SELECT digest FROM blobs WHERE p = ? ORDER BY digest',
-  blobPut: 'INSERT OR REPLACE INTO blobs (p, digest, bytes) VALUES (?, ?, ?)',
-  blobRemove: 'DELETE FROM blobs WHERE p = ? AND digest = ?',
   logAll: 'SELECT seq, first, entry FROM log WHERE p = ? ORDER BY seq',
   logPut: 'INSERT OR REPLACE INTO log (p, seq, first, entry) VALUES (?, ?, ?, ?)',
   logDrop: 'DELETE FROM log WHERE p = ? AND seq >= ? AND seq <= ?',
@@ -302,22 +313,46 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       drop: (tag) => run(SQL.copyDrop, [path, tag]),
     };
 
-    // Attachments' bytes by digest, a BLOB a row; the digest checked before the statement.
-    const blobs = {
-      get: async (digest) => {
-        const row = await get(SQL.blobGet, [path, checkDigest(digest, 'blobs.get')]);
-        return isMissingRow(row) ? null : new Uint8Array(row.bytes);
+    // Attachments' bytes: a head a row of `blobs` by digest, the bytes in rows of `blob_parts` under the head's id
+    // (src/blobs/chunked.js). A head is looked for and laid in one transaction: never over another.
+    const headOf = (row) => (isMissingRow(row) ? null : { id: row.id, size: row.size, count: row.count });
+    const blobs = chunkedBlobs({
+      partSize: BLOB_PART,
+      head: async (digest) => headOf(await get(SQL.blobHead, [path, digest])),
+      heads: async () => {
+        const rows = await all(SQL.blobHeads, [path]);
+        const named = [];
+        for (let i = 0; i < rows.length; i++) named.push([rows[i].digest, rows[i].id]);
+        return named;
       },
-      has: async (digest) => !isMissingRow(await get(SQL.blobHas, [path, checkDigest(digest, 'blobs.has')])),
-      list: async () => sortedColumn(await all(SQL.blobList, [path]), 'digest'),
-      put: async (digest, bytes) =>
-        run(SQL.blobPut, [
-          path,
-          checkDigest(digest, 'blobs.put'),
-          checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES),
-        ]),
-      remove: async (digest) => run(SQL.blobRemove, [path, checkDigest(digest, 'blobs.remove')]),
-    };
+      putHead: (digest, head) =>
+        transaction(async (tx) => {
+          if (!isMissingRow(await tx.get(SQL.blobHead, [path, digest]))) return false;
+          await tx.run(SQL.blobHeadPut, [path, digest, head.id, head.size, head.count]);
+          return true;
+        }),
+      removeHead: (digest) =>
+        transaction(async (tx) => {
+          const head = headOf(await tx.get(SQL.blobHead, [path, digest]));
+          if (head !== null) await tx.run(SQL.blobHeadRemove, [path, digest]);
+          return head;
+        }),
+      part: async (id, index) => {
+        const row = await get(SQL.blobPart, [path, id, index]);
+        if (isMissingRow(row)) return null;
+        // The driver's own bytes, as they are: a row's blob is a copy the driver made for this read, and a second
+        // copy of every part was a third of a stream's read (64 MiB: 20 ms against 14).
+        return row.bytes instanceof Uint8Array ? row.bytes : new Uint8Array(row.bytes);
+      },
+      putPart: (id, index, bytes) => run(SQL.blobPartPut, [path, id, index, bytes]),
+      removeParts: (id) => run(SQL.blobPartsRemove, [path, id]),
+      partIds: async () => {
+        const rows = await all(SQL.blobPartIds, [path]);
+        const ids = [];
+        for (let i = 0; i < rows.length; i++) ids.push(rows[i].id);
+        return ids;
+      },
+    });
 
     const meta = async (tx, key) => {
       const row = await tx.get(SQL.metaGet, [path, key]);

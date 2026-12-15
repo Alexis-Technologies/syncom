@@ -155,15 +155,22 @@ describe('open({ defer }): record files lag the log by the window, never the rea
     // A record file takes 40 ms to write, the window is 5: a window armed while a flush was
     // queued or writing fired inside it, and the flushes ran back to back, each with a
     // keystroke or two, each writing the whole record while the writer waited behind it.
+    // What is held is the time between two flushes, never how many there were: the count is
+    // how long the keystrokes took, and a 1 ms sleep is about 15 ms on a Windows runner —
+    // 60 keystrokes there took a second, and 11 files were right (a bound of 10 failed).
+    // Back to back, two flushes were 5 ms apart wherever the sleeps run; stretched, 40 and more.
     const { memory } = require('../src/memory/memory.js');
     const inner = memory();
-    let files = 0;
+    const writeMs = 40;
+    let writes = [];
     const slow = {
       ...inner,
       write: async (dir, name, text) => {
         if (dir.endsWith('/data')) {
-          files++;
-          await sleep(40);
+          const write = { start: performance.now(), end: Infinity };
+          writes.push(write);
+          await sleep(writeMs);
+          write.end = performance.now();
         }
         return inner.write(dir, name, text);
       },
@@ -172,15 +179,25 @@ describe('open({ defer }): record files lag the log by the window, never the rea
     t2.after(() => storage.close().catch(() => {}));
     const id = await storage.insert({ title: 'doc' });
     await storage.flush();
-    files = 0;
+    writes = [];
     for (let i = 0; i < 60; i++) {
       await storage.splice(id, 'body', 0, 0, 'x');
       await sleep(1);
     }
+    // The flushes the windows ran; the one asked for below follows the last of them at once, as it should.
+    const windowed = writes.length;
     await storage.flush();
     assert.strictEqual((await storage.get(id)).body.length, 60);
     assert.strictEqual(JSON.parse(await inner.read('/slow/data', `${id}.json`)).data.body.length, 60);
-    assert.ok(files <= 10, `${files} record files for 60 keystrokes`);
+    for (let i = 1; i < windowed; i++) {
+      // The window after a flush is as long as the flush took (40 ms and more); a timer may fire
+      // a few ms early against performance.now(), the loop's clock read at the turn's start.
+      const gap = writes[i].start - writes[i - 1].end;
+      assert.ok(
+        gap >= writeMs - 10,
+        `flush ${i + 1} of ${writes.length} began ${gap.toFixed(1)} ms after the one before`,
+      );
+    }
   });
 
   it('should say in stats() what the window, the log groups and the plugins are, a deferred landing timed', async (t2) => {

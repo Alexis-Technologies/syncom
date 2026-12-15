@@ -1,8 +1,9 @@
 'use strict';
 
 // The storage backend contract and the adapters that ship with it. No
-// requires on purpose: this file is reached from the browser bundle, and
-// scripts/size.js fails on any import that is not a relative file.
+// requires beyond ./argument-errors.js, on purpose: this file is reached from
+// the browser bundle, and scripts/size.js fails on any import that is not a
+// relative file.
 //
 // A backend is an `fsi` — five functions over "a directory and a file name":
 // `read`, `write`, `exists`, `remove`, `list`. `node:fs` and OPFS are the two

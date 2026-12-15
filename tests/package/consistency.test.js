@@ -94,6 +94,23 @@ describe('package consistency', () => {
     }
   });
 
+  // The other way round: a browser half nobody mapped is a half no bundler picks — the Node twin goes into the
+  // browser bundle instead, unseen wherever it requires nothing of `node:` (scripts/size.js fails only on those).
+  it('should map every *.browser.js of src/ from its twin in the browser field', () => {
+    const halves = [];
+    const walk = (dir) => {
+      for (const name of readdirSync(path.join(ROOT, dir))) {
+        const rel = `${dir}/${name}`;
+        if (!name.includes('.')) walk(rel);
+        else if (name.endsWith('.browser.js')) halves.push(rel);
+      }
+    };
+    walk('src');
+    assert.ok(halves.length >= 9, `${halves.length} browser halves found`);
+    const unmapped = halves.filter((half) => pkg.browser[`./${half.replace(/\.browser\.js$/, '.js')}`] !== `./${half}`);
+    assert.deepStrictEqual(unmapped, []);
+  });
+
   it('should say a bundler may leave out a module it uses nothing of: sideEffects false, every module of src/ side-effect free', () => {
     assert.strictEqual(pkg.sideEffects, false);
   });
@@ -116,6 +133,30 @@ describe('package consistency', () => {
   it('should match package.json in the docs nav version label', () => {
     const config = readFileSync(path.join(ROOT, 'docs', '.vitepress', 'config.mts'), 'utf8');
     assert.ok(config.includes(`'v${pkg.version}'`), `docs nav does not carry v${pkg.version}`);
+  });
+
+  // The README's table is pasted from `pnpm size`, and went stale by a branch: `/blobs` at 2.6 KB against 7.0
+  // measured, seventeen rows of fifty-two (review №8, G-5). What the bytes are moves with every change; what a row
+  // may WEIGH is a decision, and that column is held to scripts/size.js here — a budget raised is a README row.
+  it('should say in the README the budget scripts/size.js holds every entry to', () => {
+    const source = readFileSync(path.join(ROOT, 'scripts', 'size.js'), 'utf8');
+    const readme = readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+    const rows = new Map();
+    for (const line of readme.split('\n')) {
+      if (!line.startsWith('| ')) continue;
+      const cells = line.split('|').map((cell) => cell.trim());
+      rows.set(cells[1], cells.at(-2));
+    }
+    const wrong = [];
+    let checked = 0;
+    // A row of ENTRIES on one line or on several: its label, then its budget before the next label.
+    for (const match of source.matchAll(/label: '([^']+)',[^}]*?budget: ([0-9.]+)/g)) {
+      checked++;
+      const budget = `${Number(match[2]).toFixed(1)} KB`;
+      if (rows.get(match[1]) !== budget) wrong.push(`${match[1]}: README ${rows.get(match[1])}, size.js ${budget}`);
+    }
+    assert.ok(checked > 40, `${checked} budgets checked`);
+    assert.deepStrictEqual(wrong, []);
   });
 
   it('should have a row in scripts/size.js for every exports entry point', () => {
@@ -164,6 +205,8 @@ describe('package consistency', () => {
     check('src/sqlite/sqlite.js', 'src/sqlite/sqlite.d.ts');
     check('src/mongodb/mongodb.js', 'src/mongodb/mongodb.d.ts');
     check('src/engines/engines.js', 'src/engines/engines.d.ts');
+    check('src/blobs/blobs.js', 'src/blobs/blobs.d.ts');
+    check('src/s3/s3.js', 'src/s3/s3.d.ts');
     check('src/search/search.js', 'src/search/search.d.ts');
     check('src/order/order.js', 'src/order/order.d.ts');
     check('src/undo/undo.js', 'src/undo/undo.d.ts');

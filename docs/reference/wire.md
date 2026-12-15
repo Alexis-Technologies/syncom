@@ -503,8 +503,9 @@ a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](.
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
 `revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
-[revoke](#the-revoke-event)), `uploads.json` `{ v: 1, nodes: { "<url>": [["<digest>", "<id>", "<name>"], …] } }` (the
-attachments each dialed node still waits for the bytes of, oldest first — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
+[revoke](#the-revoke-event)), `uploads/<digest>.<node>` `{ v: 1, url, id, name, at }` (an attachment a dialed node still
+waits for the bytes of, a key each: `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the
+order noted — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
 `connector/<name>` `{ pull, pushed, known: { "<id>": "<22 base64url characters of the SHA-256>" | null }, refused: ["<id>"] }`
 (a connector's checkpoint: the backend's position, this node's log position pushed through, the backend's state per
 record as a digest, the ids whose state the database refused to land — [connectors](../guide/connectors)), `moved.json` `{ to: { path, engine }, at }` (a
@@ -690,11 +691,16 @@ new challenge.
 ### `blobPut`
 
 ```
-→ { digest, id, name }                 (a probe)
+→ { digest, id, name, size? }          (a probe: the size of what would come, where the caller's store tells it)
 ← { digest, have, stream }
 → { digest, id, name, stream, size }   (the bytes, as a stream of the transport's)
 → { digest, id, name, base64 }         (the bytes, where the link carries no stream)
 ← { digest, have }
+
+→ { digest, id, name, size, direct: true }     (a probe that asks for a URL to send the bytes to)
+← { digest, have, stream, put: { url, method, headers, expires } }
+→ { digest, id, name, size, done: true }       (the bytes went to that URL)
+← { digest, have: true }
 ```
 
 The bytes of an attachment whose entry the caller pushed, uploaded to the host after a push it took, so a node
@@ -702,30 +708,78 @@ behind the host reads them there ([Attachments](../guide/attachments#attach-on-a
 host takes them only where a live record in the caller's scopes names the digest under that name — the same door
 as `blob`'s: a record forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404
 `NOT_NAMED`, so nothing is told — and only when their SHA-256 is the digest (400 `BLOB_MISMATCH`). Without bytes
-the call is a probe: `have` says whether the host holds them, so they cross once, and `stream` whether this
-connection carries a binary stream (a persistent, binary transport); with them the host keeps them and answers
-`have: true` (also when it held them already — before a byte is read). Kept, the bytes go on to the hosts this host
-pushed the entry to, the same way.
+the call is a probe: `size` says how many bytes would come, so the host refuses by it before one crosses — a caller
+whose store tells a blob's size only by reading it whole leaves it out (the host then refuses by the size of the
+stream it is announced, or of the bytes), and a `size` that is no size is 400 `BAD_BLOB`; `have` says whether the
+host holds them, so they cross once, and `stream` whether this connection carries a binary stream (a persistent,
+binary transport). With them the host keeps them and answers `have: true` (also when it held
+them already — before a byte is read). Kept, the bytes go on to the hosts this host pushed the entry to, the same
+way — and so do bytes a probe finds held that nobody reported (an upload that went to a URL and whose `done` was
+lost with the link): the answer `have` tells the host that they landed, once a digest.
 
 **The bytes cross as bytes.** Where the probe said `stream: true` and the link has `createStream`, the caller
 announces a stream of the transport's (a wrpc binary stream — the link's [`createStream`](#the-link-contract)) of `size` bytes, sends the call naming it
 (`stream` its id) at once, and writes the bytes into it with the writable's `writeAll`: chunks of 64 KiB, each as
-the transport takes it. An empty blob is a stream of no bytes like any other. The host reads the chunks as they
-land, `size` bytes and no further, and answers when it has them; it lets go of the stream whatever it answers
-(`readable.terminate()`), which wrpc 2.1 tells the caller, whose writer stops: a refusal, or bytes the host held
+the transport takes it. An empty blob is a stream of no bytes like any other. Neither end holds the blob: the
+caller reads its store a part at a time, a part only when the link took the one before, and the host counts and
+hashes the chunks as they land and writes each into a session of its store before it reads the next, so a slow
+store holds the caller back. The session is committed under the digest only when the count and the hash say so,
+and nothing of bytes that were not kept is left in the store. The host lets go of the stream whatever it answers
+(`readable.terminate()`), which wrpc tells the caller, whose writer stops: a refusal, or bytes the host held
 already, leaves the rest unsent and nothing waiting. No message holds the whole blob, so a transport's message
 limit (16 MiB on most of wrpc's engines) does not bound an attachment, and nothing is encoded. `base64` in the call
-is the form for a link without streams (a text-only transport such as SSE, an in-process link); there the
-transport's message limit bounds the attachment (10 MiB of body over wrpc's HTTP, a third of it lost to the
-encoding).
+is the form for a link without streams (a text-only transport such as SSE, an in-process link), for a blob of 4 MiB
+at most: one message of the whole is held as text and again as bytes on both ends, so past it the host answers 413
+`NEEDS_STREAM` — as `blob` does the other way — and a dialer does not read such a blob at all: its upload waits,
+reported once (`ALX_ERR_BLOB_UPLOAD_FAILED`, `retry: true`, the `cause` `ALX_ERR_STREAMS_UNSUPPORTED` with `size`
+and `max`), until the host is greeted over a link that carries a stream or signs a URL.
 
-Past `limits.bytesPerBlob` it is 413 `BYTES_PER_BLOB`, past 64 MiB (`MAX_BLOB_BYTES`, the one cap) 413
-`BLOB_TOO_LARGE` — told by the `size` announced, or by the text's length, before a byte is read or decoded; 400
-`BAD_DIGEST` for what is no digest; 400 `BAD_BLOB` for bytes that are no base64 text, for `stream` and `base64`
-together, a `size` that is no non-negative integer, a stream this connection did not announce (or cannot carry), and a
-stream that ended short of its `size` or ran past it; 403 `READ_ONLY` where the unit takes no pushes (`allow.push`
-false) and on a hub whose lease was lost, 403 `NOT_SERVED` on a host without a blobs store; 428 `HELLO_FIRST` before
-a hello, 403 `UNPROVEN` under `prove`.
+**Or they do not cross the link at all.** A caller that asks for URLs (`sync.direct`) adds `direct: true` to its
+probe. A host that answers them (`unit({ direct })` with `put`, over a blobs store that signs) then adds `put` to
+its answer: a URL its store signed for one upload of exactly `size` bytes whose SHA-256 is the digest, the
+`method` (`PUT`), the `headers` to send as they were signed and the time it is good until (`expires`, in
+milliseconds). It is signed after the door of every upload — the push allowed, the record naming the digest, the
+size within what the host takes — so a peer is handed no URL it could not have sent the bytes for; a probe without
+`direct`, a host that signs no uploads and a store that cannot sign now (`sync.blobPut.sign.failed`) get the
+answer of a plain probe. The caller sends the bytes to the URL with the platform's `fetch`, held to what a URL may
+be ([`blob`](#blob)), and then says `done: true`. That word is never believed: the host asks its store what lies
+under the digest — for a URL it signed for this connection's session, and once: the check is a request to the
+store and, where the store kept no SHA-256 of the object, a read of the whole blob, and a host does neither on a
+caller's bare word. A `done` with no such URL behind it (never asked for, asked on a connection that is gone, or
+reported already) is answered as a probe is: `have: true` where the store holds the digest, with nothing read, and
+409 `NOT_UPLOADED` where it does not. One check runs for a digest at a time, whoever reports it. Nothing under
+the digest: 409 `NOT_UPLOADED`, which is no refusal — the caller sends the bytes over the link instead. Bytes that are not the digest's, by the store's own SHA-256 of the object or, where it kept none, by the
+host reading the blob back and hashing it: they are removed and the answer is 400 `BLOB_MISMATCH`. The digest's
+bytes: `have: true`, and they go on to the hosts this host pushed the entry to; a host that publishes lays the copy of a
+public attachment then, as it does for bytes it took over the link. Only bytes proven wrong are
+removed — a blob is one for every record that names it, and the `size` a caller says removes nobody's. A URL that
+does not take the bytes is `sync.direct.failed` on the caller: the same pass sends them over the link, and no URL
+is asked of that host until its next hello. In a browser a blob past 64 MiB has no direct body and goes as a
+stream of the link's.
+
+What one blob may be is the lower of the unit's `limits.bytesPerBlob` and what the host's store takes for one blob
+(its `maxBytes`; 64 MiB where the store keeps a blob whole). Where the unit says nothing the limit is 64 MiB, so a
+store that takes gigabytes does not open a host to them unasked; `bytesPerBlob: Infinity` leaves the store's cap
+alone. Past the unit's own limit it is 413 `BYTES_PER_BLOB`, past the other 413 `BLOB_TOO_LARGE` — told by the
+`size` said, or by the text's length, before a byte is read or decoded. 400 `BAD_DIGEST` is for what is no digest;
+400 `BAD_BLOB` for a `done` or a stream without a `size`, a `size` that is no non-negative integer, bytes
+that are no base64 text, `stream` and `base64` together, and a stream this connection did not announce (or cannot
+carry); 403 `READ_ONLY` where the unit takes no pushes (`allow.push` false) and on a hub whose lease was lost, 403
+`NOT_SERVED` on a host without a blobs store; 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.
+
+**A stream that broke is not bytes that are wrong.** The host answers what became of the stream, and the two kinds
+of answer part at the caller: a 400 is final, a 503 is tried again once it has waited.
+
+| What happened | Answer | The caller |
+| --- | --- | --- |
+| The stream ended short of its `size` or ran past it, by the host's count or the transport's (wrpc fails such a stream with 400) | 400 `BAD_BLOB` | drops the upload |
+| The sender let go of its own stream before its end (wrpc: 499) | 400 `BAD_BLOB` | drops the upload, unless it let go because its own store failed: it then reports that failure and tries again |
+| The bytes do not hash to the digest | 400 `BLOB_MISMATCH` | drops the upload |
+| The transport failed the stream: the host did not read for too long (wrpc: 408), or the sender ran too far ahead of the reader (wrpc: 413, a peer whose wrpc is older than 3.1 and does not pace) | 503 `STREAM_STALLED` | tries again |
+| The host's store failed: at the probe (it cannot say whether it holds the bytes), the session, a chunk, the commit, or the check of a reported upload | 503 `STORE_FAILED` | tries again |
+
+A 503 is no refusal: the host logs it as a failure (`sync.blobPut.failed`; `sync.blob.failed` where the store
+failed outside the bytes' own path), not under `sync.blobPut.refused`.
 
 **A hub that cannot write** is one of two. A follower (`readOnly: true`) opens over a shared engine alone, so its
 blobs store is the one its writer reads: it takes the bytes through this same door — the record that names them,
@@ -741,21 +795,29 @@ lost is no follower: it writes nothing more, a blob neither, and says so for goo
 
 The dialer keeps, per host, the attachments a page the host took names (every `_attachments/<name>` entry a
 pushed op sets, by digest, 1 024 at most; none of an op the host refused; a page a hub forwarded is noted like any
-other) and uploads the bytes it holds after the page, on the push chain: a probe, then the bytes. Bytes it lacks — a
+other) and uploads the bytes it holds after the page, on a chain of their own beside the pushes — a large upload holds no op
+back: a probe, then the bytes, three attachments at once at most and the smaller first (a host that carries fewer
+for one peer answers 503 `BUSY`, and is sent one at a time from there on). Bytes it lacks — a
 relay that never read them — wait until they land here (an upload from a node behind it, a `fetchBlob`), then go up. A
 refusal (400, 403, 404, 413) is final; a failure on the way — a link that went down with chunks still to send
-fails the call (503) — is tried again at the next push, a reconnect's included. Both are the manager's `error` event, `ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `id`, `attachment`, `cause`,
-`retry`); neither fails the push. "Not yet" (425) is neither: the entry stays, nothing is reported, and it is asked
+fails the call (503) — is OWED: tried again once it has waited (a second, doubling at every failure up to a minute,
+jittered), at the next sign of life on the link — a page of the host's feed, an op to relay — or by `sync()`, and
+at once after a hello; never on a timer, and never once a push (a blob that fails went up whole at every push).
+While any is owed the dialer is not in sync with the host. Both are the manager's `error` event,
+`ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `id`, `attachment`, `cause`, `retry`, `attempt`); neither fails the push. "Not yet" (425) is neither: the entry stays, nothing is reported, and it is asked
 again at the host's next idle page — a hub's feed sends one after the caller's own ops passed it, which is when the
 writer has landed them — and at the next push or hello. The wait is the host's to end: past its 30 s the answer is
 the bytes taken or the 404, so nothing is asked for ever. An op pushed again (a host whose vector lacks it) is noted
 again.
 
-What waits is saved, so a restart takes it up: `uploads.json` of the root kv namespace holds, per dialed node, the
-`[digest, id, name]` of every entry in the order noted. It is written when an entry is noted and when one goes — its
-bytes went up, the host refused them for good, the bound let it go, its node was removed — one write in flight and
-the next after it, never awaited by the push; a write that fails is logged (`sync.uploads.failed`) and a file that
-does not read is read as none (`sync.uploads.unreadable`). The first hello after an open uploads what the file
+What a page names is owed the host from the moment the host may have the page: the dialer notes it, on disk,
+before it sends the push — an answer lost with the link is no entry forgotten — and asks the host for the bytes
+only once the host answered for the page, or for a later push whole. What waits is saved, so a restart takes it up,
+and there is no bound on it: the `uploads` kv namespace holds a key
+for every entry — `<digest>.<node>` → `{ v: 1, url, id, name, at }` — written once when the entry is noted and
+removed once when it goes: its bytes went up, the host refused them for good, its node was removed. The writes run
+one after another, never awaited by the push; one that fails is logged (`sync.uploads.failed`), and an entry that
+does not read is said and passed (`sync.uploads.unreadable`). The first hello after an open uploads what the file
 holds behind its push, empty or not: no new write is needed, and an entry refused for good is never asked again.
 Whether this node holds the bytes is not stored; the blobs store says it at the first upload after an open. A crash
 between a push's answer and the write of its entries loses those entries.
@@ -766,20 +828,80 @@ between a push's answer and the write of its entries loses those entries.
 → { digest, id, name }
 ← { id, size, digest }                 (a wrpc stream of the bytes, where the transport carries one)
 ← { digest, size, base64 }             (the bytes themselves otherwise)
+
+→ { digest, id, name, direct: true }
+← { digest, size, url, expires }       (a URL the host's store signed, where the host answers them)
+
+→ { digest, id, name, link: true, expires? }
+← { digest, size, type, url, expires, public }   (a URL for a reader, not for this node)
 ```
 
 An attachment's bytes by their SHA-256 (hex, 64 characters), named by the record `id` and the attachment `name`
 that hold them: what a node that holds a record naming bytes it lacks asks of the peers it dials
 ([Attachments](../guide/attachments)). Under `allow.blob` `'named'` (the default) the host serves the digest only
 where a live record in the caller's scopes names it under that name — a record forgotten, purged, sealed, out of
-scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing of what the host holds is told, and
+scope, naming another digest, or naming it in a register that is none (no `type`, a `length` that is no count, an
+`encoding` other than `gzip` and `deflate`, an `access` other than `public`) is one answer, 404 `BLOB_NOT_FOUND`,
+so nothing of what the host holds is told, and
 a revoke, a purge, a forget follow the record; under `'any'` the digest alone serves (a capability: a trusted
 mesh's). The host answers a stream on a binary-capable transport — `size` bytes written in chunks of 64 KiB, each
-as the transport takes it, never one message of the whole, none for an empty blob — and base64 on a text one (SSE);
-the dialer reads `size` bytes and no further (an answer with no `size`, one past 64 MiB, or a stream that is not
-the size it said is no blob: the next peer is asked) and checks the bytes against the digest before it keeps them. 404 `BLOB_NOT_FOUND` where the host holds none (or has no blobs
-store), 403 `NOT_SERVED` where `allow.blob` is off, 400 `BAD_DIGEST` for what is no digest, 428 `HELLO_FIRST` before
-a hello, 403 `UNPROVEN` under `prove`.
+as the transport takes it, never one message of the whole, none for an empty blob. Neither end holds the blob: the
+host reads its store a part at a time, a part only when the transport took the one before, and a dialer that
+fetches into its store (`sync.fetchBlob`) counts and hashes the chunks as they land and writes each into a session
+of the store, committed under the digest only when the count and the hash say so. On a text transport (SSE) the
+host answers base64 in the answer itself, one message, for a blob of 4 MiB at most; a larger one is 413
+`NEEDS_STREAM`, served over a binary stream alone. A host whose own store fails under the call — it cannot say the
+size, open the read, or read the bytes of an inline answer — answers 503 `STORE_FAILED`, as
+[`blobPut`](#blobput) does where its store cannot say whether it holds the bytes or what lies under a reported
+upload: no refusal, said in the host's log (`sync.blob.failed`), and the caller asks the next peer or sends again.
+A host that is closing answers 503 `CLOSING`, here and for [`blobPut`](#blobput): no bytes are served or taken for
+a database on its way out, what is in flight is ended, and the caller asks another host or this one again later.
+A host whose unit bounds the transfers it carries at once
+(`limits.blobsAtOnce`, `limits.blobsPerPeer`) answers 503 `BUSY` past them, here and for
+[`blobPut`](#blobput)'s bytes: no refusal — the caller asks again, and a probe, a URL and a link take no slot.
+
+A dialer that asks for a URL (`sync.direct`) adds `direct: true`. A host that answers them (`unit({ direct })`,
+over a blobs store that signs: `s3Blobs({ presigner })`) then answers `url` in place of the bytes — a GET the store
+signed, good until `expires` (a time in milliseconds; `direct.expires` seconds from the answer, 60 by default) —
+with the `size` its store says the blob is, through the same door as the bytes and no further: the 404 of a blob
+that is not named or not there is the same 404. A host that does not answer them, whose store holds no such blob by
+its own word or cannot sign now (`sync.blob.sign.failed`) answers the bytes as above, so `direct: true` asks and
+never requires. The dialer takes a URL only as the answer to a call that asked for one (unasked it is a bad
+answer, and the next peer's turn) and asks it with the platform's `fetch`: `https:` or an origin of
+`sync.direct.origins` alone, no user or password in it, `redirect: 'error'`, `credentials: 'omit'`, given up once no
+byte moved for `timeout` ms. What comes back is counted and hashed like any other download. A URL that does not
+give the bytes — refused, another status than 200, a body cut or stalled — is `sync.direct.failed`: the same host
+is asked once more without `direct`, and for no URL again until its next hello.
+
+`link: true` asks for a URL to hand on — to a browser's `<img>`, a player, a download — which is what
+`db.attachments.url()` sends from a node whose own store signs nothing (`sync.blobLink`). The host answers through
+the door of the bytes, so only a peer that may read the blob gets a link to it, and only where it answers download
+URLs (`unit({ direct })` with `get`): 403 `NO_LINKS` otherwise. `expires` in the call is how many seconds the URL
+should be good for, a whole number of 1 or more (400 `BAD_EXPIRES`); the host's `direct.expires` where none is
+asked, and its `direct.maxExpires` (3600 by default) at most. The answer's `expires` is the time it ends, in
+milliseconds, or null for a URL that does not end; `public` says whether anyone may read it without a signature
+(false for a signed URL). An attachment that is PUBLIC — by the unit's `direct.isPublic`, or without one by the
+store's `publicAccess` and the register's `access` — over a store that publishes (`s3Blobs({ publicUrl })`) is
+answered its published copy's URL instead: `expires: null`, `public: true`, the copy laid first where it is not
+there. A copy that cannot be laid now (`sync.blob.publish.failed`) or a rule that throws
+(`sync.blob.public.failed`) leaves a signed link, where the host signs them. `size` is the attachment's own length
+where a register names it, the stored bytes otherwise. The URL says of its response what the register says — the `type`, the encoding of a
+compressed attachment, so a reader gets the plain bytes — with two exceptions that a register, being its
+writer's word, must not decide: a type that is no media type is answered as `application/octet-stream`, and any
+type but a raster image (`image/png`, `jpeg`, `gif`, `webp`, `avif`, `bmp`), `audio/*` or `video/*` is a download
+(`Content-Disposition: attachment`), never shown in the page that links to it. A blob asked for by digest alone
+(`allow.blob: 'any'`) has no register and is a download of bytes. A blob the store lacks is the same 404; a store
+that cannot sign now is 503 `SIGN_FAILED` (`sync.blob.sign.failed`), there being no bytes to answer instead. The
+dialer holds the URL to what one may be (`https:`, or an origin of `sync.direct.origins`; no user or password) and
+hands it on; nothing checks the bytes behind it, and whoever holds the URL reads the blob until it ends.
+
+A dialer asks its peers in turn, and what it makes of an answer decides whether the next is asked. An answer with
+no `size`, a stream the transport failed on its way (cut short, idle too long, let go of by the host), 404, 403 and
+413 are no word on the bytes: the next peer is asked. Bytes that are not the digest, or not the size the answer
+said, are `sync.blob.mismatch`, and the next peer is asked too. A blob larger than the dialer's own store takes
+(`ALX_ERR_BLOB_TOO_LARGE`) and a failure of that store end the fetch: no other peer mends either. 404
+`BLOB_NOT_FOUND` where the host holds none (or has no blobs store), 403 `NOT_SERVED` where `allow.blob` is off, 400
+`BAD_DIGEST` for what is no digest, 428 `HELLO_FIRST` before a hello, 403 `UNPROVEN` under `prove`.
 
 ### `query` and `count`
 
@@ -807,10 +929,12 @@ quantifier, no quantified alternation, one unbounded quantifier and eight in
 all at most, no backreference or lookaround, run over a value's first 1 000
 characters; `regex: true`: any — a trusted
 peer's, since a pattern runs on the host's event loop). An entity or a query
-the cursor refuses is 400 `BAD_QUERY`. A caller that said no hello is 428
-`HELLO_FIRST` — unless the call carries one: `hello` is the [hello](#hello)'s
-own arguments, taken as a hello is (`authorize`, the scopes, the revocations;
-`ALX_ERR_UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
+the cursor refuses is 400 `BAD_QUERY`. A unit made without `query` mounts
+neither procedure — the transport answers that there is none — and the
+handler reached any other way answers 403 `QUERY_DISABLED`. A caller that said
+no hello is 428 `HELLO_FIRST` — unless the call carries one: `hello` is the
+[hello](#hello)'s own arguments, taken as a hello is (`authorize`, the scopes,
+the revocations; 403 `UNPROVEN` under `prove`) and kept nowhere — no room, no session, no presence
 — for a client over a stateless transport (plain HTTP, where one request is
 one client and nothing can come first).
 
@@ -1200,7 +1324,7 @@ unit:
 
 ```ts
 interface SyncLink {
-  call(method: string, args: unknown): Promise<unknown>;
+  call(method: string, args: unknown, options?: { timeout?: number }): Promise<unknown>;
   subscribe(method, args, { lastEventId, onData(value, eventId), onError, onEnd }): { unsubscribe() };
   stream?(id: string): AsyncIterable<Uint8Array>; // binary-capable transports: a stream the host announced
   createStream?(name: string, size: number): SyncLinkWritable; // binary-capable transports: a stream to the host
@@ -1219,13 +1343,22 @@ ops alone.
 `stream` and `createStream` are the transport's binary streams, wrpc's as they
 are (`client.getStream`, `client.createStream`): what a host announced — a
 [snapshot page](#snapshot), a [blob](#blob) — is read as its chunks, and an
-attachment's bytes go up through a writable (`SyncLinkWritable`, a wrpc 2.1
+attachment's bytes go up through a writable (`SyncLinkWritable`, a wrpc 3.1
 writable's shape: `id`, `writeAll(bytes)` writing chunks of 64 KiB as the
 transport takes them and resolving false once the transport closed or the
 reader let go of the stream, `closed`, `error`, `end()`, `terminate()`)
 ([`blobPut`](#blobput)). A link without them is a text link: pages come
 inline and bytes as base64, within what one message of the transport may
 hold.
+
+A call's `options` are wrpc's `CallOptions`, and `timeout` is the one the
+engine passes: the call's own deadline in place of the client's
+`callTimeout`. The call that names an upload's stream is answered once the
+host kept the last byte, so it lasts as long as the bytes take, and it
+passes the longest a timer holds (2^31 − 1 ms). The stream bounds it
+instead: wrpc ends one that stands still, and the host answers
+`STREAM_STALLED`. Every other call keeps the client's deadline. A link that
+has no deadline of its own ignores `options`.
 
 ## Guarantees and limits
 
@@ -1380,7 +1513,8 @@ a snapshot buys nothing an op could not:
 | The fold's walk up from a move's parent (`MAX_WALK`) | 512 ancestors | the move is moot, like one that would make a cycle — the same on every node |
 | A tree field's moves (`MAX_MOVES`), every node's together | 65 536 | `ALX_ERR_OP_REFUSED` `detail: 'moves'`; a snapshot block past it is not taken; a join keeps the oldest in the fold's order |
 | Ops per push, bytes per push, ops per second | `unit({ limits })`, none by default | 413, 429 |
-| Bytes one `blobPut` carries | `unit({ limits: { bytesPerBlob } })`, and 64 MiB whatever it says | 413 `BYTES_PER_BLOB`, `BLOB_TOO_LARGE` |
+| A blob a host answers inline, or takes in a `blobPut`, as base64, where the connection carries no stream | 4 MiB | 413 `NEEDS_STREAM`; a dialer's upload past it waits for a stream (`ALX_ERR_STREAMS_UNSUPPORTED`) |
+| Bytes one `blobPut` carries | the lower of `unit({ limits: { bytesPerBlob } })` (64 MiB where it says nothing) and what the host's store takes for one blob | 413 `BYTES_PER_BLOB`, `BLOB_TOO_LARGE` |
 | Records per snapshot page, ops per `changes` page | `unit({ pageSize })`, 500 | — |
 | Presence state | 16 KiB, 64 keys, 8 deep; a stamp no more than 60 s ahead; 1 024 entries per update; 20 updates a second (kept across a repeated hello) | refused — by the receiver and by the host, which keeps and relays nothing it would refuse |
 | Scopes a hello asks for | 256, each a stream name or `*`, each once | `ALX_ERR_BAD_HELLO` |

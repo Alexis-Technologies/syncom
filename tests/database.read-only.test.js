@@ -19,6 +19,10 @@ const { createDatabase, memoryEngine, memory, filesEngine } = require('../src/al
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { sqliteEngine } = require('../src/sqlite/sqlite.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
+const { readOnlyDb } = require('../src/readonly.js');
+const { hasStreams } = require('../src/blobs/stream.js');
+const { DB } = require('../src/symbols.js');
+const { bytesOf, pattern } = require('./suites/blobs.js');
 
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 const base = { logger: false, defer: 0, schema: { entities: { Note: {} } } };
@@ -62,6 +66,49 @@ describe('a read-only database', () => {
     assert.strictEqual((await again.get(id)).title, 'Still the writer’s', 'the follower wrote nothing');
     assert.strictEqual(again.stats().log.unapplied, 0);
     await again.close();
+  });
+
+  it('should let a follower read the writer’s blobs whole and in pieces, and refuse a put, a remove, a session and a collect with READ_ONLY', async () => {
+    const engine = memoryEngine();
+    const writer = await createDatabase({ ...base, path: 'blobs', engine });
+    const follower = await createDatabase({ ...base, path: 'blobs', engine, readOnly: true });
+    const digest = 'a'.repeat(64);
+    const whole = pattern(2_500_000);
+    await writer[DB].blobs.put(digest, whole);
+    const blobs = follower[DB].blobs;
+    assert.strictEqual(hasStreams(blobs), true, 'every stream member, the writes among them refusing');
+    assert.strictEqual(blobs.maxBytes, writer[DB].blobs.maxBytes);
+    assert.strictEqual(await blobs.size(digest), 2_500_000);
+    assert.strictEqual(await blobs.size('b'.repeat(64)), null);
+    const reading = await blobs.read(digest, { start: 1_048_570, end: 1_048_580 });
+    assert.strictEqual(reading.size, 2_500_000);
+    assert.deepStrictEqual(await bytesOf(reading), [...whole.subarray(1_048_570, 1_048_580)]);
+    assert.strictEqual(await blobs.read('b'.repeat(64)), null);
+    assert.strictEqual((await blobs.get(digest)).length, 2_500_000);
+    for (const write of [
+      () => blobs.put('b'.repeat(64), new Uint8Array(1)),
+      () => blobs.remove(digest),
+      () => blobs.write({ digest: 'b'.repeat(64) }),
+      () => blobs.collect(),
+    ]) {
+      await assert.rejects(write, { name: 'SyncomError', code: 'ALX_ERR_READ_ONLY' });
+    }
+    assert.deepStrictEqual(await writer[DB].blobs.list(), [digest]);
+    await follower.close();
+    await writer.close();
+    // A keyspace with the whole members alone is read whole on a follower, as it is on its writer.
+    const db = await memoryEngine().open('/whole');
+    const plain = {
+      get: db.blobs.get,
+      has: db.blobs.has,
+      list: db.blobs.list,
+      put: db.blobs.put,
+      remove: db.blobs.remove,
+    };
+    const refuse = (what) => Object.assign(new Error(what), { code: 'ALX_ERR_READ_ONLY' });
+    const wrapped = readOnlyDb({ ...db, blobs: plain }, refuse).blobs;
+    assert.strictEqual(hasStreams(wrapped), false);
+    assert.deepStrictEqual(Object.keys(wrapped).sort(), ['get', 'has', 'list', 'put', 'remove']);
   });
 
   it('should refuse a follower over an engine that is not shared: the files engine and SQLite, a TypeError naming the engine', async () => {

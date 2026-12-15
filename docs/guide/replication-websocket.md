@@ -52,7 +52,8 @@ Here the server restarts for a deploy while the laptop keeps writing:
 The laptop's offline write reached the server, and its feed resumed from its saved position without a
 snapshot. Keep wrpc's `reconnect` and `heartbeat` on (they are by default) for every client you hand to
 syncom; tune `reconnect: { minDelay, maxDelay }` for how fast clients come back, and `callTimeout` for how
-long one call may take.
+long one call may take. An attachment's upload is the exception: its call lasts as long as its bytes move, however
+long that is, and wrpc's `streamIdleTimeout` ends a stream that stands still.
 
 ## Fall back to Server-Sent Events
 
@@ -86,6 +87,30 @@ The adapter has no Node.js code, so the same imports work in a bundle; dial `wss
 let the database store its data in [OPFS](./storage-opfs) or [IndexedDB](./storage-indexeddb). A browser
 node can host as well, over a WebRTC link to another browser ([WebRTC](./replication-webrtc)).
 
+## Send large attachments over it
+
+An [attachment](./attachments)'s bytes cross as a wrpc binary stream, and wrpc paces it: the sender writes a chunk
+only when the transport has taken the one before. From wrpc 3.1 that holds on every transport. A WebSocket client
+waits while its socket holds more than `ws.highWaterMark` unsent (1 MiB), and on a connection that cannot be paused,
+such as uWebSockets.js, a WebRTC data channel or a worker port, the receiver tells the sender how far it may go.
+Both ends need 3.1 for it. A peer on an older wrpc is not held back: its upload waits whole in its own socket's
+buffer, or a server that cannot pause the connection refuses it with `413`.
+
+Four options of the wrpc `Server` bound these streams, and syncom sets none of them:
+
+| wrpc option | Default | What it bounds |
+| --- | --- | --- |
+| `maxStreamBuffer` | 64 MiB | The unread bytes of every stream on one connection |
+| `streamIdleTimeout` | 30 s | How long a stream may go unread, or its reader take nothing of what waits, before it fails with `408` |
+| `streamHoldTimeout` | 5 min | How long a stream may stand at one limit before its sender stops it with `408` |
+| `maxOutboundStreams` | 256 | The streams one end may have open towards the other; one more is `429` |
+
+A server reads an upload only as fast as it stores it, so a slow store slows the device down instead of filling
+the server's memory. If the store stands still while the device is held back, for longer than `streamIdleTimeout`,
+wrpc ends the stream with `408`. That is no refusal of the file: the server answers that the stream stalled, the
+device reports `ALX_ERR_BLOB_UPLOAD_FAILED` with `retry: true`, and it sends the bytes again with its next push.
+Raise `streamIdleTimeout` on a server whose store may stand for longer than 30 seconds.
+
 ## What the adapter does
 
 `createWrpcLink(client)` maps the [link contract](./sync-protocol) onto the client: calls go to
@@ -102,12 +127,14 @@ not need a wrpc codec: ops already travel as compact positional arrays.
 
 ## Limitations
 
-- **wrpc is a separate install.** syncom does not pull it in; keep it at 2.1 or later on both ends. An
-  attachment's bytes are written with wrpc 2.1's `writeAll`, and a host that refuses an upload stops the sender
-  through it.
+- **wrpc is a separate install.** syncom does not pull it in; keep it at 3.1 or later on both ends. An
+  attachment's bytes are written with wrpc's `writeAll`, which paces the sender, and a host that refuses an upload
+  stops the sender through it.
 - **Plain HTTP cannot replicate.** wrpc's `transport: 'http'` has no subscriptions, so it serves only the
   thin client's reads. Use the WebSocket or SSE for a node that replicates.
-- **Timeouts are wrpc's.** syncom adds no timer of its own around a call; set `callTimeout` on the client.
+- **Timeouts are wrpc's.** syncom adds no timer of its own around a call; set `callTimeout` on the client. The
+  call an attachment's bytes go up with passes a deadline of its own, the longest a timer holds: it is answered
+  once the host kept the last byte, and a large file takes longer than 7 s.
 
 ## Coming from RxDB
 

@@ -57,6 +57,34 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`s3Blobs()` asks for a twelfth command class, `DeleteObjectsCommand` (code review №8, SC-6).** An `sdk`
+  object that names the commands by hand — to keep a bundle small — names it too, or the store refuses to be made
+  (`ALX_ERR_INVALID_ARGUMENT`, naming the class). The `@aws-sdk/client-s3` module itself has it.
+- **The `transfer` event has a `phase` (code review №8, O-7).** It told ticks alone — `bytes` of `size`, once a
+  mebibyte and once more at the end — so a listener knew neither that a transfer had begun nor that it was over,
+  and one that broke stood at its last step for good; `db.attachments.get()` of bytes this node lacked told
+  nothing at all. A transfer is told from its `start` (`bytes` 0) through `progress` to its `end` — or `failed`,
+  with the `error` — for an upload, a `fetchBlob` and a `fetchBytes` alike. A listener that read `bytes === size`
+  as "done" reads `phase === 'end'`: the last step of a blob of whole mebibytes has the same bytes. A direct
+  upload that falls back to the link is a `failed` transfer and another from its own `start`, where it climbed to
+  the whole and began again. `sync.transfers()` lists the transfers under way (`BlobTransfer`). Budgets, by
+  measure: `/sync` 48.2 → 48.4 KB (48.371 measured, 188 B of it), `/all` 205.75 → 205.95 (205.931, 206 B).
+- **A blob sealed at rest binds its length to its key (code review №8, S-6).** The key of a sealed blob is
+  sealed at `<n>:<path>/blobs/<digest>#<bytes at rest>`, where it was the place alone. A blob sealed by an earlier
+  build does not open (`ALX_ERR_DECRYPT_FAILED`, `reason: 'key'`): the format's number stays 1, nothing is
+  published, and a development database whose blobs are sealed is deleted, not migrated. A failure to open a blob
+  says more than `key` now (below), and a sealed keyspace's `read()` of a blob that is not there answers `null`
+  from its first ask, as `size()` did.
+- **`uploads` is a kv namespace of a database (code review №8, SC-2).** `KV_NAMESPACES` names it: `copyEngine`
+  copies it, the files engine keeps it as a directory and `engine.remove(path)` sweeps it. `uploads.json` of the
+  root namespace is read no more, and `MAX_UPLOADS` is gone.
+- **The publication of a blobs store is by digest and variant (code review №8, S-4).** `BlobPublication`:
+  `url(digest, variant?)`, `published(digest, variant?)`, `unpublish(digest, variant?)`, `list()` → `[{ digest,
+  variant }]` (it answered digests), and `publish(digest, words)` — at the door a register's `{ type, encoding }`
+  and nothing else, behind it `{ type, encoding?, disposition?, variant }` as the door decided them (a store
+  implements that side). The key of a published copy that says a type or an encoding is `<digest>.<variant>`:
+  a URL handed out for such a copy by an earlier build is no copy's any more — the next `url()` lays the new one,
+  and a `sweep()` takes the old one back. New types `BlobCopy` and `BlobCopyWords`.
 - **The directory lock is exclusive or refused** (the alexiskills review, E2; js-async-concurrency). Outside a browser
   the lock was `lock.json` written and read back where the backend had no exclusive `create`, and two openers could
   each read their own and both hold the database — minting the same seqs, which is what the lock exists to prevent.
@@ -148,6 +176,65 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   files that were never written.
 
 ### Added
+
+- **A transfer of a blob is a span, and is timed (code review №8, O-9, O-11).** `syncom.blob.upload` and
+  `syncom.blob.download` — one a transfer this node makes, with `syncom.blob.size` and `syncom.via`, ended with
+  `syncom.result` (`ok`, or `failed` with the error); `syncom.blob.duration` (ms, by `syncom.direction`) for every
+  blob counted as having crossed a link whole — uploaded, fetched, served, received (`recordBlob`'s fourth
+  argument, for a writer of your own); `syncom.blob.sessions`, a gauge of the write sessions held open for a blob
+  on its way. Budgets, by measure, with the two fixes of the same task (a blob counted as served when its last
+  piece went; a host's failure lines): `/sync` 48.4 → 48.7 KB (48.664 measured, 300 B of it), `/all` 205.95 → 206.4
+  (206.393, 473 B), `/telemetry` 5.05 → 5.2 (5.168, 132 B).
+- **A unit may bound the transfers of blobs it carries at once: `limits.blobsAtOnce` and `limits.blobsPerPeer`
+  (code review №8, SC-1).** A transfer is bytes passing through the host — an upload being kept, a download being
+  read out, a report of a direct upload being checked — and each holds a session's buffers or a reading of the
+  store: over a bucket `(concurrency + 1) × partSize`, 40 MiB with the defaults, and nothing bounded their number
+  (sixteen streams of one peer held 320 MiB at 5 MiB parts, with no call refused). Past either limit a call is 503
+  `BUSY`, which is no refusal: a dialer sends the bytes with its next push. A probe, a signed URL and a link take
+  no slot. **Neither has a default** — a unit that names none takes as many as its peers start, as before; a host
+  open to peers it does not trust sets both (`docs/guide/attachments-s3.md`, "Bound what the server holds at once",
+  and SECURITY.md say so). The `syncom.blobs` counter has the result `busy`. Budgets, by measure: `/sync` 44 →
+  44.35 KB (44.307 measured, 355 B of it), `/all` 200.85 → 201.2 (201.162, 359 B).
+- **A store of their own for the attachments' bytes: `@alexify/syncom/blobs`.** `blobsEngine(engine, store)` wraps
+  an engine so that its databases keep their blobs in `store` and every other byte where the engine keeps it — a
+  bucket beside MongoDB, another disk beside the files. The wrapper substitutes `db.blobs`, the one member every
+  reader of a blob goes through, so the attachments plugin, a sync host's `blob` and `blobPut`, the dialer's
+  `fetchBlob`, a follower's handle, the at-rest and read-only wrappers, a served engine and `copyEngine` reach the
+  store with no change. A store is a `name`, `open(path)` → the five functions of the blobs contract, and
+  `remove(path)`: a keyspace a path. The wrapper is the door (a digest and a `Uint8Array` within the cap, or a
+  `TypeError`; the list the digests alone), keeps the engine's name, and removes the store's blobs before the
+  engine's database. `memoryBlobs()` is the store in memory; `Blobs`, `BlobStore` and `BlobsEngine` are the types.
+  The door of every store moved from `src/blobs.js` to `src/blobs/door.js`.
+- **A blobs store may pass a blob on in pieces: the stream members of the contract.** Beside the whole `get` and
+  `put`, a keyspace has `maxBytes`, `size(digest)`, `read(digest, { start, end })` → `{ size, chunks }`,
+  `write({ digest, length })` → a session (`write(chunk)`, `commit(digest)`, `abort()`) and `collect({ olderThan })`
+  — all of them or none (`BlobRange`, `BlobReading`, `BlobSession` in the types). Nothing of a session is seen
+  until its commit, an abort leaves no trace, and a store never hashes: whoever writes a stream counts and hashes
+  it and commits only what matches. This is the contract alone; the stores and the paths that stream follow it.
+  `chunkedBlobs(medium)` (`src/blobs/chunked.js`, internal) is that contract over a medium of heads and parts, for
+  the engines' own stores: a session may commit for 12 hours (`ALX_ERR_BLOB_SESSION_EXPIRED` after), and `collect`
+  takes parts no head names only once they are older than that.
+- **The attachments' bytes in S3: `@alexify/syncom/s3`.** `s3Blobs({ client, sdk, bucket, prefix, input })` is a
+  blobs store over a bucket, for `blobsEngine(engine, store)` — MongoDB for the records and S3 for the files is
+  `blobsEngine(mongoEngine({ client }), s3Blobs({ … }))`. The service is asked through an AWS SDK v3 client the
+  application made and hands in, as the MongoDB engine takes its driver: syncom requires nothing of the SDK, has no
+  signer and no HTTP of its own, keeps no credential, and leaves the region, the endpoint (an S3-compatible service
+  is one), the retries and the request handler to the client. A database's blobs lie under
+  `<prefix>blobs/<path as one segment>/<digest>`, each an `application/octet-stream` of the stored bytes; `input`
+  adds fields to a new object (`ServerSideEncryption`, `StorageClass`). A blob that is not there is `null`/`false`;
+  whatever else the service refuses is the new `ALX_ERR_BLOB_STORE_FAILED` (`statusCode`, `reason`, `operation`, `key`,
+  `retry`, `attempts`, `cause`); a whole read is bounded by the cap of a blob. Under it a blob is still a whole
+  `Uint8Array` of 64 MiB at most — what MongoDB's own blobs store already took, in parts: a document's
+  16 MiB never bounded an attachment. The package keywords gain `s3` and `aws`; `@aws-sdk/client-s3` is a
+  devDependency, for the types and the tests.
+- **`atRest(store)` seals a blobs store of its own, and `rotateAtRest` takes `wrap`.** A store given to `atRest`
+  comes back with every blob sealed at the place the engine wrapper seals an engine's own, so the two compose either
+  way round and open each other's bytes. It is what the files engine beside a store needs: `atRest(fsi)` seals what
+  the backend holds, the store is not the backend's, and without `atRest(store)` its blobs would lie in the clear.
+  `rotateAtRest(…, { wrap })` lays the caller's wrapper over the sealed source and target before the copy
+  (`wrap(engine, side)`, `side` `'from'` or `'to'`), so a store composed outside the sealed engine goes to the new
+  path under the new key. The `/encryption` budget is 11.05 KB (it was 10.8; 11.013 KB measured, 219 bytes of it)
+  and `/all` 189.9 KB (it was 189.7; 189.897 KB measured): the encryption block is one of `/all`'s.
 
 - **Connectors: `@alexify/syncom/connector`.** `replicate(db, { name, collection, pull, push })` keeps one
   collection in step with a backend of its own through two handlers: `pull(checkpoint, batchSize)` — the
@@ -1419,6 +1506,283 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A small blob costs fewer asks and less memory (code review №8, P-6, P-7, P-8, P-9).** Four small things on
+  the path of every small attachment. A write session's buffer is as long as the blob was said to be
+  (`write({ length })`), where it was a whole part — a mebibyte, four over MongoDB, for a blob of a kilobyte:
+  2.5 GiB of buffers between two collections for 5000 small puts. A whole put of one part asks for no head first
+  (its head decides: the first commit of a digest wins), and MongoDB removes a head by `findOneAndDelete`: a small
+  blob is put in two round trips and removed in two, where both were three. SQLite's and IndexedDB's stores hand
+  out a part as the driver read it, with no second copy (a stream read of 64 MiB: 20 ms → 14). And around a small
+  upload a host no longer asks its store twice whether it holds the blob — the probe asked; a stream past 4 MiB is
+  still asked for, to be let go of unread — nor asks whether a copy is published before it lays one for an
+  attachment just put. Budgets, by measure — the session's buffer and the put ride wherever an engine's blobs do:
+  `/blobs` 6.9 → 7.0 KB (6.979 measured, 106 B of it), `/idb` 7.8 → 7.9 (7.878, 103 B), `/memory` 6.1 → 6.2
+  (6.190, 98 B), `/testing` 10.15 → 10.25 (10.208, 94 B), `/all` 206.5 → 206.65 (206.622, 131 B), `/sync` 48.75 →
+  48.8 (48.759, 33 B).
+- **The browser's hasher pauses without a timer (code review №8, P-5).** A stream is named by a SHA-256 in
+  JavaScript there, which lets the event loop run every 8 ms of work — through `setTimeout(0)`: a browser clamps a
+  nested timer to 4 ms, so a third of a large put's time was spent waiting (149 MiB/s against 237, measured), and
+  a hidden tab throttles a timer to a second, where a stream was hashed at 1.8 MiB/s. It pauses by
+  `scheduler.yield()` where the platform has it, else by a message to itself (a `MessageChannel`), which nothing
+  clamps. Budgets, by measure — the hasher rides in five bundles: `/sync` 48.7 → 48.75 KB (48.727 measured, 55 B
+  of it), `/all` 206.45 → 206.5 (206.494, 51 B), `/encryption` 14.7 → 14.75 (14.710, 58 B), `/engines` 13.4 →
+  13.45 (13.411, 58 B), `/dump` 9.2 → 9.3 (9.250, 62 B).
+- **A signed link costs no HEAD every time it is asked for (code review №8, P-4).** `db.attachments.url()` and a
+  peer's `link` asked the store what lies under the digest (`presign.check`, a `HeadObject`) at every call: a
+  hundred links were a hundred requests, where a published copy was remembered for five minutes. The S3 store
+  remembers what a check FOUND for five minutes too, and forgets it when the keyspace removes the blob;
+  `presign.check(digest, { fresh: true })` asks the service whatever is remembered, and a host asks so for a
+  peer's word that its bytes went to a URL. A blob another process removed is taken to be there until the five
+  minutes are up — a link to it is then the bucket's own 404. Budget, by measure: `/s3` 7.8 → 8.0 KB (7.958
+  measured, 172 B of it).
+- **A sweep removes blobs a batch at a time (code review №8, SC-6).** `db.attachments.sweep()` removed one blob a
+  request — and over a store that publishes copies three, one of them twice: 500 blobs nobody named took 3 s at
+  5 ms a request and 11 s at 20. A keyspace may have `removeMany(digests)` now (`Blobs.removeMany`, optional: the
+  wrapper hands it on behind its door, the at-rest keyspace too), and a sweep removes a thousand blobs a call
+  through it; the S3 store sends `DeleteObjects`, a thousand keys a request, for it and for `remove(path)` — the
+  same 500 blobs are one request. A key the service does not remove fails the call with that key and the
+  service's word for it. The published copies no register publishes are taken back BEFORE the blobs, from the
+  list the sweep took: `removeMany` removes the blobs alone, and a sweep cut between the two leaves a blob nobody
+  names, never a copy that outlives its blob. `bench/attachments.js` has the two sweeps side by side. Budgets, by
+  measure: `/blobs` 6.8 → 6.9 KB (6.876 measured, 102 B of it), `/attachments` 11.8 → 11.95 (11.902, 112 B),
+  `/encryption` 14.65 → 14.7 (14.653, 35 B), `/all` 206.4 → 206.45 (206.436, 44 B); `/s3` stays within its own
+  (7.790 of 7.8, 124 B).
+- **A sealed attachment is read in two asks of its store, and a small one in one (code review №8, P-3).** A
+  stream read of a blob sealed at rest asked the keyspace under it three times — the size, the key off the end,
+  the segments — where a plain blob takes one: over a bucket a `HeadObject` and two `GetObject`s for every
+  attachment shown. It asks for the segments the range lies in with the 60 bytes after them, whose answer says how
+  long the blob is at rest, and then for the key; where the range lies in the blob's last segment — every
+  attachment of up to a mebibyte, read whole — those 60 bytes are the key, and the read is one request. The first
+  reading is let go of on every way out, and read to its end where its segments were, so no connection is closed
+  under a read. Budgets, by measure, for this and the two entries of S-6 and M-4: `/encryption` 13.85 → 14.65 KB
+  (14.619 measured, 814 B of it), `/all` 204.7 → 205.4 (205.382, 712 B), and — `gone` moved to the bounds every
+  keyspace shares — `/sync` 47.8 → 47.85 (47.829, 66 B), `/attachments` 11.5 → 11.55 (11.502, 58 B).
+- **A peer is sent three uploads at once, the smaller first (code review №8, SC-4).** Uploads went one at a time
+  a peer, in the order noted: a kilobyte landed only once the 512 MiB noted before it had, and every attachment
+  cost its two round trips alone on the link. A pass asks this node's store the size of what may go, and sends
+  three at a time in the order of the sizes. A host that carries fewer for one peer (`limits.blobsPerPeer`) answers
+  503 `BUSY` to what set out together — no failure, no `error` event: the dialer sends that peer one at a time
+  until it is greeted anew. Budgets, by measure: `/sync` 46.15 → 46.45 KB (46.432 measured, 291 B of it), `/all`
+  203.15 → 203.4 (203.369, 276 B).
+- **A blob's transfers are a zone of their own, `src/sync/blobs/` (code review №8, M-7).** The dialing side —
+  what a node owes its hosts and what it fetches from them — is `BlobTransfers` (`transfers.js`), which the manager
+  lends its peers and keeps three delegates of (`fetchBlob`, `fetchBytes`, `blobLink`); the host's two procedures,
+  `blob` and `blobPut`, are `host.js`; the upload queue and the direct transfers moved in beside them (`uploads.js`,
+  `direct.js`, `direct-body.js` and its browser half — `package.json#browser` follows). Cut out of `manager.js`,
+  `hosting.js` and `reads.js` as they were: no behaviour changed and no name of the public API moved. The dialer's
+  option reader is `dialerDirect` and the unit's `unitDirect` (both were `normalizeDirect`). The rules of the
+  transfers left `src/sync/CLAUDE.md`, which stood at its 300 lines, for the zone's own note. The move costs two
+  modules' wrappers and a class's constructor: the `/sync` budget goes 42.65 → 43.1 KB (43.073 measured, 454 B of
+  it) and `/all` 199.6 → 200 KB (199.985 measured, 424 B).
+- **The memory engine's blobs are heads and parts: a blob passes it in pieces.** `memoryEngine()`'s blobs store has
+  the stream members (parts of 1 MiB under an id of their own, `maxBytes` 5 GiB through a session; a whole `get` and
+  `put` stay within 64 MiB), over the shared `chunkedBlobs`. A blob is never written over: a `put` of a digest the
+  store holds leaves it as it is, so a reader never has a blob rewritten under it — to replace what a digest holds,
+  remove it first (the reference says so of every store; two tests that planted other bytes with a second `put`
+  remove first now). Budgets, by measure: `/memory` 4.3 → 5.9 KB (5.887; 1 649 B, after the stream view was left
+  out of an engine's bundle), `/all` 189.9 → 191.35 (191.348), `testing` 8.05 → 9.6 (9.573).
+- **The IndexedDB engine's blobs are heads and parts too**, in an eighth object store: `blobs` `[p, digest]` holds a
+  head and `blobParts` `[p, id, n]` the bytes, a mebibyte a row. The database's version stays 1: nothing is
+  published, and a development database made before this is deleted, not upgraded. Budget, by measure: `/idb` 6 →
+  7.6 KB (7.572; 1 636 B).
+- **The SQLite engine's blobs are heads and parts as well**, in a ninth table: `blobs (p, digest)` holds a head and
+  `blob_parts (p, id, n)` the bytes, a mebibyte a row. `blob_parts` is the one table with rowids — measured, 64 MiB
+  of parts are read in 12 ms from it against 53 ms `WITHOUT ROWID`, and written a third faster. A file made before
+  this is deleted, not upgraded.
+- **An upload is held whole by neither end, and a stream that broke is told apart from bytes that are wrong.**
+  Over a binary stream a dialer reads its blobs store a part at a time and a host writes the pieces into a session
+  of its store as they arrive (`keep`), each read only when the one before it was stored — a slow store holds the
+  dialer back. `syncom/blobPut`'s probe now says the `size`, so a host refuses an upload past what it takes before a
+  byte crosses, and what it takes is the lower of `limits.bytesPerBlob` and its store's own cap: 64 MiB where the
+  unit says nothing (a store that takes gigabytes does not open a host to them unasked), the store's cap under
+  `bytesPerBlob: Infinity`. A host answers by what became of the stream: 400 `BAD_BLOB`/`BLOB_MISMATCH` for bytes
+  that are wrong — final — and the new 503 `STREAM_STALLED` (the transport failed the stream: wrpc's 408 and 413)
+  and 503 `STORE_FAILED` (the host's store failed), which the dialer tries again with its next push and the host
+  logs as `sync.blobPut.failed`, not as a refusal. Before, a store that failed under an upload was an uncaught
+  error of the call. `MemoryLink`'s streams fail as wrpc 3.1's do — 400 past the announced size or short of it,
+  499 let go of by the sender, 503 the socket gone — and the new `failStream` option breaks one on purpose (408,
+  413). A download is still read whole; that follows. Budgets, by measure: `/sync` 35.85 → 38.3 KB (38.255; 2 472
+  B: the checked stream writer, the stream view, SHA-256 in pieces, the answers), `/all` 191.45 → 193.55 (193.541),
+  `testing` 9.6 → 9.95 (9.907).
+- **A download is held whole by neither end, and `sync.fetchBlob` fetches into the store.** A host serves a blob from
+  its store's read, a part at a time, and `fetchBlob(digest, { id, name })` writes the stream into a session of this
+  node's blobs store, committed only if it is the digest's. **It now resolves to `{ size, via }`** — the blob's
+  bytes and the url of the peer they came from — not to the bytes: the new `sync.fetchBytes()` is the whole fetch,
+  and what `db.attachments.get()` asks. One transfer serves everyone who asks for a digest meanwhile. A stream that
+  broke on its way is the next peer's turn and no longer counted as a mismatch; a blob larger than this node's
+  store takes is `ALX_ERR_BLOB_TOO_LARGE` and a failure of its store is thrown as it is, no other peer asked. Over a
+  connection without a stream a host answers at most 4 MiB inline, as base64, and 413 `NEEDS_STREAM` past it (it
+  answered whatever the transport's message limit let through). Budgets, by measure: `/sync` 38.3 → 38.8 KB
+  (38.781), `/all` 193.55 → 194.05 (194.042).
+- **The bytes go up beside the pushes, and a transfer tells its progress.** An upload ran on its peer's push chain,
+  so every op to that peer waited behind the bytes; it runs on a chain of its own now, one pass at a time a peer.
+  `awaitInSync()` still waits for the bytes and `peers()[i].pending` counts them. The sync manager's new `transfer`
+  event says how far a blob is on its way — `{ direction: 'upload' | 'download', url, digest, id, attachment, bytes,
+  size }`, once a mebibyte at most and once more at the end — and costs nothing while nobody listens. Budgets, by
+  measure: `/sync` 38.8 → 39.05 KB (39.023), `/all` 194.05 → 194.3 (194.281).
+- **Attachments as streams.** `db.attachments.put()` takes bytes that come in pieces — a `Blob` or a `File`, a
+  `ReadableStream`, a Node.js `Readable`, an async iterable or an iterable of `Uint8Array`s — and writes them into a
+  session of the blobs store as they go by: hashed and counted on the way, compressed on the way where the plugin
+  compresses, held whole nowhere, as large as the store takes for one blob (`ALX_ERR_BLOB_TOO_LARGE` past it). Bytes
+  in hand are put whole as before, 64 MiB at most. `{ onProgress }` is told once a mebibyte at most and at the end,
+  `{ signal }` stops a stream at its next chunk, and a put that did not finish keeps nothing and names nothing; a
+  put for a record that is not there is refused before a byte is read or stored (it stored the blob first). The
+  new `db.attachments.stream(id, name, { fetch, start, end, signal })` reads an attachment a chunk at a time, whole
+  or by a range of its own bytes, fetching what this node lacks into its store in pieces (`sync.fetchBlob`) and
+  holding the bytes to the register as they go by; `get()` takes a `signal` for its wait on a fetch and refuses an
+  attachment past 64 MiB by its register's length (`ALX_ERR_BLOB_TOO_LARGE`: `stream()` reads it). **A register's
+  `length` is no cap any more:** one that names more than 64 MiB was `ALX_ERR_ATTACHMENT_INVALID` — and unmarked by
+  a sweep. **`prepare()` is `store()`**, which keeps the bytes (in `blobs`, a handle the caller may name) and
+  answers `{ entry, field, stored }` — not the stored bytes; a follower tab of `/shared` stores a stream into the
+  shared store itself and sends the leader the register alone, and has `stream()` too. A stream put is in flight
+  for a sweep from the moment its digest is known, before its blob shows (`keep`'s new `before`), and `sweep()`
+  ends by collecting the write sessions nobody finished (`sessions` in `attachments.sweep`). Budgets, by measure:
+  `/attachments` 6 → 9.05 KB (9.041; 3 142 B: the checked stream writer and the stream view of a keyspace about
+  1.55 KB, SHA-256 of bytes in pieces 0.95 KB, the pieces' side — counted, compressed, inflated, sliced — and the
+  API about 0.6 KB); `/sync` (39.039) and `/all` (194.300, at its line) within theirs.
+- **`copyEngine` copies a blob as a stream.** Where both engines' blobs stream, a blob's read is written into a
+  session of the target a chunk at a time — held whole by neither engine, as large as the target takes — counted
+  against the size the read said and committed only if it is that many bytes (`ALX_ERR_BLOB_MISMATCH`, `reason:
+  'length'`; the session aborted, the copy taken away). The leases are checked at every chunk. Where either side
+  keeps a blob whole it is read and put whole, as before. The bytes are not hashed again. Budgets, by measure:
+  `/engines` 12.15 → 12.3 KB (12.288; 179 B), `/encryption` 11.05 → 11.2 (11.169; 160 B) and `/dump` 8 → 8.15
+  (8.117; 170 B), which carry the copy, and `/all` 194.3 → 194.5 (194.461; 165 B).
+- **The S3 store streams: a blob up to 5 GiB, as a multipart upload and a ranged read.** `s3Blobs()`'s keyspace has
+  the stream members. A write session sends a stream a part at a time — `partSize` bytes (8 MiB by default, S3's
+  5 MiB at least), `concurrency` parts on their way at once (4): a chunk is taken at once while a slot is free, so a
+  hub's reader is not kept waiting for the bucket a part at a time — as a multipart upload that shows nothing until
+  it is completed: at the blob's own key where the digest is known (a peer's upload), under
+  `<prefix>uploads/<path>/` and copied under its digest where it is known only at the end (a local put of a
+  stream). A stream that never fills a part is one `PutObject`. A read is one `GetObject`, ranged where a range
+  was asked, its body handed on as it comes and let go of where the reader stops. `collect()` — and so
+  `db.attachments.sweep()` — aborts the uploads nobody finished once they are a day old and removes what they left;
+  `remove(path)` takes a path's uploads with it. New options `maxBytes` (5 GiB by default and at most), `partSize`
+  and `concurrency`. **`sdk` now needs eleven command classes** — the five, and `CreateMultipartUploadCommand`,
+  `UploadPartCommand`, `CompleteMultipartUploadCommand`, `AbortMultipartUploadCommand`,
+  `ListMultipartUploadsCommand`, `CopyObjectCommand` — and the client's policy `s3:AbortMultipartUpload` on
+  `blobs/*` and `uploads/*` and `s3:ListBucketMultipartUploads` on the bucket. Held to a real S3 API through the
+  real SDK (the stream contract, a multipart upload both ways, ranges, the upload list, `collect` by the service's
+  clock). Budget, by measure: `/s3` 3.25 → 5.8 KB (5.764; 2 578 B).
+- **A blob at rest is sealed in segments, and `atRest()` streams.** Under `atRest()` — over an engine, or over a
+  blobs store of its own — a blob was one AES-GCM ciphertext of the whole (iv ‖ ciphertext, 28 bytes longer), so
+  the wrapper took 64 MiB and held it whole. It is now `segment ‖ … ‖ the last segment ‖ the blob's key, sealed`:
+  every blob has a key of its own, each mebibyte is sealed under it with a nonce that says where the segment
+  stands and whether it is the last, and the key follows the segments, sealed under the wrapper's key at the
+  blob's place — at the end, because a stream's digest is known only once its last byte went. A blob of `n` bytes
+  is `n + 16 × max(1, ⌈n / 1 MiB⌉) + 60` bytes at rest (an engine's store takes 1 084 bytes over the 64 MiB of a
+  whole blob, where it took 28). Where the keyspace under the wrapper streams, the sealed one does: a session
+  seals a stream as it is written, a read asks for the key and for the segments its range lies in and no others,
+  a blob cut, reordered or moved is `ALX_ERR_DECRYPT_FAILED` where the read reaches it — so a sealed database
+  takes a stream put, serves `stream()` by a range, sends a multipart upload of ciphertext into S3
+  (`atRest(s3Blobs(…))`) and rotates its key by a copy that holds no blob whole. A cipher handed to the engine
+  wrapper by hand needs `sealBytes`/`openBytes`: one of text alone sealed a blob as base64 text and is refused.
+  Budgets, by measure: `/encryption` 11.2 → 12.7 KB (12.680; 1 547 B), `/all` 194.5 → 195.75 (195.715; 1 284 B).
+- **The S3 store signs URLs where it is given a presigner.** `s3Blobs({ presigner })` takes `getSignedUrl` of
+  `@aws-sdk/s3-request-presigner` — the application's, as the client is — and its keyspace then has `presign`:
+  `put(digest, { length, expiresIn })` (a URL for one upload of exactly those bytes, with the headers the uploader
+  sends), `get(digest, { expiresIn, type, encoding, disposition })` and `check(digest)` (the size and the SHA-256
+  of what was uploaded). The upload is held to its body by signed HEADERS: the presigner moves a checksum into the
+  query by default, where a service takes any bytes (a PUT of other bytes answered 200 against a real S3 API), so
+  the store tells it not to and refuses a URL that came back signed without the length or the checksum.
+  `blobsEngine` hands `presign` on behind its door; `atRest(store)` does not. Nothing uses it yet: the host and
+  the dialer follow. devDependency `@aws-sdk/s3-request-presigner`, for the tests and the types alone. Budgets, by
+  measure: `/s3` 5.8 → 6.7 KB (6.654; 912 B), `/blobs` 5.45 → 5.55 (5.549; 110 B).
+- **A blob comes down by a URL its host signed.** `createDatabase({ sync: { direct } })` — `true`, or `{ get, put,
+  fetch, origins, timeout }` — makes a dialer ask `syncom/blob` with `direct: true`, and `unit({ direct })` —
+  `true`, or `{ get, put, expires, maxExpires }`, over a blobs store that signs (`s3Blobs({ presigner })`; a
+  `TypeError` over one that does not) — makes a host answer `{ digest, size, url, expires }` in place of the
+  bytes: the dialer fetches the URL itself, and the bytes pass through no host. Off by default on both sides. The
+  host answers through the same door as the bytes and serves them as before to a peer that asked for no URL, or
+  where its store cannot sign. The dialer takes a URL only as the answer to a call that asked for one, asks it
+  only where it is `https:` or of an origin named, follows it nowhere, sends no cookies, gives up once no byte
+  moves, and counts and hashes what comes back like any other download; a URL that does not give the bytes is
+  `sync.direct.failed`, the same host is asked for the bytes over the link, and for no URL until its next hello.
+  The `transfer` event says `via: 'link' | 'direct'`. An upload by URL follows. Budgets, by measure: `/sync` 39.05
+  → 40.95 KB (40.938; 1 945 B), `/all` 195.75 → 197.65 (197.605; 1 936 B).
+- **`copyEngine()` hashes every blob it copies.** A blob is committed in the target only where its bytes are its
+  digest's — hashed chunk by chunk where both engines stream, whole where one keeps a blob whole — and a blob that
+  is not fails the copy (`ALX_ERR_BLOB_MISMATCH`, `reason: 'digest'`), which is taken away: bytes that rotted in the
+  source do not become the target's. It was a count of the bytes alone. `rotateAtRest()` and
+  `migrateStorage({ mode: 'copy' })` copy the same way. `blobs: 'carry'` (on `copyEngine` and `migrateStorage`)
+  copies the bytes as they are, for an engine copied from under its `atRest()` wrapper, whose blobs are ciphertext
+  under a plain digest; through the wrapper on both sides nothing needs saying. Budgets, by measure — the price of
+  a SHA-256 of bytes in pieces in each bundle that carries the copy: `/engines` 12.3 → 13.35 KB (13.305; 1 039 B),
+  `/encryption` 12.7 → 13.7 (13.697; 1 042 B), `/dump` 8.15 → 9.15 (9.143; 1 050 B), `/all` 199.3 → 199.45
+  (199.446; 163 B).
+- **Docs: public attachments on the S3 page.** "Make an attachment public": `publicUrl` and the mark, the bucket
+  policy that opens `public/` alone, a CDN in front, taking a publication back (and why that is close to
+  irreversible), the server's own rule; `docs/examples/attachments-s3-public.mjs` runs it against an S3 API where
+  `S3_BUCKET` is set and through the SDK in memory otherwise. SECURITY.md names published copies in scope and
+  what a public URL is by design out of it.
+- **Public attachments.** `db.attachments.put(…, { access: 'public' })`, `publish(id, name)` and
+  `unpublish(id, name)` write the mark `access: 'public'` on the register (replicated). Over a store that publishes
+  (`s3Blobs({ publicUrl })`) an attachment is public by the store's `publicAccess` — every one, or those marked —
+  or by a host's own rule, `unit({ direct: { isPublic } })`, which has the last word; for a public attachment
+  `url()` answers `{ url, expires: null, public: true }`, the published copy's URL, on the node that publishes and
+  on a node that dials it. The copy is laid at a local put or publish, by a host for what it takes of a peer, and
+  at the first link that finds none, so a copy that could not be laid fails no write and no upload
+  (`attachments.publish.failed`, `sync.blob.publish.failed`). `sweep()` takes back every copy no live register
+  publishes (`unpublished`; `sweep({ isPublic })` for a host with a rule of its own) — until then its URL is read
+  by whoever has it. A host whose store publishes and signs nothing answers public links alone. In tabs the three
+  go through one `attachment` procedure of the leader (it replaces `blobUrl`, which was not released). Budgets, by
+  measure: `/sync` 42.3 → 42.65 KB (42.630; 374 B), `/all` 199 → 199.3 (199.287; 329 B), `/attachments` 9.55 → 10.1
+  (10.054; 557 B), `/shared` 9.3 → 9.35 (9.343; 60 B).
+- **The S3 store publishes a blob as a copy of its own.** `s3Blobs({ publicUrl })` gives the keyspace
+  `publication`: `publish(digest, { type, encoding })` copies the blob to `<prefix>public/<path>/<digest>` — in the
+  store's bucket, or in `publicBucket` — with its metadata replaced, so the copy says its type (where a browser may
+  show it: a raster image, audio, video, a type of `publicTypes`; bytes to download otherwise), its encoding and a
+  year of immutable cache, and `url(digest)` is where a reader fetches it with no signature. The blob's own object
+  stays a private octet-stream: the one prefix an operator opens is `public/`, and turning the option on opens
+  nothing a database already keeps. `unpublish`, `published` (remembered five minutes) and `list` complete it; a
+  blob that is removed takes its copy with it, and so does a path. `publicAccess: 'all' | 'marked'` is the
+  keyspace's `publication.access`. `blobsEngine()` hands the member on behind its door. Held to a real S3 API,
+  with a policy that opens `public/` alone. Budgets, by measure: `/s3` 6.7 → 7.8 KB (7.771; 1 162 B), `/blobs`
+  5.55 → 5.75 (5.740; 196 B).
+- **Docs: direct transfers and links on the S3 page.** "Send the bytes straight to the bucket" (the presigner,
+  `unit({ direct })`, `sync.direct`, the fallback to the connection, the bucket's CORS rule), "Hand out a link to an
+  attachment" (`url()`, what a browser is let show), the permissions a signed URL needs (none of its own) and what
+  it does not promise; `docs/examples/attachments-s3-direct.mjs` runs it through the real SDK and presigner
+  against an S3 API where `S3_BUCKET` is set, and through the SDK in memory otherwise — whose `fetch` now answers
+  the URLs its presigner signs. SECURITY.md names signed URLs in scope, and what one is by design out of it.
+- **`db.attachments.url()`: a link to an attachment for a reader.** `{ url, expires, public }`, or null where the
+  record names none: a URL to hand to an `<img>`, a player or a download, good for `expires` seconds. It moves no
+  byte. The node's own blobs store signs it where it signs URLs and holds the blob (`s3Blobs({ presigner })`, a
+  read-only database included: 60 seconds by default, a week at most); otherwise a host this node dials does
+  (`sync.blobLink()`, `syncom/blob` with `link: true`) — only for a peer that may read the blob, only under
+  `unit({ direct })`, for the time asked within its `direct.maxExpires` (403 `NO_LINKS`, 400 `BAD_EXPIRES`, 503
+  `SIGN_FAILED`); in a follower tab the leader gets it (its `attachment` procedure). Nobody signs: the new
+  `ALX_ERR_BLOB_URL_UNAVAILABLE`. The response says the register's type and the encoding of a compressed attachment,
+  with two things a register does not decide: a type that is no media type is answered as
+  `application/octet-stream`, and anything but a raster image, audio or video is a download, never shown in the
+  page that links to it. A URL a host answered is handed on only where it is `https:` or of an origin of
+  `sync.direct.origins`. Nothing checks the bytes behind a link, and it cannot be taken back before it ends.
+  Budgets, by measure: `/sync` 41.5 → 42.3 KB (42.265; 807 B), `/all` 198.15 → 199 (198.966; 848 B), `/attachments`
+  9.05 → 9.55 (9.510; 478 B), `/shared` 9.25 → 9.3 (9.284; 45 B).
+- **A blob goes up to a URL its host signed, and the host checks that it did.** Under `sync.direct` a dialer's
+  `syncom/blobPut` probe says `direct: true`; a host under `unit({ direct })` answers `put: { url, method, headers,
+  expires }` — signed by its store for exactly the size said and the digest's bytes, after the door of every
+  upload — and the dialer sends the bytes there with the platform's `fetch` and says `done: true`. That word is
+  not believed: the host asks its store what lies under the digest. Nothing is 409 `NOT_UPLOADED`, and the bytes
+  come over the link; bytes that are not the digest's, by the store's own SHA-256 or read back and hashed, are
+  removed and refused (400 `BLOB_MISMATCH`); the digest's are taken (`have: true`) and sent on by a hub. Only bytes
+  proven wrong are removed. A URL that does not take the bytes is `sync.direct.failed`: the same pass sends them
+  over the link — no upload fails for it — and that host is asked for no URL until its next hello. In Node.js the
+  body is a stream with its length said; in a browser a Blob, and a blob past 64 MiB goes as a stream of the
+  link's. Held to a real S3 API end to end: an upload and a download through the bucket, over a link that carries
+  no bytes. Budgets, by measure: `/sync` 40.95 → 41.5 KB (41.477; 551 B), `/all` 197.65 → 198.15 (198.138; 545 B).
+- **A store of its own and a read-only database stream too.** `blobsEngine(engine, store)` hands on the stream
+  members of a store whose keyspace has them, behind the same door (a key, a range, a chunk and a session's digest
+  checked before the store sees them; the cap is the store's own `maxBytes`), and `memoryBlobs()` streams. A
+  database opened `readOnly` reads a blob whole or in pieces and refuses a session and a collect
+  (`ALX_ERR_READ_ONLY`). Budgets, by measure: the main entry 81.5 → 81.55 KB (81.547; 73 B, `readonly.js`), `/all`
+  191.35 → 191.45 (191.418), `/blobs` 2.65 → 5.45 (5.441: about 950 B the door's stream members, about 1 850 B the
+  store in memory over heads and parts).
+- **The MongoDB engine's blobs are heads and parts over two collections.** `blobs` `[p, digest]` holds a head and
+  the new `blobParts` `[p, id, n]` the bytes, 4 MiB a document (15 before, under the digest). The head is laid with
+  `$setOnInsert`, never over another, and two writers laying one digest's head at once are one of them answered
+  "it is there", not a lost lease. Measured against a server, 60 MiB a part a round trip: 4 MiB parts write in 506
+  ms and read in 179, 15 MiB in 479 and 165, 1 MiB in 604 and 192 — a quarter of the memory in hand for 6% of the
+  time. A database made before this is dropped, not migrated.
 - **`src/` follows the conventions of alexiskills 1.1, with no change of behaviour.** Strict comparisons only
   (`== null` became `x === undefined || x === null` at its 10 sites; esbuild folds the pair back); a call followed by
   a bare `return` is `return void call()` (31); no array destructuring (164 sites read by index, 81 of them in
@@ -1481,7 +1845,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `'session'` by default; `election: { follower: true }` never leads (the SharedWorker recipe: the worker leads);
   followers run over `shared` engines — never SQLite; the log events are `tabs.*`.
 - **Blobs: a digest at every door, bytes as the register says, the stores' promises, `sweep()` (review №7, E7).**
-  `src/blobs.js` holds the one cap (`MAX_BLOB_BYTES`, `ALX_ERR_BLOB_TOO_LARGE`) and the one check (`isDigest`): every
+  `src/blobs/door.js` holds the one cap (`MAX_BLOB_BYTES`, `ALX_ERR_BLOB_TOO_LARGE`) and the one check (`isDigest`): every
   engine's blobs store refuses a key that is no digest, a register is believed only as far as it is one
   (`ALX_ERR_ATTACHMENT_INVALID`), the bytes read are what the register says or `ALX_ERR_BLOB_MISMATCH` (an inflating stops at the
   register's length), a fetched blob is kept once (`sync.blob.keep.failed` where the store refuses). SQLite's
@@ -1856,6 +2220,258 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An upload that takes longer than the client's `callTimeout` is no longer failed by it.** The call that names
+  an attachment's stream (`syncom/blobPut`) is answered once the host kept the last byte, and over wrpc it was
+  bounded like any call — 7 s by default: an upload that took longer failed with 408 (`ALX_ERR_BLOB_UPLOAD_FAILED`,
+  `retry: true`) and went up again whole, so a file too large to cross in 7 s never landed without a `callTimeout`
+  raised for every call. That call now passes wrpc's per-call `timeout`, the longest a timer holds: it waits as long
+  as its bytes move, and wrpc's stream timeouts end a stream that stands still. The link contract's `call` takes
+  `options` (`SyncCallOptions`, `{ timeout }`), and `createWrpcLink` hands them to `client.call`. A 256 MiB upload in
+  CI that took 8 s under coverage was how it showed.
+- **A stream into a store that keeps a blob whole is held to the cap of bytes in hand (code review №8, M-2).** Over
+  such a store — the files engine's, a served engine's — a stream put was bound by `MAX_STORED_BYTES` (64 MiB and
+  the 1 084 bytes a seal adds) where `put(bytes)`, `get()`, a hub's limit and `fetchBytes` go by `MAX_BLOB_BYTES`:
+  a stream of 64 MiB and a byte was stored, `db.attachments.get()` then refused to read it and a hub refused it
+  for good. The view over a whole store (`streamed`) takes `MAX_BLOB_BYTES`: whoever asks for it hands it plain
+  bytes.
+- **An `onProgress` that throws no longer fails the put (code review №8, O-10).** A put's `onProgress` was
+  called bare: one that threw — a progress bar gone with its page — rejected the put, for bytes in hand after the
+  blob was in the store, leaving it with no register to name it; the `transfer` event's listeners were contained
+  all along. It is contained the same way (`listener.error`, `name: 'onProgress'`; a rejected promise too), and
+  an `onProgress` that is no function is an `ArgumentError`. A put that did not land was counted nowhere: it is
+  `syncom.blobs` `put` / `aborted` where the caller's signal ended it and `put` / `failed` otherwise. Budget, by
+  measure: `/attachments` 11.7 → 11.8 KB (11.793 measured, 120 B of it).
+- **A blob is counted as served when its last piece went (code review №8, O-9).** A host counted `served` / `ok`
+  with the blob's size the moment it announced the stream: a reader that let go at the first piece, a link that
+  closed and a read that failed under the pump were all blobs served. It counts when the pump is over — `ok` with
+  the size where it went whole, `failed` where it did not.
+- **A host's failure to sign, to keep or to publish names the peer and the record, and a failed publication is
+  said once (code review №8, O-11).** `sync.blob.sign.failed`, `sync.blobPut.sign.failed`, `sync.blobPut.failed`,
+  `sync.blob.publish.failed` and `sync.blob.public.failed` carry `node` and `id` beside the digest. And a bucket
+  that was away logged `sync.blob.publish.failed` for every upload a unit took and every link a reader asked: a
+  unit says it once a run of failures, and again only after a copy was laid or found.
+- **A sweep says what it took, and one that fails halfway says how far it got (code review №8, O-6).**
+  `db.attachments.sweep()` removes blobs one by one, and a store that failed on the third left two blobs gone and
+  not a line in the log: not how many, not which, not why. It logs `attachments.sweep.failed` (`removed`,
+  `unpublished` — what it had taken by then — `dryRun`, `ms`, `err`) and throws the failure as before; every blob
+  removed and every copy taken back is a debug line (`attachments.sweep.removed`, `attachments.sweep.unpublished`);
+  and the write sessions it collected, which only the info line told, are `sessions` in the result
+  (`AttachmentSweep`) and `syncom.attachments.sessions` on the span. Budget, by measure: `/attachments` 11.6 →
+  11.7 KB (11.676 measured, 84 B of it).
+- **A host's refusal of a blob names the blob, and what a host takes away is said (code review №8, O-3).** The
+  log line of a refused `syncom/blob` or `syncom/blobPut` carried a code, a reason and the node: a 404, a 413 or
+  a `BLOB_MISMATCH` could be traced to no blob. It carries `digest`, `id`, `name` and `size` as the call said
+  them — a peer's words, each null where it is not the shape it should be, a text cut to 256 characters. And the
+  one destructive thing a host does on a peer's call — it removes an object behind a `done` that is proven not the
+  digest's bytes — left no line of its own: `sync.blobPut.removed` (`digest`, `id`, `name`, `node`, `size`).
+  Bytes that are not the digest's are counted `received` / `mismatch` now, over the link too, where they were
+  `refused` with every other refusal. Budgets, by measure: `/sync` 48.05 → 48.2 KB (48.188 measured, 180 B of
+  it), `/all` 205.6 → 205.75 (205.729, 157 B).
+- **A fetch that failed on the way is no blob that is missing (code review №8, O-2).** A peer whose stream broke
+  a megabyte into a blob, or that answered 5xx, was passed without a word, and the fetch ended as "no connected
+  peer holds" it, counted `missing`; `db.attachments.get()` and `stream()` then made their own error and dropped
+  the reason with it. A peer passed for anything but lacking the blob is `sync.blob.fetch.failed` in the log
+  (`url`, `node`, `digest`, `outcome`: `failed`, `busy` or `large`, and `err`); `ALX_ERR_BLOB_NOT_FOUND` says
+  `failed` beside `asked` and `busy`, its `cause` an `ALX_ERR_BLOB_MISMATCH` where the last peer's bytes were
+  wrong (it was `null`), and the plugin's error keeps all of it; the count is `fetched/failed`. The `transfer`
+  row of the events page promised an `error` event that a download never had. Budgets, by measure: `/sync` 47.85
+  → 48.05 KB (48.012 measured, 187 B of it), `/all` 205.4 → 205.6 (205.576, 199 B), `/attachments` 11.55 → 11.6
+  (11.594, 94 B).
+- **A blob removed under its reader is `ALX_ERR_BLOB_NOT_FOUND` in a sealed keyspace too, and a blob that does not
+  open says why (code review №8, M-4).** A blob a sweep took between the asks of a sealed read was
+  `ALX_ERR_DECRYPT_FAILED` with `reason: 'key'` — a wrong key, to whoever read the error — where every other
+  keyspace says the blob is gone (`gone(digest)`, src/blobs/bounds.js; the stream suite holds each keyspace to it).
+  And a changed segment, a store that answered short and another key were one error with no digest: the failure
+  carries `digest` now, and `reason` is `'key'` (the key does not open here: another key, never sealed, moved,
+  cut), `'segment'` with `segment` (the key opened, that segment did not), or `'short'`/`'long'` (the store
+  answered fewer or more bytes than the range).
+- **A node asks one peer for six blobs at a time, and a peer that says to wait is no peer without the blob (code
+  review №8, SC-5).** A fetch bounded nothing: an application that read four hundred attachments at once made four
+  hundred `syncom/blob` calls together, and past the streams one connection carries (wrpc: 256) the transport's 429
+  read as `ALX_ERR_BLOB_NOT_FOUND` — "no connected peer holds" a blob the host held, counted `missing`. The asks of
+  one peer take turns now, six at a time, first come first served. A 429 or a 503 is no word on the blob: told so
+  while other asks of this node are in flight, the node asks again in its turn (four times at most) and sends that
+  peer fewer at once until it is greeted anew; told so when asked alone, it passes the peer, and the error says how
+  many told it to wait (`busy`, beside `asked` and `cause`), counted `fetched/busy`. Budgets, by measure: `/sync`
+  47.5 → 47.8 KB (47.765 measured, 312 B of it), `/all` 204.4 → 204.7 (204.687, 311 B).
+- **A follower tab opens one handle of the engine for its puts (code review №8, R-12).** The handle a follower
+  writes its attachments' bytes through was kept only once it was open, so the first two puts of a tab that came
+  together each opened their own — and one was never closed: over IndexedDB a connection left open, which holds up
+  `deleteDatabase`. The promise of the open is what is kept; an engine without a blobs store has its handle given
+  back before the refusal. Budget, by measure: `/shared` 9.45 → 9.5 KB (9.483 measured, 56 B of it).
+- **A node that closes ends the transfers of blobs it makes and serves (code review №8, R-9).** `close()` and
+  `stop()` neither waited for nor cut a blob's transfer. A peer's upload went on after `await db.close()` had
+  resolved: the bytes landed in the store of a closed database (over SQLite the engine opened its file again for
+  them), and a request to a signed URL — which goes over no link — ran on until its own timeout. The manager ends
+  what it makes at every `stop()` (a fetch under way rejects with `ALX_ERR_CLOSED`; a peer let go of under an
+  upload is no failure, and the bytes go at the next start) and what it serves at `close()` (an upload being taken
+  and a download being read out are cut, the session aborted and the reading handed back), waits up to five
+  seconds for them to let go, and answers a `syncom/blob` or `syncom/blobPut` that comes after with 503 `CLOSING`.
+  The signal that ends a stream is one listener for the whole of it (`stoppable`): raced with `Promise.race`
+  against one promise of the signal's, as the fix before this one did, every chunk of a stream stayed in memory for
+  as long as the signal stood — 256 MiB over a WebSocket were held by the process. Budgets, by measure: `/sync`
+  46.95 → 47.5 KB (47.460 measured, 529 B of it), `/all` 203.9 → 204.4 (204.383, 546 B), `/blobs` 6.7 → 6.8 (6.773,
+  117 B).
+- **A signal ends a put whose source stands still (code review №8, R-7).** `put(…, { signal })` read its signal
+  only as a chunk came. A body that stalled — a network that stopped, an upload paused for good — heard neither an
+  abort nor `AbortSignal.timeout`: the put stayed pending, the source was not cancelled, and the session stayed
+  open (over a bucket, a multipart upload and its parts). The signal is raced with every chunk asked for, in the
+  stream that counts a put's bytes and in `keep`, which takes a `signal` of its own: the put rejects with the
+  signal's reason at once, the session is aborted first, and the source is told — and not waited for where its
+  own answer is what never came. A `ReadableStream` handed to a put is cancelled even while a read of it waits.
+  Budgets, by measure: `/attachments` 11.15 → 11.5 KB (11.482 measured, 358 B of it), `/sync` 46.8 → 46.95
+  (46.943, 150 B), `/all` 203.75 → 203.9 (203.850, 106 B).
+- **A direct upload is given up where no byte moves — not where its one chunk took long (code review №8, R-8).**
+  The idle timer of an upload to a signed URL was rearmed when the request PULLED its body, not as bytes moved. A
+  blob handed to the request as one chunk — every browser `Blob`; the files engine under Node.js, which reads a
+  blob whole — had `timeout` (30 s) for the whole upload: 64 MiB needed a link of 17 Mbit/s or the upload was given
+  up as stalled, sent over the link instead, and the host asked for no more URLs until the next hello. Under
+  Node.js the body goes 64 KiB at a pull whatever the store's chunks are. In a browser, where a `Blob` goes unseen,
+  an upload has `timeout` for every mebibyte it carries. And an upload's progress (`transfer`) is what the request
+  took, not what its body was handed: a browser's upload said it was done before a byte left — it tells once now,
+  when it went. Budgets, by measure: `/sync` 46.65 → 46.75 KB (46.736 measured, 136 B of it), `/all` 203.55 → 203.7
+  (203.691, 198 B).
+- **A sweep sees every register that lands while it runs (code review №8, R-3).** The marks that keep a blob
+  under a sweep covered a local `put()` alone. A register that landed any other way once the scan had read its
+  record — a peer's push (the host answered `have`, so nobody sent the bytes again), a `restore()`, an undo, a
+  snapshot's merge — marked nothing, and the sweep took the blob from under it: the host named bytes it no longer
+  held, and `get` was `ALX_ERR_BLOB_NOT_FOUND`. While a sweep runs the plugin hears every op the database
+  announces and marks what it names; and a sync host holds the digest it is answering a peer for, from the record
+  that names it to its answer — a sweep that reaches it leaves it, and one that is already removing it is waited
+  for, so the host then asks the peer for the bytes. What stays as documented: a put in flight in ANOTHER process
+  (a follower tab) is not the sweeping instance's to see. Budgets, by measure: `/attachments` 11.05 → 11.15 KB
+  (11.133 measured, 130 B of it), `/sync` 46.45 → 46.5 (46.486, 56 B).
+- **An upload that fails is owed, not sent again at every push — and the node is not in sync while it is (code
+  review №8, R-4, R-5, O-11).** Every push ended in a pass over what waits to go up, one pass a push, with no
+  backoff: a 4 MiB attachment whose upload failed (a bucket away for a while) went up whole again at each of thirty
+  small edits — thirty sessions and 120 MiB on the host, thirty `error` events — and not at all on a device left
+  idle. Meanwhile `awaitInSync()` resolved and `peers()` showed nothing pending, since they counted the passes and
+  not the debt.
+  - One pass waits at most a peer; a failed upload keeps its entry with a wait that doubles from a second to a
+    minute (jittered). It is tried again once that time came — at the next sign of life on the link (a page of the
+    host's feed, an op to relay) or by `sync()`, and at once after a hello — never on a timer.
+  - While any is owed the node is not in sync with that peer: `awaitInSync()` waits, `peers()[i].pending` counts
+    it, and `peers()[i].uploads` is `{ queued, waiting, failed }`. Bytes this node lacks itself (`waiting`) are no
+    debt it can pay and hold nobody up.
+  - `ALX_ERR_BLOB_UPLOAD_FAILED` says `attempt`; the gauge `syncom.uploads.pending` reads what is still to go up.
+
+  **Changed:** an upload that failed is no longer retried by the very next push; call `sync()` to try at once.
+  Budgets, by measure: `/sync` 45.8 → 46.15 KB (46.147 measured, 405 B of it), `/telemetry` 5 → 5.05 (5.039, 70 B),
+  `/all` 202.7 → 203.15 (203.100, 436 B).
+- **A push whose answer is lost still sends its bytes (code review №8, R-2).** What a page named was noted for
+  upload from the push's ANSWER. Where the host took the page and the link went before its word came back, the
+  hello after found the host's vector covering the ops: nothing was pushed again, nothing noted — the host named
+  bytes it would never get, and the dialer was in sync with nothing pending, whatever was written after. A page's
+  registers are noted, and on disk, before the page is sent, and settled against the answer (an op the host
+  refused names nothing). And the host is asked for the bytes of no entry it has not answered for: a pass that ran
+  while the page was on its way got 404 `NOT_NAMED`, which is final, and dropped the upload. Budgets, by measure:
+  `/sync` 45.5 → 45.8 KB (45.752 measured, 279 B of it), `/all` 202.45 → 202.7 (202.674, 277 B).
+- **Nothing a node owes a host is let go of, however much it is (code review №8, SC-2, SC-3).** What waited to go
+  up was one file, `uploads.json`, and 1024 entries a node: past it the oldest was dropped without a word — no
+  event, no log line, never noted again. Of 1500 attachments made offline 476 never reached the host (of 3000,
+  1976), with `pending: 0`. And the file was written whole at every note and every settle: 53.6 MiB of writes for a
+  thousand entries. The queue has no bound now and a key an entry — `uploads/<digest>.<node>` in a kv namespace of
+  its own, written once when the entry is noted and removed once when it goes — so n entries are n small writes.
+  A follower hub, which remembers 1024 forwarded registers a node, forgets the rest instead of refusing them: such
+  a node's misses are 425 `NOT_YET` until they are past their time, where the 404 it answered was final at a dialer.
+  `sync.uploads.unreadable` names the `key` of the entry that did not read. Budgets, by measure: `/sync` 45.35 →
+  45.5 KB (45.479 measured, 136 B of it), `/all` 202.25 → 202.45 (202.403, 176 B), and the namespace's name in
+  every bundle that carries the engine contract: `/engines` 13.35 → 13.4 (13.354, 6 B), `/connector` 11.15 → 11.2
+  (11.156, 7 B).
+- **A link's time is checked one way, and the tabs' `sweep` is typed as the plugin's (code review №8, M-9, M-3).**
+  `expires` was checked in three places with three bounds: `db.attachments.url(id, name, { expires: 700000 })` was
+  refused on a node that signs nothing, where `sync.blobLink` passed the same number on to a host that clamps it.
+  One check now (`isSeconds`, beside the response rule): whole seconds, 1 or more, everywhere; a week at most only
+  where THIS node signs — what a signature may last — and a host clamps what it is asked to its `direct.maxExpires`.
+  `SharedAttachments.sweep` was typed `{ dryRun, tags }` while the facade forwards every option: it is
+  `AttachmentStore['sweep']`, `isPublic` included. Budgets, by measure: `/blobs` 6.65 → 6.7 KB (6.652 measured,
+  43 B of it), `/attachments` 10.95 → 11.05 (11.006, 69 B).
+- **A host's own store failing under `syncom/blob` or `syncom/blobPut` is said, counted and answered as what it
+  is (code review №8, O-1).** A store that threw where a procedure asked it — the size or the reading of a
+  download, whether an upload's bytes are held, the check of a reported direct upload — was thrown raw into the
+  transport: an internal error at the peer, no line in the host's log, no count, and a dialer that counted
+  `fetched/missing` for a host whose bucket had denied the read. It is `sync.blob.failed` now (`digest`, `id`,
+  `node`, `operation`, `err`), `failed` in `syncom.blobs` under `served` or `received`, and 503 `STORE_FAILED` on
+  the wire — no refusal: a fetch asks the next peer, an upload is sent again. `sync.blob.stream.failed` names the
+  `digest`, the `id` and the `node` too. Budgets, by measure: `/sync` 44.7 → 44.85 KB (44.817 measured, 151 B of
+  it), `/all` 201.55 → 201.7 (201.667, 142 B).
+- **A blob past one message is no longer read whole to go up over a link without a stream (code review №8,
+  P-2).** Where a host announced no stream and signed no URL, the dialer collected the whole blob and sent it as
+  base64 in one call: a gibibyte in a store that streams was the node's memory three times over, and past 512 MiB
+  no string at all — the upload failed on every push for good. Bytes in a call are bound to 4 MiB in both
+  directions now, as a host's inline answer already was: a host refuses a larger `blobPut` text with 413
+  `NEEDS_STREAM`, and a dialer reads no such blob — its upload waits, reported once
+  (`ALX_ERR_BLOB_UPLOAD_FAILED`, `retry: true`, the cause `ALX_ERR_STREAMS_UNSUPPORTED` with `size` and `max`),
+  until the host is greeted over a link that carries a stream. **Changed:** an attachment between 4 MiB and a
+  text-only transport's message limit (about 7 MiB over wrpc's SSE) went up as base64 before; it needs a stream or
+  a signed URL now. Budgets, by measure: `/sync` 44.5 → 44.7 KB (44.670 measured, 189 B of it), `/all` 201.4 →
+  201.55 (201.528, 176 B).
+- **Bytes a host holds that nobody reported are sent on all the same (code review №8, R-6).** `landed` — what
+  sends a blob on from a hub to its own hosts, tells a follower's writer and lays a public copy — ran only where the
+  call itself kept the bytes. A direct upload whose `done` was lost with the link lay in the hub's bucket, the
+  dialer's next probe was answered `have`, the dialer settled, and the hub never sent the bytes upstream. A probe
+  answered `have` tells now, once a digest; a node that dials asks its store again, at every hello, for what a peer
+  waits for and it lacked (only `landed` and a restart did); and a follower tries its word to the writer three times
+  before it logs `shared.landed.failed`. Budgets, by measure: `/sync` 44.35 → 44.5 KB (44.485 measured, 178 B of
+  it), `/all` 201.2 → 201.4 (201.356, 194 B).
+- **A peer's word on a blob's size no longer ends a fetch for every peer (code review №8, S-5).** A host that
+  answered `syncom/blob` with a size past what the dialer takes made `fetchBlob` and `fetchBytes` throw
+  `ALX_ERR_BLOB_TOO_LARGE` there and then — a regression of this branch: on `main` it was the next peer's turn — so
+  a dialer of two hubs read no attachment while the first answered `size: 2**40`, and the honest one was never
+  asked. A size is a peer's word again: the next peer is asked, and the fetch says `ALX_ERR_BLOB_TOO_LARGE` only
+  where none served the blob.
+- **A write session has one door: its digest is a promise, and a commit that fails takes its parts away (code review
+  №8: M-5, M-1, R-10, R-11).** The checks of a session — a chunk a `Uint8Array`, the bytes within the cap, a digest
+  at the commit, nothing after the end — were written three times and missing in the fourth: over a store that keeps
+  a blob whole (the files engine) a session took a text for a chunk, and its `collect({ olderThan: -1 })` answered 0
+  where every other keyspace throws. `sessionDoor` (`src/blobs/bounds.js`) is laid over every session now. With it:
+  `write({ digest })` is a promise in every keyspace — a commit under another digest is a `TypeError`, as it was
+  over S3 alone, where code that passed over `memoryBlobs()` then failed; and a commit that fails aborts its session
+  — the sealed keyspace and the store wrapper marked a session over first, the abort that followed did nothing, and
+  under `atRest()` a blob's parts lay until a `collect` a day later (5 MiB left by one failed commit, measured). A
+  head that failed to lay is asked of the medium: one that names the parts is a commit that stands, none and the
+  parts go, a medium that cannot say and they stay for `collect`. `keep()` answers `stalled` for what is no stream
+  and for a chunk that is no bytes, where it threw with its session open. Budgets, by measure: `/idb` 7.6 → 7.8 KB
+  (7.766 measured, 200 B of it), `/memory` 5.9 → 6.1 (6.085, 201 B), `/blobs` 5.8 → 5.95 (5.911, 125 B),
+  `/encryption` 13.75 → 13.85 (13.817, 72 B), `/attachments` 10.1 → 10.35 (10.313, 247 B), `/sync` 43.55 → 43.8
+  (43.777, 272 B), `/testing` 9.95 → 10.15 (10.106, 203 B), `/all` 200.55 → 200.65 (200.626, 106 B); `/s3` is 73 B
+  lighter.
+- **A reading of a blobs store is let go of on every way out, and none is opened to learn a size (code review №8,
+  R-1 and P-1).** Over a bucket a reading is a `GetObject` whose body holds a connection of the client's pool until
+  it is read to its end or its iterator returns. Three paths opened one and left it: a host's `blob` that refused a
+  blob past 4 MiB over a connection without a stream (413 `NEEDS_STREAM`) or whose transport refused the stream
+  (429); a dialer's upload whose probe the host answered `have: true`, refused or deferred; and `keep` and
+  `copyEngine` where the target opened no session. With the real AWS SDK, fifty such calls — which any peer on a
+  text transport could make — left the host's store without an answer. Now the upload probes with the blob's size
+  (`size()`) and opens the reading only once the host said it lacks the bytes; a host asks the size before it reads
+  over a connection without a stream; every reading is let go of in a `finally` (`letGo`, `src/blobs/stream.js`),
+  and the sources of chunks — an S3 body, a link's stream, a direct download — keep one iterator that can be
+  returned before its first chunk. Over a store that keeps a blob whole (the files engine) the probe no longer reads
+  the blob: ten blobs of 8 MiB the host already held were 80 MiB read to hear "have" ten times.
+  **On the wire** a `blobPut` probe may leave `size` out — a store that tells it only by a whole read does — and a
+  URL is then asked for in a second probe, once the blob was read. Budgets, by measure: `/sync` 43.1 → 43.55 KB
+  (43.512 measured, 447 B of it), `/all` 200 → 200.55 (200.522, 544 B), `/blobs` 5.75 → 5.8 (5.789, 43 B), `/dump`
+  9.15 → 9.2 (9.184, 42 B).
+- **A refused write of a whole field no longer erases the host's parts of it.** A dialer that wrote
+  `update(id, { profile: { city: 'Lviv' } })` over a record whose host keeps `profile/city` and `profile/zip` apart,
+  and saw the host's `authorizeWrite` refuse it, reverted the touched field `profile` alone: the host's reading has
+  no `profile` key, so the revert unset it — and an unset at a prefix is the floor of every path under it, so the
+  revert, pushed and accepted, took `profile/city` and `profile/zip` from the host, and from the dialer. The same
+  befell every `_attachments/<name>` entry under a refused `update(id, { _attachments: … })`. A touched field now
+  stands for itself and every path under it: the field is the host's, under it lie the host's paths and those the
+  dialer wrote after the refused op (a part the host accepted since is kept, not floored), and where the revert
+  lays an op at the field — an unset, a register put back, a kind made — every path under it is made again above
+  that floor, the field's op first. Where the field gets no op, the paths under it are diffed as they are, so a
+  counter under it counts once. Budgets, by measure: the main entry 81.55 → 81.7 KB (81.663; 116 B), `/all` 199.45
+  → 199.6 (199.571; 128 B).
+- **A sweep no longer removes the bytes of an attachment put while it ran.** `attachments.sweep()` took its marks
+  first and listed the store last: a `put()` that began and landed in between — its record read already, in flight
+  no more — was listed, named by no mark, and its blob was removed under the register that named it; the next read
+  was `ALX_ERR_BLOB_NOT_FOUND`, or a fetch from a peer that still held the bytes. The store is listed first now and
+  the records read after it; a put that ends while a sweep runs is kept by that sweep, a put in flight is asked as
+  each blob is reached, and a put of bytes the sweep is removing waits for the removal and stores them anew. Within
+  one instance: a put on another tab or another hub stays invisible to a sweep, as the guide says. The
+  `/attachments` budget is 6 KB (it was 5.95): 5.973 KB measured, 54 bytes of the fix.
 - **`durable: true` syncs on Windows.** `fsi.sync` opened the file read-only, and Windows flushes a file only through
   a handle that may write it: every durable write there failed with `EPERM` at the lock's `create` (the first run
   of the suite on `windows-latest` showed it). The file is opened `r+`.
@@ -2791,6 +3407,101 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A sealed blob cut to another length opens nothing (code review №8, S-6).** A read tells a blob's size and
+  opens a range without reading its last segment, and the size came from the length at rest, which nothing
+  authenticated: somebody who could write the store — not the key — cut a blob to its first segments and laid its
+  own key after them, and a read told the shorter size and opened what was left; `16 bytes ‖ the blob's own key`
+  read as a true blob of no bytes. A register's length and the digest caught both above the keyspace; a reader of
+  the keyspace alone caught neither. The length at rest is in what the key is sealed at now, a blob of no bytes
+  has its one segment opened, and `get()` opens every segment.
+- **A signed URL no longer reaches the log through a fetch's error (code review №8, O-4, O-5).** A direct
+  transfer that failed was logged (`sync.direct.failed`) with the whole error, whose `cause` is what the
+  platform's `fetch` threw — and a fetch that names the URL it could not reach (a browser's, many an application's
+  wrapper) put the signed URL in the log line. The record carries the `reason`, the `direction`, the status and of
+  the cause its `name` and `code` alone. An upload the URL took and the host does not find says `reason:
+  'absent'` (it said none). `peers()[i].direct` tells whether URLs are asked of a peer — false from a failed URL to
+  its next hello, a state only one log line told of — and a host counts a report of bytes that are nowhere
+  (`syncom.blobs`, `received` / `absent`). Budgets, by measure: `/sync` 46.75 → 46.8 KB (46.797 measured, 62 B of
+  it), `/all` 203.7 → 203.75 (203.746, 56 B).
+- **A direct URL is held to where it may point, and a host cannot learn from a retry whether it answered (code
+  review №8, S-3).** A dialer under `sync.direct` asked any `https:` URL a host answered — an address written as
+  numbers, a loopback, any port: `GET https://10.0.0.7:6443/…`, `PUT https://169.254.169.254/latest/api/token` with
+  a `content-type` of the host's choosing — made from inside the dialer's network. `origins` only added to that,
+  and `blob:<a named origin>` passed. And a URL that failed was retried on the same host without `direct`, where
+  bytes that came and were wrong went to the next peer: the host learned which.
+  - `origins`, where any is named, is the whole list. None named, a URL is `https:` and, under Node.js, to no
+    address written as numbers, no loopback and no name of a private network (`localhost`, a single label,
+    `.local`, `.internal`, `.lan`, `.corp`, `.home`, `.home.arpa`, `.intranet`). `http:` and `https:` alone.
+  - An upload's `content-type` is `application/octet-stream` or the URL is refused.
+  - Bytes behind a URL that are not the digest's fail the URL (`ALX_ERR_DIRECT_FAILED`, `reason: 'mismatch'`): the
+    same host is asked once more for the bytes themselves, as after any other failure.
+  - Not told apart: a public name that resolves to a private address — the `fetch`'s to guard
+    (`sync.direct.fetch`); SECURITY.md and the guide say so.
+
+  **Changed:** with `origins` named, an `https:` URL of another origin is refused — name the bucket's (and a CDN's)
+  origin, or name none. Budgets, by measure: `/sync` 46.5 → 46.65 KB (46.604 measured, 120 B of it), `/all` 203.4 →
+  203.55 (203.498, 112 B).
+- **An upload's URL is signed with its type, and a transfer's download URL says bytes (code review №8, S-7).**
+  `presign.put` of the S3 store refused a URL signed without the length or the checksum, but not one signed without
+  the `content-type`: over a presigner that ignores `signableHeaders` the uploader said its own type, and the
+  blob's object was `text/html` for whoever was later handed a URL to it. Such a URL is refused now
+  (`ALX_ERR_BLOB_STORE_FAILED`, `reason: 'response'`), and the bytes go over the link. The URL a host signs for a
+  peer's download (`syncom/blob` with `direct`) says `application/octet-stream` and `attachment` of its response,
+  whatever the object says of itself.
+- **A register is believed at a host's door only as far as it is one, and a published copy says its own
+  register's words (code review №8, S-4).** A sync host believed a register by its digest alone, where the
+  attachments plugin believes one only as its check says. So an `encoding` of a peer's making went into a signed
+  link's `response-content-encoding` and onto a published copy's `Content-Encoding` (a probe: `x-evil, br`), a
+  register without a `type` was a `TypeError` in the procedure, and — one copy a digest — a published copy said
+  whatever the FIRST register that asked for it said: a peer's register decided what a reader of another record
+  naming the same bytes was served.
+  - One check, `isRegister` (`src/blobs/register.js`), for the plugin and for a host's door: for a register that is
+    none a host serves no bytes and no link (404 `BLOB_NOT_FOUND`), takes none (404 `NOT_NAMED`) and publishes
+    nothing.
+  - What a copy says is decided at the door of `blobsEngine()`, for every store: `publication.publish(digest,
+    { type, encoding })` hands a store `{ type, encoding?, disposition?, variant }`. The S3 store resolves nothing
+    of a register any more; `publicTypes` only widens what is shown.
+  - A copy is named by its blob and by the VARIANT of what it says: `<prefix>public/<path>/<digest>` for bytes to
+    download that say nothing else, `…/<digest>.<variant>` otherwise (16 hex digits of the SHA-256 of type,
+    encoding and disposition). Two registers of the same bytes as two types read two copies; a sweep takes back a
+    copy no live register publishes as what that copy says; a blob that is removed takes its every copy.
+  - `publication.access` is `'all'` or `'marked'` or the keyspace is refused when it is opened (S-8): read as
+    `'all'`, a store's slip of the word published everything.
+
+  Budgets, by measure: `/blobs` 5.95 → 6.65 KB (6.610 measured, 716 B of it: the door carries the rule of what a
+  copy says), `/sync` 44.95 → 45.35 (45.319, 384 B), `/attachments` 10.65 → 10.95 (10.938, 343 B), `/all` 201.85 →
+  202.25 (202.205, 369 B); `/s3` is 59 B lighter.
+- **What is public is one rule of the node, asked wherever it publishes (code review №8, S-2).** Which
+  attachments a store that publishes lays a copy of was decided twice: a unit's `direct.isPublic` for a peer's
+  link, and the store's own `publicAccess` for the node's own `db.attachments.url()` — so a host whose unit
+  published NOTHING still laid a copy, with a URL that does not end and no signature, the first time its own
+  application (or a tab, through the leader) asked for a link, under `'marked'` for whatever a device had marked and
+  under `'all'` for everything. It is one rule now (`src/blobs/public.js`), asked in one order by the plugin and by
+  a sync host alike: a rule of the call, else the node's, else the store's.
+  - `attachments({ isPublic })` is the node's rule: its own `put`, `publish`, `url` and `sweep` go by it, and so
+    does every unit that names no `direct.isPublic` of its own. A unit's rule rules that unit's peers alone.
+  - `url(id, name, { isPublic })`, `publish(id, name, { isPublic })` and `sweep({ isPublic })` take a rule for one
+    call, asked in place of the node's. `sweep()` without one goes by the node's rule, not by the store's alone.
+  - A rule that throws publishes nothing and is said (`attachments.public.failed`; once a sweep): a sweep was
+    rejected by a rule's bare error.
+  - In a follower tab a rule of the call is refused (`ALX_ERR_INVALID_ARGUMENT`): a function crosses no channel,
+    and the leader's rule decides.
+  - A copy a host answers a peer with while a sweep runs is kept by that sweep: it was taken back under the URL
+    the peer had just been told does not end.
+
+  **Changed:** a host that relied on `unit({ direct: { isPublic } })` to keep its own `url()` from publishing has
+  to give the rule to the plugin; `publish()` on a node whose rule says no writes the mark and lays no copy.
+  Budgets, by measure: `/attachments` 10.35 → 10.65 KB (10.604 measured, 298 B of it), `/sync` 44.85 → 44.95
+  (44.944, 130 B), `/shared` 9.35 → 9.45 (9.429, 88 B), `/all` 201.7 → 201.85 (201.845, 182 B).
+- **A host checks a report that bytes went to a URL only for a URL it signed, and once (code review №8, S-1).**
+  `syncom/blobPut { done: true }` was checked against the store before anything else, for any digest a record of the
+  peer named, whether or not a URL had ever been signed: a HEAD and — where the store kept no SHA-256 of the whole
+  object, which is every blob that came over the link or by a local put — a read of the whole blob to hash it. Twenty
+  calls of 150 bytes had a host read 640 MiB back, as many at once as were made. A session now carries the digests it
+  was signed a `PUT` for (64 at most, one report each); a `done` with none behind it is answered as a probe is, by
+  what the store holds and with nothing read; one check runs for a digest at a time. The bytes counted as received
+  are what the store holds, never the `size` a peer said. Budgets, by measure: `/sync` 43.8 → 44 KB (43.960
+  measured, 187 B of it), `/all` 200.65 → 200.85 (200.812, 190 B).
 - **A peer’s `actor` and `from` are bounded.** Both are claims, carried as they are — and in the header
   every node hashes, in the browser at once on the main thread, so a peer chose how much a node hashed
   and how large a buffer it kept. An op whose `actor` or `from` is past 256 characters (`MAX_ACTOR`) is
@@ -2905,6 +3616,25 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **Three places described a blob's seal as it was before it was sealed in segments (code review №8, G-1).**
+  ATTACH-4 of INVARIANTS.md ("the seal's 28 bytes", and a register's `length` "within 64 MiB": it is no cap), the
+  title of the test it cites, and the blobs contract of the engines' reference. The seal adds 1 084 bytes to a blob
+  at the cap. `tests/package/docs-paths.test.js` now holds every count of bytes that stands beside
+  `MAX_STORED_BYTES` in the reference and in INVARIANTS.md to what the constant adds: the guard on INVARIANTS.md
+  compares titles, and was green over a row that was wrong.
+- **Two guide pages for a store of the attachments' bytes.** [Attachment store](docs/guide/attachments-store.md):
+  `blobsEngine(engine, store)`, what reaches the store, a store of your own over a directory, `atRest(store)`, the
+  drop — and its limits (64 MiB an attachment, nothing moved by the wrapper, a keyspace by path alone).
+  [Attachments in S3](docs/guide/attachments-s3.md): the client, the store, MongoDB beside it, the IAM actions the
+  store needs (and why `s3:ListBucket` is one), `prefix` and `input`, an S3-compatible endpoint, the five commands
+  alone for a bundler, `ALX_ERR_BLOB_STORE_FAILED`. Every block is a file the suite runs
+  (`docs/examples/attachments-store.mjs`, `attachments-s3.mjs` — through the real SDK against the S3 API of
+  `S3_BUCKET` where it is set, `tests/utils/real-s3.js`). Attachments, MongoDB, Encryption and Storage link them,
+  and the MongoDB page says in words that a document's 16 MiB never bounded an attachment (a blob lies in parts).
+- **A recipe for what a server lets its clients attach** (Attachments, "Limit what a server accepts";
+  `docs/examples/attachments-rules.mjs`): `authorizeWrite` over the record as the write would leave it — an entry is
+  the field `_attachments/<name>` or a value of `_attachments` written whole, so a rule over the op's own keys
+  misses one — and `limits.bytesPerBlob` for the bytes.
 - **The error codes are `ALX_ERR_*` on every page** (the reference table, the guides, the examples), and the Errors
   page and the reference say what an `ArgumentError` and a `DataError` are.
 - **CONTRIBUTING.md** says Node.js ≥ 24 (what `engines` says), how a test is written (`describe`, `it('should …')`,
@@ -2913,6 +3643,82 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The size tables are measured again, and what an entry may weigh is guarded (code review №8, G-5).** The
+  README's table and the one of the entry points' page were a branch behind: `/blobs` at 2.6 KB against 7.0
+  measured, `/sync` at 31.5 against 48.7, seventeen rows of fifty-two. Both are pasted from `pnpm size` as of this
+  branch's end, and `tests/package/consistency.test.js` holds the README's budget column to `scripts/size.js`: a
+  budget raised is a README row.
+- **A service suite fails where the services were promised (code review №8, G-6).** The suites over a real MongoDB
+  and a real S3 API are skipped where their variable is unset — and a typo in a variable's name in `ci.yml`
+  switched one off under a green check. Under `REQUIRE_SERVICES=1`, which CI's test job sets, a missing variable
+  fails the file (`tests/utils/services.js`).
+- **The smoke loads `/blobs` and `/s3` (code review №8, G-7).** `tests/smoke/smoke.js` — what Deno and Bun run —
+  puts an attachment as a stream into a store of its own, in memory and over a bucket (the SDK in memory), reads a
+  range of it back and sweeps. The S3 guide and the reference name the SDK release the store is tested against
+  (3.1189), and THIRD_PARTY_NOTICES.md says of the AWS SDK what it says of the other Apache-2.0 sources: read as a
+  specification, never copied.
+- **The S3 service test no longer replaces a bucket's policy unasked, and puts back the one it replaced (code
+  review №8, G-2).** With `S3_ENDPOINT` set, `tests/s3.service.test.js` and the example of the public page put a
+  bucket policy with `Principal: *` over `*/public/*` — replacing whatever policy the bucket had — and left it
+  there. They do so only against an endpoint on this machine or under `S3_TEST_POLICY=1` (which CI sets for its
+  own bucket), read the policy that is there first and put it back when they are done (`mayOpen`, `openedTo` in
+  `tests/utils/real-s3.js`); otherwise the part that reads with no signature is not run. CONTRIBUTING.md has the
+  variables and the hazard.
+- **The contract's loose ends (code review №8, M-10, M-12, M-13).** `ALX_ERR_BLOB_TOO_LARGE` of a streamed put and
+  of a fetch is `tooLarge` of src/blobs/bounds.js, as in every keyspace (two more wordings went); `fetchBlob()`'s
+  `ALX_ERR_BLOBS_UNSUPPORTED` no longer carries `blobs: 1`; the reference names all fourteen `operation`s of
+  `ALX_ERR_BLOB_STORE_FAILED`, where it named nine. The S3 store's modules read the service by one `BINARY`, one
+  `isNoSuchKey` and one `isNotFound` (src/s3/store.js; they were written two and three times), and two exports
+  nobody read are gone (`SESSION` of the S3 session, `STREAM_METHODS`). The store contract's suite runs over
+  `atRest(memoryBlobs())` and over the test store that signs URLs, which only the stream's suite and none held;
+  `migrateStorage({ blobs })` has its type test.
+- **A note that names code no longer there fails a guard (code review №8, M-6).** `tests/package/docs-paths.test.js`
+  holds every camelCase name a CLAUDE.md puts in backticks to the words of the sources, the types, the tests'
+  helpers and the configs. It found what the review had: `blobEntry` and `blobUrl` in the attachments note (the
+  code says `blobHeld` and the `attachment` procedure), and four functions of the core's note that were renamed
+  long ago. With it: the door's header no longer calls `fetchBlob` a 64 MiB door, a comment of the S3 store stands
+  over its own function again, and `BlobRange` has its JSDoc back.
+- **The blobs run over the browser halves (code review №8, G-3).** Two modules of this work are split by
+  platform — the hasher that names a stream (`crypto/hasher`) and the body of a direct upload
+  (`sync/blobs/direct-body`) — and no browser twin ran a blob, an attachment or a direct transfer.
+  `tests/blobs.browser.test.js` holds the store's contract, the stream suite, a stream put with its ranged read and
+  the bytes between two nodes to the browser's hasher; `tests/sync.direct.browser.test.js` an upload as a Blob —
+  its time by its size, its progress told once, an upload and a download by URL end to end, and a blob past 64 MiB
+  over the link. tests/CLAUDE.md also notes a hazard of the runner: a run that ended green with a file cut short.
+- **Three guards the attachments branch slipped past (code review №8: O-8, M-8, G-4).** `tests/package/` now holds:
+  every refusal reason of the wire — a `NNN, 'REASON'` of `src/sync/` — to a place in `docs/reference/wire.md`, and
+  the ones a host counts and logs to `docs/reference/telemetry.md` by the word the code emits (the page listed
+  `ALX_ERR_UNPROVEN`, `ALX_ERR_READ_ONLY`, `ALX_ERR_BLOB_NOT_FOUND` and `ALX_ERR_BLOB_MISMATCH` where the reasons are
+  `UNPROVEN`, `READ_ONLY`, `BLOB_NOT_FOUND` and `BLOB_MISMATCH`, and lacked `NO_LINKS`, `BAD_EXPIRES`, `NEEDS_STREAM`
+  and the hello's own — a filter built from it matched nothing; both rows are corrected, and `wire.md` names
+  `QUERY_DISABLED` and says `UNPROVEN` for a read that carries its hello); no array destructured in `src/` (the six
+  the branch added read by index now, where `main` had none); every `*.browser.js` of `src/` mapped from its twin
+  in `package.json#browser` (the test checked only that the mapped files exist, and `src/CLAUDE.md` said otherwise).
+  Reading a range's bounds by index costs `/encryption` 3 B, which is over its budget by a fraction of one: 13.7 →
+  13.75 KB (13.700 measured).
+- **A 256 MiB attachment is carried across a chain of nodes and over real wrpc 3.1, and no node holds it.**
+  `tests/attachments.large.test.js` puts it as a stream on A, lets it go up over two hubs and come down to B, over
+  stores that keep no bytes (`tests/utils/hollow-store.js`): every hop reads its source only as fast as its target
+  stores — the bytes read and not yet written stay within a block and a few pieces — and no store is asked for a
+  blob whole. `tests/wrpc.integration.test.js` does the upload on real wrpc into a store that stores slowly, over a
+  WebSocket and over a channel that cannot pause (6 MiB and 4 MiB in flight, measured), and holds a store that
+  stands still past the stream's idle timeout to its answer: wrpc ends the stream (408), the host says
+  `STREAM_STALLED`, and the bytes arrive with the dialer's next push.
+- **The S3 blobs store is tested through the real AWS SDK against a real S3 API.** `tests/s3.service.test.js` runs
+  the contract suite of a blobs store, the absences and the refusal, a body in the network's own chunks, a list of
+  1001 objects over two pages and a database's attachments end to end — when `S3_BUCKET` is set (`S3_ENDPOINT`,
+  `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`). CI starts the Versity S3 Gateway (`versity/versitygw`,
+  pinned, over a directory) for it in the `test` job: an S3 API that checks signatures. MinIO was the plan; its
+  image was refused by Docker Hub and by Quay. The thresholds are met without the service: the store's own tests
+  run over the SDK in memory.
+- **The suite and the examples run on wrpc 3.1.** The devDependency is `@alexify/wrpc ^3.1.0` (it was `^2.2.0`): the
+  two wrpc test files and every example of `docs/examples/` pass unchanged — the adapter requires nothing of wrpc,
+  and nothing here read an error's `name`, a 2.x string code or an async `verifyClient`, which 3.0 changed. What the
+  guide and the reference ask of a wrpc install is 3.1 or later on both ends: from it a stream's writer is held back
+  on every transport (a WebSocket's client by what its socket holds unsent, a connection that cannot be paused by
+  the limit its receiver says), where under 2.x a whole upload sat in the socket's buffer. The WebSocket guide names
+  the four wrpc options that bound an attachment's stream (`maxStreamBuffer`, `streamIdleTimeout`,
+  `streamHoldTimeout`, `maxOutboundStreams`).
 - **Every binding of `src/` is a word** (the alexiskills review, E15; js-conventions, "Naming"). About 600 one-letter
   and abbreviated names took the full one by what they hold — `src/text/` and `src/tree/moves.js` most of them (`s`
   → `state`, `n` → `node`, `m` → `move`, `st` → `state`, `seg` → `segment`, `d` → `drafted`), the module aliases

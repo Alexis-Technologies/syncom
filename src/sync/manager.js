@@ -29,18 +29,14 @@ const { notify, runHook, normalizeHooks } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
 const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage } = require('./protocol.js');
 const { createUnit } = require('./hosting.js');
-const { namedBlobs } = require('./reads.js');
 const { NodeRegistry } = require('./registry.js');
-const { UploadQueue } = require('./uploads.js');
+const { BlobTransfers } = require('./blobs/transfers.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { isWellFormed, VERDICT, isPlainObject } = require('../shape.js');
 const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
-const { hashBytes } = require('../crypto/digest.js');
-const { fromBase64, toBase64 } = require('../crypto/pem.js');
-const { sendAll, collect } = require('./chunks.js');
-const { isDigest, MAX_BLOB_BYTES } = require('../blobs.js');
+const { isDigest } = require('../blobs/door.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
 const MAX_PAGE_RETRIES = 3;
@@ -57,13 +53,9 @@ const DEFAULT_MAX_PAGE_BYTES = 256 * 1024 * 1024;
 // A failed recovery waits this long (doubling, by timestamp) before the next.
 const RECOVER_BACKOFF = 1000;
 const MAX_RECOVER_BACKOFF = 60_000;
-// What a host's refusal of an upload is, rather than a failure of the transport: the same bytes would be refused
-// again (a digest that is none, bytes that are not it, a record that does not name them, past a limit, a hub that
-// writes nothing more).
-const FINAL_UPLOAD = new Set([400, 403, 404, 413]);
-// A hub that forwarded the register and whose writer has not landed it yet (`NOT_YET`): no refusal and no failure —
-// asked again at the host's next lull.
-const UPLOAD_NOT_YET = 425;
+// How long a stop waits for the transfers of blobs it ended to let go — a session aborted, a stream terminated, a
+// read of the store handed back — before it goes on without them.
+const STOP_WAIT = 5000;
 
 // The hooks a manager accepts (`createDatabase({ sync: { hooks } })`).
 // `beforeSend({ op, peer })` sees every op about to go to a peer: `false`
@@ -139,6 +131,16 @@ class SyncManager extends Emitter {
   #wakers = new Set();
   // The storage is closing (`close()`): what this node hosts ends with it.
   #isClosing = false;
+  // What ends a blob's transfer with the manager. `#dialing`: the transfers this node MAKES — aborted, and made anew,
+  // at every stop. `#hosting`: the ones it SERVES — at close, a unit serving for as long as the database is open.
+  // `#serving` is those in flight, each as its promise. Nothing else ended them: a request to a URL goes over no
+  // link, and a peer's upload went on into the engine once `close()` had answered (over SQLite the engine opened
+  // its file again for it).
+  #dialing = new AbortController();
+  #hosting = new AbortController();
+  #serving = new Set();
+  // The write sessions open for a blob crossing a link, this node's units' and its own fetches': `{ open }`.
+  #keeping = { open: 0 };
   #feeds = new Set();
   #onChange = null;
   #isStarted = false;
@@ -147,8 +149,9 @@ class SyncManager extends Emitter {
   #presences = new Set();
   // The nodes on disk (src/sync/registry.js).
   #registry;
-  // The attachments each node waits for the bytes of, on disk too (src/sync/uploads.js): a restart takes them up.
-  #uploads;
+  // A blob's bytes between this node and its hosts (src/sync/blobs/transfers.js): what waits to go up, what is
+  // being fetched, `sync.direct`.
+  #transfers;
   #otel;
   #hooks;
   #maxOutbox = DEFAULT_MAX_OUTBOX;
@@ -196,13 +199,27 @@ class SyncManager extends Emitter {
     this.#sharedOptions = normalizeShared(this.#options.sharedLog);
     // The registry lives where the storage does: over its backend.
     this.#registry = new NodeRegistry(storage[DB].kv, storage.logger);
-    this.#uploads = new UploadQueue(storage[DB].kv, storage.logger, () => storage.readOnly);
+    this.#transfers = new BlobTransfers({
+      storage,
+      otel: this.#otel,
+      peers: this.#peers,
+      emitter: this,
+      direct: this.#options.direct,
+      fail: (peer, error) => this.#fail(peer, error),
+      settle: () => this.#settle(),
+      ending: () => this.#dialing.signal,
+      keeping: this.#keeping,
+    });
+    // What this node still owes the hosts it dials, and the write sessions it holds open for a blob on its way — an
+    // upload a unit is keeping, a blob being fetched into the store — for the gauges (the writer reads the keys it
+    // knows and no other).
+    this.#otel.gauges(() => ({ uploads: this.#transfers.pending, sessions: this.#keeping.open }));
     return this.#init();
   }
 
   async #init() {
     this.#nodes = await this.#registry.load();
-    await this.#uploads.load((url) => this.#nodes.has(url));
+    await this.#transfers.load((url) => this.#nodes.has(url));
     await this.#loadRevoked();
     // One listener for both halves: the dialing side's fan-out to its
     // links, and the hosting side's wake-up of every live `changes` feed.
@@ -274,7 +291,7 @@ class SyncManager extends Emitter {
     if (!node) throw new SyncomError(`Node with URL ${url} not found`, { code: 'ALX_ERR_NODE_NOT_FOUND', url });
     this.#nodes.delete(url);
     this.#disconnect(url);
-    this.#uploads.forget(url);
+    this.#transfers.forget(url);
     await this.#registry.remove(url);
     notify(this, this.#storage.logger, 'node', { url, action: 'remove' });
   }
@@ -397,7 +414,11 @@ class SyncManager extends Emitter {
     if (peer === null) return true;
     if (!peer.connected || !peer.remote || peer.bootstrapping) return false;
     const direction = directionOf(node);
-    if (direction !== 'pull' && (peer.outbox.length > 0 || peer.inflight || peer.behind)) return false;
+    if (direction !== 'pull' && (peer.outbox.length > 0 || peer.inflight || peer.behind || peer.uploading > 0)) {
+      return false;
+    }
+    // Bytes that failed to go up and are to be tried again: owed, so not in sync — "in sync" means the bytes went.
+    if (direction !== 'pull' && peer.owed > 0) return false;
     if (direction !== 'push' && !peer.caughtUp) return false;
     return true;
   }
@@ -483,14 +504,39 @@ class SyncManager extends Emitter {
   // stops it. What the storage's close calls; stop() alone leaves the hosting as it is.
   async close() {
     this.#isClosing = true;
+    // What this node serves of blobs ends here: an upload being kept, a download being read out.
+    this.#hosting.abort(new SyncomError('The database is closing', { code: 'ALX_ERR_CLOSED' }));
     const wakers = [...this.#wakers];
     for (const wake of wakers) wake();
-    await this.stop();
+    try {
+      await this.stop();
+    } finally {
+      await this.#within([...this.#serving]);
+    }
+  }
+
+  // Resolves once every one of `work` settled, or STOP_WAIT went by: a transfer that was ended lets go of what it
+  // held, and a stop waits for that — not for ever.
+  async #within(work) {
+    if (work.length === 0) return;
+    let timer = null;
+    const late = new Promise((resolve) => {
+      timer = setTimeout(resolve, STOP_WAIT);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.allSettled(work), late]);
+    clearTimeout(timer);
   }
 
   async stop() {
     this.#isStarted = false;
     this.#rejectWaiters(new SyncomError('Replication stopped before the wait was met', { code: 'ALX_ERR_CLOSED' }));
+    // The transfers this node makes end with it: the passes that send bytes up, the fetches — a signal of their
+    // own each run, so a start after this stop is another.
+    const ended = this.#transfers.fetches();
+    for (const peer of this.#peers.values()) ended.push(peer.sending);
+    this.#dialing.abort(new SyncomError('Replication stopped', { code: 'ALX_ERR_CLOSED' }));
+    this.#dialing = new AbortController();
     // A copy: a peer disconnected leaves the map as the loop goes.
     const urls = [...this.#peers.keys()];
     for (const url of urls) this.#disconnect(url);
@@ -505,8 +551,9 @@ class SyncManager extends Emitter {
       }
     };
     if (this.#shared !== null) await step(() => this.#shared.stop());
+    await step(() => this.#within(ended));
     await step(() => this.#registry.drain());
-    await step(() => this.#uploads.drain());
+    await step(() => this.#transfers.drain());
     await step(() => this.#savingRevoked);
     notify(this, this.#storage.logger, 'stop');
     if (failure !== null) throw failure;
@@ -599,7 +646,7 @@ class SyncManager extends Emitter {
    * inbox (src/sync/shared.js): sent on to the hosts this hub dials, which waited for them.
    */
   adoptBlob(digest) {
-    if (isDigest(digest)) this.#blobLanded(digest);
+    if (isDigest(digest)) this.#transfers.blobLanded(digest);
   }
 
   /** Hosting side: the peers greeted here with a live session, and how many connections each holds. */
@@ -627,6 +674,8 @@ class SyncManager extends Emitter {
       if (!peer.remote) continue;
       const pushed = await this.#push(peer, 'manual');
       peer.behind = false;
+      // And the bytes that failed to go up are tried now, whatever they have waited.
+      this.#transfers.resume(peer, true);
       results.push({ url: peer.node.url, pushed });
     }
     return results;
@@ -650,7 +699,13 @@ class SyncManager extends Emitter {
         subscribed: Boolean(peer.subscription),
         cursor: peer.node.cursor,
         lastSync: peer.node.lastSync,
-        pending: peer.outbox.length + (peer.inflight ? 1 : 0),
+        pending: peer.outbox.length + (peer.inflight || peer.uploading > 0 || peer.owed > 0 ? 1 : 0),
+        // The attachments this node still owes the peer the bytes of: all of them, those whose bytes this node
+        // lacks itself, those whose upload failed.
+        uploads: this.#transfers.counts(peer),
+        // URLs are asked of it for a blob's bytes (`sync.direct`): false without the option, and from a URL of its
+        // that failed until its next hello.
+        direct: this.#transfers.asksDirect(peer),
         behind: peer.behind,
         stuck: peer.stuck,
         terminal: peer.terminal,
@@ -687,14 +742,30 @@ class SyncManager extends Emitter {
       // `inflight` is what peers() shows while one runs.
       pushing: Promise.resolve(),
       inflight: false,
+      // The bytes this node owes the peer go up on a chain of their own, beside the pushes (`uploadSoon`,
+      // src/sync/blobs/transfers.js);
+      // `uploading` counts the passes that run or wait — what `awaitInSync` and `peers()` see.
+      sending: Promise.resolve(),
+      uploading: 0,
+      // A pass waits to start (one at most), and what the last one left OWED: the uploads that failed and are to be
+      // tried again — how many, and the soonest any may be (a stamp; 0: none). While any is owed this node is not
+      // in sync with the peer, as while it is `behind`.
+      passQueued: false,
+      owed: 0,
+      owedAt: 0,
+      // How many uploads go to this peer at once (set at every hello; cut to one by a host that carries fewer).
+      slots: 1,
       flushQueued: false,
       // The attachments this node pushed the registers of and the host may lack the bytes of, by digest (the record
-      // and the name that named it, `waiting` while this node lacks the bytes): uploaded after a push (#upload), or
-      // once the bytes land here (#blobLanded). The node's, kept on disk (src/sync/uploads.js): a peer dialed again —
+      // and the name that named it, `waiting` while this node lacks the bytes): uploaded after a push (`#upload` there), or
+      // once the bytes land here (`blobLanded`). The node's, kept on disk (src/sync/blobs/uploads.js): a peer dialed again —
       // a reconnect, a restart — takes up what the one before left.
-      uploads: this.#uploads.of(node.url),
+      uploads: this.#transfers.of(node.url),
       // The host said "not yet" to one of them (a hub that forwarded the register): asked again at its next lull.
       deferred: false,
+      // A URL this host answered did not give or take the bytes (src/sync/blobs/direct.js): none is asked of it again
+      // until the next hello — the bytes go over the link.
+      direct: true,
       // A relay that failed: what the host lacks is pushed from the vector
       // at the next sign of life on the link (see #recover), backed off by
       // timestamp after a failed recovery.
@@ -891,8 +962,10 @@ class SyncManager extends Emitter {
     const schema = schemaOf(answer.schema);
     peer.remote = { id: answer.node, vector: answer.vector ?? {}, epoch: answer.epoch, kinds: kindsOf(answer.kinds) };
     peer.ref.node = answer.node;
-    // Greeted anew: what the host refused for good before is asked again.
+    // Greeted anew: what the host refused for good before is asked again, and a URL may be asked of it again.
     peer.terminal = false;
+    peer.direct = true;
+    this.#transfers.recheck(peer);
     node.remote = { id: answer.node, epoch: answer.epoch, schema };
     // The host asks for proof of this node's key before it takes or hands anything: the challenge signed.
     if (typeof answer.challenge === 'string') await this.#prove(peer, answer);
@@ -1206,8 +1279,13 @@ class SyncManager extends Emitter {
   async #sendPages(peer, ops) {
     const pageSize = this.#options.pageSize ?? DEFAULT_PAGE_SIZE;
     let sent = 0;
+    let isWhole = true;
     for (let index = 0; index < ops.length; index += pageSize) {
       const page = await this.#outgoing(peer, ops.slice(index, index + pageSize));
+      // What the page names is owed the host from the moment it may have the page — noted, and on disk, BEFORE the
+      // call: an answer lost with the link is no register forgotten.
+      const noted = this.#transfers.noteUploads(peer, page);
+      if (noted.length > 0) await this.#transfers.noted();
       const answer = await peer.link.call('syncom/push', { ops: packOps(page) });
       // The host answers with the keys the page touched; merged, never replaced.
       if (answer?.vector) {
@@ -1218,14 +1296,19 @@ class SyncManager extends Emitter {
         // Ops the host could not take in order: it lacks earlier ones of
         // their streams, which this page did not carry.
         this.#storage.logger.warn({ event: 'sync.push.gaps', url: peer.node.url, gaps: answer.gaps });
+        isWhole = false;
       }
       if (Array.isArray(answer?.refused) && answer.refused.length > 0) await this.#refused(peer, answer.refused);
-      this.#noteUploads(peer, page, answer);
+      this.#transfers.pushed(peer, noted, answer);
       sent += page.length;
     }
+    // Every page answered, none with a gap: what was noted for this peer before — a push whose answer was lost, a
+    // process that ended first — names registers the host holds now.
+    if (isWhole) this.#transfers.confirm(peer);
     // The bytes of the attachments the pages named, behind them: the host names them now. A handshake's push, empty
-    // or not, takes up what waits — what a transport's failure left, what a restart found on disk.
-    await this.#upload(peer);
+    // or not, takes up what waits — what a transport's failure left, what a restart found on disk. On a chain of
+    // their own: the push is done here, and the next one does not wait for the bytes.
+    this.#transfers.uploadSoon(peer);
     peer.backoff = 0;
     if (sent > 0 && !peer.closed) {
       peer.node.lastSync = Date.now();
@@ -1233,110 +1316,6 @@ class SyncManager extends Emitter {
       notify(this, this.#storage.logger, 'sync', { url: peer.node.url, pushed: sent });
     }
     return sent;
-  }
-
-  // The attachments a page the host took names — every register a pushed op sets — kept for #upload by digest
-  // (the first record and name naming it), MAX_UPLOADS a node, the oldest let go, and saved (src/sync/uploads.js):
-  // noted here, an entry outlives the process. An op the host refused names nothing it holds; a withheld op names
-  // nothing. A page a hub forwarded is noted like any other: the hub takes the bytes once its writer landed the page
-  // ("not yet" until then, #upload), or says for good that it takes none.
-  #noteUploads(peer, page, answer) {
-    if (peer.closed || this.#storage[DB]?.blobs === undefined) return;
-    let refused = null;
-    if (Array.isArray(answer?.refused)) {
-      refused = new Set();
-      for (let i = 0; i < answer.refused.length; i++) {
-        const { origin, scope, seq } = answer.refused[i];
-        refused.add(`${origin}@${scope ?? ''}:${seq}`);
-      }
-    }
-    const { url } = peer.node;
-    const named = [];
-    for (let i = 0; i < page.length; i++) {
-      const op = page[i];
-      if (!isPlainObject(op.data) || typeof op.id !== 'string') continue;
-      if (refused !== null && refused.has(`${op.origin}@${op.scope ?? ''}:${op.seq}`)) continue;
-      named.length = 0;
-      namedBlobs(op.data, named);
-      for (let j = 0; j < named.length; j++) this.#uploads.note(url, named[j][1], op.id, named[j][0]);
-    }
-  }
-
-  // The bytes this node holds of the attachments the peer waits for, uploaded (`syncom/blobPut`): a probe first, so
-  // bytes the host holds never cross, then the bytes — as a stream of the link's where the host reads one (#streamUp),
-  // as base64 in the call where no stream goes. Bytes this node lacks (a relay that never read them) wait — asked after
-  // no push again — until they land here (#blobLanded hands their digest). A refusal is final and a transport's failure
-  // tried again at the next push; both are reported (`ALX_ERR_BLOB_UPLOAD_FAILED`), never thrown — the push stands. An
-  // entry goes from the node's queue, and from the disk, once its bytes went up or were refused for good — never asked
-  // again, a restart later neither. "Not yet" (425: a hub that forwarded the register, its writer still to land it) is
-  // neither: the entry stays, nothing is reported, and the host's next lull asks again (`peer.deferred`, #receive) —
-  // the host's word, FORWARD_TTL long at most, then its answer is the bytes taken or a refusal. Runs on the push chain.
-  async #upload(peer, landed = null) {
-    const { uploads } = peer;
-    const store = this.#storage[DB]?.blobs;
-    peer.deferred = false;
-    if (uploads.size === 0 || store === undefined) return;
-    const { url } = peer.node;
-    for (const pair of uploads) {
-      const digest = pair[0];
-      const entry = pair[1];
-      if (peer.closed || !peer.connected || peer.link === null) return;
-      // The digest that landed whatever the flag says: a pass that asked the store before the bytes came set it since.
-      if (entry.waiting && digest !== landed) continue;
-      const { id, name } = entry;
-      let size = 0;
-      try {
-        entry.waiting = !(await store.has(digest));
-        if (entry.waiting) continue;
-        const args = { digest, id, name };
-        const probe = await peer.link.call('syncom/blobPut', args);
-        if (probe?.have !== true) {
-          const bytes = await store.get(digest);
-          if (bytes === null) continue;
-          size = bytes.length;
-          if (probe?.stream === true && typeof peer.link.createStream === 'function') {
-            await this.#streamUp(peer.link, args, bytes);
-          } else await peer.link.call('syncom/blobPut', { digest, id, name, base64: toBase64(bytes) });
-        }
-        this.#uploads.settle(url, digest);
-        if (size > 0) this.#otel.recordBlob('uploaded', 'ok', size);
-      } catch (error) {
-        if (error?.code === UPLOAD_NOT_YET) {
-          peer.deferred = true;
-          continue;
-        }
-        const isFinal = FINAL_UPLOAD.has(error?.code);
-        if (isFinal) this.#uploads.settle(url, digest);
-        this.#otel.recordBlob('uploaded', isFinal ? 'refused' : 'failed', 0);
-        const message = `${peer.node.url} did not take the bytes of ${id}/${name}`;
-        const fields = { digest, id, attachment: name, cause: error, retry: !isFinal };
-        this.#fail(peer, new SyncomError(message, { code: 'ALX_ERR_BLOB_UPLOAD_FAILED', ...fields }));
-      }
-    }
-  }
-
-  // A blob as bytes: the stream announced, the call that names it sent at once — the host reads the pieces as they
-  // land and answers when it has them all — and the bytes written in pieces, each as the link takes it (`sendAll`,
-  // src/sync/chunks.js). A host that answers before the last piece (a refusal, the bytes landed there another way)
-  // lets go of the stream, and the transport stops the writer: the rest is not sent. A link that went with bytes on
-  // their way fails the call (503).
-  async #streamUp(link, args, bytes) {
-    const stream = link.createStream('syncom/blobPut', bytes.length);
-    const taking = link.call('syncom/blobPut', { ...args, stream: stream.id, size: bytes.length });
-    // Awaited once the bytes went: a refusal that comes first is no unhandled rejection meanwhile.
-    taking.catch(() => {});
-    await sendAll(stream, bytes);
-    await taking;
-  }
-
-  // Bytes that landed here — a peer's upload, a fetch — go on to every peer that waits for them, on its push chain;
-  // a node whose link is down, or that is not dialed now, waits for them no more and takes them up at its next push.
-  #blobLanded(digest) {
-    this.#uploads.landed(digest);
-    for (const peer of this.#peers.values()) {
-      if (peer.closed || !peer.connected || !peer.uploads.has(digest)) continue;
-      this.#serializePush(peer, () => this.#upload(peer, digest)).catch(() => {});
-    }
   }
 
   // A page as it goes out: every op `beforeSend` says no to goes as a scrub leaves it — a copy, the log's op
@@ -1512,8 +1491,9 @@ class SyncManager extends Emitter {
       peer.initial = true;
       if (eventId) peer.node.cursor = eventId;
       // A lull of the host's feed: what it said "not yet" to — an upload whose register its writer had still to
-      // land — is asked again, on the push chain.
-      if (peer.deferred) this.#serializePush(peer, () => this.#upload(peer)).catch(() => {});
+      // land — is asked again, on the chain the bytes go up on.
+      if (peer.deferred) this.#transfers.uploadSoon(peer);
+      else this.#transfers.resume(peer);
       return void this.#settle();
     }
     // A page of nothing but this node's own echoes: the position moved, the
@@ -1550,8 +1530,9 @@ class SyncManager extends Emitter {
     peer.node.lastSync = Date.now();
     await this.#saveNode(peer.node);
     notify(this, this.#storage.logger, 'sync', { url: peer.node.url, received: ops.length, ...result });
-    // A page from the host is a sign of life: a peer left behind is caught up.
+    // A page from the host is a sign of life: a peer left behind is caught up, and what failed to go up is tried.
     this.#recover(peer);
+    this.#transfers.resume(peer);
   }
 
   // Bootstrap: page through the host's whole state, joining each page, then
@@ -1654,92 +1635,39 @@ class SyncManager extends Emitter {
   }
 
   /**
-   * The bytes of an attachment's blob asked of the peers this node dials, by digest (`syncom/blob`): the first
-   * connected peer that holds them answers — a stream where the transport carries one, base64 otherwise — the
-   * bytes are checked against the digest and kept in this node's blobs store. None has them: `ALX_ERR_BLOB_NOT_FOUND`
-   * (`digest`, `asked`). Past `MAX_BLOB_BYTES` a peer's answer is refused.
+   * A blob fetched from the peers this node dials INTO its blobs store, by digest (`syncom/blob`), held whole by
+   * neither end: resolves to `{ size, via }` — its bytes and the url of the peer they came from. A blob larger than
+   * this node's store takes is `ALX_ERR_BLOB_TOO_LARGE` where no peer served it; none holds it, `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`).
+   * Whoever asks for a digest while it is being fetched waits for that one transfer (src/sync/blobs/transfers.js).
    */
-  async fetchBlob(digest, { id, name } = {}) {
-    if (!isDigest(digest)) throw new ArgumentError('fetchBlob() takes a digest: SHA-256 as hex');
-    const isNamed = typeof id === 'string' && typeof name === 'string';
-    if ((id !== undefined || name !== undefined) && !isNamed) {
-      throw new ArgumentError('fetchBlob(digest, { id, name }): the record id and the attachment name are strings');
-    }
-    // Named, a host serves the digest to a peer whose scopes hold the record naming it (allow.blob 'named', the
-    // default); by digest alone only a host with allow.blob 'any' answers.
-    const args = isNamed ? { digest, id, name } : { digest };
-    let asked = 0;
-    let cause = null;
-    for (const peer of this.#peers.values()) {
-      if (!peer.connected || peer.link === null) continue;
-      asked++;
-      let bytes = null;
-      try {
-        const answer = await peer.link.call('syncom/blob', args);
-        bytes = await this.#readBlob(peer.link, answer);
-      } catch (error) {
-        // Not there (404), not served (403), a transport's failure: the next peer.
-        cause = error;
-        continue;
-      }
-      if ((await hashBytes(bytes)) !== digest) {
-        this.#storage.logger.warn({ event: 'sync.blob.mismatch', url: peer.node.url, node: peer.ref.node, digest });
-        this.#otel.recordBlob('fetched', 'mismatch', 0);
-        continue;
-      }
-      const store = this.#storage[DB]?.blobs;
-      if (store !== undefined) {
-        try {
-          await store.put(digest, bytes);
-          // Kept: what this node pushed the register of goes on to the hosts that wait for it.
-          this.#blobLanded(digest);
-        } catch (error) {
-          // Kept next time: the checked bytes are answered all the same.
-          this.#storage.logger.warn({ event: 'sync.blob.keep.failed', digest, err: error });
-        }
-      }
-      if (this.#otel.enabled) this.#otel.recordBlob('fetched', 'ok', bytes.length);
-      return bytes;
-    }
-    this.#otel.recordBlob('fetched', 'missing', 0);
-    const fields = { digest, asked, cause };
-    if (isNamed) {
-      fields.id = id;
-      fields.attachment = name;
-    }
-    throw new SyncomError(`No connected peer holds blob ${digest} (${asked} asked)`, {
-      code: 'ALX_ERR_BLOB_NOT_FOUND',
-      ...fields,
-    });
+  fetchBlob(digest, named = {}) {
+    return this.#transfers.fetchBlob(digest, named);
   }
 
-  // A blob as a host answers it: the bytes of a stream — `size` of them, in pieces — or base64 in the answer itself;
-  // bounded by MAX_BLOB_BYTES.
-  async #readBlob(link, answer) {
-    if (answer === null || typeof answer !== 'object') {
-      throw new SyncomError('A blob answer that is no object', { code: 'ALX_ERR_BAD_PAGE' });
-    }
-    if (typeof answer.base64 === 'string') {
-      if (answer.base64.length > (MAX_BLOB_BYTES / 3) * 4 + 4) {
-        throw new SyncomError('A blob past MAX_BLOB_BYTES', { code: 'ALX_ERR_BAD_PAGE' });
-      }
-      return fromBase64(answer.base64);
-    }
-    if (typeof link.stream !== 'function') {
-      throw new SyncomError('The host streamed a blob but the link cannot read streams', {
-        code: 'ALX_ERR_STREAMS_UNSUPPORTED',
-      });
-    }
-    const { size } = answer;
-    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BLOB_BYTES) {
-      throw new SyncomError('A streamed blob of no size, or past MAX_BLOB_BYTES', { code: 'ALX_ERR_BAD_PAGE' });
-    }
-    // The size announced, and not a byte further: the pieces as the host wrote them.
-    const bytes = await collect(link.stream(answer.id), size);
-    if (bytes === null || bytes.length !== size) {
-      throw new SyncomError('A streamed blob that is not the size it announced', { code: 'ALX_ERR_BAD_PAGE' });
-    }
-    return bytes;
+  /**
+   * A URL to a blob for a reader, asked of the peers this node dials (`syncom/blob { link: true }`): the first
+   * connected host that answers URLs (`unit({ direct })`) signs one. Resolves to `{ url, expires, public, size, type,
+   * via }`; nothing checks the bytes behind it. None signs: `ALX_ERR_BLOB_URL_UNAVAILABLE` (`digest`, `asked`, `cause`).
+   */
+  blobLink(digest, options = {}) {
+    return this.#transfers.blobLink(digest, options);
+  }
+
+  /**
+   * The transfers of a blob's bytes under way, to and from the peers this node dials: `[{ direction, url, digest,
+   * id, attachment, via, bytes, size }]` — what the `transfer` event tells of each, as it stands now.
+   */
+  transfers() {
+    return this.#transfers.transfers();
+  }
+
+  /**
+   * The bytes of a blob asked of the peers this node dials, by digest (`syncom/blob`), WHOLE: checked against the
+   * digest and kept in this node's blobs store where it has one. Within `MAX_BLOB_BYTES`: a larger blob is
+   * `fetchBlob`'s. None has them: `ALX_ERR_BLOB_NOT_FOUND` (`digest`, `asked`).
+   */
+  fetchBytes(digest, named = {}) {
+    return this.#transfers.fetchBytes(digest, named);
   }
 
   // A streamed page: NDJSON, one `{ id, data, meta }` per line, parsed line
@@ -1796,6 +1724,7 @@ class SyncManager extends Emitter {
         this.#recover(peer);
         continue;
       }
+      if (peer.owedAt !== 0) this.#transfers.resume(peer);
       if (op.origin === peer.remote.id || op.from === peer.remote.id) continue;
       if ((peer.remote.vector[key] ?? 0) >= op.seq || peer.rewound?.has(key)) continue;
       if (!isInScope(scope, peer.node.scopes)) continue;
@@ -1925,6 +1854,9 @@ class SyncManager extends Emitter {
       wakers: this.#wakers,
       feeds: this.#feeds,
       closing: () => this.#isClosing,
+      ending: this.#hosting.signal,
+      serving: this.#serving,
+      keeping: this.#keeping,
       drift: (schema, peer) => this.#drift(schema, peer),
       shared: this.#shared,
       sessions: this.#sessions,
@@ -1932,7 +1864,7 @@ class SyncManager extends Emitter {
       scopeOf: (id, data) => (typeof this.#options.scope === 'function' ? this.#options.scope(id, data) : GLOBAL_SCOPE),
       // Bytes a peer uploaded here go on to the hosts this node dials; a follower, which dials none, tells its writer.
       landed: (digest) => {
-        this.#blobLanded(digest);
+        this.#transfers.blobLanded(digest);
         if (this.#shared !== null) this.#shared.landed(digest);
       },
     });

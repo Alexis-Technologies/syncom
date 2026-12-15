@@ -1,4 +1,4 @@
-import { expectType } from 'tsd';
+import { expectError, expectType } from 'tsd';
 import { openShared, elect, PROCEDURES, COLLECTION_WRITERS } from '../src/shared/shared.js';
 import type {
   Shared,
@@ -49,6 +49,24 @@ await tasks.update('t1', { title: 'y' });
 expectType<number>(await tasks.count({}));
 expectType<SharedAttachments>(shared.attachments);
 expectType<string>((await shared.attachments.put('t1', 'a.txt', new Uint8Array(1))).digest);
+await shared.attachments.put('t1', 'b.bin', new Blob(['in pieces']), { onProgress: () => {} });
+expectType<AsyncIterable<Uint8Array> | undefined>(
+  (await shared.attachments.stream('t1', 'b.bin', { start: 1 }))?.bytes,
+);
+expectType<string | undefined>((await shared.attachments.url('t1', 'b.bin', { expires: 60 }))?.url);
+expectType<'public' | undefined>((await shared.attachments.publish('t1', 'b.bin'))?.access);
+// A rule of the call is typed as the plugin's: it is the leader's to take (a follower rejects it).
+expectType<boolean | undefined>(
+  (await shared.attachments.url('t1', 'b.bin', { isPublic: ({ name }) => name === 'b.bin' }))?.public,
+);
+await shared.attachments.publish('t1', 'b.bin', { isPublic: () => false });
+expectError(shared.attachments.url('t1', 'b.bin', { isPublic: true }));
+// The sweep is the plugin's own, options and all: its rule of what is public reaches the leader's.
+expectType<number | undefined>(
+  (await shared.attachments.sweep({ dryRun: true, tags: false, isPublic: ({ name }) => name === 'b.bin' })).unpublished,
+);
+expectError(shared.attachments.sweep({ isPublic: 'all' }));
+await shared.attachments.unpublish('t1', 'b.bin');
 expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);
 expectType<SharedLocal>(shared.local.scoped('Task'));

@@ -487,6 +487,10 @@ storage.applyRemote([]).then((result) => expectType<number>(result.skipped));
 // A link's `send` (presence) is optional; the host's events ride on `on`/`off` beside the link's own.
 declare const someLink: syncom.SyncLink;
 expectType<void | undefined>(someLink.send?.('syncom/presence', { node: 'a' }));
+// A call may carry wrpc's per-call deadline — what an upload's call lifts the client's `callTimeout` by.
+expectType<Promise<unknown>>(someLink.call('syncom/blobPut', { digest: 'd' }, { timeout: 2 ** 31 - 1 }));
+expectAssignable<syncom.SyncCallOptions>({});
+expectError(someLink.call('syncom/blobPut', {}, { timeout: '7000' }));
 someLink.on('syncom/revoke', () => {});
 someLink.off('syncom/presence', () => {});
 expectError(someLink.on('message', () => {}));

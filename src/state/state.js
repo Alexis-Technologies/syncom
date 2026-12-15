@@ -8,8 +8,8 @@
 // replicates like any other) or, with `{ local: true }`, as the local
 // document `state.<name>` (the whole object, this node's alone; needs the
 // `local` plugin). `observe(path, listener)` follows the path; `toStore()`
-// takes a state. Requires paths.js, shape.js and symbols.js only: it ships to
-// the browser.
+// takes a state. Requires paths.js, shape.js, symbols.js and
+// argument-errors.js only: it ships to the browser.
 
 const { valueAt, isPath } = require('../paths.js');
 const { isPlainObject } = require('../shape.js');

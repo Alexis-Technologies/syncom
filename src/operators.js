@@ -12,7 +12,8 @@
 // operators or in fields, never both. `expand` is pure: the calls, decided
 // over the record as it reads (`view`) and the kind of each field
 // (`kindAt`); the caller runs them inside the queue, where both are
-// current. Requires args.js, shape.js and paths.js only: it ships to the browser.
+// current. Requires args.js, shape.js, paths.js and argument-errors.js only: it
+// ships to the browser.
 
 const { fieldName, fieldNames, jsonValue } = require('./args.js');
 const { isPlainObject, canonical } = require('./shape.js');

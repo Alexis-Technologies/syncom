@@ -9,8 +9,8 @@ src/memory/memory.js      @alexify/syncom/memory — memory(), the backend in me
                           create, append), and the engine's export — requires engine.js only
 src/memory/engine.js      memoryEngine(): the engine in memory — a record as the object it was handed, the pieces and a tag's copies by
                           name, kv namespaces of texts, the op log as rows (a sealed range is a segment, nothing is written), the
-                          catalog's rows kept as they are (`db.catalog`); one database per path until remove(path) — requires
-                          engine.js, blobs.js, errors.js only
+                          catalog's rows kept as they are (`db.catalog`), the blobs as heads and parts; one database per path until
+                          remove(path) — requires engine.js, blobs/chunked.js, errors.js only
 ```
 
 ## Rules
@@ -28,6 +28,10 @@ src/memory/engine.js      memoryEngine(): the engine in memory — a record as t
   follower alone subscribes, `createDatabase({ readOnly: true })`), so there is nothing of its own to leave out, unlike
   the IndexedDB engine's token. `capabilities.changeStream` is true. The log's groups are not announced: a follower
   reads records whole.
-- **Blobs are copies.** `blobs` keeps a Uint8Array per digest and answers a copy (`slice()`): what a caller changes after a put
-  or a get is not in the store, as the engine suite asks of every engine. `estimate()` adds up what the database holds
-  (the kv texts, the records as JSON, the pieces, the copies, the blobs' bytes) and says nothing of a quota.
+- **Blobs are heads and parts, and a part is a copy.** `blobs` is `chunkedBlobs` (src/blobs/chunked.js) over two Maps — a
+  head a digest, the bytes in parts of `BLOB_PART` (1 MiB) under the head's id — so a blob passes the engine in
+  pieces, a session is seen by no one until its commit, and the sessions, ranges and `collect` are the shared
+  module's. The medium answers a copy of a part (`slice()`) and takes a part as its own: what a caller changes after
+  a put or a read is not in the store, as the engine suite asks of every engine. `estimate()` adds up what the
+  database holds (the kv texts, the records as JSON, the pieces, the copies, every part's bytes — a session's
+  parts too) and says nothing of a quota.

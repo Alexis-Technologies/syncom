@@ -22,19 +22,24 @@
 //   (ALX_ERR_DECRYPT_FAILED, reason 'plain' the other way round). Given an engine
 //   (memory, IndexedDB, SQLite, MongoDB), the same over its stores — every
 //   record, piece, copy, kv text and log entry a ciphertext bound to its
-//   place, a blob's bytes as bytes (iv ‖ ciphertext, no base64:
-//   `sealBytes`/`openBytes`) (./at-rest-engine.js); the files engine is
-//   wrapped at its backend.
-// - `rotateAtRest(engine | { fsi, filesEngine }, { path, from, to, into })` —
+//   place, a blob as bytes — in segments under a key of its own, that key
+//   sealed by `sealBytes`/`openBytes` (./sealed-blobs.js; no base64) —
+//   (./at-rest-engine.js); the files engine is wrapped at its backend.
+//   Given a blobs store of its own (src/blobs), every blob sealed the same way at the
+//   same place — what the files engine beside a bucket needs: `atRest(fsi)` seals
+//   what the backend holds, and the bucket is not the backend's.
+// - `rotateAtRest(engine | { fsi, filesEngine }, { path, from, to, into, wrap })` —
 //   the key rotated by a copy (engines/copy.js) into another path, engine or
 //   backend; the source is then fenced with `moved.json` (createDatabase
 //   refuses it as ALX_ERR_MOVED, naming where it went) until it is dropped.
+//   `wrap(engine, side)` lays a wrapper of the caller's over each sealed engine
+//   before the copy — a store of its own for the blobs, which the copy then carries.
 
 const { generateKeys, encrypt, decrypt, loadKeys } = require('./rsa.js');
 const { checkFsi } = require('../backend.js');
 const { isEngine } = require('../engine.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { atRestEngine } = require('./at-rest-engine.js');
+const { sealedBlobs, atRestEngine } = require('./at-rest-engine.js');
 const { copyEngine } = require('../engines/copy.js');
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
 
@@ -172,10 +177,35 @@ const atRestFsi = (fsi, options) => {
   return wrapped;
 };
 
+// A blobs store whose every blob is sealed, at the place an engine under the wrapper would keep it: the keyspace of
+// a path sealed for that path. The rest of the store is the store's — its list, its removal, its close. The store's
+// contract is src/blobs/store.js's (a name, open(path), remove(path)); it is checked here by hand, since requiring
+// it would bundle the blobs zone into every database that seals a record.
+const atRestStore = (store, options) => {
+  if (typeof store.name !== 'string' || store.name.length === 0 || typeof store.remove !== 'function') {
+    throw new ArgumentError('atRest(): a blobs store has a name, open(path) and remove(path)');
+  }
+  const { sealBytes, openBytes } = createCipher(options);
+  const open = (name, bytes) => openBytes(name, name, bytes);
+  const wrapped = {
+    name: `at-rest:${store.name}`,
+    open: async (path, openOptions) => {
+      const blobs = await store.open(path, openOptions);
+      const sealed = sealedBlobs(blobs, path, sealBytes, open);
+      if (typeof blobs.close === 'function') sealed.close = () => blobs.close();
+      return sealed;
+    },
+    remove: (path) => store.remove(path),
+  };
+  if (typeof store.close === 'function') wrapped.close = () => store.close();
+  if (typeof store.destroy === 'function') wrapped.destroy = () => store.destroy();
+  return Object.freeze(wrapped);
+};
+
 /**
- * A backend — or an engine — whose every file, or value, is encrypted at
- * rest under one key: give it to `createDatabase({ fsi })` or
- * `createDatabase({ engine })`. `key` is 32 bytes (or a CryptoKey), or
+ * A backend, an engine or a blobs store whose every file, value or blob is encrypted at
+ * rest under one key: give it to `createDatabase({ fsi })`, `createDatabase({ engine })` or
+ * `blobsEngine(engine, store)`. `key` is 32 bytes (or a CryptoKey), or
  * `password` and `salt` derive one (PBKDF2-SHA-256, `iterations` 600 000 by
  * default). The files engine is wrapped at its backend: `filesEngine(atRest(fsi))`.
  */
@@ -189,6 +219,8 @@ const atRest = (target, options = {}) => {
       openBytes: (name, bytes) => openBytes(name, name, bytes),
     });
   }
+  // `open` is what a blobs store has and no backend does.
+  if (typeof target?.open === 'function') return atRestStore(target, options);
   return atRestFsi(target, options);
 };
 
@@ -202,14 +234,19 @@ const atRest = (target, options = {}) => {
  * as it was and the target marked (`copy.json`), which the next copy takes away first (`ALX_ERR_TARGET_NOT_EMPTY` for a
  * target that holds a database). Once copied, the source is FENCED: `moved.json` in its root namespace names where it
  * went, and `createDatabase` there refuses `ALX_ERR_MOVED` until `dropDatabase` takes it — the same node id never
- * writes in two places. Open the database at its new place with `atRest(…, to)`.
+ * writes in two places. Open the database at its new place with `atRest(…, to)`. `wrap(engine, side)` — `side` is
+ * `'from'` or `'to'` — answers the engine the copy reads or writes through, laid over the sealed one: a database
+ * that keeps its blobs in a store of their own names it there, and the copy carries them to the new path.
  */
-const rotateAtRest = async (target, { path, from, to, into, batch } = {}) => {
+const rotateAtRest = async (target, { path, from, to, into, batch, wrap } = {}) => {
   const isOverBackend = target !== null && typeof target === 'object' && !isEngine(target) && 'fsi' in target;
   if (!isOverBackend && !isEngine(target)) {
     throw new ArgumentError('rotateAtRest(): an engine, or { fsi, filesEngine } for a backend');
   }
   if (typeof path !== 'string' || path.length === 0) throw new ArgumentError('rotateAtRest(): path');
+  if (wrap !== undefined && typeof wrap !== 'function') {
+    throw new ArgumentError('rotateAtRest(): wrap is a function of an engine and its side');
+  }
   const isNamed = into !== null && typeof into === 'object';
   if (!isNamed || (into.engine === undefined && into.path === undefined && into.fsi === undefined)) {
     throw new ArgumentError(
@@ -249,6 +286,10 @@ const rotateAtRest = async (target, { path, from, to, into, batch } = {}) => {
     source = atRest(target, from);
     destination = atRest(engine, to);
     engineName = engine.name;
+  }
+  if (wrap !== undefined) {
+    source = wrap(source, 'from');
+    destination = wrap(destination, 'to');
   }
   const counts = await copyEngine(source, destination, { path, targetPath, batch });
   // The fence: the source says where it went (sealed under its own key), and opens nowhere until dropped.

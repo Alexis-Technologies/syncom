@@ -67,7 +67,8 @@ const createWrpcLink = (client, { unit = UNIT } = {}) => {
   };
 
   const link = {
-    call: (method, args) => client.call(target(method), args),
+    // `options` is wrpc's own, a call's `timeout` among them: what an upload's call lifts the client's deadline by.
+    call: (method, args, options) => client.call(target(method), args, options),
 
     subscribe(method, args, { lastEventId, onData, onError, onEnd } = {}) {
       const name = target(method).slice(unit.length + 1);

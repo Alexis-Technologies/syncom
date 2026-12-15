@@ -44,7 +44,7 @@
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
 // Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js,
-// hooks.js only.
+// hooks.js and random.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE } = require('./protocol.js');
@@ -65,6 +65,10 @@ const RECENT = 256;
 // A failed append, read or apply waits this long before the next try, doubling.
 const BACKOFF = 1000;
 const MAX_BACKOFF = 60_000;
+// How often a follower tries to tell its writer of bytes it kept (`landed`) before it says that it could not, and
+// how long it waits before the second try (doubling): a log that hiccuped answers within a second.
+const LANDED_TRIES = 3;
+const LANDED_BACKOFF = 250;
 // An entry whose apply a rule refuses this many times in a row leaves its topic stuck (a hook that throws, a bug);
 // the engine's refusals — the medium down, a lease late, a group the log refused — are tried again until they land.
 const MAX_APPLY_RETRIES = 3;
@@ -83,7 +87,10 @@ const FORWARD_TTL = 30_000;
 // is above the watermark, so the next start appends it again.
 const DEFAULT_STOP_WAIT = 5000;
 // What a read-only hub remembers of the pages one node pushed and it forwarded (`expect`), the oldest let go past
-// it: what a dialer keeps to upload to one host (MAX_UPLOADS, src/sync/uploads.js) — it asks for no more.
+// it. A dialer's queue of what it owes has no bound (src/sync/blobs/uploads.js), so it may ask for more than is
+// remembered here: what was let go is FORGOTTEN, never refused — a node some of whose registers were let go is
+// answered "not yet" for every miss until they are past their time (`lost`), since "not named" is final at a dialer
+// and the bytes of a register the writer was about to land would never go up.
 const MAX_EXPECTED = 1024;
 const NOOP = () => {};
 
@@ -990,12 +997,15 @@ class SharedHub {
   expect(node, key) {
     const now = Date.now();
     let held = this.#expected.get(node);
-    if (held === undefined) this.#expected.set(node, (held = { keys: new Map(), at: now }));
+    if (held === undefined) this.#expected.set(node, (held = { keys: new Map(), at: now, lost: 0 }));
     held.at = now;
     held.keys.delete(key);
     held.keys.set(key, now);
-    // The node's own bound: one peer's pages never cost another its wait.
-    if (held.keys.size > MAX_EXPECTED) held.keys.delete(held.keys.keys().next().value);
+    // The node's own bound: one peer's pages never cost another its wait. What goes is forgotten, and said so.
+    if (held.keys.size > MAX_EXPECTED) {
+      held.keys.delete(held.keys.keys().next().value);
+      held.lost = now;
+    }
   }
 
   /**
@@ -1003,25 +1013,44 @@ class SharedHub {
    * yet" rather than "not named", to the node that said it and to no other. Past FORWARD_TTL it is forgotten.
    */
   expects(node, key) {
-    const keys = this.#expected.get(node)?.keys;
-    const at = keys?.get(key);
-    if (at === undefined) return false;
-    if (Date.now() - at <= FORWARD_TTL) return true;
-    keys.delete(key);
+    const held = this.#expected.get(node);
+    if (held === undefined) return false;
+    const now = Date.now();
+    const at = held.keys.get(key);
+    // Not remembered: named by no page — or by one let go past the bound, which this hub cannot tell from it.
+    if (at === undefined) return now - held.lost <= FORWARD_TTL;
+    if (now - at <= FORWARD_TTL) return true;
+    held.keys.delete(key);
     return false;
   }
 
   /**
    * Bytes a read-only hub kept in the engine's store (a peer's upload), told to the writer through the inbox: the
-   * store is the one it reads, and it may dial hosts that wait for them. Best effort — untold, they go up at the
-   * writer's next look at what waits (a restart).
+   * store is the one it reads, and it may dial hosts that wait for them. Tried LANDED_TRIES times, backed off, while
+   * the hub runs; untold after that (said: `shared.landed.failed`), they go up at the writer's next look at what
+   * waits — its next hello to the host that waits for them.
    */
   landed(digest) {
     if (!this.#storage.readOnly || this.#inbox === false) return;
+    void this.#tellLanded(digest);
+  }
+
+  async #tellLanded(digest) {
     const text = landedText(this.#storage.nodeId, [digest]);
-    this.#log
-      .append(this.#inbox, text, { headers: { by: this.#token } })
-      .catch((error) => this.#logger.warn({ event: 'shared.landed.failed', topic: this.#inbox, digest, err: error }));
+    let failure = null;
+    for (let attempt = 0, backoff = LANDED_BACKOFF; attempt < LANDED_TRIES; attempt++, backoff *= 2) {
+      const signal = this.#controller?.signal ?? null;
+      if (attempt > 0) await sleep(backoff * (0.75 + Math.random() / 2), signal);
+      if (signal?.aborted) break;
+      try {
+        await this.#log.append(this.#inbox, text, { headers: { by: this.#token } });
+        return;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (failure === null) return;
+    this.#logger.warn({ event: 'shared.landed.failed', topic: this.#inbox, digest, err: failure });
   }
 
   /** Resolves once the consumer passed the entry `id`; rejects after `timeout` ms. */

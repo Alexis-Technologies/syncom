@@ -87,56 +87,58 @@ with every plugin registered (see
 
 | Entry | raw | min | min+gzip | budget |
 | ----- | ---:| ---:| --------:| ------:|
-| main entry — browser (@alexify/syncom) | 588.1 KB | 227.8 KB | 77.9 KB | 78.0 KB |
-| main entry — node (@alexify/syncom) | 561.6 KB | 227.4 KB | 77.6 KB | — |
-| wrpc adapter — browser (@alexify/syncom/wrpc) | 4.5 KB | 2.0 KB | 0.8 KB | 2.0 KB |
-| contracts — browser (@alexify/syncom/contracts) | 4.9 KB | 2.3 KB | 1.2 KB | 1.3 KB |
-| idb backend — browser (@alexify/syncom/idb) | 33.4 KB | 15.0 KB | 5.6 KB | 6.0 KB |
-| sqlite engine — node (@alexify/syncom/sqlite) | 30.3 KB | 16.1 KB | 5.8 KB | — |
-| mongodb engine — node (@alexify/syncom/mongodb) | 52.7 KB | 25.0 KB | 9.5 KB | — |
-| engines — browser (@alexify/syncom/engines) | 65.1 KB | 29.7 KB | 11.0 KB | 11.3 KB |
-| search — browser (@alexify/syncom/search) | 5.9 KB | 2.5 KB | 1.1 KB | 2.0 KB |
-| order — browser (@alexify/syncom/order) | 5.0 KB | 2.4 KB | 1.0 KB | 1.5 KB |
-| undo — browser (@alexify/syncom/undo) | 53.6 KB | 24.6 KB | 9.0 KB | 9.0 KB |
-| branch — browser (@alexify/syncom/branch) | 23.4 KB | 11.4 KB | 4.9 KB | 5.0 KB |
-| presence — browser (@alexify/syncom/presence) | 26.8 KB | 11.4 KB | 4.7 KB | 4.8 KB |
-| editor — browser (@alexify/syncom/editor) | 27.4 KB | 12.3 KB | 4.6 KB | 6.5 KB |
-| codemirror — browser (@alexify/syncom/codemirror) | 38.3 KB | 17.1 KB | 6.4 KB | 8.0 KB |
-| prosemirror — browser (@alexify/syncom/prosemirror) | 47.1 KB | 20.6 KB | 7.8 KB | 9.5 KB |
-| store — browser (@alexify/syncom/store) | 7.3 KB | 3.0 KB | 1.2 KB | 1.5 KB |
-| inspect — browser (@alexify/syncom/inspect) | 28.0 KB | 13.1 KB | 5.6 KB | 5.8 KB |
-| all — browser (@alexify/syncom/all) | 1283.8 KB | 526.3 KB | 180.7 KB | 181.0 KB |
-| text — browser (@alexify/syncom/text) | 280.0 KB | 126.0 KB | 44.2 KB | 44.5 KB |
-| tree — browser (@alexify/syncom/tree) | 47.5 KB | 22.9 KB | 8.7 KB | 9.0 KB |
-| signing — browser (@alexify/syncom/signing) | 35.3 KB | 16.8 KB | 6.9 KB | 7.0 KB |
-| chain — browser (@alexify/syncom/chain) | 21.2 KB | 9.2 KB | 4.0 KB | 4.0 KB |
-| encryption — browser (@alexify/syncom/encryption) | 57.8 KB | 26.8 KB | 10.0 KB | 10.5 KB |
-| memory — browser (@alexify/syncom/memory) | 24.6 KB | 10.2 KB | 4.1 KB | 4.3 KB |
-| layered — browser (@alexify/syncom/layered) | 8.3 KB | 3.5 KB | 1.5 KB | 1.5 KB |
-| sync — browser (@alexify/syncom/sync) | 215.8 KB | 88.2 KB | 31.5 KB | 31.8 KB |
-| schema — browser (@alexify/syncom/schema) | 40.0 KB | 19.8 KB | 7.1 KB | 7.3 KB |
-| telemetry — browser (@alexify/syncom/telemetry) | 30.2 KB | 14.3 KB | 5.0 KB | 5.0 KB |
-| query — browser (@alexify/syncom/query) | 143.0 KB | 52.9 KB | 17.9 KB | 18.0 KB |
-| versions — browser (@alexify/syncom/versions) | 271.2 KB | 113.7 KB | 41.1 KB | 41.5 KB |
-| local — browser (@alexify/syncom/local) | 16.9 KB | 7.0 KB | 3.0 KB | 3.0 KB |
-| state — browser (@alexify/syncom/state) | 15.5 KB | 7.6 KB | 3.1 KB | 3.3 KB |
-| dump — browser (@alexify/syncom/dump) | 37.7 KB | 18.2 KB | 7.2 KB | 7.3 KB |
-| connector — browser (@alexify/syncom/connector) | 73.7 KB | 27.4 KB | 9.5 KB | 9.5 KB |
-| connector/couchdb — browser | 7.2 KB | 3.2 KB | 1.6 KB | 2.0 KB |
-| connector/graphql — browser | 3.3 KB | 1.8 KB | 0.8 KB | 2.0 KB |
-| connector/mongodb — browser | 5.2 KB | 2.1 KB | 1.1 KB | 2.0 KB |
-| connector/supabase — browser | 6.5 KB | 2.8 KB | 1.4 KB | 2.0 KB |
-| connector/firestore — browser | 8.4 KB | 3.7 KB | 1.6 KB | 2.0 KB |
-| connector/appwrite — browser | 6.8 KB | 3.2 KB | 1.4 KB | 2.0 KB |
-| connector/gdrive — browser | 11.1 KB | 5.2 KB | 2.4 KB | 2.5 KB |
-| connector/onedrive — browser | 9.3 KB | 4.2 KB | 2.0 KB | 2.3 KB |
-| attachments — browser (@alexify/syncom/attachments) | 31.0 KB | 13.3 KB | 5.7 KB | 5.8 KB |
-| shared — browser (@alexify/syncom/shared) | 59.7 KB | 23.7 KB | 8.4 KB | 8.5 KB |
-| testing — browser | 43.4 KB | 18.1 KB | 7.0 KB | 7.0 KB |
-| mcp — browser | 12.8 KB | 6.4 KB | 2.8 KB | 3.0 KB |
-| pipeline — browser (@alexify/syncom/pipeline) | 18.0 KB | 7.7 KB | 3.3 KB | 3.5 KB |
-| cleanup — browser (@alexify/syncom/cleanup) | 16.0 KB | 7.0 KB | 3.1 KB | 3.3 KB |
-| core + every block, in one bundle (= /all) | — | — | 180.8 KB | 180.7 KB ± 0.3 |
+| main entry — browser (@alexify/syncom) | 622.0 KB | 237.7 KB | 81.7 KB | 81.7 KB |
+| main entry — node (@alexify/syncom) | 594.8 KB | 237.8 KB | 81.5 KB | — |
+| wrpc adapter — browser (@alexify/syncom/wrpc) | 5.8 KB | 2.6 KB | 1.0 KB | 2.0 KB |
+| contracts — browser (@alexify/syncom/contracts) | 6.3 KB | 2.9 KB | 1.3 KB | 1.4 KB |
+| idb backend — browser (@alexify/syncom/idb) | 48.7 KB | 21.1 KB | 7.9 KB | 7.9 KB |
+| sqlite engine — node (@alexify/syncom/sqlite) | 44.2 KB | 22.3 KB | 8.1 KB | — |
+| mongodb engine — node (@alexify/syncom/mongodb) | 67.8 KB | 30.9 KB | 11.7 KB | — |
+| engines — browser (@alexify/syncom/engines) | 79.4 KB | 35.9 KB | 13.4 KB | 13.4 KB |
+| blobs — browser (@alexify/syncom/blobs) | 40.5 KB | 18.2 KB | 7.0 KB | 7.0 KB |
+| s3 — browser (@alexify/syncom/s3) | 43.6 KB | 20.2 KB | 8.0 KB | 8.0 KB |
+| search — browser (@alexify/syncom/search) | 7.1 KB | 3.0 KB | 1.3 KB | 2.0 KB |
+| order — browser (@alexify/syncom/order) | 6.3 KB | 2.8 KB | 1.2 KB | 1.5 KB |
+| undo — browser (@alexify/syncom/undo) | 58.0 KB | 25.4 KB | 9.2 KB | 9.3 KB |
+| branch — browser (@alexify/syncom/branch) | 25.9 KB | 12.5 KB | 5.2 KB | 5.2 KB |
+| presence — browser (@alexify/syncom/presence) | 29.0 KB | 11.9 KB | 4.8 KB | 4.8 KB |
+| editor — browser (@alexify/syncom/editor) | 29.7 KB | 12.8 KB | 4.8 KB | 6.5 KB |
+| codemirror — browser (@alexify/syncom/codemirror) | 40.9 KB | 17.6 KB | 6.7 KB | 8.0 KB |
+| prosemirror — browser (@alexify/syncom/prosemirror) | 49.7 KB | 21.2 KB | 8.0 KB | 9.5 KB |
+| store — browser (@alexify/syncom/store) | 8.9 KB | 3.6 KB | 1.5 KB | 1.5 KB |
+| inspect — browser (@alexify/syncom/inspect) | 28.2 KB | 12.9 KB | 5.5 KB | 5.8 KB |
+| all — browser (@alexify/syncom/all) | 1497.7 KB | 595.5 KB | 206.6 KB | 206.7 KB |
+| text — browser (@alexify/syncom/text) | 299.2 KB | 128.3 KB | 45.1 KB | 45.1 KB |
+| tree — browser (@alexify/syncom/tree) | 52.6 KB | 23.6 KB | 9.0 KB | 9.1 KB |
+| signing — browser (@alexify/syncom/signing) | 38.0 KB | 17.8 KB | 7.2 KB | 7.2 KB |
+| chain — browser (@alexify/syncom/chain) | 23.7 KB | 10.1 KB | 4.2 KB | 4.3 KB |
+| encryption — browser (@alexify/syncom/encryption) | 87.7 KB | 39.3 KB | 14.7 KB | 14.8 KB |
+| memory — browser (@alexify/syncom/memory) | 37.5 KB | 15.7 KB | 6.2 KB | 6.2 KB |
+| layered — browser (@alexify/syncom/layered) | 10.2 KB | 4.0 KB | 1.7 KB | 1.7 KB |
+| sync — browser (@alexify/syncom/sync) | 347.3 KB | 135.0 KB | 48.7 KB | 48.8 KB |
+| schema — browser (@alexify/syncom/schema) | 51.8 KB | 24.4 KB | 8.9 KB | 8.9 KB |
+| telemetry — browser (@alexify/syncom/telemetry) | 31.5 KB | 14.8 KB | 5.2 KB | 5.2 KB |
+| query — browser (@alexify/syncom/query) | 147.6 KB | 53.2 KB | 18.1 KB | 18.1 KB |
+| versions — browser (@alexify/syncom/versions) | 284.3 KB | 117.6 KB | 42.5 KB | 42.5 KB |
+| local — browser (@alexify/syncom/local) | 19.0 KB | 7.8 KB | 3.2 KB | 3.2 KB |
+| state — browser (@alexify/syncom/state) | 16.3 KB | 7.7 KB | 3.1 KB | 3.4 KB |
+| dump — browser (@alexify/syncom/dump) | 49.5 KB | 23.3 KB | 9.3 KB | 9.3 KB |
+| connector — browser (@alexify/syncom/connector) | 94.3 KB | 33.0 KB | 11.2 KB | 11.2 KB |
+| connector/couchdb — browser | 9.3 KB | 4.0 KB | 1.9 KB | 2.0 KB |
+| connector/graphql — browser | 4.5 KB | 2.3 KB | 1.0 KB | 2.0 KB |
+| connector/mongodb — browser | 8.6 KB | 3.5 KB | 1.6 KB | 2.0 KB |
+| connector/supabase — browser | 9.9 KB | 4.2 KB | 2.0 KB | 2.0 KB |
+| connector/firestore — browser | 12.0 KB | 5.2 KB | 2.2 KB | 2.3 KB |
+| connector/appwrite — browser | 10.4 KB | 4.7 KB | 2.0 KB | 2.0 KB |
+| connector/gdrive — browser | 13.7 KB | 6.1 KB | 2.7 KB | 2.7 KB |
+| connector/onedrive — browser | 11.5 KB | 4.9 KB | 2.3 KB | 2.3 KB |
+| attachments — browser (@alexify/syncom/attachments) | 79.2 KB | 30.5 KB | 11.9 KB | 11.9 KB |
+| shared — browser (@alexify/syncom/shared) | 69.4 KB | 27.1 KB | 9.5 KB | 9.5 KB |
+| testing — browser | 65.3 KB | 26.8 KB | 10.2 KB | 10.3 KB |
+| mcp — browser | 14.6 KB | 7.0 KB | 3.1 KB | 3.1 KB |
+| pipeline — browser (@alexify/syncom/pipeline) | 22.4 KB | 9.5 KB | 4.0 KB | 4.0 KB |
+| cleanup — browser (@alexify/syncom/cleanup) | 18.9 KB | 8.2 KB | 3.5 KB | 3.5 KB |
+| core + every block, in one bundle (= /all) | — | — | 206.7 KB | 206.6 KB ± 0.3 |
 
 ## Quick Start
 
@@ -207,7 +209,7 @@ nodes converges.
 | **Frameworks** | `@alexify/syncom/store`: a query, a live record, a record through `get()`, a presence room or any emitter as one store object — Svelte's store contract and React's `useSyncExternalStore` read it as it is, Vue and Solid wrap it in a line; no framework imported. See [Frameworks](https://syncomjs.vercel.app/guide/frameworks) |
 | **Queries** | `select({ orgId, status: { $in } }).order('name').limit(20).fetch()` over an in-memory record catalog: indexed queries with no I/O, unique keys, `watch()` for live views. See [Queries](https://syncomjs.vercel.app/guide/query) |
 | **Full-text search** | `select({ $text: 'quick fox' })`: fuzzy, typo-tolerant, TF-IDF ranked trigram search over an entity's `search` fields, best first, narrowed by any equality — the index is `@alexify/syncom/search` (under 1 KB), injected at `createDatabase({ search })`. See [Full-text search](https://syncomjs.vercel.app/guide/fulltext-search) |
-| **Backends and engines** | node:fs, OPFS, IndexedDB or memory as files — five functions injected at `createDatabase({ fsi })` — or an engine over the medium's own structures: IndexedDB object stores (`@alexify/syncom/idb`), SQLite (`@alexify/syncom/sqlite`), MongoDB (`@alexify/syncom/mongodb`), memory; one transaction per write set; `atRest(engine)` for ciphertext at rest, bound to its place and its database; an engine served over a port and a database copied between engines (`@alexify/syncom/engines`). `durable: true` for fsync, one instance per directory. See [Backends](https://syncomjs.vercel.app/guide/storage) |
+| **Backends and engines** | node:fs, OPFS, IndexedDB or memory as files — five functions injected at `createDatabase({ fsi })` — or an engine over the medium's own structures: IndexedDB object stores (`@alexify/syncom/idb`), SQLite (`@alexify/syncom/sqlite`), MongoDB (`@alexify/syncom/mongodb`), memory; one transaction per write set; `atRest(engine)` for ciphertext at rest, bound to its place and its database; an engine served over a port and a database copied between engines (`@alexify/syncom/engines`); the bytes of attachments in a store of their own under any engine (`blobsEngine(engine, store)`, `@alexify/syncom/blobs`) — an S3 bucket through your own AWS SDK client with `s3Blobs()` (`@alexify/syncom/s3`). `durable: true` for fsync, one instance per directory. See [Backends](https://syncomjs.vercel.app/guide/storage) and [Attachments in S3](https://syncomjs.vercel.app/guide/attachments-s3) |
 | **Replication** | Every write is an op in a persisted log; peers exchange ops over an injected link, resume from where they stopped, and bootstrap from a streamed snapshot when they cannot; scopes for partial replication; presence (`@alexify/syncom/presence`: who is here and what they edit, relayed by a host's rooms, signed, never logged) |
 | **Versions** | `history(id)` and `get(id, { at })` by event id, stamp or vector, folded from the log; tags of the whole storage (`tag()`, `at(name)`); `diff()`, `restore()`, `applyPatches()` and `compact(id)`, every way back new ops that merge; an undo stack (`@alexify/syncom/undo`) and branches that merge back (`@alexify/syncom/branch`). See [Versions and history](https://syncomjs.vercel.app/guide/versions) |
 | **Convergence** | Last-writer-wins registers, per-origin counters, observed-remove sets, lists and text that merge by position (Fugue — each writer's run whole), trees whose concurrent moves never form a cycle, tombstones with revival — any order, any number of times, same result. A field two nodes make as different kinds at once ends as the same kind everywhere, by a fixed precedence; what a peer can make a node hold is bounded. See [Sync](https://syncomjs.vercel.app/guide/fields) |

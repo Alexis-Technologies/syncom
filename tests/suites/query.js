@@ -577,20 +577,23 @@ const runQueryTests = (assert, createStorage) => {
     for (let i = 0; i < 10; i++) {
       await storage.insert({ orgId: 'o', name: `n${i}`, slug: `s${i}`, n: i, $type: 'Project' });
     }
+    // A live run delivers in turns of the loop that are not this test's to count — over the browser halves a record
+    // read cold is verified through Web Crypto, a turn of its own each, and a loaded machine stretches them — so each
+    // step waits for the delivery it means, never for a time.
     const a = [];
     const b = [];
     const stopA = storage.Project.select({ orgId: 'o', n: { $gte: 3 } })
       .order('n')
       .limit(4)
       .watch((rows) => a.push(rows.length));
-    await tick();
+    await waitUntil(() => a.length === 1);
     fsi.reset();
     // The same query, built again: no run of its own — the rows as they are, at once.
     const stopB = storage.Project.select({ n: { $gte: 3 }, orgId: 'o' })
       .order('n')
       .limit(4)
       .watch((rows) => b.push(rows.length));
-    await tick();
+    await waitUntil(() => b.length === 1);
     assert.deepStrictEqual([a, b], [[4], [4]]);
     assert.strictEqual(fsi.dataReads(), 0, 'shared: nothing read for the second');
     // A fetch of the same key reads nothing while the run keeps its rows.
@@ -604,13 +607,20 @@ const runQueryTests = (assert, createStorage) => {
     );
     assert.strictEqual(fsi.dataReads(), 0, 'from the live run');
     await storage.Project.update(rows[0].id, { n: 30 });
-    await tick();
-    assert.deepStrictEqual(a.at(-1), 4);
-    assert.strictEqual(a.length, b.length, 'both heard it');
+    await waitUntil(() => a.length >= 2 && b.length >= 2);
+    assert.deepStrictEqual(
+      [a, b],
+      [
+        [4, 4],
+        [4, 4],
+      ],
+      'both heard it, once',
+    );
     stopA();
     await storage.Project.update(rows[1].id, { n: 31 });
-    await tick();
-    assert.strictEqual(b.length, a.length + 1, 'the run goes on for the one left');
+    // One run tells every subscriber in one go: once the one left heard it, the one gone would have.
+    await waitUntil(() => b.length >= 3);
+    assert.deepStrictEqual([a.length, b.length], [2, 3], 'the run goes on for the one left');
     stopB();
     // Unobserved: the last rows stay in the cache while the catalog does not move.
     fsi.reset();
@@ -905,12 +915,13 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(listed.scan, 'index');
     assert.deepStrictEqual(listed.in, { field: 'boardId', values: ['b0', 'b1'] });
     assert.strictEqual(storage.Task.select({ title: { $in: ['t1', 't2'] } }).explain().scan, 'collection');
-    // A live query over the index stays a fresh run.
+    // A live query over the index stays a fresh run — waited for by its deliveries, never for a time (above).
     const seen = [];
     const stop = cursor.watch((page) => seen.push(page));
-    await tick();
+    await waitUntil(() => seen.length === 1);
     await storage.Task.update(reference[4].id, { rank: 11 });
-    await tick();
+    await waitUntil(() => seen.length >= 2);
+    assert.strictEqual(seen.length, 2, 'once');
     assert.deepStrictEqual(seen.at(-1), await cursor.fetch());
     stop();
     // The plan is a copy.

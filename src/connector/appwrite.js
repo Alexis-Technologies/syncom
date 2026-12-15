@@ -20,7 +20,8 @@
 // as RxDB says it. The stream is Realtime's channel of the collection's
 // documents, every event a `RESYNC`. With `lookback` ms a pull run starts
 // that far before its checkpoint — a document that became visible behind it
-// is pulled after all (lookback.js). Requires same.js, lookback.js only.
+// is pulled after all (lookback.js). Requires same.js, lookback.js and
+// argument-errors.js only.
 
 const { isSame } = require('./same.js');
 const { checkLookback, lookbackPull } = require('./lookback.js');

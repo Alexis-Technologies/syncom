@@ -64,6 +64,13 @@ export interface CopyEngineOptions {
   batch?: number;
   /** Where the copy lands on the target engine; `path` by default. */
   targetPath?: string;
+  /**
+   * `'verify'` (the default): every blob is hashed as it is copied and kept only where its bytes are its digest's
+   * (`ALX_ERR_BLOB_MISMATCH`, `reason: 'digest'`, otherwise — the copy fails and is taken away). `'carry'`: the bytes
+   * are copied as they are, counted alone — for an engine whose blobs are sealed below it (one copied from under its
+   * `atRest()` wrapper holds ciphertext under a plain blob's digest).
+   */
+  blobs?: 'verify' | 'carry';
 }
 
 /** What `copyEngine` copied. */

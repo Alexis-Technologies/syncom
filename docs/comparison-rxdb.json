@@ -1659,7 +1659,7 @@
         },
         "indexeddb": {
           "mark": "✅",
-          "text": "`idbEngine()`: seven object stores keyed by the database's path, one readwrite transaction per write set and per log group, key ranges for listings, a `BroadcastChannel` for another tab; `createIdbFsi()`, a file store, beside it",
+          "text": "`idbEngine()`: eight object stores keyed by the database's path, one readwrite transaction per write set and per log group, key ranges for listings, a `BroadcastChannel` for another tab; `createIdbFsi()`, a file store, beside it",
           "source": "src/idb/engine.js; docs/reference/engines.md"
         },
         "opfs": {
@@ -1680,7 +1680,7 @@
         },
         "sqlite": {
           "mark": "✅",
-          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): eight tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
+          "text": "`sqliteEngine()` over `node:sqlite` or a driver with `exec`/`prepare` (better-sqlite3 as is, expo-sqlite through a few lines of adapter): nine tables in one file, one transaction per write set and per log group, WAL; MIT, no row limit",
           "source": "src/sqlite/sqlite.js; docs/guide/storage-sqlite.md; docs/guide/storage-expo.md"
         },
         "expoFs": {
@@ -1690,8 +1690,8 @@
         },
         "mongodbStorage": {
           "mark": "✅",
-          "text": "`mongoEngine({ client })`, the driver injected: eight collections and a lease document keyed by the database's path, a bulk write per collection per write set (one session transaction on a replica set), change streams for followers, a lease per database",
-          "source": "src/mongodb/mongodb.js; docs/reference/engines.md"
+          "text": "`mongoEngine({ client })`, the driver injected: nine collections and a lease document keyed by the database's path, a bulk write per collection per write set (one session transaction on a replica set), change streams for followers, a lease per database; an attachment's bytes in parts of 4 MiB, or out of MongoDB in a store of their own",
+          "source": "src/mongodb/mongodb.js; src/blobs/engine.js; docs/reference/engines.md"
         },
         "foundationdb": {
           "mark": "⚠️",
@@ -1793,8 +1793,8 @@
         },
         "attachments": {
           "mark": "✅",
-          "text": "`@alexify/syncom/attachments`: `db.attachments.put/get/has/list/remove` — the bytes in the engine's `blobs` store under their SHA-256 (every engine; sealed at rest), the name a register on the record that replicates like any field",
-          "source": "src/attachments/attachments.js; src/sync/hosting.js (blob); src/sync/manager.js (fetchBlob); docs/guide/attachments.md; tests/attachments.test.js"
+          "text": "`@alexify/syncom/attachments`: `db.attachments.put/get/has/list/remove` — the bytes in the engine's `blobs` store under their SHA-256 (every engine; sealed at rest) or in a store of their own under any engine (`blobsEngine(engine, store)`; `s3Blobs()` keeps them in an S3 bucket through the application's AWS SDK client), the name a register on the record that replicates like any field",
+          "source": "src/attachments/attachments.js; src/blobs/engine.js; src/s3/s3.js; src/sync/hosting.js (blob); src/sync/manager.js (fetchBlob); docs/guide/attachments.md; docs/guide/attachments-store.md; tests/attachments.test.js; tests/blobs.engine.test.js; tests/s3.test.js"
         },
         "localDocs": {
           "mark": "✅",
@@ -2494,7 +2494,7 @@
           "mark": "✅",
           "text": "wrpc `WrpcPeer`/`PeerLink` and `PeerHost` (`@alexify/wrpc/webrtc`)",
           "source": "docs/guide/replication-webrtc.md; tests/wrpc.integration.test.js:225-410",
-          "detail": "The tests run over a fake data-channel pair at the raw-channel level; a full `WrpcPeer` needs an RTC adapter and is checked by hand (CLAUDE.md). wrpc fragments every message to 16 KiB, or to the negotiated `maxMessageSize` (@alexify/wrpc@2.0.1 src/webrtc/framing.js)."
+          "detail": "The tests run over a fake data-channel pair at the raw-channel level; a full `WrpcPeer` needs an RTC adapter and is checked by hand (CLAUDE.md). wrpc fragments every message to 16 KiB, or to the negotiated `maxMessageSize` (@alexify/wrpc@3.1.0 src/webrtc/framing.js)."
         },
         "signaling": {
           "mark": "✅",
@@ -2509,7 +2509,7 @@
         "ice": {
           "mark": "",
           "text": "your `iceServers`; wrpc sets none",
-          "source": "@alexify/wrpc@2.0.1 src/webrtc/peer.js:138; docs/guide/replication-webrtc.md"
+          "source": "@alexify/wrpc@3.1.0 src/webrtc/peer.js:141; docs/guide/replication-webrtc.md"
         },
         "websocket": {
           "mark": "✅",
@@ -2746,7 +2746,7 @@
         "adapters": {
           "mark": "✅",
           "text": "any wrpc host (MIT): its own `Server`, `uws`, `fastify`, `express`",
-          "source": "@alexify/wrpc@2.0.1 package.json (exports), express.d.ts, fastify.d.ts",
+          "source": "@alexify/wrpc@3.1.0 package.json (exports), src/adapters/express.d.ts, src/adapters/fastify.d.ts",
           "detail": "syncom's own tests run on wrpc's `Server` only (tests/wrpc.integration.test.js:37-44)."
         },
         "endpoints": {
@@ -2794,8 +2794,8 @@
         },
         "encAttachments": {
           "mark": "✅",
-          "text": "the at-rest wrapper seals a blob as bytes — iv ‖ ciphertext bound to the blob's place, the size its own — as it seals a record's text; the digest stays a name; `rotateAtRest` re-seals the blobs under the new key with the rest",
-          "source": "src/encryption/at-rest-engine.js (blobs); src/encryption/encryption.js (sealBytes, openBytes, rotateAtRest); tests/attachments.test.js",
+          "text": "the at-rest wrapper seals a blob as bytes — in segments of a mebibyte under a key of the blob's own, that key sealed at the blob's place — so a large one is encrypted as it is written and decrypted as it is read, whole or by a range; the digest stays a name; `rotateAtRest` re-seals the blobs under the new key with the rest; `atRest(store)` seals a blobs store of its own the same way",
+          "source": "src/encryption/sealed-blobs.js (sealedKeyspace); src/encryption/at-rest-engine.js (sealedBlobs); src/encryption/encryption.js (sealBytes, openBytes, atRestStore, rotateAtRest); tests/encryption.blobs.test.js; tests/blobs.engine.test.js",
           "detail": "A blob of a record that is not sealed lies in the clear without the at-rest wrapper, and attachments.put on a sealed record is refused (ALX_ERR_ENCRYPTED): the register's key does not cover the bytes."
         },
         "encExport": {

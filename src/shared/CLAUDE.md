@@ -25,37 +25,48 @@ readOnly: true })` — `sync` and `lock` left out: a follower neither dials nor 
   `observe()` — a thing that would silently hear nothing is not offered. Nothing of the core is required here:
   `createDatabase` is an option, as `/branch` opens through the parent's constructor and `scripts/size.js` measures a
   block alone.
-- **Every write of a follower is the leader's write, answered as the leader answers it — once.** The facade's
-  writers (`MUTATORS`, one per writer of the database's API) run on the leader's `Database` where this instance
-  leads and are carried over the channel — `{ call(method, payload) }`, the payload a CALL `{ id: '<token>:<n>',
-args, retry }` (`callOf`), the token the election's — otherwise; the leader's `serve()` answers every call as a
-  VALUE, `{ ok: true, value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a refusal
-  round-trips over any wire (`revive`: a SyncomError with its code and fields, a TypeError with its data code). The
-  forward is at-least-once and deduplicated by id: the leader keeps the answers (`ANSWERS_KEPT` per token,
-  `TOKENS_KEPT` tokens, in memory, one `serve()`'s) and answers a call tried again from what it kept, in flight or
-  done; a `retry` it never saw is `ALX_ERR_CALL_UNKNOWN`, never run, which the follower turns into `ALX_ERR_LEADER_LOST
-{ maybeApplied: true }`. A call that rejected may have reached the leader (`sent`, unless the transport says
-  `sent: false`); a dial that failed, a `ALX_ERR_NOT_LEADER`, `ALX_ERR_LEADER_LOST` or `ALX_ERR_CLOSED` answer marks nothing sent. Every
-  such failure drops the channel and tries again — `channel()` dialed anew, one dial for every write waiting —
-  while a leader comes within `failover` ms, this instance's own where the election made it so meanwhile; past it,
-  `ALX_ERR_LEADER_LOST` with the cause and `maybeApplied`. A follower's `transact(fn)` is RECORDED: `fn` runs here against a recorder
-  (`TX_WRITERS` note the call and answer at once; `get`/`has` read this instance), the batch goes as one `transact`
-  call and runs in one transaction there — `insert` is refused on the recorder (its id would be the leader's); an
-  `update` carrying the core's CREATE (createState's first write — `Symbol.for('syncom.create')`, so nothing of the
-  core is required) goes as `[name, args, { create: true }]`, the flag beside the args where a follower's own options
-  never reach: a symbol crosses no wire, and losing it made a follower's first state write `ALX_ERR_NOT_FOUND`. The
-  leader validates every name of a recorded batch against `TX_WRITERS` and the transaction's api. Three procedures
-  stand beside the writers (`PROCEDURES` = `MUTATORS` + `transact` + them; `[CALL]` runs them here on the leader,
-  forwards them else): `collection` (`[name, method, args]`, `method` one of `COLLECTION_WRITERS` — the list of
-  src/collection.js, kept here so nothing of the core is bundled, the two held equal by tests/shared.test.js;
-  `insert`/`upsert`/`insertIfAbsent` answer the id, a bulk its verdicts with the errors `describe`d), `local`
-  (`[method, [key, value]]`, `set`/`delete` by the full key; `set(key, fn)` refused) and `fetchBlob` (`[digest, id,
-name]` → `db.sync.fetchBlob`, the bytes landing in the shared store, `{ length }` answered). `SharedCollection`,
-  `SharedAttachments` and `SharedLocal` are the facade's: readers the current instance's, writers through `[CALL]`
-  or `[WRITE]`, the same answer on either role; `SharedAttachments.put` writes the blob into the engine's blobs
-  store through a raw handle of the engine (`[RAW_BLOBS]`, lazily, closed with the facade: a follower's database
-  refuses the write, a blob is content-addressed and outside the write set) and forwards the register
-  (`Attachments.prepare` makes both).
+- **Every write of a follower is the leader's write, answered as the leader answers it — once.** The facade's writers
+  (`MUTATORS`, one per writer of the database's API) run on the leader's `Database` where this instance leads and are
+  carried over the channel — `{ call(method, payload) }`, the payload a CALL `{ id: '<token>:<n>', args, retry }`
+  (`callOf`), the token the election's — otherwise; the leader's `serve()` answers every call as a VALUE, `{ ok: true,
+value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a refusal round-trips over any wire
+  (`revive`: a SyncomError with its code and fields, a TypeError with its data code). The forward is at-least-once and
+  deduplicated by id: the leader keeps the answers (`ANSWERS_KEPT` per token, `TOKENS_KEPT` tokens, in memory, one
+  `serve()`'s) and answers a call tried again from what it kept, in flight or done; a `retry` it never saw is
+  `ALX_ERR_CALL_UNKNOWN`, never run, which the follower turns into `ALX_ERR_LEADER_LOST { maybeApplied: true }`. A
+  call that rejected may have reached the leader (`sent`, unless the transport says `sent: false`); a dial that
+  failed, a `ALX_ERR_NOT_LEADER`, `ALX_ERR_LEADER_LOST` or `ALX_ERR_CLOSED` answer marks nothing sent. Every such
+  failure drops the channel and tries again — `channel()` dialed anew, one dial for every write waiting — while a
+  leader comes within `failover` ms, this instance's own where the election made it so meanwhile; past it,
+  `ALX_ERR_LEADER_LOST` with the cause and `maybeApplied`. A follower's `transact(fn)` is RECORDED: `fn` runs here
+  against a recorder (`TX_WRITERS` note the call and answer at once; `get`/`has` read this instance), the batch goes
+  as one `transact` call and runs in one transaction there — `insert` is refused on the recorder (its id would be the
+  leader's); an `update` carrying the core's CREATE (createState's first write — `Symbol.for('syncom.create')`, so
+  nothing of the core is required) goes as `[name, args, { create: true }]`, the flag beside the args where a
+  follower's own options never reach: a symbol crosses no wire, and losing it made a follower's first state write
+  `ALX_ERR_NOT_FOUND`. The leader validates every name of a recorded batch against `TX_WRITERS` and the transaction's
+  api. Three procedures stand beside the writers (`PROCEDURES` = `MUTATORS` + `transact` + them; `[CALL]` runs them
+  here on the leader, forwards them else): `collection` (`[name, method, args]`, `method` one of `COLLECTION_WRITERS`
+  — the list of src/collection.js, kept here so nothing of the core is bundled, the two held equal by
+  tests/shared.test.js; `insert`/`upsert`/`insertIfAbsent` answer the id, a bulk its verdicts with the errors
+  `describe`d), `local` (`[method, [key, value]]`, `set`/`delete` by the full key; `set(key, fn)` refused),
+  `fetchBlob` (`[digest, id, name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces, `{ length
+}` — the fetch's `size` — answered) and `attachment` (`[method, id, name, options]`, `method` one of
+  `ATTACHMENT_CALLS` — `url`, `publish`, `unpublish` — → the leader's `db.attachments[method]`: a follower's database
+  dials nobody, so a link is the leader's to get, and the mark of a public attachment is a write — and what is public
+  is the LEADER's rule (`attachments({ isPublic })`): a rule of the call is a function, which crosses no channel, so
+  `SharedAttachments.#leaders` rejects it on a follower (an ArgumentError) rather than let the leader publish by a
+  rule the caller did not pass; any other method of the plugin is an ArgumentError, the procedure is no door to
+  `sweep`). `SharedCollection`, `SharedAttachments` and `SharedLocal` are the facade's: readers the current
+  instance's, writers through `[CALL]` or `[WRITE]`, the same answer on either role; `SharedAttachments.put` writes
+  the blob into the engine's blobs store through a raw handle of the engine (`[RAW_BLOBS]`: lazily, ONCE — what is
+  kept is the promise of the open, so puts that come together share one handle, where each opened its own and one was
+  never closed (over IndexedDB a connection left open holds up `deleteDatabase`) — closed with the facade: a
+  follower's database refuses the write, a blob is content-addressed and outside the write set) and forwards the
+  register (`Attachments.store(name, bytes, { blobs })` keeps the bytes there and answers the register) — the bytes
+  never cross the channel, in pieces where they come in pieces: the instance that has them writes them. `get` and
+  `stream` are one `#read`: this instance's read with `fetch: false`, and on `ALX_ERR_BLOB_NOT_FOUND` the leader's
+  `fetchBlob`, then the read again.
 - **A promotion opens the leader beside the follower, then swaps.** Granted the lock, the instance opens the
   database as the leader (the follower holds no lock, so both stand; `ALX_ERR_LOCKED` — the old leader still letting go —
   is tried LOCKED_RETRIES times), checks the election still names it (two heartbeat leaders settling: the writer

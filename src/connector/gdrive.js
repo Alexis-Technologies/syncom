@@ -13,7 +13,7 @@
 // ours is deleted and the rows are judged against it (a 412), as they are
 // where the last read found no file and another device has made it since. A
 // write is never unconditional: a file without an ETag is read but refused
-// (428). Requires jsonfile.js and errors.js only.
+// (428). Requires jsonfile.js, errors.js and argument-errors.js only.
 
 const { jsonFile, requester } = require('./jsonfile.js');
 const { ArgumentError } = require('../argument-errors.js');

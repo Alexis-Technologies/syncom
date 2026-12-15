@@ -1,21 +1,16 @@
 'use strict';
 
-// The host's reads — `query`, `count` (`unit({ query })`: a thin client's door through the query plugin, in its
-// scopes, never a sealed record) and `blob` (an attachment's bytes, served to a peer that names a record in its
-// scopes holding the digest) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a
+// The host's reads — `query` and `count` (`unit({ query })`: a thin client's door through the query plugin, in its
+// scopes, never a sealed record) — over the rules of src/sync/rules.js and the `[CURSOR]`/`[SOURCE]` seams; what a
 // thin client's call carries as its hello is taken as a hello is and left on the client no longer than the call
-// (`greeted`, `ungreet`). Requires rules.js, protocol.js, safe-regex.js, scope.js, shape.js, symbols.js, pem.js, chunks.js,
-// blobs.js only.
+// (`greeted`, `ungreet`). An attachment's bytes (`blob`) are src/sync/blobs/host.js. Requires rules.js,
+// safe-regex.js, scope.js, shape.js, symbols.js and argument-errors.js only.
 
 const { refuseCall, peerOf, grant } = require('./rules.js');
-const { ATTACHMENTS_FIELD } = require('./protocol.js');
 const { safeRegex, boundRegex } = require('../query/safe-regex.js');
 const { isInScope } = require('../scope.js');
-const { isPlainObject, own } = require('../shape.js');
-const { CURSOR, DB, SOURCE } = require('../symbols.js');
-const { toBase64 } = require('../crypto/pem.js');
-const { streams, sendLater } = require('./chunks.js');
-const { isDigest } = require('../blobs.js');
+const { isPlainObject } = require('../shape.js');
+const { CURSOR, SOURCE } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 // `unit({ query })`: false (the default: no `query`, no `count` mounted), true, or `{ regex }` — whether a `$regex`
@@ -208,77 +203,6 @@ const query = (host) => async (context, args) => {
   }
 };
 
-// An attachment's bytes (`syncom/blob { digest, id, name }`): a wrpc stream of the bytes where the transport carries
-// one — written in pieces (`sendLater`, src/sync/chunks.js), each as the transport takes it: one message of the whole
-// was what a transport's message limit refused — the bytes as base64 otherwise. Under `allow.blob` 'named' (the
-// default) the call names the record and the attachment: served only where a live record in the peer's scopes names the digest under that name — a record
-// forgotten, purged, sealed, out of scope, or naming another digest is one answer, 404 `BLOB_NOT_FOUND`, so nothing
-// of what this host holds is told; a revoke, a purge, a forget follow the record for free. Under 'any' the digest
-// alone serves (a capability: a trusted mesh's). 403 `NOT_SERVED` where `allow.blob` is off, 400 `BAD_DIGEST` for
-// what is no digest, 404 where this host holds no bytes (or has no blobs store). `blobNamed` is `blobPut`'s door
-// too (src/sync/hosting.js): a peer uploads only the bytes a record it may read names.
-
-// The attachments an op's data names — the `_attachments/<name>` registers, kept apart as an op and a record file
-// keep every path — each `[name, digest]`, pushed onto `out`: what a dialer uploads after a push, and what a hub
-// that forwarded the page waits for its writer to land.
-const ATTACHMENTS_PREFIX = `${ATTACHMENTS_FIELD}/`;
-const namedBlobs = (data, out) => {
-  for (const key of Object.keys(data)) {
-    const entry = data[key];
-    if (key.startsWith(ATTACHMENTS_PREFIX) && isPlainObject(entry) && isDigest(entry.digest)) {
-      out.push([key.slice(ATTACHMENTS_PREFIX.length), entry.digest]);
-    }
-  }
-};
-
-const blobNamed = async (host, state, digest, id, name) => {
-  if (typeof id !== 'string' || typeof name !== 'string') return false;
-  const { row, load } = host.storage[SOURCE];
-  const held = row(id);
-  if (held === null || held.gone === true || held.encrypted === true) return false;
-  let data = null;
-  try {
-    data = await load(id);
-  } catch {
-    return false;
-  }
-  if (data === null) return false;
-  const named = data[ATTACHMENTS_FIELD];
-  const entry = isPlainObject(named) ? own(named, name) : undefined;
-  if (!isPlainObject(entry) || entry.digest !== digest) return false;
-  if (state.scopes === null) return true;
-  try {
-    return isInScope(host.scopeOf(id, data), state.scopes);
-  } catch {
-    return false;
-  }
-};
-
-const blob = (host) => async (context, args) => {
-  const state = peerOf(host, context, 'blob');
-  if (host.allow.blob === false) {
-    throw refuseCall(host, 'blob', 'This host serves no blobs', 403, 'NOT_SERVED', state.node);
-  }
-  const digest = args?.digest;
-  if (!isDigest(digest)) {
-    throw refuseCall(host, 'blob', 'blob needs a digest (SHA-256, hex)', 400, 'BAD_DIGEST', state.node);
-  }
-  const notFound = () => refuseCall(host, 'blob', `No blob ${digest} here`, 404, 'BLOB_NOT_FOUND', state.node);
-  if (host.allow.blob === 'named' && !(await blobNamed(host, state, digest, args.id, args.name))) throw notFound();
-  const store = host.storage[DB]?.blobs;
-  const bytes = store === undefined ? null : await store.get(digest);
-  if (bytes === null) throw notFound();
-  host.otel.recordBlob('served', 'ok', bytes.length);
-  const client = context?.client;
-  if (streams(client)) {
-    const stream = client.createStream('syncom/blob', bytes.length);
-    // The opening packet is out; a piece written in this tick would race the caller's chance to attach a consumer.
-    sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.blob.stream.failed', err: error }));
-    return { id: stream.id, size: bytes.length, digest };
-  }
-  return { digest, size: bytes.length, base64: toBase64(bytes) };
-};
-
 const count = (host) => async (context, args) => {
   const { state, ephemeral } = await greeted(host, context, args, 'count');
   try {
@@ -311,4 +235,4 @@ const count = (host) => async (context, args) => {
  * a schema that disagrees with this node's.
  */
 
-module.exports = { normalizeQuery, query, namedBlobs, blobNamed, blob, count };
+module.exports = { normalizeQuery, query, count };

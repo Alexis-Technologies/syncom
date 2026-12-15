@@ -61,6 +61,8 @@ export function migrateStorage(options: {
   path: string;
   mode?: 'copy';
   batch?: number;
+  /** `copyEngine`'s: `'verify'` (the default) hashes every blob as it is copied, `'carry'` copies the bytes as they are. */
+  blobs?: 'verify' | 'carry';
 }): Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>;
 export function migrateStorage(options: {
   from: Database;

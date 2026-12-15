@@ -95,6 +95,12 @@ test prove that a large attachment never travels as one message:
 
 <<< @/examples/testing.mjs#streams
 
+A stream fails as wrpc's do. One that runs past the size it was announced with or ends short of it, one its sender
+lets go of, and one whose link went down each throw from the reader's loop, with wrpc's code (400, 499, 503).
+`failStream` breaks a stream on purpose: it is asked at every chunk with `{ id, received, size }`, and the code it
+answers, 408 for a reader that stalled or 413 for a sender too far ahead, fails the stream there. Use it to see
+that an upload cut off halfway is sent again.
+
 ## Take a node offline and bring it back
 
 `link.disconnect()` cuts a link as a dead socket would: calls fail with code 503 and the change feed stops. Writes

@@ -17,9 +17,12 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/sqlite/CLAUDE.md](./src/sqlite/CLAUDE.md) | SQLite: the engine over one file, node:sqlite or a driver — one lane, a transaction per write set |
 | [src/mongodb/CLAUDE.md](./src/mongodb/CLAUDE.md) | MongoDB: the engine over the driver injected — upserts in order or one transaction, change streams by token |
 | [src/engines/CLAUDE.md](./src/engines/CLAUDE.md) | Engines served over a port (remoteEngine) and copied between (copyEngine): only bytes cross, a copy is the node |
+| [src/blobs/CLAUDE.md](./src/blobs/CLAUDE.md) | A blobs store of its own: the door of every store, the contract of a separate one, the engine wrapper that keeps a database's blobs in it |
+| [src/s3/CLAUDE.md](./src/s3/CLAUDE.md) | The blobs store over S3: the AWS SDK v3 client injected, the layout of the keys, a blob absent against a store's failure |
 | [src/text/CLAUDE.md](./src/text/CLAUDE.md) | The list and text kinds: the sequence engine and its rope, embeds, marks, what an op may never read whole |
 | [src/tree/CLAUDE.md](./src/tree/CLAUDE.md) | The tree kind: the movable tree and its kept fold |
 | [src/sync/CLAUDE.md](./src/sync/CLAUDE.md) | Replication: the dialing side and the host: scopes, the feed's cursor, failed pages, reconnects, the registry |
+| [src/sync/blobs/CLAUDE.md](./src/sync/blobs/CLAUDE.md) | A blob's bytes between two nodes: the one door of `blob` and `blobPut`, the upload chain and its queue on disk, a stream held whole by neither end, a URL in place of the bytes |
 | [src/versions/CLAUDE.md](./src/versions/CLAUDE.md) | Versions and tags: the past folded out of the log, tags copy-on-write, patches |
 | [src/editor/CLAUDE.md](./src/editor/CLAUDE.md) | The editor binding: over a text handle, what the adapters share and never do |
 | [src/prosemirror/CLAUDE.md](./src/prosemirror/CLAUDE.md) | The ProseMirror adapter: the document as one text with block markers |
@@ -81,9 +84,9 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
 
 - **An adapted algorithm brings its notice.** Code or a rule taken from an MIT or BSD project is named in
   `THIRD_PARTY_NOTICES.md` (project, commit, the syncom files that carry it) with the upstream notice.
-  Nothing is copied from json-joy (AGPL-3.0), Collabs or `fugue/fugue` (Apache-2.0), nor from RxDB (Apache-2.0)
-  and its event-reduce-js (MIT) — those are read as specifications only (the live query of `src/query/live.js` is
-  the event-reduce idea written anew); the clones live in `../../open-source/local-first-alternatives/`.
+  Nothing is copied from json-joy (AGPL-3.0), Collabs or `fugue/fugue` (Apache-2.0), the AWS SDK (Apache-2.0), nor
+  from RxDB (Apache-2.0) and its event-reduce-js (MIT) — those are read as specifications only (the live query of
+  `src/query/live.js` is the event-reduce idea written anew); the clones are in `../../open-source/local-first-alternatives/`.
 - **CommonJS everywhere in `src/`.** No `import`, no `type: module`, no build. `package.json` says
   `"type": "commonjs"` and keeps saying it: Deno reads a `.js` file as an ES module without it (the `smoke-deno` job).
 - **No runtime dependencies.** Helpers go in `src/utils.js`. `scripts/size.js` fails at resolve time on any bare
@@ -111,30 +114,27 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
   `READ_ONLY`, `404` `BLOB_NOT_FOUND`): that constant is the protocol's, not an error code, and keeps its name. Never `new Error(...)` for something a caller
   may handle, never invent a code without its row in the table and its union.
 - **A `.d.ts` change and its `tsd` test land together** (`tests/*.test-d.ts`).
-- **Record types are phantom.** `Schema<Shapes>` (`shapes?`) and a Standard Schema's
-  `~standard.types` are read by `index.d.ts` alone — `Collections<S>` maps them to
-  `SyncomCollection<R, I>` — and nothing at run time reads `shapes`; `RecordData` is the
-  type wherever the schema says no more. A reader of a record takes `R` (`get<R>`,
-  `record<R>`) rather than returning `unknown`; a new one does the same.
+- **Record types are phantom.** `Schema<Shapes>` (`shapes?`) and a Standard Schema's `~standard.types` are read by
+  `index.d.ts` alone — `Collections<S>` maps them to `SyncomCollection<R, I>` — and nothing at run time reads `shapes`;
+  `RecordData` is the type wherever the schema says no more. A reader of a record takes `R` (`get<R>`, `record<R>`)
+  rather than returning `unknown`; a new one does the same.
 - **`tests/package/docs-paths.test.js` guards the guides.** Every `src/…` path CLAUDE.md, CONTRIBUTING.md or a
-  comment in `src/` names exists, and every "no requires" / "requires X only" of a layout line above is what the
-  file requires — move a file or add a require and the line moves with it.
-- **`tests/package/consistency.test.js` guards the metadata.** If it goes red
-  after you add an entry point, update `exports`, `files`, the `browser` map,
-  `scripts/size.js` `ENTRIES` and the docs keywords — the test is right.
+  comment in `src/` names exists, every "no requires" / "requires X only" of a layout line above AND of a module's
+  own header is what the file requires, and a camelCase name a note backticks is a word of the code: they move together.
+- **`tests/package/consistency.test.js` guards the metadata.** If it goes red after you add an entry point, update
+  `exports`, `files`, the `browser` map, `scripts/size.js` `ENTRIES` and the docs keywords — the test is right.
 - **These notes never ship.** `src/` is published whole, and a CLAUDE.md lives in almost every folder of it:
   `package.json#files` takes them back out (`!**/CLAUDE.md`), and `tests/package/pack.test.js` asks npm what the
   tarball holds — no CLAUDE.md, nothing of `.claude/`, and under `src/` only `.js` and `.d.ts`. A notes file under
   another name, or any other file that is not code or types, does not belong in `src/`.
 - **Constructors that return promises.** `Database`, `Blockchain` and `SyncManager` all `return this.#init()` from the
   constructor, so they are used as `await new Blockchain(path)`. The types model this; keep it that way.
-- **Nothing is published: every stored format is its first version, and nothing reads an older one.** A format's
-  number — `FORMAT`, `VERSION`, `PROTOCOL`, an IndexedDB database's version, a header's — stays `1` until the first
-  release, whatever changes before it: no bump, and no reader, upgrade or fallback for what an earlier build wrote
-  (a development database is deleted, not migrated). The same holds for names: an API renamed before the first
-  release keeps no alias and nothing is `@deprecated`. `tests/package/formats.test.js` holds every such constant in
-  `src/` to 1 and the sources free of `@deprecated`; the rules for after the publication are "Compatibility" in
-  `docs/reference/wire.md`.
+- **Nothing is published: every stored format is its first version, and nothing reads an older one.** A format's number
+  — `FORMAT`, `VERSION`, `PROTOCOL`, an IndexedDB database's version, a header's — stays `1` until the first release,
+  whatever changes before it: no bump, and no reader, upgrade or fallback for what an earlier build wrote (a development
+  database is deleted, not migrated). The same holds for names: an API renamed before the first release keeps no alias
+  and nothing is `@deprecated`. `tests/package/formats.test.js` holds every such constant in `src/` to 1 and the sources
+  free of `@deprecated`; the rules for after the publication are "Compatibility" in `docs/reference/wire.md`.
 
 ## Conventions
 

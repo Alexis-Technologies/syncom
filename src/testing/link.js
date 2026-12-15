@@ -28,92 +28,127 @@ const closedError = () => Object.assign(new Error('Connection closed'), { code: 
 
 // wrpc's pair of one binary stream, in process: what `write` takes — a copy — the readable's iteration hands on. A
 // writable is an emitter (`drain`, `close`) with `closed`, `error`, `write`, `writeAll`, `end()` and `terminate()`;
-// a readable is async-iterable with `terminate()`, which stops its writer as wrpc 2.1 does: `closed`, `close`
-// announced, `error` with code 499, `write` false. `tooBig(length)` is the link's `maxMessage`: true once it took the
-// link down.
-const pipe = (id, tooBig) => {
-  const queue = [];
-  let wake = null;
-  let isEnded = false;
-  let isCut = false;
-  let isFull = false;
-  const wakeUp = () => {
-    const resolve = wake;
-    wake = null;
-    resolve?.();
-  };
-  const drained = () => {
-    isFull = false;
-    void writable.emit('drain');
-  };
+// a readable is async-iterable with `size` and `terminate()`, which stops its writer as wrpc does: `closed`, `close`
+// announced, `error` with code 499, `write` false. A stream FAILS as wrpc fails one — what was queued is let go of,
+// the reader's iteration throws the error with its code, the writer stops with it as its `error`: past the `size`
+// it was announced with, or ended short of it (400); let go of by its sender (`terminate()`: 499); its connection
+// gone before its end (503); and whatever `fault({ id, received, size })` answers a code for, once that many bytes
+// were sent (the link's `failStream`: 408 for a reader that stalled, 413 for a sender too far ahead of it).
+// `tooBig(length)` is the link's `maxMessage`: true once it took the link down.
+// What the two ends of a pipe share.
+const wakeUp = (state) => {
+  const resolve = state.wake;
+  state.wake = null;
+  resolve?.();
+};
+const drained = (state, writable) => {
+  state.isFull = false;
+  void writable.emit('drain');
+};
+// The writer stops: nothing more is taken, and one waiting for `drain` is let go.
+const shut = (state, writable) => {
+  if (writable.closed) return;
+  writable.closed = true;
+  drained(state, writable);
+  void writable.emit('close');
+};
+const fail = (state, writable, message, code) => {
+  if (state.failed !== null || state.isCut) return;
+  state.failed = Object.assign(new Error(message), { code });
+  state.queue.length = 0;
+  wakeUp(state);
+  if (!writable.closed) writable.error = state.failed;
+  shut(state, writable);
+};
+
+const writableOf = (id, size, tooBig, fault, state) => {
   const writable = Object.assign(new Emitter(), {
     id,
     closed: false,
     error: null,
     write(chunk) {
-      if (writable.closed || isEnded || tooBig(chunk.length)) return false;
-      queue.push(new Uint8Array(chunk));
-      wakeUp();
-      isFull = queue.length >= HIGH;
-      return !isFull;
+      if (writable.closed || state.isEnded || tooBig(chunk.length)) return false;
+      state.received += chunk.length;
+      if (size !== undefined && state.received > size) {
+        fail(state, writable, `Stream ${id} exceeds its announced size of ${size} bytes`, 400);
+        return false;
+      }
+      const code = fault?.({ id, received: state.received, size });
+      if (typeof code === 'number') {
+        fail(state, writable, `Stream ${id} was failed by its transport`, code);
+        return false;
+      }
+      state.queue.push(new Uint8Array(chunk));
+      wakeUp(state);
+      state.isFull = state.queue.length >= HIGH;
+      return !state.isFull;
     },
     // wrpc's: every byte in pieces, each when the writable takes it; false once it closed or was ended under it.
-    async writeAll(bytes, size = CHUNK) {
-      for (let at = 0; at < bytes.length; at += size) {
-        if (writable.write(bytes.subarray(at, at + size))) continue;
-        if (writable.closed || isEnded) return false;
+    async writeAll(bytes, piece = CHUNK) {
+      for (let at = 0; at < bytes.length; at += piece) {
+        if (writable.write(bytes.subarray(at, at + piece))) continue;
+        if (writable.closed || state.isEnded) return false;
         await new Promise((resolve) => writable.once('drain', resolve));
         if (writable.closed) return false;
       }
       return true;
     },
     end() {
-      isEnded = true;
-      wakeUp();
+      if (writable.closed || state.isEnded) return;
+      if (size !== undefined && state.received !== size) {
+        return void fail(state, writable, `Stream ${id} ended at ${state.received} of ${size} bytes`, 400);
+      }
+      state.isEnded = true;
+      wakeUp(state);
     },
+    // The sender's own end before the end: its reader is told, as wrpc tells it.
     terminate() {
-      isEnded = true;
-      queue.length = 0;
-      wakeUp();
+      if (writable.closed || state.isEnded) return;
+      fail(state, writable, `Stream ${id} was terminated by its sender`, 499);
     },
-    // The connection went: nothing more is taken, and a writer waiting for `drain` is let go.
+    // The connection went: a stream that had not ended fails, and a writer waiting for `drain` is let go.
     close() {
-      if (writable.closed) return;
-      writable.closed = true;
-      queue.length = 0;
-      wakeUp();
-      drained();
-      void writable.emit('close');
+      if (state.isEnded) shut(state, writable);
+      else fail(state, writable, 'Connection closed', 503);
     },
     // Its reader let go (wrpc's cancel): the writer stops as for a lost connection, `error` saying why — unless it
     // had sent everything already.
     cancel() {
-      if (writable.closed || isEnded) return;
+      if (writable.closed || state.isEnded) return;
       writable.error = Object.assign(new Error(`Stream ${id} is no longer read`), { code: 499 });
-      writable.close();
+      shut(state, writable);
     },
   });
-  const readable = {
-    id,
-    terminate() {
-      isCut = true;
-      queue.length = 0;
-      wakeUp();
-      writable.cancel();
-    },
-    async *[Symbol.asyncIterator]() {
-      for (;;) {
-        if (isCut) return;
-        if (queue.length > 0) {
-          const chunk = queue.shift();
-          if (isFull && queue.length < HIGH) drained();
-          yield chunk;
-        } else if (isEnded || writable.closed) return;
-        else await new Promise((resolve) => void (wake = resolve));
-      }
-    },
-  };
-  return { writable, readable };
+  return writable;
+};
+
+const readableOf = (id, size, state, writable) => ({
+  id,
+  size,
+  terminate() {
+    state.isCut = true;
+    state.queue.length = 0;
+    wakeUp(state);
+    writable.cancel();
+  },
+  async *[Symbol.asyncIterator]() {
+    for (;;) {
+      if (state.isCut) return;
+      if (state.failed !== null) throw state.failed;
+      if (state.queue.length > 0) {
+        const chunk = state.queue.shift();
+        if (state.isFull && state.queue.length < HIGH) drained(state, writable);
+        yield chunk;
+      } else if (state.isEnded) return;
+      else await new Promise((resolve) => void (state.wake = resolve));
+    }
+  },
+});
+
+const pipe = (id, size, tooBig, fault) => {
+  const state = { queue: [], wake: null, isEnded: false, isCut: false, isFull: false, received: 0, failed: null };
+  const writable = writableOf(id, size, tooBig, fault, state);
+  return { writable, readable: readableOf(id, size, state, writable) };
 };
 
 class MemoryLink extends Emitter {
@@ -151,16 +186,18 @@ class MemoryLink extends Emitter {
     if (options.streams !== true) return;
     // A binary transport: what wrpc's `client.createStream`/`getStream` are on either end.
     this.client.binary = true;
-    this.client.createStream = () => this.#announce(this.#streams);
+    this.client.createStream = (_name, size) => this.#announce(this.#streams, size);
     this.client.getStream = (id) => this.#take(this.#up, id);
     this.stream = (id) => this.#take(this.#streams, id);
-    this.createStream = () => this.#announce(this.#up);
+    this.createStream = (_name, size) => this.#announce(this.#up, size);
   }
 
-  // A stream announced on one end: its writable handed back, its readable kept for the other end by id.
-  #announce(readers) {
+  // A stream announced on one end, with the size it will be where one is said: its writable handed back, its
+  // readable kept for the other end by id.
+  #announce(readers, size) {
     if (this.#isDown) throw closedError();
-    const { writable, readable } = pipe(`s${this.#nextStream++}`, (length) => this.#tooBig(length));
+    const id = `s${this.#nextStream++}`;
+    const { writable, readable } = pipe(id, size, (length) => this.#tooBig(length), this.#options.failStream);
     this.#pipes.add(writable);
     readers.set(writable.id, readable);
     return writable;

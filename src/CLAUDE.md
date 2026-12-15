@@ -28,8 +28,7 @@ src/store/store.js        the @alexify/syncom/store subpath — toStore/fromEven
 src/inspect/inspect.js    the @alexify/syncom/inspect subpath — a record's anatomy (through the [SOURCE] seam's raw `entry`) and anonymize (64 bits of SHA-256 under the salt); requires compose, shape, symbols, crypto/sha256.js and argument-errors.js only
 src/backend.js            the fsi contract (isFsi/checkFsi; sync, create and append optional), withSync — requires argument-errors.js only
 src/engine.js             the engine contract (isEngine/checkEngine/checkEngineDb, capabilitiesOf, kvNamespace/fsiNamespace) — requires argument-errors.js only
-src/blobs.js              the door of every blobs store: MAX_BLOB_BYTES (64 MiB, the one cap on plain bytes; a store takes MAX_STORED_BYTES, the seal's 28 more), isDigest/checkDigest (SHA-256 as 64 lowercase hex),
-                          checkBlobBytes (a Uint8Array within the cap, ALX_ERR_BLOB_TOO_LARGE past it) — the engines', attachments' and fetchBlob's; apart from engine.js, which every block bundles — requires argument-errors.js only
+src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
 src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every id admitted — requires engine.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
 src/readonly.js           readOnlyDb — an engine's database that refuses every write: what `createDatabase({ readOnly })` opens over — no requires
@@ -41,6 +40,8 @@ src/crypto/digest.js      sha256, hashOf — SHA-256 of a value's JSON as hex: t
                           node:crypto here, src/crypto/digest.browser.js in the browser; `sha256` async on both, `hashText` (what the write
                           path names every op by) at once on both, `hashOf` at once but a promise in the browser past 64 KiB
 src/crypto/sha256.js      sha256Now — SHA-256 in JavaScript, at once: the browser half's `hashText` (Web Crypto answers with a promise only) — no requires
+src/crypto/hasher.js      createHasher — SHA-256 of bytes that come in pieces, as hex: a blob named as its stream goes by; node:crypto here, src/crypto/hasher.browser.js
+                          (JavaScript, rounds of its own — sha256.js is the op path's — the event loop let run every 8 ms, by `scheduler.yield()` or a message and never a timer: `update` awaited in shared code) in the browser
 src/crypto/keys.js        loadKeyPair — the on-disk key pairs (RSA for sealing, Ed25519 for signing), generator injected by each crypto half; the signing and encryption subpaths share it; KEY_FILE_MODE — requires errors.js only
 src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and
                           the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
@@ -126,13 +127,13 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   never silently downgraded. A new api plugin adds a hook name here and a line in
   `docs/reference/api.md` Plugins; it never reaches the storage's state except through `ctx`
   and the hooks.
-- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `crc32` and `crypto/digest` in the core,
-  `signing/ed25519` and `encryption/rsa` in their subpaths. Everything else (storage, log, ops,
-  sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`, `crypto/keys`,
-  `crypto/pem`) is shared; the two `utils` halves only re-export `Emitter`/`createLogger`
-  and add the platform's own bits. Adding a split means three edits: the file, `package.json#browser`,
-  and `src/index.browser.js`. `tests/package/consistency.test.js` catches a
-  missed one. To run shared code against the browser halves under Node, load
+- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `crc32`, `crypto/digest` and `crypto/hasher`
+  in the core, `signing/ed25519`, `encryption/rsa` and `sync/blobs/direct-body` in their subpaths. Everything else
+  (storage, log, ops, the rest of sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`,
+  `crypto/keys`, `crypto/pem`) is shared; the two `utils` halves only re-export `Emitter`/`createLogger`
+  and add the platform's own bits. Adding a split means the file and `package.json#browser` (and `src/index.browser.js`
+  for the barrel's own): `tests/package/consistency.test.js` holds every `*.browser.js` of `src/` to a line of the
+  map from its twin. To run shared code against the browser halves under Node, load
   it through `tests/utils/browser-env.js` — requiring `src/index.browser.js`
   alone does NOT redirect the nested requires; a browser twin calls its `prime()` right after requiring it and before its
   suite (a suite's mesh loads `src/utils.js`), and the priming throws if a shared module was loaded before it.
@@ -161,7 +162,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   node's `pendingMax`), and `mergeEntry` joins a side alone with an empty entry rather than copy it, so data its meta
   does not back never comes along. A `for...in` or a bare `obj[key]` over peer-shaped data is a bug.
 - **The chain is optional, the log is not.** Without the `chain` plugin, or under `createDatabase({ chain: false })`
-  with it, `core.chain` is null: `persistLocal`/`seal` in `src/commit.js` and `#persistBatch` write `block: null`,
+  with it, `core.chain` is null: `land`/`seal` in `src/commit.js` and `#persistBatch` write `block: null`,
   `verify` is forced off, `validate()` throws `ALX_ERR_NO_CHAIN` (the message says which of the two). A new place that reads
   the chain must take null. A cold read is verified against its block (`validate(id, data, block)` through
   `EntryStore`'s `verify`): the block read, parsed and hashed once and kept (`#blockOf`, `VERIFIED_BLOCKS`), so the N
@@ -246,7 +247,7 @@ elem }` while a peer's lands unreachable — not composed, not in a diff
   What crosses modules: a `remove` carries the tags this node observed
   (`observedTags`, built in `prepareOp` INSIDE the queue — outside it a
   concurrent apply could add between the two); `applyBase` drops a slot below
-  `base` and clamps a surviving component below it, `applySeq` prunes a block
+  `base` and clamps a surviving component below it, `applyBlock` prunes a block
   at once (`prune`, the same on either side of a reset) and a block's `ts` is
   derived from what it holds, so a cut never bumps it — which is what makes
   meta, not only data, order-free. Mixing two kinds on one field throws
@@ -263,7 +264,7 @@ run/from, content }` (`content` naming the kind even when empty), `assign`
   `{ start, end, key, value, many? } | { off }`, `tree` `~` `{ node, parent,
 fi }` — what is the op's own origin's named short (a run by its stamp, an element `ts:offset`;
   src/text/kind.js `fullRefs` lays the origin back where an op enters the engine). An index, a sibling or a range is resolved in `prepareOp` INSIDE the
-  queue (`resolveSplice`/`resolveMove`/`resolveMark`/`resolveTree` in
+  queue (`resolveSplice`/`resolveMove`/`resolveMark` of src/text/kind.js and the tree plugin's `resolve`, from
   `src/commit.js`: `ALX_ERR_OUT_OF_RANGE`, `ALX_ERR_CYCLE`, `ALX_ERR_NOT_FOUND`, and `ALX_ERR_SURROGATE` for an
   index of a text between the halves of a pair — `wholeCharacters` in
   src/text/kind.js, over the rendered text; `spliceArgs` refuses content with
@@ -546,7 +547,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   a value with the separator or not a string/number/boolean ALX_ERR_INVALID_ID with `entity`/`field`) and writes through the
   core — `insert` as a `write` with `expect: ABSENT` (ALX_ERR_EXISTS decided inside the queue, an encrypted write too),
   `upsert`/`set` as a `write`, the operators expanded in the queue (`operate`), `modify` as the difference, a bulk as
-  ONE `transact` with a verdict per row (`ownVerdict`: a row's own refusal is its verdict, anything else fails the
+  ONE `transact` with a verdict per row (`ROW_CODES`: a row's own refusal is its verdict, anything else fails the
   batch) — MAX_BATCH (10 000) rows a transaction; the fields of a composite id and `$type` are immutable
   (`immutables` in src/commit.js). `addCollections`/`removeCollection` are `Catalog.define` (the postings, unique keys
   and sorted indexes of the type dropped and built once; the records re-indexed in pages inside the queue behind the
@@ -556,7 +557,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   (a cursor's writes), `guard` (a local write), `revert` (the sync manager's: a host's reading laid back through the
   kinds' patches) — every member a `#run` of the queue or a refusal of it; a new member goes through the queue the
   same way. One member is outside it, as a blob is outside every write set: `blobStore()`, the engine's own blobs
-  store a sync host keeps a peer's upload in (src/sync/hosting.js `blobPut`) — a follower's too, past the read-only
+  store a sync host keeps a peer's upload in (src/sync/blobs/host.js `blobPut`) — a follower's too, past the read-only
   wrapper, since its engine is `shared` and the store is its writer's; undefined where the engine keeps none, NULL
   once this instance lost its lease, which writes nothing more. `[CURSOR](entity, query, { source, sealed })` leaves sealed records out unless `sealed`: the facade's
   collections ask, a host's query, an agent's tools and a connector read the seam as it is (SEC-7).

@@ -7,10 +7,10 @@ The engine over MongoDB, Node only, the driver injected. The engine contract and
 ```
 src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, name, transactions, changes }): the engine over one
                           MongoDB database — kv, records (JSON text), pieces, copies, catalog (a document per record's row), log (a document per entry with its group's
-                          first seq), meta; `_id` the key as JSON, the key's fields flat beside it over an index per collection;
-                          a bulk write per collection per write set, in a session transaction under `transactions: true`; change
-                          streams as `db.changes`; the subpath also exports mongoSharedLog — requires engine.js, blobs.js,
-                          errors.js, shared-log.js, random.js only
+                          first seq), meta, blobs (a head) and blobParts (its bytes); `_id` the key as JSON, the key's fields flat beside
+                          it over an index per collection; a bulk write per collection per write set, in a session transaction under
+                          `transactions: true`; change streams as `db.changes`; the subpath also exports mongoSharedLog — requires
+                          engine.js, blobs/chunked.js, errors.js, shared-log.js, random.js only
 src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention: { maxEntries, topics }, logger }):
                           a shared log (wrpc's BrokerLog shape) over two collections — a topic's entries `[topic, n]` numbered by its head
                           document (`<collection>_heads`: epoch, next, first) in one findOneAndUpdate; a read a range by `n` (the head once a
@@ -89,10 +89,17 @@ value: null, headers: { hole: '1' } }`, `shared.hole` warned — which the hub t
   `error`, `close` and `end` are listened to (an unheard `error` would crash the process): the listener hears
   `{ error }` once and the subscription is over — the follower subscribes again and reads every record again
   (`ALX_ERR_FOLLOW_LOST`). `changes: false` for a standalone server, where `watch` would fail.
-- **A blob is parts of bytes under a head.** A document holds 16 MiB and a blob may hold 64 (MAX_BLOB_BYTES), so `blobs`
-  keeps a blob as parts of `BLOB_CHUNK` (15 MiB) — `_id` `[p, digest, n]`, `{ p, digest, n, b }` for n ≥ 1 (`b` the
-  driver's Binary, answered as a Uint8Array through `bytesOf`; a fake's own Uint8Array as it is) — and a head `n: 0`
-  `{ parts, length }`, written LAST in the one ordered bulk, so a put cut short leaves no blob; `get` reads the head, then
-  the parts by `n`, and answers null where they do not add up to the head (a removal under the read); `has` and `list`
-  read heads alone; `remove` is one `deleteMany` of the digest, fenced like every statement. The engine says nothing of
-  the room (no `estimate`): the server's disk is the server's.
+- **A blob is a head document and its bytes documents of `blobParts`.** `blobs` is `chunkedBlobs`
+  (src/blobs/chunked.js) over two collections: `blobs` `_id` `[p, digest]` → `{ id, size, count }`, and `blobParts`
+  `_id` `[p, id, n]` → `{ b }` of `BLOB_PART` (4 MiB; `b` the driver's Binary, answered as a Uint8Array through
+  `bytesOf`; a fake's own Uint8Array as it is) — a document holds 16 MiB, and a part is what a stream holds in hand. 4
+  MiB by measure against a server (60 MiB, a part a round trip: 506 ms to write and 179 to read; 15 MiB parts 479 and
+  165, 1 MiB 604 and 192). Every statement is `fenced` like any other of the handle. The HEAD is laid with
+  `$setOnInsert` under a filter of the `_id` alone: a head that is there is never written over, whoever laid it and
+  under which lease — a blob is content-addressed, and a follower lays heads beside its writer's — so an E11000 there
+  is two writers laying one digest's head at once, answered `false`, never `ALX_ERR_LEASE_LOST`. A head is REMOVED by
+  `findOneAndDelete` under the fence — found and taken in one round trip, where it was a find and a delete; a head a
+  newer lease laid is not this handle's and reads as none; a driver older than 6 answers `{ value }` around the
+  document — and a small blob is PUT in two (its part, its head: `chunkedBlobs` asks for no head first where a blob is
+  one part), where both were three. `partIds` reads the first part of every id (`n: 0`), never a part's bytes; `has`
+  and `list` read heads alone. The engine says nothing of the room (no `estimate`): the server's disk is the server's.

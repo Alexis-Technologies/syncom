@@ -14,16 +14,15 @@
 // native engine keeps no index of its own over it (`indexes: false` — the
 // core's catalog is saved sealed, as kv). A record goes in as text (the
 // medium keeps a text that is no JSON as it is, `raw(id)` hands it back); a
-// blob's bytes go in as BYTES — `sealBytes`/`openBytes` of the cipher, iv ‖
-// ciphertext at the blob's place, the size its own (a cipher of text alone
-// seals them as base64 text) — and the files engine is not wrapped this way:
-// its journal reads the ops it writes, so it is the backend that is wrapped
-// there — `filesEngine(atRest(fsi))`. Requires engine.js, blobs.js, errors.js
-// and crypto/pem.js only; the cipher is handed in.
+// blob goes in as BYTES, sealed in segments under a key of its own that the
+// cipher's `sealBytes`/`openBytes` seal at the blob's place (./sealed-blobs.js)
+// — as a stream where the engine's blobs stream — and the files engine is not
+// wrapped this way: its journal reads the ops it writes, so it is the backend
+// that is wrapped there — `filesEngine(atRest(fsi))`. Requires engine.js,
+// sealed-blobs.js and errors.js only; the cipher is handed in.
 
 const { checkEngine, capabilitiesOf, unreadableRecord } = require('../engine.js');
-const { checkDigest, checkBlobBytes } = require('../blobs.js');
-const { toBase64, fromBase64 } = require('../crypto/pem.js');
+const { sealedKeyspace } = require('./sealed-blobs.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
 const unreadable = (id) => unreadableRecord(SyncomError, id);
@@ -56,31 +55,29 @@ const placeOf = (path) => {
   };
 };
 
+// A blobs keyspace with its blobs sealed (./sealed-blobs.js: in segments, under a key of the blob's own that the
+// cipher seals at the blob's place — `<n>:<path>/blobs/<digest>`; the digest stays a name). What the engine wrapper
+// below lays over an engine's own store, and `atRest(store)` over a store of its own (src/blobs): the same place
+// either way, so the same bytes.
+const sealedBlobs = (blobs, path, sealBytes, openBytes) =>
+  sealedKeyspace(blobs, placeOf(path).blob, sealBytes, openBytes);
+
 /**
  * An engine whose every value is encrypted at rest under one key —
  * `atRest(engine, options)` from the encryption subpath makes one with the
  * cipher (`seal(name, text)`, `open(name, text)`; `sealBytes(name, bytes)`,
- * `openBytes(name, bytes)` for the blobs) of the options given.
+ * `openBytes(name, bytes)` for a blob's key) of the options given.
  */
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
 const atRestEngine = (engine, cipher) => {
   const inner = checkEngine(engine, 'atRest()');
   if (inner.name === 'files') {
     throw new ArgumentError('atRest(): wrap the backend, not the files engine — filesEngine(atRest(fsi, options))');
   }
-  const { seal, open } = cipher;
-  // A blob's cipher: bytes in, bytes out; a cipher of text alone seals the bytes as base64 text.
-  const sealBytes =
-    typeof cipher.sealBytes === 'function'
-      ? cipher.sealBytes
-      : async (name, bytes) => encoder.encode(await seal(name, toBase64(bytes)));
-  const openBytes =
-    typeof cipher.openBytes === 'function'
-      ? cipher.openBytes
-      : async (name, stored) => fromBase64(await open(name, decoder.decode(stored)));
+  const { seal, open, sealBytes, openBytes } = cipher;
+  // A blob's key is sealed as bytes, of one length for every blob: a cipher of text alone seals no blob.
+  if (typeof sealBytes !== 'function' || typeof openBytes !== 'function') {
+    throw new ArgumentError('atRest(): the cipher seals bytes too — sealBytes(name, bytes), openBytes(name, bytes)');
+  }
   const capabilities = capabilitiesOf({ ...inner.capabilities, indexes: false });
 
   const openDb = (db) => {
@@ -90,7 +87,6 @@ const atRestEngine = (engine, cipher) => {
       copy: copyKey,
       kv: kvKey,
       log: logKey,
-      blob: blobKey,
       index: INDEX,
     } = placeOf(db.path);
     const kv = {
@@ -317,25 +313,7 @@ const atRestEngine = (engine, cipher) => {
     const wrapped = { path: db.path, capabilities, kv, records, pieces, copies, log, write, close: () => db.close() };
     if (db.changes !== undefined) wrapped.changes = db.changes;
     if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
-    if (db.blobs !== undefined) {
-      // An attachment's bytes: sealed as bytes at the blob's place (iv ‖ ciphertext, the size its own); the digest
-      // stays a name. A blob that is not the key's — another key, never sealed — is ALX_ERR_DECRYPT_FAILED `key`.
-      wrapped.blobs = {
-        get: async (digest) => {
-          const stored = await db.blobs.get(checkDigest(digest, 'blobs.get'));
-          if (stored === null) return null;
-          return openBytes(blobKey(digest), stored);
-        },
-        has: async (digest) => db.blobs.has(checkDigest(digest, 'blobs.has')),
-        list: () => db.blobs.list(),
-        put: async (digest, bytes) => {
-          checkDigest(digest, 'blobs.put');
-          checkBlobBytes(bytes, 'blobs.put');
-          return db.blobs.put(digest, await sealBytes(blobKey(digest), bytes));
-        },
-        remove: async (digest) => db.blobs.remove(checkDigest(digest, 'blobs.remove')),
-      };
-    }
+    if (db.blobs !== undefined) wrapped.blobs = sealedBlobs(db.blobs, db.path, sealBytes, openBytes);
     if (typeof db.lock === 'function') wrapped.lock = (options) => db.lock(options);
     return Object.freeze(wrapped);
   };
@@ -353,4 +331,4 @@ const atRestEngine = (engine, cipher) => {
   return Object.freeze(engineAtRest);
 };
 
-module.exports = { atRestEngine };
+module.exports = { sealedBlobs, atRestEngine };

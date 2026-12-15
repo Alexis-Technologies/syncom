@@ -1,6 +1,6 @@
 import { expectError, expectType } from 'tsd';
 import { sync as syncPlugin, SyncManager, isSyncLink } from '../src/sync/sync.js';
-import type { SyncUnitOptions } from '../src/sync/sync.js';
+import type { BlobTransfer, SyncUnitOptions } from '../src/sync/sync.js';
 import type {
   Plugin,
   SyncApi,
@@ -20,6 +20,13 @@ expectType<SyncManager>(storage.sync);
 expectType<SyncUnitOptions['authorizeWrite'] | null>(storage.sync.authorizeWrite);
 // What a ALX_ERR_REWOUND host may move of this node's own streams: on proof, or on its word.
 expectType<SyncManager>((await createDatabase({ plugins: [syncPlugin], sync: { rewind: 'adopt' } })).sync);
+// A URL in place of the bytes: asked for by a dialer, answered by a host whose store signs.
+await createDatabase({ plugins: [syncPlugin], sync: { direct: true } });
+await createDatabase({
+  plugins: [syncPlugin],
+  sync: { direct: { get: true, put: false, origins: ['http://127.0.0.1:9000'], timeout: 5000, fetch } },
+});
+expectError(createDatabase({ plugins: [syncPlugin], sync: { direct: { origins: 'https://a.example' } } }));
 expectError(createDatabase({ plugins: [syncPlugin], sync: { rewind: 'trust' } }));
 // The core alone has no sync property in its type.
 expectError((await createDatabase()).sync);
@@ -40,6 +47,8 @@ expectType<boolean>(sync.started);
 expectType<Promise<void>>(sync.enableNode('ws://a', false));
 expectType<Promise<Array<{ url: string; pushed: number }>>>(sync.sync());
 expectType<number>(sync.peers()[0].pending);
+expectType<{ queued: number; waiting: number; failed: number }>(sync.peers()[0].uploads);
+expectType<boolean>(sync.peers()[0].direct);
 expectType<boolean>(sync.peers()[0].caughtUp);
 expectType<boolean>(sync.peers()[0].bootstrapping);
 expectType<'both' | 'pull' | 'push'>(sync.peers()[0].direction);
@@ -55,8 +64,37 @@ expectType<SyncUnit>(sync.unit({ allow: { blob: 'any' } }));
 expectType<SyncUnit>(sync.unit({ limits: { bytesPerBlob: 1 << 20 } }));
 expectType<SyncProcedure>(sync.unit().blobPut);
 expectError(sync.unit({ limits: { bytesPerBlob: 'big' } }));
+expectType<SyncUnit>(sync.unit({ limits: { blobsAtOnce: 16, blobsPerPeer: 4 } }));
+expectError(sync.unit({ limits: { blobsAtOnce: 'many' } }));
 expectError(sync.unit({ allow: { blob: 'maybe' } }));
-expectType<Promise<Uint8Array>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+sync.unit({ direct: true });
+sync.unit({ direct: { get: true, put: false, expires: 30, maxExpires: 600 } });
+expectError(sync.unit({ direct: { expires: '60' } }));
+expectType<Promise<{ size: number; via: string }>>(sync.fetchBlob('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
+expectType<Promise<{ url: string; expires: number | null; public: boolean; size: number; type: string; via: string }>>(
+  sync.blobLink('a'.repeat(64), { id: 'r1', name: 'photo.bin', expires: 60 }),
+);
+expectError(sync.blobLink('a'.repeat(64), { expires: '60' }));
+sync.unit({
+  direct: {
+    isPublic: ({ id, name, entry, data, node }) =>
+      name === 'avatar' && entry.length < 1e6 && id !== node && data !== null,
+  },
+});
+expectError(sync.unit({ direct: { isPublic: true } }));
+sync.on('transfer', (event) => {
+  expectType<'upload' | 'download'>(event.direction);
+  expectType<'link' | 'direct'>(event.via);
+  expectType<string>(event.url);
+  expectType<string | null>(event.attachment);
+  expectType<number>(event.bytes);
+  expectType<number>(event.size);
+  expectType<'start' | 'progress' | 'end' | 'failed'>(event.phase);
+  expectType<unknown>(event.error);
+});
+expectType<BlobTransfer[]>(sync.transfers());
+expectType<'link' | 'direct'>(sync.transfers()[0].via);
+expectType<Promise<Uint8Array>>(sync.fetchBytes('a'.repeat(64), { id: 'r1', name: 'photo.bin' }));
 expectError(sync.unit({ query: { regex: 'maybe' } }));
 expectError(sync.unit({ allow: { hello: false } }));
 // The shared log as this hub stands to it, or null without one.

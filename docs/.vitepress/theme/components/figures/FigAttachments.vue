@@ -4,7 +4,7 @@
 // attachment asks the host it dials, checks the answer against the digest and keeps it; a node that never
 // reads it never downloads it.
 // Depicts: src/attachments/attachments.js (put: the blob, then the `_attachments/<name>` register; get: the
-// fetch where the bytes are missing), src/blobs.js (a blob by digest), src/sync/manager.js (fetchBlob: the
+// fetch where the bytes are missing), src/blobs/door.js (a blob by digest), src/sync/manager.js (fetchBlob: the
 // peers asked, the hash checked, the bytes kept once), src/sync/reads.js (the host's `blob` answer to a peer
 // that names the record).
 import SyncFigure from './SyncFigure.vue';

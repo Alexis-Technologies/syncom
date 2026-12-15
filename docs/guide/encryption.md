@@ -66,10 +66,16 @@ derived from a password with PBKDF2-SHA-256 under a salt you keep (8 characters 
 <<< @/examples/encryption.mjs#password
 
 Over an engine, every value its stores hold is sealed: each record, its pieces, the copies a tag keeps, the small
-named texts, each log entry and the log's index, and an attachment's bytes (28 bytes larger than the original). The
+named texts, each log entry and the log's index, and an attachment's bytes. An attachment is sealed a mebibyte at
+a time under a key of its own, so a large one is encrypted as it is written and decrypted as it is read, whole or
+by a range; it lies 16 bytes longer per mebibyte, and 60 more for its key. The
 files engine, which is what a `path` opens by default, is wrapped at its backend as in the first example, because
 its log reads back what it appends. Each value is bound to its place, so a ciphertext copied over another record's
 place, or into another database of the same engine, does not open.
+
+An [attachment store](./attachments-store) is not part of the engine, so `atRest()` over the engine does not
+reach it. Wrap the store as well, `atRest(store, { key })`, or the attachments lie there in the clear;
+[the store's page](./attachments-store#encrypt-the-bytes-in-the-store) shows both wrappers together.
 
 A file that is not the key's is refused with `ALX_ERR_DECRYPT_FAILED` and a `reason`: `'key'` for another key or a
 ciphertext cut short, `'plain'` for a file that was never encrypted, `'torn'` for one whose text is damaged. The

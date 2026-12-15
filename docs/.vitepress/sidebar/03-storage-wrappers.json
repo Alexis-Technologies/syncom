@@ -31,6 +31,14 @@
       "link": "/guide/storage-layered"
     },
     {
+      "text": "Attachment store",
+      "link": "/guide/attachments-store"
+    },
+    {
+      "text": "Attachments in S3",
+      "link": "/guide/attachments-s3"
+    },
+    {
       "text": "Electron",
       "link": "/guide/electron"
     },

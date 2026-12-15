@@ -128,6 +128,143 @@ export interface EngineLease {
   subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
 }
 
+/**
+ * What a published copy says of itself. A caller of the door (`db.blobs.publication.publish`) says a register's
+ * `type` and `encoding`; the door decides the rest and hands a store all four: the type where it is a media type
+ * (an octet-stream otherwise), `disposition: 'attachment'` for whatever a browser may not show under the
+ * application's URL (anything but a raster image, audio and video), and the `variant` that names the copy.
+ */
+export interface BlobCopyWords {
+  type?: string;
+  encoding?: 'gzip' | 'deflate';
+  disposition?: 'attachment';
+  /** `''` for bytes to download that say nothing else; else 16 hex digits of the SHA-256 of what the copy says. */
+  variant?: string;
+}
+
+/** A published copy: its blob, and the variant of what it says. */
+export interface BlobCopy {
+  digest: string;
+  variant: string;
+}
+
+/**
+ * The published copies of a keyspace's blobs: a blob a reader fetches with no signature, as a copy of its own that
+ * says what a browser needs — what a keyspace over a bucket has where its store was given `publicUrl`, and no other.
+ * A copy is named by its blob and by the variant of what it says, so two registers that name the same bytes as two
+ * types read two copies. Behind the door of `blobsEngine()` a digest, a variant and the words are checked before a
+ * store is asked.
+ */
+export interface BlobPublication {
+  /** Which attachments are public where no rule says: every one (`'all'`), or those marked `access: 'public'`. No other word. */
+  readonly access: 'all' | 'marked';
+  /** The URL of the copy (`variant`: `''` by default): no request, and no word on whether the copy is there. */
+  url(digest: string, variant?: string): string;
+  /**
+   * The copy made, or made again, saying `words` — at the door a register's `type` and `encoding` (anything else is
+   * `ALX_ERR_INVALID_ARGUMENT`), behind it what the door decided: a type a browser may not show is published as
+   * bytes to download, unless the store's `publicTypes` name it. Null where the keyspace holds no such blob.
+   */
+  publish(digest: string, words?: BlobCopyWords): Promise<{ url: string } | null>;
+  /** That copy removed; the blob and its other copies stay. */
+  unpublish(digest: string, variant?: string): Promise<void>;
+  /** Whether that copy is there: remembered for a few minutes once it was seen or made. */
+  published(digest: string, variant?: string): Promise<boolean>;
+  /** The copies there are. */
+  list(): Promise<BlobCopy[]>;
+}
+
+/**
+ * URLs a peer may PUT a blob to and GET one from, the bytes never passing through this node: what a keyspace over a
+ * bucket has where its store was given a presigner (`s3Blobs({ presigner })`), and no other.
+ */
+export interface BlobPresign {
+  /**
+   * A URL for one upload of exactly `length` bytes that hash to `digest`, good for `expiresIn` seconds, and the
+   * headers the uploader must send as they were signed.
+   */
+  put(
+    digest: string,
+    options: { length: number; expiresIn: number },
+  ): Promise<{ url: string; method: string; headers: Record<string, string> }>;
+  /** A URL the blob is read from, good for `expiresIn` seconds; `type`, `encoding` and `disposition` are what the response says. */
+  get(
+    digest: string,
+    options: { expiresIn: number; type?: string; encoding?: string; disposition?: string },
+  ): Promise<{ url: string }>;
+  /**
+   * What lies under the digest: its size and — where the service kept one of the whole — its SHA-256 as hex; null
+   * where nothing does. A store may remember what it found for a while (`s3Blobs`: five minutes, forgotten with
+   * the blob); `fresh: true` asks it of the service now.
+   */
+  check(digest: string, options?: { fresh?: boolean }): Promise<{ size: number; sha256: string | null } | null>;
+}
+
+/** The bounds of a blob's read, a slice's: `start` 0 and `end` the blob's size by default, in whole bytes. */
+export interface BlobRange {
+  start?: number;
+  end?: number;
+}
+
+/** What a blob's `read` answers: the size of the WHOLE blob, and the bytes of the range as they come. */
+export interface BlobReading {
+  readonly size: number;
+  /** Each chunk the reader's own. */
+  readonly chunks: AsyncIterable<Uint8Array>;
+}
+
+/**
+ * A blob being written in pieces. No reader sees any of it until `commit(digest)` names it, whole; `abort()` leaves
+ * no trace, and resolves however often it is called. A `write` or a `commit` on a session that was committed or
+ * aborted is a `TypeError`; so is a commit under another digest than the session was opened for. A commit that
+ * rejects leaves nothing: behind `blobsEngine()` a store's session is asked to `abort()` once after it.
+ */
+export interface BlobSession {
+  /** The chunk is the caller's again once this resolved. */
+  write(chunk: Uint8Array): Promise<void>;
+  commit(digest: string): Promise<void>;
+  abort(): Promise<void>;
+}
+
+/**
+ * The blobs of one database — attachments' bytes by their SHA-256 (hex): a copy in, a copy out. An engine's own
+ * (`EngineDb.blobs`), or a keyspace of a store of their own (`@alexify/syncom/blobs`).
+ *
+ * `maxBytes`, `size`, `read`, `write` and `collect` are the stream members: a keyspace has all of them or none, and
+ * one that has them passes a blob on without holding it whole. A keyspace never hashes what it is given — under
+ * encryption at rest it holds ciphertext — so whoever writes a stream checks it against its digest.
+ */
+export interface Blobs {
+  get(digest: string): Promise<Uint8Array | null>;
+  has(digest: string): Promise<boolean>;
+  /** Every digest held, in order. */
+  list(): Promise<string[]>;
+  /** Whole or not at all; the same bytes again are the same blob, and a store may leave a digest it holds as it is. */
+  put(digest: string, bytes: Uint8Array): Promise<void>;
+  /** A digest that is not there is removed already. */
+  remove(digest: string): Promise<void>;
+  /**
+   * Many blobs removed in as few asks as the keyspace has for it — a bucket takes a thousand keys a request — where
+   * it has a way: optional, and what a sweep calls where it is there. The blobs ALONE: a keyspace that keeps
+   * published copies takes a blob's with it in `remove`, never here (a sweep takes back the copies it listed).
+   */
+  removeMany?(digests: string[]): Promise<void>;
+  /** How large one blob may be through `write`, in bytes. */
+  readonly maxBytes?: number;
+  /** The blob's bytes, or `null` where it is not there. */
+  size?(digest: string): Promise<number | null>;
+  /** The bytes of `[start, end)`, or `null` where the blob is not there: an end past the size is the size. */
+  read?(digest: string, range?: BlobRange): Promise<BlobReading | null>;
+  /** URLs for a peer's own upload and download, where the keyspace signs them. */
+  readonly presign?: BlobPresign;
+  /** The published copies of its blobs, where the keyspace keeps them. */
+  readonly publication?: BlobPublication;
+  /** A session. `length` is a hint of what is coming; `digest`, where said, is a promise — the session commits under it or not at all. */
+  write?(options?: { digest?: string; length?: number }): Promise<BlobSession>;
+  /** Takes away the sessions nobody finished that began more than `olderThan` ms ago (a day by default); how many. */
+  collect?(options?: { olderThan?: number }): Promise<number>;
+}
+
 /** A database as an engine opens it: a set of stores over one `path`. */
 export interface EngineDb {
   readonly path: string;
@@ -203,13 +340,7 @@ export interface EngineDb {
     drop(tag: string): Promise<void>;
   };
   /** Attachments' bytes by their SHA-256 (hex), where `capabilities.blobs`: a copy in, a copy out. */
-  readonly blobs?: {
-    get(digest: string): Promise<Uint8Array | null>;
-    has(digest: string): Promise<boolean>;
-    list(): Promise<string[]>;
-    put(digest: string, bytes: Uint8Array): Promise<void>;
-    remove(digest: string): Promise<void>;
-  };
+  readonly blobs?: Blobs;
   /** The op log's medium — what `OpLog` writes its groups, segments and index through; its shape is the store's (src/files/journal.js). */
   readonly log: object;
   write(batch: EngineWriteSet): Promise<void>;
@@ -670,6 +801,8 @@ export type SyncomErrorCode =
   | 'ALX_ERR_PROMOTE_FAILED'
   | 'ALX_ERR_BLOB_NOT_FOUND'
   | 'ALX_ERR_BLOB_UPLOAD_FAILED'
+  | 'ALX_ERR_DIRECT_FAILED'
+  | 'ALX_ERR_BLOB_URL_UNAVAILABLE'
   | 'ALX_ERR_BLOB_MISMATCH'
   | 'ALX_ERR_ATTACHMENT_INVALID'
   | 'ALX_ERR_FOLLOW_LOST'
@@ -679,6 +812,8 @@ export type SyncomErrorCode =
   | 'ALX_ERR_WRITE_REFUSED'
   | 'ALX_ERR_TARGET_NOT_EMPTY'
   | 'ALX_ERR_BLOBS_UNSUPPORTED'
+  | 'ALX_ERR_BLOB_STORE_FAILED'
+  | 'ALX_ERR_BLOB_SESSION_EXPIRED'
   | 'ALX_ERR_MOVED'
   | 'ALX_ERR_SCHEMA_MISMATCH'
   | 'ALX_ERR_ENGINE_UNREACHABLE'
@@ -1447,6 +1582,39 @@ export interface SyncOptions {
    * log alone, or `{ log, topic, inbox }`. See SharedLog.
    */
   sharedLog?: SharedLog | SharedLogOptions;
+  /**
+   * Whether this node asks the hosts it dials for a URL in place of a blob's bytes, and asks that URL itself with
+   * the platform's `fetch` — a download from where the host's store keeps the blob, the bytes passing through no
+   * host. `true` is both ways (`get` a download, `put` an upload) at the defaults; off by default. A URL is asked
+   * only where it is of an origin named in `origins` — the whole list, where any is named — else `https:` and, under
+   * Node.js, to no address written as numbers, no loopback and no name of a private network; followed nowhere, sent
+   * no cookies, and given up once no byte moved for `timeout` ms (30 000); one that does not give the bytes is said (`sync.direct.failed`),
+   * the bytes then go over the link, and that host is asked for no URL until its next hello.
+   */
+  direct?: boolean | SyncDirectOptions;
+}
+
+export interface SyncDirectOptions {
+  /** Ask for a URL to download from. On by default. */
+  get?: boolean;
+  /** Ask for a URL to upload to. On by default. */
+  put?: boolean;
+  /**
+   * The `fetch` the URLs are asked with: the platform's by default. A name that RESOLVES to a private address is
+   * not told apart by the URL's check: a `fetch` that refuses such addresses where it connects is the guard for it.
+   */
+  fetch?: (input: any, init?: any) => Promise<any>;
+  /**
+   * The origins a URL may be of, each as `new URL(x).origin` says it (`'http://127.0.0.1:9000'`). Named, they are
+   * the WHOLE list: a URL of any other origin is refused, `https:` or not. None named, a URL is `https:` and, under
+   * Node.js, to no address written as numbers, no loopback and no name of a private network.
+   */
+  origins?: string[];
+  /**
+   * Milliseconds a transfer may stand without a byte moving. 30 000 by default. In a browser an upload's body is a
+   * `Blob`, which goes with no word of how far it is: there an upload has this long for every mebibyte it carries.
+   */
+  timeout?: number;
 }
 
 export interface SharedLogOptions {
@@ -2132,7 +2300,11 @@ export function compareVectors(a: VersionVector, b: VersionVector): -1 | 0 | 1 |
  * WrpcClient does all three; `@alexify/syncom/wrpc` wraps one into this.
  */
 export interface SyncLink {
-  call(method: string, args: unknown): Promise<unknown>;
+  /**
+   * A call to the host. `options.timeout` is wrpc's per-call deadline in ms, in place of the client's `callTimeout`:
+   * the call that names an upload's stream passes the longest a timer holds, since it lasts as long as its bytes.
+   */
+  call(method: string, args: unknown, options?: SyncCallOptions): Promise<unknown>;
   subscribe(
     method: string,
     args: unknown,
@@ -2160,8 +2332,14 @@ export interface SyncLink {
 
 export type SyncLinkEvent = 'open' | 'close' | 'reconnect' | 'syncom/presence' | 'syncom/revoke';
 
+/** What the engine hands a link's `call` beside the arguments — a wrpc `CallOptions` shape; a link may ignore it. */
+export interface SyncCallOptions {
+  /** The call's own deadline in ms, from 1 to 2^31 − 1: what a WrpcClient's `callTimeout` is for one call. */
+  timeout?: number;
+}
+
 /**
- * The writing end of a link's stream — a wrpc (2.1 or later) writable's shape. `writeAll` writes every byte in
+ * The writing end of a link's stream — a wrpc (3.1 or later) writable's shape. `writeAll` writes every byte in
  * pieces, each when the transport takes it, and resolves false once the transport closed or the reader let go of
  * the stream (`closed` is then true, and `error` says why where the reader did). `end()` closes it, `terminate()`
  * cuts it short.
@@ -2253,7 +2431,13 @@ export interface StorageEvents {
   error: (
     error:
       | (SyncomError & {
-          code: 'ALX_ERR_OP_REFUSED' | 'ALX_ERR_OP_INVALID' | 'ALX_ERR_OP_UNREADABLE' | 'ALX_ERR_SKEW' | 'ALX_ERR_BAD_SIGNATURE' | 'ALX_ERR_UNSIGNED';
+          code:
+            | 'ALX_ERR_OP_REFUSED'
+            | 'ALX_ERR_OP_INVALID'
+            | 'ALX_ERR_OP_UNREADABLE'
+            | 'ALX_ERR_SKEW'
+            | 'ALX_ERR_BAD_SIGNATURE'
+            | 'ALX_ERR_UNSIGNED';
           op: SyncOp;
           count?: number;
           rejected?: Refusal[];
@@ -3246,40 +3430,161 @@ export interface AttachmentEntry {
   /** The bytes' length before compression. */
   length: number;
   encoding?: 'gzip' | 'deflate';
+  /** `'public'` where the attachment is marked for a reader with no signature; absent, it is private. */
+  access?: 'public';
+}
+
+/**
+ * What a rule that says whether an attachment is public is asked with: `node` is the peer that asks, null for this
+ * node's own call (a `put`, a `publish`, a `url`, a sweep); `data` is the record as this node holds it.
+ */
+export interface AttachmentPublicQuery {
+  id: string;
+  name: string;
+  entry: AttachmentEntry;
+  data: RecordData;
+  node: string | null;
 }
 
 export interface Attachment extends AttachmentEntry {
   bytes: Uint8Array;
 }
 
+/** An attachment read as a stream: the register and the bytes a chunk at a time. `length` is the whole attachment's, whatever range was asked. */
+export interface AttachmentReading extends AttachmentEntry {
+  bytes: AsyncIterable<Uint8Array>;
+}
+
+/**
+ * What a `put` takes as an attachment's bytes. Bytes in hand — a Uint8Array, an ArrayBuffer, a view, a text
+ * (UTF-8) — are put whole, 64 MiB at most. Bytes that come in pieces — a Blob or a File (`stream()`), a
+ * ReadableStream (`getReader()`), an async iterable or an iterable of Uint8Arrays (a Node.js Readable, an upload's
+ * body) — are written into the store as they go by, held whole nowhere, as many as the store takes for one blob.
+ */
+export type AttachmentSource =
+  | Uint8Array
+  | ArrayBuffer
+  | ArrayBufferView
+  | string
+  | { stream(): { getReader(): unknown }; readonly size?: number }
+  | { getReader(): unknown }
+  | AsyncIterable<Uint8Array>
+  | Iterable<Uint8Array>;
+
+/** How far a put is: the plain bytes read so far, and how many there are where the source knows (a Blob's `size`), else null. */
+export interface AttachmentProgress {
+  bytes: number;
+  size: number | null;
+}
+
+export interface AttachmentPutOptions {
+  /** The media type the register says; `application/octet-stream` by default. */
+  type?: string;
+  /** `'public'` marks the attachment for a reader with no signature (`url()` then answers a URL that does not end). */
+  access?: 'public';
+  /** Stops a put of bytes that come in pieces at the next chunk: it rejects with the signal's reason and keeps nothing. */
+  signal?: AbortSignal | null;
+  /**
+   * Told once a mebibyte at most while the bytes go by, and once more when the last went. Contained like any
+   * listener: one that throws, or whose promise rejects, is logged (`listener.error`) and the put goes on.
+   */
+  onProgress?: ((progress: AttachmentProgress) => void) | null;
+}
+
+/**
+ * A URL to an attachment's bytes for a reader without this database (`db.attachments.url()`): good until `expires`,
+ * a time in milliseconds — null for a URL that does not end — and `public` where anyone may read it without a
+ * signature.
+ */
+export interface AttachmentLink {
+  url: string;
+  expires: number | null;
+  public: boolean;
+}
+
 /** `db.attachments` — the `attachments` plugin's. */
 export interface AttachmentStore {
-  /** The bytes kept under the record as `name` (the engine's blobs store, by digest) and named on it. Rejects `ALX_ERR_NOT_FOUND` for a record that is not there. */
-  put(
+  /**
+   * The bytes kept under the record as `name` (the engine's blobs store, by digest) and named on it. Rejects
+   * `ALX_ERR_NOT_FOUND` for a record that is not there (before a byte is read or stored), `ALX_ERR_BLOB_TOO_LARGE` for
+   * more than the store takes (bytes in hand: 64 MiB) and with what a source that failed threw — nothing of a put
+   * that did not finish is kept.
+   */
+  put(id: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
+  /**
+   * The attachment named, its bytes WHOLE, or null; bytes this node lacks are asked of the peers it dials unless
+   * `fetch: false` — none has them, `ALX_ERR_BLOB_NOT_FOUND`. An attachment past 64 MiB is `ALX_ERR_BLOB_TOO_LARGE`:
+   * `stream()` reads it. `signal` ends the wait for a fetch.
+   */
+  get(id: string, name: string, options?: { fetch?: boolean; signal?: AbortSignal | null }): Promise<Attachment | null>;
+  /**
+   * The attachment named as a stream, or null: read from the store a part at a time, whatever its size; `start` and
+   * `end` a slice of its own bytes. Bytes this node lacks are fetched into its store first unless `fetch: false`.
+   * Held to what the register says as they go by (`ALX_ERR_BLOB_MISMATCH`); `signal` ends the stream with its reason.
+   */
+  stream(
     id: string,
     name: string,
-    bytes: Uint8Array | ArrayBuffer | string,
-    options?: { type?: string },
-  ): Promise<AttachmentEntry>;
-  /** The attachment named, or null; bytes this node lacks are asked of the peers it dials unless `fetch: false` — none has them, `ALX_ERR_BLOB_NOT_FOUND`. */
-  get(id: string, name: string, options?: { fetch?: boolean }): Promise<Attachment | null>;
+    options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
+  ): Promise<AttachmentReading | null>;
+  /**
+   * A URL to the attachment's bytes, to hand to whoever reads them without this database — an `<img>`, a player, a
+   * download — or null where the record names none. Signed by this node's blobs store where it signs URLs and holds
+   * the bytes (`s3Blobs({ presigner })`), else by a host this node dials that answers them (`unit({ direct })`);
+   * `ALX_ERR_BLOB_URL_UNAVAILABLE` where nobody does. `expires` is how many seconds it is good for: a minute by
+   * default and a week at most here; a host's own default and at most its `maxExpires` there. The response says the
+   * register's type and is a download for a type a browser may not show. Nothing checks the bytes behind a URL.
+   * Over a store that publishes, a public attachment's URL is its published copy's, which does not end: public by
+   * `isPublic` where the call names a rule, else by the node's (`attachments({ isPublic })`), else by the store's.
+   */
+  url(
+    id: string,
+    name: string,
+    options?: { expires?: number; isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
+  ): Promise<AttachmentLink | null>;
   /** Whether this node holds the bytes of the attachment named. */
   has(id: string, name: string): Promise<boolean>;
   list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
+  /**
+   * Marks the attachment public — `access: 'public'` on its register, replicated — and lays its published copy now
+   * where this node's store publishes (`s3Blobs({ publicUrl })`). The register, or null where the record names none.
+   * The copy is laid only where the attachment is public by `isPublic` of this call, else by the node's rule
+   * (`attachments({ isPublic })`), else by the store's: a node whose rule says no writes the mark and lays nothing.
+   */
+  publish(
+    id: string,
+    name: string,
+    options?: { isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
+  ): Promise<AttachmentEntry | null>;
+  /** Takes the mark back (replicated); the published copy is read by whoever has its URL until a `sweep()`. */
+  unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
   /** Takes the name off the record (replicated); the bytes stay in the store until a `sweep()`. */
   remove(id: string, name: string): Promise<void>;
-  /** What a `put` would store and write, without storing or writing; the register's field name. */
-  prepare(
+  /**
+   * The first half of a `put`: the bytes kept in the blobs store — `blobs`, this database's by default — and the
+   * register that names them answered, NOT written (`stored`: how many bytes the store holds of them). What writes
+   * the register itself calls it: the tabs' facade on a follower. `before(digest)` is awaited once the digest is
+   * known and before the blob shows in the store.
+   */
+  store(
     name: string,
-    bytes: Uint8Array | ArrayBuffer | string,
-    options?: { type?: string },
-  ): Promise<{ stored: Uint8Array; entry: AttachmentEntry; field: string }>;
+    bytes: AttachmentSource,
+    options?: AttachmentPutOptions & { blobs?: Blobs; before?: ((digest: string) => void | Promise<void>) | null },
+  ): Promise<{ entry: AttachmentEntry; field: string; stored: number }>;
+  /** The register's field of a name: `_attachments/<name>`. */
   field(name: string): string;
   /**
    * Mark-and-sweep over the blobs store: every digest a live record, a tag's copy (`tags`, on by default) or a put in
-   * flight names is kept, every other blob removed (`dryRun` counts alone). `ALX_ERR_READ_ONLY` on a follower.
+   * flight names is kept, every other blob removed (`dryRun` counts alone). `ALX_ERR_READ_ONLY` on a follower. Over
+   * a store that publishes, a copy no live register publishes is taken back too — by `isPublic` of this call, else
+   * by the node's rule (`attachments({ isPublic })`), else by the store's own. A host whose UNIT alone names a rule
+   * (`unit({ direct: { isPublic } })`) passes the same function here. A rule that throws publishes nothing.
    */
-  sweep(options?: { dryRun?: boolean; tags?: boolean }): Promise<AttachmentSweep>;
+  sweep(options?: {
+    dryRun?: boolean;
+    tags?: boolean;
+    isPublic?: ((query: AttachmentPublicQuery) => boolean) | null;
+  }): Promise<AttachmentSweep>;
   /** The counts: puts, gets (the bytes read whole), the gets that fetched from a peer, the mismatches, the misses, the sweeps, the puts in flight. */
   stats(): AttachmentStats;
 }
@@ -3301,6 +3606,10 @@ export interface AttachmentSweep {
   marked: number;
   removed: number;
   pending: number;
+  /** The write sessions nobody finished that the store took away with the sweep: none under `dryRun`. */
+  sessions: number;
+  /** The published copies taken back: those no live register publishes. Only over a store that publishes. */
+  unpublished?: number;
 }
 
 export interface LocalStore {

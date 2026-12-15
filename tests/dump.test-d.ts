@@ -13,5 +13,10 @@ expectType<Promise<{ mode: 'merge' | 'insert'; records: number }>>(
 expectType<Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>>(
   migrateStorage({ from: engine, to: engine, path: 'p' }),
 );
+// How a copy treats the blobs is `copyEngine`'s word, handed on: hashed as they are copied, or carried as they are.
+expectType<Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>>(
+  migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'carry' }),
+);
+expectError(migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'skip' }));
 expectType<Promise<{ mode: 'merge'; records: number }>>(migrateStorage({ from: db, to: db, mode: 'merge' }));
 expectError(importJSON(db, {}));

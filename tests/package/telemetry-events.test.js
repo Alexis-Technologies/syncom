@@ -81,4 +81,42 @@ describe('telemetry names', () => {
     assert.ok(checked >= 40, `${checked} calls checked`);
     assert.deepStrictEqual(wrong, []);
   });
+
+  // A refusal on the wire is a code and a reason (`coded`, `refuse`, `refuseCall` of src/sync/rules.js). Every reason
+  // has its place in docs/reference/wire.md; one that is counted and logged — a refusal, not a plain `coded` — is
+  // named in docs/reference/telemetry.md too, and by the word the code emits: the page once listed four of them
+  // under an error code's `ALX_ERR_` name, which no dashboard's filter ever matched.
+  it('should name every refusal reason of the wire in docs/reference/wire.md, and in telemetry.md by the word the code emits', () => {
+    const wire = readFileSync(path.join(ROOT, 'docs', 'reference', 'wire.md'), 'utf8');
+    const text = page();
+    // reason → whether a refusal that is counted raises it somewhere.
+    const reasons = new Map();
+    for (const file of files(path.join(SRC, 'sync'))) {
+      const source = readFileSync(file, 'utf8');
+      for (const match of source.matchAll(/\b\d{3},\s*'([A-Z][A-Z_]+)'/g)) {
+        // The statement the literal stands in, from the `;` before it (a brace would stop at a template's `${…}`):
+        // `coded(` there is no refusal.
+        const before = source.slice(0, match.index);
+        const isCounted = !/\bcoded\(/.test(before.slice(before.lastIndexOf(';') + 1));
+        reasons.set(match[1], (reasons.get(match[1]) ?? false) || isCounted);
+      }
+    }
+    assert.ok(reasons.size >= 25, `${reasons.size} reasons found`);
+    const unnamed = [...reasons.keys()].filter((reason) => !wire.includes(`\`${reason}\``));
+    assert.deepStrictEqual(unnamed, [], 'a reason docs/reference/wire.md does not name');
+    const uncounted = [...reasons].filter(([reason, isCounted]) => isCounted && !text.includes(`\`${reason}\``));
+    assert.deepStrictEqual(
+      uncounted.map(([reason]) => reason),
+      [],
+      'a counted reason docs/reference/telemetry.md does not name',
+    );
+    const misnamed = [];
+    for (const row of text.split('\n')) {
+      if (!row.includes('.refused`')) continue;
+      for (const match of row.matchAll(/`ALX_ERR_([A-Z_]+)`/g)) {
+        if (reasons.has(match[1])) misnamed.push(`ALX_ERR_${match[1]}`);
+      }
+    }
+    assert.deepStrictEqual(misnamed, [], 'a wire reason named as an error code in a row of refusals');
+  });
 });

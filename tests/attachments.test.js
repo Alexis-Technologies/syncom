@@ -9,12 +9,13 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { attachments, FIELD } = require('../src/attachments/attachments.js');
+const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { atRestEngine } = require('../src/encryption/at-rest-engine.js');
 const { atRest } = require('../src/encryption/encryption.js');
 const { copyEngine } = require('../src/engines/copy.js');
 const { DB } = require('../src/symbols.js');
 const { hashBytes } = require('../src/crypto/digest.js');
-const { MAX_BLOB_BYTES } = require('../src/blobs.js');
+const { MAX_BLOB_BYTES } = require('../src/blobs/door.js');
 const { memory } = require('../src/memory/memory.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 
@@ -36,7 +37,7 @@ describe('Attachments', () => {
     return storage;
   };
 
-  it("should store a blob at the cap at rest — the seal's 28 bytes are the store's to hold — and refuse one past it with BLOB_TOO_LARGE at the door", async (t2) => {
+  it("should store a blob at the cap at rest — what the seal adds is the store's to hold — and refuse one past it with BLOB_TOO_LARGE at the door", async (t2) => {
     const sealed = atRest(syncom.memoryEngine(), { key: new Uint8Array(32).fill(3) });
     const db = await syncom.createDatabase({
       engine: sealed,
@@ -183,7 +184,7 @@ describe('Attachments', () => {
       upper: { digest: 'A'.repeat(64), type: 'x', length: 1 },
       notype: { digest: good.digest, type: '', length: 1 },
       negative: { digest: good.digest, type: 'x', length: -1 },
-      huge: { digest: good.digest, type: 'x', length: MAX_BLOB_BYTES + 1 },
+      unsafe: { digest: good.digest, type: 'x', length: Number.MAX_SAFE_INTEGER + 2 },
       float: { digest: good.digest, type: 'x', length: 1.5 },
       encoding: { digest: good.digest, type: 'x', length: 1, encoding: 'lz' },
       text: 'not a register',
@@ -221,6 +222,20 @@ describe('Attachments', () => {
     assert.strictEqual(invalid.length, Object.keys(bad).length, 'once each');
     assert.ok(invalid.every((w) => w.id === id && typeof w.name === 'string'));
     assert.deepStrictEqual([...(await db.attachments.get(id, 'ok.txt')).bytes], [...bytesOf('fine')]);
+    // A register may name more bytes than a whole read holds: it is a register all the same — listed, its bytes
+    // asked after — and a whole read of it is refused by the length it says, before the store is asked.
+    await db.update(id, { [`${FIELD}/large`]: { digest: good.digest, type: 'x', length: MAX_BLOB_BYTES + 1 } });
+    assert.deepStrictEqual(
+      (await db.attachments.list(id)).map((a) => a.name),
+      ['large', 'ok.txt'],
+    );
+    assert.strictEqual(await db.attachments.has(id, 'large'), true);
+    await assert.rejects(() => db.attachments.get(id, 'large'), {
+      name: 'DataError',
+      code: 'ALX_ERR_BLOB_TOO_LARGE',
+      details: { length: MAX_BLOB_BYTES + 1, max: MAX_BLOB_BYTES },
+    });
+    await db.attachments.remove(id, 'large');
     // Every engine's store refuses a key that is no digest before the medium sees it (the engine suites hold each);
     // here the files engine over the spy: a traversal reaches no read, no exists.
     const store = db[DB].blobs;
@@ -293,7 +308,7 @@ describe('Attachments', () => {
       reason: 'length',
     });
     assert.strictEqual((await zipped.attachments.get(zid, 'zeros.bin')).bytes.length, big.length);
-    // Fetched once: the dialer's fetchBlob keeps the bytes, the plugin does not put them again; a store that refuses
+    // Fetched once: the dialer's fetchBytes keeps the bytes, the plugin does not put them again; a store that refuses
     // them is a warning, the bytes answered all the same.
     const inner = syncom.memoryEngine();
     const puts = [];
@@ -336,7 +351,7 @@ describe('Attachments', () => {
     const second = await a.attachments.put(rid, 'two.bin', new Uint8Array(3000).fill(2));
     await settle([a, b]);
     assert.strictEqual((await b.attachments.get(rid, 'one.bin')).bytes.length, 3000);
-    assert.deepStrictEqual(puts, [first.digest], 'kept once, by fetchBlob');
+    assert.deepStrictEqual(puts, [first.digest], 'kept once, by fetchBytes');
     assert.strictEqual(await b.attachments.has(rid, 'one.bin'), true);
     refuse = true;
     const got = await b.attachments.get(rid, 'two.bin');
@@ -426,7 +441,9 @@ describe('Attachments', () => {
     const any = new MemoryLink(a.sync.unit({ access: 'public', allow: { blob: 'any' } }));
     await any.call('syncom/hello', { node: 'probe-3', version: 1 });
     assert.strictEqual((await any.call('syncom/blob', { digest: entry.digest })).size, 5000);
-    // A peer answering the wrong bytes under the digest is not believed.
+    // A peer answering the wrong bytes under the digest is not believed. A blob is never written over: what a
+    // digest holds is taken away before other bytes are laid under it.
+    await a[DB].blobs.remove(entry.digest);
     await a[DB].blobs.put(entry.digest, new Uint8Array([1, 2, 3]));
     const warnings = [];
     const quiet = await createStorage(t2, 'D', {
@@ -531,10 +548,16 @@ describe('Attachments', () => {
     assert.strictEqual(failed.retry, false, 'a refusal is final');
   });
 
-  // What a node still has to upload, as the root kv holds it (src/sync/uploads.js).
+  // What a node still has to upload, as the `uploads` namespace holds it (src/sync/blobs/uploads.js: a key an
+  // entry): by node, each `[digest, id, name]`, in the order noted.
   const queued = async (db) => {
-    const text = await db[DB].kv.get('', 'uploads.json');
-    return text === null ? null : JSON.parse(text);
+    const keys = await db[DB].kv.list('uploads');
+    const rows = [];
+    for (const key of keys) rows.push({ key, ...JSON.parse(await db[DB].kv.get('uploads', key)) });
+    rows.sort((a, b) => a.at - b.at);
+    const nodes = {};
+    for (const row of rows) (nodes[row.url] ??= []).push([row.key.slice(0, 64), row.id, row.name]);
+    return { v: 1, nodes };
   };
 
   it('should keep what waits to go up across a restart: a dialer closed before its bytes went up uploads them at the next hello, with no new write', async (t2) => {
@@ -586,7 +609,7 @@ describe('Attachments', () => {
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false);
   });
 
-  it('should not ask again after a restart for an upload refused for good; one whose record names it no more is refused once (404) and gone; the queue keeps 1024 entries a node, the oldest let go, and a node removed takes its entries', async (t2) => {
+  it('should not ask again after a restart for an upload refused for good; one whose record names it no more is refused once (404) and gone; the queue keeps every entry, the oldest first, and a node removed takes its entries', async (t2) => {
     const { MemoryLink } = require('./utils/memory-link.js');
     const strict = await createStorage(t2, 'S');
     const unit = strict.sync.unit({ access: 'public', limits: { bytesPerBlob: 10 } });
@@ -629,6 +652,8 @@ describe('Attachments', () => {
     unnamed.sync.on('error', (error) => told.push(error));
     await unnamed.sync.start();
     await unnamed.sync.awaitInitialReplication();
+    await waitUntil(() => told.length > 0);
+    await unnamed.sync.awaitInSync();
     assert.strictEqual(told.length, 1);
     assert.deepStrictEqual(
       [told[0].code, told[0].cause.code, told[0].cause.reason, told[0].retry, told[0].attachment],
@@ -641,8 +666,9 @@ describe('Attachments', () => {
     );
     await waitUntil(async () => (await queued(unnamed)).nodes['mem://S'] === undefined);
     await unnamed.close();
-    // The bound: 1030 registers whose bytes this node lacks (written by hand, as a relay holds them) leave the
-    // newest 1024 waiting — in memory and on disk — and nothing is asked of the host for them.
+    // No bound: 1500 registers whose bytes this node lacks (written by hand, as a relay holds them) all wait — in
+    // memory and on disk, the oldest first — and nothing is asked of the host for them. (Past 1024 the oldest was
+    // let go without a word once, and its bytes never went up.)
     const digestOf = (n) => n.toString(16).padStart(64, '0');
     const relay = await open();
     await relay.sync.start();
@@ -650,19 +676,20 @@ describe('Attachments', () => {
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false, 'nor after another restart');
     const many = await relay.insert({ title: 'many' });
     const delta = {};
-    for (let i = 0; i < 1030; i++) delta[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
+    for (let i = 0; i < 1500; i++) delta[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
     await relay.update(many, delta);
     await relay.sync.awaitInSync();
-    await waitUntil(async () => (await queued(relay))?.nodes['mem://S']?.length === 1024);
+    await waitUntil(async () => (await queued(relay))?.nodes['mem://S']?.length === 1500);
     const kept = (await queued(relay)).nodes['mem://S'];
-    assert.deepStrictEqual(kept[0], [digestOf(6), many, 'f6'], 'the six oldest were let go');
-    assert.deepStrictEqual(kept[1023], [digestOf(1029), many, 'f1029']);
+    assert.deepStrictEqual(kept[0], [digestOf(0), many, 'f0'], 'the oldest is kept, and is the first');
+    assert.deepStrictEqual(kept[1499], [digestOf(1499), many, 'f1499']);
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false, 'bytes this node lacks are not offered');
     await relay.close();
     const third = await open();
     await third.sync.start();
     await third.sync.awaitInitialReplication();
-    assert.strictEqual((await queued(third)).nodes['mem://S'].length, 1024, 'the bound holds across a restart');
+    const reread = (await queued(third)).nodes['mem://S'];
+    assert.deepStrictEqual([reread.length, reread[0][2], reread[1499][2]], [1500, 'f0', 'f1499'], 'across a restart');
     assert.strictEqual(dial.calls.includes('syncom/blobPut'), false);
     // The bytes of one of them come by another way (a local put of the same bytes): named again, it is looked
     // at again and goes up.
@@ -679,8 +706,68 @@ describe('Attachments', () => {
     await waitUntil(async () => (await queued(third)).nodes['mem://S'] === undefined);
   });
 
-  it('should say so of an uploads.json that does not read and read it as none, leaving out a row that is none; a save that fails is logged and fails neither the push nor the upload', async (t2) => {
+  it('should send up every attachment made offline, however many, at one small write of the queue an entry', async (t2) => {
     const { MemoryLink } = require('./utils/memory-link.js');
+    const host = await createStorage(t2, 'H');
+    const unit = host.sync.unit({ access: 'public' });
+    // An engine that counts what the queue writes: the `uploads` namespace, a key an entry.
+    const plain = syncom.memoryEngine();
+    const written = { puts: 0, removes: 0, bytes: 0, largest: 0 };
+    const counting = Object.freeze({
+      name: 'counting',
+      capabilities: plain.capabilities,
+      open: async (path, options) => {
+        const db = await plain.open(path, options);
+        const put = (ns, key, value, hints) => {
+          if (ns === 'uploads') {
+            written.puts++;
+            written.bytes += value.length;
+            written.largest = Math.max(written.largest, value.length);
+          }
+          return db.kv.put(ns, key, value, hints);
+        };
+        const remove = (ns, key) => {
+          if (ns === 'uploads') written.removes++;
+          return db.kv.remove(ns, key);
+        };
+        return Object.freeze({ ...db, kv: { ...db.kv, put, remove } });
+      },
+      remove: (path) => plain.remove(path),
+    });
+    const told = [];
+    const dialer = await createStorage(t2, 'D', {
+      engine: counting,
+      sync: { connect: () => new MemoryLink(unit), autoStart: false },
+    });
+    dialer.sync.on('error', (error) => told.push(error.code));
+    await dialer.sync.addNode({ url: 'mem://H' });
+    // Three thousand attachments made before the node ever dialed: past 1024 the oldest was let go without a word
+    // once — 1976 of these never reached the host, with nothing pending and nothing said.
+    const COUNT = 3000;
+    const id = await dialer.insert({ title: 'made offline' });
+    const delta = {};
+    for (let i = 0; i < COUNT; i++) {
+      const bytes = bytesOf(`attachment ${i}`);
+      const digest = await hashBytes(bytes);
+      await dialer[DB].blobs.put(digest, bytes);
+      delta[`${FIELD}/f${i}`] = { digest, type: 'text/plain', length: bytes.length };
+    }
+    await dialer.update(id, delta);
+    await dialer.sync.start();
+    await waitUntil(async () => (await host[DB].blobs.list()).length === COUNT, { timeout: 60_000 });
+    await waitUntil(async () => (await dialer[DB].kv.list('uploads')).length === 0, { timeout: 60_000 });
+    assert.deepStrictEqual(told, []);
+    assert.strictEqual(await host.attachments.has(id, 'f0'), true, 'the oldest among them');
+    // One write an entry when it is noted and one removal when it went — never the whole queue again: the bytes
+    // written grow with the entries, where one file of them all cost 53.6 MiB for a thousand.
+    assert.deepStrictEqual([written.puts, written.removes], [COUNT, COUNT]);
+    assert.ok(written.largest < 300, `${written.largest} bytes an entry`);
+    assert.ok(written.bytes < COUNT * 300, `${written.bytes} bytes for ${COUNT} entries`);
+  });
+
+  it('should say so of an entry of the queue that does not read and pass it, taking up the ones that do; a write that fails is logged and fails neither the push nor the upload', async (t2) => {
+    const { MemoryLink } = require('./utils/memory-link.js');
+    const { hashText } = require('../src/crypto/digest.js');
     const host = await createStorage(t2, 'H');
     const unit = host.sync.unit({ access: 'public' });
     const warnings = [];
@@ -699,44 +786,56 @@ describe('Attachments', () => {
     await first.sync.awaitInSync();
     await first[DB].blobs.put(digest, bytes);
     await first.close();
-    // The file as a hand or another build could leave it: one row that is one, the rest none.
+    // The namespace as a hand or another build could leave it: one entry that is one, the rest none — a text that
+    // does not read, another version, a row with a field that is none, a row under another node's key, a node that
+    // is registered no more.
     const raw = await engine.open(`${t2.name}/A`, { logger });
-    const write = (value) => raw.kv.put('', 'uploads.json', typeof value === 'string' ? value : JSON.stringify(value));
-    const rows = [[digest, id, 'f'], ['no digest', id, 'f'], 'no row', ['a'.repeat(64), 7, 'f'], [digest, id]];
-    await write({ v: 1, nodes: { 'mem://H': rows, 'mem://gone': [[digest, id, 'f']], 'mem://bad': 'no list' } });
+    const keyOf = (url, of) => `${of}.${hashText(url).slice(0, 20).toLowerCase()}`;
+    const row = (url, fields = {}) => JSON.stringify({ v: 1, url, id, name: 'f', at: 1, ...fields });
+    const stray = 'b'.repeat(64);
+    await raw.kv.put('uploads', keyOf('mem://H', digest), row('mem://H'));
+    await raw.kv.put('uploads', keyOf('mem://H', 'c'.repeat(64)), '{nope');
+    await raw.kv.put('uploads', keyOf('mem://H', 'd'.repeat(64)), row('mem://H', { v: 2 }));
+    await raw.kv.put('uploads', keyOf('mem://H', 'e'.repeat(64)), row('mem://H', { id: 7 }));
+    await raw.kv.put('uploads', keyOf('mem://H', 'f'.repeat(64)), row('mem://H', { at: 0 }));
+    await raw.kv.put('uploads', keyOf('mem://elsewhere', stray), row('mem://H'));
+    await raw.kv.put('uploads', keyOf('mem://gone', stray), row('mem://gone'));
+    await raw.close();
+    warnings.length = 0;
     const second = await createStorage(t2, 'A', { sync, logger });
     await second.sync.start();
     await waitUntil(() => host[DB].blobs.has(digest));
     assert.deepStrictEqual(
       dial.calls.filter((method) => method === 'syncom/blobPut'),
       ['syncom/blobPut', 'syncom/blobPut'],
-      'the one row that is one went up',
+      'the one entry that is one went up',
     );
-    await waitUntil(async () => (await queued(second)).nodes['mem://H'] === undefined);
-    assert.deepStrictEqual(await queued(second), { v: 1, nodes: {} }, 'a node that is not registered keeps none');
+    // Said, each by its key: what does not parse, and a row that is none. Another version is another build's.
+    const unreadable = warnings.filter((event) => event.event === 'sync.uploads.unreadable').map((event) => event.key);
+    assert.deepStrictEqual(
+      unreadable.sort(),
+      [
+        keyOf('mem://H', 'c'.repeat(64)),
+        keyOf('mem://H', 'e'.repeat(64)),
+        keyOf('mem://H', 'f'.repeat(64)),
+        keyOf('mem://elsewhere', stray),
+      ].sort(),
+    );
+    // What went up is gone from the disk, and so is the entry of a node that is registered no more; what did not
+    // read is left where it is.
+    await waitUntil(async () => (await second[DB].kv.list('uploads')).length === 5);
+    assert.strictEqual(await second[DB].kv.has('uploads', keyOf('mem://H', digest)), false);
+    assert.strictEqual(await second[DB].kv.has('uploads', keyOf('mem://gone', stray)), false);
     await second.close();
-    // A text that does not read, another version, no nodes: said where it does not parse, read as none.
-    for (const value of ['{nope', { v: 2, nodes: { 'mem://H': [[digest, id, 'f']] } }, { v: 1, nodes: [] }, 'null']) {
-      await write(value);
-      warnings.length = 0;
-      const opened = await createStorage(t2, 'A', { sync, logger });
-      const unreadable = warnings.filter((event) => event.event === 'sync.uploads.unreadable').length;
-      assert.strictEqual(unreadable, value === '{nope' ? 1 : 0);
-      await opened.sync.start();
-      await opened.sync.awaitInitialReplication();
-      assert.strictEqual(dial.calls.includes('syncom/blobPut'), false, 'nothing waits');
-      await opened.close();
-    }
-    await raw.close();
     // A medium that refuses the file: logged, and the push and the upload go on without it.
     const plain = syncom.memoryEngine();
     const refusing = Object.freeze({
-      name: 'no-uploads-file',
+      name: 'no-uploads',
       capabilities: plain.capabilities,
       open: async (path, options) => {
         const db = await plain.open(path, options);
         const put = (ns, key, value, hints) =>
-          key === 'uploads.json' ? Promise.reject(new Error('disk full')) : db.kv.put(ns, key, value, hints);
+          ns === 'uploads' ? Promise.reject(new Error('disk full')) : db.kv.put(ns, key, value, hints);
         return Object.freeze({ ...db, kv: { ...db.kv, put } });
       },
       remove: (path) => plain.remove(path),
@@ -812,7 +911,7 @@ describe('Attachments', () => {
     // follower (the inbox), it sends them on.
     await waitUntil(() => u.attachments.has(id, 'photo.bin'));
     // The follower wrote them where the writer holds the record that names them: a sweep takes nothing.
-    assert.deepStrictEqual(await w.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0 });
+    assert.deepStrictEqual(await w.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0, sessions: 0 });
     assert.strictEqual(await f[DB].blobs.has(entry.digest), true);
 
     // The writer's consumer stopped: a page the follower forwarded stays in the inbox, the record names nothing
@@ -840,7 +939,7 @@ describe('Attachments', () => {
       ops: packOps([op(1, 'p1', { [`${FIELD}/f`]: r1 }), op(2, 'p2', { [`${FIELD}/f`]: r2 })]),
     });
     assert.strictEqual(pushed.forwarded, true);
-    const named = { digest: r1.digest, id: 'p1', name: 'f' };
+    const named = { digest: r1.digest, id: 'p1', name: 'f', size: held.length };
     const notYet = { code: 425, reason: 'NOT_YET' };
     await assert.rejects(probe.call('syncom/blobPut', named), notYet);
     await assert.rejects(probe.call('syncom/blobPut', { ...named, base64: toBase64(held) }), notYet);
@@ -858,26 +957,36 @@ describe('Attachments', () => {
     const now = Date.now;
     Date.now = () => now() + 31_000;
     try {
-      await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f' }), unnamed);
+      await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f', size: 1 }), unnamed);
       // The next page the follower forwards (an op that names nothing) lets go of every node whose registers lapsed.
       const inc = { origin: 'other', seq: 1, ts: now(), type: 'inc', id: 'p1', key: 'n', value: 1 };
       assert.strictEqual((await other.call('syncom/push', { ops: packOps([inc]) })).forwarded, true);
     } finally {
       Date.now = now;
     }
-    await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f' }), unnamed);
+    await assert.rejects(probe.call('syncom/blobPut', { digest: r2.digest, id: 'p2', name: 'f', size: 1 }), unnamed);
     await assert.rejects(probe.call('syncom/blobPut', named), unnamed);
-    // And bounded: of 1030 registers one node pushed in a page, the follower waits for the newest 1024.
+    // And bounded: of 1030 registers one node pushed in a page, the follower remembers the newest 1024 — and what it
+    // let go it FORGOT, never refused. A dialer's queue has no bound, so it asks for the six too: "not named" is
+    // final there, and the bytes of a register the writer was about to land would never go up. Every miss of that
+    // node is "not yet" for as long as what was forgotten may be on its way; another node's is the one 404 still.
     const bulk = new MemoryLink(units.get('F'));
     await bulk.call('syncom/hello', { node: 'bulk', version: 1 });
     const digestOf = (n) => n.toString(16).padStart(64, '0');
     const many = {};
     for (let i = 0; i < 1030; i++) many[`${FIELD}/f${i}`] = { digest: digestOf(i), type: 'x/y', length: 1 };
     await bulk.call('syncom/push', { ops: packOps([{ ...op(1, 'p3', many), origin: 'bulk' }]) });
-    const one = (n) => bulk.call('syncom/blobPut', { digest: digestOf(n), id: 'p3', name: `f${n}` });
-    await assert.rejects(one(5), unnamed);
+    const one = (n) => bulk.call('syncom/blobPut', { digest: digestOf(n), id: 'p3', name: `f${n}`, size: 1 });
+    await assert.rejects(one(5), notYet, 'forgotten, not refused');
     await assert.rejects(one(6), notYet);
     await assert.rejects(one(1029), notYet);
+    await assert.rejects(other.call('syncom/blobPut', { digest: digestOf(5), id: 'p3', name: 'f5', size: 1 }), unnamed);
+    Date.now = () => now() + 31_000;
+    try {
+      await assert.rejects(one(5), unnamed, 'past its time, a register the writer did not land is not named');
+    } finally {
+      Date.now = now;
+    }
     // A, behind the same follower: its upload waits without a word, and goes up once the writer is back — at the
     // lull of the feed after its own ops passed, with no new write.
     const calls = (method) => link.calls.filter((called) => called === method).length;
@@ -908,7 +1017,9 @@ describe('Attachments', () => {
     await log.append('syncom.inbox', JSON.stringify({ v: 1, node: 'x', landed: ['no digest', 7] }), {
       headers: { by: 'a hand' },
     });
-    log.fail('syncom.inbox');
+    // Down for every try (three): said. Down for one alone, the writer is told at the second — a hiccup of the log
+    // is no bytes left untold.
+    log.fail('syncom.inbox', 3);
     assert.deepStrictEqual(await probe.call('syncom/blobPut', { ...named, base64: toBase64(held) }), {
       digest: r1.digest,
       have: true,
@@ -937,9 +1048,21 @@ describe('Attachments', () => {
     };
     const put = await open(['A']);
     // A probe: not held — and this link carries no stream, so the bytes would come as base64.
-    assert.deepStrictEqual(await put({ digest, id, name: 'f' }), { digest, have: false, stream: false });
-    await assert.rejects(put({ digest: 'xyz', id, name: 'f' }), { code: 400, reason: 'BAD_DIGEST' });
+    const size = bytes.length;
+    assert.deepStrictEqual(await put({ digest, id, name: 'f', size }), { digest, have: false, stream: false });
+    await assert.rejects(put({ digest: 'xyz', id, name: 'f', size }), { code: 400, reason: 'BAD_DIGEST' });
     await assert.rejects(put({ digest, id, name: 'f', base64: 7 }), { code: 400, reason: 'BAD_BLOB' });
+    // A probe says the size of what would come where the dialer's store tells one without the bytes, so a host
+    // refuses by it before a byte crosses. One that says none is a probe all the same — a store that keeps a blob
+    // whole would read it whole to say — and one that says what is no size is no probe.
+    assert.deepStrictEqual(await put({ digest, id, name: 'f' }), { digest, have: false, stream: false });
+    for (const none of [-1, 1.5, '9', null]) {
+      await assert.rejects(put({ digest, id, name: 'f', size: none }), { code: 400, reason: 'BAD_BLOB' });
+    }
+    await assert.rejects(put({ digest, id, name: 'f', size, base64: toBase64(bytes).slice(0, 4), stream: 's1' }), {
+      code: 400,
+      reason: 'BAD_BLOB',
+    });
     // The digest under another name, another digest, no record: one answer, nothing told.
     await assert.rejects(put({ digest, id, name: 'g', base64: toBase64(bytes) }), {
       code: 404,
@@ -968,6 +1091,18 @@ describe('Attachments', () => {
       code: 413,
       reason: 'BYTES_PER_BLOB',
     });
+    // By the size a probe says, before any byte: the unit's own limit, and without one 64 MiB.
+    await assert.rejects(small({ digest, id, name: 'f', size: 5 }), { code: 413, reason: 'BYTES_PER_BLOB' });
+    assert.deepStrictEqual(await small({ digest, id, name: 'f', size: 4 }), { digest, have: false, stream: false });
+    await assert.rejects(put({ digest, id, name: 'f', size: MAX_BLOB_BYTES + 1 }), {
+      code: 413,
+      reason: 'BLOB_TOO_LARGE',
+    });
+    assert.deepStrictEqual(await put({ digest, id, name: 'f', size: MAX_BLOB_BYTES }), {
+      digest,
+      have: false,
+      stream: false,
+    });
     assert.throws(() => host.sync.unit({ limits: { bytesPerBlob: 0 } }), { name: 'ArgumentError' });
     // A unit that takes no pushes takes no bytes.
     const mirror = await open(['A'], { allow: { push: false } });
@@ -979,7 +1114,7 @@ describe('Attachments', () => {
     // Taken: kept, and a probe after says so.
     assert.deepStrictEqual(await put({ digest, id, name: 'f', base64: toBase64(bytes) }), { digest, have: true });
     same(await host[DB].blobs.get(digest), bytes);
-    assert.deepStrictEqual(await put({ digest, id, name: 'f' }), { digest, have: true });
+    assert.deepStrictEqual(await put({ digest, id, name: 'f', size }), { digest, have: true });
     // Before hello there is no peer to take bytes from.
     const stranger = new MemoryLink(host.sync.unit({ access: 'public' }));
     await assert.rejects(stranger.call('syncom/blobPut', { digest, id, name: 'f' }), { code: 428 });
@@ -1094,14 +1229,26 @@ describe('Attachments', () => {
     const named = { id: held, name: 'kept.bin' };
     for (const size of [kept.length + 1, kept.length - 1, 'many', -1]) {
       answer = (page) => ({ ...page, size });
-      await assert.rejects(reader.sync.fetchBlob(kept.digest, named), (error) => {
-        assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
-        assert.strictEqual(error.cause.code, 'ALX_ERR_BAD_PAGE', String(size));
-        return true;
-      });
+      // A size that is none is no answer; a size that is not the stream's is bytes that are not what was said.
+      const isSize = Number.isSafeInteger(size) && size >= 0;
+      for (const fetch of ['fetchBytes', 'fetchBlob']) {
+        await assert.rejects(reader.sync[fetch](kept.digest, named), (error) => {
+          assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
+          // Neither is a blob nobody holds: the one peer asked failed, and the error says how.
+          assert.strictEqual(
+            error.cause.code,
+            isSize ? 'ALX_ERR_BLOB_MISMATCH' : 'ALX_ERR_BAD_PAGE',
+            `${fetch} ${size}`,
+          );
+          assert.deepStrictEqual([error.asked, error.failed, error.busy], [1, 1, 0], `${fetch} ${size}`);
+          return true;
+        });
+      }
+      assert.strictEqual(await reader[DB].blobs.has(kept.digest), false, 'nothing of it was kept');
     }
     answer = (page) => page;
-    assert.strictEqual((await reader.sync.fetchBlob(kept.digest, named)).length, 70_000);
+    assert.strictEqual((await reader.sync.fetchBytes(kept.digest, named)).length, 70_000);
+    assert.deepStrictEqual(await reader.sync.fetchBlob(kept.digest, named), { size: 70_000, via: 'mem://T' });
   });
 
   it('should read the pieces of syncom/blobPut over a stream to the size announced and no further; a stream missing, short, long, forged, unnamed or past the limit is refused and let go, its writer told', async (t2) => {
@@ -1128,7 +1275,11 @@ describe('Attachments', () => {
     const peer = await open(['A']);
     const size = bytes.length;
     const named = { digest, id, name: 'f' };
-    assert.deepStrictEqual(await peer.call('syncom/blobPut', named), { digest, have: false, stream: true }, 'a probe');
+    assert.deepStrictEqual(
+      await peer.call('syncom/blobPut', { ...named, size }),
+      { digest, have: false, stream: true },
+      'a probe',
+    );
     const bad = { code: 400, reason: 'BAD_BLOB' };
     // No such stream; a size that is none; the bytes both ways at once.
     await assert.rejects(peer.call('syncom/blobPut', { ...named, stream: 'nope', size }), bad);
@@ -1142,7 +1293,7 @@ describe('Attachments', () => {
     const mismatch = { code: 400, reason: 'BLOB_MISMATCH' };
     await assert.rejects(send(peer, { ...named, size }, [bytesOf('forged!!!')]), mismatch);
     await assert.rejects(send(peer, { ...named, size: 0 }, []), mismatch);
-    // No record of the peer's names it: refused before a byte is read, and the writer is told to stop (wrpc 2.1).
+    // No record of the peer's names it: refused before a byte is read, and the writer is told to stop (wrpc).
     const unnamed = send(peer, { ...named, name: 'g', size }, [], { end: false });
     await assert.rejects(unnamed, { code: 404, reason: 'NOT_NAMED' });
     assert.strictEqual(unnamed.stream.closed, true, 'the host let go of the stream');
@@ -1161,8 +1312,18 @@ describe('Attachments', () => {
     const pieces = [bytes.subarray(0, 4), bytes.subarray(4)];
     assert.deepStrictEqual(await send(peer, { ...named, size }, pieces), { digest, have: true });
     same(await host[DB].blobs.get(digest), bytes);
-    // Held already: answered before a byte is read.
-    assert.deepStrictEqual(await send(peer, { ...named, size }, [], { end: false }), { digest, have: true });
+    // Held already, and small: taken again — the same bytes under the same digest — with no ask of the store first
+    // (the probe before it was that ask).
+    assert.deepStrictEqual(await send(peer, { ...named, size }, pieces), { digest, have: true });
+    // Held already, and LARGE: answered before a byte is read, the stream let go of — a transfer worth not making.
+    const large = new Uint8Array(4 * 1024 * 1024 + 1).fill(7);
+    const largeDigest = await hashBytes(large);
+    await host.update(id, { [`${FIELD}/big`]: { digest: largeDigest, type: 'x/y', length: large.length } });
+    const big = { digest: largeDigest, id, name: 'big', size: large.length };
+    assert.deepStrictEqual(await send(peer, big, [large]), { digest: largeDigest, have: true });
+    const again = send(peer, big, [], { end: false });
+    assert.deepStrictEqual(await again, { digest: largeDigest, have: true });
+    assert.strictEqual(again.stream.closed, true, 'the host let go of the stream');
   });
 
   it('should make sweep() remove the blobs no live record and no tag names, keeping the rest and a put in flight; dryRun counts; a follower cannot sweep', async (t2) => {
@@ -1196,13 +1357,14 @@ describe('Attachments', () => {
     assert.strictEqual((await store.list()).length, 5);
     // A dry run counts: with the tags, the tag's copy keeps d.txt; without, it goes too.
     const dry = await db.attachments.sweep({ dryRun: true });
-    assert.deepStrictEqual(dry, { blobs: 5, marked: 2, removed: 3, pending: 0 });
+    assert.deepStrictEqual(dry, { blobs: 5, marked: 2, removed: 3, pending: 0, sessions: 0 });
     assert.strictEqual((await store.list()).length, 5, 'a dry run removes nothing');
     assert.deepStrictEqual(await db.attachments.sweep({ dryRun: true, tags: false }), {
       blobs: 5,
       marked: 1,
       removed: 4,
       pending: 0,
+      sessions: 0,
     });
     // A put in flight — its blob stored, its register held in the queue — is kept by the sweep that runs meanwhile.
     const heldId = await db.insert({ title: 'held' });
@@ -1226,7 +1388,7 @@ describe('Attachments', () => {
       gate = null;
     }
     await held;
-    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 3, marked: 3, removed: 0, pending: 0 });
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 3, marked: 3, removed: 0, pending: 0, sessions: 0 });
     assert.deepStrictEqual(
       [...(await db.attachments.get(kept, 'a.txt')).bytes],
       [...bytesOf('named by a live record')],
@@ -1254,8 +1416,244 @@ describe('Attachments', () => {
     await assert.rejects(() => sweep.sweep(), { code: 'ALX_ERR_CLOSED' });
   });
 
+  it('should remove a sweep’s blobs a batch at a time where the store removes many at once, and store anew the bytes of a put that begins under the batch', async (t2) => {
+    // A store whose keyspace removes many at once, each call noted and held at a gate.
+    const inner = memoryBlobs();
+    const batches = [];
+    const gate = { open: null, reached: null };
+    gate.opened = new Promise((resolve) => void (gate.open = resolve));
+    gate.waiting = new Promise((resolve) => void (gate.reached = resolve));
+    const store = {
+      name: 'batching',
+      remove: (path) => inner.remove(path),
+      async open(path) {
+        const blobs = await inner.open(path);
+        const removeMany = async (digests) => {
+          batches.push([...digests]);
+          gate.reached();
+          await gate.opened;
+          for (const digest of digests) await blobs.remove(digest);
+        };
+        // (Its single removal is never asked: a store that has the batch is swept by it.)
+        const remove = async () => assert.fail('a blob removed alone');
+        return { ...blobs, removeMany, remove };
+      },
+    };
+    const db = await syncom.createDatabase({
+      engine: blobsEngine(syncom.memoryEngine(), store),
+      path: 'batched',
+      logger: false,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t2.after(() => db.close().catch(() => {}));
+    const id = await db.insert({ title: 'kept' });
+    const kept = await db.attachments.put(id, 'kept.txt', bytesOf('named by a record'));
+    // Five blobs no record names, as the store lists them.
+    const loose = [];
+    for (const text of ['one', 'two', 'three', 'four', 'five']) {
+      loose.push(await hashBytes(bytesOf(text)));
+      await db[DB].blobs.put(loose.at(-1), bytesOf(text));
+    }
+    loose.sort();
+    const sweeping = db.attachments.sweep();
+    await gate.waiting;
+    // The batch is on its way. A put of bytes it is removing begins now: it waits for the batch, and stores them.
+    let isPut = false;
+    const putting = db.attachments.put(id, 'back.txt', bytesOf('two')).then((entry) => {
+      isPut = true;
+      return entry;
+    });
+    await new Promise((resolve) => void setTimeout(resolve, 20));
+    assert.strictEqual(isPut, false, 'not while its bytes are being removed');
+    gate.open();
+    const swept = await sweeping;
+    const back = await putting;
+    assert.deepStrictEqual(batches, [loose], 'one ask of the store for the five');
+    assert.deepStrictEqual([swept.blobs, swept.removed], [6, 5]);
+    assert.deepStrictEqual((await db[DB].blobs.list()).sort(), [kept.digest, back.digest].sort());
+    assert.deepStrictEqual([...(await db.attachments.get(id, 'back.txt')).bytes], [...bytesOf('two')]);
+    // A dry run counts the same way, and asks the store to remove nothing.
+    await db[DB].blobs.put(loose[0], bytesOf('again'));
+    batches.length = 0;
+    assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 1);
+    assert.deepStrictEqual(batches, []);
+  });
+
+  it('should say a sweep that failed halfway — what it had taken, and why — and every blob a sweep removes', async (t2) => {
+    // The memory engine, whose store fails to remove one blob of a test's choosing.
+    let failing = null;
+    const inner = syncom.memoryEngine();
+    const breaking = {
+      name: inner.name,
+      capabilities: inner.capabilities,
+      open: async (path, options) => {
+        const opened = await inner.open(path, options);
+        const remove = async (digest) => {
+          if (digest === failing) throw Object.assign(new Error('the store is down'), { code: 'EIO' });
+          return opened.blobs.remove(digest);
+        };
+        return { ...opened, blobs: { ...opened.blobs, remove } };
+      },
+      remove: (path) => inner.remove(path),
+    };
+    const lines = [];
+    const said = (level) => (event) => void lines.push([level, event]);
+    const logger = { debug: said('debug'), info: said('info'), warn: said('warn'), error: said('error') };
+    const db = await syncom.createDatabase({
+      engine: breaking,
+      path: 'falls',
+      logger,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t2.after(() => db.close().catch(() => {}));
+    // Three blobs no record names, in the order the store lists them.
+    const digests = [];
+    for (const text of ['one', 'two', 'three']) {
+      digests.push(await hashBytes(bytesOf(text)));
+      await db[DB].blobs.put(digests.at(-1), bytesOf(text));
+    }
+    digests.sort();
+    const of = (name) => lines.filter(([, event]) => event.event === name);
+    failing = digests[1];
+    lines.length = 0;
+    await assert.rejects(db.attachments.sweep(), { code: 'EIO' });
+    // One blob was gone by then, and the sweep said so — which, how many, and what stopped it — where it had
+    // removed blobs and said nothing.
+    assert.deepStrictEqual(
+      of('attachments.sweep.removed').map(([level, event]) => [level, event.digest]),
+      [['debug', digests[0]]],
+    );
+    assert.deepStrictEqual(
+      of('attachments.sweep.failed').map(([level, event]) => [level, event.removed, event.unpublished, event.err.code]),
+      [['warn', 1, 0, 'EIO']],
+    );
+    assert.deepStrictEqual(of('attachments.sweep'), [], 'no word that it ran');
+    assert.deepStrictEqual(await db[DB].blobs.list(), [digests[1], digests[2]]);
+    // The store holds again: the rest goes, each blob said.
+    failing = null;
+    lines.length = 0;
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 2, marked: 0, removed: 2, pending: 0, sessions: 0 });
+    assert.deepStrictEqual(
+      of('attachments.sweep.removed').map(([, event]) => event.digest),
+      [digests[1], digests[2]],
+    );
+    assert.deepStrictEqual([of('attachments.sweep').length, of('attachments.sweep.failed').length], [1, 0]);
+    // A dry run removes nothing, and says of no blob that it did.
+    await db[DB].blobs.put(digests[0], bytesOf('one'));
+    lines.length = 0;
+    assert.strictEqual((await db.attachments.sweep({ dryRun: true })).removed, 1);
+    assert.deepStrictEqual(of('attachments.sweep.removed'), []);
+  });
+
+  it('should keep the blob of a put that lands while a sweep runs: as the records are read, as the store is listed, as a blob of its digest is removed; a blob stored once the sweep began is no candidate', async (t2) => {
+    // The memory engine with three places a test may step in: the read of tags.json (the sweep reads it once every
+    // live record is marked), the store's list and the store's remove — each hook runs before the store's own call.
+    const hooks = { tags: null, list: null, remove: null };
+    const inner = syncom.memoryEngine();
+    const hooked = {
+      name: inner.name,
+      capabilities: inner.capabilities,
+      open: async (path, options) => {
+        const opened = await inner.open(path, options);
+        const kv = {
+          ...opened.kv,
+          get: async (ns, key) => {
+            if (key === 'tags.json' && hooks.tags !== null) await hooks.tags();
+            return opened.kv.get(ns, key);
+          },
+        };
+        const blobs = {
+          ...opened.blobs,
+          list: async () => {
+            if (hooks.list !== null) await hooks.list();
+            return opened.blobs.list();
+          },
+          remove: async (digest) => {
+            if (hooks.remove !== null) await hooks.remove(digest);
+            return opened.blobs.remove(digest);
+          },
+        };
+        return { ...opened, kv, blobs };
+      },
+      remove: (path) => inner.remove(path),
+    };
+    const db = await syncom.createDatabase({
+      engine: hooked,
+      path: 'racing',
+      logger: false,
+      defer: 0,
+      plugins: [attachments()],
+    });
+    t2.after(() => db.close().catch(() => {}));
+    const store = db[DB].blobs;
+    const id = await db.insert({ title: 'read by the sweep before the put' });
+    await db.attachments.put(id, 'a.txt', bytesOf('there from the start'));
+    // 1. A put that begins and lands once the sweep has read its record — of bytes the store held unnamed, so the
+    //    sweep listed them: no mark of the scan names the digest, and the put is in flight no more when its blob is
+    //    reached.
+    const early = bytesOf('unnamed as the sweep began, named while the records were read');
+    await store.put(await hashBytes(early), early);
+    let scanned = null;
+    hooks.tags = async () => {
+      hooks.tags = null;
+      scanned = await db.attachments.put(id, 'b.txt', early);
+    };
+    assert.strictEqual((await db.attachments.sweep()).removed, 0);
+    assert.ok(scanned !== null, 'the put ran inside the sweep');
+    assert.strictEqual(await store.has(scanned.digest), true);
+    same((await db.attachments.get(id, 'b.txt')).bytes, early);
+    // 2. The same as the store is listed.
+    let listed = null;
+    hooks.list = async () => {
+      hooks.list = null;
+      listed = await db.attachments.put(id, 'c.txt', bytesOf('landed while the store was listed'));
+    };
+    assert.strictEqual((await db.attachments.sweep()).removed, 0);
+    assert.ok(listed !== null);
+    assert.strictEqual(await store.has(listed.digest), true);
+    same((await db.attachments.get(id, 'c.txt')).bytes, bytesOf('landed while the store was listed'));
+    // 3. Bytes the store held unnamed, named again while the sweep removes that very blob: the put waits for the
+    //    removal and stores them anew.
+    const stray = bytesOf('unnamed, then named again');
+    const strayDigest = await hashBytes(stray);
+    await store.put(strayDigest, stray);
+    let renamed = null;
+    hooks.remove = async (digest) => {
+      if (digest !== strayDigest) return;
+      hooks.remove = null;
+      renamed = db.attachments.put(id, 'd.txt', stray);
+      await waitUntil(() => db.attachments.stats().pending > 0);
+    };
+    const swept = await db.attachments.sweep();
+    assert.strictEqual(swept.removed, 1, 'the stray went: nothing named it when the sweep looked');
+    assert.ok(renamed !== null);
+    assert.strictEqual((await renamed).digest, strayDigest);
+    assert.strictEqual(await store.has(strayDigest), true, 'and came back with the put that named it');
+    same((await db.attachments.get(id, 'd.txt')).bytes, stray);
+    // 4. Another instance's put — a follower of /shared stores the blob itself and forwards the register, so no put
+    //    of this instance marks it: stored once the sweep had listed the store, the blob is no candidate, though
+    //    its register lands on a record the sweep read already.
+    let forwarded = null;
+    hooks.tags = async () => {
+      hooks.tags = null;
+      // `store()` with the store named: what a follower does through its raw handle of the engine.
+      forwarded = await db.attachments.store('e.txt', bytesOf('stored by another instance'), { blobs: store });
+      await db.update(id, { [forwarded.field]: forwarded.entry });
+    };
+    assert.strictEqual((await db.attachments.sweep()).removed, 0);
+    assert.ok(forwarded !== null);
+    assert.strictEqual(await store.has(forwarded.entry.digest), true);
+    same((await db.attachments.get(id, 'e.txt')).bytes, bytesOf('stored by another instance'));
+    assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 5, marked: 5, removed: 0, pending: 0, sessions: 0 });
+  });
+
   it('should seal the bytes at rest at the blob’s place and read them back whole; copyEngine carries the blobs', async (t2) => {
     const inner = syncom.memoryEngine();
+    // A cipher of a test's: a text marked with its place, and bytes — a blob's key — behind 28 bytes of the SHA-256
+    // of the place, as long as the shipped cipher makes them (an iv and a tag).
+    const markOf = async (name) => Buffer.from(await hashBytes(bytesOf(name)), 'hex').subarray(0, 28);
     const cipher = {
       seal: async (name, text) => `sealed:${name}:${text}`,
       open: async (name, text) => {
@@ -1263,7 +1661,17 @@ describe('Attachments', () => {
         if (!text.startsWith(prefix)) throw new Error('not sealed here');
         return text.slice(prefix.length);
       },
+      sealBytes: async (name, bytes) => new Uint8Array(Buffer.concat([await markOf(name), bytes])),
+      openBytes: async (name, stored) => {
+        if (!(await markOf(name)).equals(Buffer.from(stored.subarray(0, 28)))) throw new Error('not sealed here');
+        return stored.slice(28);
+      },
     };
+    // A cipher of text alone seals no blob: refused when the engine is wrapped.
+    assert.throws(() => atRestEngine(inner, { seal: cipher.seal, open: cipher.open }), {
+      name: 'ArgumentError',
+      message: /sealBytes/,
+    });
     const sealed = atRestEngine(inner, cipher);
     const db = await syncom.createDatabase({
       engine: sealed,
@@ -1276,11 +1684,12 @@ describe('Attachments', () => {
     const id = await db.insert({ title: 'sealed' });
     const entry = await db.attachments.put(id, 'secret.txt', bytesOf('top secret'));
     same((await db.attachments.get(id, 'secret.txt')).bytes, bytesOf('top secret'));
-    // What the inner engine holds is the ciphertext's bytes, bound to the blob's place.
+    // What the inner engine holds is the blob sealed under a key of its own — a segment and its tag — and that key
+    // after it, sealed by the cipher at the blob's place and its length at rest.
     const raw = await (await inner.open('rest')).blobs.get(entry.digest);
-    const text = new TextDecoder().decode(raw);
-    assert.match(text, /^sealed:4:rest\/blobs\//);
-    assert.ok(!text.includes('top secret'));
+    assert.strictEqual(raw.length, 10 + 16 + 60);
+    assert.ok(!Buffer.from(raw).includes('top secret'));
+    assert.ok(Buffer.from(raw.subarray(26, 54)).equals(await markOf(`4:rest/blobs/${entry.digest}#86`)));
     // A copy to another engine carries the blobs as they are stored.
     await db.close();
     const target = syncom.memoryEngine();

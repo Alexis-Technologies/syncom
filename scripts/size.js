@@ -240,7 +240,12 @@ const ENTRIES = [
   // raised by measure.
   // 81.5 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
   // private fields, which a minifier keeps) (81.476 KB measured). 81.5, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.5 },
+  // 81.55 with a read-only database reading a blob in pieces: readonly.js hands on a keyspace's size and read and
+  // refuses its sessions (2026-12-12) (81.547 KB measured, 73 B of it). 81.55, raised by measure.
+  // 81.7 with a refused write of a whole field reverted to the paths the host holds under it: a touched field read
+  // with every path under it, the paths made again above the floor the revert lays at it (`#revert`; 2026-12-13)
+  // (81.663 KB measured, 116 B of it). 81.7, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.7 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -264,7 +269,16 @@ const ENTRIES = [
   // entry pays nothing for it.
   // 2 was the file store alone. The engine over object stores (src/idb/engine.js: seven stores, key ranges, one transaction per
   // write set, the log's rows, a BroadcastChannel; engines plan, E3). 6, raised by name.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 6 },
+  // 7.6 with the engine's blobs as heads and parts — an eighth store, `blobParts` — so that a blob passes the engine
+  // a part at a time (src/blobs/chunked.js with its sessions, ranges and collect, bounds.js; 2026-12-12) (7.568 KB
+  // measured, 1 632 B of it). 7.6, raised by measure.
+  // 7.8 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for a
+  // promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (7.766 KB measured, 200 B of it). 7.8, raised by measure.
+  // 7.9 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a host's
+  // `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (7.878 KB measured, 103 B
+  // of it). 7.9, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 7.9 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -282,7 +296,7 @@ const ENTRIES = [
     entry: 'src/engines/engines.js',
     platform: 'browser',
     // 10.1 with the blobs store proxied and copied (sync-parity plan, S4). 10.5, raised by name.
-    // 10.6 with the blobs' door (src/blobs.js) at the served store and a copy refused into a target without blobs
+    // 10.6 with the blobs' door (src/blobs/door.js) at the served store and a copy refused into a target without blobs
     // (ALX_ERR_BLOBS_UNSUPPORTED; review №7, E7.1/E7.3; 2026-11-07). 11, raised by name.
     // 11.0 (at the line) with the served store taking the seal's bytes past the cap (MAX_STORED_BYTES; review №7, E12;
     // 2026-11-07). 11.25, raised by name.
@@ -299,8 +313,66 @@ const ENTRIES = [
     // raised by measure.
     // 12.15 with the modules in order: the functions above the classes, the exports in the order of the file (the
     // alexiskills review, E12; 2026-11-28) (12.112 KB measured). 12.15, raised by measure.
-    budget: 12.15,
+    // 12.3 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine
+    // where both stream (copy.js `copyBlob`; 2026-12-12) (12.288 KB measured, 179 B of it). 12.3, raised by measure.
+    // 13.35 with every blob hashed as it is copied (crypto/hasher.browser.js: SHA-256 of bytes in pieces — Web
+    // Crypto hashes whole bytes alone), by the user's decision (2026-12-12) (13.305 KB measured, 1 039 B of it).
+    // 13.35, raised by measure.
+    // 13.4 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
+    // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2,
+    // SC-3; 2026-12-13) (13.354 KB measured, 6 B of it). 13.4, raised by measure.
+    // 13.45 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+    // review №8, P-5; 2026-12-13) (13.411 KB measured, 58 B of it). 13.45, raised by measure.
+    budget: 13.45,
   },
+  // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
+  // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
+  // 2026-12-12). A subpath of its own, not `/engines`: that row is at its line, and a wrapper is no port.
+  // 5.45 with the stream members: the door hands on a store's size, read, write and collect with its checks (stream.js,
+  // bounds.js: about 950 B), and the store in memory streams — heads and parts over chunked.js, which brings
+  // errors.js and random.js (about 1 850 B) (2026-12-12) (5.441 KB measured). 5.45, raised by measure.
+  // 5.55 with the door handing on a keyspace's `presign`, a digest checked before anything is signed for it
+  // (2026-12-12) (5.549 KB measured, 110 B of it). 5.55, raised by measure.
+  // 5.75 with the door of a keyspace's `publication`: every digest checked, the list the digests alone (2026-12-12)
+  // (5.740 KB measured, 196 B of it). 5.75, raised by measure.
+  // 5.8 with `letGo` beside the stream members (code review №8, R-1; 2026-12-13) (5.789 KB measured, 43 B of it).
+  // 5.8, raised by measure.
+  // 5.95 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for a
+  // promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (5.911 KB measured, 125 B of it). 5.95, raised by measure.
+  // 6.65 with what a published copy says decided at the door and its variant in the copy's name, a register one check
+  // for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8, S-4;
+  // 2026-12-13) (6.610 KB measured, 716 B of it). 6.65, raised by measure.
+  // 6.7 with the one check of a link's seconds (`isSeconds` of response.js), a week this node's bound only where it
+  // signs (code review №8, M-9; 2026-12-13) (6.652 KB measured, 43 B of it). 6.7, raised by measure.
+  // 6.8 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it serves,
+  // a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code review
+  // №8, R-9; 2026-12-13) (6.773 KB measured, 117 B of it). 6.8, raised by measure.
+  // 6.9 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects in
+  // the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13) (6.876
+  // KB measured, 102 B of it). 6.9, raised by measure.
+  // 7.0 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a host's
+  // `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (6.979 KB measured, 106 B
+  // of it). 7.0, raised by measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.0 },
+  // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
+  // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
+  // HTTP of its own: the client's.
+  // 5.8 with the stream members: a write session as a multipart upload (session.js: the part's buffer, the parts on
+  // their way, the commit by one PutObject or by Complete and a copy; about 1.2 KB with random.js), a ranged read
+  // whose body is let go of, `collect`, the uploads listed and aborted, six more commands (2026-12-12) (5.764 KB
+  // measured, 2 578 B of it). 5.8, raised by measure.
+  // 6.7 with `presign` (presign.js: a PUT signed with the blob's length and SHA-256 as headers, the headers the
+  // uploader must send read off the command, a GET, a check of what was uploaded; 2026-12-12) (6.654 KB measured,
+  // 912 B of it). 6.7, raised by measure.
+  // 7.8 with published copies: `publicUrl` and its three options held to what they are, the keyspace's
+  // `publication` (publication.js: the copy with its metadata replaced, its URL, what is remembered of it, its
+  // removal with its blob and its path) and the rule of what a browser may show (blobs/response.js) (2026-12-12)
+  // (7.771 KB measured, 1 162 B of it). 7.8, raised by measure.
+  // 8.0 with what a presign check found remembered for five minutes and forgotten with the blob, `fresh` for a host's
+  // check of a peer's word; and the batch removal of the task before it, which stayed 10 B inside the budget (code
+  // review №8, P-4, SC-6; 2026-12-13) (7.958 KB measured, 172 B of it). 8.0, raised by measure.
+  { label: 's3 — browser (@alexify/syncom/s3)', entry: 'src/s3/s3.js', platform: 'browser', budget: 8.0 },
   // The trigram text index behind `$text`: platform-neutral, off the main
   // entry so a node that never searches pays nothing for it.
   { label: 'search — browser (@alexify/syncom/search)', entry: 'src/search/search.js', platform: 'browser', budget: 2 },
@@ -537,7 +609,7 @@ const ENTRIES = [
   // name.
   // 178.0 with the hosting side split into hosting.js, rules.js and reads.js (review №7, E11.1; 2026-11-07). 178.5, raised
   // by name.
-  // 174.2 with the blobs' door (src/blobs.js) at every store, the engines' estimate(), isQuotaError's walk of the cause
+  // 174.2 with the blobs' door (src/blobs/door.js) at every store, the engines' estimate(), isQuotaError's walk of the cause
   // (review №7, E7.1–E7.3; 2026-11-07). 174.5, raised by name.
   // 174.8 with the at-rest blobs as bytes, the copy's mark and the moved source's fence (review №7, E7.4; 2026-11-07).
   // 175, raised by name.
@@ -551,7 +623,7 @@ const ENTRIES = [
   // 182.7 with a blob's bytes crossing as a stream in pieces (src/sync/chunks.js, blobPut's stream; 2026-11-15).
   // 182.9, raised by name. 182.6 with the pieces and the stop wrpc 2.1's own (writeAll, a reader's terminate;
   // 2026-11-16).
-  // 183.1 (over by bytes) with the uploads that wait kept on disk (src/sync/uploads.js; 2026-11-16). 183.2, raised
+  // 183.1 (over by bytes) with the uploads that wait kept on disk (src/sync/blobs/uploads.js; 2026-11-16). 183.2, raised
   // by name. 183.6 with a follower hub taking a peer's upload (blobPut's "not yet", the hub's memory of what it
   // forwarded, the inbox's `landed` entry; 2026-11-16), over by bytes. 183.7, raised by name.
   // 184.4 with a migration that writes what the lens changed and nothing else — the `version` op, the version a
@@ -588,7 +660,120 @@ const ENTRIES = [
   // private fields, which a minifier keeps) (189.633 KB measured). 189.65, raised by measure.
   // 189.7 with `peers()` telling `bootstrapping`, what `settle()` waits out (a CI fix, 2026-11-29) (189.650 KB
   // measured, a byte past 189.65). 189.7, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 189.7 },
+  // 189.9 with atRest over a blobs store of its own and rotateAtRest's `wrap`, which the encryption block carries
+  // (2026-12-12) (189.897 KB measured, 253 B of it). 189.9, raised by measure.
+  // 191.35 with the memory engine's blobs as heads and parts: a blob passes it in pieces (src/blobs/chunked.js with
+  // its sessions, ranges and collect, bounds.js, random.js; 2026-12-12) (191.348 KB measured, 1 485 B of it). 191.35,
+  // raised by measure.
+  // 191.45 with a read-only database reading a blob in pieces (readonly.js; 2026-12-12) (191.418 KB measured, 72 B of
+  // it). 191.45, raised by measure.
+  // 193.55 with an upload held whole by neither end, which the sync block carries (2026-12-12) (193.541 KB measured,
+  // 2 174 B of it). 193.55, raised by measure.
+  // 194.05 with a download held whole by neither end, which the sync block carries (2026-12-12) (194.042 KB
+  // measured, 513 B of it). 194.05, raised by measure.
+  // 194.3 with the bytes going up on a chain of their own and the `transfer` event (2026-12-12) (194.281 KB
+  // measured, 245 B of it). 194.3, raised by measure.
+  // 194.5 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
+  // both stream (engines/copy.js `copyBlob`; 2026-12-12) (194.461 KB measured, 165 B of it; 194.300 before, with
+  // `keep`'s `before`). 194.5, raised by measure.
+  // 195.75 with a blob sealed at rest in segments, which the encryption block carries (2026-12-12) (195.715 KB
+  // measured, 1 284 B of it). 195.75, raised by measure.
+  // 197.65 with a download by a URL the host signed, which the sync block carries (2026-12-12) (197.605 KB
+  // measured, 1 936 B of it). 197.65, raised by measure.
+  // 198.15 with an upload by a URL the host signed, which the sync block carries (2026-12-12) (198.138 KB
+  // measured, 545 B of it). 198.15, raised by measure.
+  // 199 with a link for a reader, which the sync block carries (2026-12-12) (198.966 KB measured, 848 B of it).
+  // 199, raised by measure.
+  // 199.3 with public attachments on a host, which the sync block carries (2026-12-12) (199.287 KB measured, 329 B
+  // of it). 199.3, raised by measure.
+  // 199.45 with every blob hashed as it is copied — the hasher was here already, the copy's own share (2026-12-12)
+  // (199.446 KB measured, 163 B of it). 199.45, raised by measure.
+  // 199.6 with a refused write of a whole field reverted to the paths under it, which the core carries
+  // (2026-12-13) (199.571 KB measured, 128 B of it). 199.6, raised by measure.
+  // 200 with a blob's transfers in a zone of their own — src/sync/blobs/: the dialing side a class the manager
+  // lends its peers to, the host's two procedures a module, each with its own requires (2026-12-13) (199.985 KB
+  // measured, 424 B of it: a move, no behaviour). 200, raised by measure.
+  // 200.55 with a store's readings let go of on every way out — the probe by the size, a reading opened only for
+  // bytes that go, `letGo`, one iterator a source of chunks (code review №8, R-1; 2026-12-13) (200.522 KB measured,
+  // 544 B of it, the sync block's). 200.55, raised by measure.
+  // 200.65 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for
+  // a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (200.626 KB measured, 106 B of it). 200.65, raised by
+  // measure.
+  // 200.85 with an upload's report checked against the store only for a URL the session was signed, one check a
+  // digest at a time (`state.signed`, `host.verifying`, `reported` in blobs/host.js; code review №8, S-1; 2026-12-13)
+  // (200.812 KB measured, 190 B of it). 200.85, raised by measure.
+  // 201.2 with a unit's transfers of blobs counted against `limits.blobsAtOnce` and `limits.blobsPerPeer`
+  // (`admitted`, `taken` in blobs/host.js; `pumpLater` tells when it is over; code review №8, SC-1; 2026-12-13)
+  // (201.162 KB measured, 359 B of it). 201.2, raised by measure.
+  // 201.4 with bytes a host holds told as landed by the probe that finds them, once a digest (`heldHere`), a relay's
+  // waiting entries asked of the store again at a hello (`recheck`), a follower's word to its writer tried three
+  // times (code review №8, R-6; 2026-12-13) (201.356 KB measured, 194 B of it). 201.4, raised by measure.
+  // 201.55 with an upload past one message parked where the link carries no stream (`needsStream`, `parked`), a
+  // host's inline `blobPut` bound to 4 MiB (code review №8, P-2; 2026-12-13) (201.528 KB measured, 176 B of it).
+  // 201.55, raised by measure.
+  // 201.7 with a host's store failure said, counted and answered 503 STORE_FAILED wherever blob and blobPut ask the
+  // store (`askStore`; code review №8, O-1; 2026-12-13) (201.667 KB measured, 142 B of it). 201.7, raised by measure.
+  // 201.85 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+  // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+  // tab's refusal; code review №8, S-2; 2026-12-13) (201.845 KB measured, 182 B of it). 201.85, raised by measure.
+  // 202.25 with what a published copy says decided at the door and its variant in the copy's name, a register one
+  // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8,
+  // S-4; 2026-12-13) (202.205 KB measured, 369 B of it). 202.25, raised by measure.
+  // 202.45 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
+  // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2, SC-3;
+  // 2026-12-13) (202.403 KB measured, 176 B of it). 202.45, raised by measure.
+  // 202.7 with a page's registers noted before the page is sent and settled against its answer, an entry asked for
+  // only once the host answered for it (`noteUploads`, `pushed`, `confirm`; code review №8, R-2; 2026-12-13) (202.674
+  // KB measured, 277 B of it). 202.7, raised by measure.
+  // 203.15 with an upload that failed owed and tried again in its time — one pass queued a peer, a wait per entry
+  // that doubles, `resume` at a sign of life, `peers().uploads`, not in sync while owed (code review №8, R-4, R-5;
+  // 2026-12-13) (203.100 KB measured, 436 B of it). 203.15, raised by measure.
+  // 203.4 with a peer sent a few uploads at once, the smaller first, and one at a time once its host says busy
+  // (`pooled`, `#sized`, `#sent`, `peer.slots`; code review №8, SC-4; 2026-12-13) (203.369 KB measured, 276 B of it).
+  // 203.4, raised by measure.
+  // 203.55 with the policy of a direct URL — named origins the whole list, http(s) alone, an upload's type bytes —
+  // and a mismatch behind a URL told as the URL's failure (code review №8, S-3; 2026-12-13) (203.498 KB measured, 112
+  // B of it). 203.55, raised by measure.
+  // 203.7 with a direct upload given up where no byte moves: a browser's Blob timed by its size (`span`, `within`),
+  // progress told by the request (`#teller`) (code review №8, R-8; 2026-12-13) (203.691 KB measured, 198 B of it).
+  // 203.7, raised by measure.
+  // 203.75 with a direct failure said by reason, direction and the cause's name and code alone, `peers().direct`,
+  // `received/absent` (code review №8, O-4, O-5; 2026-12-13) (203.746 KB measured, 56 B of it). 203.75, raised by
+  // measure.
+  // 203.9 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
+  // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (203.850 KB measured, 106 B of it).
+  // 203.9, raised by measure.
+  // 204.4 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it
+  // serves, a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code
+  // review №8, R-9; 2026-12-13) (204.383 KB measured, 546 B of it). 204.4, raised by measure.
+  // 204.7 with a turn per peer for a blob's fetches — six at once, first come first served — and 429/503 read as
+  // WAIT, never as a blob nobody holds (code review №8, SC-5; 2026-12-13) (204.687 KB measured, 311 B of it). 204.7,
+  // raised by measure.
+  // 205.4 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a reading
+  // held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review №8, S-6,
+  // M-4, P-3; 2026-12-13) (205.382 KB measured, 712 B of it). 205.4, raised by measure.
+  // 205.6 with a peer passed by a fetch said in the log with its outcome, the fetch's error counting who failed, and
+  // the plugin's error keeping what the fetch said (code review №8, O-2; 2026-12-13) (205.576 KB measured, 199 B of
+  // it). 205.6, raised by measure.
+  // 205.75 with a host's refusal of a blob names the blob (`saidOf`), the one removal a host makes is
+  // `sync.blobPut.removed`, wrong bytes counted a mismatch (code review №8, O-3; 2026-12-13) (205.729 KB measured,
+  // 157 B of it). 205.75, raised by measure.
+  // 205.95 with a transfer told from its start to its end or its failure (`#begin`), a whole fetch counted too,
+  // `sync.transfers()` (code review №8, O-7; 2026-12-13) (205.931 KB measured, 206 B of it). 205.95, raised by
+  // measure.
+  // 206.4 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
+  // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13)
+  // (206.393 KB measured, 473 B of it). 206.4, raised by measure.
+  // 206.45 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
+  // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
+  // (206.436 KB measured, 44 B of it). 206.45, raised by measure.
+  // 206.5 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+  // review №8, P-5; 2026-12-13) (206.494 KB measured, 51 B of it). 206.5, raised by measure.
+  // 206.65 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
+  // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (206.622 KB
+  // measured, 131 B of it). 206.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -708,7 +893,34 @@ const ENTRIES = [
     // 10.8 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
     // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (10.795 KB measured). 10.8,
     // raised by measure.
-    budget: 10.8,
+    // 11.013 (10.799 before) with atRest over a blobs store of its own — the sealing of a store's keyspace — and
+    // rotateAtRest's `wrap` (2026-12-12; 481 B as first written, 219 B once a store is told from a backend by its
+    // `open` and checked by hand, nothing of the blobs zone required). 11.05, raised by measure.
+    // 11.2 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
+    // both stream (engines/copy.js `copyBlob`; 2026-12-12) (11.169 KB measured, 160 B of it). 11.2, raised
+    // by measure.
+    // 12.7 with a blob sealed in segments (sealed-blobs.js: a key a blob, a segment a mebibyte, the stream members
+    // of the sealed keyspace — a session that seals as it is written, a read of the key and of the segments a range
+    // lies in — with blobs/bounds.js; the whole seal and the base64 fallback gone; 2026-12-12) (12.680 KB measured,
+    // 1 547 B of it). 12.7, raised by measure.
+    // 13.7 with every blob hashed as it is copied: the hasher rides along with the copy a rotation is (2026-12-12)
+    // (13.697 KB measured, 1 042 B of it). 13.7, raised by measure.
+    // 13.75 with a read's bounds taken by index where an array was destructured (sealed-blobs.js; the rule of
+    // src/ that tests/package/naming.test.js holds now; 2026-12-13) (13.700 KB measured — 14 029 B, over by a
+    // fraction of a byte — 3 B of it). 13.75, raised by measure.
+    // 13.85 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened
+    // for a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name
+    // its parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (13.817 KB measured, 72 B of it). 13.85, raised by
+    // measure.
+    // 14.65 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a
+    // reading held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review
+    // №8, S-6, M-4, P-3; 2026-12-13) (14.619 KB measured, 814 B of it). 14.65, raised by measure.
+    // 14.7 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
+    // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
+    // (14.653 KB measured, 35 B of it). 14.7, raised by measure.
+    // 14.75 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+    // review №8, P-5; 2026-12-13) (14.710 KB measured, 58 B of it). 14.75, raised by measure.
+    budget: 14.75,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -725,7 +937,17 @@ const ENTRIES = [
     // 4.0 (at the line) with a SyncomError's fields guarded (review №7, E11.3; 2026-11-07). 4.25, raised by name.
     // 4.3 with the case-safe file names of the files engine and the files the log does not replay written whole (the
     // alexiskills review, E1; 2026-11-28) (4.274 KB measured). 4.3, raised by measure.
-    budget: 4.3,
+    // 5.9 with its blobs as heads and parts, so that a blob passes the engine in pieces: sessions nothing sees until
+    // their commit, ranges, the collecting of what nobody finished (src/blobs/chunked.js, bounds.js, random.js;
+    // 2026-12-12) (5.887 KB measured, 1 649 B of it; 2 141 B before the stream view was left out of the engine's
+    // bundle and the messages shortened). 5.9, raised by measure.
+    // 6.1 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for
+    // a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+    // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (6.085 KB measured, 201 B of it). 6.1, raised by measure.
+    // 6.2 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
+    // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (6.190 KB
+    // measured, 98 B of it). 6.2, raised by measure.
+    budget: 6.2,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.
@@ -760,7 +982,7 @@ const ENTRIES = [
   // (review №7, E3.4; 2026-11-07). 30, raised by name.
   // 30.3 with prove gating the presence, the blob served by record, beforeSend on hosted pages (review №7, E3.5;
   // 2026-11-07). 31, raised by name.
-  // 31.1 with the blobs' door (src/blobs.js) the dialer's fetchBlob checks a digest by (review №7, E7.1 merged;
+  // 31.1 with the blobs' door (src/blobs/door.js) the dialer's fetchBlob checks a digest by (review №7, E7.1 merged;
   // 2026-11-07). 31.5, raised by name.
   // 31.5 (at the line) with proveMessage the protocol's and the blobs' MAX_STORED_BYTES (review №7, E11–E12; 2026-11-07).
   // 31.75, raised by name.
@@ -770,7 +992,7 @@ const ENTRIES = [
   // write loop of its own, blobPut reading a stream to its size, #streamUp; 2026-11-15). 33.3, raised by name. 33.1
   // with the write loop and the stop wrpc 2.1's own (the writable's writeAll, a reader's terminate; 2026-11-16).
   // 33.6 (over by bytes) with the uploads that wait kept on disk — uploads.json of the root kv, read at the open,
-  // written as an entry is noted and as one goes (src/sync/uploads.js UploadQueue; 2026-11-16). 33.7, raised by name.
+  // written as an entry is noted and as one goes (src/sync/blobs/uploads.js UploadQueue; 2026-11-16). 33.7, raised by name.
   // 34.1 with a follower hub taking a peer's upload into the engine's store — blobPut's "not yet" (425) and the
   // lost lease's 403, SharedHub's expect/expects and the inbox's `landed` entry, the dialer's retry at the feed's
   // lull (2026-11-16). 34.1, raised by name.
@@ -792,7 +1014,115 @@ const ENTRIES = [
   // alexiskills review, E7–E8; 2026-11-28) (35.754 KB measured). 35.8, raised by measure.
   // 35.85 with the default logger quiet below warn (the alexiskills review, E11; 2026-11-28) (35.806 KB measured).
   // 35.85, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 35.85 },
+  // 38.3 with an upload held whole by neither end: the stream of a peer's bytes counted, hashed and written into a
+  // session of the host's store (blobs/pipe.js, stream.js, bounds.js), SHA-256 of bytes that come in pieces
+  // (crypto/hasher.browser.js: the rounds a second time, 671 B), the dialer's store read a part at a time, the
+  // answers that tell a stream that broke from bytes that are wrong (2026-12-12) (38.255 KB measured, 2 472 B of
+  // it). 38.3, raised by measure.
+  // 38.8 with a download held whole by neither end: a host's blob served from its store's read, the dialer's
+  // fetch into a session of its store with the answers a peer loop makes of them (next peer, or this node's own
+  // trouble), one transfer a digest, the whole fetch beside it, the inline bound (2026-12-12) (38.781 KB
+  // measured, 539 B of it). 38.8, raised by measure.
+  // 39.05 with the bytes going up on a chain of their own beside the pushes, and the `transfer` event that counts
+  // them (2026-12-12) (39.023 KB measured, 248 B of it). 39.05, raised by measure.
+  // 40.95 with a download by a URL the host signed (direct.js: the dialer's option, the URL's policy, a request
+  // given up when no byte moves, the PUT's half with direct-body.browser.js; the host's option and its signed
+  // answer; the peer asked again over the link where a URL fails; 2026-12-12) (40.938 KB measured, 1 945 B of
+  // it). 40.95, raised by measure.
+  // 41.5 with an upload by a URL the host signed: the probe that asks for one, the bytes sent to it and the host
+  // told, the host's check of what its store holds, the link taking over where the URL does not take them
+  // (2026-12-12) (41.477 KB measured, 551 B of it). 41.5, raised by measure.
+  // 42.3 with a link for a reader: `syncom/blob` with `link: true` answered through the door of the bytes
+  // (`linkedBlob`), the response rule of blobs/response.js, the dialer's `blobLink` (2026-12-12) (42.265 KB
+  // measured, 807 B of it). 42.3, raised by measure.
+  // 42.65 with public attachments on a host: the unit's `isPublic`, the published copy's URL as a link's answer,
+  // what a unit takes published at once (`publicUrl`, `publishSoon` in reads.js) (2026-12-12) (42.630 KB measured,
+  // 374 B of it). 42.65, raised by measure.
+  // 43.1 with a blob's transfers in a zone of their own — src/sync/blobs/transfers.js (BlobTransfers, the manager's
+  // delegates beside it) and host.js (`blob`, `blobPut`), cut out of manager.js, hosting.js and reads.js as they
+  // were (2026-12-13) (43.073 KB measured, 454 B of it: two modules' wrappers and requires, a class's constructor).
+  // 43.1, raised by measure.
+  // 43.55 with a store's readings let go of on every way out: the upload's probe by the size and its reading opened
+  // only where the host lacks the bytes (`#uploadOne`), the host's `blob` asking the size before it reads, `drain`
+  // and a direct download's chunks as iterators that can be returned unread (code review №8, R-1; 2026-12-13)
+  // (43.512 KB measured, 447 B of it). 43.55, raised by measure.
+  // 43.8 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for a
+  // promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) keep() answers for what is no stream; (43.777 KB measured,
+  // 272 B of it). 43.8, raised by measure.
+  // 44 with an upload's report checked against the store only for a URL the session was signed, one check a digest at
+  // a time (`state.signed`, `host.verifying`, `reported` in blobs/host.js; code review №8, S-1; 2026-12-13) (43.960
+  // KB measured, 187 B of it). 44, raised by measure.
+  // 44.35 with a unit's transfers of blobs counted against `limits.blobsAtOnce` and `limits.blobsPerPeer`
+  // (`admitted`, `taken` in blobs/host.js; `pumpLater` tells when it is over; code review №8, SC-1; 2026-12-13)
+  // (44.307 KB measured, 355 B of it). 44.35, raised by measure.
+  // 44.5 with bytes a host holds told as landed by the probe that finds them, once a digest (`heldHere`), a relay's
+  // waiting entries asked of the store again at a hello (`recheck`), a follower's word to its writer tried three
+  // times (code review №8, R-6; 2026-12-13) (44.485 KB measured, 178 B of it). 44.5, raised by measure.
+  // 44.7 with an upload past one message parked where the link carries no stream (`needsStream`, `parked`), a host's
+  // inline `blobPut` bound to 4 MiB (code review №8, P-2; 2026-12-13) (44.670 KB measured, 189 B of it). 44.7, raised
+  // by measure.
+  // 44.85 with a host's store failure said, counted and answered 503 STORE_FAILED wherever blob and blobPut ask the
+  // store (`askStore`; code review №8, O-1; 2026-12-13) (44.817 KB measured, 151 B of it). 44.85, raised by measure.
+  // 44.95 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+  // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+  // tab's refusal; code review №8, S-2; 2026-12-13) (44.944 KB measured, 130 B of it). 44.95, raised by measure.
+  // 45.35 with what a published copy says decided at the door and its variant in the copy's name, a register one
+  // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review №8,
+  // S-4; 2026-12-13) (45.319 KB measured, 384 B of it). 45.35, raised by measure.
+  // 45.5 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in KV_NAMESPACES
+  // — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2, SC-3; 2026-12-13)
+  // (45.479 KB measured, 136 B of it). 45.5, raised by measure.
+  // 45.8 with a page's registers noted before the page is sent and settled against its answer, an entry asked for
+  // only once the host answered for it (`noteUploads`, `pushed`, `confirm`; code review №8, R-2; 2026-12-13) (45.752
+  // KB measured, 279 B of it). 45.8, raised by measure.
+  // 46.15 with an upload that failed owed and tried again in its time — one pass queued a peer, a wait per entry that
+  // doubles, `resume` at a sign of life, `peers().uploads`, not in sync while owed (code review №8, R-4, R-5;
+  // 2026-12-13) (46.147 KB measured, 405 B of it). 46.15, raised by measure.
+  // 46.45 with a peer sent a few uploads at once, the smaller first, and one at a time once its host says busy
+  // (`pooled`, `#sized`, `#sent`, `peer.slots`; code review №8, SC-4; 2026-12-13) (46.432 KB measured, 291 B of it).
+  // 46.45, raised by measure.
+  // 46.5 with a sweep that hears every op landing while it runs and a host that holds the digest it answers for
+  // (`#heard`, `#hold`, host.js `held`; code review №8, R-3; 2026-12-13) (46.486 KB measured, 56 B of it). 46.5,
+  // raised by measure.
+  // 46.65 with the policy of a direct URL — named origins the whole list, http(s) alone, an upload's type bytes — and
+  // a mismatch behind a URL told as the URL's failure (code review №8, S-3; 2026-12-13) (46.604 KB measured, 120 B of
+  // it). 46.65, raised by measure.
+  // 46.75 with a direct upload given up where no byte moves: a browser's Blob timed by its size (`span`, `within`),
+  // progress told by the request (`#teller`) (code review №8, R-8; 2026-12-13) (46.736 KB measured, 136 B of it).
+  // 46.75, raised by measure.
+  // 46.8 with a direct failure said by reason, direction and the cause's name and code alone, `peers().direct`,
+  // `received/absent` (code review №8, O-4, O-5; 2026-12-13) (46.797 KB measured, 62 B of it). 46.8, raised by
+  // measure.
+  // 46.95 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
+  // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (46.943 KB measured, 150 B of it).
+  // 46.95, raised by measure.
+  // 47.5 with the transfers of blobs ended with the manager — a controller for what it makes, one for what it serves,
+  // a wait for them to let go, 503 CLOSING after; a signal raced by one listener a stream (`stoppable`) (code review
+  // №8, R-9; 2026-12-13) (47.460 KB measured, 529 B of it). 47.5, raised by measure.
+  // 47.8 with a turn per peer for a blob's fetches — six at once, first come first served — and 429/503 read as WAIT,
+  // never as a blob nobody holds (code review №8, SC-5; 2026-12-13) (47.765 KB measured, 312 B of it). 47.8, raised
+  // by measure.
+  // 47.85 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a reading
+  // held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review №8, S-6,
+  // M-4, P-3; 2026-12-13) (47.829 KB measured, 66 B of it). 47.85, raised by measure.
+  // 48.05 with a peer passed by a fetch said in the log with its outcome, the fetch's error counting who failed, and
+  // the plugin's error keeping what the fetch said (code review №8, O-2; 2026-12-13) (48.012 KB measured, 187 B of
+  // it). 48.05, raised by measure.
+  // 48.2 with a host's refusal of a blob names the blob (`saidOf`), the one removal a host makes is
+  // `sync.blobPut.removed`, wrong bytes counted a mismatch (code review №8, O-3; 2026-12-13) (48.188 KB measured, 180
+  // B of it). 48.2, raised by measure.
+  // 48.4 with a transfer told from its start to its end or its failure (`#begin`), a whole fetch counted too,
+  // `sync.transfers()` (code review №8, O-7; 2026-12-13) (48.371 KB measured, 188 B of it). 48.4, raised by measure.
+  // 48.7 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
+  // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13) (48.664
+  // KB measured, 300 B of it). 48.7, raised by measure.
+  // 48.75 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+  // review №8, P-5; 2026-12-13) (48.727 KB measured, 55 B of it). 48.75, raised by measure.
+  // 48.8 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
+  // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (48.759 KB
+  // measured, 33 B of it). 48.8, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.8 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -829,7 +1159,12 @@ const ENTRIES = [
     label: 'telemetry — browser (@alexify/syncom/telemetry)',
     entry: 'src/telemetry/telemetry.js',
     platform: 'browser',
-    budget: 5,
+    // 5.05 with the gauge of what is owed the dialed hosts, `syncom.uploads.pending`, and the gauges' units as a
+    // table (code review №8, O-11; 2026-12-13) (5.039 KB measured, 70 B of it). 5.05, raised by measure.
+    // 5.2 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
+    // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13)
+    // (5.168 KB measured, 132 B of it). 5.2, raised by measure.
+    budget: 5.2,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -942,7 +1277,16 @@ const ENTRIES = [
   // measure.
   // 8 with the modules in order: the functions above the classes, the exports in the order of the file (the alexiskills
   // review, E12; 2026-11-28) (7.952 KB measured). 8, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 8 },
+  // 8.15 with a copy that pipes a blob's read into a session of the target, counted — held whole by neither engine where
+  // both stream (engines/copy.js `copyBlob`; 2026-12-12) (8.117 KB measured, 170 B of it). 8.15, raised by
+  // measure.
+  // 9.15 with every blob hashed as it is copied: the hasher rides along with `migrateStorage`'s copy (2026-12-12)
+  // (9.143 KB measured, 1 050 B of it). 9.15, raised by measure.
+  // 9.2 with a blob's reading let go of where the copy's target opens no session for it (engines/copy.js; code
+  // review №8, R-1; 2026-12-13) (9.184 KB measured, 42 B of it). 9.2, raised by measure.
+  // 9.3 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
+  // review №8, P-5; 2026-12-13) (9.250 KB measured, 62 B of it). 9.3, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 9.3 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -979,7 +1323,10 @@ const ENTRIES = [
     // 11.15 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
     // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (11.125 KB measured).
     // 11.15, raised by measure.
-    budget: 11.15,
+    // 11.2 with the upload queue a kv key an entry with no bound, in a namespace of its own (`uploads` in
+    // KV_NAMESPACES — 7 B in every bundle that carries engine.js), a follower hub's `lost` (code review №8, SC-2,
+    // SC-3; 2026-12-13) (11.156 KB measured, 7 B of it). 11.2, raised by measure.
+    budget: 11.2,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -1019,11 +1366,57 @@ const ENTRIES = [
   // name.
   // 5.95 with the error classes of alexiskills 1.2 (2026-11-27): the code and the fields in the options,
   // `(message, { code, ...fields })`, at every construction (5.903 KB measured). 5.95, raised by name.
+  // 5.973 (5.920 before) with a sweep that keeps the blob of a put landing while it runs: the store listed first,
+  // the marks of a running sweep a put adds to, a removal in flight a put waits for (2026-12-12; 82 B as first
+  // written, 54 B once the puts marked the sweep themselves). 6, raised by measure.
+  // 9.041 (5.973 before) with attachments as streams: a put of bytes that come in pieces and `stream()` bring the
+  // one checked writer of a stream (blobs/pipe.js, 0.35 KB), the stream view of a keyspace (blobs/stream.js and
+  // bounds.js, 1.2 KB), the SHA-256 of bytes in pieces (crypto/hasher.browser.js, 0.95 KB — Web Crypto hashes whole
+  // bytes alone) and the pieces' own side (./streams.js: counted, compressed, inflated, sliced; 0.6 KB after the
+  // whole compress and inflate went through it), a put refused before its bytes for a record that is not there
+  // (2026-12-12; 9.087 as first written). 9.05, raised by measure.
   {
     label: 'attachments — browser (@alexify/syncom/attachments)',
     entry: 'src/attachments/attachments.js',
     platform: 'browser',
-    budget: 5.95,
+    // 9.55 with `url()`: a link signed by this node's store or asked of a host, and what its response may say
+    // (blobs/response.js) (2026-12-12) (9.510 KB measured, 478 B of it). 9.55, raised by measure.
+    // 10.1 with public attachments: `access` on the register, `publish`/`unpublish`, the copy laid at a put and at a
+    // `url()`, the sweep of the copies nothing publishes (2026-12-12) (10.054 KB measured, 557 B of it). 10.1,
+    // raised by measure.
+    // 10.35 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened
+    // for a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name
+    // its parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) keep() answers for what is no stream; (10.313 KB
+    // measured, 247 B of it). 10.35, raised by measure.
+    // 10.65 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+    // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+    // tab's refusal; code review №8, S-2; 2026-12-13) (10.604 KB measured, 298 B of it). 10.65, raised by measure.
+    // 10.95 with what a published copy says decided at the door and its variant in the copy's name, a register one
+    // check for the plugin and a host's door (`publicationDoor`, response.js `variantOf`, register.js; code review
+    // №8, S-4; 2026-12-13) (10.938 KB measured, 343 B of it). 10.95, raised by measure.
+    // 11.05 with the one check of a link's seconds (`isSeconds` of response.js), a week this node's bound only where
+    // it signs (code review №8, M-9; 2026-12-13) (11.006 KB measured, 69 B of it). 11.05, raised by measure.
+    // 11.15 with a sweep that hears every op landing while it runs and a host that holds the digest it answers for
+    // (`#heard`, `#hold`, host.js `held`; code review №8, R-3; 2026-12-13) (11.133 KB measured, 130 B of it). 11.15,
+    // raised by measure.
+    // 11.5 with a signal raced with every chunk asked for — in the stream that counts a put and in `keep` — and a
+    // reader's stream cancellable while it waits (code review №8, R-7; 2026-12-13) (11.482 KB measured, 358 B of it).
+    // 11.5, raised by measure.
+    // 11.55 with a sealed blob's key bound to its length, its read in two asks (one in the last segment) over a
+    // reading held open, failures that say why, and `gone` shared by every keyspace in blobs/bounds.js (code review
+    // №8, S-6, M-4, P-3; 2026-12-13) (11.502 KB measured, 58 B of it). 11.55, raised by measure.
+    // 11.6 with a peer passed by a fetch said in the log with its outcome, the fetch's error counting who failed, and
+    // the plugin's error keeping what the fetch said (code review №8, O-2; 2026-12-13) (11.594 KB measured, 94 B of
+    // it). 11.6, raised by measure.
+    // 11.7 with a sweep that says what it took — a line a blob removed, `attachments.sweep.failed` where it falls
+    // halfway — and `sessions` in its result (code review №8, O-6; 2026-12-13) (11.676 KB measured, 84 B of it).
+    // 11.7, raised by measure.
+    // 11.8 with a put's `onProgress` contained (`#progressOf`) and a put that did not land counted as aborted or
+    // failed (code review №8, O-10; 2026-12-13) (11.793 KB measured, 120 B of it). 11.8, raised by measure.
+    // 11.95 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
+    // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
+    // (11.902 KB measured, 112 B of it). 11.95, raised by measure.
+    budget: 11.95,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
@@ -1052,7 +1445,16 @@ const ENTRIES = [
     // 9.25 with the async contracts: a lock wait's signal, the delays capped at 2^31 − 1, signing in chunks, the
     // backoffs jittered, the engines' errors coded (the alexiskills review, E9; 2026-11-28) (9.201 KB measured). 9.25,
     // raised by measure.
-    budget: 9.25,
+    // 9.3 with `blobUrl`: a follower's `attachments.url()` got by its leader (2026-12-12) (9.284 KB measured,
+    // 45 B of it). 9.3, raised by measure.
+    // 9.35 with `publish`/`unpublish` beside it: one `attachment` procedure for the three (2026-12-12) (9.343 KB
+    // measured, 60 B of it). 9.35, raised by measure.
+    // 9.45 with what is public as one rule of the node, asked by the plugin and by a sync host alike
+    // (src/blobs/public.js; `attachments({ isPublic })`, a rule of the call, the plugin's seam for a host, a follower
+    // tab's refusal; code review №8, S-2; 2026-12-13) (9.429 KB measured, 88 B of it). 9.45, raised by measure.
+    // 9.5 with the promise of a follower's raw blobs handle kept, so puts that come together share one (`#openRaw`;
+    // code review №8, R-12; 2026-12-13) (9.483 KB measured, 56 B of it). 9.5, raised by measure.
+    budget: 9.5,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
@@ -1066,7 +1468,18 @@ const ENTRIES = [
   // 8.05 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
   // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (8.003 KB measured). 8.05,
   // raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 8.05 },
+  // 9.6 with the memory engine's blobs as heads and parts (src/blobs/chunked.js; 2026-12-12) (9.573 KB measured,
+  // 1 578 B of it). 9.6, raised by measure.
+  // 9.95 with the link's streams failing as wrpc 3.1's do: the size announced held, a sender's terminate and a
+  // socket gone told to the reader, `failStream` (2026-12-12) (9.907 KB measured, 342 B of it). 9.95, raised by
+  // measure.
+  // 10.15 with one door for every write session (blobs/bounds.js `sessionDoor`): the digest a session was opened for
+  // a promise, a commit that fails aborting its session, the chunked session asking whether a head came to name its
+  // parts (code review №8, M-5 / M-1 / R-10; 2026-12-13) (10.106 KB measured, 203 B of it). 10.15, raised by measure.
+  // 10.25 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
+  // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (10.208 KB
+  // measured, 94 B of it). 10.25, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.25 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

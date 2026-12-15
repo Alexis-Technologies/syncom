@@ -5,12 +5,13 @@
 // refusals told (`announceRefused`, `refuseOps`), the unit's options checked (`normalizeAllow`, `normalizeLimits`),
 // the push limits (`limit`), the scopes a read may cover (`grant`), the proof of the key (`challengeOf`,
 // `proveMessage`, the `prove` procedure), and the sessions a revoke reaches (`remember`, `joinRooms`,
-// `handPresence`). Requires hooks.js, scope.js, symbols.js only.
+// `handPresence`). Requires hooks.js, scope.js, symbols.js, protocol.js, response.js and argument-errors.js only.
 
 const { notify } = require('../hooks.js');
 const { proveMessage } = require('./protocol.js');
 const { GLOBAL_SCOPE } = require('../scope.js');
 const { SIGNER } = require('../symbols.js');
+const { WEEK, isSeconds } = require('../blobs/response.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 // `unit({ allow })`: which procedures this unit serves; a peer asking for one it does not is refused by code
@@ -52,9 +53,24 @@ const coded = (message, code, reason) => {
   return error;
 };
 
-// `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it; MAX_BLOB_BYTES, src/blobs.js,
-// bounds it whatever it says — 413 `BLOB_TOO_LARGE`).
-const LIMIT_KEYS = new Set(['opsPerPush', 'bytesPerPush', 'opsPerSecond', 'rowsPerQuery', 'bytesPerBlob']);
+// `bytesPerBlob`: the bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it). No default here: a unit
+// that says nothing takes MAX_BLOB_BYTES (src/blobs/door.js) and one that says Infinity what its store takes, and
+// `blobPut` (src/sync/blobs/host.js) tells the two apart by the key's absence — past the store's cap it is 413
+// `BLOB_TOO_LARGE` whatever the unit says. `blobsAtOnce` and `blobsPerPeer`: how many transfers of a blob's bytes
+// this unit carries at once, in all and for one node (503 `BUSY` past either) — whole numbers, and no default
+// either: a unit that says nothing takes as many as are asked of it (the owner's decision; the guide says what
+// that costs in memory).
+const LIMIT_KEYS = new Set([
+  'opsPerPush',
+  'bytesPerPush',
+  'opsPerSecond',
+  'rowsPerQuery',
+  'bytesPerBlob',
+  'blobsAtOnce',
+  'blobsPerPeer',
+]);
+// The limits that count things: a whole number of them, or Infinity.
+const COUNTED = new Set(['blobsAtOnce', 'blobsPerPeer']);
 
 // The rows one `query` answers at most, and a scoped `count` reads, when the host says nothing.
 const DEFAULT_ROWS_PER_QUERY = 500;
@@ -79,9 +95,45 @@ const normalizeLimits = (limits) => {
     if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
       throw new ArgumentError(`unit({ limits }): ${key} must be a positive number`);
     }
+    if (COUNTED.has(key) && value !== Infinity && !Number.isInteger(value)) {
+      throw new ArgumentError(`unit({ limits }): ${key} must be a whole number, or Infinity`);
+    }
     normalized[key] = value;
   }
   return normalized;
+};
+
+// `unit({ direct })`: whether this host answers a URL its blobs store signed in place of the bytes — for a download
+// (`get`), for an upload (`put`) — and for how long a URL is good: `expires` seconds for a transfer (60), `maxExpires`
+// at most for a link a reader asked for (`attachments.url({ expires })`; 3600). `true` is both ways at the defaults;
+// null is no URL at all. A week is what a signature may last.
+const DIRECT_KEYS = new Set(['get', 'put', 'expires', 'maxExpires', 'isPublic']);
+const DEFAULT_EXPIRES = 60;
+const DEFAULT_MAX_EXPIRES = 3600;
+const unitDirect = (direct) => {
+  if (direct === undefined || direct === null || direct === false) return null;
+  const given = direct === true ? {} : direct;
+  if (typeof given !== 'object') {
+    throw new ArgumentError('unit({ direct }): direct is true, false or { get, put, expires, maxExpires, isPublic }');
+  }
+  for (const key of Object.keys(given)) {
+    if (!DIRECT_KEYS.has(key)) throw new ArgumentError(`unit({ direct }): unknown option '${key}'`);
+  }
+  const { get = true, put = true, expires = DEFAULT_EXPIRES } = given;
+  const { maxExpires = Math.max(DEFAULT_MAX_EXPIRES, expires) } = given;
+  if (typeof get !== 'boolean' || typeof put !== 'boolean') {
+    throw new ArgumentError('unit({ direct }): get and put are booleans');
+  }
+  if (!isSeconds(expires) || !isSeconds(maxExpires) || expires > maxExpires) {
+    throw new ArgumentError(
+      `unit({ direct }): expires and maxExpires are whole seconds, 1 to ${WEEK} (a week), expires within maxExpires`,
+    );
+  }
+  const { isPublic = null } = given;
+  if (isPublic !== null && typeof isPublic !== 'function') {
+    throw new ArgumentError('unit({ direct }): isPublic is a function');
+  }
+  return get || put ? { get, put, expires, maxExpires, isPublic } : null;
 };
 
 // The scopes a read may cover: what hello granted, narrowed to what the
@@ -172,10 +224,11 @@ const challengeOf = () => {
   return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-// A call this unit does not serve, or cannot: counted, logged under the procedure's event, refused by code.
-const refuseCall = (host, procedure, message, code, reason, node = null) => {
+// A call this unit does not serve, or cannot: counted, logged under the procedure's event — with what the call
+// named where its procedure says so (`fields`: a blob's digest, the record, the name, the size) — refused by code.
+const refuseCall = (host, procedure, message, code, reason, node = null, fields = null) => {
   host.otel.recordRefusal(code, reason);
-  host.logger.warn({ event: `sync.${procedure}.refused`, code, reason, node });
+  host.logger.warn({ event: `sync.${procedure}.refused`, code, reason, node, ...fields });
   return coded(message, code, reason);
 };
 
@@ -302,6 +355,7 @@ module.exports = {
   normalizeAllow,
   coded,
   normalizeLimits,
+  unitDirect,
   grant,
   limit,
   refuse,

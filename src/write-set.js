@@ -5,7 +5,7 @@
 // every value a text, a record an object — refused with the member's name.
 // What the files engine checks before a key becomes a file name, and a
 // served engine (src/engines/remote.js) before a value becomes a filter.
-// Requires engine.js and errors.js only.
+// Requires engine.js, errors.js and argument-errors.js only.
 
 const { isKvKey, checkKvKey } = require('./engine.js');
 const { ArgumentError } = require('./argument-errors.js');

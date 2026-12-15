@@ -14,6 +14,7 @@ const { packOps } = require('../src/ops.js');
 const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createSigner } = require('./utils/signed.js');
+const { attachments } = require('../src/attachments/attachments.js');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const scope = (id, data) => data.$type ?? '*';
@@ -165,6 +166,184 @@ describe('Rules on the host and on the dialer', () => {
       2,
       'no revert of a revert',
     );
+  });
+
+  it('should revert a refused write of a whole field to the paths the host holds under it, on every node, and keep a path written under it since', async (t2) => {
+    // Nobody writes `profile` or `profile/address` whole — their parts are written apart — and nobody writes under
+    // `locked`.
+    const isRefused = (field) => field === 'profile' || field === 'profile/address' || field.startsWith('locked/');
+    const authorizeWrite = ({ op }) => !(op.type === 'set' && Object.keys(op.data ?? {}).some(isRefused));
+    const mesh = await createMesh(
+      t2,
+      ['H', 'A', 'B'],
+      [
+        ['A', 'H'],
+        ['B', 'H'],
+      ],
+      createStorage,
+      { unit: { access: 'public', authorizeWrite } },
+    );
+    const [h, a, b] = ['H', 'A', 'B'].map((name) => mesh.get(name));
+    await a.sync.awaitInitialReplication();
+    await b.sync.awaitInitialReplication();
+    const errors = [];
+    a.sync.on('error', (error) => errors.push(error));
+    const refusals = () => errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
+    const id = await a.insert({ name: 'Ada' });
+    await a.update(id, { 'profile/city': 'Kyiv', 'profile/zip': '01001', 'profile/address/street': 'Khreshchatyk' });
+    await settle([h, a, b]);
+    const held = { name: 'Ada', profile: { city: 'Kyiv', zip: '01001', address: { street: 'Khreshchatyk' } } };
+    assert.deepStrictEqual(await h.get(id), held);
+    // The whole field, written over the paths the host holds apart, is refused: the revert brings back every one of
+    // them, two levels deep, on the host itself as on the pusher and the node behind the host.
+    await a.update(id, { profile: { city: 'Lviv' } });
+    await waitUntil(() => refusals().length === 1);
+    await settle([h, a, b]);
+    assert.deepStrictEqual(refusals()[0].touched, ['profile']);
+    assert.deepStrictEqual(await h.get(id), held);
+    assert.deepStrictEqual(await a.get(id), held);
+    assert.deepStrictEqual(await b.get(id), held);
+    // The field's unset is stamped ahead of the paths made again under it: one transaction, in that order.
+    const revert = a.log.entriesOf(id).filter((entry) => entry.op.actor === 'revert');
+    assert.deepStrictEqual(
+      revert.map((entry) => [entry.op.type, entry.op.type === 'unset' ? entry.op.value : Object.keys(entry.op.data)]),
+      [
+        ['unset', ['profile']],
+        ['set', ['profile/city']],
+        ['set', ['profile/zip']],
+        ['set', ['profile/address/street']],
+      ],
+    );
+    assert.ok(revert[0].op.ts < revert[1].op.ts, 'the floor below what is made above it');
+    // A field that is a path itself, written whole over the paths under it: the same, a level down.
+    await a.update(id, { 'profile/address': { street: 'Sadova' } });
+    await waitUntil(() => refusals().length === 2);
+    await settle([h, a, b]);
+    assert.deepStrictEqual(refusals()[1].touched, ['profile/address']);
+    assert.deepStrictEqual(await h.get(id), held);
+    assert.deepStrictEqual(await a.get(id), held);
+    // The paths are kept apart still: a part written later lands alone, the others stand.
+    await b.update(id, { 'profile/zip': '02000' });
+    await settle([h, a, b]);
+    assert.deepStrictEqual((await a.get(id)).profile, { ...held.profile, zip: '02000' });
+    // Paths written under the field after the refused op, and taken by the host, stay on every node — a new one,
+    // and one the host held otherwise when it refused: the revert makes them again above the floor it lays, with
+    // the host's other paths.
+    await Promise.all([
+      a.update(id, { profile: { city: 'Odesa' } }),
+      a.update(id, { 'profile/note': 'hi', 'profile/zip': '03000' }),
+    ]);
+    await waitUntil(() => refusals().length === 3);
+    await settle([h, a, b]);
+    const kept = { name: 'Ada', profile: { ...held.profile, zip: '03000', note: 'hi' } };
+    assert.deepStrictEqual(await h.get(id), kept);
+    assert.deepStrictEqual(await a.get(id), kept);
+    assert.deepStrictEqual(await b.get(id), kept);
+    // A path refused under a whole register the host holds, and one the host never had, are as they were: the path
+    // alone goes, the register stands.
+    const locked = await b.insert({ name: 'Grace', locked: { at: 1 } });
+    await settle([h, a, b]);
+    await a.update(locked, { 'locked/at': 2 });
+    await a.update(locked, { 'locked/new': 3 });
+    await waitUntil(() => refusals().length === 5);
+    await settle([h, a, b]);
+    assert.deepStrictEqual(
+      refusals()
+        .slice(3)
+        .map((refusal) => refusal.touched),
+      [['locked/at'], ['locked/new']],
+    );
+    assert.deepStrictEqual(await h.get(locked), { name: 'Grace', locked: { at: 1 } });
+    assert.deepStrictEqual(await a.get(locked), { name: 'Grace', locked: { at: 1 } });
+    assert.strictEqual(refusals().length, 5, 'no revert of a revert');
+  });
+
+  it('should revert a refused write of _attachments whole to the entries the host holds, and of a whole field to the counters and sets under it, each of its kind', async (t2) => {
+    const plugins = [attachments()];
+    const authorizeWrite = ({ op }) =>
+      !(op.type === 'set' && (Object.hasOwn(op.data ?? {}, '_attachments') || Object.hasOwn(op.data ?? {}, 'stats')));
+    const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
+      unit: { access: 'public', authorizeWrite },
+      nodes: { H: { plugins }, A: { plugins } },
+    });
+    const [h, a] = ['H', 'A'].map((name) => mesh.get(name));
+    await a.sync.awaitInitialReplication();
+    const errors = [];
+    a.sync.on('error', (error) => errors.push(error));
+    const refusals = () => errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
+    const id = await a.insert({ title: 'with files' });
+    const first = await a.attachments.put(id, 'a.txt', 'hello');
+    const second = await a.attachments.put(id, 'b.txt', 'world');
+    await a.sync.awaitInSync();
+    await settle([h, a]);
+    // Every entry at once, as one register: refused, and every entry the host holds is the host's and the pusher's.
+    await a.update(id, { _attachments: { 'c.txt': { digest: 'c'.repeat(64), type: 'text/plain', length: 1 } } });
+    await waitUntil(() => refusals().length === 1);
+    await settle([h, a]);
+    assert.deepStrictEqual((await h.get(id))._attachments, { 'a.txt': first, 'b.txt': second });
+    assert.deepStrictEqual((await a.get(id))._attachments, { 'a.txt': first, 'b.txt': second });
+    assert.deepStrictEqual(
+      [await h.attachments.list(id), await a.attachments.list(id)].map((list) => list.map((entry) => entry.name)),
+      [
+        ['a.txt', 'b.txt'],
+        ['a.txt', 'b.txt'],
+      ],
+    );
+    assert.strictEqual(new TextDecoder().decode((await h.attachments.get(id, 'b.txt')).bytes), 'world');
+    // A counter and a set under a field written whole: made again as what they are, so they go on as such.
+    await a.inc(id, 'stats/hits', 5);
+    await a.add(id, 'stats/tags', ['x']);
+    await settle([h, a]);
+    await a.update(id, { stats: { hits: 1 } });
+    await waitUntil(() => refusals().length === 2);
+    await settle([h, a]);
+    assert.deepStrictEqual((await h.get(id)).stats, { hits: 5, tags: ['x'] });
+    assert.deepStrictEqual((await a.get(id)).stats, { hits: 5, tags: ['x'] });
+    await a.inc(id, 'stats/hits', 2);
+    await a.add(id, 'stats/tags', ['y']);
+    await settle([h, a]);
+    assert.deepStrictEqual((await h.get(id)).stats, { hits: 7, tags: ['x', 'y'] });
+    assert.deepStrictEqual((await a.get(id)).stats, { hits: 7, tags: ['x', 'y'] });
+    assert.strictEqual(refusals().length, 2);
+  });
+
+  it('should make the paths under a refused field again only where the revert lays a floor at it, and lay the floor before them', async (t2) => {
+    // Nobody writes `stats` or `card` whole — but a revert may put `card` back as the host holds it.
+    const authorizeWrite = ({ op }) =>
+      !(
+        op.type === 'set' &&
+        (Object.hasOwn(op.data ?? {}, 'stats') || (Object.hasOwn(op.data ?? {}, 'card') && op.actor !== 'revert'))
+      );
+    const mesh = await createMesh(t2, ['H', 'A'], [['A', 'H']], createStorage, {
+      unit: { access: 'public', authorizeWrite },
+    });
+    const [h, a] = ['H', 'A'].map((name) => mesh.get(name));
+    await a.sync.awaitInitialReplication();
+    const errors = [];
+    a.sync.on('error', (error) => errors.push(error));
+    const refusals = () => errors.filter((error) => error.code === 'ALX_ERR_WRITE_REFUSED');
+    const id = await h.insert({ stats: { since: 2020 }, card: { color: 'red' } });
+    await settle([h, a]);
+    // `stats` written whole as the host holds it already, a counter under it counted since: the field gets no op,
+    // so the counter is no more made again than its value is — it counts once.
+    await Promise.all([a.update(id, { stats: { since: 2020 } }), a.inc(id, 'stats/hits', 1)]);
+    await waitUntil(() => refusals().length === 1);
+    await settle([h, a]);
+    assert.deepStrictEqual((await h.get(id)).stats, { since: 2020, hits: 1 });
+    assert.deepStrictEqual((await a.get(id)).stats, { since: 2020, hits: 1 });
+    // `card` written whole, put back as the host holds it, and a path written under it since: the register goes
+    // back first and the path is made again above it, on both nodes.
+    await Promise.all([a.update(id, { card: { color: 'blue' } }), a.update(id, { 'card/size': 'L' })]);
+    await waitUntil(() => refusals().length === 2);
+    await settle([h, a]);
+    assert.deepStrictEqual((await h.get(id)).card, { color: 'red', size: 'L' });
+    assert.deepStrictEqual((await a.get(id)).card, { color: 'red', size: 'L' });
+    const revert = a.log.entriesOf(id).filter((entry) => entry.op.actor === 'revert');
+    assert.deepStrictEqual(
+      revert.map((entry) => Object.keys(entry.op.data)),
+      [['card'], ['card/size']],
+    );
+    assert.strictEqual(refusals().length, 2, 'no revert of a revert');
   });
 
   it('should name the fields a refused migration removed and wrote: the revert touches those and nothing else', async (t2) => {
@@ -1113,7 +1292,8 @@ describe('Rules on the host and on the dialer', () => {
     const named = await h2.insert({ $type: 'A', [`${FIELD}/f`]: register });
     await settle([h2, c]);
     const fetched = await c.sync.fetchBlob(digest, { id: named, name: 'f' });
-    assert.strictEqual(fetched.length, 64);
+    assert.deepStrictEqual(fetched, { size: 64, via: 'mem://H2' });
+    assert.strictEqual((await c.sync.fetchBytes(digest, { id: named, name: 'f' })).length, 64);
     await assert.rejects(() => c.sync.fetchBlob(digest), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
     await assert.rejects(() => c.sync.fetchBlob(digest, { id: named }), { name: 'ArgumentError' });
   });

@@ -7,11 +7,15 @@
 // is shared by every database that opens through it — a mesh in one process
 // — and a database at a path outlives its instance until `remove(path)`, so a
 // reopen reads what the last instance wrote. Nothing survives the process.
-// Requires engine.js and errors.js only.
+// The blobs are heads and parts (src/blobs/chunked.js), so one passes through in pieces of BLOB_PART.
+// Requires engine.js, blobs/chunked.js and errors.js only.
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
-const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
+const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
+
+// A blob's part: what a stream of one holds in hand at a time.
+const BLOB_PART = 1024 * 1024;
 
 const CAPABILITIES = capabilitiesOf({
   atomicBatch: true,
@@ -146,26 +150,36 @@ const openDb = (path) => {
     if (keys === undefined) spaces.set(ns, (keys = new Map()));
     return keys;
   };
-  // Attachments' bytes by digest, copied in and out.
-  const blobs = new Map();
-  const blobStore = {
-    async get(digest) {
-      const bytes = blobs.get(checkDigest(digest, 'blobs.get'));
-      return bytes === undefined ? null : bytes.slice();
+  // Attachments' bytes: a head a digest, the bytes in parts under the head's id, a part copied out.
+  const blobHeads = new Map();
+  const blobParts = new Map();
+  const blobStore = chunkedBlobs({
+    partSize: BLOB_PART,
+    head: (digest) => blobHeads.get(digest) ?? null,
+    heads() {
+      const named = [];
+      for (const pair of blobHeads) named.push([pair[0], pair[1].id]);
+      return named;
     },
-    async has(digest) {
-      return blobs.has(checkDigest(digest, 'blobs.has'));
+    putHead(digest, head) {
+      if (blobHeads.has(digest)) return false;
+      blobHeads.set(digest, head);
+      return true;
     },
-    async list() {
-      return sorted(blobs.keys());
+    removeHead(digest) {
+      const head = blobHeads.get(digest) ?? null;
+      blobHeads.delete(digest);
+      return head;
     },
-    async put(digest, bytes) {
-      blobs.set(checkDigest(digest, 'blobs.put'), checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES).slice());
+    part: (id, index) => blobParts.get(id)?.[index]?.slice() ?? null,
+    putPart(id, index, bytes) {
+      let parts = blobParts.get(id);
+      if (parts === undefined) blobParts.set(id, (parts = []));
+      parts[index] = bytes;
     },
-    async remove(digest) {
-      blobs.delete(checkDigest(digest, 'blobs.remove'));
-    },
-  };
+    removeParts: (id) => void blobParts.delete(id),
+    partIds: () => [...blobParts.keys()],
+  });
   const kv = {
     async get(ns, key) {
       return spaces.get(ns)?.get(key) ?? null;
@@ -364,7 +378,9 @@ const openDb = (path) => {
     for (const tagged of copies.values()) {
       for (const text of tagged.values()) usage += text.length;
     }
-    for (const bytes of blobs.values()) usage += bytes.length;
+    for (const parts of blobParts.values()) {
+      for (const bytes of parts) usage += bytes.length;
+    }
     return { usage, quota: null };
   };
   return Object.freeze({

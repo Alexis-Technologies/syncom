@@ -1,4 +1,4 @@
-import { expectAssignable, expectType } from 'tsd';
+import { expectAssignable, expectError, expectType } from 'tsd';
 import { serveEngine, remoteEngine, connectEngine, copyEngine } from '../src/engines/engines.js';
 import type { EnginePort, CopyEngineResult, Engine, RemoteEngineStats } from '../src/engines/engines.js';
 import { memoryEngine } from '../src/memory/memory.js';
@@ -16,6 +16,8 @@ const connected = await connectEngine(port);
 expectAssignable<Engine>(connected);
 const copied = await copyEngine(memoryEngine(), memoryEngine(), { path: 'app', batch: 100 });
 await copyEngine(memoryEngine(), memoryEngine(), { path: 'app', targetPath: 'app-copy' });
+await copyEngine(memoryEngine(), memoryEngine(), { path: 'app', blobs: 'carry' });
+expectError(copyEngine(memoryEngine(), memoryEngine(), { path: 'app', blobs: 'skip' }));
 expectType<number>(copied.blobs);
 expectType<CopyEngineResult>(copied);
 expectType<number>(copied.records);

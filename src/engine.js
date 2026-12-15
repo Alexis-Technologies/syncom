@@ -1,8 +1,9 @@
 'use strict';
 
 // The storage engine contract — what a database stores its bytes through.
-// No requires on purpose: this file is reached from the browser bundle, and
-// scripts/size.js fails on any import that is not a relative file.
+// No requires beyond ./argument-errors.js, on purpose: this file is reached
+// from the browser bundle, and scripts/size.js fails on any import that is not
+// a relative file.
 //
 // An engine is a factory of databases, one object shared by every database
 // that opens through it: `engine.open(path, options)` resolves to an
@@ -52,7 +53,7 @@ const CAPABILITIES = Object.freeze({
   // Several instances may open one database at once (read-only followers).
   shared: false,
   // A `blobs` store for attachments: `get(digest)`, `has`, `list()`, `put(digest, bytes)`, `remove` — bytes by their
-  // SHA-256; every store checks the digest and the bytes at its door (src/blobs.js: checkDigest, checkBlobBytes
+  // SHA-256; every store checks the digest and the bytes at its door (src/blobs/door.js: checkDigest, checkBlobBytes
   // within MAX_BLOB_BYTES) before the medium sees them.
   blobs: false,
   // The log's medium appends a line to a journal (a file per group otherwise).
@@ -150,6 +151,7 @@ const KV_NAMESPACES = Object.freeze([
   'tombstones',
   'shared',
   'connector',
+  'uploads',
 ]);
 
 // A kv key, a tag's name, a piece's name: a text that names one thing and

@@ -324,7 +324,7 @@
       "plugins": ["unicorn"]
     },
     {
-      "files": ["src/crypto/sha256.js", "src/crc32.js", "src/crc32.browser.js"],
+      "files": ["src/crypto/sha256.js", "src/crypto/hasher.browser.js", "src/crc32.js", "src/crc32.browser.js"],
       "rules": {
         "id-length": "off"
       }

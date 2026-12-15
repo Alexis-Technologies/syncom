@@ -75,7 +75,7 @@ A database in memory, gone with the connection, is the default when you give no 
 `durable: true`, on the engine or on any database opened through it, sets `PRAGMA synchronous = FULL`: a write
 resolves once SQLite has synced it. Without it, a file the engine opens runs in WAL mode with
 `synchronous = NORMAL`, which survives a crash of the process and may lose the last writes to a power loss.
-[Engines and backends](../reference/engines#sqlite-engine) lists the eight tables the engine creates and
+[Engines and backends](../reference/engines#sqlite-engine) lists the nine tables the engine creates and
 every option.
 
 `db.quota()` reports the file's size and the free space on its disk.

@@ -103,7 +103,7 @@ engine refuse anything else with a `TypeError` before a store sees it. The names
 
 | Namespace | Keys |
 | --- | --- |
-| `''` | `node.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json`, `revoked.json`, `uploads.json`, `moved.json`, `copy.json` |
+| `''` | `node.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json`, `revoked.json`, `moved.json`, `copy.json` |
 | `keys` | `public.pem`, `private.pem` (RSA, the encryption plugin), `sign-public.pem`, `sign-private.pem` (Ed25519, the signing plugin) |
 | `blockchain` | `<hash>.json` per block, `.blockchain.json` the tail |
 | `index` | `catalog.json` |
@@ -113,6 +113,7 @@ engine refuse anything else with a `TypeError` before a store sees it. The names
 | `tombstones` | `<id>` per folded tombstone |
 | `shared` | `cursor.json`, a hub's cursor in a shared log |
 | `connector` | `<name>` per connector checkpoint |
+| `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, id, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
 | `tags/<tag>/index` | `catalog.json`, a tag's catalog |
 
 What the root namespace's keys hold:
@@ -125,7 +126,6 @@ What the root namespace's keys hold:
 | `branch.json` | `{ format: 1, parent, forkedAt, createdAt }`, in a branch only (see [Branches](./versions#branches)) |
 | `lock.json` | `{ pid, id, since }` while an instance holds the database through the lock key outside a browser (see [One instance per database](#one-instance-per-database)) |
 | `revoked.json` | `{ v: 1, nodes: { [node]: scopes } }`: the scopes a host took back, per peer |
-| `uploads.json` | `{ v: 1, nodes: { [url]: [[digest, id, name], …] } }`: the attachments each dialed node still waits for the bytes of, oldest first, 1 024 a node (see [`blobPut`](./wire#blobput)) |
 | `moved.json` | `{ to: { path, engine }, at }`: where `rotateAtRest()` copied the database; the directory opens nowhere until `dropDatabase()` (`ALX_ERR_MOVED`) |
 | `copy.json` | `{ from, started }` while `copyEngine()` writes a target; a target that holds it without an identity is a copy cut short |
 
@@ -159,9 +159,72 @@ A tag's copies of records as they were before their first change after the tag: 
 Attachments' bytes by their SHA-256: `get(digest)` → a `Uint8Array` or `null`, `has`, `list()` (sorted),
 `put(digest, bytes)`, `remove`. A copy goes in and a copy comes out. Every store checks the key at its door
 (`checkDigest`: 64 lowercase hex characters, a `TypeError` otherwise) and takes a `Uint8Array` of at most
-`MAX_STORED_BYTES`: `MAX_BLOB_BYTES` (64 MiB, the cap on plain bytes at every door that takes them) plus the 28
-bytes the at-rest seal adds; past it, `ALX_ERR_BLOB_TOO_LARGE`. Blobs are outside the write set: a blob is written
-before the record names it, and the same bytes are the same blob.
+`MAX_STORED_BYTES`: `MAX_BLOB_BYTES` (64 MiB, the cap on plain bytes at every door that takes them) plus the
+1 084 bytes the [at-rest seal](#a-blob-at-rest) adds to a blob at the cap; past it, `ALX_ERR_BLOB_TOO_LARGE`. Blobs are outside the write set: a blob is written
+before the record names it, and the same bytes are the same blob. A store need not write a digest it holds again:
+a `put` of one may leave the stored bytes as they are, so that a reader of a blob never has it rewritten under it.
+To replace what a digest holds, remove it first.
+
+The memory, IndexedDB, SQLite and MongoDB engines keep a blob as a head and its bytes in parts (a mebibyte; four
+in MongoDB), and have the stream members below. The files engine's store, and a served engine's, hold a blob
+whole.
+
+#### The stream members
+
+A store may also pass a blob on in pieces. It then has all of these members, or none of them:
+
+| Member | Contract |
+| --- | --- |
+| `maxBytes` | How large one blob may be through `write`: a positive safe integer |
+| `size(digest)` | The blob's bytes, or `null` where it is not there |
+| `read(digest, { start, end }?)` | `{ size, chunks }`, or `null` where the blob is not there. `size` is the whole blob's; `chunks` is an async iterable of `Uint8Array`s, each the reader's own, over `[start, end)`. The bounds are a slice's: `start` is 0 and `end` the size by default, an end past the size is the size, a start past it reads nothing. Bounds that are no whole bytes, or an end before the start, are a `TypeError` |
+| `write({ digest, length }?)` | A session: `write(chunk)`, `commit(digest)`, `abort()`. `length` is a hint of what is coming. `digest`, where it is said, is a promise: the session commits under it or not at all, so a store may lay the bytes at that digest's place at once |
+| `collect({ olderThan }?)` | Takes away the sessions nobody finished that began more than `olderThan` milliseconds ago (a day by default) and resolves to how many |
+
+Nothing a session wrote is seen by `has`, `list`, `size`, `read` or `get` until `commit(digest)` names it, whole.
+`abort()` leaves no trace. A chunk is the caller's again when `write` resolved; a `write` or a `commit` on a session
+that was committed or aborted is a `TypeError`, and so is a commit under another digest than the session was opened
+for; `abort()` resolves however often it is called. A commit that fails takes what it wrote away: a store behind
+`blobsEngine()` is asked to — its session's `abort()` is called once after a `commit()` that rejected — and need
+not clean up in `commit` itself. Two sessions may commit the same digest: neither fails and the blob is there
+once. A session past `maxBytes` rejects with `ALX_ERR_BLOB_TOO_LARGE`.
+
+A store never hashes what it is given: under encryption at rest it holds ciphertext, and a digest names the plain
+bytes. Whoever writes a stream counts and hashes it on the way and commits only what matches. A store with the
+whole members alone is read and written whole, one blob in memory at a time: a stream into it is within
+`MAX_BLOB_BYTES` (64 MiB), the cap of a `put` of bytes in hand, so what a stream left there a whole read reads.
+
+#### A store of their own
+
+`blobsEngine(engine, store)` from `@alexify/syncom/blobs` answers the engine contract with `blobs` kept in `store`
+and every other store where `engine` keeps it. `capabilities.blobs` is true whatever the engine's own, the engine's
+own blobs store is left unread, and the wrapped engine keeps the engine's `name`. A store is three members:
+
+| Member | Contract |
+| --- | --- |
+| `name` | A non-empty string |
+| `open(path, { logger }?)` | Resolves to the blobs of the database at `path`: the five functions above, and a `close()` if the store needs one. It makes no round trip. A keyspace may also have `removeMany(digests)` — the blobs gone in as few asks as the store has for it, which is what `db.attachments.sweep()` calls where it is there (a bucket: a thousand keys a request, where a sweep was a request a blob). It removes the blobs alone: a keyspace that keeps published copies takes a blob's copies with it in `remove`, and never here, since a sweep takes back the copies it listed before it removes a blob |
+| `remove(path)` | Removes every blob of the database at `path`, and no other path's |
+
+A store has no `capabilities`; that member is what tells it from an engine. Each path is a keyspace of its own:
+what one path put, no other lists, reads or removes. The wrapper checks every key and every blob before the store
+sees them, and answers `list()` as the digests alone, sorted, so a store checks nothing of that itself; handing a
+copy in and a copy out stays the store's. `remove(path)` on the wrapped engine removes the store's blobs first and
+the engine's database after. `memoryBlobs()` is the store in memory, with `paths` and `size(path)`.
+
+A store's keyspace may have the [stream members](#the-stream-members), all of them or none; a part of them is a
+`TypeError` at `open`. The wrapper hands them on behind the same door: a key and a range are checked before the
+store is asked, a session's chunk is a `Uint8Array`, its bytes are counted against the store's own `maxBytes`, its
+commit names a digest, and nothing reaches the store's session once it is over — so a store's session checks none
+of that itself, and an abort reaches it once and never after a commit: a commit that fails cleans up after itself.
+`memoryBlobs()` has them, in parts of a mebibyte, and [`s3Blobs()`](./api#s3-subpath) as multipart uploads. A
+keyspace may also have `presign` — `put`, `get` and `check`, all three, as `s3Blobs({ presigner })` does: URLs for
+a peer's own upload and download. The wrapper hands it on with every digest checked before anything is signed for
+it; `atRest(store)` does not, since a peer could not read what it seals. And it may have `publication` — `url`,
+`publish`, `unpublish`, `published` and `list`, all five, with `access` (`'all'` or `'marked'`), as
+`s3Blobs({ publicUrl })` does: a copy of a blob that a reader fetches with no signature. The wrapper hands it on
+the same way, the list filtered to digests; `atRest(store)` does not. A read-only database (`readOnly: true`) reads a blob whole or in pieces and refuses `put`, `remove`,
+`write` and `collect` with `ALX_ERR_READ_ONLY`.
 
 ### catalog, changes, lock, estimate
 
@@ -306,11 +369,13 @@ survives the process.
 | `durability` | `'default'` | The transactions' durability hint: `'default'`, `'relaxed'` or `'strict'` |
 | `channel` | `globalThis.BroadcastChannel` | The constructor another instance's writes are heard through; `null` for none (`changeStream` false) |
 
-Seven object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
+Eight object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
 `records` `[p, id]` (the structured clone of the object handed in; a text that is no record kept as
 `{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, id, name]`, `copies` `[p, tag, id]`, `log` `[p, seq]` (the entry
-and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's rows) and `blobs`
-`[p, digest]`. Every key begins with the database's path, so a listing is one key range and `remove(path)` a
+and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's rows), `blobs`
+`[p, digest]` (a blob's head: the id of its parts, its size, how many parts) and `blobParts` `[p, id, n]` (its
+bytes, a mebibyte a row). The blobs store has the [stream members](#the-stream-members): a blob passes the engine
+a part at a time, each part a transaction of its own. Every key begins with the database's path, so a listing is one key range and `remove(path)` a
 range delete per store, in one transaction. A write set is one readwrite transaction over the stores it
 touches, every request queued before the first `await` and aborted whole when one throws; a log group is one
 transaction over `log`. Another instance hears every write set through a `BroadcastChannel` named
@@ -337,10 +402,12 @@ driver of a few lines over it ([Expo](../guide/storage-expo)). `node:fs/promises
 required inside `estimate()` and `destroy()`, so a bundler that resolves every `require` ahead of time must
 leave them out.
 
-Eight tables, every primary key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, id)`
+Nine tables, every primary key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, id)`
 (the record's JSON), `pieces (p, id, name)`, `copies (p, tag, id)`, `log (p, seq)` (the entry and its group's
 first seq), `meta (p, key)` (the log's index and segments, the catalog's indexes and stamp), `catalog (p, id)`
-(a row per record) and `blobs (p, digest)` (a BLOB). A write set and a log group are one `BEGIN IMMEDIATE`
+(a row per record), `blobs (p, digest)` (a blob's head: the id of its parts, its size, how many parts) and
+`blob_parts (p, id, n)` (its bytes, a mebibyte a row; the one table with rowids). The blobs store has the
+[stream members](#the-stream-members): a blob passes the engine a part at a time, a statement each. A write set and a log group are one `BEGIN IMMEDIATE`
 transaction each, rolled back whole when a statement or the `COMMIT` fails. Every statement of every database
 of the engine goes through one lane on one connection: a database that must not wait on the others gets an
 engine of its own. A connection the engine opens gets `journal_mode = WAL` for a file, `synchronous = NORMAL`
@@ -364,14 +431,16 @@ given). `engine.close()` closes a connection the engine opened (the next call op
 | `changes` | `true` | The deployment has change streams (a replica set): `db.changes`; `false` for a standalone server |
 
 Node only; the driver is the application's, which connects and closes it (`engine.close()` does nothing,
-`engine.destroy()` drops the MongoDB database). Eight collections, `kv`, `records` (the record's JSON),
+`engine.destroy()` drops the MongoDB database). Nine collections, `kv`, `records` (the record's JSON),
 `pieces`, `copies`, `log` (a document per entry with its group's first and last seq), `meta`, `catalog` (a
-document per record's row) and `blobs`, plus `locks` (a lease document per path). A document's `_id` is its
+document per record's row), `blobs` and `blobParts`, plus `locks` (a lease document per path). A document's `_id` is its
 key as JSON, the key's fields flat beside it over an index per collection. A write set is a bulk write per
 collection, in one session transaction under `transactions: true`, in the files engine's order otherwise with
 every put an upsert; a log group is one ordered bulk write that first wipes every document at or past its
-first seq. A blob is kept in parts of 15 MiB (`[p, digest, n]`), its head (`n: 0`, `parts`, `length`) written
-last, so a put cut short leaves no blob. `db.changes` watches `records` alone, matched to the path on the
+first seq. A blob is a head in `blobs` (`[p, digest]`: the id of its parts, its size, how many parts) and its
+bytes in `blobParts` (`[p, id, n]`), 4 MiB a document, so a document's 16 MiB never bounds a blob. The head is
+laid with `$setOnInsert`, never over another, and last: a put cut short leaves no blob. The blobs store has the
+[stream members](#the-stream-members): a blob passes the engine a part a round trip. `db.changes` watches `records` alone, matched to the path on the
 server, under `fullDocument: 'updateLookup'`; a document carries its writer's token, and what carries this
 instance's is dropped. There is no `estimate()`: `db.quota()` answers nulls. `remove(path)` deletes the path's
 documents and its lease document. The lease is described under
@@ -490,8 +559,8 @@ through; there is no `append` (a file is one ciphertext), so the log writes a fi
 (memory, IndexedDB, SQLite, MongoDB) every value is sealed (a record as one text, its pieces, a tag's copies,
 the kv texts, each log entry and the log's index) and the keys stay in the clear (ids, seqs, tag names, kv
 keys, the index's `floor`); each value is bound to its place and to the database's path, so a ciphertext
-moved to another path of the engine does not open. A blob is sealed as bytes, 28 over its own size, its digest
-a name. The wrapped engine keeps no index of its own (`indexes` false). The files engine is wrapped at its
+moved to another path of the engine does not open. A blob is sealed as bytes, in segments ([below](#a-blob-at-rest)),
+its digest a name. The wrapped engine keeps no index of its own (`indexes` false). The files engine is wrapped at its
 backend, `filesEngine(atRest(fsi, options))`, never as an engine.
 
 What it does not hide or prevent: the names of files and keys and their sizes, and an older ciphertext put
@@ -529,9 +598,45 @@ crash), and the served side lets go of what the port held (its leases, subscript
 moved (the transfer list), not copied. `engine.stats()` is `{ inflight, oldestMs, calls, failures,
 closed }`. See [Worker](../guide/storage-worker) and [Remote engine](../guide/storage-remote).
 
+### A blob at rest
+
+Under `atRest()` — over an engine, or over a [store of its own](#a-store-of-their-own) — a blob is stored as
+
+```
+segment 0 ‖ segment 1 ‖ … ‖ the last segment ‖ the blob's key, sealed
+```
+
+Every blob has a key of its own, 32 random bytes. A segment is a mebibyte of the blob, the last what is left (a blob
+of no bytes has one segment of none), encrypted with AES-256-GCM under that key: 16 bytes of tag longer. Its nonce
+is seven zero bytes, the segment's index as 32 bits, and one byte that is 1 for the last segment and 0 for any
+other, so a segment that was moved, repeated, left out or cut off the end does not open. The blob's key follows the
+segments, sealed under the wrapper's key with the blob's place and its length at rest
+(`<n>:<path>/blobs/<digest>#<bytes at rest>`) as the additional data, in 60 bytes (a 12-byte iv, the key, a 16-byte
+tag). It lies at the end because a stream's digest and length are known only once its last byte went. A blob of `n`
+bytes is therefore `n + 16 × max(1, ⌈n / 1 MiB⌉) + 60` bytes at rest, and a blob at the 64 MiB cap of a whole blob
+1 084 bytes more, which is what an engine's store takes (`MAX_STORED_BYTES`).
+
+A blob that does not open is `ALX_ERR_DECRYPT_FAILED` with the blob's `digest` and a `reason`:
+
+| `reason` | What happened |
+| --- | --- |
+| `'key'` | The blob's key does not open here: another key, a blob never sealed, moved to another digest or path, or cut to another length. The length is in what the key is sealed at, so a blob cut to its first segments — a length a sealed blob may have — opens no range and tells no size through a read |
+| `'segment'` | The key opened and segment `segment` does not: its bytes were changed, or it stands where another did. A range that keeps clear of it reads |
+| `'short'`, `'long'` | The keyspace under the wrapper answered fewer bytes than the range asked of it, or more |
+
+A blob that was removed between two asks of a read is `ALX_ERR_BLOB_NOT_FOUND`, as in every keyspace, never a
+failure to decrypt. Where the keyspace under the wrapper has the [stream members](#the-stream-members), the sealed
+one has them too. A write session seals a segment once the next byte shows it is not the last and lays the key at
+the commit; its `maxBytes` is the keyspace's less what sealing adds. A read asks the keyspace twice: for the
+segments its range lies in with the 60 bytes after them — the answer says how long the blob is at rest — and then
+for the key off the end. Where the range lies in the blob's last segment those 60 bytes are the key, and the read
+is one ask: every blob of up to a mebibyte, read whole. `size()` is one ask and opens nothing: it tells the length
+the keyspace says, and fails only for a length no sealed blob has. A cipher handed to the engine wrapper by hand has
+`sealBytes` and `openBytes` beside `seal` and `open`; one of text alone is a `TypeError`.
+
 ## Copying a database between engines
 
-`copyEngine(from, to, { path, targetPath, batch })` from `@alexify/syncom/engines` copies the database at `path`
+`copyEngine(from, to, { path, targetPath, batch, blobs })` from `@alexify/syncom/engines` copies the database at `path`
 (to `targetPath` on the target, `path` by default; the same engine and path is a `TypeError`): every record
 with its pieces, every tag's copies, every kv text of `KV_NAMESPACES` and the tags' namespaces (never
 `lock.json`, `copy.json` or `moved.json`), the attachments' blobs, and the op log with its index (the sealed
@@ -543,7 +648,19 @@ Both databases are held as `createDatabase()` holds them (a lease lost on the wa
 store while the source holds blobs is `ALX_ERR_BLOBS_UNSUPPORTED`. The copy marks its target first (`copy.json`,
 removed last), lands the identity (the keys, then `node.json`) last, and removes what it wrote when it fails;
 a target marked without an identity is a copy cut short, taken away by the next copy before it begins. It
-answers `{ records, pieces, copies, kv, entries, blobs }`. Two copies of one node are two writers of one
+answers `{ records, pieces, copies, kv, entries, blobs }`.
+
+A blob is copied as a stream where both engines' blobs [stream](#the-stream-members): the source's `read` is
+written into a session of the target a chunk at a time, so neither engine holds the blob whole and a blob may be as
+large as the target takes. The bytes are counted against the size the read said and hashed as they go by, and the
+blob is committed only if they are that many and their SHA-256 is its digest (`ALX_ERR_BLOB_MISMATCH`, `reason:
+'length'` or `'digest'`, otherwise: the copy fails and what it wrote is taken away). A copy is the last time
+anybody reads every byte, and where bytes that rotted in the source would become the target's for good. Where
+either side keeps a blob whole (the files engine, the at-rest wrapper) the blob is read, hashed and put whole, and
+one past 64 MiB fails the copy with `ALX_ERR_BLOB_TOO_LARGE`. `blobs: 'carry'` copies the bytes as they are,
+counted alone: an engine copied from UNDER its `atRest()` wrapper holds ciphertext under a plain blob's digest, so
+such a copy says so, or goes through `atRest()` on both sides, where the bytes a copy reads are the blob's own
+(`rotateAtRest()` does). Two copies of one node are two writers of one
 stream: once the copy is done, open the database through the new engine only, and remove it from the old one.
 See [Storage migration](../guide/migration-storage).
 

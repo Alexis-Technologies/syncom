@@ -59,9 +59,34 @@ jobs:
         with:
           mongodb-version: '7.0'
           mongodb-replica-set: rs0
+      # The S3 blobs store's test through the real AWS SDK (tests/s3.service.test.js) runs when S3_BUCKET is set, against
+      # an S3 API that checks signatures: the Versity S3 Gateway over a directory. A `docker run`, not a service
+      # container: the image takes its backend as a command, which `services:` cannot give. The keys are this job's own.
+      - name: Start an S3 API
+        run: |
+          docker run -d --name s3 -p 127.0.0.1:7070:7070 --tmpfs /data \
+            -e ROOT_ACCESS_KEY=syncomtest -e ROOT_SECRET_KEY=syncomtestsecret \
+            versity/versitygw:v1.12.0 posix /data
+          for attempt in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7070/ || true)
+            if [ "$code" != "000" ]; then exit 0; fi
+            sleep 1
+          done
+          docker logs s3
+          exit 1
       - run: pnpm test:coverage
         env:
           MONGODB_URL: mongodb://localhost:27017/?replicaSet=rs0
+          S3_ENDPOINT: http://127.0.0.1:7070
+          S3_BUCKET: syncom-test
+          # The bucket is this job's own: the tests may replace its policy (tests/utils/real-s3.js `mayOpen`).
+          S3_TEST_POLICY: '1'
+          # The services above are this job's to have: a suite that finds its variable unset FAILS here, where
+          # it would be skipped under a green check (tests/utils/services.js).
+          REQUIRE_SERVICES: '1'
+          S3_REGION: us-east-1
+          S3_ACCESS_KEY_ID: syncomtest
+          S3_SECRET_ACCESS_KEY: syncomtestsecret
       - run: pnpm test:types
 
   # The suite on the other desktops: record ids are file names on three platforms (macOS and Windows fold case by

@@ -7,12 +7,37 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
+const { runBlobStreamTests, pattern } = require('./suites/blobs.js');
 
 let n = 0;
 const vroot = async () => `/mem-${++n}`;
 
 describe('memory engine', () => {
   runEngineTests({ create: memoryEngine, root: vroot });
+
+  describe('the stream members of its blobs, in parts of a mebibyte', () => {
+    runBlobStreamTests({ open: async () => (await memoryEngine().open(await vroot())).blobs, ages: 1024 * 1024 + 1 });
+  });
+
+  it('should count a blob’s parts in the estimate, and nothing of a session that was aborted or a blob removed', async () => {
+    const db = await memoryEngine().open(await vroot());
+    const empty = (await db.estimate()).usage;
+    const a = 'a'.repeat(64);
+    await db.blobs.put(a, pattern(2_500_000));
+    assert.strictEqual((await db.estimate()).usage, empty + 2_500_000);
+    assert.strictEqual(await db.blobs.size(a), 2_500_000);
+    const session = await db.blobs.write();
+    await session.write(pattern(1_500_000));
+    assert.strictEqual(
+      (await db.estimate()).usage,
+      empty + 2_500_000 + 1024 * 1024,
+      'a whole part of the session is laid',
+    );
+    await session.abort();
+    assert.strictEqual((await db.estimate()).usage, empty + 2_500_000);
+    await db.blobs.remove(a);
+    assert.strictEqual((await db.estimate()).usage, empty);
+  });
 
   it('should report the capabilities atomic write sets, exclusive create and the catalog’s rows, and list the databases in paths', async () => {
     const engine = memoryEngine();

@@ -9,9 +9,9 @@ src/idb/idb.js            @alexify/syncom/idb — createIdbFsi({ name, store, in
                           per file (the file store a database opened over before the engines), and the engine's export — requires engine.js and argument-errors.js only
 src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, channel }): the engine over object stores — kv [p, ns, key],
                           records [p, id] (the object as handed), pieces [p, id, name], copies [p, tag, id], log [p, seq] with the group's
-                          first seq, meta [p, key] (the log's index and segments, the catalog's rows); one readwrite transaction per write
-                          set and per log group, key ranges for listings, a BroadcastChannel for another tab — requires engine.js,
-                          blobs.js, errors.js, random.js only
+                          first seq, meta [p, key] (the log's index and segments, the catalog's rows), blobs [p, digest] (a head) and
+                          blobParts [p, id, n] (its bytes); one readwrite transaction per write set and per log group, key ranges for
+                          listings, a BroadcastChannel for another tab — requires engine.js, blobs/chunked.js, errors.js, random.js only
 ```
 
 ## Rules
@@ -28,8 +28,14 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   object; `raw(id)` stringifies on demand; a text that is no record is kept as `{ text }` and reads as `ALX_ERR_INTEGRITY`.
   The log's entries are clones too (a scrub puts the stripped entries again — `scrub`), and the catalog's rows are one
   meta value. `fake-indexeddb` runs it all under Node (`tests/engine.idb.test.js`, `tests/sync.engine.idb-engine.test.js`).
-- **Seven stores, made at once, at version 1.** `kv`, `records`, `pieces`, `copies`, `log`, `meta` and `blobs`
-  (`[p, digest]` → a Uint8Array) are made in the one `onupgradeneeded` a new database gets. Nothing is published, so
+- **A blob is a head row and its bytes rows of `blobParts`.** `blobs` is `chunkedBlobs` (src/blobs/chunked.js) over
+  the two stores: `blobs` `[p, digest]` → `{ id, size, count }`, `blobParts` `[p, id, n]` → a Uint8Array of
+  `BLOB_PART` (1 MiB) — so a blob passes the engine a part at a time and a session's rows are named by no head. A
+  head is laid in ONE transaction with the look for another (`putHead`): never over one, which is what makes the
+  first commit of a digest win between two tabs. Each part is a transaction of its own — a blob in one transaction
+  would be the blob in memory. `partIds` reads the keys of the path's parts alone, never their bytes.
+- **Eight stores, made at once, at version 1.** `kv`, `records`, `pieces`, `copies`, `log`, `meta`, `blobs` and
+  `blobParts` are made in the one `onupgradeneeded` a new database gets. Nothing is published, so
   there is no older database to upgrade: a store added before the first release joins `STORES` at version 1 and a
   development database is deleted, not upgraded (IndexedDB refuses a database of a higher version). After the first
   release a new store is a new version, never a store made outside the upgrade.

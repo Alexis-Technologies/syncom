@@ -155,6 +155,77 @@ describe('@alexify/syncom/testing', () => {
     }
   });
 
+  it('should fail a stream as wrpc fails one — past its announced size or short of it (400), let go of by its sender (499), its socket gone (503), by the link’s failStream (408, 413) — the reader’s iteration throwing, the writer stopped', async () => {
+    const link = new MemoryLink({}, { streams: true });
+    const read = async (readable) => {
+      const chunks = [];
+      for await (const chunk of readable) chunks.push(chunk);
+      return chunks;
+    };
+    // A byte more than was announced: the chunk that breaks the size fails the stream; what was queued is let go of.
+    const long = link.createStream('long', 3);
+    const longReader = link.client.getStream(long.id);
+    assert.strictEqual(longReader.size, 3, 'the reader knows what was announced');
+    assert.strictEqual(long.write(Uint8Array.of(1, 2)), true);
+    assert.strictEqual(long.write(Uint8Array.of(3, 4)), false);
+    await assert.rejects(read(longReader), { code: 400, message: /exceeds its announced size of 3 bytes/ });
+    assert.deepStrictEqual([long.closed, long.error.code], [true, 400]);
+    assert.strictEqual(long.write(Uint8Array.of(1)), false);
+    // Ended a byte short: failed at the end, never waited for.
+    const short = link.createStream('short', 3);
+    short.write(Uint8Array.of(1, 2));
+    short.end();
+    await assert.rejects(read(link.client.getStream(short.id)), { code: 400, message: /ended at 2 of 3 bytes/ });
+    // The sender lets go before its end: its reader is told, as wrpc tells it.
+    const cut = link.createStream('cut', 9);
+    cut.write(Uint8Array.of(1));
+    cut.terminate();
+    await assert.rejects(read(link.client.getStream(cut.id)), { code: 499, message: /terminated by its sender/ });
+    assert.strictEqual(cut.closed, true);
+    // A stream announced with no size is held to none.
+    const free = link.createStream('free');
+    free.write(Uint8Array.of(1, 2, 3, 4));
+    free.end();
+    assert.deepStrictEqual(await read(link.client.getStream(free.id)), [Uint8Array.of(1, 2, 3, 4)]);
+    // The socket goes under a stream that had not ended: its reader hears why. One that had ended is read to its end.
+    const whole = link.createStream('whole', 2);
+    whole.write(Uint8Array.of(7, 8));
+    whole.end();
+    const wholeReader = link.client.getStream(whole.id);
+    const open = link.createStream('open', 10);
+    open.write(Uint8Array.of(1));
+    const openReader = link.client.getStream(open.id);
+    link.disconnect();
+    await assert.rejects(read(openReader), { code: 503 });
+    assert.deepStrictEqual([open.closed, open.error.code], [true, 503]);
+    assert.deepStrictEqual(await read(wholeReader), [Uint8Array.of(7, 8)]);
+    // The hazard: the transport fails a stream once so many of its bytes were sent, with the code wrpc would — a
+    // reader that stalled (408), a sender too far ahead of its reader (413).
+    for (const code of [408, 413]) {
+      const seen = [];
+      const failing = new MemoryLink(
+        {},
+        {
+          streams: true,
+          failStream: (stream) => {
+            seen.push({ ...stream });
+            return stream.received > 2 ? code : undefined;
+          },
+        },
+      );
+      const stream = failing.client.createStream('down', 4);
+      const reader = failing.stream(stream.id);
+      assert.strictEqual(stream.write(Uint8Array.of(1, 2)), true);
+      assert.strictEqual(stream.write(Uint8Array.of(3)), false);
+      await assert.rejects(read(reader), { code });
+      assert.deepStrictEqual([stream.closed, stream.error.code], [true, code]);
+      assert.deepStrictEqual(seen, [
+        { id: stream.id, received: 2, size: 4 },
+        { id: stream.id, received: 3, size: 4 },
+      ]);
+    }
+  });
+
   it('should carry streams: the link is a binary transport — each end announces a stream the other reads, a full writer waits for drain, writeAll writes in pieces, a reader that lets go stops its writer; maxMessage takes the link down', async () => {
     const unit = { echo: { handler: async (context, args) => ({ size: args.text.length }) } };
     // Without the option: no stream on either end, as over a text-only transport.
@@ -190,11 +261,6 @@ describe('@alexify/syncom/testing', () => {
     down.write(Uint8Array.of(5));
     down.end();
     assert.deepStrictEqual(await reading, [Uint8Array.of(4), Uint8Array.of(5)]);
-    // A writer's own terminate ends the reader with what was not read dropped.
-    const cut = link.createStream('cut', 9);
-    cut.write(Uint8Array.of(1));
-    cut.terminate();
-    assert.deepStrictEqual(await read(link.client.getStream(cut.id)), []);
     // Backpressure: a few chunks unread and `write` answers false; `drain` follows once the reader took some.
     const paced = link.createStream('paced', 100);
     let accepted = true;
@@ -209,7 +275,7 @@ describe('@alexify/syncom/testing', () => {
     const first = await read(readable, 2);
     assert.deepStrictEqual(first, [Uint8Array.of(0), Uint8Array.of(1)]);
     await drained;
-    // The reader lets go and its writer hears it, as over wrpc 2.1: closed, `close` once, a 499, nothing more taken.
+    // The reader lets go and its writer hears it, as over wrpc: closed, `close` once, a 499, nothing more taken.
     let heard = 0;
     paced.once('close', () => heard++);
     readable.terminate();
@@ -238,9 +304,10 @@ describe('@alexify/syncom/testing', () => {
     done.end();
     link.client.getStream(done.id).terminate();
     assert.deepStrictEqual([done.closed, done.error], [false, null]);
-    // The socket goes: every writer is told and takes no more, every reader ends, a new stream is refused.
+    // The socket goes: every writer is told and takes no more, every reader hears it, a new stream is refused.
     const open = link.createStream('open', 10);
     const waiting = read(link.client.getStream(open.id));
+    waiting.catch(() => {});
     let closed = 0;
     open.once('close', () => closed++);
     link.disconnect();
@@ -248,7 +315,7 @@ describe('@alexify/syncom/testing', () => {
     assert.strictEqual(open.closed, true);
     assert.strictEqual(closed, 1);
     assert.strictEqual(open.write(Uint8Array.of(1)), false);
-    assert.deepStrictEqual(await waiting, []);
+    await assert.rejects(waiting, { code: 503 });
     assert.throws(() => link.createStream('late', 1), { code: 503 });
     await link.reconnect();
     assert.strictEqual(link.createStream('again', 1).closed, false);

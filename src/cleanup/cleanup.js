@@ -22,7 +22,7 @@
 // `isLeader()`, `live()`) — sweeps the leading instance alone: `run()`
 // sweeps nothing where this instance follows, and the timer runs while it
 // leads, armed again on the instance a failover makes the leader. Requires
-// symbols.js, vector.js and telemetry/writer.js only.
+// symbols.js, vector.js, telemetry/writer.js and argument-errors.js only.
 
 const { SOURCE, LISTEN } = require('../symbols.js');
 const { opKey } = require('../vector.js');

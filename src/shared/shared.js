@@ -122,7 +122,7 @@ const BULK = new Set(['bulkInsert', 'bulkUpsert', 'bulkRemove']);
 const COLLECTION_READERS = Object.freeze(['get', 'select', 'count', 'findByIds', 'distinct', 'countBy', 'document']);
 const LOCAL_WRITERS = new Set(['set', 'delete']);
 // Every procedure `serve()` mounts: the writers, the recorded transaction and the three beside them.
-const PROCEDURES = Object.freeze(MUTATORS.concat(['transact', 'collection', 'local', 'fetchBlob']));
+const PROCEDURES = Object.freeze(MUTATORS.concat(['transact', 'collection', 'local', 'fetchBlob', 'attachment']));
 
 const DEFAULT_GRACE = 50;
 const DEFAULT_FAILOVER = 10_000;
@@ -202,10 +202,18 @@ const fetchBlob = async (db, params) => {
   const digest = params[0];
   const id = params[1];
   const name = params[2];
-  const bytes = await db.sync.fetchBlob(digest, { id, name });
-  return { length: bytes.length };
+  const { size } = await db.sync.fetchBlob(digest, { id, name });
+  return { length: size };
 };
-const PROCEDURE = Object.freeze({ collection: collectionWrite, local: localWrite, fetchBlob });
+// What of an attachment is the leader's to do: `[method, id, name, options]` — a URL to it (signed where the
+// leader's store signs or publishes, or by a host it dials), and the mark that makes it public or takes that back.
+const ATTACHMENT_CALLS = new Set(['url', 'publish', 'unpublish']);
+const attachment = (db, params) => {
+  const method = params[0];
+  if (!ATTACHMENT_CALLS.has(method)) throw new ArgumentError(`attachment: unknown call ${String(method)}`);
+  return db.attachments[method](params[1], params[2], params[3] ?? {});
+};
+const PROCEDURE = Object.freeze({ collection: collectionWrite, local: localWrite, fetchBlob, attachment });
 
 // A bulk's verdicts as the wire carried them, the errors made again.
 const revived = (verdicts) => {
@@ -352,20 +360,52 @@ class SharedAttachments {
   async put(id, name, bytes, options = {}) {
     const shared = this.#shared;
     if (shared.leader) return shared.db.attachments.put(id, name, bytes, options);
-    const { stored, entry, field } = await this.#attachments.prepare(name, bytes, options);
+    // The bytes into the shared store through a raw handle — in pieces where they come in pieces, never over the
+    // channel — and the register forwarded.
     const blobs = await shared[RAW_BLOBS]();
-    await blobs.put(entry.digest, stored);
+    const { entry, field } = await this.#attachments.store(name, bytes, { ...options, blobs });
     await shared[WRITE]('update', [id, { [field]: entry }]);
     return entry;
   }
-  async get(id, name, { fetch = true } = {}) {
+  // A read on a follower that lacks the bytes: the leader fetches them into the shared store, and they are read here.
+  async #read(how, id, name, options) {
+    const { fetch = true } = options;
     try {
-      return await this.#attachments.get(id, name, { fetch: false });
+      return await this.#attachments[how](id, name, { ...options, fetch: false });
     } catch (error) {
       if (error?.code !== 'ALX_ERR_BLOB_NOT_FOUND' || fetch !== true || this.#shared.leader) throw error;
       await this.#shared[CALL]('fetchBlob', [error.digest, id, name]);
-      return this.#attachments.get(id, name, { fetch: false });
+      return this.#attachments[how](id, name, { ...options, fetch: false });
     }
+  }
+  get(id, name, options = {}) {
+    if (this.#shared.leader) return this.#attachments.get(id, name, options);
+    return this.#read('get', id, name, options);
+  }
+  stream(id, name, options = {}) {
+    if (this.#shared.leader) return this.#attachments.stream(id, name, options);
+    return this.#read('stream', id, name, options);
+  }
+  // A URL is the leader's to get: a follower's database dials nobody. And the mark is a write, the leader's too.
+  // What is public is decided where the copy is laid — by the LEADER's rule (`attachments({ isPublic })`): a rule
+  // of the call is a function, which crosses no channel, so on a follower it is refused, never dropped on the way
+  // (the leader would publish by its own rule, and the caller believe its own was asked).
+  #leaders(method, id, name, options) {
+    if (typeof options?.isPublic === 'function' && !this.#shared.leader) {
+      const message = `shared.attachments.${method}(): isPublic is the leader’s to decide — a function crosses no channel`;
+      return Promise.reject(new ArgumentError(message));
+    }
+    const params = options === undefined ? [method, id, name] : [method, id, name, options];
+    return this.#shared[CALL]('attachment', params);
+  }
+  url(id, name, options = {}) {
+    return this.#leaders('url', id, name, options);
+  }
+  publish(id, name, options) {
+    return this.#leaders('publish', id, name, options);
+  }
+  unpublish(id, name) {
+    return this.#shared[CALL]('attachment', ['unpublish', id, name]);
   }
   has(id, name) {
     return this.#attachments.has(id, name);
@@ -796,19 +836,29 @@ class Shared extends Emitter {
     return this.#local;
   }
   // The engine's blobs store opened for this instance's own puts (a follower's database refuses a write): lazily,
-  // closed with the facade.
+  // ONCE, closed with the facade. What is kept is the PROMISE of the open: a handle kept only once it was open let
+  // two puts that came together each open their own, and one was never closed — over IndexedDB a connection left
+  // open, which holds up `deleteDatabase` for good. An open that fails is tried again by the next put.
   async [RAW_BLOBS]() {
-    if (this.#raw === null) {
-      const engine = this.#options.engine;
-      if (engine === undefined || engine === null) {
-        throw new ArgumentError('shared.attachments.put() on a follower needs the engine (openShared({ engine }))');
-      }
-      this.#raw = await engine.open(this.#path, { logger: this.#logger() });
-      if (this.#raw.blobs === undefined) {
-        throw new ArgumentError('shared.attachments: the engine has no blobs store (capabilities.blobs)');
-      }
+    const opening = (this.#raw ??= this.#openRaw());
+    try {
+      return (await opening).blobs;
+    } catch (error) {
+      if (this.#raw === opening) this.#raw = null;
+      throw error;
     }
-    return this.#raw.blobs;
+  }
+
+  async #openRaw() {
+    const engine = this.#options.engine;
+    if (engine === undefined || engine === null) {
+      throw new ArgumentError('shared.attachments.put() on a follower needs the engine (openShared({ engine }))');
+    }
+    const raw = await engine.open(this.#path, { logger: this.#logger() });
+    if (raw.blobs !== undefined) return raw;
+    // No store to put into: the handle is given back, not left open behind the refusal.
+    await Promise.resolve(raw.close?.()).catch(NOOP);
+    throw new ArgumentError('shared.attachments: the engine has no blobs store (capabilities.blobs)');
   }
 
   /**
@@ -841,7 +891,7 @@ class Shared extends Emitter {
     return this.#forward(name, args);
   }
 
-  // A procedure beside the writers (`collection`, `local`, `fetchBlob`): run here where this instance leads, forwarded else.
+  // A procedure beside the writers (`collection`, `local`, `fetchBlob`, `attachment`): run here where this instance leads, forwarded else.
   async [CALL](name, args) {
     this.#check();
     if (this.#isLeader) return PROCEDURE[name](this.#db, args);
@@ -1118,7 +1168,10 @@ class Shared extends Emitter {
     this.#isLeader = false;
     try {
       if (db !== null) await db.close();
-      if (this.#raw !== null) await Promise.resolve(this.#raw.close()).catch(NOOP);
+      // The handle of this instance's own puts: opened, or on its way — awaited, then closed.
+      const raw = this.#raw === null ? null : await this.#raw.catch(() => null);
+      this.#raw = null;
+      if (raw !== null) await Promise.resolve(raw.close()).catch(NOOP);
     } finally {
       this.#election?.release();
     }

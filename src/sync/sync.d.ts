@@ -17,6 +17,7 @@ import type {
   SyncOp,
   PeerRef,
   RecordData,
+  AttachmentPublicQuery,
 } from '../../index.js';
 
 export type { Plugin, Database, SyncOptions, SyncLink, Node, SchemaInfo, VersionVector };
@@ -48,8 +49,23 @@ export interface PeerView {
   subscribed: boolean;
   cursor: string | null;
   lastSync: number | null;
-  /** Ops waiting in the outbox, plus one while a push is in flight. */
+  /**
+   * Ops waiting in the outbox, plus one while a push is in flight, an attachment's bytes are going up, or bytes
+   * that failed to go up are owed (`uploads.failed`).
+   */
   pending: number;
+  /**
+   * The attachments this node still owes the peer the bytes of: `queued` all of them, `waiting` those whose bytes
+   * this node lacks itself (a relay that never read them: no debt it can pay), `failed` those whose upload failed —
+   * tried again once they have waited, at the next sign of life on the link or by `sync()`. While any failed one
+   * may still go over this link the node is not in sync with the peer (`awaitInSync()`).
+   */
+  uploads: { queued: number; waiting: number; failed: number };
+  /**
+   * Whether URLs are asked of this peer for a blob's bytes (`sync.direct`): false without the option, and — a URL
+   * of its having failed (`sync.direct.failed`) — until its next hello, the bytes going over the link meanwhile.
+   */
+  direct: boolean;
   /**
    * A push to this peer failed (or its outbox overflowed `sync.maxOutbox`):
    * what it lacks is pushed from the vector at the next sign of life on the
@@ -140,6 +156,13 @@ export interface SyncUnitOptions {
    * a pattern runs on this host's event loop).
    */
   query?: boolean | { regex?: false | true | 'safe' };
+  /**
+   * Whether this host answers a URL its blobs store signed in place of a blob's bytes, to a peer that asks for one
+   * (`sync.direct`): the peer then downloads from where the store keeps the blob, and the bytes pass through no
+   * host. `true` is both ways at the defaults; off by default. A `TypeError` where the store signs no URLs
+   * (`s3Blobs({ presigner })` does). Through the same door as the bytes: a peer is told nothing more.
+   */
+  direct?: boolean | UnitDirectOptions;
 }
 
 export interface SyncLimits {
@@ -154,8 +177,39 @@ export interface SyncLimits {
    * budget ended it (500 by default; `Infinity` for none).
    */
   rowsPerQuery?: number;
-  /** The bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it); 64 MiB, the blob cap, whatever it says. */
+  /**
+   * The bytes one `syncom/blobPut` may carry (413 `BYTES_PER_BLOB` past it): 64 MiB where the unit says nothing, and
+   * never more than the host's blobs store takes for one blob — `Infinity` leaves that cap alone.
+   */
   bytesPerBlob?: number;
+  /**
+   * How many transfers of a blob's bytes this unit carries at once — an upload being kept, a download being read
+   * out, a direct upload being checked. Past it a call is 503 `BUSY`, which a dialer asks again. No default: a unit
+   * that names none takes as many as are asked of it, and each holds a part's buffers of the store (over a bucket,
+   * `(concurrency + 1) × partSize`: 40 MiB). A whole number, or `Infinity`.
+   */
+  blobsAtOnce?: number;
+  /** The same for one node: how many of those transfers a single peer may hold at once. No default. */
+  blobsPerPeer?: number;
+}
+
+export interface UnitDirectOptions {
+  /** Answer a URL to download from. On by default. */
+  get?: boolean;
+  /** Answer a URL to upload to. On by default. */
+  put?: boolean;
+  /** Seconds a URL for a transfer is good for: 60 by default, 1 to 604 800 (a week). */
+  expires?: number;
+  /** The most seconds a URL a reader asked for may be good for: an hour by default, never less than `expires`. */
+  maxExpires?: number;
+  /**
+   * Whether an attachment is public, for a store that publishes (`s3Blobs({ publicUrl })`): the last word for this
+   * unit's peers, whatever its register says. Without it the node's rule decides (`attachments({ isPublic })`),
+   * and without that the store's own (`publicAccess`). It rules this unit alone: the node's own `url()`, `publish()`
+   * and `sweep()` go by the node's rule. A public attachment's link is its published copy's URL, which does not
+   * end; what this unit takes of one is published at once.
+   */
+  isPublic?: (query: AttachmentPublicQuery) => boolean;
 }
 
 export interface SyncProcedure {
@@ -214,6 +268,19 @@ export interface SyncEvents {
     equivocations?: number;
   }) => void;
   bootstrap: (event: { url: string; records: number }) => void;
+  /**
+   * A blob's bytes on their way to a peer (`upload`) or from one (`download`: a `fetchBlob` into this node's store,
+   * a `fetchBytes`), from its start to its end: `phase` is `'start'`, then `'progress'` once a mebibyte at most,
+   * then `'end'` — or `'failed'`, with the `error`, where it broke. A transfer that failed and is made again — by
+   * another peer, or over the link after a URL — is another transfer, from its own start.
+   */
+  transfer: (
+    event: BlobTransfer & {
+      phase: 'start' | 'progress' | 'end' | 'failed';
+      /** Why it failed: on `phase: 'failed'` alone. */
+      error?: unknown;
+    },
+  ) => void;
   /**
    * Hosting side: ops of a peer this node would not take — outside the
    * scopes its hello granted (`scope`), signed but not by their origin
@@ -330,8 +397,38 @@ export interface SyncManager {
    * A grant of everything (`'*'`) is not narrowed by a scope: revoke what hello granted.
    */
   revoke(node: string, scopes: string[]): void;
-  /** The bytes of an attachment's blob asked of the connected peers by digest (`syncom/blob`), checked and kept here; `ALX_ERR_BLOB_NOT_FOUND` where none holds them. */
-  fetchBlob(digest: string, named?: { id: string; name: string }): Promise<Uint8Array>;
+  /**
+   * A blob fetched from the connected peers INTO this node's blobs store, by digest (`syncom/blob`): over a binary
+   * stream its pieces are counted, hashed and written into a session of the store as they come — neither end holds
+   * it — and committed only if they are the digest's. Resolves to its bytes and the url of the peer they came from.
+   * Whoever asks for a digest while it is being fetched waits for that one transfer, and one peer is asked for six
+   * blobs at a time: the rest wait their turn. `ALX_ERR_BLOB_NOT_FOUND` where no peer holds it — or none served it
+   * now: `busy` on the error counts the peers that said to wait (429, 503) — `ALX_ERR_BLOB_TOO_LARGE` past what the
+   * store takes, `ALX_ERR_BLOBS_UNSUPPORTED` on a node whose engine keeps no blobs.
+   */
+  fetchBlob(digest: string, named?: { id: string; name: string }): Promise<{ size: number; via: string }>;
+  /**
+   * A URL to a blob for a reader, asked of the connected peers (`syncom/blob` with `link: true`): the first host
+   * that answers URLs (`unit({ direct })`) signs one, good for `expires` seconds — its own default where none is
+   * asked, its `maxExpires` at most. `expires` in the answer is the time it ends, in milliseconds; `via` the url of
+   * the peer that signed. The URL is held to what one may be (an origin of `sync.direct.origins` where any is named,
+   * else `https:` to a public host);
+   * nothing checks the bytes behind it. `ALX_ERR_BLOB_URL_UNAVAILABLE` (`digest`, `asked`, `cause`) where none signs.
+   */
+  blobLink(
+    digest: string,
+    options?: { id?: string; name?: string; expires?: number },
+  ): Promise<{ url: string; expires: number | null; public: boolean; size: number; type: string; via: string }>;
+  /**
+   * The transfers of a blob's bytes under way, to and from the peers this node dials: each as the `transfer` event
+   * tells it, with how far it is now. A copy: nothing of it moves.
+   */
+  transfers(): BlobTransfer[];
+  /**
+   * The bytes of a blob asked of the connected peers by digest, whole (64 MiB at most), checked and kept in this
+   * node's blobs store where it has one; `ALX_ERR_BLOB_NOT_FOUND` where none holds them.
+   */
+  fetchBytes(digest: string, named?: { id: string; name: string }): Promise<Uint8Array>;
   /** The shared log as this hub stands to it (`sync.sharedLog`), or null without one. */
   shared(): SharedStats | null;
   /**
@@ -342,6 +439,22 @@ export interface SyncManager {
    */
   presence(instance: PresenceCarried): () => void;
   unit(options?: SyncUnitOptions): SyncUnit;
+}
+
+/** A transfer of a blob's bytes to or from a peer this node dials: what `sync.transfers()` lists and the `transfer` event tells. */
+export interface BlobTransfer {
+  direction: 'upload' | 'download';
+  /** The peer's url, whichever way the bytes go. */
+  url: string;
+  digest: string;
+  /** The record and the attachment the transfer was named by, or null where a fetch named none. */
+  id: string | null;
+  attachment: string | null;
+  /** How the bytes go: over the link, or straight to or from a URL the host signed (`sync.direct`). */
+  via: 'link' | 'direct';
+  /** The bytes so far, of `size`. */
+  bytes: number;
+  size: number;
 }
 
 /** `sync.shared()`: the topics, the consumer's cursors, the relay's watermark (the last log position every op at or below which is in the topic) and the counts. */

@@ -9,7 +9,7 @@
 // transaction over the `log` store, and a listing or a range is one
 // `getAll`/`getAllKeys` over a key range — where the file store
 // (`createIdbFsi`) spent a transaction per file and the catalog a rewrite
-// of one whole file. No requires beyond engine.js, blobs.js and errors.js: it ships
+// of one whole file. No requires beyond engine.js, blobs/chunked.js, random.js and errors.js: it ships
 // to the browser on its own.
 //
 //   store     keyPath            holds
@@ -25,11 +25,11 @@
 // has one. The lock stays the database's (Web Locks in a browser).
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
-const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs.js');
+const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { randomText } = require('../random.js');
 
-const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs'];
+const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts'];
 const KEYS = {
   kv: ['p', 'ns', 'key'],
   records: ['p', 'id'],
@@ -38,7 +38,12 @@ const KEYS = {
   log: ['p', 'seq'],
   meta: ['p', 'key'],
   blobs: ['p', 'digest'],
+  blobParts: ['p', 'id', 'n'],
 };
+// A blob's part: a row of `blobParts`, and what a stream of a blob holds in hand at a time.
+const BLOB_PART = 1024 * 1024;
+// A blob's head as the chunked keyspace reads it, from its row of `blobs`.
+const headOf = (row) => (row === undefined ? null : { id: row.id, size: row.size, count: row.count });
 // The database's version: every store is made in the one upgrade a new database gets. Nothing is published, so no
 // older database is upgraded — a store added before the first release joins STORES at this version.
 const VERSION = 1;
@@ -311,44 +316,59 @@ const idbEngine = ({
       drop: (tag) => transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete(under([path, tag]))),
     };
 
-    // Attachments' bytes by digest, a Uint8Array a row; the digest checked before the transaction.
-    const blobs = {
-      get: async (digest) => {
-        checkDigest(digest, 'blobs.get');
-        return transaction(['blobs'], 'readonly', async ({ blobs: store }) => {
-          const row = await request(store.get([path, digest]));
-          return row === undefined ? null : new Uint8Array(row.bytes);
-        });
-      },
-      has: async (digest) => {
-        checkDigest(digest, 'blobs.has');
-        return transaction(
-          ['blobs'],
-          'readonly',
-          async ({ blobs: store }) => (await request(store.getKey([path, digest]))) !== undefined,
-        );
-      },
-      list: () =>
+    // Attachments' bytes: a head a row of `blobs` by digest, the bytes in rows of `blobParts` under the head's id
+    // (src/blobs/chunked.js). A head is laid in one transaction with the look for another: never over one.
+    const blobs = chunkedBlobs({
+      partSize: BLOB_PART,
+      head: (digest) =>
+        transaction(['blobs'], 'readonly', async ({ blobs: store }) =>
+          headOf(await request(store.get([path, digest]))),
+        ),
+      heads: () =>
         transaction(['blobs'], 'readonly', async ({ blobs: store }) => {
-          const keys = await request(store.getAllKeys(under([path])));
-          const digests = [];
-          for (let i = 0; i < keys.length; i++) digests.push(keys[i][1]);
-          return digests;
+          const rows = await request(store.getAll(under([path])));
+          const named = [];
+          for (let i = 0; i < rows.length; i++) named.push([rows[i].digest, rows[i].id]);
+          return named;
         }),
-      put: async (digest, bytes) => {
-        checkDigest(digest, 'blobs.put');
-        const copy = checkBlobBytes(bytes, 'blobs.put', MAX_STORED_BYTES).slice();
-        return transaction(
-          ['blobs'],
+      putHead: (digest, head) =>
+        transaction(['blobs'], 'readwrite', async ({ blobs: store }) => {
+          if ((await request(store.getKey([path, digest]))) !== undefined) return false;
+          store.put({ p: path, digest, id: head.id, size: head.size, count: head.count });
+          return true;
+        }),
+      removeHead: (digest) =>
+        transaction(['blobs'], 'readwrite', async ({ blobs: store }) => {
+          const head = headOf(await request(store.get([path, digest])));
+          if (head !== null) store.delete([path, digest]);
+          return head;
+        }),
+      part: (id, index) =>
+        transaction(['blobParts'], 'readonly', async ({ blobParts: store }) => {
+          const row = await request(store.get([path, id, index]));
+          if (row === undefined) return null;
+          // The store's own bytes, as they are: a read is a structured clone already, this reader's alone.
+          return row.bytes instanceof Uint8Array ? row.bytes : new Uint8Array(row.bytes);
+        }),
+      putPart: (id, index, bytes) =>
+        transaction(
+          ['blobParts'],
           'readwrite',
-          ({ blobs: store }) => void store.put({ p: path, digest, bytes: copy }),
-        );
-      },
-      remove: async (digest) => {
-        checkDigest(digest, 'blobs.remove');
-        return transaction(['blobs'], 'readwrite', ({ blobs: store }) => void store.delete([path, digest]));
-      },
-    };
+          ({ blobParts: store }) => void store.put({ p: path, id, n: index, bytes }),
+        ),
+      removeParts: (id) =>
+        transaction(['blobParts'], 'readwrite', ({ blobParts: store }) => void store.delete(under([path, id]))),
+      partIds: () =>
+        transaction(['blobParts'], 'readonly', async ({ blobParts: store }) => {
+          // The keys come in order, a blob's parts together: an id is new where it differs from the one before.
+          const keys = await request(store.getAllKeys(under([path])));
+          const ids = [];
+          for (let i = 0; i < keys.length; i++) {
+            if (i === 0 || keys[i][1] !== keys[i - 1][1]) ids.push(keys[i][1]);
+          }
+          return ids;
+        }),
+    });
 
     // The catalog's rows, as one value of the meta store: a structured clone, no text.
     const catalog = {

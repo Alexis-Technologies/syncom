@@ -177,8 +177,8 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
  * it into `to` — a new node that holds what the old one held. Resolves to
  * what the copy counted, or `{ mode, records }`.
  */
-const migrateStorage = async ({ from, to, path, mode = 'copy', batch = PAGE } = {}) => {
-  if (mode === 'copy') return copyEngine(from, to, { path, batch });
+const migrateStorage = async ({ from, to, path, mode = 'copy', batch = PAGE, blobs } = {}) => {
+  if (mode === 'copy') return copyEngine(from, to, { path, batch, blobs });
   if (mode !== 'merge') throw new ArgumentError("migrateStorage(): mode is 'copy' or 'merge'");
   if (!isDatabase(from) || !isDatabase(to)) {
     throw new ArgumentError('migrateStorage({ mode: "merge" }) takes two open databases');

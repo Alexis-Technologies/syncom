@@ -3,8 +3,9 @@
 // What the write API takes, checked where it enters — the public methods of
 // Storage and the patches applyPatches() realizes (src/patch.js) — so a patch
 // never reaches the engine with a shape a method call could not have.
-// Requires ./paths.js alone (no requires itself): patch.js and the undo
-// subpath ship with both, without the op model.
+// Requires ./paths.js and ./argument-errors.js alone (neither requires
+// anything itself): patch.js and the undo subpath ship with them, without the
+// op model.
 
 const { isPath, MAX_PATH_DEPTH, MAX_PATH } = require('./paths.js');
 const { ArgumentError } = require('./argument-errors.js');

@@ -24,7 +24,7 @@
 // change the server confirmed a `RESYNC`, its error an `END`. With `lookback`
 // ms a pull run starts that far before its checkpoint — a document stamped
 // behind it by a writer that sets the stamp field itself is pulled after all
-// (lookback.js). Requires same.js, lookback.js only.
+// (lookback.js). Requires same.js, lookback.js and argument-errors.js only.
 
 const { isSame } = require('./same.js');
 const { checkLookback, lookbackPull } = require('./lookback.js');

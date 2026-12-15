@@ -38,6 +38,10 @@ const { openShared, PROCEDURES } = require('../src/shared/shared.js');
 const { createSharedChannel } = require('../src/wrpc/wrpc.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { createChannelPair } = require('./utils/fake-channel.js');
+const { blobsEngine } = require('../src/blobs/blobs.js');
+const { film, hollowStore } = require('./utils/hollow-store.js');
+
+const MIB = 1024 * 1024;
 
 const openTemp = async (t, options = {}) => {
   const dir = await createTemp();
@@ -62,6 +66,52 @@ const host = async (t, storage, unitOptions = { access: 'public' }, port = 0, se
   t.after(() => server.close().catch(() => {}));
   const address = server.address();
   return { server, url: `ws://127.0.0.1:${address.port}${server.rpc.basePath}`, port: address.port };
+};
+
+// A 256 MiB attachment put on a dialer and uploaded to its host over `dial`, both over stores that keep no bytes
+// (tests/utils/hollow-store.js) and the host's storing slowly: kept — the host commits a stream only if it is the
+// digest's bytes — with the dialer's read held to what the host stored and the process holding a fraction of it.
+const LARGE = 256 * MIB;
+const carryLarge = async (t, { h, written, dial, url }) => {
+  const mine = hollowStore();
+  const plugins = [attachments()];
+  const a = await openTemp(t, {
+    engine: blobsEngine(syncom.memoryEngine(), mine.store),
+    plugins,
+    sync: { connect: dial, autoStart: false },
+  });
+  const errors = [];
+  a.sync.on('error', (error) => errors.push(error));
+  await a.sync.addNode({ url });
+  await a.sync.start();
+  await a.sync.awaitInitialReplication();
+  // What is read on the dialer and not yet stored on the host, and what the process holds in buffers, at their most.
+  let lag = 0;
+  let buffers = 0;
+  const base = process.memoryUsage().arrayBuffers;
+  const sample = () => {
+    lag = Math.max(lag, mine.stats.read - written.stats.written);
+    buffers = Math.max(buffers, process.memoryUsage().arrayBuffers - base);
+  };
+  mine.stats.onRead = sample;
+  written.stats.onWrite = sample;
+  const id = await a.insert({ title: 'a film' });
+  const entry = await a.attachments.put(id, 'film.bin', film(LARGE, { made: 0 }), { type: 'video/mp4' });
+  assert.strictEqual(entry.length, LARGE);
+  await waitUntil(() => h.attachments.has(id, 'film.bin'), { timeout: 100_000 });
+  assert.deepStrictEqual([mine.stats.read, written.stats.written], [LARGE, LARGE]);
+  assert.deepStrictEqual(
+    [written.stats.sessions, written.stats.gets, written.stats.puts],
+    [1, 0, 0],
+    'one session of the host’s store, never a whole put',
+  );
+  assert.ok(written.stats.largest <= 64 * 1024, `the transport’s pieces (${written.stats.largest})`);
+  // Measured with wrpc 3.1.0: 6 MiB in flight over a WebSocket, 4 MiB over a channel that cannot pause; 64 MiB of
+  // buffers at the most, garbage not yet collected among them. A blob held whole anywhere is 256 MiB of either.
+  assert.ok(lag <= 32 * MIB, `${lag} bytes read and not yet stored: the dialer is held to what the host stores`);
+  assert.ok(buffers < 192 * MIB, `${buffers} bytes of buffers at the most for a blob of ${LARGE}`);
+  assert.deepStrictEqual(errors, [], 'no upload failed, no link dropped');
+  assert.ok(a.sync.peers()[0].connected);
 };
 
 const connect =
@@ -237,6 +287,104 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     assert.strictEqual((await b.attachments.get(id, 'empty.bin')).bytes.length, 0);
     assert.deepStrictEqual(errors, [], 'no upload failed, no link dropped');
     assert.ok(a.sync.peers()[0].connected && b.sync.peers()[0].connected);
+  });
+
+  it('should carry a 256 MiB attachment over a WebSocket into a store that stores slowly: kept, the dialer held to what the host stores, the process holding a fraction of it', async (t2) => {
+    const written = hollowStore({ slow: true });
+    const plugins = [attachments()];
+    const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins });
+    const hostH = await host(t2, h, { access: 'public', limits: { bytesPerBlob: Infinity } });
+    await carryLarge(t2, { h, written, dial: connect({ reconnect: false }), url: hostH.url });
+  });
+
+  it('should keep an upload that takes longer than the client’s callTimeout: the call that names the stream waits as long as its bytes move', async (t2) => {
+    // The call that names an upload's stream is answered once the host kept the last byte. It was bounded by the
+    // client's callTimeout (7 s by default): a 256 MiB upload that took 8 s under coverage failed with 408 and went
+    // up again whole. Here the call may wait 800 ms and the host's store stands for two seconds in the middle —
+    // far inside wrpc's stream timeouts (30 s idle), far past the call's.
+    let stalls = 0;
+    const written = hollowStore({
+      stall: (bytes) => {
+        if (stalls > 0 || bytes < MIB) return undefined;
+        stalls++;
+        return new Promise((resolve) => setTimeout(resolve, 2000));
+      },
+    });
+    const plugins = [attachments()];
+    const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins });
+    const hostH = await host(t2, h, { access: 'public' });
+    const mine = hollowStore();
+    const a = await openTemp(t2, {
+      engine: blobsEngine(syncom.memoryEngine(), mine.store),
+      plugins,
+      sync: { connect: connect({ reconnect: false, callTimeout: 800 }), autoStart: false },
+    });
+    const errors = [];
+    a.sync.on('error', (error) => errors.push(error));
+    await a.sync.addNode({ url: hostH.url });
+    await a.sync.start();
+    await a.sync.awaitInitialReplication();
+    const id = await a.insert({ title: 'a film' });
+    const size = 8 * MIB;
+    await a.attachments.put(id, 'film.bin', film(size, { made: 0 }));
+    await waitUntil(() => h.attachments.has(id, 'film.bin'), { timeout: 20_000 });
+    assert.strictEqual(stalls, 1, 'the store stood once, in the middle of the stream');
+    assert.deepStrictEqual([written.stats.sessions, written.stats.written], [1, size], 'one stream, sent once');
+    assert.deepStrictEqual(errors, [], 'no upload failed');
+  });
+
+  it('should leave an upload to be sent again where the host’s store stands still past the stream’s idle timeout: wrpc ends the stream, the host answers that it stalled, and the bytes arrive when they are next tried', async (t2) => {
+    // The first write of the first session stands for a second and a half; every other is taken at once.
+    let stalls = 0;
+    const written = hollowStore({
+      stall: (bytes) => {
+        if (stalls > 0 || bytes > 0) return undefined;
+        stalls++;
+        return new Promise((resolve) => setTimeout(resolve, 1500));
+      },
+    });
+    const logs = [];
+    const logger = { info: () => {}, debug: () => {}, error: () => {}, warn: (event) => logs.push(event) };
+    const plugins = [attachments()];
+    const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins, logger });
+    // A connection that holds 2 MiB of streams: the dialer is held back while the store stands, and a stream whose
+    // reader takes nothing while its sender is held is ended at the second sweep (two fifths of a second).
+    const hostH = await host(t2, h, { access: 'public', limits: { bytesPerBlob: Infinity } }, 0, {
+      streamIdleTimeout: 200,
+      maxStreamBuffer: 2 * MIB,
+    });
+    const mine = hollowStore();
+    const a = await openTemp(t2, {
+      engine: blobsEngine(syncom.memoryEngine(), mine.store),
+      plugins,
+      sync: { connect: connect({ reconnect: false }), autoStart: false },
+    });
+    const failures = [];
+    a.sync.on('error', (error) => failures.push(error));
+    await a.sync.addNode({ url: hostH.url });
+    await a.sync.start();
+    await a.sync.awaitInitialReplication();
+    const id = await a.insert({ title: 'a film' });
+    const size = 32 * MIB;
+    await a.attachments.put(id, 'film.bin', film(size, { made: 0 }));
+    await waitUntil(() => failures.length > 0, { timeout: 20_000 });
+    // No word on the bytes: the host's reader was ended by the transport, so the upload is kept and tried again.
+    assert.deepStrictEqual(
+      failures.map((error) => [error.code, error.retry, error.attachment]),
+      [['ALX_ERR_BLOB_UPLOAD_FAILED', true, 'film.bin']],
+    );
+    assert.deepStrictEqual(
+      logs.filter((event) => event.event === 'sync.blobPut.failed').map((event) => event.reason),
+      ['STREAM_STALLED'],
+    );
+    assert.strictEqual(await h.attachments.has(id, 'film.bin'), false);
+    assert.ok(written.stats.written < size, 'the first stream was cut');
+    assert.ok(a.sync.peers()[0].connected, 'a stream that failed is no link that dropped');
+    // Owed: tried again in its time or when asked for, into a session of its own.
+    await a.sync.sync();
+    await waitUntil(() => h.attachments.has(id, 'film.bin'), { timeout: 20_000 });
+    assert.strictEqual(written.stats.sessions, 2);
+    assert.strictEqual(failures.length, 1);
   });
 
   it('should gate the handshake with authorize by the token the node carries', async (t2) => {
@@ -593,6 +741,16 @@ describe('syncom over a WebRTC data channel', { skip: webrtc ? false : '@alexify
     chC.close();
     await waitUntil(() => c.sync.peers()[0]?.connected === false, { timeout: 5000 });
     assert.ok(events.some((event) => event.connected === false));
+  });
+
+  it('should carry a 256 MiB attachment over a channel that cannot pause into a store that stores slowly: kept, the dialer held to the limit its reader says, the process holding a fraction of it', async (t2) => {
+    const written = hollowStore({ slow: true });
+    const plugins = [attachments()];
+    const h = await openTemp(t2, { engine: blobsEngine(syncom.memoryEngine(), written.store), plugins });
+    const hostH = await host(t2, h, { access: 'public', limits: { bytesPerBlob: Infinity } });
+    const [chC, chA] = createChannelPair();
+    webrtc.attachChannel(hostH.server.rpc, chA, { peer: 'c' });
+    await carryLarge(t2, { h, written, dial: () => dial(chC), url: 'webrtc:host' });
   });
 
   it('should resume through a channel factory: wrpc rebuilds the link, the subscription resumes, syncom greets again', async (t2) => {
