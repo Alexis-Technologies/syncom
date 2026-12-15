@@ -1067,6 +1067,9 @@ class SyncManager extends Emitter {
     // A host reinstalled since we last spoke: its log speaks another epoch,
     // so our cursor is void and the subscription will say `bootstrap`.
     if (node.remote && node.remote.epoch !== answer.epoch) node.cursor = null;
+    // The host asks for proof of this node's key before it takes or hands anything: the challenge signed, begun before
+    // the peer is greeted, so a push or an upload — an op that lands, the bytes owed — waits for it on its chain.
+    const proof = typeof answer.challenge === 'string' ? this.#proveFirst(peer, answer) : null;
     const schema = schemaOf(answer.schema);
     peer.remote = { id: answer.node, vector: answer.vector ?? {}, epoch: answer.epoch, kinds: kindsOf(answer.kinds) };
     peer.ref.node = answer.node;
@@ -1075,8 +1078,7 @@ class SyncManager extends Emitter {
     peer.direct = true;
     this.#transfers.recheck(peer);
     node.remote = { id: answer.node, epoch: answer.epoch, schema };
-    // The host asks for proof of this node's key before it takes or hands anything: the challenge signed.
-    if (typeof answer.challenge === 'string') await this.#prove(peer, answer);
+    if (proof !== null) await proof;
     // Scopes the host took back since this node last greeted it.
     if (Array.isArray(answer.revoked) && answer.revoked.length > 0) await this.#revoked(peer, answer.revoked, false);
     // Before anything is pushed: a rewound node moves its streams past what
@@ -1168,6 +1170,16 @@ class SyncManager extends Emitter {
 
   // The host's challenge signed under this node's key — the key that is its id — and answered: without the
   // signing plugin there is nothing to sign with, and the host would refuse every call (ALX_ERR_UNPROVEN).
+  // `#prove`, with the pushes and the uploads to the peer held behind it on their chains, whatever it ends in: sent
+  // while it was under way — an op landed right after hello, a reconnect's outbox — they were refused 403 UNPROVEN.
+  #proveFirst(peer, answer) {
+    const proof = this.#prove(peer, answer);
+    const settled = proof.catch(() => {});
+    peer.pushing = peer.pushing.then(() => settled);
+    peer.sending = peer.sending.then(() => settled);
+    return proof;
+  }
+
   async #prove(peer, answer) {
     const signer = this.#storage[SIGNER];
     if (signer === null) {

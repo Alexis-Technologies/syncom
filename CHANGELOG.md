@@ -2296,6 +2296,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Nothing goes to a host that asks for proof of the key before the proof.** The dialer signed the challenge after it
+  had taken the host as greeted, so an op that landed in between — a bootstrap's word, a write — was pushed first and
+  refused 403 `UNPROVEN`, told as an `error`, the peer behind until it recovered; the bytes owed went the same way. The
+  pushes and the uploads to such a host now wait for the proof. Budgets, by measure: `/all` 212.85 → 212.9 KB (212.862
+  measured, 47 B of it), `/sync` 51.05 → 51.1 (51.059, 36 B).
 - **An op written while a peer is caught up is pushed.** After a failed push the next one goes by the host's vector. An
   op written while that push was under way was neither in it nor queued: the host lacked it until the next `hello`,
   while `awaitInSync()` resolved and `peers()` said nothing was pending. The same held for `sync()` and a handshake.

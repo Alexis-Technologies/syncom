@@ -189,7 +189,8 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   hands a `challenge` at hello and refuses push, blobPut, snapshot, changes, query, count and blob (403 `UNPROVEN`)
   until `syncom/prove` carries its signature under the peer's key — `[1, 'prove', challenge, host, node]`, both ids
   bound in — which the dialer answers before it pushes (`#prove`; no signing plugin: `ALX_ERR_UNPROVEN` reported,
-  nothing pushed); the rooms are joined and the presence handed at the proof, not at hello (`joinRooms`,
+  nothing pushed), begun before the peer counts as greeted and with the push and the upload chains held behind it
+  (`#proveFirst`): an op that landed right after hello went to the host first and was refused; the rooms are joined and the presence handed at the proof, not at hello (`joinRooms`,
   `state.keep`), and an unproven presence update is `PRESENCE_UNPROVEN`.
 - **A revoke is the manager's, durable and shared.** `sync.revoke(node, scopes)` lives on the manager, never on the
   unit (a function on the unit would be a procedure on the wire): the sessions a unit greeted are the manager's Map by

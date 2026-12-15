@@ -804,6 +804,54 @@ describe('Rules on the host and on the dialer', () => {
     assert.strictEqual(typeof unsigned.sync.unit({}).hello, 'object', 'off by default without require');
   });
 
+  it('should send nothing to a host that asks for proof before the proof: a push that comes meanwhile waits for it', async (t2) => {
+    const host = await createStorage(t2, 'H');
+    const unit = host.sync.unit({ access: 'public', prove: true });
+    // The proof is held at the host until the dialer has written; every push says whether it came after the proof.
+    let release = null;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    let isProven = false;
+    const pushed = [];
+    const gated = {
+      ...unit,
+      prove: {
+        ...unit.prove,
+        handler: async (context, args) => {
+          await held;
+          const answer = await unit.prove.handler(context, args);
+          isProven = true;
+          return answer;
+        },
+      },
+      push: {
+        ...unit.push,
+        handler: (context, args) => {
+          pushed.push(isProven);
+          return unit.push.handler(context, args);
+        },
+      },
+    };
+    let link = null;
+    const dialer = await createStorage(t2, 'D', {
+      sync: { connect: () => (link = new MemoryLink(gated)), autoStart: false },
+    });
+    const errors = [];
+    dialer.sync.on('error', (error) => errors.push(`${error.code} ${error.reason ?? ''}`));
+    await dialer.sync.addNode({ url: 'mem://H' });
+    await dialer.sync.start();
+    await waitUntil(() => link?.calls.includes('syncom/prove'));
+    // Greeted, not proven: an op lands, and its push is due at once.
+    const id = await dialer.insert({ n: 1 });
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+    assert.deepStrictEqual(pushed, [], 'nothing pushed before the proof');
+    release();
+    await waitUntil(() => host.hasRecord(id));
+    assert.ok(pushed.length > 0 && pushed.every(Boolean), `every push after the proof: ${JSON.stringify(pushed)}`);
+    assert.deepStrictEqual(errors, []);
+  });
+
   it('should take scopes back with revoke on the host — the peer is told (REVOKED), its grant and its registry entry narrow, what it held of them is forgotten, the next hello says revoked', async (t2) => {
     const mesh = await createMesh(t2, ['H', 'C'], [['C', 'H']], createStorage, {
       sync: { scope },
