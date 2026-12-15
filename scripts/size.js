@@ -245,7 +245,10 @@ const ENTRIES = [
   // 81.7 with a refused write of a whole field reverted to the paths the host holds under it: a touched field read
   // with every path under it, the paths made again above the floor the revert lays at it (`#revert`; 2026-12-13)
   // (81.663 KB measured, 116 B of it). 81.7, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.7 },
+  // 81.9 with a record that is not this database's read as it would read here (src/bootstrap.js `readingOf`, the seam's
+  // `reading` and `isHolding`): what a dump's insert writes (2026-12-15) (81.865 KB measured, 200 B of it). 81.9, raised
+  // by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 81.9 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -773,7 +776,9 @@ const ENTRIES = [
   // 206.65 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
   // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (206.622 KB
   // measured, 131 B of it). 206.65, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.65 },
+  // 206.9 with the same `readingOf` and the one definition of the attachments' field (src/blobs/register.js; 2026-12-15)
+  // (206.883 KB measured, 300 B of it). 206.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 206.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1122,7 +1127,9 @@ const ENTRIES = [
   // 48.8 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
   // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (48.759 KB
   // measured, 33 B of it). 48.8, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.8 },
+  // 48.85 with the registers of a record's data found by src/blobs/register.js (`registersOf`), which the host's door
+  // bundles (2026-12-15) (48.814 KB measured, 67 B of it). 48.85, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 48.85 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1239,7 +1246,9 @@ const ENTRIES = [
     // raised by measure.
     // 42.55 with the modules in order: the functions above the classes, the exports in the order of the file (the
     // alexiskills review, E12; 2026-11-28) (42.528 KB measured). 42.55, raised by measure.
-    budget: 42.55,
+    // 42.7 with `readingOf` in src/bootstrap.js, which the snapshot of a tag bundles (2026-12-15) (42.678 KB measured,
+    // 140 B of it). 42.7, raised by measure.
+    budget: 42.7,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1286,7 +1295,10 @@ const ENTRIES = [
   // review №8, R-1; 2026-12-13) (9.184 KB measured, 42 B of it). 9.2, raised by measure.
   // 9.3 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
   // review №8, P-5; 2026-12-13) (9.250 KB measured, 62 B of it). 9.3, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 9.3 },
+  // 10.25 with an insert that writes what a record reads as, the rule of the versions (`checkSchema`) and an attachment
+  // laid as a field of its own (blobs/register.js and door.js, which it bundles; 2026-12-15) (10.208 KB measured, 981 B
+  // of it). 10.25, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 10.25 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -1416,7 +1428,9 @@ const ENTRIES = [
     // 11.95 with `removeMany` in the keyspace contract — behind the door, through the sealed keyspace, DeleteObjects
     // in the S3 store — and a sweep that removes a batch at a time, copies first (code review №8, SC-6; 2026-12-13)
     // (11.902 KB measured, 112 B of it). 11.95, raised by measure.
-    budget: 11.95,
+    // 12 with `registersOf` and the name's rule shared with the dumps (blobs/register.js; 2026-12-15) (11.965 KB measured,
+    // 60 B of it). 12, raised by measure.
+    budget: 12,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

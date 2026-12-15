@@ -8,7 +8,7 @@ An attachment's bytes as they cross a link: the hosting side's two procedures, t
 src/sync/blobs/host.js    the hosting side: blob (the bytes, a signed URL or a link, served by the record that names the digest —
                           blobHeld, the one door) and blobPut (a stream kept through `keep`, base64, or the word that the bytes went
                           to a URL: uploaded); namedBlobs (the registers an op's data names), publishSoon; MAX_INLINE_BLOB —
-                          requires rules.js, protocol.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js,
+                          requires rules.js, chunks.js, scope.js, shape.js, symbols.js, pem.js, hasher.js, door.js,
                           response.js, public.js, register.js, stream.js and pipe.js only
 src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers the manager lends: noteUploads, uploadSoon (#upload: a
                           probe, then #sendBytes — #putDirect, #streamUp or base64), blobLanded; fetchBlob, fetchBytes, blobLink
@@ -34,7 +34,7 @@ The pieces of a stream — `pump`, `drain`, `collect`, `streams` — are src/syn
 
 - **A blob is served and taken through one door: the record that names it.** `blob` serves a digest under `allow.blob`
   `'named'` (the default) only where a live record in the peer's scopes names it under the name the call gives
-  (`blobNamed`: the catalog's row, the seam's `load`, `ATTACHMENTS_FIELD` of protocol.js, a register that IS one —
+  (`blobNamed`: the catalog's row, the seam's `load`, `FIELD` of src/blobs/register.js, a register that IS one —
   `isRegister` of src/blobs/register.js, the plugin's own check: by its digest alone a register without a type threw
   in the procedure and an `encoding` of a peer's making went into a link and onto a published copy — and the scope
   function) — one 404 for every miss, so nothing is told — and by digest alone under `'any'`. `blobPut` takes bytes

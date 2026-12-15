@@ -46,8 +46,8 @@ importing node, so the node's peers receive the records through sync. A merge ne
 
 <<< @/examples/import-export.mjs#insert
 
-`mode: 'insert'` writes each record's data under its id as an ordinary write of the importing node, with new
-timestamps. A record that is deleted in the dump is deleted here. The record's data is written whole, so field
+`mode: 'insert'` writes each record, as it reads, under its id as an ordinary write of the importing node, with new
+timestamps. A record that is deleted in the dump is deleted here. The record is written whole, so field
 kinds are not kept: a counter or a set in the dump becomes a plain value. Use it when the imported data should
 win over what the database holds, or when the dump has no metadata.
 
@@ -59,14 +59,31 @@ concerned, so data exported from another database imports once you shape it that
 Put the collection in `data.$type`, and mark records to delete with `deleted: true`. Ids must be valid syncom ids
 (letters, digits, `_`, `@`, `-` and `.`, up to 128 characters).
 
-## Import under another schema
+## Import a dump of another schema version
 
-<<< @/examples/import-export.mjs#mismatch
+An older backup should still restore after you ship a new [schema version](./migration-schema), so a dump of an
+older version imports in either mode:
 
-A dump records the hash of the schema it was made under. Importing it into a database that runs another schema
-hash rejects with `ALX_ERR_SCHEMA_MISMATCH`, because records of one shape would be read as another. Pass `force: true` when
-you know the records read the same under both, for example after a change that only added an optional field. A
-database without `schema.snapshot` has no hash, so dumps between such databases always import.
+<<< @/examples/import-export.mjs#older
+
+A merge keeps each record at the version it was written under and the database reads it through the migrations, as
+it reads a record from a [peer](./replication) that has not been upgraded. An insert runs the migrations first and
+writes the result as a record of the current version. A dump made with `meta: false` says in `schema.version` which
+version its records are of; records from elsewhere that name no version are taken as they are.
+
+A dump of a newer version can only be merged. The records keep their version, so they read correctly once this
+database is upgraded too. An insert would mark them as the older version, and the next upgrade would migrate them
+a second time, so it is refused before anything is written:
+
+<<< @/examples/import-export.mjs#newer
+
+A database that [holds newer versions](./migration-schema) (`ahead: 'hold'`) refuses the merge as well. Upgrade it,
+then import the dump.
+
+One case is yours to decide. If you use `schema.snapshot`, a dump also records the hash of it, and a dump with the
+same version number but another hash is refused with `reason: 'hash'`: the two schemas differ and no migration
+connects them. Pass `force: true` when you know the records read the same under both, for example after adding an
+optional field without raising the version.
 
 ## Limitations
 

@@ -10,7 +10,7 @@
 // Storage#open.
 
 const { assignData } = require('./lazy.js');
-const { applyOp, isAlive, latestClock, latestHeld, settleMeta } = require('./ops.js');
+const { applyOp, isAlive, latestClock, latestHeld, mergeEntry, normalizeMeta, settleMeta } = require('./ops.js');
 const { ENTRIES } = require('./symbols.js');
 const { opKey } = require('./vector.js');
 const { fingerprintOf } = require('./header.js');
@@ -18,6 +18,7 @@ const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { isPlainObject, asJson, isRecordId, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
+const { isUnder } = require('./paths.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 const DEFAULT_LIMIT = 500;
@@ -299,4 +300,27 @@ const adopt = async (core, vector, { via = null, from = null, own = false, proof
   return op;
 };
 
-module.exports = { snapshotPage, mergeBatch, adopt };
+/**
+ * What a record of a snapshot — or of a dump — reads as on this node, not joined: its paths composed, through the
+ * lens from the version it is of. With its `meta` it is joined with nothing, as a merge would join it (a list's
+ * elements and a tree's nodes carry their fields then), and its version is the meta's; without one — null — it is
+ * data as somebody read it, of `version`. A field of a kind no plugin here knows reads as the value the record was rendered
+ * with — what hangs under it names members nobody here can place, and is left out. The record is the caller's still.
+ */
+const readingOf = (core, { id, data, meta }, version) => {
+  const own = asJson(data);
+  if (meta === null) return core.view(id, { data: own, meta: { v: version } });
+  const dropped = [];
+  const entry = mergeEntry(null, { data: own, meta: normalizeMeta(meta, core.limits, dropped) }, core.limits);
+  for (let i = 0; i < dropped.length; i++) {
+    const { field, reason } = dropped[i];
+    if (reason !== 'kind' || !Object.hasOwn(own, field)) continue;
+    for (const path of Object.keys(entry.data)) {
+      if (isUnder(path, field)) delete entry.data[path];
+    }
+    entry.data[field] = own[field];
+  }
+  return core.view(id, entry);
+};
+
+module.exports = { snapshotPage, mergeBatch, adopt, readingOf };

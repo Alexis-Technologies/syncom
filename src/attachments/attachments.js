@@ -41,13 +41,11 @@ const { keep } = require('../blobs/pipe.js');
 const { isStreamSource, chunksOf, counted, compressed, inflated, sliced } = require('./streams.js');
 const { WEEK, responseOf, variantOf, isSeconds } = require('../blobs/response.js');
 const { isPublic, copyUrl } = require('../blobs/public.js');
-const { ENCODINGS, PUBLIC, isRegister } = require('../blobs/register.js');
+const { FIELD, ENCODINGS, PUBLIC, isName, isRegister, registersOf } = require('../blobs/register.js');
 const { SOURCE, LISTEN } = require('../symbols.js');
 const { hashBytes } = require('../crypto/digest.js');
 const { traced } = require('../telemetry/writer.js');
 
-const FIELD = '_attachments';
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 // How long a URL this node signs for a reader is good for where none is said: a minute.
 const DEFAULT_LINK = 60;
 const DEFAULT_TYPE = 'application/octet-stream';
@@ -61,7 +59,7 @@ const PENDING_TAG = '.pending';
 const encoder = new TextEncoder();
 
 const checkName = (name) => {
-  if (typeof name !== 'string' || !NAME.test(name)) {
+  if (!isName(name)) {
     throw new ArgumentError(
       `attachments: a name is a text of up to 128 letters, digits, '.', '_', '@' or '-' — not ${JSON.stringify(name)}`,
     );
@@ -128,24 +126,14 @@ const wholeOf = async (chunks, limit = Infinity) => {
 const compress = (bytes, encoding) => wholeOf(compressed([bytes], encoding));
 const inflate = (bytes, encoding, limit) => wholeOf(inflated([bytes], encoding), limit);
 
-// The digests a record's registers name, added to `marked`: what a sweep keeps. A reader's view nests the field
-// (`_attachments: { name: entry }`); a stored record file keeps every path apart (`'_attachments/name': entry`).
-const PREFIX = `${FIELD}/`;
+// The digests a record's registers name, added to `marked`: what a sweep keeps.
 const markOf = (data, marked, shown = null) => {
   if (!isPlainObject(data)) return;
-  const mark = (name, entry) => {
-    if (!isRegister(entry)) return;
+  registersOf(data, (name, entry) => {
     marked.add(entry.digest);
     // What a public register says names its copy (a hash: asked for once the page is marked).
     if (shown !== null && shown.rule(name, entry, data)) shown.found.push(entry);
-  };
-  const held = data[FIELD];
-  if (isPlainObject(held)) {
-    for (const name of Object.keys(held)) mark(name, held[name]);
-  }
-  for (const key of Object.keys(data)) {
-    if (key.startsWith(PREFIX)) mark(key.slice(PREFIX.length), data[key]);
-  }
+  });
 };
 
 const attachments = ({ compression = null, isPublic: given = null } = {}) => {

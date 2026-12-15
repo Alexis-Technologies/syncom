@@ -22,7 +22,7 @@ src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a bl
                           a tick on) and drain (a stream handed on as it comes) for a blob neither end holds; sendAll and collect
                           for bytes held whole — no requires
 src/sync/blobs/           a blob's bytes between two nodes — host.js, transfers.js, uploads.js, direct.js: a zone, its own CLAUDE.md
-src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, ATTACHMENTS_FIELD, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
+src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
                           agree on — no requires
 src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports
                           them — no requires

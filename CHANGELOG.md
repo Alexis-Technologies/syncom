@@ -57,6 +57,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **A dump of another schema version is read, not refused.** `importJSON()` compared the hash of `schema.snapshot`
+  alone: a backup of yesterday's version was `ALX_ERR_SCHEMA_MISMATCH` after an upgrade, though a merge reads it through
+  the lens as it reads a peer's records, and two databases without a snapshot were never compared at all, so an insert
+  between two versions landed in the old shape under the new version and no migration ever saw it. Now an older version
+  comes in either way; a newer one by `merge`, and is refused to an `insert` (it would be migrated twice after an
+  upgrade) and to a merge under `schema.ahead: 'hold'`, whole and before anything lands; one version under two hashes is
+  refused unless `force: true`, which takes nothing else. The error says `reason` — `'version'` or `'hash'` — and
+  `expected`/`given` are the versions or the hashes. `dump.schema.version` says what version records without a meta are
+  of. Budgets, by measure: the core 81.7 → 81.9 KB (81.865 measured, 200 B of it), `/all` 206.65 → 206.9 (206.883,
+  300 B), `/sync` 48.8 → 48.85 (48.814, 67 B), `/versions` 42.55 → 42.7 (42.678, 140 B), `/dump` 9.3 → 10.25 (10.208,
+  981 B), `/attachments` 11.95 → 12 (11.965, 60 B).
 - **`s3Blobs()` asks for a twelfth command class, `DeleteObjectsCommand` (code review №8, SC-6).** An `sdk`
   object that names the commands by hand — to keep a bundle small — names it too, or the store refuses to be made
   (`ALX_ERR_INVALID_ARGUMENT`, naming the class). The `@aws-sdk/client-s3` module itself has it.
@@ -2220,6 +2231,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An insert of a dump writes what each record reads as.** It wrote the stored data: a tree whose nodes have fields and
+  a list whose elements do came out as an object of ids, and a dump made with `meta: false` laid every attachment in one
+  `_attachments` register — `attachments.remove()` of a name took nothing, and a sync never uploaded the bytes. A record
+  with a `meta` that is not syncom's is written by its data.
 - **An upload that takes longer than the client's `callTimeout` is no longer failed by it.** The call that names
   an attachment's stream (`syncom/blobPut`) is answered once the host kept the last byte, and over wrpc it was
   bounded like any call — 7 s by default: an upload that took longer failed with 408 (`ALX_ERR_BLOB_UPLOAD_FAILED`,

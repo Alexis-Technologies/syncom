@@ -20,7 +20,7 @@ const fieldMethods = require('./fields.js');
 const patchMethods = require('./patches.js');
 const blame = require('./blame.js');
 const { applyBatch, checkPage } = require('./apply.js');
-const { snapshotPage, mergeBatch, adopt } = require('./bootstrap.js');
+const { snapshotPage, mergeBatch, adopt, readingOf } = require('./bootstrap.js');
 const { applyOp, isAlive, kindOf, kindsOf } = require('./ops.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
@@ -1378,6 +1378,11 @@ class Database extends Emitter {
         }
         return out;
       },
+      // A record that is not this database's — a dump's — as it would read here, through the lens from its meta's
+      // version, or from `version` where it has no meta (src/bootstrap.js readingOf): what an insert writes.
+      reading: (record, version) => readingOf(this.#core, record, version),
+      // Whether what comes of a newer schema version is held here, not applied (`schema.ahead: 'hold'`).
+      isHolding: () => this.#ahead === 'hold',
       // The sealed records of a collection, by id: what a query reads whole at the key holder.
       sealed: (entity) => catalog.sealed(entity),
       // A page of a peer's ops checked as a push checks them — well-formed, signed as `sync.signatures` asks, under the

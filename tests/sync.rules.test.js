@@ -1249,7 +1249,7 @@ describe('Rules on the host and on the dialer', () => {
     const { DB } = require('../src/symbols.js');
     const { hashBytes } = require('../src/crypto/digest.js');
     const { FIELD } = require('../src/attachments/attachments.js');
-    const { ATTACHMENTS_FIELD } = require('../src/sync/protocol.js');
+    const { FIELD: ATTACHMENTS_FIELD } = require('../src/blobs/register.js');
     assert.strictEqual(FIELD, ATTACHMENTS_FIELD, 'one field name on both sides');
     const host = await createStorage(t2, 'HB', { sync: { scope } });
     const bytes = new Uint8Array(64).fill(7);

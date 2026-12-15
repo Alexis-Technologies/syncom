@@ -72,17 +72,29 @@ console.log(await fresh.Task.get('legacy-1')); // { $type: 'Task', title: 'From 
 assert.equal((await fresh.Task.get('legacy-1')).title, 'From the old app');
 assert.equal(await fresh.get('legacy-2'), null);
 
-// #region mismatch
+// #region older
+// Version 2 renames `title` to `name`; `dump` was made under version 1.
 const v2 = await createDatabase({
   engine: memoryEngine(),
   path: 'v2',
-  schema: { ...schema, version: 2, snapshot: { Task: ['title', 'done', 'due'] } },
+  schema: {
+    ...schema,
+    version: 2,
+    migrations: { 2: { Task: { up: ({ title, ...rest }) => ({ ...rest, name: title }) } } },
+  },
 });
-const refused = await importJSON(v2, dump).catch((error) => error);
-console.log(refused.code); // ALX_ERR_SCHEMA_MISMATCH: the dump was made under another schema
-await importJSON(v2, dump, { force: true }); // you know the records read the same under both
-// #endregion mismatch
+await importJSON(v2, dump); // or { mode: 'insert' }: either way the records read as version 2
+console.log((await v2.Task.get(task.id)).name); // 'Write the docs'
+// #endregion older
+assert.equal((await v2.Task.get(task.id)).name, 'Write the docs');
+assert.equal((await v2.Task.get(task.id)).title, undefined);
+
+// #region newer
+await v2.Task.insert({ name: 'Written under version 2' });
+const refused = await importJSON(fresh, await exportJSON(v2), { mode: 'insert' }).catch((error) => error);
+console.log(refused.code, refused.reason); // ALX_ERR_SCHEMA_MISMATCH version: `fresh` still runs version 1
+// #endregion newer
 assert.equal(refused.code, 'ALX_ERR_SCHEMA_MISMATCH');
-assert.equal((await v2.get(task.id)).title, 'Write the docs');
+assert.equal(refused.reason, 'version');
 
 await Promise.all([board.close(), copy.close(), fresh.close(), v2.close()]);

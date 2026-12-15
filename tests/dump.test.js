@@ -2,14 +2,18 @@
 
 // Dumps (src/dump/dump.js): export → import as a merge gives a node what the
 // source holds, record by record and tombstone by tombstone; insert keeps
-// the ids and makes new ops; a dump under another schema is refused;
-// migrateStorage moves a database between engines as the same node (copy)
+// the ids, makes new ops and writes each record as it reads here; a dump of
+// an older schema version comes through the lens, one of a newer is refused
+// where it could not be read right; migrateStorage moves a database between engines as the same node (copy)
 // or into a new one (merge).
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { memory, memoryEngine } = require('../src/memory/memory.js');
+const lean = require('../src/index.js');
+const { schema: schemaPlugin } = require('../src/schema/schema.js');
+const { attachments } = require('../src/attachments/attachments.js');
 const { exportJSON, exportPages, importJSON, migrateStorage } = require('../src/dump/dump.js');
 const { SOURCE } = require('../src/symbols.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
@@ -124,10 +128,7 @@ describe('dumps', () => {
     await importJSON(other, { records: [{ id: 'x2', data: {}, deleted: true }] }, { mode: 'insert' });
     assert.strictEqual(await other.get('x2'), null);
     await assert.rejects(importJSON(other, { ...dump, format: 2 }), /format 2/);
-    // Another schema: refused, unless forced; no meta: no merge.
-    const foreign = { ...dump, schema: { version: 2, hash: 'other' } };
-    await assert.rejects(importJSON(target, foreign), { code: 'ALX_ERR_SCHEMA_MISMATCH', given: 'other' });
-    await importJSON(target, foreign, { force: true });
+    // No meta: no merge.
     await assert.rejects(importJSON(target, { records: [{ id: 'y', data: {} }] }), INVALID_ARGUMENT);
     await assert.rejects(importJSON(target, { records: [{ id: 'bad id', data: {} }] }), INVALID_ARGUMENT);
     await assert.rejects(importJSON(target, dump, { mode: 'nope' }), INVALID_ARGUMENT);
@@ -165,5 +166,215 @@ describe('dumps', () => {
     await db.close();
     await assert.rejects(migrateStorage({ from: db, to: fresh, mode: 'nope' }), INVALID_ARGUMENT);
     await assert.rejects(migrateStorage({ from: {}, to: fresh, mode: 'merge' }), INVALID_ARGUMENT);
+  });
+});
+
+// `title` of version 1 is `name` from version 2 on.
+const renamed = { 2: { Post: { up: ({ title, ...rest }) => ({ ...rest, name: title }) } } };
+const first = { version: 1, entities: { Post: {} } };
+const second = { version: 2, entities: { Post: {} }, migrations: renamed };
+const memoryAt = async (t, options = {}) => {
+  const db = await syncom.createDatabase({ engine: memoryEngine(), path: 'd', defer: 0, logger: false, ...options });
+  t.after(() => db.close().catch(() => {}));
+  return db;
+};
+// A dump as a file carries it.
+const carried = (dump) => JSON.parse(JSON.stringify(dump));
+
+describe('dumps: an insert writes a record as it reads', () => {
+  it('should bring the records of an older version to this one, with their meta or without it, whether or not the schemas have a snapshot', async (t) => {
+    for (const hasSnapshot of [false, true]) {
+      const of = (schemaOf, fields) => (hasSnapshot ? { ...schemaOf, snapshot: { Post: fields } } : schemaOf);
+      const source = await memoryAt(t, { schema: of(first, ['title']) });
+      const { id } = await source.Post.insert({ title: 'one', n: 1 });
+      for (const meta of [true, false]) {
+        const dump = carried(await exportJSON(source, { meta }));
+        const target = await memoryAt(t, { schema: of(second, ['name']) });
+        await importJSON(target, dump, { mode: 'insert' });
+        const label = `snapshot ${hasSnapshot}, meta ${meta}`;
+        assert.deepStrictEqual(await target.Post.get(id), { n: 1, name: 'one', $type: 'Post' }, label);
+        const entry = await target[SOURCE].entry(id);
+        assert.strictEqual(entry.meta.v, 2, `${label}: written as this version`);
+        assert.strictEqual('title' in entry.data, false, `${label}: nothing of the old shape is stored`);
+        assert.strictEqual((await target.migrate()).migrated, 0, `${label}: nothing is left to migrate`);
+      }
+    }
+  });
+
+  it('should read a dump without meta as the version of the node that made it, whatever version its records were stored at', async (t) => {
+    const source = await memoryAt(t, { schema: first });
+    const { id } = await source.Post.insert({ title: 'one' });
+    const upgraded = await memoryAt(t, { schema: second });
+    await importJSON(upgraded, carried(await exportJSON(source)));
+    assert.strictEqual((await upgraded[SOURCE].entry(id)).meta.v, 1, 'joined as it was: the lens reads it');
+    const plain = carried(await exportJSON(upgraded, { meta: false }));
+    assert.deepStrictEqual(plain.records[0].data, { name: 'one', $type: 'Post' });
+    const target = await memoryAt(t, { schema: second });
+    await importJSON(target, plain, { mode: 'insert' });
+    assert.deepStrictEqual(await target.Post.get(id), { name: 'one', $type: 'Post' }, 'migrated once, not twice');
+  });
+
+  it('should take records that name no version as this one, and as the version the caller names', async (t) => {
+    const target = await memoryAt(t, { schema: second });
+    await importJSON(target, { records: [{ id: 'now', data: { name: 'n', $type: 'Post' } }] }, { mode: 'insert' });
+    assert.deepStrictEqual(await target.Post.get('now'), { name: 'n', $type: 'Post' });
+    // A `meta` of somebody else's making is no meta: the record is its data all the same.
+    const meta = { revision: '3-abc' };
+    await importJSON(target, { records: [{ id: 'own', data: { name: 'm' }, meta }] }, { mode: 'insert' });
+    assert.deepStrictEqual(await target.get('own'), { name: 'm' });
+    const old = { schema: { version: 1 }, records: [{ id: 'old', data: { title: 'o', $type: 'Post' } }] };
+    await importJSON(target, old, { mode: 'insert' });
+    assert.deepStrictEqual(await target.Post.get('old'), { name: 'o', $type: 'Post' });
+    assert.deepStrictEqual(old.records[0].data, { title: 'o', $type: 'Post' }, 'the dump is the caller’s still');
+  });
+
+  it('should keep a tree whose nodes carry fields, and a list whose elements do, as they read', async (t) => {
+    const source = await memoryAt(t, { schema: first });
+    const { id } = await source.Post.insert({ title: 'one', profile: { zip: 1 } });
+    await source.treeMove(id, 'outline', 'r');
+    await source.update(id, { 'outline/r/title': 'root', 'profile/city': 'Kyiv' });
+    await source.push(id, 'items', [{ t: 'x' }, { t: 'y' }]);
+    const [element] = await source.elements(id, 'items');
+    await source.update(id, { [`items/${element}/note`]: 'seen' });
+    const read = await source.Post.get(id);
+    assert.ok(Array.isArray(read.outline) && Array.isArray(read.items));
+    for (const meta of [true, false]) {
+      const target = await memoryAt(t, { schema: first });
+      await importJSON(target, carried(await exportJSON(source, { meta })), { mode: 'insert' });
+      assert.deepStrictEqual(await target.Post.get(id), read, `meta ${meta}`);
+    }
+  });
+
+  it('should keep the value of a field whose kind no plugin here knows', async (t) => {
+    const source = await memoryAt(t, { schema: first });
+    const { id } = await source.Post.insert({ title: 'one' });
+    await source.push(id, 'body', 'hello');
+    await source.treeMove(id, 'outline', 'r');
+    await source.update(id, { 'outline/r/title': 'root' });
+    const target = await lean.createDatabase({
+      engine: memoryEngine(),
+      path: 'lean',
+      defer: 0,
+      logger: false,
+      schema: first,
+      plugins: [schemaPlugin],
+    });
+    t.after(() => target.close());
+    await importJSON(target, carried(await exportJSON(source)), { mode: 'insert' });
+    const read = await target.get(id);
+    assert.strictEqual(read.body, 'hello');
+    assert.deepStrictEqual(read.outline, [{ id: 'r', children: [] }], 'the tree as it was rendered, its fields apart');
+  });
+
+  it('should lay an attachment as a field of its own, whichever shape the dump holds it in', async (t) => {
+    const options = { schema: first, plugins: [attachments()] };
+    const source = await memoryAt(t, options);
+    const { id } = await source.Post.insert({ title: 'one' });
+    const entry = await source.attachments.put(id, 'a.txt', 'AAA', { type: 'text/plain' });
+    for (const meta of [true, false]) {
+      const target = await memoryAt(t, options);
+      await importJSON(target, carried(await exportJSON(source, { meta })), { mode: 'insert' });
+      assert.deepStrictEqual((await target[SOURCE].entry(id)).data['_attachments/a.txt'], entry, `meta ${meta}`);
+      assert.deepStrictEqual(await target.attachments.list(id), [{ name: 'a.txt', ...entry }]);
+      await target.attachments.remove(id, 'a.txt');
+      assert.deepStrictEqual(await target.attachments.list(id), [], `meta ${meta}: removed`);
+    }
+    // What is no register under the name stays as it was given: another database's stubs.
+    const target = await memoryAt(t, options);
+    const stubs = { 'b.txt': { stub: true, revpos: 2 } };
+    await importJSON(target, { records: [{ id: 'x', data: { _attachments: stubs } }] }, { mode: 'insert' });
+    assert.deepStrictEqual((await target.get('x'))._attachments, stubs);
+  });
+});
+
+describe('dumps: the version a dump is of', () => {
+  const isEmpty = async (db, label) => {
+    assert.deepStrictEqual(await db.list(), [], `${label}: nothing landed`);
+    assert.strictEqual(db.log.length, 0, `${label}: nothing was logged`);
+  };
+
+  it('should merge a dump of an older version as it is and read it through the lens, with a snapshot or without one', async (t) => {
+    for (const snapshots of [null, [{ Post: ['title'] }, { Post: ['name'] }]]) {
+      const of = (schemaOf, at) => (snapshots === null ? schemaOf : { ...schemaOf, snapshot: snapshots[at] });
+      const source = await memoryAt(t, { schema: of(first, 0) });
+      const { id } = await source.Post.insert({ title: 'one' });
+      const target = await memoryAt(t, { schema: of(second, 1) });
+      assert.strictEqual((await importJSON(target, carried(await exportJSON(source)))).records, 1);
+      assert.deepStrictEqual(await target.Post.get(id), { name: 'one', $type: 'Post' });
+      assert.strictEqual((await target.migrate()).migrated, 1, 'of its own version until it is migrated');
+    }
+  });
+
+  it('should merge a dump of a newer version, and refuse it where newer versions are held', async (t) => {
+    const source = await memoryAt(t, { schema: second });
+    const { id } = await source.Post.insert({ name: 'new' });
+    const dump = carried(await exportJSON(source));
+    const target = await memoryAt(t, { schema: first });
+    await importJSON(target, dump);
+    assert.deepStrictEqual(await target.Post.get(id), { name: 'new', $type: 'Post' });
+    assert.strictEqual((await target[SOURCE].entry(id)).meta.v, 2, 'of its own version: an upgrade lenses it no more');
+    const holding = await memoryAt(t, { schema: { ...first, ahead: 'hold' } });
+    const refusal = { code: 'ALX_ERR_SCHEMA_MISMATCH', reason: 'version', expected: 1, given: 2 };
+    for (const force of [false, true]) await assert.rejects(importJSON(holding, dump, { force }), refusal);
+    await isEmpty(holding, 'held');
+    // A newer tombstone has no shape to hold.
+    await source.delete(id);
+    assert.strictEqual((await importJSON(holding, carried(await exportJSON(source)))).records, 1);
+  });
+
+  it('should refuse to insert a dump of a newer version, whole and whatever the caller forces: it would be stamped as this one', async (t) => {
+    const source = await memoryAt(t, { schema: second });
+    const { id } = await source.Post.insert({ name: 'new' });
+    const refusal = { code: 'ALX_ERR_SCHEMA_MISMATCH', reason: 'version', expected: 1, given: 2 };
+    for (const meta of [true, false]) {
+      const dump = carried(await exportJSON(source, { meta }));
+      dump.records.unshift({
+        id: 'aa',
+        data: { title: 'first', $type: 'Post' },
+        ...(meta ? { meta: { clock: {} } } : {}),
+      });
+      const target = await memoryAt(t, { schema: first });
+      for (const force of [false, true]) {
+        await assert.rejects(importJSON(target, dump, { mode: 'insert', force }), refusal);
+      }
+      await isEmpty(target, `meta ${meta}`);
+    }
+    await source.delete(id);
+    const target = await memoryAt(t, { schema: first });
+    await importJSON(target, carried(await exportJSON(source)), { mode: 'insert' });
+    assert.deepStrictEqual(await target.list(), [], 'a tombstone deletes: it is in no shape');
+  });
+
+  it('should refuse a dump of this version under another schema hash in either mode, unless forced', async (t) => {
+    const source = await memoryAt(t, { schema: { ...first, snapshot: { Post: ['title'] } } });
+    const { id } = await source.Post.insert({ title: 'one' });
+    const schemaOf = { ...first, snapshot: { Post: ['title', 'due'] } };
+    for (const mode of ['merge', 'insert']) {
+      const target = await memoryAt(t, { schema: schemaOf });
+      const dump = carried(await exportJSON(source));
+      await assert.rejects(importJSON(target, dump, { mode }), {
+        code: 'ALX_ERR_SCHEMA_MISMATCH',
+        reason: 'hash',
+        expected: target.schemaInfo.hash,
+        given: source.schemaInfo.hash,
+      });
+      await isEmpty(target, mode);
+      await importJSON(target, dump, { mode, force: true });
+      assert.deepStrictEqual(await target.Post.get(id), { title: 'one', $type: 'Post' });
+      // One of the two has no hash to disagree by.
+      const unnamed = await memoryAt(t, { schema: first });
+      await importJSON(unnamed, dump, { mode });
+      assert.strictEqual((await unnamed.Post.get(id)).title, 'one');
+    }
+  });
+
+  it('should ask nothing of a dump where this database has no schema', async (t) => {
+    const source = await memoryAt(t, { schema: { ...second, snapshot: { Post: ['name'] } } });
+    const { id } = await source.Post.insert({ name: 'new' });
+    for (const mode of ['merge', 'insert']) {
+      const target = await memoryAt(t);
+      await importJSON(target, carried(await exportJSON(source)), { mode });
+      assert.deepStrictEqual(await target.get(id), { name: 'new', $type: 'Post' });
+    }
   });
 });

@@ -41,7 +41,8 @@ src/blobs/response.js     responseOf(entry): what a URL to an attachment says of
                           one check of how long a URL may be good for (WEEK at most where nothing else is said) — no requires
 src/blobs/register.js     isRegister(entry): a register as anyone may believe it — a digest, a type, a length that is a count, an
                           encoding the plugin makes, the one word of `access`; ENCODINGS, PUBLIC — the plugin's check and a sync
-                          host's door — requires door.js only
+                          host's door; FIELD, PREFIX, isName: where a record names them; registersOf(data, found): the registers of
+                          a record's data, nested or each a path — a sweep's marks and a dump's blobs — requires door.js only
 src/blobs/public.js       isPublic(publication, rule, given, onError) and copyUrl(publication, entry, onCopy, again): whether an
                           attachment is public — a rule where one is given, else the store's own — and the URL of the published
                           copy that says what the register says, laid where it is not there; the one rule of the attachments

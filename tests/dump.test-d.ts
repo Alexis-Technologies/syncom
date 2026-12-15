@@ -20,3 +20,5 @@ expectType<Promise<{ records: number; pieces: number; copies: number; kv: number
 expectError(migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'skip' }));
 expectType<Promise<{ mode: 'merge'; records: number }>>(migrateStorage({ from: db, to: db, mode: 'merge' }));
 expectError(importJSON(db, {}));
+// Records somebody read out say what version they are of; the hash is a dump's to say.
+importJSON(db, { schema: { version: 1 }, records: [{ id: 'x', data: {} }] }, { mode: 'insert' });

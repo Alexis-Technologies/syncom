@@ -12,9 +12,6 @@
 // src/CLAUDE.md, "packOps is 19 positional slots").
 const PROTOCOL = 1;
 const DEFAULT_PAGE_SIZE = 500;
-// The field a record names its attachments under (`_attachments/<name>`, src/attachments/attachments.js): what the
-// host's `blob` reads to serve a digest a record in the peer's scopes names.
-const ATTACHMENTS_FIELD = '_attachments';
 
 // The kind plugins a peer runs with, as hello carries them — names; a peer
 // that names none holds none. A peer's word, kept with its session: at most
@@ -43,4 +40,4 @@ const schemaOf = (value) => {
 // What a hello's `challenge` is signed over (`syncom/prove`): both node ids bound in, the dialer's and the host's.
 const proveMessage = (challenge, host, node) => JSON.stringify([1, 'prove', challenge, host, node]);
 
-module.exports = { PROTOCOL, DEFAULT_PAGE_SIZE, ATTACHMENTS_FIELD, kindsOf, schemaOf, proveMessage };
+module.exports = { PROTOCOL, DEFAULT_PAGE_SIZE, kindsOf, schemaOf, proveMessage };

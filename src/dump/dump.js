@@ -8,21 +8,24 @@
 // that is no syncom. `exportPages` is the same a page at a time.
 // `importJSON` takes a dump back: `merge` joins the records with their meta
 // as a bootstrap does (one op per record, this node's own, so peers that
-// resume from this node's log receive them too); `insert` writes the data
-// under the same ids as plain writes — new ops, new stamps — and takes a
-// foreign dump (`{ records: [{ id, data }] }`) the same way. A dump made under
-// another schema is refused (ALX_ERR_SCHEMA_MISMATCH) unless forced. `migrateStorage`
+// resume from this node's log receive them too); `insert` writes each record
+// under the same id as a plain write — a new op, a new stamp — as it READS
+// here (its paths composed, through the lens from the version it is of), and
+// takes a foreign dump (`{ records: [{ id, data }] }`) the same way. So a dump
+// of an older schema version comes in either way; what could not be read right
+// is refused whole before anything lands (ALX_ERR_SCHEMA_MISMATCH, `checkSchema`). `migrateStorage`
 // moves a database between engines: `copy` is `copyEngine` — the same node on
 // the new engine — `merge` an export of one open database imported into
 // another, a new node that holds what the old one held. A record of a dump
 // says whether it is dead (`deleted`, from its meta): an insert deletes those
 // and writes the rest — a record revived above its tombstone is alive.
-// Requires symbols.js, shape.js, errors.js and the engines' copy.js only.
+// Requires symbols.js, shape.js, errors.js, the engines' copy.js and blobs/register.js only.
 
 const { SOURCE } = require('../symbols.js');
 const { isPlainObject, isRecordId } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { copyEngine } = require('../engines/copy.js');
+const { FIELD, PREFIX, isName, isRegister } = require('../blobs/register.js');
 
 const FORMAT = 1;
 const PAGE = 500;
@@ -118,15 +121,70 @@ const recordsOf = (dump) => {
   return dump.records;
 };
 
+// A record's meta, or null where it carries none of syncom's: every one has a clock, and a foreign record may have a
+// `meta` of its own making — read as one of ours, it would back nothing of the data and the data would be gone.
+const metaOf = ({ meta }) => (isPlainObject(meta) && isPlainObject(meta.clock) ? meta : null);
+
+// Whether a record of a dump is alive: by its meta, or by its own word where it carries none.
+const isLive = (source, record) => {
+  const meta = metaOf(record);
+  return meta === null ? record.deleted !== true : source.alive({ meta });
+};
+
+// A reading as an insert lays it: each attachment a field of its own, `_attachments/<name>`, as a put writes it. One
+// register of them all read the same, and then a `remove` of a name took nothing and no peer was sent the bytes.
+// What is no register under the name (another database's stubs) stays where it was.
+const laid = (data) => {
+  const held = data[FIELD];
+  if (!isPlainObject(held)) return data;
+  const out = { ...data };
+  delete out[FIELD];
+  const rest = {};
+  const names = Object.keys(held);
+  for (let i = 0; i < names.length; i++) {
+    if (isName(names[i]) && isRegister(held[names[i]])) out[PREFIX + names[i]] = held[names[i]];
+    else rest[names[i]] = held[names[i]];
+  }
+  if (names.length === 0 || Object.keys(rest).length > 0) out[FIELD] = rest;
+  return out;
+};
+
+const mismatched = (message, reason, expected, given) =>
+  new SyncomError(`importJSON(): ${message}`, { code: 'ALX_ERR_SCHEMA_MISMATCH', reason, expected, given });
+
+// Whether this database can read what the dump holds, decided whole before anything lands. An older version always:
+// the lens reads it. A newer one only as a merge, which keeps the version a record is of — unless newer versions
+// are held here, and a merge has no op to hold; an insert would stamp it as this version, and the next upgrade
+// would migrate it twice. One version under two hashes is two schemas no migration stands between: the caller's word.
+const checkSchema = (source, records, { mode, force, given, mine, version }) => {
+  if (mode === 'insert' || source.isHolding()) {
+    const remedy = mode === 'insert' ? 'merge it, or upgrade this node' : "ahead 'hold' takes it after an upgrade";
+    for (let i = 0; i < records.length; i++) {
+      const { id } = records[i];
+      const meta = metaOf(records[i]);
+      const held = meta === null ? version : (meta.v ?? 1);
+      if (!(held > mine.version) || !isLive(source, records[i])) continue;
+      const message = `record ${id} is of schema version ${held}, this database runs ${mine.version}: ${remedy}`;
+      throw mismatched(message, 'version', mine.version, held);
+    }
+  }
+  if (force || given === null || given.version !== mine.version) return;
+  if (typeof given.hash !== 'string' || mine.hash === null || given.hash === mine.hash) return;
+  const message = `the dump was made under another schema of version ${mine.version}; { force: true } takes it`;
+  throw mismatched(message, 'hash', mine.hash, given.hash);
+};
+
 /**
  * A dump into `db`: `merge` joins the records with their meta as a
  * bootstrap does (every record needs its meta: a `meta: true` dump) —
  * what the source held, tombstones included, converged; `insert` writes
- * each record's data under its id as a plain write (a dead record — by its
- * meta, or `deleted: true` without one — is deleted; one revived above its
- * tombstone is alive) — new ops of this node — and takes a foreign dump
- * the same way. A dump of another format is a TypeError. A dump made under another schema hash is
- * ALX_ERR_SCHEMA_MISMATCH unless `force`. Resolves to `{ mode, records }`.
+ * each record as it reads here, under its id as a plain write (a dead record
+ * — by its meta, or `deleted: true` without one — is deleted; one revived
+ * above its tombstone is alive) — new ops of this node — and takes a foreign
+ * dump the same way. A dump of another format is a TypeError; one whose
+ * records could not be read right here is ALX_ERR_SCHEMA_MISMATCH
+ * (`checkSchema`; `force` takes another hash of this version, and nothing
+ * else). Resolves to `{ mode, records }`.
  */
 const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAGE } = {}) => {
   if (!isDatabase(db)) throw new ArgumentError('importJSON() takes a database');
@@ -137,15 +195,11 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
   }
   const records = recordsOf(dump);
   const given = isPlainObject(dump.schema) ? dump.schema : null;
-  const mine = db.schemaInfo;
-  if (!force && given !== null && mine !== null && given.hash !== mine.hash) {
-    throw new SyncomError('The dump was made under another schema; importJSON({ force: true }) takes it', {
-      code: 'ALX_ERR_SCHEMA_MISMATCH',
-      expected: mine.hash,
-      given: given.hash,
-    });
-  }
   const source = db[SOURCE];
+  const mine = db.schemaInfo;
+  // What a record without a meta is of: the version of the node that read it out, or this one's where nobody says.
+  const version = Number.isInteger(given?.version) ? given.version : (mine?.version ?? 1);
+  if (mine !== null) checkSchema(source, records, { mode, force, given, mine, version });
   if (mode === 'merge') {
     for (let i = 0; i < records.length; i++) {
       if (!isPlainObject(records[i].meta)) {
@@ -158,12 +212,17 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
   for (let i = 0; i < records.length; i += batch) {
     const page = records.slice(i, i + batch);
     if (source.otel?.enabled) source.otel.recordDump('import');
+    // Read before the transaction, as each would read here: a migration is the application's, and may take its time.
+    const readings = [];
+    for (let k = 0; k < page.length; k++) {
+      const { id, data } = page[k];
+      const isWritten = isLive(source, page[k]);
+      readings.push(isWritten ? laid(await source.reading({ id, data, meta: metaOf(page[k]) }, version)) : null);
+    }
     await db.transact(async (tx) => {
       for (let k = 0; k < page.length; k++) {
-        const { id, data, meta } = page[k];
-        const dead = isPlainObject(meta) ? !source.alive({ meta }) : page[k].deleted === true;
-        if (dead) await tx.delete(id);
-        else await tx.set(id, data);
+        if (readings[k] === null) await tx.delete(page[k].id);
+        else await tx.set(page[k].id, readings[k]);
       }
     });
   }
