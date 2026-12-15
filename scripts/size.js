@@ -826,7 +826,9 @@ const ENTRIES = [
   // (211.992 KB measured, 55 B of it). 212, raised by measure.
   // 212.6 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
   // `log.pinned`) (2026-12-15) (212.560 KB measured, 581 B of it). 212.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212.6 },
+  // 212.75 with the streams a gap stands in kept for peers() (src/sync/manager.js `#gapsOf`) (2026-12-15) (212.726 KB
+  // measured, 183 B of it). 212.75, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212.75 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1205,7 +1207,9 @@ const ENTRIES = [
   // (50.769 KB measured, 43 B of it). 50.8, raised by measure.
   // 50.9 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
   // `log.pinned`) (2026-12-15) (50.881 KB measured, 115 B of it). 50.9, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.9 },
+  // 51.05 with the streams a gap stands in kept for peers() (src/sync/manager.js `#gapsOf`) (2026-12-15) (51.025 KB
+  // measured, 148 B of it). 51.05, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.05 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

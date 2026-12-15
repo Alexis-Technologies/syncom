@@ -102,6 +102,19 @@ const peersAt = (peers, url) => {
   return peer ? [peer] : [];
 };
 
+// The streams with a gap kept for `peers()`, a direction of a node.
+const MAX_GAPS = 64;
+
+// The gaps of `kept` that stand: a stream that went on past the seq it was offered (`heldOf`) is let go of.
+const standing = (kept, heldOf) => {
+  const gaps = {};
+  for (const key of Object.keys(kept)) {
+    if (heldOf(key) >= kept[key].offered) delete kept[key];
+    else gaps[key] = { ...kept[key] };
+  }
+  return gaps;
+};
+
 // Why a host refuses an op: its rule, and what it says nothing of the record with.
 const REFUSALS = new Set(['rule', 'scope', 'ahead']);
 
@@ -698,6 +711,7 @@ class SyncManager extends Emitter {
         stuck: peer.stuck,
         terminal: peer.terminal,
         lastError: peer.lastError,
+        gaps: this.#gapsOf(peer),
         direction: directionOf(peer.node),
         caughtUp: peer.caughtUp,
         bootstrapping: peer.bootstrapping,
@@ -782,6 +796,9 @@ class SyncManager extends Emitter {
       rewound: null,
       // The streams a gap was told of since the last hello (`#gapped`).
       toldGaps: new Set(),
+      // The streams the host was pushed ops of past what it holds of them, and took none (`#gapsOf`; what came down its
+      // feed so is the registry entry's).
+      pushGaps: {},
       // The streams this node's word on was said again to the host since the last hello (`#sayAgain`).
       saidAgain: new Set(),
       // An op landed while the peer was behind, since the recovery under way picked what it pushes (`#catchUp`).
@@ -965,10 +982,27 @@ class SyncManager extends Emitter {
     return hasTaken;
   }
 
+  // The streams a gap stands in still, by the way they went: those that have gone on since are let go of.
+  #gapsOf(peer) {
+    const { log } = this.#storage;
+    return {
+      pull: standing(peer.node.gaps ?? {}, (key) => log.seqOf(key)),
+      push: standing(peer.pushGaps, (key) => (peer.remote === null ? 0 : seqAt(peer.remote.vector, key))),
+    };
+  }
+
   // Ops past what the receiver holds of their stream: it took none of them and will take none after them, so whoever
   // is on this side is told, once a stream and a hello. It was a line of the log alone, and the records behind it
   // were missing with nobody the wiser.
   #gapped(peer, direction, streams) {
+    // Kept for `peers()` — what came down the feed with the registry entry: the cursor is past it, so nothing tells it
+    // again after a restart.
+    const kept = direction === 'pull' ? (peer.node.gaps ??= {}) : peer.pushGaps;
+    let room = MAX_GAPS - Object.keys(kept).length;
+    for (const key of Object.keys(streams ?? {})) {
+      if (!Object.hasOwn(kept, key) && room-- <= 0) continue;
+      kept[key] = streams[key];
+    }
     const untold = untoldOf(streams, peer.toldGaps, (key) => `${direction} ${key}`);
     if (untold === null) return;
     const { url } = peer.node;

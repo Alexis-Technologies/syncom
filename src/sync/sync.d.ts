@@ -82,6 +82,15 @@ export interface PeerView {
   terminal: boolean;
   /** The last failure on the way to this peer, or null. */
   lastError: { code: string | number | null; message: string; at: number } | null;
+  /**
+   * The streams with a gap in them, by key (64 at most a direction): `held` of each on the side that took none of what
+   * followed, and the first seq `offered` past it. `pull`: of this peer's feed, here; `push`: of this node's, there. A
+   * stream leaves once it goes on. Nothing waits for one — `awaitInSync()` resolves over it — so look here.
+   */
+  gaps: {
+    pull: Record<string, { held: number; offered: number }>;
+    push: Record<string, { held: number; offered: number }>;
+  };
   direction: 'both' | 'pull' | 'push';
   /** The host's feed read to its end since the last page with ops (its idle page) — what `awaitInSync()` waits for. */
   caughtUp: boolean;

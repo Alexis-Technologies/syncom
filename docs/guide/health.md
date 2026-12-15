@@ -33,6 +33,10 @@ The sync manager adds its own view: `db.sync.peers()` reports each dialed peer (
 `behind`, `stuck`, `lastError`), and `db.sync.hosted()` the peers that follow this node. The
 [telemetry](./telemetry) gauges carry the same numbers to a dashboard.
 
+Alert on `gaps` in that report. It lists the streams of ops that stopped because an earlier op is missing, so later
+writes of those nodes do not arrive. `awaitInSync()` resolves all the same, since waiting would not bring them. The
+[`ALX_ERR_GAP`](../reference/api#syncomerror) error says what to do.
+
 ## Land what waits
 
 A local write is durable once its op is in the log; the record file comes after. By default a record's file

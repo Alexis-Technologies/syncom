@@ -211,6 +211,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`peers()` says which streams have a gap.** `gaps` is `{ pull, push }`, the streams whose ops are not taken since
+  earlier ones are missing, with what is `held` and the first seq `offered`, until the stream goes on and through a
+  restart too. A node with a gap looked healthy: `awaitInSync()` resolved, nothing was pending, and the error was the
+  last one only until the next.
 - **`schema.aheadMax`, and what waits is told.** Under `ahead: 'hold'` an op held for a newer version keeps the log, and
   everything after it, until the node runs that version. The version is the writer's word, so one op of a version nobody
   will ever run, from any client that may write, stopped a host's compaction for good: 40 001 entries in place of 262.

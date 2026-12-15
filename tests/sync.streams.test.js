@@ -310,6 +310,18 @@ describe('the word of a node that pushes', () => {
     assert.strictEqual(name, 'B');
     assert.deepStrictEqual([error.direction, error.url], ['push', 'mem://X']);
     assert.deepStrictEqual(error.streams, { [get('A').nodeId]: { held: 0, offered: 7 } });
+    // In sync by every other count: the gap is what says otherwise, until the stream goes on.
+    await get('B').sync.awaitInSync();
+    const view = () =>
+      get('B')
+        .sync.peers()
+        .find(({ url }) => url === 'mem://X');
+    assert.deepStrictEqual([view().pending, view().behind, Object.keys(view().gaps.pull)], [0, false, []]);
+    assert.strictEqual(view().gaps.push[get('A').nodeId].held, 0);
+    await get('X').sync.addNode({ url: 'mem://B' });
+    await reaches(get('X'), late);
+    await get('B').sync.sync();
+    await waitUntil(() => Object.keys(view().gaps.push).length === 0);
   });
 
   it('should be taken by a host that names it as a relay, once its key is proved', async (t2) => {
@@ -563,6 +575,28 @@ describe('the vector a peer is told', () => {
 });
 
 describe('a gap in a feed', () => {
+  it('should stand in peers() until the stream goes on, through a restart too', async (t2) => {
+    const engine = memoryEngine();
+    const host = await createStorage(t2, 'H');
+    const connect = () => new MemoryLink(host.sync.unit({ access: 'public' }));
+    const op = (seq) => ({ origin: 'Z', seq, ts: Date.now() + seq, type: 'write', id: `z${seq}`, data: { seq } });
+    const client = await createStorage(t2, 'C', { engine, sync: { connect } });
+    client.sync.on('error', () => {});
+    await client.sync.addNode({ url: 'mem://H' });
+    await host.log.append([op(3)]);
+    await host.insert({ n: 1 });
+    const gaps = (db) => db.sync.peers()[0]?.gaps;
+    await waitUntil(() => gaps(client).pull.Z !== undefined);
+    assert.deepStrictEqual(gaps(client), { pull: { Z: { held: 0, offered: 3 } }, push: {} });
+    await client.sync.awaitInSync();
+    await client.close();
+    const again = await createStorage(t2, 'C', { engine, sync: { connect } });
+    await waitUntil(() => gaps(again) !== undefined);
+    assert.deepStrictEqual(gaps(again).pull, { Z: { held: 0, offered: 3 } }, 'the cursor is past it');
+    await again.applyRemote([op(1), op(2), op(3)]);
+    assert.deepStrictEqual(gaps(again).pull, {});
+  });
+
   it('should be told as an error, once a stream, with what is held and what came', async (t2) => {
     const { errors, dial, get } = await meshOf(t2, ['H', 'C']);
     await get('H').insert({ n: 1 });
