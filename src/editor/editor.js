@@ -188,7 +188,13 @@ const blocksToSpans = (blocks) => {
   return spans;
 };
 
-// A reading flattened: its text, and per unit the marks and the marker.
+// What a block marker's slot reads as in a flattened reading: a character of its own, so the diff never pairs a
+// block with an embed. Paired, a block's slot became the embed — the field's marks on a block's slot, which no
+// reading shows, came to show on it, and a peer's change to the embed the diff stood for went with the slot cut.
+const BLOCK_UNIT = '\uFFFB';
+
+// A reading flattened: its text (a block's slot as BLOCK_UNIT, an embed's as EMBED), and per unit the marks and
+// the marker (undefined for text).
 const flatten = (spans) => {
   let text = '';
   const attrs = [];
@@ -202,12 +208,19 @@ const flatten = (spans) => {
         markers.push(undefined);
       }
     } else {
-      text += EMBED;
+      text += span.type === 'embed' ? EMBED : BLOCK_UNIT;
       attrs.push(span.type === 'embed' ? marksOf(span) : undefined);
       markers.push(span.value);
     }
   }
   return { text, attrs, markers };
+};
+
+// The insert of unit `at` of a flattened reading.
+const insertOf = (flat, at) => {
+  const op = flat.markers[at] === undefined ? { insert: flat.text[at] } : { insert: { embed: flat.markers[at] } };
+  if (flat.attrs[at] !== undefined) op.attributes = flat.attrs[at];
+  return op;
 };
 
 // The attributes that take `a`'s marks to `b`'s: a value changed or added, null for one gone.
@@ -239,6 +252,12 @@ const diffSpans = (before, after) => {
   let bi = 0;
   const retain = (count) => {
     for (let i = 0; i < count; i++) {
+      // A character of the text the diff paired with a slot (text may hold U+FFFB): a cut and an insert.
+      if ((a.markers[ai + i] === undefined) !== (b.markers[bi + i] === undefined)) {
+        push(ops, { delete: 1 });
+        push(ops, insertOf(b, bi + i));
+        continue;
+      }
       const attributes = attributesBetween(a.attrs[ai + i], b.attrs[bi + i]);
       const marker = a.markers[ai + i];
       const hasChanged = marker !== undefined && !isSame(marker, b.markers[bi + i]);
@@ -261,12 +280,7 @@ const diffSpans = (before, after) => {
       push(ops, { delete: count });
       ai += count;
     }
-    for (let j = 0; j < text.length; j++) {
-      const at = bi + j;
-      const op = b.text[at] === EMBED ? { insert: { embed: b.markers[at] ?? null } } : { insert: b.text[at] };
-      if (b.attrs[at] !== undefined) op.attributes = b.attrs[at];
-      push(ops, op);
-    }
+    for (let j = 0; j < text.length; j++) push(ops, insertOf(b, bi + j));
     bi += text.length;
   }
   retain(a.text.length - ai);

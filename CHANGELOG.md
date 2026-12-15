@@ -2296,6 +2296,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **`diffSpans` never pairs a block's slot with an embed.** The diff read a block marker's slot and an embed's as one
+  character, so a block that gave way to an image could stay as the image's slot, the marker set over it. The field
+  keeps marks on a block's slot that no reading shows; they came to show on the image, and a peer's change to the image
+  the diff stood for went with the slot it cut. Two Quill editors bolding an image while the other joined lines parted
+  that way. A block's slot is now a character of its own to the diff, and one paired with text is a cut and an insert.
 - **An editor's edit that is no delta reloads the editor.** `createTextBinding` checked what the adapter reported
   outside its `try`: an embed in the editor's own shape (Quill's `{ insert: { image } }` where the binding takes
   `{ insert: { embed } }`) threw `ALX_ERR_INVALID_ARGUMENT` into the editor's call, the editor kept a character the

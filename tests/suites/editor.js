@@ -432,6 +432,18 @@ const runEditorTests = (assert, createStorage) => {
       spans: [{ type: 'text', text: 'ab', marks: {} }],
     });
     assert.throws(() => E.deltaToSpans([{ retain: 1 }]), INVALID_ARGUMENT);
+    // A block's slot is never paired with an embed, nor with text: a block that gives way to an image is a cut and an
+    // insert, so a mark the field holds on the block's slot never comes to show on the image.
+    const paragraph = { type: 'paragraph', parents: [], attrs: {}, isEmbed: false };
+    const image = { type: 'image', parents: [], attrs: { src: 'a.png' }, isEmbed: true };
+    assert.deepStrictEqual(
+      E.diffSpans([{ type: 'block', value: paragraph }], [{ type: 'embed', value: image, marks: { bold: true } }]),
+      [{ delete: 1 }, { insert: { embed: image }, attributes: { bold: true } }],
+    );
+    assert.deepStrictEqual(
+      E.diffSpans([{ type: 'text', text: '\uFFFB', marks: {} }], [{ type: 'block', value: paragraph }]),
+      [{ delete: 1 }, { insert: { embed: paragraph } }],
+    );
     // A new reading: the heading's level, a word, the image gone, a mark off, a paragraph under a quote.
     const after = E.spansToBlocks(before);
     after[0].attrs = { level: 2 };
