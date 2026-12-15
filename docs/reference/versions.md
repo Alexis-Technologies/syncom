@@ -243,13 +243,18 @@ stream cut with nothing of it inside, is `ALX_ERR_HISTORY_GONE`, never under `re
 options given, on the parent's `fsi` unless they name another; its `sync` gets `retention: { ops: 0 }`, so every op
 stays for the merge back, and `autoStart: false`. The fork pages the parent's snapshot (or the tag's, or the
 version's) into the branch and adopts the parent's vector, so the branch knows what it holds; what lands on the
-parent while the pages go out is caught up as ops, so a branch of the present stands at one cut. `branch.json`
-(`{ format: 1, parent, forkedAt: { eventId, vector, ts, tag, at }, createdAt }`, the root kv namespace; `at` the version as given, `null` for a fork of the present or of a tag) names the
+parent while the pages go out is caught up as ops, so a branch of the present stands at one cut. The bytes of the
+attachments a page names go ahead of it, read from the parent's blobs store, checked by digest and kept in the
+branch's own (`attachments: false` leaves them): a blob is held against a `sweep()` of either side while it is copied,
+and bytes that are not their digest's (`ALX_ERR_BLOB_MISMATCH`) fail the fork, which leaves nothing. `branch.json`
+(`{ format: 1, parent, forkedAt: { eventId, vector, ts, tag, at }, createdAt, missing }`, the root kv namespace; `missing` the digests the branch was made without; `at` the version as given, `null` for a fork of the present or of a tag) names the
 parent and the position — what `branchInfo()` reads back, `null` for a database that is no branch.
 
 `merge(source, { into })` hands `into` the ops after its vector, of every stream the source holds, through
 `applyRemote` — the way a peer's push lands — so concurrent edits of one record converge by the usual rules and a
-second merge has nothing to hand over. The ops keep their origin: a merge into a parent that dials peers reaches
+second merge has nothing to hand over. A page goes behind the bytes of the attachments it names that `into` lacks, and
+`missing` names those neither side holds — of what the records of `into` name once all of it landed, not of every op
+on the way. The ops keep their origin: a merge into a parent that dials peers reaches
 them as the branch's own ops. A source whose log no longer holds what the other needs, of any stream it carries —
 a third node's included — is joined as state instead, its snapshot pages then its vector, and the result says
 `joined: true`: a merge never reports success over a gap. A `signatures: 'require'` parent takes a branch's ops:

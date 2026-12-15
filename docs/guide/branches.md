@@ -31,6 +31,22 @@ The ops keep their origin. Once merged, the branch's edits are ops of the branch
 that syncs with peers relays them like any other node's. A parent running with
 [`signatures: 'require'`](./signing) accepts them, because the branch signs its own ops.
 
+## Attachments in a branch
+
+The files of the parent's [attachments](./attachments) are copied with the records, so the branch reads them on its
+own: you can close the parent, or remove and sweep a file there, and the branch still has it. A merge carries files
+too, in either direction, and only those the other side does not hold yet.
+
+<<< @/examples/branches.mjs#attachments
+
+`board` is open with the attachments plugin here, and a branch opens with its parent's plugins. The copy takes time and
+room: every file is read, checked against its SHA-256 and written again. On a local disk that is hundreds of megabytes
+per second, but over [a bucket](./attachments-s3) each file is a download and an upload. If the draft does not need the
+files, fork with `attachments: false`. A merge still brings back whatever you attach in the draft.
+
+When bytes are nowhere to copy from, you are told. `branchInfo(db).missing` lists the digests the branch was made
+without, and `missing` in the result of `merge()` those that neither side holds.
+
 ## Fork from the past
 
 <<< @/examples/branches.mjs#from

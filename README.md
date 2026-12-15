@@ -100,7 +100,7 @@ with every plugin registered (see
 | search — browser (@alexify/syncom/search) | 7.1 KB | 3.0 KB | 1.3 KB | 2.0 KB |
 | order — browser (@alexify/syncom/order) | 6.3 KB | 2.8 KB | 1.2 KB | 1.5 KB |
 | undo — browser (@alexify/syncom/undo) | 58.0 KB | 25.4 KB | 9.2 KB | 9.3 KB |
-| branch — browser (@alexify/syncom/branch) | 25.9 KB | 12.4 KB | 5.1 KB | 5.2 KB |
+| branch — browser (@alexify/syncom/branch) | 33.6 KB | 15.8 KB | 6.5 KB | 6.5 KB |
 | presence — browser (@alexify/syncom/presence) | 29.0 KB | 11.9 KB | 4.8 KB | 4.8 KB |
 | editor — browser (@alexify/syncom/editor) | 29.7 KB | 12.8 KB | 4.8 KB | 6.5 KB |
 | codemirror — browser (@alexify/syncom/codemirror) | 40.9 KB | 17.6 KB | 6.7 KB | 8.0 KB |
@@ -122,7 +122,7 @@ with every plugin registered (see
 | versions — browser (@alexify/syncom/versions) | 287.5 KB | 119.1 KB | 43.2 KB | 43.2 KB |
 | local — browser (@alexify/syncom/local) | 19.0 KB | 7.8 KB | 3.2 KB | 3.2 KB |
 | state — browser (@alexify/syncom/state) | 16.3 KB | 7.7 KB | 3.1 KB | 3.4 KB |
-| dump — browser (@alexify/syncom/dump) | 59.7 KB | 28.1 KB | 11.0 KB | 11.1 KB |
+| dump — browser (@alexify/syncom/dump) | 60.5 KB | 28.4 KB | 11.2 KB | 11.2 KB |
 | connector — browser (@alexify/syncom/connector) | 94.3 KB | 33.0 KB | 11.2 KB | 11.2 KB |
 | connector/couchdb — browser | 9.3 KB | 4.0 KB | 1.9 KB | 2.0 KB |
 | connector/graphql — browser | 4.5 KB | 2.3 KB | 1.0 KB | 2.0 KB |

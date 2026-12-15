@@ -2251,6 +2251,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A branch has the bytes of its attachments, and a merge carries them.** `branch()` joined the records alone: the
+  draft listed files it could not read (`ALX_ERR_BLOB_NOT_FOUND`), and a merge back left the parent naming the draft's
+  files with no bytes, in silence. The bytes are copied with the records — at the present, at a tag, at a version —
+  into the branch's own store, checked by digest and held against a `sweep()` of either side (`attachments: false`
+  leaves them), and `merge()` brings those the other side lacks, either way. `merge()` answers `blobs` and `missing`,
+  `branchInfo()` `missing`, and `branch.blobs.missing` (warn) says where bytes are nowhere.
+  Budgets, by measure: `/branch` 5.2 → 6.55 KB (6.507 measured, 1 404 B of it), `/dump` 11.1 → 11.2 (11.151, 133 B).
 - **An attachment of a held record keeps its bytes.** A host under `ahead: 'hold'` refused the upload for good ("no
   record of yours names it") and, once upgraded, named bytes it never had; `sweep()` did not count what is held either.
 - **`migrateStorage({ mode: 'merge' })` brings the attachments' bytes.** It moved the records alone, so the new node

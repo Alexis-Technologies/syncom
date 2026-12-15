@@ -142,11 +142,11 @@ numbers below were measured on 2026-12-15; `pnpm size` prints the current ones w
 | `/idb` | 7.9 KB | `/engines` | 13.4 KB |
 | `/wrpc` | 1.0 KB | `/contracts` | 1.3 KB |
 | `/search` | 1.3 KB | `/order` | 1.2 KB |
-| `/undo` | 9.2 KB | `/branch` | 5.1 KB |
+| `/undo` | 9.2 KB | `/branch` | 6.5 KB |
 | `/presence` | 4.8 KB | `/editor` | 4.8 KB |
 | `/codemirror` | 6.7 KB | `/prosemirror` | 8.0 KB |
 | `/store` | 1.5 KB | `/inspect` | 5.5 KB |
-| `/dump` | 11.0 KB | `/pipeline` | 4.0 KB |
+| `/dump` | 11.2 KB | `/pipeline` | 4.0 KB |
 | `/cleanup` | 3.5 KB | `/connector` | 11.2 KB |
 | `/connector/couchdb` | 1.9 KB | `/connector/graphql` | 1.0 KB |
 | `/connector/mongodb` | 1.6 KB | `/connector/supabase` | 2.0 KB |

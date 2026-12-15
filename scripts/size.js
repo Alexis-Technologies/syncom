@@ -416,7 +416,9 @@ const ENTRIES = [
     // 5.15, raised by measure.
     // 5.2 with the modules in order: the functions above the classes, the exports in the order of the file (the
     // alexiskills review, E12; 2026-11-28) (5.157 KB measured). 5.2, raised by measure.
-    budget: 5.2,
+    // 6.55 with the bytes of the attachments copied at the fork and handed over by a merge (blobs/carry.js, and register.js
+    // and door.js under it; 2026-12-15) (6.507 KB measured, 1 404 B of it). 6.55, raised by measure.
+    budget: 6.55,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -1307,7 +1309,9 @@ const ENTRIES = [
   // 11.1 with the attachments' bytes: `exportBlobs`, `importJSON({ blobs })` in either shape and the merge move bringing them
   // (2026-12-15) (11.066 KB measured, 879 B of it; the bytes' own code stays the plugin's, reached by its seam). 11.1,
   // raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 11.1 },
+  // 11.2 with the order of an import a module a branch shares (blobs/carry.js), each blob held at its source too while a
+  // move reads it (2026-12-15) (11.151 KB measured, 133 B of it). 11.2, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 11.2 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

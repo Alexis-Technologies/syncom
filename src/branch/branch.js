@@ -9,14 +9,20 @@
 // `applyRemote` the way a peer's push lands (src/sync/outbound.js picks them,
 // as a push does). A source that compacted past what the other holds is
 // joined as state instead — its snapshot pages, then its vector adopted.
+// The bytes of the attachments go with the records that name them, ahead of
+// them: copied at the fork (a branch is a storage of its own: its parent may
+// drop them, sweep and close), and by a merge where the other side lacks them
+// (src/blobs/carry.js). What is nowhere is named, never passed over.
 // Nothing here requires database.js: a branch is opened through the
 // parent's own constructor, so this subpath bundles no engine.
 
 const { outbound, unreachable } = require('../sync/outbound.js');
-const { asJson } = require('../shape.js');
+const { asJson, isPlainObject } = require('../shape.js');
+const { landBehind, carriedFrom } = require('../blobs/carry.js');
+const { registersOf } = require('../blobs/register.js');
 const { DEFAULT_PAGE_SIZE } = require('../sync/protocol.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { PLUGINS, DB } = require('../symbols.js');
+const { PLUGINS, DB, SOURCE } = require('../symbols.js');
 
 const FILE = 'branch.json';
 const FORMAT = 1;
@@ -30,30 +36,78 @@ const isStorage = (value) =>
   typeof value.nodeId === 'string' &&
   value.log !== undefined;
 
+// What is handed from `source` to `into`, each page behind the bytes its records or ops name — none brought where
+// `isCarrying` is false. `told()` is the blobs brought and the digests `into` names in the end whose bytes are
+// nowhere: an op names what a later one took off again, and those bytes may be swept at the source by then.
+const carrierOf = (source, into, isCarrying = true) => {
+  const bring = isCarrying ? carriedFrom(source) : null;
+  const seam = into[SOURCE];
+  // The digests lacked, each with the records that named it on the way.
+  const lackedBy = new Map();
+  let blobs = 0;
+  const land = async (items, run) => {
+    const named = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const { id, data } = items[i];
+      if (!isPlainObject(data)) continue;
+      registersOf(data, (name, { digest }) => {
+        const ids = named.get(digest);
+        if (ids === undefined) named.set(digest, new Set([id]));
+        else ids.add(id);
+      });
+    }
+    const { brought, lacked } = await landBehind(into, new Set(named.keys()), bring, run);
+    blobs += brought;
+    for (const digest of lacked) {
+      const ids = lackedBy.get(digest);
+      if (ids === undefined) lackedBy.set(digest, named.get(digest));
+      else for (const id of named.get(digest)) ids.add(id);
+    }
+  };
+  const isNamed = async (digest, ids) => {
+    let isFound = false;
+    const look = (data) => {
+      if (data !== null) registersOf(data, (name, entry) => void (isFound ||= entry.digest === digest));
+    };
+    for (const id of ids) {
+      look(await seam.load(id));
+      look(await seam.loadHeld(id));
+      if (isFound) return true;
+    }
+    return false;
+  };
+  const told = async () => {
+    const missing = [];
+    for (const pair of lackedBy) {
+      if (await isNamed(pair[0], pair[1])) missing.push(pair[0]);
+    }
+    missing.sort();
+    if (isCarrying && missing.length > 0) {
+      seam.logger.warn({ event: 'branch.blobs.missing', from: source.nodeId, blobs: missing.length });
+    }
+    return { blobs, missing };
+  };
+  return { land, told };
+};
+
 // Every page of `pages(cursor)` joined into `into`, as the node `from`'s state.
-const join = async (into, pages, from) => {
+const join = async (into, pages, from, carrier) => {
   let cursor = null;
   let count = 0;
   do {
     const page = await pages(cursor);
-    if (page.records.length > 0) await into.mergeSnapshot(asJson(page.records), { from });
+    if (page.records.length > 0) {
+      const records = asJson(page.records);
+      await carrier.land(records, () => into.mergeSnapshot(records, { from }));
+    }
     cursor = page.cursor;
     count++;
   } while (cursor !== null);
   return count;
 };
 
-/**
- * Hands `into` everything `source` has that it lacks. `{ ops, pages,
- * joined }`: the ops applied and the pages they went in, or — when the
- * source's log no longer holds what `into` would need — `joined: true`
- * for a join of the source's state and vector.
- */
-const merge = async (source, { into } = {}) => {
-  if (!isStorage(source) || !isStorage(into)) {
-    throw new ArgumentError('merge() takes two storages: merge(source, { into })');
-  }
-  if (source === into) throw new ArgumentError('merge(): a storage does not merge into itself');
+// Everything `source` has that `into` lacks, handed over through `carrier`: `{ ops, pages, joined }`.
+const handOver = async (source, into, carrier) => {
   const vector = into.vector;
   // Every stream, not the source's own alone: a merge is the receiver's one
   // way to a third node's ops the source holds, so a stream the source
@@ -62,7 +116,7 @@ const merge = async (source, { into } = {}) => {
   const { ops, first } = outbound(source.log, selection);
   const from = source.nodeId;
   if (Object.keys(unreachable(first, vector)).length > 0) {
-    const pages = await join(into, (cursor) => source.snapshot({ cursor }), from);
+    const pages = await join(into, (cursor) => source.snapshot({ cursor }), from, carrier);
     await into.adoptVector(source.vector, { from });
     return { ops: 0, pages, joined: true };
   }
@@ -70,11 +124,30 @@ const merge = async (source, { into } = {}) => {
   let pages = 0;
   for (let index = 0; index < ops.length; index += DEFAULT_PAGE_SIZE) {
     const page = asJson(ops.slice(index, index + DEFAULT_PAGE_SIZE));
-    const result = await into.applyRemote(page, { via: { url: null, node: from }, adoptFrom: from });
-    applied += result.applied;
+    await carrier.land(page, async () => {
+      const result = await into.applyRemote(page, { via: { url: null, node: from }, adoptFrom: from });
+      applied += result.applied;
+    });
     pages++;
   }
   return { ops: applied, pages, joined: false };
+};
+
+/**
+ * Hands `into` everything `source` has that it lacks. `{ ops, pages,
+ * joined, blobs, missing }`: the ops applied and the pages they went in, or —
+ * when the source's log no longer holds what `into` would need — `joined:
+ * true` for a join of the source's state and vector; the attachments' blobs
+ * brought along, and the digests what came names whose bytes neither has.
+ */
+const merge = async (source, { into } = {}) => {
+  if (!isStorage(source) || !isStorage(into)) {
+    throw new ArgumentError('merge() takes two storages: merge(source, { into })');
+  }
+  if (source === into) throw new ArgumentError('merge(): a storage does not merge into itself');
+  const carrier = carrierOf(source, into);
+  const result = await handOver(source, into, carrier);
+  return { ...result, ...(await carrier.told()) };
 };
 
 /**
@@ -82,11 +155,13 @@ const merge = async (source, { into } = {}) => {
  * parent's state, or at tag `from.tag` — opened with `options` (the
  * schema, the hooks, the logger it should run with; `sync` is given
  * `retention: { ops: 0 }` and `autoStart: false`, so every op stays for
- * the merge back and no node is dialed before the caller says so). Writes
- * `branch.json` there; rejects with `ALX_ERR_BRANCH_EXISTS` when one is there
+ * the merge back and no node is dialed before the caller says so). The bytes
+ * of the attachments are copied with the records — `attachments: false`
+ * leaves them — and what the branch was made without is named in
+ * `branchInfo()`. Writes `branch.json` there; rejects with `ALX_ERR_BRANCH_EXISTS` when one is there
  * already.
  */
-const branch = async (parent, { path, from = null, ...options } = {}) => {
+const branch = async (parent, { path, from = null, attachments: isCarrying = true, ...options } = {}) => {
   if (!isStorage(parent) || typeof parent.constructor !== 'function') {
     throw new ArgumentError('branch() takes a storage');
   }
@@ -94,6 +169,7 @@ const branch = async (parent, { path, from = null, ...options } = {}) => {
   if (from !== null && (typeof from !== 'object' || (typeof from.tag !== 'string' && from.at === undefined))) {
     throw new ArgumentError('branch(): from is { tag } or { at }');
   }
+  if (typeof isCarrying !== 'boolean') throw new ArgumentError('branch(): attachments is true or false');
   // Where the branch stores its bytes: the engine given, the parent's, or the
   // files engine over a backend given — the parent's engine by default.
   const { fsi, engine: given, ...rest } = options;
@@ -124,12 +200,13 @@ const branch = async (parent, { path, from = null, ...options } = {}) => {
   const where = engine === null ? { fsi } : { engine };
   const child = await new Database({ ...rest, ...where, path, sync, plugins });
   const origin = parent.nodeId;
+  const carrier = carrierOf(parent, child, isCarrying);
   let forkedAt = null;
   try {
     if (from !== null) {
       // At a tag, or at any version the parent's log can still give exactly.
       const view = typeof from.tag === 'string' ? parent.at(from.tag) : parent.atVersion(from.at);
-      await join(child, (cursor) => view.snapshot({ cursor }), origin);
+      await join(child, (cursor) => view.snapshot({ cursor }), origin, carrier);
       await child.adoptVector(view.vector, { from: origin });
       const tag = typeof from.tag === 'string' ? from.tag : null;
       forkedAt = { eventId: view.eventId, vector: view.vector, ts: view.ts, tag, at: tag === null ? from.at : null };
@@ -137,9 +214,9 @@ const branch = async (parent, { path, from = null, ...options } = {}) => {
       // The parent's position before paging; what lands while the pages go
       // out is caught up as ops, so the branch stands at one cut.
       const vector = parent.vector;
-      await join(child, (cursor) => parent.snapshot({ cursor }), origin);
+      await join(child, (cursor) => parent.snapshot({ cursor }), origin, carrier);
       await child.adoptVector(vector, { from: origin });
-      await merge(parent, { into: child });
+      await handOver(parent, child, carrier);
       forkedAt = {
         eventId: parent.log.lastEventId,
         vector: parent.vector,
@@ -148,7 +225,8 @@ const branch = async (parent, { path, from = null, ...options } = {}) => {
         at: null,
       };
     }
-    const info = { format: FORMAT, parent: origin, forkedAt, createdAt: Date.now() };
+    const { missing } = await carrier.told();
+    const info = { format: FORMAT, parent: origin, forkedAt, createdAt: Date.now(), missing };
     await child[DB].kv.put('', FILE, JSON.stringify(info), { atomic: true });
   } catch (error) {
     // Nothing half-made stays: a retry opens a new identity, not this one.
@@ -158,7 +236,7 @@ const branch = async (parent, { path, from = null, ...options } = {}) => {
   return child;
 };
 
-/** `{ parent, forkedAt, createdAt }` of a storage opened on a branch's directory, or null for one that is no branch. */
+/** `{ parent, forkedAt, createdAt, missing }` of a storage opened on a branch's directory, or null for one that is no branch. */
 const branchInfo = async (storage) => {
   if (!isStorage(storage) || typeof storage.path !== 'string') throw new ArgumentError('branchInfo() takes a storage');
   const text = await storage[DB].kv.get('', FILE);
@@ -169,11 +247,11 @@ const branchInfo = async (storage) => {
   } catch (error) {
     throw new SyncomError(`${FILE} is unreadable`, { code: 'ALX_ERR_CORRUPT', cause: error });
   }
-  if (!parsed || parsed.format !== FORMAT || typeof parsed.parent !== 'string') {
+  if (!parsed || parsed.format !== FORMAT || typeof parsed.parent !== 'string' || !Array.isArray(parsed.missing)) {
     throw new SyncomError(`${FILE} is not a branch file`, { code: 'ALX_ERR_CORRUPT' });
   }
-  const { parent, forkedAt, createdAt } = parsed;
-  return { parent, forkedAt, createdAt };
+  const { parent, forkedAt, createdAt, missing } = parsed;
+  return { parent, forkedAt, createdAt, missing };
 };
 
 // Closes a storage and removes its files — every store of the engine's

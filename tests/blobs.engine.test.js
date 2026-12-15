@@ -344,10 +344,10 @@ describe('every path to a blob, over a store of its own', () => {
     assert.deepStrictEqual(store.paths, ['kept']);
     // A branch is a database at a path of its own: its attachments' bytes are its keyspace's, and go with it.
     const child = await branch(kept, { path: 'kept-branch', logger: false, defer: 0 });
-    assert.strictEqual(store.size('kept-branch'), 0, 'a branch copies no bytes');
+    assert.strictEqual(store.size('kept-branch'), 1, 'copied at the fork, into a keyspace of its own');
     const branchId = await child.insert({ title: 'on the branch' });
     await child.attachments.put(branchId, 'c.txt', bytesOf('the branch’s own'));
-    assert.strictEqual(store.size('kept-branch'), 1);
+    assert.strictEqual(store.size('kept-branch'), 2);
     await drop(child);
     assert.deepStrictEqual(store.paths, ['kept']);
     assert.strictEqual(store.size('kept'), 1);

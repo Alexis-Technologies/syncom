@@ -9,7 +9,7 @@ src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snaps
                           data alone), exportBlobs (the attachments' bytes the records name), importJSON (merge = mergeSnapshot, insert = plain
                           writes of the readings under the same ids, `blobs` ahead of either; ALX_ERR_SCHEMA_MISMATCH),
                           migrateStorage (copy = copyEngine, merge = export into another open database) — requires symbols.js,
-                          shape.js, errors.js, the engines' copy.js, blobs/door.js, blobs/register.js only
+                          shape.js, errors.js, the engines' copy.js, blobs/door.js, blobs/carry.js, blobs/register.js only
 ```
 
 ## Rules
@@ -32,8 +32,8 @@ src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snaps
 'hold'` the record is held as a bootstrap's is, and a holder's own dump, which carries what it holds, comes back. This version under another hash is two schemas with no migration between them: `reason: 'hash'`, and `force` is
   the caller's word that they read the same. The version is compared first: by the hash alone two databases without a
   snapshot, one a version behind the other, were let through, and the insert between them was wrong in silence.
-- **A blob goes before the record that names it, and is held until that lands** (`landBehind`, an import's and a merge
-  move's one way in). The digests the live records name are held (the plugin's `hold`) BEFORE the store is asked which
+- **A blob goes before the record that names it, and is held until that lands** (`landBehind` of src/blobs/carry.js,
+  an import's, a merge move's and a branch's one way in). The digests the live records name are held (the plugin's `hold`) BEFORE the store is asked which
   it lacks: a sweep between the two would take one found there, and one between a blob's commit and its record would
   take what was brought. Bytes are believed by digest alone (the seam's `take`, `keep` of src/blobs/pipe.js): wrong
   bytes or a source that failed land no record, and what came before stays, so the same import goes on from there. What

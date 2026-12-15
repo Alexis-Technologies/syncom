@@ -24,19 +24,19 @@
 // name, by digest, and `importJSON({ blobs })` takes them, checked, ahead of
 // the records — and says which are nowhere. The bytes go through the
 // attachments plugin's seam: none of its code is bundled here.
-// Requires symbols.js, shape.js, errors.js, the engines' copy.js, blobs/door.js and blobs/register.js only.
+// Requires symbols.js, shape.js, errors.js, the engines' copy.js, blobs/door.js,
+// blobs/carry.js and blobs/register.js only.
 
 const { SOURCE } = require('../symbols.js');
 const { isPlainObject, isRecordId } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { letGo, copyEngine } = require('../engines/copy.js');
 const { isDigest } = require('../blobs/door.js');
+const { landBehind, carriedFrom } = require('../blobs/carry.js');
 const { FIELD, PREFIX, isName, isRegister, registersOf } = require('../blobs/register.js');
 
 const FORMAT = 1;
 const PAGE = 500;
-// The blobs a store is asked about at once, before an import: over a bucket each is a request.
-const ASKED_AT_ONCE = 16;
 
 const isDatabase = (value) =>
   value !== null &&
@@ -179,32 +179,6 @@ const exportBlobs = async function* (db, dump, { skip = null } = {}) {
   }
 };
 
-// The attachments plugin's seam, or null on a database without the plugin, whose `db.attachments` throws.
-const attachmentsOf = (db) => {
-  try {
-    return db.attachments[SOURCE];
-  } catch {
-    return null;
-  }
-};
-
-// The digests the store does not hold, of those named.
-const lackedOf = async (store, digests) => {
-  const all = [...digests];
-  if (store === undefined || store === null) return new Set(all);
-  const lacked = new Set();
-  for (let from = 0; from < all.length; from += ASKED_AT_ONCE) {
-    const page = all.slice(from, from + ASKED_AT_ONCE);
-    const asked = [];
-    for (let i = 0; i < page.length; i++) asked.push(store.has(page[i]));
-    const held = await Promise.all(asked);
-    for (let i = 0; i < page.length; i++) {
-      if (!held[i]) lacked.add(page[i]);
-    }
-  }
-  return lacked;
-};
-
 const isNone = (value) => value === undefined || value === null;
 
 const isIterable = (value) =>
@@ -231,7 +205,6 @@ const pull = async (lent, blobs, lacked) => {
 
 // The blobs lacked, picked out of what comes (`exportBlobs`' own shape), and the source left once there is none.
 const pick = async (lent, blobs, lacked) => {
-  if (lacked.size === 0) return;
   for await (const blob of blobs) {
     if (isNone(blob) || !isDigest(blob.digest)) {
       throw new ArgumentError('importJSON(): blobs come as { digest, chunks }, the digest a SHA-256 as hex');
@@ -245,31 +218,6 @@ const pick = async (lent, blobs, lacked) => {
     await lent.take(digest, chunks);
     lacked.delete(digest);
     if (lacked.size === 0) return;
-  }
-};
-
-// `land()` — the records — behind the bytes they name: a blob no record names yet is a sweep's to take, a record
-// whose bytes never came is a name of nothing. So every digest is held from before the store is asked for it until
-// the records have landed, and bytes that are wrong or whose source failed land no record. What came stays: the
-// same import again asks for the rest. `blobs` null asks nobody. Answers the blobs brought and the digests lacked.
-const landBehind = async (db, records, blobs, land) => {
-  const source = db[SOURCE];
-  const digests = digestsOf(source, records);
-  // Bytes to take and no plugin to take them: ALX_ERR_PLUGIN_MISSING, where the dump names any.
-  const lent = blobs === null || digests.size === 0 ? attachmentsOf(db) : db.attachments[SOURCE];
-  const releases = [];
-  try {
-    if (lent !== null) {
-      for (const digest of digests) releases.push(await lent.hold(digest));
-    }
-    const lacked = digests.size === 0 ? digests : await lackedOf(source.blobStore(), digests);
-    const before = lacked.size;
-    if (typeof blobs === 'function') await pull(lent, blobs, lacked);
-    else if (blobs !== null) await pick(lent, blobs, lacked);
-    await land();
-    return { brought: before - lacked.size, lacked };
-  } finally {
-    for (let i = 0; i < releases.length; i++) releases[i]();
   }
 };
 
@@ -389,7 +337,12 @@ const importJSON = async (db, dump, { mode = 'merge', force = false, batch = PAG
       else await insertPage(db, page, version);
     }
   };
-  const { brought, lacked } = await landBehind(db, records, blobs, land);
+  const digests = digestsOf(source, records);
+  // Bytes to take and no plugin to take them: ALX_ERR_PLUGIN_MISSING, where the dump names any.
+  if (blobs !== null && digests.size > 0) void db.attachments;
+  const bring =
+    blobs === null ? null : (lent, lacked) => (typeof blobs === 'function' ? pull : pick)(lent, blobs, lacked);
+  const { brought, lacked } = await landBehind(db, digests, bring, land);
   return { mode, records: records.length, ...toldOf(db, brought, lacked) };
 };
 
@@ -408,13 +361,12 @@ const migrateStorage = async ({ from, to, path, mode = 'copy', batch = PAGE, blo
     throw new ArgumentError('migrateStorage({ mode: "merge" }) takes two open databases');
   }
   // The bytes go from one plugin to the other; where either is without it, the digests are told as missing.
-  const lent = attachmentsOf(to) === null ? null : attachmentsOf(from);
-  const bytesOf = lent === null ? null : async (digest) => (await lent.read(digest))?.chunks;
+  const bring = carriedFrom(from);
   const missing = new Set();
   let records = 0;
   let moved = 0;
   for await (const page of exportPages(from, { limit: batch })) {
-    const { brought, lacked } = await landBehind(to, page, bytesOf, () => to.mergeSnapshot(page));
+    const { brought, lacked } = await landBehind(to, digestsOf(to[SOURCE], page), bring, () => to.mergeSnapshot(page));
     records += page.length;
     moved += brought;
     for (const digest of lacked) missing.add(digest);

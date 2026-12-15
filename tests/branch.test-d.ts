@@ -9,5 +9,9 @@ expectType<Promise<Database>>(branch(parent, { path: '/tmp/d', from: { at: { vec
 expectType<Promise<MergeResult>>(merge(parent, { into: parent }));
 expectType<Promise<BranchInfo | null>>(branchInfo(parent));
 expectType<Promise<void>>(drop(parent));
+expectType<Promise<Database>>(branch(parent, { path: '/tmp/e', attachments: false }));
+expectType<string[]>((await branchInfo(parent))!.missing);
+expectType<number>((await merge(parent, { into: parent })).blobs);
+expectError(branch(parent, { path: '/tmp/f', attachments: 'no' }));
 expectError(branch(parent, {}));
 expectError(merge(parent));

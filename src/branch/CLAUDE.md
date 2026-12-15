@@ -25,3 +25,12 @@ adoptFrom: source })` — the one selection `#pushFromLog` uses too
   (`sweep` is the shared remover, used by a failed `branch()` too), and
   `branch()` refuses a path that holds files: another storage is never taken
   over.
+- **The bytes of the attachments go with the records, and what is nowhere is named.** A branch's blobs keyspace is its
+  path's alone, so records joined by themselves named files it did not have, and a merge back named the draft's in a
+  parent that had none. `carrierOf` hands every page over behind the bytes it names (`landBehind` of
+  src/blobs/carry.js; the source's by `carriedFrom`, which holds each at the SOURCE too: a fork of a version reads
+  blobs no live record names). Copied at the fork, never read through to the parent (the owner's decision,
+  2026-12-15): a branch is a storage of its own, opened again without its parent, and a parent's sweep knows nothing
+  of it. `missing` is asked of the receiver's records AT THE END (`isNamed`, what is held for a newer version too): an
+  op names what a later op took off, and its bytes may be swept by then. `attachments: false` is the fork's alone; a
+  merge always carries.
