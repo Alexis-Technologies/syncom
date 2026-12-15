@@ -2273,6 +2273,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A joined state goes to nobody that has it.** A client that had joined one hub and was handed to another of the same
+  shared log pushed it the whole state back, and the hub passed it on to every client: 20 clients with 200 records made
+  80 000 `merge` ops of each other's and grew the hub's log twentyfold, at every move. The word a client gives on a
+  state went the same way. A push leaves a state out where the receiver's vector covers all its words name, whoever it
+  was joined from; a host that lacks any of it is still given the whole.
+- **A hub tells a gap again after a restart.** It told one once in its life.
 - **The word on a joined state is taken whenever the node that said it is read.** An `advance` granted what it covers
   only as it was first logged. Handed on by another node, or read for fewer scopes, it granted nothing then and was a
   duplicate ever after: a node that began to read its author, or took a scope more, was refused every later op of the

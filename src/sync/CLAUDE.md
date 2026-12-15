@@ -22,7 +22,7 @@ src/sync/chunks.js        bytes over a link's stream — a snapshot page's, a bl
                           a tick on) and drain (a stream handed on as it comes) for a blob neither end holds; sendAll and collect
                           for bytes held whole — no requires
 src/sync/blobs/           a blob's bytes between two nodes — host.js, transfers.js, uploads.js, direct.js: a zone, its own CLAUDE.md
-src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage — what both halves of the sync protocol
+src/sync/protocol.js      PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage, untoldOf — what both halves of the sync protocol
                           agree on — no requires
 src/sync/wire.js          packOps / unpackOps and the type codes — the ops as they cross between peers; the core's ops.js re-exports
                           them — no requires
@@ -84,10 +84,18 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   a shared log the hub that appended the entry (`#apply`, a page's `by`: the hubs are one host between them, and
   `#relayed`, a snapshot's vector, moves with a hub's own word); on a push only a session the unit names in `relays`
   and that proved its key (`isRelay`; an inbox entry's `relay` carries it to the writer).
+- **A joined state never goes to a receiver that has it** (`coveredBy`, src/sync/outbound.js): every stream of it in the
+  peer's scopes ends in a word the receiver's vector covers. Told by the VECTOR alone, never by who the state came from:
+  a client that joined one hub of a shared log and reconnected to another handed it the whole state, and the hub handed
+  that to every client — 80 000 merges for 20 clients of 200 records. A list of the hubs' ids would not do: a shared
+  log's `epoch` is its topic's name, the same in two clusters, and the second would never be given the state. Such a
+  stream is as good as acked (this log's retention waits for none of it), and one the receiver was sent a part of is
+  sent to its end. `#fanOut` keeps silent on it until a word says more than the host has; the push then is by the
+  vector, the stream from its start.
 - **A gap is an `error`, never a log line.** Its ops are gone for the receiver — the cursor moves on — so `#gapped`
   tells `ALX_ERR_GAP` once a stream and a hello: the dialer of its feed, and of a push only for a stream this log
   cannot give the host the next op of (`#beyond`; the rest the next push by the vector carries). A hub tells its
-  topic's (`ALX_ERR_SHARED_LOG_FAILED` `gap`).
+  topic's (`ALX_ERR_SHARED_LOG_FAILED` `gap`), once a stream and a start.
 - **`via` is a descriptor, never the link.** `peer.ref` (`{ url, node }`,
   `node` filled by hello) is what `change`, `apply` and the apply hooks get
   on the dialing side; the host's is `state.ref` (`url` null). `#fanOut`

@@ -131,9 +131,9 @@ numbers below were measured on 2026-12-15; `pnpm size` prints the current ones w
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
-| the core | 82.8 KB | `/all` | 211.7 KB |
+| the core | 82.8 KB | `/all` | 211.9 KB |
 | `/text` | 45.3 KB | `/tree` | 9.2 KB |
-| `/sync` | 50.4 KB | `/versions` | 44.9 KB |
+| `/sync` | 50.7 KB | `/versions` | 45.0 KB |
 | `/query` | 18.1 KB | `/schema` | 8.9 KB |
 | `/signing` | 7.3 KB | `/chain` | 4.2 KB |
 | `/encryption` | 14.7 KB | `/telemetry` | 5.2 KB |
@@ -142,12 +142,12 @@ numbers below were measured on 2026-12-15; `pnpm size` prints the current ones w
 | `/idb` | 7.9 KB | `/engines` | 13.5 KB |
 | `/wrpc` | 1.0 KB | `/contracts` | 1.3 KB |
 | `/search` | 1.3 KB | `/order` | 1.2 KB |
-| `/undo` | 9.3 KB | `/branch` | 6.7 KB |
+| `/undo` | 9.3 KB | `/branch` | 7.0 KB |
 | `/presence` | 4.8 KB | `/editor` | 4.8 KB |
 | `/codemirror` | 6.7 KB | `/prosemirror` | 8.0 KB |
 | `/store` | 1.5 KB | `/inspect` | 5.6 KB |
 | `/dump` | 11.2 KB | `/pipeline` | 4.0 KB |
-| `/cleanup` | 3.7 KB | `/connector` | 11.2 KB |
+| `/cleanup` | 3.8 KB | `/connector` | 11.2 KB |
 | `/connector/couchdb` | 1.9 KB | `/connector/graphql` | 1.0 KB |
 | `/connector/mongodb` | 1.6 KB | `/connector/supabase` | 2.0 KB |
 | `/connector/firestore` | 2.2 KB | `/connector/appwrite` | 2.0 KB |

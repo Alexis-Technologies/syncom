@@ -20,8 +20,9 @@ allStreams: true })` → `into.applyRemote(page, { via: { url: null, node },
 adoptFrom: source })` — the one selection `#pushFromLog` uses too
   (`src/sync/outbound.js`; change one, change both: a push asks `first` of the
   sender's own streams, a merge of EVERY stream, and joins as state when one
-  is out of reach). No-echo is `exclude` on `origin`/`from` plus `hasInVector`;
-  never add a third filter. `drop()` refuses a storage without `branch.json`
+  is out of reach). No-echo is `exclude` on `origin`/`from`, `hasInVector`, and a joined state the
+  receiver's vector covers left out whole (`coveredBy`, src/sync/CLAUDE.md);
+  never filter inside a stream. `drop()` refuses a storage without `branch.json`
   (`sweep` is the shared remover, used by a failed `branch()` too), and
   `branch()` refuses a path that holds files: another storage is never taken
   over.

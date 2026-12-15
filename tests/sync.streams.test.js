@@ -397,6 +397,118 @@ describe('the word of a node that pushes', () => {
   });
 });
 
+describe('a joined state and a host that has it', () => {
+  const merges = (db) => db.log.since()?.filter(({ op }) => op.type === 'merge').length ?? 0;
+  const words = (db) => db.log.since()?.filter(({ op }) => op.type === 'advance').length ?? 0;
+  // Clients dial `mem://hub`, which the balancer hands to one hub or the other.
+  const balanced = async (t2, count, sync = {}) => {
+    const log = createMemorySharedLog();
+    const hubs = [];
+    for (const name of ['H', 'J']) hubs.push(await createStorage(t2, name, { sync: { sharedLog: log, ...sync } }));
+    const units = hubs.map((db) => db.sync.unit({ access: 'public' }));
+    const at = { hub: 1 };
+    const connect = () => new MemoryLink(units[at.hub]);
+    const clients = [];
+    const join = async () => {
+      for (let i = 0; i < count; i++) {
+        const client = await createStorage(t2, `P${i}`, { sync: { connect } });
+        await client.sync.addNode({ url: 'mem://hub' });
+        await client.sync.awaitInSync({ signal: AbortSignal.timeout(5000) });
+        clients.push(client);
+      }
+    };
+    const moveTo = async (hub) => {
+      at.hub = hub;
+      for (const client of clients) {
+        await client.sync.enableNode('mem://hub', false);
+        await client.sync.enableNode('mem://hub', true);
+        await client.sync.awaitInSync({ signal: AbortSignal.timeout(5000) });
+      }
+    };
+    return { log, hubs, clients, join, moveTo };
+  };
+
+  it('should not go back to the hubs of the log it was joined from, nor to their clients', async (t2) => {
+    const { hubs, clients, join, moveTo } = await balanced(t2, 4);
+    const ids = await filled(hubs[0], 20);
+    await waitUntil(() => hasAll(hubs[1], ids));
+    await join();
+    const before = hubs.map((db) => db.log.length);
+    await moveTo(0);
+    const late = await hubs[1].insert({ n: 'late' });
+    for (const client of clients) await reaches(client, late);
+    assert.deepStrictEqual([hubs[0].log.length, hubs[1].log.length], [before[0] + 1, before[1] + 1]);
+    for (const client of clients) assert.strictEqual(merges(client), 20, 'its own and nobody else’s');
+    // Nothing waits for a hub to take what it was not sent: the client's own write still goes.
+    const own = await clients[0].insert({ n: 'own' });
+    await reaches(hubs[0], own);
+    assert.strictEqual(clients[0].sync.pendingOps(), 0);
+  });
+
+  it('should cost a word a client, not a word a client of each, where one hub joined it', async (t2) => {
+    const { hubs, clients, join, moveTo } = await balanced(t2, 5);
+    await join();
+    const a = await createStorage(t2, 'A', compacting);
+    const ids = await filled(a, 6);
+    const far = await createStorage(t2, 'FAR', {
+      sync: { connect: () => new MemoryLink(a.sync.unit({ access: 'public' })) },
+    });
+    await far.sync.addNode({ url: 'mem://A' });
+    await waitUntil(() => hasAll(far, ids));
+    const unit = far.sync.unit({ access: 'public' });
+    const before = clients.map(words);
+    await hubs[0].applyRemote(
+      far.log.since().map(({ op }) => JSON.parse(JSON.stringify(op))),
+      { adoptFrom: far.nodeId },
+    );
+    for (const client of clients) await waitUntil(() => hasAll(client, ids));
+    assert.ok(unit);
+    const told = clients.map((client, i) => words(client) - before[i]);
+    await moveTo(0);
+    await moveTo(1);
+    const late = await hubs[0].insert({ n: 'late' });
+    for (const client of clients) await reaches(client, late);
+    assert.deepStrictEqual(
+      clients.map((client, i) => words(client) - before[i]),
+      told,
+      'no other client’s',
+    );
+  });
+
+  it('should go to a host that lacks any of what it covers, whole', async (t2) => {
+    const { errors, dial, get } = await meshOf(t2, ['A', 'B', 'X'], { A: compacting });
+    const ids = await filled(get('A'), 6, ['red', 'blue']);
+    await dial('B', 'A');
+    // X has all of red and nothing of blue.
+    const red = ids.filter((id, i) => i % 2 === 0);
+    const asA = red.map((id, i) => {
+      const data = { n: i * 2, team: 'red' };
+      return { origin: get('A').nodeId, seq: i + 1, scope: 'red', ts: Date.now(), type: 'write', id, data };
+    });
+    assert.strictEqual((await get('X').applyRemote(asA)).applied, 3);
+    await dial('B', 'X');
+    await waitUntil(() => hasAll(get('X'), ids));
+    assert.strictEqual(merges(get('X')), 6);
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should go to a host it was not sent to before, once it says what the host lacks', async (t2) => {
+    const { dial, get } = await meshOf(t2, ['A', 'B', 'X'], { A: compacting });
+    const ids = await filled(get('A'), 6);
+    await dial('X', 'A');
+    await dial('B', 'A');
+    await dial('B', 'X');
+    assert.strictEqual(merges(get('X')), 6, 'X has what B joined: B hands it nothing');
+    // B reads of A on, its cursor lost: a state anew, of which X has no op yet.
+    await get('X').sync.enableNode('mem://A', false);
+    await get('B').sync.removeNode('mem://A');
+    const more = await filled(get('A'), 6);
+    await dial('B', 'A');
+    await waitUntil(() => hasAll(get('B'), more));
+    await waitUntil(() => hasAll(get('X'), [...ids, ...more]));
+  });
+});
+
 describe('the vector a peer is told', () => {
   const foreign = (vector, taken) =>
     Object.keys(vector).filter((key) => keyScope(key) !== null && !taken.includes(keyScope(key)));
@@ -490,5 +602,11 @@ describe('a gap in a feed', () => {
     const [error] = errors;
     assert.deepStrictEqual([error.code, error.reason], ['ALX_ERR_SHARED_LOG_FAILED', 'gap']);
     assert.deepStrictEqual(error.streams, { Z: { held: 0, offered: 5 } });
+    // A hub started again tells what it finds anew.
+    await hub.sync.stop();
+    await hub.sync.start();
+    await log.append(topic, entry(7), { headers: { by: 'another' } });
+    await waitUntil(() => errors.length > 1);
+    assert.deepStrictEqual(errors[1].streams, { Z: { held: 1, offered: 7 } });
   });
 });

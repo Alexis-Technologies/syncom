@@ -151,6 +151,14 @@ const scopedVector = (vector, scopes, node = null) => {
 // the prototype's function there, and that stream never applied.
 const seqAt = (vector, key) => (Object.hasOwn(vector, key) ? vector[key] : 0);
 
+// Whether `vector` holds everything `said` names — a word's vector — as far as it names it.
+const covers = (vector, said) => {
+  for (const key of Object.keys(said)) {
+    if (seqAt(vector, key) < said[key]) return false;
+  }
+  return true;
+};
+
 // Whether an op is news to a node holding `vector`.
 const hasInVector = (vector, op) => seqAt(vector, opKey(op)) >= op.seq;
 
@@ -206,6 +214,7 @@ module.exports = {
   keyScope,
   scopedVector,
   seqAt,
+  covers,
   hasInVector,
   isNextInVector,
   vectorAdvance,

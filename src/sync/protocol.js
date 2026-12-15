@@ -40,4 +40,17 @@ const schemaOf = (value) => {
 // What a hello's `challenge` is signed over (`syncom/prove`): both node ids bound in, the dialer's and the host's.
 const proveMessage = (challenge, host, node) => JSON.stringify([1, 'prove', challenge, host, node]);
 
-module.exports = { PROTOCOL, DEFAULT_PAGE_SIZE, kindsOf, schemaOf, proveMessage };
+// Of the streams of a gap, those not told of yet, each marked in `told` as it is (`name(key)` its name there), or null
+// for none: what came past a hole comes again with every page, and is news once.
+const untoldOf = (streams, told, name = (key) => key) => {
+  let untold = null;
+  for (const key of Object.keys(streams ?? {})) {
+    const mark = name(key);
+    if (told.has(mark)) continue;
+    told.add(mark);
+    (untold ??= {})[key] = streams[key];
+  }
+  return untold;
+};
+
+module.exports = { PROTOCOL, DEFAULT_PAGE_SIZE, kindsOf, schemaOf, proveMessage, untoldOf };

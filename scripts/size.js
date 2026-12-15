@@ -261,7 +261,9 @@ const ENTRIES = [
   // kept (src/proofs.js) (2026-12-15) (85.119 KB measured, 2106 B of it). 85.15, raised by measure.
   // 85.2 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (85.188 KB
   // measured, 70 B of it). 85.2, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.2 },
+  // 85.45 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
+  // (2026-12-15) (85.418 KB measured, 236 B of it). 85.45, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.45 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -435,7 +437,9 @@ const ENTRIES = [
     // 6.75 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
     // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (6.730 KB
     // measured, 186 B of it). 6.75, raised by measure.
-    budget: 6.75,
+    // 7 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
+    // (2026-12-15) (6.979 KB measured, 312 B of it). 7, raised by measure.
+    budget: 7,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -812,7 +816,9 @@ const ENTRIES = [
   // of kept (src/proofs.js) (2026-12-15) (211.618 KB measured, 2310 B of it). 211.65, raised by measure.
   // 211.7 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (211.667
   // KB measured, 50 B of it). 211.7, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 211.7 },
+  // 211.95 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
+  // (2026-12-15) (211.938 KB measured, 278 B of it). 211.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 211.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1185,7 +1191,9 @@ const ENTRIES = [
   // kept (src/proofs.js) (2026-12-15) (50.324 KB measured, 33 B of it). 50.35, raised by measure.
   // 50.4 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (50.388 KB
   // measured, 65 B of it). 50.4, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.4 },
+  // 50.75 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
+  // (2026-12-15) (50.727 KB measured, 347 B of it). 50.75, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.75 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1317,7 +1325,9 @@ const ENTRIES = [
     // of kept (src/proofs.js) (2026-12-15) (44.874 KB measured, 1287 B of it). 44.9, raised by measure.
     // 44.95 with the vector a peer is told narrowed to its scopes (src/vector.js `scopedVector`) (2026-12-15) (44.936
     // KB measured, 63 B of it). 44.95, raised by measure.
-    budget: 44.95,
+    // 45 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
+    // (2026-12-15) (44.956 KB measured, 21 B of it). 45, raised by measure.
+    budget: 45,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

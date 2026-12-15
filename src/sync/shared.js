@@ -47,7 +47,7 @@
 // hooks.js, random.js and symbols.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { DEFAULT_PAGE_SIZE } = require('./protocol.js');
+const { DEFAULT_PAGE_SIZE, untoldOf } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
 const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
 const { isPlainObject, isWellFormed } = require('../shape.js');
@@ -272,7 +272,7 @@ class SharedHub {
   #ringBase = 0;
   #feedWaiters = new Set();
   #stuck = { topic: false, inbox: false };
-  // The streams a gap was told of (`#gapped`).
+  // The streams a gap was told of since the hub started (`#gapped`).
   #toldGaps = new Set();
   // A topic whose entry fails on the engine and is tried again, backed off (told once per run).
   #retrying = { topic: false, inbox: false };
@@ -337,6 +337,7 @@ class SharedHub {
     this.#controller = new AbortController();
     this.#stuck = { topic: false, inbox: false };
     this.#retrying = { topic: false, inbox: false };
+    this.#toldGaps.clear();
     if (!this.#isLoaded) await this.#load();
     // The loops begin on the next turn of the event loop: what the first read
     // says — a cursor gone, a broker down — reaches a listener attached right
@@ -866,15 +867,8 @@ class SharedHub {
   // Ops of a stream read from the topic past what this hub holds of it: gone here, and told once a stream. A hub
   // counted them and said nothing.
   #gapped(topic, entry, streams) {
-    const untold = {};
-    let hasAny = false;
-    for (const key of Object.keys(streams)) {
-      if (this.#toldGaps.has(key)) continue;
-      this.#toldGaps.add(key);
-      untold[key] = streams[key];
-      hasAny = true;
-    }
-    if (!hasAny) return;
+    const untold = untoldOf(streams, this.#toldGaps);
+    if (untold === null) return;
     this.#logger.warn({ event: 'shared.gaps', topic, id: entry.id, streams: untold });
     const message = `The shared log ${topic} holds ops past what this hub has of their streams: they are not taken`;
     notify(this.#manager, this.#logger, 'error', failed('gap', message, { topic, cursor: entry.id, streams: untold }));

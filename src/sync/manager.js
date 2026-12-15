@@ -21,13 +21,13 @@
 
 const { Emitter } = require('../utils.js');
 const { packOps, unpackOps } = require('./wire.js');
-const { vectorAdvance, vectorMerge, scopedVector, opKey, seqAt } = require('../vector.js');
+const { vectorAdvance, vectorMerge, scopedVector, opKey, seqAt, covers } = require('../vector.js');
 const { outbound, unreachable } = require('./outbound.js');
 const { isSyncLink } = require('./link.js');
 const { writerOf, traced } = require('../telemetry/writer.js');
 const { notify, runHook, normalizeHooks } = require('../hooks.js');
 const { GLOBAL_SCOPE, isInScope, isOpInScope } = require('../scope.js');
-const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage } = require('./protocol.js');
+const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, proveMessage, untoldOf } = require('./protocol.js');
 const { createUnit } = require('./hosting.js');
 const { NodeRegistry } = require('./registry.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
@@ -781,6 +781,8 @@ class SyncManager extends Emitter {
       toldGaps: new Set(),
       // The streams this node's word on was said again to the host since the last hello (`#sayAgain`).
       saidAgain: new Set(),
+      // The streams of joined states left out of the last push by the vector: the host has them (src/sync/outbound.js).
+      covered: null,
       // The host's feed read to its end since the last page with ops (its idle page), and whether this link
       // was ever in sync — what `awaitInSync` and `awaitInitialReplication` wait for.
       caughtUp: false,
@@ -962,16 +964,8 @@ class SyncManager extends Emitter {
   // is on this side is told, once a stream and a hello. It was a line of the log alone, and the records behind it
   // were missing with nobody the wiser.
   #gapped(peer, direction, streams) {
-    const untold = {};
-    let hasAny = false;
-    for (const key of Object.keys(streams ?? {})) {
-      const name = `${direction} ${key}`;
-      if (peer.toldGaps.has(name)) continue;
-      peer.toldGaps.add(name);
-      untold[key] = streams[key];
-      hasAny = true;
-    }
-    if (!hasAny) return;
+    const untold = untoldOf(streams, peer.toldGaps, (key) => `${direction} ${key}`);
+    if (untold === null) return;
     const { url } = peer.node;
     const message =
       direction === 'pull'
@@ -1286,12 +1280,15 @@ class SyncManager extends Emitter {
   // retain cannot be caught up from here; it will bootstrap from a node
   // that dials it, or we from it.
   async #pushFromLog(peer, reason) {
-    const { ops, first } = outbound(this.#storage.log, {
+    const { ops, first, covered } = outbound(this.#storage.log, {
       exclude: peer.remote.id,
       vector: peer.remote.vector,
       scopes: peer.node.scopes,
       own: this.#storage.nodeId,
     });
+    // A state the host has already is as good as pushed: nothing waits for it, this log's retention among them.
+    peer.covered = covered;
+    this.#ack(peer.node, covered);
     const missing = this.#lost(peer, first);
     const { rewound } = peer;
     if (missing === null && rewound === null) return this.#send(peer, ops, reason);
@@ -1609,6 +1606,8 @@ class SyncManager extends Emitter {
     // The host has every op it just sent: known, so a relay does not hand
     // them straight back to it.
     for (const op of ops) vectorAdvance(peer.remote.vector, op);
+    // And what its word told this node: the host holds that itself.
+    if (result.adopted !== undefined) vectorMerge(peer.remote.vector, result.adopted);
     if (result.gaps > 0) {
       // Ops of a stream this node is behind on: they are lost to it unless
       // the stream is replayed, and the counter alone is easy to miss.
@@ -1820,6 +1819,14 @@ class SyncManager extends Emitter {
       if (op.origin === peer.remote.id || op.from === peer.remote.id) continue;
       if ((peer.remote.vector[key] ?? 0) >= op.seq || peer.rewound?.has(key)) continue;
       if (!isInScope(scope, peer.node.scopes)) continue;
+      if (peer.covered !== null && Object.hasOwn(peer.covered, key)) {
+        // More of a state the host was not sent, since it has it. A word on what it holds is no news to it; anything
+        // else is, and its stream goes from its start: by the vector, which picks it anew.
+        if (op.type === 'advance' && covers(peer.remote.vector, op.vector)) continue;
+        peer.covered = null;
+        this.#push(peer, 'recover').catch((error) => this.#fallBehind(peer, error));
+        continue;
+      }
       peer.outbox.push(op);
       if (peer.outbox.length > this.#maxOutbox) {
         this.#storage.logger.warn({ event: 'sync.outbox.dropped', url: peer.node.url, ops: peer.outbox.length });
