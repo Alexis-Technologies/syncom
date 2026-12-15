@@ -29,6 +29,26 @@ already holds data (records the database has changed since are merged, not overw
 a new node: it holds the records, not the old node's identity, operation log or [audit chain](./chain). Once it
 syncs, its peers receive the restored records like any other writes from a new node.
 
+## Back up the attachments too
+
+The dump holds each [attachment's](./attachments) entry, not its bytes. If your records have attachments (`board` is
+open with the attachments plugin here), save the bytes next to the dump with
+[`exportBlobs()`](./import-export#bring-the-attachments-along):
+
+<<< @/examples/backup.mjs#attachments
+
+A file is named by the SHA-256 of its bytes, so its content never changes and the next backup skips the files it
+already has. Several dumps can share one `blobs` directory. A file that no dump you keep names any more is yours to
+delete.
+
+To restore, hand `importJSON()` a function that opens a file by its digest:
+
+<<< @/examples/backup.mjs#restore-attachments
+
+Check `missing` after a restore: it lists the digests of attachments whose bytes were neither in the backup nor in the
+database. Run the backup on a node that holds every file, such as your server: a node that fetches attachments on
+demand can only save the ones it has read.
+
 ## Back up on a schedule
 
 syncom has no backup writer that runs by itself. Write one from the `transaction` event, which fires for every turn

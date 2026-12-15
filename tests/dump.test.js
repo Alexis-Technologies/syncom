@@ -71,7 +71,12 @@ describe('dumps', () => {
     // JSON through and through.
     const text = JSON.stringify(dump);
     const target = await openAt(t2, '/t');
-    assert.deepStrictEqual(await importJSON(target, JSON.parse(text)), { mode: 'merge', records: 13 });
+    assert.deepStrictEqual(await importJSON(target, JSON.parse(text)), {
+      mode: 'merge',
+      records: 13,
+      blobs: 0,
+      missing: [],
+    });
     for (const id of ids) {
       assert.deepStrictEqual(await target.get(id), await source.get(id), id);
       const [mine, theirs] = [await source[SOURCE].entry(id), await target[SOURCE].entry(id)];
@@ -112,7 +117,7 @@ describe('dumps', () => {
         },
         { mode: 'insert' },
       ),
-      { mode: 'insert', records: 2 },
+      { mode: 'insert', records: 2, blobs: 0, missing: [] },
     );
     assert.deepStrictEqual(await other.Post.get('x1'), { kind: 'a', n: 1, $type: 'Post' });
     assert.deepStrictEqual(await other.get('x2'), { n: 2 });
@@ -158,6 +163,8 @@ describe('dumps', () => {
     assert.deepStrictEqual(await migrateStorage({ from: db, to: fresh, mode: 'merge', batch: 6 }), {
       mode: 'merge',
       records: 20,
+      blobs: 0,
+      missing: [],
     });
     assert.notStrictEqual(fresh.nodeId, nodeId);
     assert.strictEqual(await fresh.Post.count(), 19);

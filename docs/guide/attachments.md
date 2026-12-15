@@ -255,7 +255,8 @@ attachment larger than its own store takes gets `ALX_ERR_BLOB_TOO_LARGE`; the en
 They go up only with the push of the entry that names them, from a node that holds them. What a node still has
 to upload is saved with its database, 1,024 attachments per host at most. Past that the oldest is dropped; a read
 on the host then fetches those bytes from a peer the host dials, or rejects with `ALX_ERR_BLOB_NOT_FOUND`. A
-[JSON export](./import-export) carries the `_attachments` entries but not the bytes.
+[JSON export](./import-export#bring-the-attachments-along) carries the `_attachments` entries; `exportBlobs()` hands
+out the bytes beside it.
 
 Behind a load balancer with several hubs over one database and a [shared log](./replication-nats), a node may be
 connected to a follower. The follower forwards the push to the hub that writes and takes the bytes once that hub

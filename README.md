@@ -122,7 +122,7 @@ with every plugin registered (see
 | versions — browser (@alexify/syncom/versions) | 285.1 KB | 118.0 KB | 42.7 KB | 42.7 KB |
 | local — browser (@alexify/syncom/local) | 19.0 KB | 7.8 KB | 3.2 KB | 3.2 KB |
 | state — browser (@alexify/syncom/state) | 16.3 KB | 7.7 KB | 3.1 KB | 3.4 KB |
-| dump — browser (@alexify/syncom/dump) | 54.4 KB | 25.8 KB | 10.2 KB | 10.3 KB |
+| dump — browser (@alexify/syncom/dump) | 59.8 KB | 28.2 KB | 11.1 KB | 11.1 KB |
 | connector — browser (@alexify/syncom/connector) | 94.3 KB | 33.0 KB | 11.2 KB | 11.2 KB |
 | connector/couchdb — browser | 9.3 KB | 4.0 KB | 1.9 KB | 2.0 KB |
 | connector/graphql — browser | 4.5 KB | 2.3 KB | 1.0 KB | 2.0 KB |
@@ -132,7 +132,7 @@ with every plugin registered (see
 | connector/appwrite — browser | 10.4 KB | 4.7 KB | 2.0 KB | 2.0 KB |
 | connector/gdrive — browser | 13.7 KB | 6.1 KB | 2.7 KB | 2.7 KB |
 | connector/onedrive — browser | 11.5 KB | 4.9 KB | 2.3 KB | 2.3 KB |
-| attachments — browser (@alexify/syncom/attachments) | 79.5 KB | 30.6 KB | 12.0 KB | 12.0 KB |
+| attachments — browser (@alexify/syncom/attachments) | 80.7 KB | 31.0 KB | 12.1 KB | 12.1 KB |
 | shared — browser (@alexify/syncom/shared) | 69.4 KB | 27.1 KB | 9.5 KB | 9.5 KB |
 | testing — browser | 65.3 KB | 26.8 KB | 10.2 KB | 10.3 KB |
 | mcp — browser | 14.6 KB | 7.0 KB | 3.1 KB | 3.1 KB |

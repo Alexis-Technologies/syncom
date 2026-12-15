@@ -160,8 +160,8 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   bare error once. It was two rules: `#copy` asked the store alone, so a host whose unit published nothing laid a
   copy, with a URL that does not end, for its own `url()` (and for a tab's, through `attachment`). A unit's rule rules
   that unit ALONE — never the node's own calls — which is why the node's rule is the plugin's option, and a host
-  reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown }` — `publishingOf` in
-  src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
+  reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown }`, beside `hold` and a dump's
+  `read` and `take` by digest — `publishingOf` in src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
   (`seam.load(id)`, read only where a rule is), `node` null for the node's own call. In a follower tab a rule of the
   call is a function, which crosses no channel: refused there (src/shared/shared.js `#leaders`), never dropped — the
   leader's rule decides. The copy is laid in four places and they must stay four: at a local put or `publish()`

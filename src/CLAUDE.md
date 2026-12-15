@@ -15,7 +15,7 @@ src/plugin.js             createPlugins — the registry one createDatabase() bu
 src/contracts/contracts.js the @alexify/syncom/contracts subpath — never back in the barrel
 src/local/local.js        @alexify/syncom/local — the local plugin: db.local over the `local` kv namespace, never an op (its own CLAUDE.md)
 src/state/state.js        @alexify/syncom/state — createState(db, name): app state by path over a record or a local document (its own CLAUDE.md)
-src/dump/dump.js          @alexify/syncom/dump — exportJSON/exportPages/importJSON/migrateStorage: a database as JSON and back (its own CLAUDE.md)
+src/dump/dump.js          @alexify/syncom/dump — exportJSON/exportPages/exportBlobs/importJSON/migrateStorage: a database as JSON and back, its attachments' bytes beside it (its own CLAUDE.md)
 src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name, source, handler }): a collection's turns handled once, checkpointed (its own CLAUDE.md)
 src/cleanup/cleanup.js    @alexify/syncom/cleanup — cleanup(db, options): old, acknowledged tombstones folded whole into the tombstones kv namespace (its own CLAUDE.md)
 src/attachments/attachments.js @alexify/syncom/attachments — attachments({ compression }): db.attachments over the engine's blobs store, the record's `_attachments/<name>` register, the bytes fetched from a peer on demand (its own CLAUDE.md)
@@ -79,7 +79,7 @@ src/document.js           Reference, Document — what the application holds of 
 src/collection.js         Collection — an entity's records, `db.<Entity>`; public API + SOURCE/CURSOR only
 src/commit.js             the one local write path: prepare → validate → issue (in the queue) → land → announce (outside it, in log order) (`storage[COMMIT]`); `commitAtOnce`, the same write made at once on an idle queue (LOG-9), and `transact`
 src/apply.js              a peer's batch: admit → apply one by one → persist → announce (`storage.applyRemote`)
-src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path
+src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path; readingOf, a dump's record as it would read here
 src/errors.js             SyncomError (`(message, { code, cause, ...fields })`: a field never its own name, code or stack, never `__proto__`), ValidationError and describeIssues (its message), isQuotaError, the TypeError family re-exported — requires argument-errors.js only
 src/argument-errors.js    ArgumentError, ArgumentRangeError (ALX_ERR_INVALID_ARGUMENT), DataError (`(message, { code, details })`, a DataErrorCode): what a module that throws nothing else requires — no requires
 src/wire-error.js         packError/unpackError — an error as JSON between two sides of this package (the tabs' channel, the remote engine) — requires errors.js only

@@ -192,13 +192,32 @@ class Attachments {
 
   // The plugin's own seam, as a database has one: what it lends whoever else publishes on this node — a sync host
   // (src/sync/blobs/host.js `publicUrl`) — the node's rule, and the word that a copy of `digest` was laid, which the
-  // sweeps under way keep. A symbol keeps it off `db.attachments`' surface.
+  // sweeps under way keep. And the bytes by digest, for a dump (src/dump/dump.js), which names blobs and no record
+  // of this database: `read` a stored blob as a reading, `take` one in. A symbol keeps it off `db.attachments`' surface.
   get [SOURCE]() {
     return {
       rule: this.#rule,
       shown: (digest, variant) => this.#shown(digest, variant),
       hold: (digest) => this.#hold(digest),
+      read: (digest) => streamed(this.#blobs).read(digest),
+      take: (digest, source) => this.#take(digest, source),
     };
+  }
+
+  // The bytes of `source` kept under `digest` if they are its own, as they are stored (compressed already, where
+  // the register says so); ALX_ERR_BLOB_MISMATCH where they are not, and what the source or the store threw as it came.
+  async #take(digest, source) {
+    const chunks = isStreamSource(source) ? chunksOf(source) : [checkBlobBytes(bytesOf(source), 'attachments')];
+    const kept = await keep(this.#blobs, chunks, { digest });
+    if (kept.outcome === 'kept') return;
+    if (kept.outcome === 'long') throw tooLarge('attachments', kept.size, kept.limit);
+    if (kept.outcome !== 'mismatch') throw kept.error;
+    this.#stats.mismatches++;
+    throw new SyncomError(`The bytes given for blob ${digest} hash to ${kept.actual}`, {
+      code: 'ALX_ERR_BLOB_MISMATCH',
+      digest,
+      reason: 'digest',
+    });
   }
 
   // Bytes somebody is about to answer for — a local put between its blob and its register, a sync host between the

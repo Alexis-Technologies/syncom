@@ -6,9 +6,10 @@ A database as JSON and back. The rules of the core are in [src/CLAUDE.md](../CLA
 
 ```
 src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snapshot pages: tombstones with their meta, or the live
-                          data alone), importJSON (merge = mergeSnapshot, insert = plain writes of the readings under the same ids; ALX_ERR_SCHEMA_MISMATCH),
+                          data alone), exportBlobs (the attachments' bytes the records name), importJSON (merge = mergeSnapshot, insert = plain
+                          writes of the readings under the same ids, `blobs` ahead of either; ALX_ERR_SCHEMA_MISMATCH),
                           migrateStorage (copy = copyEngine, merge = export into another open database) — requires symbols.js,
-                          shape.js, errors.js, the engines' copy.js, blobs/register.js only
+                          shape.js, errors.js, the engines' copy.js, blobs/door.js, blobs/register.js only
 ```
 
 ## Rules
@@ -31,3 +32,14 @@ src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snaps
   take. This version under another hash is two schemas with no migration between them: `reason: 'hash'`, and `force` is
   the caller's word that they read the same. The version is compared first: by the hash alone two databases without a
   snapshot, one a version behind the other, were let through, and the insert between them was wrong in silence.
+- **A blob goes before the record that names it, and is held until that lands** (`landBehind`, an import's and a merge
+  move's one way in). The digests the live records name are held (the plugin's `hold`) BEFORE the store is asked which
+  it lacks: a sweep between the two would take one found there, and one between a blob's commit and its record would
+  take what was brought. Bytes are believed by digest alone (the seam's `take`, `keep` of src/blobs/pipe.js): wrong
+  bytes or a source that failed land no record, and what came before stays, so the same import goes on from there. What
+  nobody brought is `missing` in the answer and `dump.blobs.missing` — never silence: the registers landed and a reader
+  learned of it first. `exportBlobs` takes a DUMP, not a database alone: the store also holds blobs of records the dump
+  left out and what no sweep took yet, and a partial export must hand out neither.
+- **The bytes' code is the attachments plugin's, reached by its seam** (`db.attachments[SOURCE]`: `read`, `take`,
+  `hold`). Required here it would be bundled a second time; a database without the plugin cannot read an attachment either, so it is
+  ALX_ERR_PLUGIN_MISSING where bytes are asked for or given, and nothing where they are not.

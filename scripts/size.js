@@ -1298,7 +1298,10 @@ const ENTRIES = [
   // 10.25 with an insert that writes what a record reads as, the rule of the versions (`checkSchema`) and an attachment
   // laid as a field of its own (blobs/register.js and door.js, which it bundles; 2026-12-15) (10.208 KB measured, 981 B
   // of it). 10.25, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 10.25 },
+  // 11.1 with the attachments' bytes: `exportBlobs`, `importJSON({ blobs })` in either shape and the merge move bringing them
+  // (2026-12-15) (11.066 KB measured, 879 B of it; the bytes' own code stays the plugin's, reached by its seam). 11.1,
+  // raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 11.1 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -1430,7 +1433,9 @@ const ENTRIES = [
     // (11.902 KB measured, 112 B of it). 11.95, raised by measure.
     // 12 with `registersOf` and the name's rule shared with the dumps (blobs/register.js; 2026-12-15) (11.965 KB measured,
     // 60 B of it). 12, raised by measure.
-    budget: 12,
+    // 12.1 with a blob read and taken by digest for a dump (the seam's `read` and `take`; 2026-12-15) (12.093 KB measured,
+    // 131 B of it). 12.1, raised by measure.
+    budget: 12.1,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

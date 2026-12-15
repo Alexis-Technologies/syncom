@@ -1,6 +1,6 @@
 ---
 title: JSON import and export
-description: Export a database or some collections as JSON with exportJSON() and exportPages(), and import it back with importJSON() as a merge or as new writes.
+description: Export a database or some collections as JSON, with or without the attachments' bytes, and import it back as a merge or as new writes.
 ---
 
 # JSON import and export
@@ -59,6 +59,36 @@ concerned, so data exported from another database imports once you shape it that
 Put the collection in `data.$type`, and mark records to delete with `deleted: true`. Ids must be valid syncom ids
 (letters, digits, `_`, `@`, `-` and `.`, up to 128 characters).
 
+## Bring the attachments along
+
+A record names its [attachments](./attachments) in its `_attachments` field: the file's name, type, length and the
+SHA-256 of its bytes. Those entries are in the dump like the rest of the record. The bytes are not: they live in the
+database's blob store, and one JSON value that also held every file, as text, would have to fit in memory.
+`exportBlobs()` hands them out next to the dump, one file at a time, and `importJSON()` takes them in `blobs`. Here
+`laptop` and `server` are two databases open with the [attachments plugin](./attachments#add-the-plugin):
+
+<<< @/examples/import-export.mjs#blobs
+
+`exportBlobs()` yields `{ digest, size, chunks }` for every attachment that the dump's live records name, each digest
+once, and nothing else from the store. Pass it the dump, or one page of `exportPages()` as `{ records }`. Read
+`chunks` before you go on to the next file. When this node has an entry but not its bytes (they
+[come on demand](./attachments#fetch-the-bytes-from-a-peer-on-demand)), `chunks` is `null`, so make the export on a
+node that holds the files.
+
+`blobs` can also be a function that takes a digest and returns the bytes: a `Uint8Array`, a `Blob` or a stream, or
+`null` when you do not have them. syncom calls it only for bytes the database does not hold yet, which suits files on
+disk or in a bucket. [Back up the attachments too](./backup#back-up-the-attachments-too) shows it with a directory.
+
+The bytes are checked against their SHA-256 and stored before the records. If they do not match, or your source fails,
+the import rejects and no record is written; run it again and it asks only for the bytes that are still missing.
+
+An import without the bytes still brings the records in, and tells you what it could not find:
+
+<<< @/examples/import-export.mjs#missing
+
+Until those bytes arrive, reading such an attachment asks the connected peers for them and rejects with
+`ALX_ERR_BLOB_NOT_FOUND` when none has them.
+
 ## Import a dump of another schema version
 
 An older backup should still restore after you ship a new [schema version](./migration-schema), so a dump of an
@@ -91,7 +121,8 @@ optional field without raising the version.
   restored from a dump is a new node that holds the same records. To move a node whole, use
   [storage migration](./migration-storage).
 - [Encrypted](./encryption) records are not in a dump.
-- [Attachments](./attachments) travel as their entries on the record, not as bytes.
+- The bytes of [attachments](./attachments) are beside the dump, never in it: use `exportBlobs()`. From a database
+  [encrypted at rest](./encryption) both the records and the bytes come out in the clear.
 - A dump of another `format` is refused with a `TypeError`.
 
 ## Coming from RxDB

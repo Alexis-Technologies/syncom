@@ -188,6 +188,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A dump's attachments have their bytes: `exportBlobs()` and `importJSON({ blobs })`.** A dump holds an attachment's
+  entry alone, and a database restored from one listed files it could not read (`ALX_ERR_BLOB_NOT_FOUND`), with no word
+  of it. `exportBlobs(db, dump, { skip })` hands out the bytes the dump's live records name, a blob at a time — each
+  digest once, no other blob of the store, `chunks: null` for one this node does not hold — and `importJSON(db, dump, {
+  blobs })` takes them: a function of a digest, asked only for what the store lacks, or an iterable (`exportBlobs()`'
+  own). Each is checked by digest (`ALX_ERR_BLOB_MISMATCH`) and stored ahead of the records, held against a `sweep()`
+  until they land; a failure lands no record, and the same import goes on from there. The answer is `{ mode, records,
+  blobs, missing }`, and `dump.blobs.missing` (warn) says where bytes are nowhere. Budgets, by measure: `/dump` 10.25 →
+  11.1 KB (11.066 measured, 879 B of it), `/attachments` 12 → 12.1 (12.093, 131 B).
 - **A transfer of a blob is a span, and is timed (code review №8, O-9, O-11).** `syncom.blob.upload` and
   `syncom.blob.download` — one a transfer this node makes, with `syncom.blob.size` and `syncom.via`, ended with
   `syncom.result` (`ok`, or `failed` with the error); `syncom.blob.duration` (ms, by `syncom.direction`) for every
@@ -2231,6 +2240,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **`migrateStorage({ mode: 'merge' })` brings the attachments' bytes.** It moved the records alone, so the new node
+  named files it did not hold; it answers `blobs` and `missing` as an import does.
+- **`syncom.dump.pages` counts the pages of a merge.** An import was counted under `insert` alone.
 - **An insert of a dump writes what each record reads as.** It wrote the stored data: a tree whose nodes have fields and
   a list whose elements do came out as an object of ids, and a dump made with `meta: false` laid every attachment in one
   `_attachments` register — `attachments.remove()` of a name took nothing, and a sync never uploaded the bytes. A record

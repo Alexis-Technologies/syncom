@@ -1819,13 +1819,13 @@
         },
         "backup": {
           "mark": "⚠️",
-          "text": "a dump written to a file is the backup and `importJSON()` restores it (what RxDB's backup lacks); no live backup writer — follow the `transaction` event and export the changed records",
+          "text": "a dump written to a file is the backup and `importJSON()` restores it (what RxDB's backup lacks); no live backup writer — follow the `transaction` event and export the changed records; attachments saved by digest, the new ones alone",
           "note": "Restoring an older copy of a node's directory is caught at the next hello (`ALX_ERR_REWOUND`): the node moves past the seqs its host holds and bootstraps the lost state back; writes made between the restore and that hello are lost to the host.",
           "source": "src/dump/dump.js (exportPages); docs/guide/import-export.md"
         },
         "jsonDump": {
           "mark": "✅",
-          "text": "`exportJSON()` / `importJSON()` (`@alexify/syncom/dump`): records with meta, tombstones too, the schema hash checked (`ALX_ERR_SCHEMA_MISMATCH`, `force`); `merge` or `insert`; no attachments",
+          "text": "`exportJSON()` / `importJSON()` (`@alexify/syncom/dump`): records with meta, tombstones too; a dump of an older schema version is read through the migrations; `merge` or `insert`; the attachments' bytes beside it (`exportBlobs()`)",
           "source": "src/dump/dump.js; docs/guide/import-export.md",
           "detail": "A dump holds the records, not the log, the chain or the identity: a `merge` import is this node's own `merge` ops, exact to the source, so a restored node is a new node holding the same records; `{ meta: false }` hands the live data alone for any other reader."
         },
