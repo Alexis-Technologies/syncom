@@ -1698,6 +1698,7 @@ class SyncManager extends Emitter {
     let cursor = null;
     let startEventId = null;
     let startVector = null;
+    let proofs = null;
     let pages = 0;
     let total = 0;
     // The host pages; this node checks it moves on: a cursor that does not
@@ -1711,6 +1712,7 @@ class SyncManager extends Emitter {
       if (page === null || typeof page !== 'object') throw bad('shape', 'a snapshot page that is no object');
       startEventId ??= page.eventId;
       startVector ??= page.vector ?? null;
+      proofs ??= page.proofs ?? null;
       const records = page.id !== undefined ? await this.#readSnapshot(link, page, bad) : page.records;
       if (!Array.isArray(records)) throw bad('shape', 'a snapshot page without its records');
       const next = page.cursor ?? null;
@@ -1725,7 +1727,8 @@ class SyncManager extends Emitter {
     // was joined; adopting it (for the scopes asked for) means nobody
     // offers those ops again. Later ops replay from the cursor.
     if (startVector) {
-      await this.#storage.adoptVector(scopedVector(startVector, node.scopes), { via: peer.ref, from: peer.remote.id });
+      const options = { via: peer.ref, from: peer.remote.id, proofs };
+      await this.#storage[SOURCE].adoptWord(scopedVector(startVector, node.scopes), options);
     }
     if (peer.closed) return { pages, records: total };
     node.cursor = startEventId;

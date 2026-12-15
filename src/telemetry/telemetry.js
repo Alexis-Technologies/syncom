@@ -182,6 +182,7 @@ const createTelemetry = (telemetry) => {
   let writeDuration = null;
   let opsReceived = null;
   let opsRejected = null;
+  let wordStreams = null;
   let conflicts = null;
   let limited = null;
   let lag = null;
@@ -235,6 +236,10 @@ const createTelemetry = (telemetry) => {
       opsReceived = meter.createCounter('syncom.ops.received', {
         unit: '{op}',
         description: 'Peer ops offered to this node, by outcome',
+      });
+      wordStreams = meter.createCounter('syncom.word.streams', {
+        unit: '{stream}',
+        description: 'Streams a peer said a state it joined covers, by whether its word was taken',
       });
       opsRejected = meter.createCounter('syncom.ops.rejected', {
         unit: '{op}',
@@ -420,6 +425,7 @@ const createTelemetry = (telemetry) => {
       writeDuration = null;
       opsReceived = null;
       opsRejected = null;
+      wordStreams = null;
       conflicts = null;
       limited = null;
       lag = null;
@@ -488,6 +494,10 @@ const createTelemetry = (telemetry) => {
 
     recordMalformed() {
       add(opsReceived, 1, OUTCOME_MALFORMED);
+    },
+
+    recordWord(result, count) {
+      add(wordStreams, count, { 'syncom.result': result });
     },
 
     recordRejected(reason) {

@@ -34,7 +34,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
                           entry), the consumer (the topic and the inbox → applyRemote; a read-only hub shadows the vector), the marker a
                           snapshot is positioned at, a read-only hub's forwarded push, what its pages named (expect/expects) and the
                           bytes a follower kept (landed → the inbox); normalizeShared, parseEntry — requires wire.js,
-                          protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js only
+                          protocol.js, shared-log.js, vector.js, shape.js, errors.js, hooks.js, random.js, symbols.js only
 ```
 
 ## Rules
@@ -63,15 +63,20 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   had bootstrapped, or had a dump merged into it, refused what followed as gaps and was left with next to nothing. So a
   stream is withheld whole or sent whole (`outbound`); never filter ops INSIDE one. The `advance` grants only where
   `op.origin === adoptFrom` (never loosen it: a peer whose word moved a vector could have any node's later ops dropped
-  as duplicates), by ONE rule, `newsOf` (src/vector.js: a page's, a snapshot's, a forwarding hub's, a shadow's — the
+  as duplicates), by ONE rule, `takenOf` (src/word.js: a page's, a snapshot's, a forwarding hub's, a shadow's — the
   copy that forgot the scopes held another client's ops back), and `vouch` (src/apply.js) says it again as this node's
   own, of what it took, RIGHT BEHIND the host's in the log — the source's next op may be the next of the same page.
   Relayed as it came it said nothing to the node after, and two nodes from a bootstrap every later op was lost. A word
-  is an op A SCOPE (`wordsOf`), in the stream of that scope's merges: whoever holds it holds the state it speaks of. It
+  is an op A SCOPE (`sayingOf`), in the stream of that scope's merges: whoever holds it holds the state it speaks of. It
   grants WHENEVER its origin is the one read, a DUPLICATE too (`admit`): relayed by another node first, or read for
   fewer scopes, it was logged granting nothing, and never granted again. A host that names a pusher only now has the
   pusher's word in its vector and is never offered it, so `#sayAgain` (the manager) sends the same op once a stream and
-  a hello — never a new one, which would cover ops this log let go of and the host never had. `adoptFrom` is the host a feed is read from; over
+  a hello — never a new one, which would cover ops this log let go of and the host never had. A
+  word is taken on PROOF, a stream at a time: the header and signature of an op of it at the seq named or past it
+  (`proofOf`, src/header.js), in the op's `proofs` and on a snapshot's first page; one that does not check refuses its
+  stream, none does under `'require'` (`ALX_ERR_WORD_UNPROVEN`). Said again by everybody who took it, an unproven word
+  silenced a writer at every node behind one host that lied. The proofs stay with the speaker (`hear` takes them off a
+  word handed on), and src/proofs.js keeps those of the streams the log holds no op of. `adoptFrom` is the host a feed is read from; over
   a shared log the hub that appended the entry (`#apply`, a page's `by`: the hubs are one host between them, and
   `#relayed`, a snapshot's vector, moves with a hub's own word); on a push only a session the unit names in `relays`
   and that proved its key (`isRelay`; an inbox entry's `relay` carries it to the writer).

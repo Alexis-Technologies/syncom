@@ -634,6 +634,9 @@ expectError(syncom.createDatabase({ sync: { maxSkew: '1h' } }));
 expectAssignable<StorageOptions>({ sync: { pendingMax: 8192 } });
 expectError(syncom.createDatabase({ sync: { pendingMax: 'many' } }));
 expectType<Promise<{ ops: syncom.SyncOp[]; vector: syncom.VersionVector } | null>>(storage.adoptVector({ a: 1 }));
+const proof: syncom.StreamProof = [[1, 'a', 1], 'sig'];
+storage.adoptVector({ a: 1 }, { from: 'b', proofs: [proof] });
+expectError(storage.adoptVector({ a: 1 }, { proofs: ['sig'] }));
 storage.applyRemote([], { adoptFrom: 'host' }).then((result) => {
   expectType<syncom.VersionVector | undefined>(result.adopted);
   expectType<number>(result.malformed);

@@ -117,7 +117,8 @@ const streamed = (host, client, page, pageBytes) => {
   // The opening packet is already out; writing in this tick would race the
   // caller's chance to attach a consumer. In pieces, as a blob goes.
   sendLater(stream, bytes, (error) => host.logger.warn({ event: 'sync.snapshot.stream.failed', err: error }));
-  return { id: stream.id, size: bytes.length, cursor: page.cursor, eventId: page.eventId, vector: page.vector };
+  const { cursor, eventId, vector, proofs } = page;
+  return { id: stream.id, size: bytes.length, cursor, eventId, vector, proofs };
 };
 
 // What a dialer that lost part of its log needs to move its streams past
@@ -415,8 +416,9 @@ const snapshot = (host) => async (context, args) => {
     page.vector = host.shared.vector();
   }
   // The vector rides on the first page only: the dialer adopts it as of
-  // the start, and a hub's is too large to repeat.
+  // the start, and a hub's is too large to repeat — with what proves it.
   if (cursor !== null) page.vector = undefined;
+  else page.proofs = await host.storage[SOURCE].proofsOf(page.vector);
   return streamed(host, context?.client, page, host.pageBytes);
 };
 

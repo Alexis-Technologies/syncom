@@ -257,7 +257,9 @@ const ENTRIES = [
   // 83.1 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
   // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (83.063 KB
   // measured, 307 B of it). 83.1, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 83.1 },
+  // 85.15 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go of
+  // kept (src/proofs.js) (2026-12-15) (85.119 KB measured, 2106 B of it). 85.15, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.15 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -335,7 +337,9 @@ const ENTRIES = [
     // SC-3; 2026-12-13) (13.354 KB measured, 6 B of it). 13.4, raised by measure.
     // 13.45 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
     // review №8, P-5; 2026-12-13) (13.411 KB measured, 58 B of it). 13.45, raised by measure.
-    budget: 13.45,
+    // 13.5 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
+    // of kept (src/proofs.js) (2026-12-15) (13.456 KB measured, 21 B of it). 13.5, raised by measure.
+    budget: 13.5,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -405,7 +409,9 @@ const ENTRIES = [
   // (2026-11-16). 9.2, raised by name.
   // 9.25 with the modules in order: the functions above the classes, the exports in the order of the file (the
   // alexiskills review, E12; 2026-11-28) (9.216 KB measured). 9.25, raised by measure.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.25 },
+  // 9.3 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go of
+  // kept (src/proofs.js) (2026-12-15) (9.260 KB measured, 17 B of it). 9.3, raised by measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.3 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -800,7 +806,9 @@ const ENTRIES = [
   // 209.4 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
   // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (209.362 KB
   // measured, 645 B of it). 209.4, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 209.4 },
+  // 211.65 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
+  // of kept (src/proofs.js) (2026-12-15) (211.618 KB measured, 2310 B of it). 211.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 211.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -895,7 +903,9 @@ const ENTRIES = [
     // claim's depth, the push counted at its rows (the alexiskills review, E3; 2026-11-28) (7.162 KB measured). 7.2,
     // raised by measure.
     // 7.25 with the same check (src/shape.js; 2026-12-15) (7.210 KB measured, 18 B of it). 7.25, raised by measure.
-    budget: 7.25,
+    // 7.35 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
+    // of kept (src/proofs.js) (2026-12-15) (7.312 KB measured, 104 B of it). 7.35, raised by measure.
+    budget: 7.35,
   },
   // The chain: the blocks, SHA-256 through Web Crypto, the plugin. 2.9 with the digest module's SHA-256 in JavaScript,
   // which the chain does not call (a browser split of its own was not worth 0.4 KB). 3, raised by name.
@@ -1167,7 +1177,9 @@ const ENTRIES = [
   // 50.3 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
   // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (50.292 KB
   // measured, 540 B of it). 50.3, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.3 },
+  // 50.35 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go of
+  // kept (src/proofs.js) (2026-12-15) (50.324 KB measured, 33 B of it). 50.35, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.35 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1209,7 +1221,9 @@ const ENTRIES = [
     // 5.2 with a transfer as a span and timed (`syncom.blob.duration`), a served blob counted when its pump ends, the
     // sessions gauge, the node and the record on a host's failure lines (code review №8, O-9, O-11; 2026-12-13)
     // (5.168 KB measured, 132 B of it). 5.2, raised by measure.
-    budget: 5.2,
+    // 5.25 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
+    // of kept (src/proofs.js) (2026-12-15) (5.243 KB measured, 77 B of it). 5.25, raised by measure.
+    budget: 5.25,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1293,7 +1307,9 @@ const ENTRIES = [
     // 43.65 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
     // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (43.617 KB
     // measured, 282 B of it). 43.65, raised by measure.
-    budget: 43.65,
+    // 44.9 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
+    // of kept (src/proofs.js) (2026-12-15) (44.874 KB measured, 1287 B of it). 44.9, raised by measure.
+    budget: 44.9,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

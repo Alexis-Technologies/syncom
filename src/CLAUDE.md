@@ -85,6 +85,9 @@ src/argument-errors.js    ArgumentError, ArgumentRangeError (ALX_ERR_INVALID_ARG
 src/wire-error.js         packError/unpackError — an error as JSON between two sides of this package (the tabs' channel, the remote engine) — requires errors.js only
 src/ops.js                the record-level model: applyOp / mergeEntry / isAlive
 src/vector.js             clocks, version vectors, event ids
+src/word.js               what a peer's word on a state it joined tells and on what proof (the rule in src/sync/CLAUDE.md): newsOf, sayingOf,
+                          takenOf, tellWords — requires vector.js, scope.js, header.js, shape.js, crypto/digest.js, errors.js only
+src/proofs.js             ProofStore — the proofs of the streams the log holds no op of, sharded in the `proofs` kv namespace — requires crc32.js only
 src/log.js                OpLog — the persisted operation log over the store an engine hands it (a journal, rows; it builds none): seqs reserved at append
 src/                      ships as-is — no build step, CommonJS, 'use strict'; the CLAUDE.md files are left out of the package
 ```
@@ -183,14 +186,14 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   and an op that lands on a record purged BEFORE it is stripped (`scrubOp`, src/header.js) and
   appended `scrubbed` — never logged or relayed with its payload. Never log a payload for a
   purged id through another path.
-- **`packOps` is 20 positional slots, both halves together.** `v` (13), `actor` (14), `sig`, `digest` and `nonce`
+- **`packOps` is 21 positional slots, both halves together.** `v` (13), `actor` (14), `sig`, `digest` and `nonce`
   (15–17), `msg` (18, a transaction's message, ≤ `MAX_MESSAGE` in `src/shape.js`, in the signed header), `prev` (19,
   the fingerprint of the op before it in its stream, in the signed header), `scrubbed` (20: `1` on an op whose
   payload was taken — `scrubOp` in src/header.js sets it; `applyOne` logs and relays such an op skipped and scrubbed,
   applies nothing, a `purge` excepted — never malformed, so a withheld or refused op travels as a header and leaves
   no gap; `2` on a rule's scrub — `withholdOp`: `withheld: true` beside `scrubbed`, kept in the log line's rest —
-  which applies nowhere, a purge included: `beforeSend`, `authorizeWrite`, a record outside the pusher's scopes)
-  were appended; a reader of fewer slots ignores the rest, a reader of more takes an absent slot as null. Append,
+  which applies nowhere, a purge included: `beforeSend`, `authorizeWrite`, a record outside the pusher's scopes),
+  `proofs` (21, an `advance`'s: src/word.js; outside the header and the digest) were appended; a reader of fewer slots ignores the rest, a reader of more takes an absent slot as null. Append,
   never reorder — the shape is on the wire between every pair of peers (the log itself stores keyed
   `{ seq, op, fp }` JSON; `packOps` — src/sync/wire.js — is for `push` and `changes` only). An op type is one
   character in `TYPE_CODES`/`CODE_TYPES` (`+`/`-` are the set ops, `v` the `version` op). Once the

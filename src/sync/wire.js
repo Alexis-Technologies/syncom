@@ -11,8 +11,8 @@ const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefin
 // the 14th, the signature, its payload digest and the digest's nonce the
 // 15th to 17th, a transaction's message the 18th, the fingerprint of the op
 // before it in its stream the 19th, whether the op was scrubbed — its payload
-// taken, a no-op wherever it lands — the 20th): a reader of an older shape ignores slots
-// it does not know,
+// taken, a no-op wherever it lands — the 20th, an `advance`'s proofs the
+// 21st): a reader of an older shape ignores slots it does not know,
 // a reader of a newer one takes an absent slot as null. The codes are the
 // protocol's, not a plugin's: a node without the plugin for a type still
 // reads, logs and relays the op.
@@ -87,6 +87,7 @@ const packOps = (ops) => {
       op.msg === undefined ? null : op.msg,
       op.prev === undefined ? null : op.prev,
       scrubbedSlot(op),
+      op.proofs === undefined ? null : op.proofs,
     ]);
   }
   return packed;
@@ -117,6 +118,7 @@ const unpackOps = (packed) => {
     const message = row[17];
     const prev = row[18];
     const scrubbed = row[19];
+    const proofs = row[20];
     const op = { origin, seq, ts, type: own(CODE_TYPES, code) ?? code };
     if (scrubbed === SCRUBBED || scrubbed === WITHHELD) op.scrubbed = true;
     if (scrubbed === WITHHELD) op.withheld = true;
@@ -135,6 +137,7 @@ const unpackOps = (packed) => {
     if (meta !== null && meta !== undefined) op.meta = meta;
     if (key !== null && key !== undefined) op.key = key;
     if (value !== null && value !== undefined) op.value = value;
+    if (proofs !== null && proofs !== undefined) op.proofs = proofs;
     ops.push(op);
   }
   return ops;

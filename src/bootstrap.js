@@ -12,7 +12,8 @@
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, latestHeld, mergeEntry, normalizeMeta, settleMeta } = require('./ops.js');
 const { ENTRIES } = require('./symbols.js');
-const { newsOf, wordsOf, seqAt, opKey } = require('./vector.js');
+const { seqAt, opKey } = require('./vector.js');
+const { sayingOf, takenOf, newsOf, tellWords } = require('./word.js');
 const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
@@ -313,38 +314,45 @@ const ownNewsOf = (core, vector, known) => {
 /**
  * Records that everything up to `vector` is reflected in this node's state
  * (a snapshot of it was just joined). It travels as `advance` ops in this
- * node's own log, one a scope (src/vector.js `wordsOf`), so a peer replaying the
+ * node's own log, one a scope (src/word.js), so a peer replaying the
  * merges that carried the state also learns which ops they cover — and does
  * not report the next live op of those origins as a gap. This node's own
  * streams are not a peer's to move: their keys are left out — but with `own`,
  * the ALX_ERR_REWOUND path, which takes them alone, up to MAX_ADOPTED
- * (src/sync/manager.js `#rewind`), with the ops its proof carried (`proofs`,
+ * (src/sync/manager.js `#rewind`), with the ops its proof carried (`returned`,
  * checked there): each the head of its stream from now on, what the next op of
- * it chains to — a stream taken without one names no predecessor. Answers
- * `{ ops, vector }`, the ops logged and what moved, or null where nothing did.
+ * it chains to — a stream taken without one names no predecessor. `proofs` are
+ * what backs a peer's vector, and `isChecked` that it is a peer's: taken as a
+ * word is (src/word.js `takenOf`). Without it the caller answers for the vector,
+ * and the proofs are kept for whoever asks this node. Answers `{ ops, vector }`,
+ * the ops logged and what moved, or null where nothing did.
  */
-const adopt = async (core, vector, { via = null, from = null, own = false, proofs = null } = {}) => {
+const adopt = async (core, vector, options = {}) => {
+  const { via = null, from = null, own = false, returned = null, proofs = null, isChecked = false } = options;
   checkSource(from);
   const known = core.log.vector;
-  const news = own ? ownNewsOf(core, vector, known) : newsOf(vector, (key) => seqAt(known, key), { own: core.nodeId });
+  const heldOf = (key) => seqAt(known, key);
+  let taken = { news: null, proofs: new Map(), heads: {}, refused: null };
+  if (own) taken.news = ownNewsOf(core, vector, known);
+  else if (isChecked || proofs !== null) taken = await takenOf(core, { vector, proofs }, heldOf);
+  // The caller's own word stands whatever backs it.
+  if (!own && !isChecked) taken.news = newsOf(vector, heldOf, { own: core.nodeId });
+  const { news } = taken;
+  if (isChecked) {
+    tellWords(core, from, { streams: news === null ? 0 : Object.keys(news).length, refused: taken.refused });
+  }
   if (news === null) return null;
-  if (own && proofs !== null) {
-    const heads = {};
-    for (const proof of proofs) heads[opKey(proof)] = [proof.seq, await fingerprintOf(proof)];
-    core.log.adoptHeads(heads);
+  if (returned !== null) {
+    for (let i = 0; i < returned.length; i++) {
+      taken.heads[opKey(returned[i])] = [returned[i].seq, await fingerprintOf(returned[i])];
+    }
   }
-  const ops = [];
-  const said = wordsOf(news);
-  for (let i = 0; i < said.length; i++) {
-    const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'advance', vector: said[i].vector };
-    if (said[i].scope !== undefined) op.scope = said[i].scope;
-    if (from) op.from = from;
-    // Numbered after what it adopts of its own stream (ALX_ERR_REWOUND on `@~`): the
-    // seqs below are the host's already.
-    const key = opKey(op);
-    op.seq = Math.max(seqAt(known, key), seqAt(news, key)) + 1;
-    ops.push(op);
-  }
+  core.log.adoptHeads(taken.heads);
+  await core.proofs.keep(taken.proofs);
+  // Numbered after what it adopts of its own stream (ALX_ERR_REWOUND on `@~`): the
+  // seqs below are the host's already.
+  const seqOf = (key) => Math.max(seqAt(known, key), seqAt(news, key));
+  const ops = sayingOf(core, news, taken.proofs, { from, seqOf });
   const { fps, headers } = await link(ops, core.fingerprintOf, core.sign !== null);
   if (core.sign !== null) {
     for (let i = 0; i < ops.length; i++) await core.sign(ops[i]);

@@ -117,7 +117,8 @@ const handOver = async (source, into, carrier) => {
   const from = source.nodeId;
   if (Object.keys(unreachable(first, vector)).length > 0) {
     const pages = await join(into, (cursor) => source.snapshot({ cursor }), from, carrier);
-    await into.adoptVector(source.vector, { from });
+    const { vector: whole } = source;
+    await into.adoptVector(whole, { from, proofs: await source[SOURCE].proofsOf(whole) });
     return { ops: 0, pages, joined: true };
   }
   let applied = 0;
@@ -207,7 +208,7 @@ const branch = async (parent, { path, from = null, attachments: isCarrying = tru
       // At a tag, or at any version the parent's log can still give exactly.
       const view = typeof from.tag === 'string' ? parent.at(from.tag) : parent.atVersion(from.at);
       await join(child, (cursor) => view.snapshot({ cursor }), origin, carrier);
-      await child.adoptVector(view.vector, { from: origin });
+      await child.adoptVector(view.vector, { from: origin, proofs: await parent[SOURCE].proofsOf(view.vector) });
       const tag = typeof from.tag === 'string' ? from.tag : null;
       forkedAt = { eventId: view.eventId, vector: view.vector, ts: view.ts, tag, at: tag === null ? from.at : null };
     } else {
@@ -215,7 +216,7 @@ const branch = async (parent, { path, from = null, attachments: isCarrying = tru
       // out is caught up as ops, so the branch stands at one cut.
       const vector = parent.vector;
       await join(child, (cursor) => parent.snapshot({ cursor }), origin, carrier);
-      await child.adoptVector(vector, { from: origin });
+      await child.adoptVector(vector, { from: origin, proofs: await parent[SOURCE].proofsOf(vector) });
       await handOver(parent, child, carrier);
       forkedAt = {
         eventId: parent.log.lastEventId,

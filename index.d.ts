@@ -391,6 +391,9 @@ export type ClockStamp = readonly [number, string];
 /** The highest per-origin sequence number a node has applied. */
 export type VersionVector = { readonly [origin: string]: number };
 
+/** What proves that a stream went as far as an op: the op's header as signed (`[version, origin, seq, …]`) and its signature. */
+export type StreamProof = readonly [header: readonly unknown[], sig: string];
+
 export type SyncOpType =
   | 'write'
   | 'set'
@@ -585,6 +588,8 @@ export interface SyncOp {
   scope?: string;
   /** `advance`: the vector a joined snapshot covered. */
   vector?: VersionVector;
+  /** `advance`: what proves each stream of `vector` that far; on the op of the node that wrote it alone. */
+  proofs?: StreamProof[];
   /** `merge`/`advance`: the node whose snapshot this came from. */
   from?: string;
   /** `write`/`set`: the fields; `version`: the registers a migration wrote; `merge`: the joined entry's data. */
@@ -825,6 +830,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_UNSIGNED'
   | 'ALX_ERR_EQUIVOCATION'
   | 'ALX_ERR_GAP'
+  | 'ALX_ERR_WORD_UNPROVEN'
   | 'ALX_ERR_BAD_ENVELOPE'
   | 'ALX_ERR_BLOCK_NOT_FOUND'
   | 'ALX_ERR_NOT_CONTRACT'
@@ -3058,7 +3064,7 @@ export interface Database {
   /** Records what a joined snapshot covers: the `advance` ops logged, one a scope, and the streams that moved; `null` where none did. */
   adoptVector(
     vector: VersionVector,
-    options?: { via?: PeerRef | null; from?: string },
+    options?: { via?: PeerRef | null; from?: string; proofs?: StreamProof[] | null },
   ): Promise<{ ops: SyncOp[]; vector: VersionVector } | null>;
   snapshot(options?: {
     cursor?: string | null;

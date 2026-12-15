@@ -13,6 +13,8 @@ const { Emitter, generateUUID, createLogger, taskScope, estimateStorage, persist
 const { sha256, hashText } = require('./crypto/digest.js');
 const { OpLog, isAppliedHere } = require('./log.js');
 const { isWaiting, heldOver, heldIds } = require('./hold.js');
+const { ProofStore } = require('./proofs.js');
+const { takenOf } = require('./word.js');
 const { EntryStore } = require('./entries.js');
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
@@ -199,6 +201,7 @@ class Database extends Emitter {
   // The schema plugin's `migrateRecord`: what a local write to a record of an older version runs first (src/commit.js).
   #upgrade = null;
   #ahead = 'apply';
+  #proofs = null;
   #held = null;
   #actor;
   #getId;
@@ -530,6 +533,7 @@ class Database extends Emitter {
     // A directory with tags needs the plugin that keeps their copies: opened
     // without it, the next change would leave a tag reading what it was not.
     if (this.#tags === null && (await this.#hasTags())) throw missing('a storage with tags', 'versions');
+    this.#proofs = new ProofStore(kvNamespace(db.kv, 'proofs'), this.#logger);
     this.#log = await new OpLog(this.#path, {
       ...this.#options.sync?.log,
       retention: this.#options.sync?.retention,
@@ -546,6 +550,7 @@ class Database extends Emitter {
       // A group that did not reach the disk: what was built on its seqs is
       // dropped before the tickets reject, so the next write starts over.
       onFail: (_error, from) => this.#takenBack(from),
+      keepProofs: (proofs) => this.#proofs.keep(proofs),
     });
     // The clock picks up where the log left off: every stamp this node ever
     // logged is below what it will stamp next, whatever the wall clock says.
@@ -649,6 +654,8 @@ class Database extends Emitter {
       logger: this.#logger,
       otel: this.#otel,
       log: this.#log,
+      // What proves how far the streams went whose ops the log let go of, or never had (src/proofs.js).
+      proofs: this.#proofs,
       chain: this.#chain,
       // The hooks the plugins set up: the sealing of records, the hash
       // (SHA-256 of a value's JSON, Web Crypto), the signature of an op.
@@ -1387,6 +1394,14 @@ class Database extends Emitter {
       // key that is the origin — without applying one: `{ verdicts }` by position (VERDICT.OK, UNSIGNED, FORGED). What
       // a hub that cannot write asks before it forwards a page to the inbox.
       checkOps: (ops) => checkPage({ core: this.#core, signatures: this.#signatures }, ops),
+      // What this node takes of a peer's word (src/word.js `takenOf`) past what `heldOf` says is held, in `scopes`:
+      // what a hub that cannot write asks of one it forwards, or reads from its topic, as its writer does.
+      wordOf: (op, heldOf, scopes) => takenOf(this.#core, op, heldOf, scopes),
+      // The proofs of the streams of `vector`, as far as it goes, for whoever is told of it: the log's, else what was
+      // kept of them. A stream nobody signed, or that was taken without one, has none.
+      proofsOf: (vector) => this.#proofsOf(vector),
+      // A peer's vector adopted as its word, with the proofs that came with it: `adoptVector` is the caller's own.
+      adoptWord: (vector, options) => this.#run(() => adopt(this.#core, vector, { ...options, isChecked: true })),
       // The record brought to what a host holds of it (the dialer's revert of a refused op): the fields named —
       // every one for null — made to read as `target` (the host's data, flat) reads AND to be the kind the host
       // holds them as (`options.kinds`: its fields that are no registers), through the kinds' patches: a counter
@@ -3027,7 +3042,34 @@ class Database extends Emitter {
    * not a positive safe integer.
    */
   adoptVector(vector, options = {}) {
-    return this.#run(() => adopt(this.#core, vector, { via: options.via, from: options.from }));
+    const { via, from, proofs } = options;
+    return this.#run(() => adopt(this.#core, vector, { via, from, proofs }));
+  }
+
+  async #proofsOf(vector) {
+    const proofs = [];
+    const unknown = [];
+    const keys = Object.keys(vector);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      let proof = this.#log.proofOf(key, vector[key]);
+      // An op of this node's own on its way to the disk may not be signed yet, and a vector may count it: waited for
+      // then alone, or a snapshot would stand behind every write in flight.
+      if (
+        proof === null &&
+        this.#core.sign !== null &&
+        this.#log.entryOf(key, vector[key])?.op.origin === this.#nodeId
+      ) {
+        await this.#drained();
+        proof = this.#log.proofOf(key, vector[key]);
+      }
+      if (proof === null) unknown.push(key);
+      else proofs.push(proof);
+    }
+    if (unknown.length > 0) {
+      for (const proof of (await this.#proofs.read(unknown)).values()) proofs.push(proof);
+    }
+    return proofs;
   }
 
   // The streams of this node's own a host holds more of (ALX_ERR_REWOUND), moved
@@ -3037,7 +3079,7 @@ class Database extends Emitter {
   // op it logs, or null; its `vector` is what moved.
   [REWIND](vector, options = {}) {
     const { via, from, proofs = null } = options;
-    return this.#run(() => adopt(this.#core, vector, { via, from, own: true, proofs }));
+    return this.#run(() => adopt(this.#core, vector, { via, from, own: true, returned: proofs }));
   }
 
   /**

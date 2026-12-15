@@ -103,6 +103,17 @@ const opOf = (header, payload, rest) => {
   return op;
 };
 
+// An op's PROOF: its header and its signature, `[header, sig]` — that its origin made it, at its place in its stream, and
+// nothing of what it says. Null for an op nobody signed.
+const proofOf = (op) => (op.sig === undefined ? null : [headerOf(op), op.sig]);
+
+// The op of a proof as far as it goes — a scrubbed one's shape — or null for what is no proof: a peer's.
+const opOfProof = (proof) => {
+  if (!Array.isArray(proof) || typeof proof[1] !== 'string') return null;
+  const op = opOf(proof[0], null, { sig: proof[1], scrubbed: true });
+  return op !== null && typeof op.origin === 'string' && Number.isSafeInteger(op.seq) ? op : null;
+};
+
 // What a scrub takes from an op, in place: its payload and the nonce that
 // salted its digest. The header, the digest and the signature stay — a
 // scrubbed op still verifies (src/log.js #scrub, and src/apply.js for an op
@@ -147,6 +158,8 @@ module.exports = {
   fingerprintOf,
   restOf,
   opOf,
+  proofOf,
+  opOfProof,
   scrubOp,
   withholdOp,
   digest,

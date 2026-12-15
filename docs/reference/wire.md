@@ -6,7 +6,7 @@ description: "The sync protocol byte by byte: the op and its slots, signatures, 
 # Wire format
 
 What travels between two nodes and what lies on disk, byte by byte: the op
-and its twenty slots, the payload of every type, what a signature covers,
+and its twenty-one slots, the payload of every type, what a signature covers,
 the per-stream chain, the log and record files, the procedures and the
 events, the bounds a node holds a peer to, and what may change
 without breaking a peer.
@@ -45,6 +45,7 @@ Every write is one op, a plain JSON object:
 | `nonce` | string | 16 to 64 base64url characters (a UUID, as written); gone with the payload when the op is scrubbed |
 | `msg` | string | A transaction's message, at most 1 024 characters, on every op of the transaction, signed |
 | `prev` | string | 43 base64url characters: the [fingerprint](#the-per-stream-chain) of the op before it in its stream, signed; absent on a stream's first op, and where the writer holds no op before it |
+| `proofs` | array | An `advance`'s alone: for each stream its `vector` names, `[header, sig]` of an op of that stream at the seq named or past it — the [header](#what-a-signature-covers) as an array, and its signature. Outside the op's own digest and signature: each proof is signed by its own origin. Taken off as the op is logged by anybody but its writer |
 
 `origin`, `seq`, `ts`, `type`, `scope`, `v`, `id` (or an `advance`'s
 `vector`), `sig`, `digest`, `nonce`, `msg` and `prev` are checked by shape, and every
@@ -137,7 +138,7 @@ engine reads it, so a short name never names another origin's run; a full
 name of the op's own is read alike. A `remove`'s add stamp is the `ts`
 of the `add` this node had seen, per origin.
 
-### Packed: the twenty slots
+### Packed: the twenty-one slots
 
 A push and a `changes` page carry ops packed — one positional array per
 op, the type as its code, `null`
@@ -153,6 +154,7 @@ for an absent field, no key names repeated per op:
 | 6 | `scope` | 12 | `from` | 18 | `msg` |
 | | | | | 19 | `prev` |
 | | | | | 20 | `scrubbed` (`1`, or `2` withheld) |
+| | | | | 21 | `proofs` |
 
 The ops above, packed (`packOps` in `src/sync/wire.js`; `unpackOps` is the way
 back, and takes a row of fewer than five slots as nothing):
@@ -168,8 +170,8 @@ back, and takes a row of fewer than five slots as nothing):
 
 Slots were appended in this order — `v` was the thirteenth, `actor` the
 fourteenth, the signature's three the fifteenth to seventeenth, `msg` the
-eighteenth, `prev` the nineteenth, `scrubbed` the twentieth — and are never
-reordered: a reader of fewer slots ignores the rest, a reader of more takes
+eighteenth, `prev` the nineteenth, `scrubbed` the twentieth, an `advance`'s
+`proofs` the twenty-first — and are never reordered: a reader of fewer slots ignores the rest, a reader of more takes
 an absent slot as `null`. `scrubbed` is `1` on an op whose payload a purge
 took (its id's entries, or an op that landed on a purged record), `2` on one
 a rule withheld — its sender's `beforeSend`, a host's `authorizeWrite`, a host
@@ -499,7 +501,9 @@ the kind plugins it was opened with), `keys/sign-public.pem` and
 `schema.json`, `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
 stamp, rows }` — derived, rebuilt when stale; a row is `[id, type, v, encrypted, fields, gone, seventh]`, cut after
 its last cell that says something: the seventh a live record's search text, or the stamp of a tombstone's delete —
-a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](../guide/cleanup)), `local/` (the
+a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](../guide/cleanup)), `proofs/<xx>.json`
+`{ format: 1, proofs: { "<stream>": [header, sig] } }` (what proves a stream whose ops the log let go of, or that was
+taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC-32 of the stream's key), `local/` (the
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
 `revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
@@ -583,7 +587,7 @@ its open.
 host's `vector` holds more of one of the caller's own streams (`node`,
 `node@scope`, `node@~@from…`) than the caller's `vector` says — a directory
 restored from an older copy. It is the newest op of each such stream the
-host's log still retains, packed in the [twenty slots](#packed-the-twenty-slots):
+host's log still retains, packed in the [twenty-one slots](#packed-the-twenty-one-slots):
 the caller's own op at the seq the host claims, signed by the caller's key.
 The caller moves a stream past the host's (`ALX_ERR_REWOUND`) only when that op is
 well formed, its origin, stream and seq are the claim's and its signature
@@ -943,7 +947,7 @@ one client and nothing can come first).
 
 ```
 → { cursor: null | lastId, scopes? }
-← { records: [{ id, data, meta }…], cursor: null | lastId, eventId, vector? }
+← { records: [{ id, data, meta }…], cursor: null | lastId, eventId, vector?, proofs? }
 ```
 
 Records in id order, tombstones included, each with its `meta`; `cursor`
@@ -999,6 +1003,18 @@ of what it took and no more, right behind the host's in its log — so whoever
 reads this node has it from the one node it reads, however long the chain. A
 word relayed as it came, or pushed, is logged and relayed and grants nothing:
 it would let any peer have a third node's later ops dropped as duplicates.
+
+A word is believed on a **proof** for each stream: the header and the
+signature of an op its origin made at that seq or past it, in the op's
+`proofs` (at most 100 streams an op) and beside the `vector` of a snapshot's
+first page. A node that checks signatures refuses a stream whose proof does
+not check, and under `signatures: 'require'` one without a proof too: the
+rest of the word is taken, the refused streams are told
+(`ALX_ERR_WORD_UNPROVEN`), and their later ops are a gap there. A proof at
+the very seq named gives the stream its head, which the next op's `prev` is
+held to. A node keeps what it was proved, and the last op of a stream its
+log lets go of, for whoever reads it.
+
 Two hosts stand in for the one a node reads. Over a [shared log](#the-shared-log)
 the hubs take each other's word, and a feed page names the hub that appended
 it (`by`), whose word its reader takes as its host's. And a host may name the
@@ -1235,7 +1251,7 @@ value    { "v": 1, "node": "<the appender's node id>", "ops": [packed…], "scop
 headers  { "by": "<the appender's token, one per process>" }
 ```
 
-`ops` are the [twenty slots](#packed-the-twenty-slots), at most the
+`ops` are the [twenty-one slots](#packed-the-twenty-one-slots), at most the
 appender's `pageSize` (500) an entry, in the order the appender accepted
 them; `scopes` rides on an inbox entry alone — the scopes the forwarding
 hub granted the client, what the landing hub bounds the ops to — and so does
@@ -1544,7 +1560,7 @@ a snapshot buys nothing an op could not:
 
 `hello` carries `version: 1` both ways, and a host answers another version
 with 400 `PROTOCOL`. Version 1 is the wire as the first publication will
-have it: the sixteen types and the twenty slots above, the header under
+have it: the sixteen types and the twenty-one slots above, the header under
 its version number `1` with `prev` in it, the log file with its hash, the
 index with every field it is written with, the `enc1:` ciphertext bound to
 its file name, the presence format `p: 1`, the catalog file's `format: 1`,

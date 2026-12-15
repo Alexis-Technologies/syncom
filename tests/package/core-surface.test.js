@@ -55,6 +55,7 @@ const MEMBERS = [
   'persist',
   'pipelined',
   'plugins',
+  'proofs',
   'refresh',
   'run',
   'saveCatalog',

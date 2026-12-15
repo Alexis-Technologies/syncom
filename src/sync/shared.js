@@ -44,16 +44,17 @@
 // cursor and the relay's watermark are one kv text (`shared/cursor.json`),
 // written coalesced; a read-only hub writes none and reads the topic whole.
 // Requires wire.js, protocol.js, shared-log.js, vector.js, shape.js, errors.js,
-// hooks.js and random.js only.
+// hooks.js, random.js and symbols.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
 const { DEFAULT_PAGE_SIZE } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
-const { vectorAdvance, opKey, parseEventId, vectorMerge, newsOf, seqAt } = require('../vector.js');
+const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
 const { isPlainObject, isWellFormed } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { randomText } = require('../random.js');
+const { SOURCE } = require('../symbols.js');
 
 const DEFAULT_TOPIC = 'syncom';
 // The kv namespace and key of the cursor.
@@ -706,7 +707,7 @@ class SharedHub {
           }
         } else if (this.#storage.readOnly) {
           if (name === 'inbox') return false;
-          this.#shadowAdvance(parsed.ops, parsed.node);
+          await this.#shadowAdvance(parsed.ops, parsed.node);
         } else if (parsed.landed !== undefined) {
           // A follower kept bytes in the store this hub reads: sent on to the hosts this hub dials.
           for (let i = 0; i < parsed.landed.length; i++) this.#manager.adoptBlob?.(parsed.landed[i]);
@@ -767,7 +768,7 @@ class SharedHub {
         if (this.#storage.readOnly) {
           // The lease went while the entry was applied: from here on the topic is shadowed, the inbox left.
           if (name === 'inbox') return false;
-          this.#shadowAdvance(parsed.ops, parsed.node);
+          await this.#shadowAdvance(parsed.ops, parsed.node);
           return true;
         }
         // Closed under the apply: the loop ends with the hub.
@@ -845,15 +846,15 @@ class SharedHub {
   }
 
   // The shadow vector moved by what the topic holds — the one way it moves — and the holds it passed let go of.
-  #shadowAdvance(ops, node) {
+  async #shadowAdvance(ops, node) {
     const shadow = (this.#shadow ??= { ...this.#storage.vector });
     for (let i = 0; i < ops.length; i++) {
       vectorAdvance(shadow, ops[i]);
       // What the writer took with the word of the hub that appended it: by the rule it took it by, or its own whole.
       if (ops[i].type === 'advance' && ops[i].origin === node) {
-        const own = this.#storage.nodeId;
         const { vector } = ops[i];
-        const news = node === own ? vector : newsOf(vector, (key) => seqAt(shadow, key), { own });
+        const isOwn = node === this.#storage.nodeId;
+        const news = isOwn ? vector : (await this.#wordOf(ops[i], (key) => seqAt(shadow, key), null)).news;
         if (news !== null) vectorMerge(shadow, news);
       }
       const key = opKey(ops[i]);
@@ -1118,10 +1119,15 @@ class SharedHub {
 
   // The streams a relay's word covers past what is held, laid into `seqs`: by the writer's own rule, the pusher's
   // scopes included — what the writer does not take is another client's to bring. False where it says nothing new.
-  #foretold(vector, shadow, seqs, scopes) {
-    const news = newsOf(vector, (key) => this.#heldOf(key, shadow, seqs), { own: this.#storage.nodeId, scopes });
+  async #foretold(op, shadow, seqs, scopes) {
+    const { news } = await this.#wordOf(op, (key) => this.#heldOf(key, shadow, seqs), scopes);
     if (news !== null) Object.assign(seqs, news);
     return news !== null;
+  }
+
+  // What the writer takes of a word, asked of the database it writes: the same rule over the same keys.
+  #wordOf(op, heldOf, scopes) {
+    return this.#storage[SOURCE].wordOf(op, heldOf, scopes);
   }
 
   /**
@@ -1172,7 +1178,7 @@ class SharedHub {
       if (op.seq <= held) {
         result.duplicates++;
         // A relay's word said again (src/sync/manager.js `#sayAgain`): the writer's to take now, if it says anything.
-        if (isWord && this.#foretold(op.vector, shadow, seqs, scopes)) taking.push(op);
+        if (isWord && (await this.#foretold(op, shadow, seqs, scopes))) taking.push(op);
         continue;
       }
       if (op.seq !== held + 1) {
@@ -1184,7 +1190,7 @@ class SharedHub {
       seqs[key] = op.seq;
       taking.push(op);
       // The word of a relay: the ops behind it are judged by it, here as at the writer.
-      if (isWord) this.#foretold(op.vector, shadow, seqs, scopes);
+      if (isWord) await this.#foretold(op, shadow, seqs, scopes);
     }
     if (taking.length === 0) return result;
     const headers = { by: this.#token };

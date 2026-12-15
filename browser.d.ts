@@ -119,6 +119,7 @@ export type {
   OutboundOptions,
   DatabaseConstructor,
   ClockStamp,
+  StreamProof,
   VersionVector,
   SyncOpType,
   SyncOp,

@@ -3490,6 +3490,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A word on a joined state is taken on proof.** An `advance` says that the state a node joined covers the ops of other
+  nodes up to a seq, and whoever takes it drops those ops as duplicates. It was believed on its speaker's name, and said
+  again by everybody who took it: one host that lied, or was restored wrong, silenced a writer at every node behind it,
+  with no error anywhere, though a node read that writer's ops from an honest host itself. Now each stream of it comes
+  with the header and the signature of an op its origin made at that seq or past it, in the op (`proofs`, slot 21) and
+  on a snapshot's first page. Under `sync.signatures: 'require'` a stream without one is refused, under `'verify'` one
+  that does not check (`ALX_ERR_WORD_UNPROVEN`, `sync.word.refused`); under `'verify'` a word with no proof is still
+  believed, and SECURITY.md says so. `sync.word.taken` and `syncom.word.streams` tell what was taken. The last op of a
+  stream the log lets go of leaves its proof in the `proofs` kv namespace. A word is some 775 bytes a scope: 2.9 MB for
+  a hub that joins 4 000 scopes. Budgets, by measure: the core 83.1 → 85.15 KB (85.119 measured, 2 106 B of it), `/all`
+  209.4 → 211.65 (211.618, 2 310 B), `/versions` 43.65 → 44.9 (44.874, 1 287 B), `/signing` 7.25 → 7.35 (7.312, 104 B),
+  `/telemetry` 5.2 → 5.25 (5.243, 77 B), `/sync` 50.3 → 50.35 (50.324, 33 B), `/engines` 13.45 → 13.5 (13.456, 21 B),
+  `/undo` 9.25 → 9.3 (9.260, 17 B).
 - **An op held for a newer schema version no longer escapes the host's rule.** Under `ahead: 'hold'` an op was held
   before `authorizeWrite` was asked: a peer that claimed a newer version wrote what the rule refuses, and it landed when
   the host was upgraded. It is judged first now, against the record as what is held leaves it, as are its scopes.

@@ -38,21 +38,32 @@ Three parties, three levels of trust:
   came from a node that does not sign — only `'require'` refuses unsigned
   ops, and so resists a relay stripping signatures: `'require'` with the
   `signing` plugin on every node is the configuration that resists it. It cannot move another node's
-  version vector (an `advance` is adopted only from the host a subscription is
-  read from, and only that host's own), cannot move another node's clock more
+  version vector: an `advance`, the word that a state a node joined covers the
+  ops of others, is taken only from the host a subscription is read from, and
+  only that host's own — or, from a push, of a node the unit names in `relays`
+  whose key is proved. It cannot move another node's clock more
   than `sync.maxSkew` ahead, cannot make a dialer step over a page it could
   not apply (the page is retried from the saved cursor, then the peer is
   `stuck`), cannot grow a dialer's memory through the outbox
   (`sync.maxOutbox`), and cannot reach a property name, a file name or a type
   the engine does not index records by. What events and hooks say about a
   peer is `{ url, node }` — never the link, the client or the token.
+- **A host this node reads** — one you dial, or name in `unit({ relays })` — is
+  trusted with what its state covers, and so is every node behind it: whoever
+  takes its word says it again. A word is checked by the signature of the last
+  op of each stream it names. Under `'require'` a stream without one is refused,
+  and a host can claim no more ops of another node than that node made. Under
+  `'verify'` only a false one is, and with no proof the word is believed: a host
+  that lies, or was restored wrong, can have another node's later writes dropped
+  as duplicates here and at every node that reads this one. It can withhold
+  ops under either.
 - **Anyone else** — a peer that fails `hello` — gets nothing but the refusal.
 
 ## Scope
 
 These are the areas where a report matters most, roughly in order:
 
-- **Smart contracts** (`src/contract.js`, the `@alexify/syncom/contracts`
+- **Smart contracts** (`src/contracts/contracts.js`, the `@alexify/syncom/contracts`
   subpath). `SmartContract.load` reconstructs a stored procedure with
   `new Function` and runs it in your process. Anything that can append a
   `smart contract` block to a chain you load from can therefore execute
@@ -61,18 +72,18 @@ These are the areas where a report matters most, roughly in order:
   write a block" and "can run code". The package root never imports the
   subpath: a node that only stores and replicates — a hub — executes no
   block's code, whatever a peer's chain holds.
-- **Chain integrity** (`src/chain.js`, `calculateHash`). The whole tamper-
+- **Chain integrity** (`src/chain/chain.js`, `calculateHash`). The whole tamper-
   evidence claim rests on blocks hashing to what they are filed under and on
   `validate` walking `prev` honestly. A way to mutate a record or block and
   still pass `validate` is a vulnerability.
-- **Replication** (`src/sync.js`, `src/hosting.js`, `src/apply.js`, `src/ops.js`,
+- **Replication** (`src/sync/`, `src/apply.js`, `src/word.js`, `src/ops.js`,
   `src/log.js`). A peer is
   trusted with everything its scopes cover: anything that passes `hello`
   (the unit's `access`, your `authorize(context, hello)`, the transport's own
   authentication) can write any record in those scopes. The host holds it to
   them — in `push`, `snapshot` and `changes` — and checks every op's shape
   (`origin`, `seq`, `ts`, `type`, `scope`, the record id, the signature
-  fields) before reading it, then its signature (`src/signing.js`: the header
+  fields) before reading it, then its signature (`src/signing/sign.js`: the header
   and a salted digest of the payload, verified against the origin, which is
   the key). In scope: a way to make a node apply an op whose header or
   payload differs from what its origin signed, to forge a signature under
@@ -82,12 +93,13 @@ These are the areas where a report matters most, roughly in order:
   scope too: a way for a peer to
   write or read outside its scopes, to make another node apply an op twice
   with a different result (idempotence), to move another node's vector
-  through a `merge`/`advance` op, to move another node's clock past
+  through a `merge`/`advance` op — past what a stream's origin signed, under
+  `'require'`, whoever the peer is — to move another node's clock past
   `sync.maxSkew`, prototype pollution through op payloads or merge metadata,
   or a malformed op that crashes a node rather than being counted and
   skipped. The token in `addNode({ token })` and `hello` is stored and sent as
   given; use `wss://`.
-- **Crypto** (`src/crypto.js`, `src/crypto.browser.js`). RSA-2048 key
+- **Crypto** (`src/encryption/rsa.js`, `src/signing/ed25519.js` and their `*.browser.js` halves). RSA-2048 key
   generation, PEM handling, and the hybrid envelope (AES-256-GCM under an
   RSA-OAEP/SHA-256 wrapped key) records stored with `{ encrypted: true }` use,
   identical in both halves; the Ed25519 pair that signs ops, the node id
@@ -104,13 +116,13 @@ These are the areas where a report matters most, roughly in order:
   scrub every peer that holds the id. A way for purged data to survive here
   or to be resurrected by a later op is in scope; a peer that never
   reconnects, and a chain block (hashes only), are not.
-- **Filesystem access** (`src/fsi.js`, `src/fsi.browser.js`, `src/idb.js`).
+- **Filesystem access** (`src/fsi.js`, `src/fsi.browser.js`, `src/idb/idb.js`).
   Paths are built from record ids and caller-supplied directory names. A
   record id is checked at every entrance — the local writers, `getId`, a
   peer's op, a snapshot record — against `[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}`
   and refused otherwise. Traversal out of the storage directory through an id
   that passes that check, or through a name the check does not cover, is in
-  scope. (`src/idb.js` keys by `[dir, name]` and has no path semantics.)
+  scope. (`src/idb/idb.js` keys by `[dir, name]` and has no path semantics.)
 - **A store for attachments** (`src/blobs/`, `src/s3/`, the
   `@alexify/syncom/blobs` and `/s3` subpaths). A blobs store keeps the bytes of
   attachments by their SHA-256, a keyspace per database. The S3 store asks the

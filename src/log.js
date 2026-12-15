@@ -33,7 +33,7 @@ const { SyncomError, isQuotaError, ArgumentError } = require('./errors.js');
 const { formatEventId, parseEventId, vectorAdvance, opKey } = require('./vector.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
 const { writerOf, traced, now } = require('./telemetry/writer.js');
-const { scrubOp } = require('./header.js');
+const { scrubOp, proofOf } = require('./header.js');
 const { fileOf, readFile, segmentOf, readSegment } = require('./files/journal.js');
 const { randomText } = require('./random.js');
 
@@ -116,6 +116,7 @@ class OpLog {
   #byId = new Map();
   #onRoll = null;
   #onFail = null;
+  #keepProofs = null;
   // Set by `readOnly()`: the medium refuses, close() writes nothing.
   #isFrozen = false;
 
@@ -132,6 +133,8 @@ class OpLog {
     const retention = options.retention === 'all' ? { ops: Infinity } : options.retention;
     this.#retention = { ops: DEFAULT_RETENTION_OPS, ...retention };
     this.#otel = writerOf(options.telemetry);
+    // Handed the proofs of the streams a compaction drops the last op of (src/proofs.js), before it drops them.
+    this.#keepProofs = typeof options.keepProofs === 'function' ? options.keepProofs : null;
     // The storage asks for `sealApplied`: a roll then seals only the batches
     // it has marked applied (see `applied`), so an op whose record write
     // failed stays in the open files, replayed at every reopen until it
@@ -408,6 +411,21 @@ class OpLog {
     if (fp !== undefined) return fp;
     const head = this.#heads.get(key);
     return head !== undefined && head[0] === seq ? head[1] : undefined;
+  }
+
+  /**
+   * The proof (src/header.js `proofOf`) that the stream `key` went as far as `seq`: of its newest op this log retains that
+   * is signed — one on its way to the disk may not be yet — or null where it retains none so far.
+   */
+  proofOf(key, seq) {
+    const stream = this.#streams.get(key);
+    if (stream === undefined) return null;
+    const { entries, head } = stream;
+    for (let i = entries.length - 1; i >= head && entries[i].op.seq >= seq; i--) {
+      const proof = proofOf(entries[i].op);
+      if (proof !== null) return proof;
+    }
+    return null;
   }
 
   /** `[seq, fingerprint]` of the newest op of the stream `key` this log held, or undefined. */
@@ -829,6 +847,8 @@ class OpLog {
       const tooMany = ops ? this.#entries.length > ops : false;
       if (!(tooMany && overOps) && !isOverAge) break;
       if (this.#keeps(oldest.to)) break;
+      // Written first: a drop that fails after it leaves proofs of what the log holds still, no harm.
+      if (this.#keepProofs !== null) await this.#keepProofs(this.#lastProofs(oldest.to));
       for (const entry of this.#entries) {
         if (entry.seq > oldest.to) break;
         if (typeof entry.op?.ts === 'number' && entry.op.ts > this.#droppedTs) this.#droppedTs = entry.op.ts;
@@ -842,6 +862,19 @@ class OpLog {
       dropped++;
     }
     return dropped;
+  }
+
+  // The proofs of the streams whose last op is among the entries up to `to`, by stream: what their drop takes away.
+  #lastProofs(to) {
+    const proofs = new Map();
+    for (const pair of this.#streams) {
+      const { entries } = pair[1];
+      const last = entries[entries.length - 1];
+      if (last.seq > to) continue;
+      const proof = proofOf(last.op);
+      if (proof !== null) proofs.set(pair[0], proof);
+    }
+    return proofs;
   }
 
   // Whether an entry up to `to` must stay: the segment that holds it does.

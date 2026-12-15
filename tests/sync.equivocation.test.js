@@ -311,8 +311,9 @@ describe('The per-stream hash chain', () => {
   it('should carry prev in slot 19 of packOps, a row of 18 slots reading it as absent', () => {
     const op = { origin: 'n1', seq: 2, ts: 5, type: 'write', id: 'r', data: { a: 1 }, prev: STRANGER };
     const [row] = packOps([op]);
-    // Twenty slots: prev is the 19th, whether the op was scrubbed the 20th (null for an op whole).
-    assert.strictEqual(row.length, 20);
+    // Twenty-one slots: prev is the 19th, whether the op was scrubbed the 20th (null for an op whole), a word's proofs
+    // the 21st.
+    assert.strictEqual(row.length, 21);
     assert.strictEqual(row[18], op.prev);
     assert.strictEqual(row[19], null);
     assert.deepStrictEqual(unpackOps([row]), [op]);

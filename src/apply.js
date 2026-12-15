@@ -12,7 +12,8 @@
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
 const { versionOf, isNewer, isHeld, heldOver } = require('./hold.js');
-const { newsOf, wordsOf, opKey } = require('./vector.js');
+const { opKey } = require('./vector.js');
+const { sayingOf, takenOf, tellWords } = require('./word.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
 const { hashText } = require('./crypto/digest.js');
 const { link } = require('./commit.js');
@@ -82,6 +83,10 @@ const openBatch = (core, options = {}) => {
     deltas: new Map(),
     changes: new Map(),
     adopted: null,
+    heard: null,
+    told: null,
+    heads: null,
+    proofs: null,
     news: null,
     words: null,
     taken: null,
@@ -264,39 +269,61 @@ const report = (batch, event, reason, error) => {
   core.emit('error', error);
 };
 
-// The peer joined a state covering these seqs; so, through its merges,
-// have we — when the op is that peer's own and came down its feed (the
-// merges came first), for the scopes we take from it. Pushed by a node the
-// host does not name, or relayed, an advance is logged and passed on but grants nothing: the vector is the one
-// thing a peer must not be able to move on another node's behalf. Nor this
-// node's own streams, whoever says so: a seq moved there is a gap at every
-// other peer, or a stream past a safe integer and malformed everywhere.
-const adopt = (batch, op) => {
-  if (batch.adoptFrom === null || op.origin !== batch.adoptFrom) return;
+// A peer's word on a state it joined (src/word.js), on its way in: what of it is taken decided here — a proof is checked
+// off the loop — and given its effect by `adopt`, once the op is admitted. Only the one this node reads is listened to,
+// `adoptFrom`: the word of a node the host does not name, or one handed on, is logged and passed on and grants nothing —
+// the vector is the one thing a peer must not be able to move on another node's behalf. Its proofs go no further than
+// this node: whoever reads its speaker asks that one, whoever reads this node has this one's own word, with them in it.
+const hear = async (batch, op) => {
   const { core, scopes } = batch;
-  const news = newsOf(op.vector, (key) => seqIn(batch, key), { own: core.nodeId, scopes });
+  batch.heard = null;
+  if (batch.adoptFrom !== null && op.origin === batch.adoptFrom) {
+    batch.heard = await takenOf(core, op, (key) => seqIn(batch, key), scopes);
+  }
+  if (op.proofs === undefined) return op;
+  const said = { ...op };
+  delete said.proofs;
+  return said;
+};
+
+// What was taken of it, in force: the vector, the heads its proofs name, what backs it for whoever asks this node.
+const adopt = (batch) => {
+  const { heard } = batch;
+  if (heard === null) return;
+  batch.heard = null;
+  const told = (batch.told ??= { streams: 0, refused: null });
+  if (heard.refused !== null) {
+    if (told.refused === null) told.refused = heard.refused;
+    else {
+      told.refused.missing += heard.refused.missing;
+      told.refused.forged += heard.refused.forged;
+    }
+  }
+  const { news, heads, proofs } = heard;
   if (news === null) return;
+  told.streams += Object.keys(news).length;
   Object.assign(batch.vector, news);
   batch.adopted = Object.assign(batch.adopted ?? {}, news);
-  batch.news = news;
+  batch.heads = Object.assign(batch.heads ?? {}, heads);
+  for (const key of Object.keys(heads)) {
+    const prints = (batch.prints ??= new Map()).get(key) ?? new Map();
+    prints.set(heads[key][0], heads[key][1]);
+    batch.prints.set(key, prints);
+  }
+  batch.proofs ??= new Map();
+  for (const pair of proofs) batch.proofs.set(pair[0], pair[1]);
+  batch.news = heard;
 };
 
 // This node's own word for what it has just taken from its host, right behind the host's in the log: an `advance` of
-// its own, of what it took and no more. Whoever reads this node takes its word alone (`adopt`), and the host's op,
+// its own, of what it took and no more. Whoever reads this node takes its word alone (`hear`), and the host's op,
 // relayed, says nothing to them — two nodes from a bootstrap every later op of the source was a gap, for good. Behind
 // the host's and nowhere later: the source's next op may be the next of this very page.
 const vouch = async (batch) => {
-  const { core, news } = batch;
+  const { core } = batch;
+  const { news, proofs } = batch.news;
   batch.news = null;
-  const ops = [];
-  const said = wordsOf(news);
-  for (let i = 0; i < said.length; i++) {
-    const { scope, vector } = said[i];
-    const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'advance', from: batch.adoptFrom, vector };
-    if (scope !== undefined) op.scope = scope;
-    op.seq = seqIn(batch, opKey(op)) + 1;
-    ops.push(op);
-  }
+  const ops = sayingOf(core, news, proofs, { from: batch.adoptFrom, seqOf: (key) => seqIn(batch, key) });
   const { fps, headers } = await link(ops, (key, seq) => heldAt(batch, key, seq), core.sign !== null);
   batch.words ??= new Set();
   for (let i = 0; i < ops.length; i++) {
@@ -388,7 +415,7 @@ const admit = (batch, op, fp) => {
     batch.duplicates++;
     // The word of the one this node reads, heard before from somebody else, or for fewer scopes: logged then and
     // granting nothing, it was a duplicate ever after, and every later op of what it covers a gap, for good.
-    if (op.type === 'advance') adopt(batch, op);
+    if (op.type === 'advance') adopt(batch);
     return false;
   }
   const upTo = seqIn(batch, key);
@@ -409,7 +436,7 @@ const admit = (batch, op, fp) => {
     if (held !== null && held > batch.horizon) return skewed(batch, op, held);
   }
   if (op.type !== 'advance') return true;
-  adopt(batch, op);
+  adopt(batch);
   accept(batch, op);
   return false;
 };
@@ -690,7 +717,11 @@ const persist = async (batch) => {
   batch.entries = entries;
   const first = entries[0].seq;
   const last = entries[entries.length - 1].seq;
-  if (batch.adopted) await core.log.advance(batch.adopted);
+  if (batch.adopted) {
+    core.log.adoptHeads(batch.heads);
+    await core.proofs.keep(batch.proofs);
+    await core.log.advance(batch.adopted);
+  }
   let hasLanded = true;
   if (touched.size > 0) {
     hasLanded = await core.persist(touched, first, last);
@@ -751,11 +782,12 @@ const applyRemote = async (core, ops, options) => {
   const batch = openBatch(core, options);
   const { verdicts, fps, headers } = await checkPage(batch, ops);
   for (let i = 0; i < ops.length; i++) {
-    const op = ops[i];
+    let op = ops[i];
     if (verdicts[i] !== OK) {
       refuseSignature(batch, op, verdicts[i]);
       continue;
     }
+    if (op?.type === 'advance' && fps[i] !== null) op = await hear(batch, op);
     batch.headers.set(op, headers[i]);
     const isApplied = admit(batch, op, fps[i]);
     if (batch.news !== null) await vouch(batch);
@@ -765,6 +797,7 @@ const applyRemote = async (core, ops, options) => {
   reportSignatures(batch);
   reportEquivocations(batch);
   reportKinds(batch);
+  if (batch.told !== null) tellWords(core, batch.adoptFrom, batch.told);
   // What the page brought: this node's own words in it are none of it.
   const { words } = batch;
   if (words !== null) {
