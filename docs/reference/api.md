@@ -944,10 +944,11 @@ carries for TypeScript: `Shapes`, `SchemaOutput<S>`, `SchemaInput<S>`,
 | `schema.entities[name].fields` | | Free-form field notes, kept as given |
 | `schema.migrations` | `createDatabase({ schema })` | `{ [toVersion]: { up } \| { [entity]: { up } } }` — see [Schema migration](../guide/migration-schema) |
 | `schema.ahead` | `createDatabase({ schema })` | `'apply'` (default) or `'hold'` |
+| `schema.aheadMax` | `createDatabase({ schema })` | With `'hold'`: how many versions ahead of this node's a peer's push may be held for, `10` by default, `Infinity` for any; one further ahead is refused (`reason: 'ahead'`) |
 | `schema.lens` | `createDatabase({ schema })` | `'both'` (default), `'migrations'`, `'validate'` (refused together with `migrations`) |
 | `validator` | `createDatabase({ validator })` | `{ compile(schema, { entity }) }` for plain-object schemas; must return a function |
 | `db.check(entity, data)` | — | The validator's value, nothing written |
-| `db.schemaInfo` | — | `{ version, hash, previous, held }`; `null` without a schema — `previous` `{ version, hash }` of what the directory ran when it differs, `held` `{ replayed }` under `ahead: 'hold'` (see [Versions and the lens](#versions-and-the-lens)) |
+| `db.schemaInfo` | — | `{ version, hash, previous, held, waiting }`; `null` without a schema — `previous` `{ version, hash }` of what the directory ran when it differs, `held` `{ replayed }` and `waiting` `{ ops, records, versions, since }` under `ahead: 'hold'` (see [Versions and the lens](#versions-and-the-lens)) |
 | `db.migrate(options?)` | — | `{ migrated, counters, sets, lists, texts, trees }` — how many records, then how many fields of each kind were laid again (none where the lens changed registers alone) |
 
 ### What a metaschema entity brings
@@ -1031,7 +1032,12 @@ joined here, or one a relay joined — whose record is of one. `'apply'` applies
 forward-tolerant; the validator does not know its shape), with the `schema` event `{ kind: 'ahead', op, held: false }`;
 `'hold'` keeps it in the log, skipped and flagged with its version, relays it, and applies it at the first open that
 runs that version, or that opens with `'apply'` — `schemaInfo.held` is then `{ replayed }`, the records that changed. A
-held entry stays in the log past any retention, the entries after it with it. A `delete`, a `purge` and a merge of a
+held entry stays in the log past any retention, the entries after it with it: `schemaInfo.waiting` says what waits —
+how many `ops`, of how many `records`, the count of each of the `versions`, and `since`, the stamp of the oldest — and
+`log.pinned` (warn) that the log is at twice its retention for it. A version is the peer's word, and one nobody will
+run would keep the log for good: a pushed op, or a `merge` by its record's version, more than `schema.aheadMax` ahead is
+refused, logged and relayed as its header alone (`ALX_ERR_WRITE_REFUSED` at the pusher, `reason: 'ahead'`); what a host
+this node reads sends is not bounded. A `delete`, a `purge` and a merge of a
 record that is gone carry no data and are applied at once. A host's scopes and its `authorizeWrite` rule an op before
 it is held, a `snapshot()` serves a record with what is held of it, and an attachment a held record names is taken,
 served and kept by `sweep()` like any other.

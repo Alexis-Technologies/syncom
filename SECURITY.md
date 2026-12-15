@@ -99,7 +99,8 @@ These are the areas where a report matters most, roughly in order:
   `'require'`, whoever the peer is — to move another node's clock past
   `sync.maxSkew`, prototype pollution through op payloads or merge metadata,
   or a malformed op that crashes a node rather than being counted and
-  skipped. The token in `addNode({ token })` and `hello` is stored and sent as
+  skipped, or one op that makes a host keep its log for good (under
+  `schema.ahead: 'hold'` a version past `aheadMax`, unless it is `Infinity`). The token in `addNode({ token })` and `hello` is stored and sent as
   given; use `wss://`.
 - **Crypto** (`src/encryption/rsa.js`, `src/signing/ed25519.js` and their `*.browser.js` halves). RSA-2048 key
   generation, PEM handling, and the hybrid envelope (AES-256-GCM under an

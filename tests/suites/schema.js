@@ -533,7 +533,7 @@ const runSchemaTests = (assert, createStorage) => {
     storage.on('change', (op) => ops.push(op));
     const seen = [];
     const plain = await createStorage(t2, 'B', { hooks: { beforeWrite: (ctx) => void seen.push(ctx.v) } });
-    assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null });
+    assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null, waiting: null });
     assert.strictEqual(plain.schemaInfo, null);
     const post = await storage.Post.insert({ title: 'a' });
     await storage.update(post.id, { title: 'b' });
@@ -595,7 +595,7 @@ const runSchemaTests = (assert, createStorage) => {
     const first = await createStorage(t2, 'A', { schema: v2 });
     const { hash } = first.schemaInfo;
     assert.match(hash, /^[0-9a-f]{64}$/);
-    assert.deepStrictEqual(first.schemaInfo, { version: 2, hash, previous: null, held: null });
+    assert.deepStrictEqual(first.schemaInfo, { version: 2, hash, previous: null, held: null, waiting: null });
     await first.close();
     const same = await createStorage(t2, 'A', { schema: v2 });
     assert.deepStrictEqual(same.schemaInfo.previous, null, 'the same version and snapshot: nothing to report');
@@ -618,6 +618,7 @@ const runSchemaTests = (assert, createStorage) => {
       hash: null,
       previous: { version: 2, hash },
       held: null,
+      waiting: null,
     });
     await unversioned.close();
     const none = await createStorage(t2, 'A');

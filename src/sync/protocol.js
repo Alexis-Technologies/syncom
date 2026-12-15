@@ -53,4 +53,14 @@ const untoldOf = (streams, told, name = (key) => key) => {
   return untold;
 };
 
-module.exports = { PROTOCOL, DEFAULT_PAGE_SIZE, kindsOf, schemaOf, proveMessage, untoldOf };
+// How many of a page's refusals (`applyRemote`'s `refused`) were for `reason`.
+const refusedFor = (refused, reason) => {
+  let count = 0;
+  if (refused === undefined) return count;
+  for (let i = 0; i < refused.length; i++) {
+    if (refused[i].reason === reason) count++;
+  }
+  return count;
+};
+
+module.exports = { PROTOCOL, DEFAULT_PAGE_SIZE, kindsOf, schemaOf, proveMessage, untoldOf, refusedFor };

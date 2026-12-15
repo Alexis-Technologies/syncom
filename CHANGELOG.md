@@ -211,6 +211,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`schema.aheadMax`, and what waits is told.** Under `ahead: 'hold'` an op held for a newer version keeps the log, and
+  everything after it, until the node runs that version. The version is the writer's word, so one op of a version nobody
+  will ever run, from any client that may write, stopped a host's compaction for good: 40 001 entries in place of 262.
+  A pushed op, or a `merge` by its record's version, more than `aheadMax` versions ahead (10 by default) is refused:
+  its header is logged and relayed, the pusher hears `ALX_ERR_WRITE_REFUSED` with `reason: 'ahead'` and keeps its record.
+  What a host this node reads sends is held whatever it says. `schemaInfo.waiting` is `{ ops, records, versions, since }`,
+  `syncom.schema.waiting` the gauge, and `log.pinned` (warn) says once that the log is at twice its retention for it.
+  Held entries are indexed: a page of a snapshot walked the whole log for them.
 - **`unit({ relays })`: whose word a host takes from a push.** A node that reads one host and pushes to another hands
   over the state it joined, and the writes that follow are a gap there, since a pusher's word on what a state covers
   is never taken. A host names its own servers in `relays` (with `prove: true`) and takes theirs.

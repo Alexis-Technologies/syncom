@@ -45,7 +45,7 @@ const {
 const { normalizeQuery, query, count } = require('./reads.js');
 const { namedBlobs, blob, blobPut } = require('./blobs/host.js');
 const { isUpdate: isPresenceUpdate, isEntry: isPresenceEntry, sized } = require('../presence/presence.js');
-const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf } = require('./protocol.js');
+const { PROTOCOL, DEFAULT_PAGE_SIZE, schemaOf, kindsOf, refusedFor } = require('./protocol.js');
 const { parseEntry, sleep } = require('./shared.js');
 
 // The scopes a hello may ask for: every op of a feed is matched against them.
@@ -343,9 +343,10 @@ const push = (host) => async (context, args) => {
   if (host.authorizeWrite !== null) options.authorize = host.authorizeWrite;
   if (isRelay(host, state)) options.adoptFrom = node;
   const { adopted = null, ...result } = await storage.applyRemote(granted, options);
-  // `refused` names the scope's refusals too, each counted in `outOfScope`.
-  const rules = result.refused === undefined ? 0 : result.refused.length - result.outOfScope;
-  if (rules > 0) refuseOps(host, node, 'rule', rules);
+  for (const reason of ['rule', 'ahead']) {
+    const refusals = refusedFor(result.refused, reason);
+    if (refusals > 0) refuseOps(host, node, reason, refusals);
+  }
   if (result.outOfScope > 0) refuseOps(host, node, 'scope', result.outOfScope);
   if (result.forged > 0) announceRefused(host, node, 'forged', result.forged);
   if (result.unsigned > 0) announceRefused(host, node, 'unsigned', result.unsigned);

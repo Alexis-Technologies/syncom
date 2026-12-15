@@ -33,6 +33,12 @@ const isNewer = (core, op) => {
 /** Whether such an op is held here, not applied. */
 const isHeld = (core, op) => core.ahead === 'hold' && isNewer(core, op);
 
+/**
+ * Whether such an op is of a version further ahead than this node waits for (`schema.aheadMax`): not a peer's to have
+ * held. The log keeps what waits past any retention, and everything behind it, and the version is only the peer's word.
+ */
+const isTooNew = (core, op) => isHeld(core, op) && versionOf(op) - core.version > core.aheadMax;
+
 /** Whether a log entry waits for its version still — and its payload with it: a scrubbed one has nothing to land. */
 const isWaiting = (core, entry) => entry.held !== undefined && entry.scrubbed !== true && !isAppliedHere(entry, core);
 
@@ -59,4 +65,25 @@ const heldIds = (core) => {
   return ids;
 };
 
-module.exports = { versionOf, isNewer, isHeld, isWaiting, heldOver, heldIds };
+/**
+ * What waits here, `{ ops, records, versions, since }`: how many ops, of how many records, how many of each version, and
+ * the stamp of the oldest in the log — what keeps it past its retention — or null for nothing.
+ */
+const waitingOf = (core) => {
+  if (core.ahead !== 'hold') return null;
+  const ids = new Set();
+  const waiting = { ops: 0, records: 0, versions: {}, since: 0 };
+  const held = core.log.held();
+  for (let i = 0; i < held.length; i++) {
+    if (!isWaiting(core, held[i])) continue;
+    const { op, held: version } = held[i];
+    if (waiting.ops === 0) waiting.since = op.ts;
+    waiting.ops++;
+    waiting.versions[version] = (waiting.versions[version] ?? 0) + 1;
+    ids.add(op.id);
+  }
+  waiting.records = ids.size;
+  return waiting.ops === 0 ? null : waiting;
+};
+
+module.exports = { versionOf, isNewer, isHeld, isTooNew, isWaiting, heldOver, heldIds, waitingOf };

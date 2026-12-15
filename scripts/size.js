@@ -263,7 +263,9 @@ const ENTRIES = [
   // measured, 70 B of it). 85.2, raised by measure.
   // 85.45 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
   // (2026-12-15) (85.418 KB measured, 236 B of it). 85.45, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.45 },
+  // 85.8 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
+  // `log.pinned`) (2026-12-15) (85.762 KB measured, 352 B of it). 85.8, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.8 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -439,7 +441,9 @@ const ENTRIES = [
     // measured, 186 B of it). 6.75, raised by measure.
     // 7 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
     // (2026-12-15) (6.979 KB measured, 312 B of it). 7, raised by measure.
-    budget: 7,
+    // 7.05 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
+    // `log.pinned`) (2026-12-15) (7.020 KB measured, 42 B of it). 7.05, raised by measure.
+    budget: 7.05,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -820,7 +824,9 @@ const ENTRIES = [
   // (2026-12-15) (211.938 KB measured, 278 B of it). 211.95, raised by measure.
   // 212 with a peer caught up until nothing is written behind the push (src/sync/manager.js `#catchUp`) (2026-12-15)
   // (211.992 KB measured, 55 B of it). 212, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212 },
+  // 212.6 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
+  // `log.pinned`) (2026-12-15) (212.560 KB measured, 581 B of it). 212.6, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212.6 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1197,7 +1203,9 @@ const ENTRIES = [
   // (2026-12-15) (50.727 KB measured, 347 B of it). 50.75, raised by measure.
   // 50.8 with a peer caught up until nothing is written behind the push (src/sync/manager.js `#catchUp`) (2026-12-15)
   // (50.769 KB measured, 43 B of it). 50.8, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.8 },
+  // 50.9 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
+  // `log.pinned`) (2026-12-15) (50.881 KB measured, 115 B of it). 50.9, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.9 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1224,7 +1232,9 @@ const ENTRIES = [
     // 8.85, raised by measure.
     // 8.9 with the booleans named is/has/can/should (the alexiskills review, E14: the exported predicates and the
     // private fields, which a minifier keeps) (8.854 KB measured). 8.9, raised by measure.
-    budget: 8.9,
+    // 9 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
+    // `log.pinned`) (2026-12-15) (8.967 KB measured, 81 B of it). 9, raised by measure.
+    budget: 9,
   },
   // The OpenTelemetry adapter: the tracer and meter resolved, the instruments, the gauges.
   // 4.1 with nine instruments more — the query cache, live changes, plans, bulk rows, pipeline turns and lag, cleanup, dumps, named inserts (review №6, E7; 2026-11-02). 4.5, raised by name.
@@ -1241,7 +1251,9 @@ const ENTRIES = [
     // (5.168 KB measured, 132 B of it). 5.2, raised by measure.
     // 5.25 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
     // of kept (src/proofs.js) (2026-12-15) (5.243 KB measured, 77 B of it). 5.25, raised by measure.
-    budget: 5.25,
+    // 5.3 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
+    // `log.pinned`) (2026-12-15) (5.281 KB measured, 39 B of it). 5.3, raised by measure.
+    budget: 5.3,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1331,7 +1343,9 @@ const ENTRIES = [
     // KB measured, 63 B of it). 44.95, raised by measure.
     // 45 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
     // (2026-12-15) (44.956 KB measured, 21 B of it). 45, raised by measure.
-    budget: 45,
+    // 45.25 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`,
+    // `waitingOf`; `log.pinned`) (2026-12-15) (45.203 KB measured, 253 B of it). 45.25, raised by measure.
+    budget: 45.25,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

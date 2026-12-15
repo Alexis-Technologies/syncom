@@ -75,7 +75,9 @@ src/schema/entity.js      project / unproject / foldSet — the record as its va
   the core's). `versionOf` says what version the DATA of an op is of: `op.v`, a live `merge`'s `meta.v` (its writer
   made nothing, so it has no `v`), none of a `delete`, a `purge` or a merge of a record that is gone. `applyOne` and `mergeOne` both
   ask it; by `op.v` alone a bootstrap — and every `merge` a relay had made — was applied at once. A held op is a
-  flagged log entry and nothing else: (1) the log PINS it until it lands (`#replayHeld`: this node runs its version, or
+  flagged log entry and nothing else: (0) a PUSHED one more than
+  `aheadMax` versions ahead is refused first (`isTooNew`, as a rule refuses: what is held keeps the whole log, and the
+  version is a client's word), never what a host this node reads sends; (1) the log PINS it until it lands (`#replayHeld`: this node runs its version, or
   opens with `'apply'` — `isAppliedHere`, the one reading of the flag), whatever the retention; dropped, it was gone for
   good, since this node's vector counts it; (2) `snapshot()` serves a record with what is held of it (`heldOver`,
   `heldIds`): whoever joins through this node adopts that vector and is never offered those ops again; (3) it is held

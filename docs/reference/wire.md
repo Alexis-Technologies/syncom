@@ -643,14 +643,17 @@ the host holds it (null for none) and `kinds`, `{ field: kind }` for its fields
 that are no registers (absent where every field is one: a reading does not
 tell a counter's sum from a number); `'scope'` for a record the host reads as
 outside the pusher's scopes, without `current` (handing the record over would
-be a read outside the grant). Each is logged there as a withheld scrub
+be a read outside the grant); `'ahead'` for an op of a schema version more than
+the host's `schema.aheadMax` ahead of the one it runs, under `ahead: 'hold'`,
+without `current` too. Each is logged there as a withheld scrub
 (skipped, scrubbed, slot 20 `2`) and relayed as a no-op, so the stream has no
 gap. The pusher reports each (`ALX_ERR_WRITE_REFUSED`, with the `reason`) and sets
 itself straight after a rule's refusal of its own op: the fields the op
 touched brought back to `current` through the kinds' own ops — each made the
 kind `kinds` says, a field of another kind here unset and made again — or the
 record forgotten where the host holds nothing; an op whose `actor` is `revert` is
-reported and reverted no further. A refusal of scope is reported alone.
+reported and reverted no further. A refusal of scope or of a version is
+reported alone.
 
 `vector` carries the keys the page touched, and those a relay's `advance` in it
 moved, not the host's whole vector.

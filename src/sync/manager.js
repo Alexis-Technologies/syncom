@@ -102,9 +102,13 @@ const peersAt = (peers, url) => {
   return peer ? [peer] : [];
 };
 
+// Why a host refuses an op: its rule, and what it says nothing of the record with.
+const REFUSALS = new Set(['rule', 'scope', 'ahead']);
+
 // What a refusal's report says this node did about it.
 const refusalNote = (revert, current, reason) => {
   if (revert) return current === null || current === undefined ? '; forgotten here' : '; reverted to what it holds';
+  if (reason === 'ahead') return ': of a schema version too far ahead of the one it runs';
   return reason === 'scope' ? ': the record is outside this node’s scopes there' : '';
 };
 
@@ -1441,19 +1445,19 @@ class SyncManager extends Emitter {
     return out;
   }
 
-  // Ops the host refused — its `authorizeWrite` (`reason: 'rule'`), or a record outside this node's scopes there
-  // (`'scope'`): each reported (ALX_ERR_WRITE_REFUSED), and one of this node's own the rule refused reverted — the
+  // Ops the host refused — its `authorizeWrite` (`reason: 'rule'`), a record outside this node's scopes there
+  // (`'scope'`), a schema version it will not wait for (`'ahead'`): each reported (ALX_ERR_WRITE_REFUSED), and one of this node's own the rule refused reverted — the
   // fields the op touched brought to what the host holds of them (new ops stamped above the refused one, `actor:
   // 'revert'`, through the kinds' patches, so every node comes to the host's state and what the host accepted since
   // stands), or the record forgotten here where the host holds nothing (no op: there is nothing to bring the others
   // to). A revert the host refuses too is reported, never reverted again — the answer names the op's actor, so a log
   // that compacted the op tells it the same. A purge refused is reported alone: nothing can be written over a purge
-  // here; so is a refusal of scope, which comes without the record (one this node may not read there).
+  // here; so is a refusal of scope or of a version, which comes without the record.
   async #refused(peer, refused) {
     const storage = this.#storage;
     for (let i = 0; i < refused.length; i++) {
       const { origin, seq, scope, id, current, actor, kinds } = refused[i];
-      const reason = refused[i].reason === 'scope' ? 'scope' : 'rule';
+      const reason = REFUSALS.has(refused[i].reason) ? refused[i].reason : 'rule';
       const isOwn = origin === storage.nodeId && typeof id === 'string';
       const held = isOwn
         ? storage.log.entryOf(typeof scope === 'string' ? `${origin}@${scope}` : origin, seq)
@@ -1461,14 +1465,16 @@ class SyncManager extends Emitter {
       // What the op touched: the fields of a set or an unset, the field of a kind's op, the whole record for a
       // write, a delete or a merge; the whole record where the log no longer holds the op.
       const touched = held === undefined ? null : touchedBy(held.op);
-      const revert = isOwn && reason === 'rule' && actor !== 'revert' && held?.op.type !== 'purge';
+      // Only with the record as the host holds it beside the refusal, null included: without it there is nothing to go by.
+      const revert =
+        isOwn && reason === 'rule' && current !== undefined && actor !== 'revert' && held?.op.type !== 'purge';
       const what = refusalNote(revert, current, reason);
       const message = `${peer.node.url} refused ${origin}:${seq} on ${id}${what}`;
       const fields = {
         origin,
         seq,
         id,
-        current: reason === 'scope' ? null : (current ?? null),
+        current: reason === 'rule' ? (current ?? null) : null,
         own: isOwn,
         touched,
         reason,

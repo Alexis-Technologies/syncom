@@ -12,7 +12,7 @@
 const { Emitter, generateUUID, createLogger, taskScope, estimateStorage, persistStorage } = require('./utils.js');
 const { sha256, hashText } = require('./crypto/digest.js');
 const { OpLog, isAppliedHere } = require('./log.js');
-const { isWaiting, heldOver, heldIds } = require('./hold.js');
+const { isWaiting, heldOver, heldIds, waitingOf } = require('./hold.js');
 const { ProofStore } = require('./proofs.js');
 const { takenOf } = require('./word.js');
 const { EntryStore } = require('./entries.js');
@@ -201,6 +201,7 @@ class Database extends Emitter {
   // The schema plugin's `migrateRecord`: what a local write to a record of an older version runs first (src/commit.js).
   #upgrade = null;
   #ahead = 'apply';
+  #aheadMax = Infinity;
   #proofs = null;
   #held = null;
   #actor;
@@ -393,6 +394,7 @@ class Database extends Emitter {
     if (schema === null) return;
     this.#version = normalized.version;
     this.#ahead = normalized.ahead;
+    this.#aheadMax = normalized.aheadMax;
     this.#lens = normalized.view;
     this.#upgrade = normalized.upgrade ?? null;
   }
@@ -613,6 +615,7 @@ class Database extends Emitter {
       inflight: this.#inflightCount,
       deferred: this.#window.size,
       held: this.#entries.heldIds().size,
+      waiting: waitingOf(this.#core)?.ops ?? 0,
     }));
   }
 
@@ -670,6 +673,7 @@ class Database extends Emitter {
       // (the schema plugin's migrateRecord; null without a schema).
       upgrade: this.#upgrade,
       ahead: this.#ahead,
+      aheadMax: this.#aheadMax,
       maxSkew: this.#maxSkew,
       limits: this.#limits,
       plugins: this.#plugins,
@@ -1016,7 +1020,13 @@ class Database extends Emitter {
    */
   get schemaInfo() {
     if (this.#version === null) return null;
-    return { version: this.#version, hash: this.#schemaHash, previous: this.#schemaPrevious, held: this.#held };
+    return {
+      version: this.#version,
+      hash: this.#schemaHash,
+      previous: this.#schemaPrevious,
+      held: this.#held,
+      waiting: waitingOf(this.#core),
+    };
   }
 
   // Ops held for a newer schema version (`ahead: 'hold'`) that this node now runs — every one of them, once it

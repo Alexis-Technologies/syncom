@@ -150,6 +150,10 @@ the record as it last was under its own version, or not at all if it never had o
 many records the upgrade brought in. A database that ran a newer version cannot be reopened on an older one with
 `'hold'` (`ALX_ERR_DOWNGRADE`); open it with `ahead: 'apply'` and what it held is applied as it is.
 
+A client of your server could also claim a version that will never exist, and an op held for it would keep the log for
+good. So a server holds a pushed op only up to ten versions ahead of its own and refuses the rest; the client's sync
+`error` event says so (`ALX_ERR_WRITE_REFUSED`, reason `'ahead'`). Set the limit with `schema: { aheadMax }`.
+
 Two things do not wait. A delete and a purge carry no data in a newer shape, so they take effect at once.
 
 Nothing the phone holds is lost: its log keeps every held op until the upgrade, past any `sync.retention`, and a node

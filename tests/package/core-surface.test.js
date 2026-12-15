@@ -13,6 +13,7 @@ const { memory } = require('../../src/memory/memory.js');
 const MEMBERS = [
   'actorOf',
   'ahead',
+  'aheadMax',
   'alive',
   'catalog',
   'chain',

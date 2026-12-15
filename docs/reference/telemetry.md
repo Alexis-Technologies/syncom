@@ -64,7 +64,7 @@ appears on one.
 | `syncom.commits` | Counter | `{op}` | `syncom.op.type`, `syncom.result` (`applied` / `noop` / `encrypted` / `error` / `held` — a snapshot's record of a newer schema version, under `ahead: 'hold'` / `coalesced` — folded into the write before it), `syncom.path` (`queue` / `fast` — made at once, outside the queue: counted, with its duration in `syncom.write.duration`, never spanned) |
 | `syncom.write.duration` | Histogram | `ms` | `syncom.path` (`commit` / `apply` / `replay`) |
 | `syncom.ops.received` | Counter | `{op}` | `syncom.outcome` (`applied` / `skipped` — accepted but not applied here: a hook, the schema, an unreadable record / `duplicate` / `gap` / `malformed` — the last includes a stamp beyond `maxSkew` / `refused` — a signature that does not check, or none under `'require'`, or on a host a record outside the pushing peer's scopes) |
-| `syncom.ops.rejected` | Counter | `{op}` | `syncom.reason` (`rule` — a host's `authorizeWrite` said no / `register` / `counter` / `set` / `list` / `text` / `tree` — the kind that holds the field and outranks the op's / `kind` — a field of a kind this node runs no plugin for, counted per op, reported once per page / `bound` — past a list's or a text's limit / `malformed` — a payload the engine does not admit / `validation` / `scope` / `unreadable` / `forged` / `unsigned` / `equivocation` — another op than the one held at its seq / `chain` — a `prev` that is not the fingerprint held at the seq before it) |
+| `syncom.ops.rejected` | Counter | `{op}` | `syncom.reason` (`rule` — a host's `authorizeWrite` said no / `ahead` — pushed, of a schema version past `schema.aheadMax` / `register` / `counter` / `set` / `list` / `text` / `tree` — the kind that holds the field and outranks the op's / `kind` — a field of a kind this node runs no plugin for, counted per op, reported once per page / `bound` — past a list's or a text's limit / `malformed` — a payload the engine does not admit / `validation` / `scope` / `unreadable` / `forged` / `unsigned` / `equivocation` — another op than the one held at its seq / `chain` — a `prev` that is not the fingerprint held at the seq before it) |
 | `syncom.conflicts` | Counter | `{conflict}` | `syncom.kind` (`unique`, `register`) |
 | `syncom.ops.limited` | Counter | `{push}` | `syncom.reason` (`ops` / `bytes` / `rate`) |
 | `syncom.replication.lag` | Histogram | `ms` | — |
@@ -111,6 +111,7 @@ appears on one.
 | `syncom.log.length` | Observable gauge | `{entry}` | — (entries retained) |
 | `syncom.inflight` | Observable gauge | `{op}` | — (local ops appended and not landed yet) |
 | `syncom.deferred` | Observable gauge | `{record}` | — (records whose files wait for the deferred window) |
+| `syncom.schema.waiting` | Observable gauge | `{op}` | — (ops held for a newer schema version, `ahead: 'hold'`: the log keeps them, and everything after them, until this node runs it) |
 | `syncom.held` | Observable gauge | `{record}` | — (records held in memory after a file write failed, replayed at the next open) |
 | `syncom.uploads.pending` | Observable gauge | `{blob}` | — (attachments whose bytes a dialed host still waits for, over every node: what was pushed and has not gone up — failed, waiting for bytes this node lacks, or on its way; the sync plugin's) |
 | `syncom.blob.sessions` | Observable gauge | `{session}` | — (write sessions this node holds open for a blob crossing a link: an upload a unit is keeping, a blob being fetched into the store; each holds a part's buffers of the store. The sync plugin's) |
@@ -160,6 +161,7 @@ alert to key on:
 | Level | `event` | When |
 | --- | --- | --- |
 | error | `log.append.failed` | a group could not be written (`from`, `ops`): its seqs are taken back and its writes, with the group gathered behind it, reject; counted in `stats().log.appendFailures` |
+| warn | `log.pinned` | the log is at twice its retention because something keeps an old entry (`length`, `retention`, `floor`): an op held for a newer schema version (`schemaInfo.waiting`), or a reader of the past that is not done; once while it lasts |
 | error | `log.roll.failed` | sealing the log failed (a segment or the index not written — the disk full); nothing was lost: the groups stay open and durable, the next append rolls again, and `stats().log.rollFailures` counts it |
 | error | `log.flush.failed`, `internal.error` | a bug: the log's write lane or its bookkeeping after an append threw, or a write made at once could not be announced as its group landed (`name: 'log'`); the writes it held are answered all the same |
 | warn | `sync.op.malformed`, `sync.op.skew` | a peer's op refused before it was read; the latter also an `error` event (`ALX_ERR_SKEW`) — its own stamp, or one its merge meta holds, beyond `sync.maxSkew` |

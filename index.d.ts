@@ -1426,10 +1426,16 @@ export interface Schema<T extends { readonly [K in keyof T]: object } = {}> {
   migrations?: { [version: number]: Migration | { [entity: string]: Migration } };
   /**
    * An op from a newer schema version: `'apply'` (default) applies it as it
-   * is, unvalidated; `'hold'` keeps it in the log until this node runs that
-   * version (needs `sync.retention.ops` of 1000 or more).
+   * is, unvalidated; `'hold'` keeps it in the log, past any retention, until
+   * this node runs that version.
    */
   ahead?: 'apply' | 'hold';
+  /**
+   * With `ahead: 'hold'`: how many versions ahead of this node's a peer's push may be held for (10 by default;
+   * `Infinity` for any). One further ahead is refused (`reason: 'ahead'`): what is held keeps the whole log behind it,
+   * and the version is only the peer's word. What a host this node reads sends is held whatever it says.
+   */
+  aheadMax?: number;
   /**
    * What lenses a record older than `version` on read: the migrations, the
    * entity's Standard Schema validator (aliases, defaults), or both (default).
@@ -1461,6 +1467,11 @@ export interface SchemaStatus extends SchemaInfo {
   previous: SchemaInfo | null;
   /** The records the ops held for this version changed as they were applied at open (`replayed`); `null` when none were held. */
   held: { replayed: number } | null;
+  /**
+   * What waits under `ahead: 'hold'` for a newer version: the ops, the records they are of, how many ops of each
+   * version, and the stamp of the oldest — the log keeps it and everything after it. `null` for nothing.
+   */
+  readonly waiting: { ops: number; records: number; versions: { [version: number]: number }; since: number } | null;
 }
 
 /** The peer whose whole state is about to be joined. */
@@ -2401,7 +2412,18 @@ export interface ApplyRemoteResult {
    */
   equivocations: number;
   /** Ops a host's `authorizeWrite` refused — scrubbed and skipped here, named for the pusher with the record as it is; there only when something was. */
-  refused?: Array<{ origin: string; seq: number; scope: string | null; id: string; current: RecordData | null }>;
+  refused?: Array<{
+    origin: string;
+    seq: number;
+    scope: string | null;
+    id: string;
+    actor: string | null;
+    /** `authorizeWrite` said no, the record is outside the pusher's scopes, or the op's schema version too far ahead (`schema.aheadMax`). */
+    reason: 'rule' | 'scope' | 'ahead';
+    /** The record as it is here (`null` for none), and its fields that are no registers: for `'rule'` alone. */
+    current?: RecordData | null;
+    kinds?: Record<string, string>;
+  }>;
   /** The streams of the `gaps`, by key: what this node holds of each and the first seq that came past it; there only when something was. */
   gapped?: Record<string, { held: number; offered: number }>;
   /** The streams moved by the word of `adoptFrom` on what a state it joined covers, by key; there only when something was. */

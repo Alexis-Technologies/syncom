@@ -47,7 +47,7 @@
 // hooks.js, random.js and symbols.js only.
 
 const { packOps, unpackOps } = require('./wire.js');
-const { DEFAULT_PAGE_SIZE, untoldOf } = require('./protocol.js');
+const { DEFAULT_PAGE_SIZE, untoldOf, refusedFor } = require('./protocol.js');
 const { isSharedLog } = require('./shared-log.js');
 const { vectorAdvance, opKey, parseEventId, vectorMerge, seqAt } = require('../vector.js');
 const { isPlainObject, isWellFormed } = require('../shape.js');
@@ -821,8 +821,8 @@ class SharedHub {
     const tell = (reason, count) => {
       if (count > 0) notify(this.#manager, this.#logger, 'refused', { node, reason, count, via: 'inbox' });
     };
-    // `refused` names the scope's refusals too, each counted in `outOfScope`.
-    tell('rule', result.refused === undefined ? 0 : result.refused.length - result.outOfScope);
+    tell('rule', refusedFor(result.refused, 'rule'));
+    tell('ahead', refusedFor(result.refused, 'ahead'));
     tell('scope', result.outOfScope);
     tell('forged', result.forged);
     tell('unsigned', result.unsigned);

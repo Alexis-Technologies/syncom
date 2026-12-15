@@ -114,6 +114,10 @@ class OpLog {
   // Record id → the seqs of its entries: what a scrub rewrites, found
   // without a walk over everything retained.
   #byId = new Map();
+  // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
+  #held = new Map();
+  // Whether the log is past its retention for a pin's sake, and that was said.
+  #isPinned = false;
   #onRoll = null;
   #onFail = null;
   #keepProofs = null;
@@ -271,6 +275,7 @@ class OpLog {
   }
 
   #indexEntry(entry) {
+    if (entry.held !== undefined) this.#held.set(entry.seq, entry);
     const id = entry.op?.id;
     if (typeof id !== 'string') return;
     let seqs = this.#byId.get(id);
@@ -279,6 +284,7 @@ class OpLog {
   }
 
   #unindexEntry(entry) {
+    this.#held.delete(entry.seq);
     const id = entry.op?.id;
     if (typeof id !== 'string') return;
     const seqs = this.#byId.get(id);
@@ -846,7 +852,10 @@ class OpLog {
       const isOverAge = cutoff !== null && lastTs < cutoff;
       const tooMany = ops ? this.#entries.length > ops : false;
       if (!(tooMany && overOps) && !isOverAge) break;
-      if (this.#keeps(oldest.to)) break;
+      const keeper = this.#keeperOf(oldest.to);
+      if (keeper === 'pin') this.#sayPinned();
+      if (keeper !== null) break;
+      this.#isPinned = false;
       // Written first: a drop that fails after it leaves proofs of what the log holds still, no harm.
       if (this.#keepProofs !== null) await this.#keepProofs(this.#lastProofs(oldest.to));
       for (const entry of this.#entries) {
@@ -877,17 +886,27 @@ class OpLog {
     return proofs;
   }
 
-  // Whether an entry up to `to` must stay: the segment that holds it does.
-  #keeps(to) {
-    if (this.#keep === null && this.#pins.size === 0) return false;
+  // What an entry up to `to` must stay for, and with it the segment that holds it: a peer that has not got it yet
+  // (`'retain'`), a pin (`'pin'`), or nothing (null).
+  #keeperOf(to) {
+    if (this.#keep === null && this.#pins.size === 0) return null;
     for (const entry of this.#entries) {
-      if (entry.seq > to) return false;
-      if (this.#keep !== null && this.#keep(entry)) return true;
+      if (entry.seq > to) return null;
+      if (this.#keep !== null && this.#keep(entry)) return 'retain';
       for (const pin of this.#pins) {
-        if (pin(entry)) return true;
+        if (pin(entry)) return 'pin';
       }
     }
-    return false;
+    return null;
+  }
+
+  // A log kept by a pin to twice what it is to retain, said once while it lasts: what is held for a newer schema version
+  // holds everything behind it, and nothing else would say why the log grows. A reader of the past is done by then.
+  #sayPinned() {
+    const { ops } = this.#retention;
+    if (this.#isPinned || !ops || this.#entries.length <= ops * 2) return;
+    this.#isPinned = true;
+    this.#log?.warn?.({ event: 'log.pinned', length: this.#entries.length, retention: ops, floor: this.#floor });
   }
 
   /**
@@ -935,11 +954,7 @@ class OpLog {
 
   /** The entries held for a newer schema version, oldest first. */
   held() {
-    const held = [];
-    for (let i = 0; i < this.#entries.length; i++) {
-      if (this.#entries[i].held !== undefined) held.push(this.#entries[i]);
-    }
-    return held;
+    return [...this.#held.values()];
   }
 
   /**

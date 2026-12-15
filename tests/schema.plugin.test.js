@@ -74,7 +74,7 @@ describe('schema as a plugin', () => {
     const storage = await core.createDatabase(options);
     t2.after(() => storage.close().catch(() => {}));
     assert.deepStrictEqual([storage.plugins, storage.kinds], [['schema', 'query'], []]);
-    assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null });
+    assert.deepStrictEqual(storage.schemaInfo, { version: 2, hash: null, previous: null, held: null, waiting: null });
     const { id } = await storage.Post.insert({ title: '  Hello  ' });
     assert.deepStrictEqual(
       await storage.Post.get(id),

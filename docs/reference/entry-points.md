@@ -131,12 +131,12 @@ numbers below were measured on 2026-12-15; `pnpm size` prints the current ones w
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
-| the core | 82.8 KB | `/all` | 212.0 KB |
+| the core | 82.8 KB | `/all` | 212.6 KB |
 | `/text` | 45.3 KB | `/tree` | 9.2 KB |
-| `/sync` | 50.8 KB | `/versions` | 45.0 KB |
-| `/query` | 18.1 KB | `/schema` | 8.9 KB |
+| `/sync` | 50.9 KB | `/versions` | 45.2 KB |
+| `/query` | 18.1 KB | `/schema` | 9.0 KB |
 | `/signing` | 7.3 KB | `/chain` | 4.2 KB |
-| `/encryption` | 14.7 KB | `/telemetry` | 5.2 KB |
+| `/encryption` | 14.7 KB | `/telemetry` | 5.3 KB |
 | `/local` | 3.2 KB | `/state` | 3.1 KB |
 | `/memory` | 6.2 KB | `/layered` | 1.7 KB |
 | `/idb` | 7.9 KB | `/engines` | 13.5 KB |

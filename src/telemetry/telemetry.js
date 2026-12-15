@@ -128,6 +128,7 @@ const GAUGES = Object.freeze([
   ['syncom.inflight', 'inflight', 'Local ops appended and not landed yet'],
   ['syncom.deferred', 'deferred', 'Records whose files wait for the deferred window'],
   ['syncom.held', 'held', 'Records held in memory after a file write failed'],
+  ['syncom.schema.waiting', 'waiting', 'Ops held for a newer schema version, kept in the log until this node runs it'],
   ['syncom.uploads.pending', 'uploads', 'Attachments whose bytes a dialed host still waits for, over every node'],
   ['syncom.blob.sessions', 'sessions', 'Write sessions held open for a blob crossing a link: kept by a host, fetched'],
 ]);

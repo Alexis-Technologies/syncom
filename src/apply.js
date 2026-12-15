@@ -11,7 +11,7 @@
 
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
-const { versionOf, isNewer, isHeld, heldOver } = require('./hold.js');
+const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('./hold.js');
 const { opKey } = require('./vector.js');
 const { sayingOf, takenOf, tellWords } = require('./word.js');
 const { headerText, scrubOp, withholdOp } = require('./header.js');
@@ -530,7 +530,8 @@ const reportLost = (batch, op, entry, lost) => {
 // What a record reads as for a hook: its data while alive, else null.
 const visibleOf = (entry) => (entry && isAlive(entry) ? entry.data : null);
 
-// Refused on a host — by its rule (`reason: 'rule'`) or as outside the pusher's scopes (`'scope'`): the op logged as
+// Refused on a host — by its rule (`reason: 'rule'`), as outside the pusher's scopes (`'scope'`) or of a schema version
+// too far ahead of the host's (`'ahead'`): the op logged as
 // a withheld scrub — skipped, its payload gone, applied nowhere it is relayed, a purge included — so its stream goes
 // on, and named in the answer for the pusher. The actor rides along: a revert the rule refuses too is told by it,
 // never reverted again (the pusher's log may have compacted the op by then). `current` — the record as it is here —
@@ -603,6 +604,11 @@ const applyOne = async (batch, op) => {
   // shape), or held in the log until this node runs that version — past
   // every check an op passes here, and no further (src/hold.js).
   const isAhead = isNewer(core, op);
+  // A peer's push, of a version this node will not wait for: refused as a rule refuses one, the stream whole.
+  if (batch.bound !== null && isTooNew(core, op)) {
+    core.otel.recordRejected('ahead');
+    return void refuse(batch, op, 'ahead');
+  }
   // Checked before anything else may log the op.
   if (batch.bound !== null) {
     const current = await currentOf(batch, op);
