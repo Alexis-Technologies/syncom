@@ -14,7 +14,7 @@ const { memory, memoryEngine } = require('../src/memory/memory.js');
 const lean = require('../src/index.js');
 const { schema: schemaPlugin } = require('../src/schema/schema.js');
 const { attachments } = require('../src/attachments/attachments.js');
-const { exportJSON, exportPages, importJSON, migrateStorage } = require('../src/dump/dump.js');
+const { exportJSON, exportPages, exportBlobs, importJSON, migrateStorage } = require('../src/dump/dump.js');
 const { SOURCE } = require('../src/symbols.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
@@ -404,6 +404,15 @@ describe('dumps: the version a dump is of', () => {
       const target = await memoryAt(t);
       await importJSON(target, carried(await exportJSON(source)), { mode });
       assert.deepStrictEqual(await target.get(id), { name: 'new', $type: 'Post' });
+    }
+  });
+
+  it('should refuse what is no dump as a wrong argument, before anything else of it is read', async (t) => {
+    const db = await syncom.createDatabase({ engine: syncom.memoryEngine(), path: 'none', logger: false });
+    t.after(() => db.close());
+    for (const dump of [undefined, null, 7, 'a dump', [], {}, { format: 1, records: {} }]) {
+      await assert.rejects(importJSON(db, dump), { name: 'ArgumentError', code: 'ALX_ERR_INVALID_ARGUMENT' });
+      await assert.rejects(exportBlobs(db, dump).next(), { name: 'ArgumentError', code: 'ALX_ERR_INVALID_ARGUMENT' });
     }
   });
 });

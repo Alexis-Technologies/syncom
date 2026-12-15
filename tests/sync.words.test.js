@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const syncom = require('../src/all/all.js');
 const { memoryEngine } = require('../src/memory/memory.js');
 const { headerOf } = require('../src/header.js');
-const { createMesh, settle, waitUntil } = require('./utils/mesh.js');
+const { createMesh, waitUntil } = require('./utils/mesh.js');
 const { MemoryLink } = require('./utils/memory-link.js');
 const { createMemorySharedLog } = require('./utils/shared-log.js');
 
@@ -73,7 +73,6 @@ describe('a word that is false', () => {
     await dial('H', 'X');
     const late = await v.insert({ n: 'late' });
     await waitUntil(() => get('K').hasRecord(late));
-    await settle([get('K'), get('C')]).catch(() => {});
     return { errors, get, late, v };
   };
   const unproven = (errors) => errors.filter(([, code]) => code === 'ALX_ERR_WORD_UNPROVEN');

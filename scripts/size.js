@@ -246,7 +246,7 @@ const ENTRIES = [
   // with every path under it, the paths made again above the floor the revert lays at it (`#revert`; 2026-12-13)
   // (81.663 KB measured, 116 B of it). 81.7, raised by measure.
   // 81.9 with a record that is not this database's read as it would read here (src/bootstrap.js `readingOf`, the seam's
-  // `reading` and `isHolding`): what a dump's insert writes (2026-12-15) (81.865 KB measured, 200 B of it). 81.9, raised
+  // `reading`): what a dump's insert writes (2026-12-15) (81.865 KB measured, 200 B of it). 81.9, raised
   // by measure.
   // 82.4 with one rule of what is held for a newer schema version (src/hold.js): a snapshot's record and a relay's merge
   // held as an op is, served in a snapshot, kept past any retention, judged before it is held (2026-12-15) (82.375 KB

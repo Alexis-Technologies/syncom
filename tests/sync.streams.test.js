@@ -173,6 +173,33 @@ describe('a joined state on its way to the nodes behind', () => {
     assert.deepStrictEqual(errors, []);
   });
 
+  it('should come with its word behind it, in the one stream of its scope, at every node', async (t2) => {
+    const { dial, get } = await meshOf(t2, ['A', 'B', 'C', 'D'], { A: compacting });
+    await filled(get('A'), 18, ['red', 'blue', undefined]);
+    await dial('B', 'A');
+    await dial('C', 'B', { scopes: ['red'] });
+    await dial('D', 'B');
+    for (const name of ['B', 'C', 'D']) {
+      const streams = new Map();
+      for (const { op } of get(name).log.scan()) {
+        if (op.type !== 'merge' && op.type !== 'advance') continue;
+        const key = opKey(op);
+        if (!streams.has(key)) streams.set(key, []);
+        streams.get(key).push(op);
+      }
+      assert.ok(streams.size >= 2, name);
+      for (const [key, ops] of streams) {
+        const types = ops.map(({ type }) => type);
+        assert.ok(types.lastIndexOf('merge') < types.indexOf('advance'), `${name} ${key}: ${types.join()}`);
+        const scopes = new Set(ops.map((op) => op.scope ?? null));
+        assert.strictEqual(scopes.size, 1);
+        const [own] = scopes;
+        const said = ops.filter(({ type }) => type === 'advance').flatMap(({ vector }) => Object.keys(vector));
+        assert.ok(said.length > 0 && said.every((stream) => keyScope(stream) === own), `${name} ${key}`);
+      }
+    }
+  });
+
   it('should say its own word only for what it took, and once', async (t2) => {
     const { dial, get } = await meshOf(t2, ['A', 'B', 'C'], { A: compacting });
     await filled(get('A'), 6, ['red', 'blue']);
@@ -608,8 +635,9 @@ describe('a gap in a feed', () => {
     await get('H').insert({ n: 2 });
     await waitUntil(() => errors.length > 0);
     await feed.append([op(6)]);
-    await get('H').insert({ n: 3 });
-    await settle([get('H'), get('C')]).catch(() => {});
+    // Behind the second gap: C has read past it, and said nothing more.
+    const after = await get('H').insert({ n: 3 });
+    await reaches(get('C'), after);
     assert.deepStrictEqual(
       errors.map(([name, code]) => [name, code]),
       [['C', 'ALX_ERR_GAP']],
