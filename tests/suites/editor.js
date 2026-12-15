@@ -33,6 +33,10 @@ const createEditor = () => {
       ops = E.compose(ops, delta);
       for (const listener of listeners) listener(delta);
     },
+    // An edit as the editor reports it, in a shape of its own the fake's document does not hold.
+    report: (delta) => {
+      for (const listener of listeners) listener(delta);
+    },
     type: (index, text, attributes) =>
       editor.edit([
         ...(index > 0 ? [{ retain: index }] : []),
@@ -327,6 +331,28 @@ const runEditorTests = (assert, createStorage) => {
     editor.type(4, '!');
     await binding.flush();
     assert.deepStrictEqual([editor.text(), (await storage.get(id)).body], ['base!', 'base!']);
+  });
+
+  it('should read the editor again on an edit that is no delta, and throw nothing into the editor’s call', async (t2) => {
+    const storage = await createStorage(t2, 'A');
+    const id = await storage.insert({});
+    await storage.updateText(id, 'body', 'abcdef');
+    const editor = createEditor();
+    const errors = [];
+    const resets = [];
+    const binding = E.createTextBinding(storage, id, 'body', editor, {
+      onError: (error) => errors.push(error.code),
+      onReset: () => resets.push(editor.text()),
+    });
+    t2.after(() => binding.stop());
+    await binding.ready;
+    // An embed in the editor's own shape (Quill's `{ image }`), not the binding's `{ embed }`: the editor shows a
+    // character the field lacks, so it is read again — and the edit typed after it lands where the field has it.
+    assert.doesNotThrow(() => editor.report([{ retain: 1 }, { insert: { image: 'a.png' } }]));
+    assert.deepStrictEqual([errors, resets], [['ALX_ERR_INVALID_ARGUMENT'], ['abcdef']]);
+    editor.type(4, 'X');
+    await binding.flush();
+    assert.deepStrictEqual([editor.text(), (await storage.get(id)).body], ['abcdXef', 'abcdXef']);
   });
 
   it('should drop what is typed before the field is read: it is over contents the load replaces', async (t2) => {

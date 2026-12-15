@@ -400,11 +400,13 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   const unsubscribe = adapter.onChange((delta) => {
     // Typed before the field was read: over contents the load replaces.
     if (isStopped || handle === null) return;
-    checkDelta('onChange', delta);
     try {
+      // What the editor reports goes no further than here: an edit that is no
+      // delta, or one the handle refuses, leaves the editor apart from the
+      // field — it is read again, never thrown into the editor's own call.
+      checkDelta('onChange', delta);
       handle.applyDelta(delta);
     } catch (error) {
-      // The handle refused what the editor shows: the two part ways — read again.
       return void broken(error);
     }
     // After a failure, the next flush that is logged ends the run of them.

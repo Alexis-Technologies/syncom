@@ -2296,6 +2296,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An editor's edit that is no delta reloads the editor.** `createTextBinding` checked what the adapter reported
+  outside its `try`: an embed in the editor's own shape (Quill's `{ insert: { image } }` where the binding takes
+  `{ insert: { embed } }`) threw `ALX_ERR_INVALID_ARGUMENT` into the editor's call, the editor kept a character the
+  field lacked, and every edit after it landed one place off on every node. It is now a failure like a refused one:
+  `onError` hears it and the editor is read from the field again.
 - **Nothing goes to a host that asks for proof of the key before the proof.** The dialer signed the challenge after it
   had taken the host as greeted, so an op that landed in between — a bootstrap's word, a write — was pushed first and
   refused 403 `UNPROVEN`, told as an `error`, the peer behind until it recovered; the bytes owed went the same way. The
