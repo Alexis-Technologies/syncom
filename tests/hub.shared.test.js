@@ -172,6 +172,8 @@ describe('Hubs over a shared log', () => {
     await waitUntil(() => h1.hasRecord(own));
     assert.deepStrictEqual(await h1.get(own), { n: 40 });
     await waitUntil(() => h4.sync.shared().behind === false && h4.sync.shared().appended !== null);
+    // Read to the end of the topic before it closes: what it had not read yet is new at the reopen, and was once.
+    await waitUntil(() => h4.hasRecord(d) && h4.hasRecord(e));
     await h4.close();
     // A reopen continues from the saved cursor and watermark: nothing is applied or appended twice.
     const again = await createStorage(t2, 'H4', { sync: { sharedLog: shared } });
