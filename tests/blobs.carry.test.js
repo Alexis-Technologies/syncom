@@ -203,6 +203,40 @@ describe('attachments carried between two databases', () => {
     assert.deepStrictEqual([await stored(to), await to.list()], [0, []]);
   });
 
+  it('should be a span with what was lacked, ended by what ended it, and a count of what came and what is nowhere', async (t) => {
+    const { db } = await filled(t, 3);
+    const dump = await exportJSON(db);
+    const spans = [];
+    const carried = [];
+    const telemetry = {
+      enabled: true,
+      withSpan(name, attributes, fn) {
+        const span = { name, attributes, error: null, ended: 0 };
+        if (name === 'syncom.blobs.carry') spans.push(span);
+        return fn(span);
+      },
+      recordError: (span, error) => void (span.error = error),
+      endSpan: (span) => void span.ended++,
+      recordCarry: (brought, missing) => void carried.push([brought, missing]),
+    };
+    const engine = blobsEngine(memoryEngine(), memoryBlobs());
+    const to = await syncom.createDatabase({ engine, path: 'T', logger: false, telemetry, plugins: [attachments()] });
+    t.after(() => to.close());
+    const broken = new Error('gone');
+    await assert.rejects(importJSON(to, dump, { blobs: () => Promise.reject(broken) }), broken);
+    const read = db.attachments[SOURCE].read;
+    let asked = 0;
+    await importJSON(to, dump, { blobs: async (digest) => (asked++ === 0 ? null : (await read(digest)).chunks) });
+    assert.deepStrictEqual(
+      spans.map(({ attributes, error, ended }) => [attributes['syncom.blobs.lacked'], error, ended]),
+      [
+        [3, broken, 1],
+        [3, null, 1],
+      ],
+    );
+    assert.deepStrictEqual(carried, [[2, 1]]);
+  });
+
   it('should take a signal and a listener alone', async (t) => {
     const { db } = await filled(t, 1);
     const to = await openAt(t, 'T');
