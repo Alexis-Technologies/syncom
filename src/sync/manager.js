@@ -657,8 +657,7 @@ class SyncManager extends Emitter {
     const results = [];
     for (const peer of peers) {
       if (!peer.remote) continue;
-      const pushed = await this.#push(peer, 'manual');
-      peer.behind = false;
+      const pushed = await this.#catchUp(peer, 'manual');
       // And the bytes that failed to go up are tried now, whatever they have waited.
       this.#transfers.resume(peer, true);
       results.push({ url: peer.node.url, pushed });
@@ -781,6 +780,8 @@ class SyncManager extends Emitter {
       toldGaps: new Set(),
       // The streams this node's word on was said again to the host since the last hello (`#sayAgain`).
       saidAgain: new Set(),
+      // An op landed while the peer was behind, since the recovery under way picked what it pushes (`#catchUp`).
+      hasMissed: false,
       // The streams of joined states left out of the last push by the vector: the host has them (src/sync/outbound.js).
       covered: null,
       // The host's feed read to its end since the last page with ops (its idle page), and whether this link
@@ -1057,8 +1058,7 @@ class SyncManager extends Emitter {
     const shouldPull = direction !== 'push';
     if (direction !== 'pull') {
       try {
-        await this.#push(peer, 'handshake');
-        peer.behind = false;
+        await this.#catchUp(peer, 'handshake');
       } catch (error) {
         // Reported by the caller; what the host lacks waits for #recover. The
         // inbound half does not wait on it: the feed opens (but for a rewound
@@ -1256,10 +1256,9 @@ class SyncManager extends Emitter {
     if (!peer.behind || peer.recovering || !peer.connected || !peer.remote) return;
     if (Date.now() < peer.recoverAfter) return;
     peer.recovering = true;
-    this.#push(peer, 'recover').then(
+    this.#catchUp(peer, 'recover').then(
       () => {
         peer.recovering = false;
-        peer.behind = false;
         return void this.#settle();
       },
       (error) => {
@@ -1267,6 +1266,19 @@ class SyncManager extends Emitter {
         this.#fallBehind(peer, error);
       },
     );
+  }
+
+  // Pushes by the vector until nothing landed while one ran, and the peer is behind no more. An op written while a peer
+  // was caught up was neither in the push, which had picked its ops, nor queued, the peer being behind: in sync by every
+  // count, the host lacked it until the next hello. Answers how many ops went.
+  async #catchUp(peer, reason) {
+    let pushed = 0;
+    do {
+      peer.hasMissed = false;
+      pushed += await this.#push(peer, reason);
+    } while (peer.hasMissed && peer.connected && !peer.closed);
+    peer.behind = false;
+    return pushed;
   }
 
   #push(peer, reason) {
@@ -1811,7 +1823,9 @@ class SyncManager extends Emitter {
       if (peer.ref === via || !peer.remote || !peer.connected || directionOf(peer.node) === 'pull') continue;
       if (peer.behind) {
         // Nothing is queued for a peer that is behind: the vector-based push
-        // that recovers it carries this op with everything else it lacks.
+        // that recovers it carries this op with everything else it lacks — or
+        // the one after it, where that push had picked its ops already.
+        peer.hasMissed = true;
         this.#recover(peer);
         continue;
       }

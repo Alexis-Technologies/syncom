@@ -2273,6 +2273,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An op written while a peer is caught up is pushed.** After a failed push the next one goes by the host's vector. An
+  op written while that push was under way was neither in it nor queued: the host lacked it until the next `hello`,
+  while `awaitInSync()` resolved and `peers()` said nothing was pending. The same held for `sync()` and a handshake.
 - **A joined state goes to nobody that has it.** A client that had joined one hub and was handed to another of the same
   shared log pushed it the whole state back, and the hub passed it on to every client: 20 clients with 200 records made
   80 000 `merge` ops of each other's and grew the hub's log twentyfold, at every move. The word a client gives on a

@@ -818,7 +818,9 @@ const ENTRIES = [
   // KB measured, 50 B of it). 211.7, raised by measure.
   // 211.95 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
   // (2026-12-15) (211.938 KB measured, 278 B of it). 211.95, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 211.95 },
+  // 212 with a peer caught up until nothing is written behind the push (src/sync/manager.js `#catchUp`) (2026-12-15)
+  // (211.992 KB measured, 55 B of it). 212, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1193,7 +1195,9 @@ const ENTRIES = [
   // measured, 65 B of it). 50.4, raised by measure.
   // 50.75 with a joined state the receiver's vector covers left out of a push (src/sync/outbound.js `coveredBy`)
   // (2026-12-15) (50.727 KB measured, 347 B of it). 50.75, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.75 },
+  // 50.8 with a peer caught up until nothing is written behind the push (src/sync/manager.js `#catchUp`) (2026-12-15)
+  // (50.769 KB measured, 43 B of it). 50.8, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 50.8 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
