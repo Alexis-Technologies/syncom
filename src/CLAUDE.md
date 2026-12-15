@@ -424,34 +424,9 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   key (`storage[SIGNER]`) — or under `sync.rewind: 'adopt'`; unproven, the
   stream stays, `ALX_ERR_REWOUND` says `adopted: {}` and `peer.rewound` keeps it from
   that host until the next hello. Never adopt a host's word on own keys.
-- **A log file is whole or it is nothing.** `fileOf`/`readFile` in src/files/journal.js
-  (src/log.js re-exports them) are the ONLY writer and reader of a log file's text: `{"e":[…],"c":"…"}`,
-  the entries positional (`[seq, fp, header, payload, rest?, flags?]` — the header the
-  text `link` fingerprinted, handed to `log.enqueue` as `headers`; `opOf` in src/header.js
-  reads an op back) and `c` the CRC-32 (src/crc32.js) of their text, last, checked BEFORE
-  they are parsed. A segment (`segmentOf`/`readSegment`) is the lines its groups were
-  journaled as — each open group keeps its `line` until sealed, and a scrub or a rewritten
-  journal writes it again first (`lineOf` in journal.js, LOG-10) — and a trailer `{"lines","to","c"}`, read
-  whole or not at all; a mismatch is
-  `log.segment.unreadable`/`log.open.unreadable` with `reason: 'checksum'`,
-  counted in `corrupt`, never read in part — an open group file so is moved to `log/corrupt/`,
-  never deleted; a read that fails other than ENOENT fails the open (`readOrNull`, `ALX_ERR_CORRUPT`). A file without a hash is not
-  whole. The segments are what the directory lists — the index names none and is written where
-  compaction dropped something; a gap among them is `log.segment.missing`. `retention: 'all'` is `{ ops: Infinity }`
-  (`retainedOps` Infinity) — normalized in the OpLog constructor, nowhere else.
-  Where the fsi has `append` the open groups are a JOURNAL, a log file per
-  line: `open/<pad(first)>-<session><counter>.jsonl` — a name no failed
-  group's line is in, begun again at every roll (`#seal`) and after a failed
-  append (`append` in journal.js), removed once none of its groups is open. The journal's `groups`
-  holds the groups `{ first, last, file, line }` — each with the line it was journaled as, until it is
-  sealed (LOG-10) — never the files. `load` (`loadSegments`, then `loadOpen`)
-  reads the names NEWEST FIRST and `adopt` keeps the first copy of a seq —
-  that is what shadows the line of a group whose append failed after it
-  landed (its seqs went to a newer journal); a torn LAST line is left out
-  (`log.open.torn`), a line inside that does not read is `#isLost`; a later
-  open never appends to an older journal. `scrub` rewrites a segment or a journal whole — from the file's
-  own entries with the scrubbed ones swapped where the log answers less (a proxy; src/files/CLAUDE.md) — never short. A wrapper that cannot append a file in place
-  (`atRest`: one ciphertext per file) must not pass `append` through.
+- **A log file is whole or it is nothing**: its text has one writer and one reader, both the files engine's
+  ([src/files/CLAUDE.md](./files/CLAUDE.md), the rule of the same name). Here: `retention: 'all'` is `{ ops: Infinity }`
+  (`retainedOps` Infinity), normalized in the OpLog constructor and nowhere else.
 - **Data crosses the boundary as JSON copies.** `src/commit.js` copies
   `payload.data` and `src/bootstrap.js` a record's `data`/`meta` (`asJson`)
   before anything keeps a reference; `#read` and `Cursor.fetch()` hand out
