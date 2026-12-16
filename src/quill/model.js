@@ -32,6 +32,7 @@ const EMBED_BLOT = 'syncom-embed';
 const BLOCK_BLOT = 'syncom-block';
 // The placeholder's value for a slot whose marker is null: Quill takes an embed of no value for text, its name.
 const NOTHING = 'null';
+const MAX_LEVEL = 6;
 // Quill's value of a code block that names no language.
 const PLAIN = 'plain';
 
@@ -57,6 +58,8 @@ const DEFAULT_FORMATS = Object.freeze({
   }),
 });
 
+// A key of a peer's data that is no name of a format: an object's own it would set is its prototype.
+const isName = (name) => name !== '__proto__';
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasKeys = (object) => {
   for (const key in object) if (Object.hasOwn(object, key)) return true;
@@ -109,15 +112,16 @@ const takenOut = (given) => {
 
 /**
  * The model of a set of formats: `options.formats` (`{ lines, marks, embeds }`, over `DEFAULT_FORMATS`) and what one
- * editor's registry says, where there is one: `options.kindOf(name)` — `'block'`, `'inline'` or null — what it holds
- * under an embed's name (without it the formats say) and `options.shows(name, value)`, whether its blot shows the
- * value as it is.
+ * editor's registry says, where there is one. Of an embed: `options.kindOf(name)`, `'block'`, `'inline'` or null —
+ * what it holds under the name (without it the formats say) — and `options.shows(name, value)`, whether its blot shows
+ * the value as it is. Of a format: `options.scopeOf(name)`, `'block'`, `'inline'`, `'other'` for what is registered
+ * and formats nothing, or null, and `options.takes(name, value)`, whether the inline format shows the value as it is.
  */
 const createModel = (options = {}) => {
   if (!isObject(options)) throw new ArgumentError('createQuill() takes options as an object');
-  const { formats = {}, kindOf = null, shows = null } = options;
+  const { formats = {}, kindOf = null, shows = null, scopeOf = null, takes = null } = options;
   if (!isObject(formats)) throw new ArgumentError('createQuill() takes formats as an object');
-  for (const name of ['kindOf', 'shows']) {
+  for (const name of ['kindOf', 'shows', 'scopeOf', 'takes']) {
     const given = options[name];
     if (given !== undefined && given !== null && typeof given !== 'function') {
       throw new ArgumentError(`createQuill() takes ${name} as a function`);
@@ -151,13 +155,43 @@ const createModel = (options = {}) => {
   for (const entry of embeds) {
     if (entry[1].attrs !== undefined) for (const key of Object.keys(entry[1].attrs)) embedAttrs.add(key);
   }
-  const excluded = takenOut(formats.embeds);
+  // Nor does a marker make a placeholder by its type: the placeholder that holds it is whole.
+  const excluded = takenOut(formats.embeds).add(EMBED_BLOT).add(BLOCK_BLOT);
   // Whether Quill shows an embed's value as it is. Quill takes an embed of no value for text: its name, spelled out.
   const holds = (name, value) => {
     if (value === undefined || value === null || excluded.has(name)) return false;
     return shows === null || shows(name, value);
   };
-  const model = { lines, marks, embeds, quillMarks, quillEmbeds, embedAttrs, kind, holds };
+  // A line's format: one the formats list, or one the editor's registry has as a block's (a table's cell).
+  const isLine = (name) => lines.has(name) || (scopeOf !== null && scopeOf(name) === 'block');
+  // Whether a mark may be handed to Quill under `name`: a block's format would style the line, and a blot that formats
+  // nothing (an embed's, the caret's) throws. One Quill does not know it leaves out.
+  const isStyle = (name) => {
+    if (!isName(name) || lines.has(name)) return false;
+    const scope = scopeOf === null ? null : scopeOf(name);
+    return scope === null || scope === 'inline';
+  };
+  // Whether an inline format of Quill's would show a mark's value as another, or not at all.
+  const refuses = (name, value) =>
+    takes !== null && value !== undefined && value !== null && scopeOf?.(name) === 'inline' && !takes(name, value);
+  // Whether Quill shows a mark as it is; without a registry every one.
+  const styles = (name, value) => {
+    if (scopeOf === null) return true;
+    return value !== undefined && value !== null && scopeOf(name) === 'inline' && !refuses(name, value);
+  };
+  const model = {
+    marks,
+    embeds,
+    quillMarks,
+    quillEmbeds,
+    embedAttrs,
+    kind,
+    holds,
+    isLine,
+    isStyle,
+    refuses,
+    styles,
+  };
   MODELS.add(model);
   return model;
 };
@@ -190,7 +224,7 @@ const marksOf = (attributes, model, skip = null) => {
   const out = {};
   if (attributes === undefined || attributes === null) return out;
   for (const name of Object.keys(attributes)) {
-    if (model.lines.has(name) || (skip !== null && Object.hasOwn(skip, name))) continue;
+    if (!isName(name) || model.isLine(name) || (skip !== null && Object.hasOwn(skip, name))) continue;
     const rule = model.marks.get(name);
     if (rule === undefined) out[name] = attributes[name];
     else out[rule.mark] = markValue(rule, attributes[name]);
@@ -198,18 +232,34 @@ const marksOf = (attributes, model, skip = null) => {
   return out;
 };
 
-/** The field's marks as Quill's inline attributes; undefined for none. */
-const attributesOf = (marks, model) => {
+/**
+ * The field's marks as Quill's inline attributes; undefined for none. A value Quill's format would make another (a
+ * link's, of a protocol it does not take) is not shown: left out of a document, and of a change (`isChange`, a
+ * retain's) the style before it taken off.
+ */
+const attributesOf = (marks, model, isChange = false) => {
   if (marks === undefined || marks === null) return undefined;
   const out = {};
   let hasAny = false;
   for (const name of Object.keys(marks)) {
     const back = model.quillMarks.get(name);
-    if (back === undefined) out[name] = marks[name];
-    else out[back.name] = formatValue(back.rule, marks[name]);
+    const format = back === undefined ? name : back.name;
+    if (!model.isStyle(format)) continue;
+    const value = back === undefined ? marks[name] : formatValue(back.rule, marks[name]);
+    if (model.refuses(format, value)) {
+      if (!isChange) continue;
+      out[format] = null;
+    } else out[format] = value;
     hasAny = true;
   }
   return hasAny ? out : undefined;
+};
+
+// Whether a mark of the field is one this Quill shows otherwise, or not at all, wherever it stands.
+const isForeign = (name, value, model) => {
+  const back = model.quillMarks.get(name);
+  if (back === undefined) return !model.styles(name, value);
+  return !model.styles(back.name, formatValue(back.rule, value));
 };
 
 // Embeds
@@ -227,15 +277,19 @@ const markerOfEmbed = (insert, attributes, model) => {
   if (name === EMBED_BLOT || name === BLOCK_BLOT) return markerHeld(value, name === EMBED_BLOT);
   const rule = model.embeds.get(name);
   const isBlock = model.kind(name) === 'block';
-  if (rule === undefined) return { type: name, parents: [], attrs: { value }, isEmbed: !isBlock };
-  const attrs = { [rule.key ?? 'value']: value };
-  if (rule.attrs !== undefined) {
+  const attrs = { [rule?.key ?? 'value']: value };
+  if (rule?.attrs !== undefined) {
     for (const key of Object.keys(rule.attrs)) {
       const given = attributes?.[key];
       attrs[key] = given === undefined ? rule.attrs[key] : given;
     }
   }
-  return { type: rule.type, parents: [], attrs, isEmbed: !isBlock };
+  if (isBlock && attributes !== undefined && attributes !== null) {
+    // A leaf's formats are its attrs, as a line's are its textblock's: a slot of a block takes no marks.
+    const names = Object.keys(attributes).toSorted();
+    for (const key of names) if (isName(key) && !Object.hasOwn(attrs, key)) attrs[key] = attributes[key];
+  }
+  return { type: rule === undefined ? name : rule.type, parents: [], attrs, isEmbed: !isBlock };
 };
 
 /** A marker as Quill's embed `{ insert, attributes? }`: by the rule of its type where a Quill has it, else a placeholder. */
@@ -251,15 +305,14 @@ const embedOfMarker = (marker, model) => {
   // it whole.
   if (!Object.hasOwn(marker.attrs, key) || !model.holds(name, marker.attrs[key])) return placeholder;
   const op = { insert: { [name]: marker.attrs[key] } };
-  const own = back?.rule.attrs;
-  if (own !== undefined) {
-    const attributes = {};
-    for (const attr of Object.keys(own)) {
-      const value = marker.attrs[attr];
-      if (value !== undefined && value !== null) attributes[attr] = value;
-    }
-    if (hasKeys(attributes)) op.attributes = attributes;
+  // An inline embed's op takes the attributes its rule names, a block embed's every attr of the marker.
+  const own = isBlock ? marker.attrs : (back?.rule.attrs ?? {});
+  const attributes = {};
+  for (const attr of Object.keys(own)) {
+    const value = marker.attrs[attr];
+    if (attr !== key && isName(attr) && value !== undefined && value !== null) attributes[attr] = value;
   }
+  if (hasKeys(attributes)) op.attributes = attributes;
   return op;
 };
 
@@ -340,7 +393,7 @@ const restOf = (formats, isList) => {
   const out = {};
   const names = Object.keys(formats).toSorted();
   for (const name of names) {
-    if (STRUCTURE.has(name) || (isList && name === 'indent')) continue;
+    if (!isName(name) || STRUCTURE.has(name) || (isList && name === 'indent')) continue;
     out[name] = formats[name];
   }
   return out;
@@ -363,7 +416,7 @@ const lineFormats = (attributes, model) => {
   const out = {};
   if (attributes === null) return out;
   for (const name of Object.keys(attributes)) {
-    if (model.lines.has(name) && attributes[name] !== null && attributes[name] !== false) out[name] = attributes[name];
+    if (model.isLine(name) && attributes[name] !== null && attributes[name] !== false) out[name] = attributes[name];
   }
   return out;
 };
@@ -466,6 +519,9 @@ const align = (stack, parents) => {
   for (let i = depth; i < names.length; i++) stack.push({ type: names[i], attrs: {} });
 };
 
+// A heading's level as Quill has one: past its last it makes an element of no name, and throws at the next edit.
+const levelOf = (level) => (Number.isSafeInteger(level) ? Math.min(Math.max(level, 1), MAX_LEVEL) : 1);
+
 // A textblock's line formats from the containers it stands in and its own attrs.
 const formatsOf = (marker, stack) => {
   const out = {};
@@ -490,13 +546,14 @@ const formatsOf = (marker, stack) => {
   }
   if (isQuote) out.blockquote = true;
   const attrs = isObject(marker.attrs) ? marker.attrs : {};
-  if (marker.type === 'heading') out.header = Number.isSafeInteger(attrs.level) ? attrs.level : 1;
+  if (marker.type === 'heading') out.header = levelOf(attrs.level);
   if (marker.type === 'code_block') out['code-block'] = typeof attrs.language === 'string' ? attrs.language : PLAIN;
   for (const name of Object.keys(attrs)) {
     if ((marker.type === 'heading' && name === 'level') || (marker.type === 'code_block' && name === 'language')) {
       continue;
     }
-    if (list !== null && name === 'indent') continue;
+    // What makes the line's structure is its marker's type and containers, never an attr named like a format.
+    if (!isName(name) || STRUCTURE.has(name) || (list !== null && name === 'indent')) continue;
     out[name] = attrs[name];
   }
   return out;
@@ -570,6 +627,65 @@ const spansToQuill = (spans, options) => {
   close();
   if (ops.length === 0) ops.push({ insert: '\n' });
   return ops;
+};
+
+// What is the field's alone
+
+// Two markers of one node whatever their attrs: an embed of one type, a block of one type in the same containers.
+const isSameNode = (a, b) =>
+  isObject(a) &&
+  isObject(b) &&
+  a.type === b.type &&
+  a.isEmbed === b.isEmbed &&
+  (a.isEmbed === true || sameJson(a.parents, b.parents));
+
+// What of a style Quill shows otherwise over `span` is no edit: a mark it has no format for, one whose value it shows in
+// a form of its own or makes another (a link of a protocol it does not take), the attrs of a node it shows as the same
+// node. A mark it has a format for and leaves out where it stands (in a code block) is a difference like any other.
+const keptOf = (span, attributes, model) => {
+  const out = {};
+  for (const name of Object.keys(attributes)) {
+    if (name === 'embed') {
+      if (isSameNode(span.value, attributes.embed)) out.embed = attributes.embed;
+      continue;
+    }
+    const value = span.marks?.[name];
+    const isShown = attributes[name] !== null;
+    if (value !== undefined && (isShown || isForeign(name, value, model))) out[name] = attributes[name];
+  }
+  return hasKeys(out) ? out : undefined;
+};
+
+/**
+ * The part of `unfit` — the delta from the field's `spans` to the document Quill shows — that is how Quill shows the
+ * field and no one's edit, as a delta of styles; null for none. An adapter takes it into its reading of the field and
+ * never sends it: the field keeps the marks and the attrs, as a placeholder keeps an embed.
+ */
+const keptBy = (spans, unfit, model) => {
+  const out = [];
+  let hasAny = false;
+  // The span the delta stands in, and how far into it.
+  let at = 0;
+  let offset = 0;
+  for (const op of unfit) {
+    if (op.insert !== undefined) continue;
+    let left = op.delete ?? op.retain;
+    while (left > 0) {
+      const span = spans[at];
+      const length = span.type === 'text' ? span.text.length : 1;
+      const count = Math.min(left, length - offset);
+      const attributes = op.attributes === undefined ? undefined : keptOf(span, op.attributes, model);
+      out.push(attributes === undefined ? { retain: count } : { retain: count, attributes });
+      hasAny ||= attributes !== undefined;
+      left -= count;
+      offset += count;
+      if (offset === length) {
+        at++;
+        offset = 0;
+      }
+    }
+  }
+  return hasAny ? out : null;
 };
 
 // The layout
@@ -771,5 +887,6 @@ module.exports = {
   embedOfMarker,
   quillToSpans,
   spansToQuill,
+  keptBy,
   Layout,
 };

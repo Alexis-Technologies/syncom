@@ -43,6 +43,7 @@ const {
   markerOfEmbed,
   quillToSpans,
   spansToQuill,
+  keptBy,
   Layout,
 } = require('./model.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -124,15 +125,19 @@ const register = (Quill, registry) => {
 
 // Quill's own embed blots that are no embed of a document: the caret's, an empty line's, the bases.
 const CORE_BLOTS = ['blots/break', 'blots/cursor', 'blots/embed', 'blots/block/embed'];
-// How many characters of embeds' values are remembered as shown before they are asked about again.
+// How many characters of values are remembered as shown before they are asked about again.
 const MAX_SHOWN = 1_000_000;
+
+// Whether a blot keeps a value as it is, and whether it makes a node of it too.
+const isClean = (blot, value) => typeof blot.sanitize !== 'function' || blot.sanitize(value) === value;
+const isMade = (blot, value) => isClean(blot, value) && Boolean(blot.create(value));
 
 // What an editor's registry holds under an embed's name — a block embed, an inline one, or none — and whether its blot
 // shows a value as it is: an image's or a video's `sanitize` makes a URL it does not take `//:0`, and a blot may throw
 // for a value (a formula where the page has no KaTeX). One that throws in the midst of a change of Quill's leaves the
 // editor apart from the field, and failures in a row stop the binding: so it is asked first, apart from the document.
 const registryOf = (Quill, scroll) => {
-  const { EmbedBlot } = Quill.import('parchment');
+  const { EmbedBlot, InlineBlot, Scope } = Quill.import('parchment');
   const BlockEmbed = Quill.import('blots/block/embed');
   const core = new Set();
   for (const name of CORE_BLOTS) core.add(Quill.import(name));
@@ -145,17 +150,15 @@ const registryOf = (Quill, scroll) => {
     if (blot === null) return null;
     return blot.prototype instanceof BlockEmbed ? 'block' : 'inline';
   };
-  // The values shown before, each made once: a formula renders, an image loads.
+  // `ask(definition, value)` once per value it answered true for: a formula renders, an image loads, a link is parsed.
+  // What it throws for is refused, and asked again: KaTeX may load after the editor.
   const shown = new Set();
   let size = 0;
-  const shows = (name, value) => {
-    const blot = blotOf(name);
-    if (blot === null) return false;
+  const isShown = (definition, name, value, ask) => {
     const key = JSON.stringify([name, value]);
     if (shown.has(key)) return true;
     try {
-      if (typeof blot.sanitize === 'function' && blot.sanitize(value) !== value) return false;
-      blot.create(value);
+      if (!ask(definition, value)) return false;
     } catch {
       return false;
     }
@@ -167,7 +170,30 @@ const registryOf = (Quill, scroll) => {
     size += key.length;
     return true;
   };
-  return { kindOf, shows };
+  const shows = (name, value) => {
+    const blot = blotOf(name);
+    return blot !== null && isShown(blot, name, value, isMade);
+  };
+  // What a name formats: a line, the text in it, nothing (`other`: an embed's or a core blot's name), null for a name
+  // the registry has not.
+  const Inline = Quill.import('blots/inline');
+  const scopeOf = (name) => {
+    const definition = scroll.query(name);
+    if (definition === null) return null;
+    if (typeof definition !== 'function') return scroll.query(name, Scope.BLOCK) === null ? 'inline' : 'block';
+    if (definition !== Inline && definition.prototype instanceof InlineBlot) return 'inline';
+    return scroll.query(name, Scope.BLOCK) === null || core.has(definition) ? 'other' : 'block';
+  };
+  // Whether an inline format shows a value: a blot may sanitize it into another, an attributor sets those it takes.
+  const isSet = (attributor, value) => {
+    const node = scroll.domNode.ownerDocument.createElement('span');
+    return attributor.add(node, value) && Boolean(attributor.value(node));
+  };
+  const takes = (name, value) => {
+    const definition = scroll.query(name);
+    return isShown(definition, name, value, typeof definition === 'function' ? isClean : isSet);
+  };
+  return { kindOf, shows, scopeOf, takes };
 };
 
 const checkModules = (modules) => {
@@ -192,7 +218,7 @@ const opsOf = (model) => {
   const hasLineFormat = (attributes) => {
     if (attributes === undefined || attributes === null) return false;
     for (const name of Object.keys(attributes)) {
-      if (model.lines.has(name) || model.embedAttrs.has(name)) return true;
+      if (model.isLine(name) || model.embedAttrs.has(name)) return true;
     }
     return false;
   };
@@ -216,7 +242,9 @@ const opsOf = (model) => {
   };
   const quillOp = (op) => {
     if (op.delete !== undefined) return { delete: op.delete };
-    if (op.retain !== undefined) return { retain: op.retain, attributes: attributesOf(op.attributes, model) ?? {} };
+    if (op.retain !== undefined) {
+      return { retain: op.retain, attributes: attributesOf(op.attributes, model, true) ?? {} };
+    }
     const attributes = attributesOf(op.attributes, model);
     return attributes === undefined ? { insert: op.insert } : { insert: op.insert, attributes };
   };
@@ -397,13 +425,20 @@ const createQuill = (storage, id, path, modules, options = {}) => {
     }
   };
 
-  // Quill's document read again after the field's change landed: what it shows otherwise is held, never sent for.
+  // Quill's document read again after the field's change landed: what it shows otherwise is held, never sent for. A
+  // style of the field's alone is no difference: taken into the reading as Quill shows it, no edit ever says it.
   const settle = (expected) => {
     reading = quillToSpans(quill.getContents().ops, model);
     layout = new Layout(reading);
-    const unfit = diffSpans(expected, reading);
+    let base = expected;
+    let unfit = diffSpans(base, reading);
+    const kept = unfit.length === 0 ? null : keptBy(base, unfit, model);
+    if (kept !== null) {
+      base = deltaToSpans(compose(spansToDelta(base), kept));
+      unfit = diffSpans(base, reading);
+    }
     if (unfit.length === 0) fit.hold(null);
-    else fit.hold(expected, unfit);
+    else fit.hold(base, unfit);
   };
   // The field's reading `expected` shown: the smallest change from what Quill shows, made silently.
   const land = (expected) => {

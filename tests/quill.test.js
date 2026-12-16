@@ -11,7 +11,7 @@ const { memory } = require('../src/memory/memory.js');
 const { createUndo } = require('../src/undo/undo.js');
 const { createPresence } = require('../src/presence/presence.js');
 const PM = require('../src/prosemirror/prosemirror.js');
-const { diffSpans } = require('../src/editor/editor.js');
+const { diffSpans, compose, spansToDelta, deltaToSpans } = require('../src/editor/editor.js');
 const M = require('../src/quill/model.js');
 const Q = require('../src/quill/quill.js');
 const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
@@ -59,7 +59,13 @@ const editorOf = (t, options = {}) => {
 // What a field reads as, and the reading of what Quill shows: the same when the editor holds the field.
 const fieldOf = async (storage, id) => (await storage.spans(id, 'notes')) ?? [];
 const shows = (quill) => M.quillToSpans(quill.getContents().ops);
-const isShown = async (storage, id, quill) => diffSpans(await fieldOf(storage, id), shows(quill)).length === 0;
+// What they differ by, the styles that are the field's alone left out.
+const unshown = (field, shown) => {
+  const unfit = diffSpans(field, shown);
+  const kept = M.keptBy(field, unfit, M.createModel());
+  return kept === null ? unfit : diffSpans(deltaToSpans(compose(spansToDelta(field), kept)), shown);
+};
+const isShown = async (storage, id, quill) => unshown(await fieldOf(storage, id), shows(quill)).length === 0;
 
 // Every format the model maps by default, one document of each.
 const DOCUMENTS = {
@@ -643,8 +649,8 @@ describe('Quill', { skip }, () => {
         assert.ok(await isShown(storage, id, quill));
         const held = (await fieldOf(storage, id)).filter((span) => span.type === 'embed').map((span) => span.value);
         assert.deepStrictEqual(
-          held.map(({ type, attrs }) => [type, attrs.src ?? attrs.value]),
-          markers.map(({ type, attrs = {} }) => [type, attrs.src ?? attrs.value]),
+          held.map(({ type, attrs }) => ({ type, attrs })),
+          markers.map(({ type, attrs = {} }) => ({ type, attrs })),
           'the field keeps each as it is',
         );
         assert.deepStrictEqual([errors, qb.binding.stopped], [[], false], name);
@@ -740,5 +746,236 @@ describe('Quill', { skip }, () => {
     quill.root.querySelector('p').lastChild.data += '!';
     await tick();
     assert.strictEqual(heard, 1);
+  });
+  it('should leave in the field the marks and attrs Quill has no format for or shows otherwise, whether they came before the editor or while it is open', async (t2) => {
+    const block = (type, attrs = {}) => ({ insert: { embed: { type, parents: [], attrs, isEmbed: false } } });
+    const picture = {
+      type: 'image',
+      parents: [],
+      attrs: { src: 'https://example.test/a.png', title: 'T', caption: 'C' },
+      isEmbed: true,
+    };
+    const FOREIGN = { comment: 'c1', link: { href: 'app://note/1' }, image: 'x', cursor: true, header: 1 };
+    for (const isOpen of [false, true]) {
+      const storage = await createDatabase(t2, `foreign-${isOpen}`);
+      const id = await storage.insert({});
+      const quill = editorOf(t2);
+      const errors = [];
+      const qb = Q.createQuill(storage, id, 'notes', env, { onError: (error) => errors.push(error.message) });
+      t2.after(() => qb.stop());
+      if (isOpen) await qb.attach(quill).ready;
+      await storage.applyDelta(id, 'notes', [
+        block('paragraph', { id: 'p1' }),
+        { insert: 'plain ' },
+        { insert: 'marked', attributes: { strong: true } },
+        { insert: { embed: picture }, attributes: { size: 'wide' } },
+        block('ordered_list', { order: 5 }),
+        { insert: { embed: { type: 'list_item', parents: ['ordered_list'], attrs: {}, isEmbed: false } } },
+        { insert: { embed: { type: 'paragraph', parents: ['ordered_list', 'list_item'], attrs: {}, isEmbed: false } } },
+        { insert: 'item' },
+      ]);
+      await storage.applyDelta(id, 'notes', [{ retain: 7 }, { retain: 6, attributes: FOREIGN }]);
+      if (!isOpen) await qb.attach(quill).ready;
+      await waitUntil(() => quill.getText() === 'plain marked\nitem\n');
+      const before = await fieldOf(storage, id);
+      // What Quill shows of it: the mark it has, no link it would make another, no heading of a mark's making.
+      assert.deepStrictEqual(quill.getContents().ops[1], { insert: 'marked', attributes: { bold: true } });
+      // Typing, a line more and a format inside the line.
+      quill.insertText(0, '>', 'user');
+      quill.insertText(quill.getLength() - 1, '\nmore', 'user');
+      quill.formatText(1, 5, 'italic', true, 'user');
+      await qb.binding.flush();
+      const after = await fieldOf(storage, id);
+      assert.deepStrictEqual(after[0], before[0], 'the paragraph’s id');
+      const marked = after.find((span) => span.text === 'marked');
+      assert.deepStrictEqual(marked.marks, { strong: true, ...FOREIGN });
+      assert.deepStrictEqual(
+        after.find((span) => span.type === 'embed'),
+        { type: 'embed', value: picture, marks: { size: 'wide' } },
+      );
+      assert.deepStrictEqual(after.find((span) => span.value?.type === 'ordered_list').value.attrs, { order: 5 });
+      assert.strictEqual(after.at(-1).text, 'more');
+      // A line made a heading is another block, the editor's own.
+      quill.formatLine(0, 1, 'header', 2, 'user');
+      await qb.binding.flush();
+      const edited = await fieldOf(storage, id);
+      assert.deepStrictEqual(edited[0].value, { type: 'heading', parents: [], attrs: { level: 2 }, isEmbed: false });
+      assert.deepStrictEqual(edited.find((span) => span.text === 'marked').marks, { strong: true, ...FOREIGN });
+      // A link made one Quill does not take is shown no more, and a colour that is none takes the one before it off.
+      const at = qb.indexOf(0);
+      await storage.mark(id, 'notes', at, at + 2, 'link', { href: 'https://example.test/' });
+      await storage.mark(id, 'notes', at, at + 2, 'color', '#ff0000');
+      await waitUntil(() => quill.getContents().ops[0].attributes?.color === '#ff0000');
+      await storage.mark(id, 'notes', at, at + 2, 'link', { href: 'app://note/2' });
+      await storage.mark(id, 'notes', at, at + 2, 'color', { a: 1 });
+      await waitUntil(() => quill.getContents().ops[0].attributes?.color === undefined);
+      assert.strictEqual(quill.root.querySelectorAll('a').length, 0);
+      assert.deepStrictEqual(errors, []);
+    }
+  });
+
+  it('should hold a block embed’s formats and every line format the editor’s registry has: a video’s size and place, a table’s cells', async (t2) => {
+    const storage = await createDatabase(t2, 'block-formats');
+    const id = await storage.insert({});
+    const [one, two] = [editorOf(t2), editorOf(t2)];
+    const bindings = [one, two].map(() => Q.createQuill(storage, id, 'notes', env));
+    for (const binding of bindings) t2.after(() => binding.stop());
+    await Promise.all([bindings[0].attach(one).ready, bindings[1].attach(two).ready]);
+    one.insertText(0, 'a\n', 'user');
+    one.insertEmbed(2, 'video', 'https://example.test/v', 'user');
+    one.formatText(2, 1, { width: '500', align: 'center' }, 'user');
+    await bindings[0].binding.flush();
+    const video = (await fieldOf(storage, id)).find((span) => span.value?.type === 'video');
+    assert.deepStrictEqual(video.value.attrs, { src: 'https://example.test/v', align: 'center', width: '500' });
+    await waitUntil(() => one.getContents().diff(two.getContents()).ops.length === 0);
+    two.formatText(2, 1, 'width', '300', 'user');
+    one.setContents(
+      [
+        { insert: 'x' },
+        { insert: '\n', attributes: { table: 'row-1' } },
+        { insert: 'y' },
+        { insert: '\n', attributes: { table: 'row-1' } },
+        { insert: 'after\n' },
+      ],
+      'user',
+    );
+    await Promise.all(bindings.map((binding) => binding.binding.flush()));
+    await waitUntil(() => one.getContents().diff(two.getContents()).ops.length === 0);
+    assert.strictEqual(two.root.querySelectorAll('td').length, 2);
+    assert.deepStrictEqual((await storage.blocks(id, 'notes'))[0].attrs, { table: 'row-1' });
+  });
+  it('should keep two editors the same as the field, with no failure, while a peer that is no Quill writes what Quill never would: marks and embeds it lacks, hostile names, line breaks, nested and foreign blocks, an IME composing meanwhile', async (t2) => {
+    // QUILL_FUZZ=<n> runs n seeds of it.
+    const seeds = Number(process.env.QUILL_FUZZ ?? 12);
+    const URL = 'https://example.test/a.png';
+    const VALUES = [null, true, 7, 'x', { a: 1 }, URL, 'app://x'];
+    const TYPES = ['image', 'formula', 'video', 'mention', 'cursor', 'break', 'block/embed', 'text', 'syncom-embed'];
+    const OWN = { strong: [true], em: [true], color: ['#ff0000'], link: [{ href: URL }, { href: 'app://x' }] };
+    const FOREIGN = ['comment', 'size', 'image', 'cursor', 'header', 'list', 'text', 'inline', 'syncom-block'];
+    const BLOCKS = ['paragraph', 'heading', 'code_block', 'blockquote', 'bullet_list', 'ordered_list', 'list_item'];
+    const OTHER = ['table', 'table_row', 'callout', 'video', 'horizontal_rule', 'syncom-block'];
+    const ATTRS = ['value', 'src', 'level', 'language', 'order', 'id', 'align', 'header'];
+    const TEXTS = ['p', 'peer ', '\r', 'a\r\nb', '\n', '\uFEFF', '\uFFFB', '\t', 'é'];
+    const LINES = [
+      ['header', 1],
+      ['header', false],
+      ['list', 'bullet'],
+      ['list', 'ordered'],
+      ['list', false],
+      ['code-block', 'plain'],
+      ['code-block', false],
+    ];
+    // What a field and an editor are both read as: the marks Quill has, a node by its type and where it stands.
+    const plain = (spans) => {
+      const out = [];
+      for (const { type, text, value, marks } of spans) {
+        if (type === 'block') {
+          out.push({ type, value: { type: value.type, parents: value.parents, attrs: {}, isEmbed: false } });
+          continue;
+        }
+        const own = {};
+        for (const name of ['strong', 'em', 'color']) if (marks[name] !== undefined) own[name] = true;
+        if (marks.link?.href === URL) own.link = URL;
+        if (type === 'text') out.push({ type, text, marks: own });
+        else {
+          const slot = { type: value?.type ?? null, parents: [], attrs: {}, isEmbed: true };
+          out.push({ type, value: slot, marks: own });
+        }
+      }
+      return out;
+    };
+    // An index another node's edit outran.
+    const late = (error) => {
+      if (error.code !== 'ALX_ERR_OUT_OF_RANGE') throw error;
+    };
+    for (let seed = 1; seed <= seeds; seed++) {
+      const random = prng(seed);
+      const upTo = (count) => Math.floor(random() * count);
+      const pick = (list) => list[upTo(list.length)];
+      const edges = [
+        ['A', 'B'],
+        ['B', 'C'],
+      ];
+      const mesh = await createMesh(t2, ['A', 'B', 'C'], edges, createDatabase);
+      const nodes = ['A', 'B', 'C'].map((name) => mesh.get(name));
+      const other = nodes[1];
+      const id = await nodes[0].insert({});
+      await settle(nodes);
+      const errors = [];
+      const sides = [nodes[0], nodes[2]].map((storage) => {
+        const onError = (error) => errors.push(error.message);
+        return { quill: editorOf(t2), binding: Q.createQuill(storage, id, 'notes', env, { onError }) };
+      });
+      await Promise.all(sides.map(({ binding, quill }) => binding.attach(quill).ready));
+      const markerOf = (type) => {
+        const parents = [];
+        for (let depth = upTo(4); depth > 0; depth--) parents.push(pick(BLOCKS));
+        return { type, parents, attrs: { [pick(ATTRS)]: pick(VALUES) } };
+      };
+      const writeAsPeer = async () => {
+        const { length } = (await other.get(id)).notes ?? '';
+        const at = upTo(length + 1);
+        const last = Math.min(at, length - 1);
+        const roll = random();
+        if (roll < 0.35 || length === 0) return other.splice(id, 'notes', at, 0, pick(TEXTS));
+        if (roll < 0.45) return other.splice(id, 'notes', last, 1);
+        if (roll < 0.65) {
+          const name = pick([...Object.keys(OWN), ...FOREIGN]);
+          const value = pick(OWN[name] ?? VALUES) ?? true;
+          return other.mark(id, 'notes', last, Math.min(length, last + 1 + upTo(4)), name, value);
+        }
+        if (roll < 0.82) return other.insertEmbed(id, 'notes', at, markerOf(pick(TYPES)));
+        return other.splitBlock(id, 'notes', at, markerOf(pick(random() < 0.8 ? BLOCKS : OTHER)));
+      };
+      const composeAt = async ({ quill }) => {
+        const texts = [];
+        const walker = env.window.document.createTreeWalker(quill.root, env.window.NodeFilter.SHOW_TEXT);
+        // A guard of an embed's is no text of the document's.
+        while (walker.nextNode()) if (!walker.currentNode.data.includes('\uFEFF')) texts.push(walker.currentNode);
+        if (texts.length === 0) return;
+        const ime = composeIn(env.window, pick(texts));
+        await ime.type('i');
+        await writeAsPeer().catch(late);
+        await tick();
+        await ime.end();
+      };
+      const type = async (side) => {
+        const { quill } = side;
+        const length = quill.getLength();
+        const at = upTo(length);
+        const roll = random();
+        if (roll < 0.45) quill.insertText(at, pick(['u', 'user ']), 'user');
+        else if (roll < 0.6) quill.insertText(at, '\n', 'user');
+        else if (roll < 0.72 && length > 2) quill.deleteText(Math.min(at, length - 2), 1, 'user');
+        else if (roll < 0.8) quill.formatLine(at, 1, ...pick(LINES), 'user');
+        else if (roll < 0.88) quill.formatText(at, 2, 'bold', random() < 0.5, 'user');
+        else await composeAt(side);
+      };
+      const landed = async () => {
+        await Promise.all(sides.map(({ binding }) => binding.binding.flush()));
+        await settle(nodes);
+        await tick();
+      };
+      for (let step = 0; step < 40; step++) {
+        if (random() < 0.5) await writeAsPeer().catch(late);
+        else await type(pick(sides));
+        if (random() < 0.3) await tick();
+      }
+      await landed();
+      // Each editor sends what it holds with an edit of its own.
+      for (const { quill } of sides) {
+        quill.insertText(0, '.', 'user');
+        await landed();
+      }
+      assert.deepStrictEqual(errors, [], `seed ${seed}`);
+      const field = plain(await fieldOf(nodes[0], id));
+      for (const { quill, binding } of sides) {
+        assert.deepStrictEqual(diffSpans(field, plain(shows(quill))), [], `seed ${seed}`);
+        binding.stop();
+      }
+      const [one, two] = sides.map(({ quill }) => quill.getContents());
+      assert.deepStrictEqual(one.diff(two).ops, [], `seed ${seed}`);
+      await Promise.all(nodes.map((node) => node.close()));
+    }
   });
 });
