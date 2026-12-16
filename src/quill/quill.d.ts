@@ -32,15 +32,20 @@ export interface QuillEditor {
   off(name: string, handler: (...args: any[]) => void): unknown;
   getModule(name: string): unknown;
   getSelection(): { index: number; length: number } | null;
+  /** The document's root blot: its registry says what this editor shows, and takes the placeholders of the rest. */
+  readonly scroll: {
+    query(name: string): unknown;
+    batchEnd(): unknown;
+    readonly registry: { register(...definitions: any[]): unknown };
+  };
   /** Quill's history module: the adapter makes it record this editor's own edits alone (`options.userOnly`). */
   readonly history?: unknown;
 }
 
-/** The quill module's editor class: what the placeholders register with and the embeds are read from. */
+/** The quill module's editor class: what the placeholders are made of. */
 export interface QuillClass {
   import(name: string): unknown;
   register(...args: any[]): unknown;
-  readonly imports?: Record<string, unknown>;
 }
 
 /** The quill module the adapter works with: its editor class. */
@@ -64,7 +69,11 @@ export interface QuillEmbedFormat {
   block?: boolean;
 }
 
-/** What the document maps beyond `DEFAULT_FORMATS`; a null takes a default out. */
+/**
+ * What the document maps beyond `DEFAULT_FORMATS`. A null takes a default out: a mark then keeps Quill's name, and an
+ * embed is shown as a placeholder whatever a peer's marker says. To allow an editor some formats alone, give Quill its
+ * own `formats` option: what its registry lacks is a placeholder too.
+ */
 export interface QuillFormats {
   /** Quill's line formats of your own: a `\n`'s attributes, kept as the textblock's attrs. */
   lines?: readonly string[];

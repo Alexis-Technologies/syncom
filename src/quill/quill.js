@@ -41,7 +41,6 @@ const {
   marksOf,
   attributesOf,
   markerOfEmbed,
-  embedOfMarker,
   quillToSpans,
   spansToQuill,
   Layout,
@@ -111,45 +110,64 @@ const placeholder = (Base, name, tagName) => {
   return Placeholder;
 };
 
-// The placeholders of what Quill has no blot for, registered once per Quill class: an inline one for an embed slot,
-// a block one for a leaf.
+// The placeholders of what an editor has no blot for, put into its own registry once: an inline one for an embed slot,
+// a block one for a leaf. An editor made with Quill's `formats` has a registry of its own, which holds nothing else.
 const REGISTERED = new WeakSet();
-const register = (Quill) => {
-  if (REGISTERED.has(Quill)) return;
-  REGISTERED.add(Quill);
-  Quill.register(placeholder(Quill.import('blots/embed'), EMBED_BLOT, 'SPAN'), true);
-  Quill.register(placeholder(Quill.import('blots/block/embed'), BLOCK_BLOT, 'DIV'), true);
+const register = (Quill, registry) => {
+  if (REGISTERED.has(registry)) return;
+  registry.register(
+    placeholder(Quill.import('blots/embed'), EMBED_BLOT, 'SPAN'),
+    placeholder(Quill.import('blots/block/embed'), BLOCK_BLOT, 'DIV'),
+  );
+  REGISTERED.add(registry);
 };
 
-// What a Quill class registers under an embed's name — a block embed, an inline one, or none — and whether its blot
-// shows a value as it is (an image's or a video's `sanitize` makes a URL it does not take `//:0`).
-const blotsOf = (Quill) => {
+// Quill's own embed blots that are no embed of a document: the caret's, an empty line's, the bases.
+const CORE_BLOTS = ['blots/break', 'blots/cursor', 'blots/embed', 'blots/block/embed'];
+// How many characters of embeds' values are remembered as shown before they are asked about again.
+const MAX_SHOWN = 1_000_000;
+
+// What an editor's registry holds under an embed's name — a block embed, an inline one, or none — and whether its blot
+// shows a value as it is: an image's or a video's `sanitize` makes a URL it does not take `//:0`, and a blot may throw
+// for a value (a formula where the page has no KaTeX). One that throws in the midst of a change of Quill's leaves the
+// editor apart from the field, and failures in a row stop the binding: so it is asked first, apart from the document.
+const registryOf = (Quill, scroll) => {
   const { EmbedBlot } = Quill.import('parchment');
   const BlockEmbed = Quill.import('blots/block/embed');
-  const known = new Map();
+  const core = new Set();
+  for (const name of CORE_BLOTS) core.add(Quill.import(name));
   const blotOf = (name) => {
-    const blot = Quill.imports?.[`formats/${name}`];
-    return typeof blot === 'function' && blot.prototype instanceof EmbedBlot ? blot : null;
+    const blot = scroll.query(name);
+    return typeof blot === 'function' && blot.prototype instanceof EmbedBlot && !core.has(blot) ? blot : null;
   };
   const kindOf = (name) => {
-    const seen = known.get(name);
-    if (seen !== undefined) return seen;
     const blot = blotOf(name);
     if (blot === null) return null;
-    const kind = blot.prototype instanceof BlockEmbed ? 'block' : 'inline';
-    known.set(name, kind);
-    return kind;
+    return blot.prototype instanceof BlockEmbed ? 'block' : 'inline';
   };
-  const accepts = (name, value) => {
+  // The values shown before, each made once: a formula renders, an image loads.
+  const shown = new Set();
+  let size = 0;
+  const shows = (name, value) => {
     const blot = blotOf(name);
-    if (blot === null || typeof blot.sanitize !== 'function') return true;
+    if (blot === null) return false;
+    const key = JSON.stringify([name, value]);
+    if (shown.has(key)) return true;
     try {
-      return blot.sanitize(value) === value;
+      if (typeof blot.sanitize === 'function' && blot.sanitize(value) !== value) return false;
+      blot.create(value);
     } catch {
       return false;
     }
+    if (size > MAX_SHOWN) {
+      shown.clear();
+      size = 0;
+    }
+    shown.add(key);
+    size += key.length;
+    return true;
   };
-  return { kindOf, accepts };
+  return { kindOf, shows };
 };
 
 const checkModules = (modules) => {
@@ -159,14 +177,14 @@ const checkModules = (modules) => {
   }
 };
 
-// A peer's op Quill takes as it is, inside a line: in a code block's line no embed and no format, which Quill would
-// leave out.
+const LINE_BREAK = /[\n\r]/;
+// A peer's op Quill takes as it is, inside a line: no embed, whose blot may show its value otherwise, and in a code
+// block's line no format, which Quill would leave out.
 const isFieldLineEdit = (op, line) => {
   if (op.delete !== undefined) return true;
-  if (line.isCode && (op.attributes !== undefined || typeof op.insert !== 'string')) return false;
+  if (line.isCode && op.attributes !== undefined) return false;
   if (op.insert === undefined) return !Object.hasOwn(op.attributes, 'embed');
-  if (typeof op.insert === 'string') return !op.insert.includes('\n');
-  return op.insert.embed === null || op.insert.embed?.isEmbed !== false;
+  return typeof op.insert === 'string' && !LINE_BREAK.test(op.insert);
 };
 
 // An edit's ops either way under a model: whether one of Quill's stays inside a line, and an op as the other side's.
@@ -200,12 +218,7 @@ const opsOf = (model) => {
     if (op.delete !== undefined) return { delete: op.delete };
     if (op.retain !== undefined) return { retain: op.retain, attributes: attributesOf(op.attributes, model) ?? {} };
     const attributes = attributesOf(op.attributes, model);
-    if (typeof op.insert === 'string') {
-      return attributes === undefined ? { insert: op.insert } : { insert: op.insert, attributes };
-    }
-    const embed = embedOfMarker(op.insert.embed, model);
-    if (attributes !== undefined) embed.attributes = { ...attributes, ...embed.attributes };
-    return embed;
+    return attributes === undefined ? { insert: op.insert } : { insert: op.insert, attributes };
   };
   return { isQuillLineEdit, fieldOp, quillOp };
 };
@@ -340,8 +353,9 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   checkModules(modules);
   const { Quill } = modules;
   const { formats, ...bindingOptions } = options ?? {};
-  register(Quill);
-  const model = createModel({ formats, ...blotsOf(Quill) });
+  // The formats checked here; what an editor's registry holds is known once there is one (`attach`).
+  let model = createModel({ formats });
+  let ops = opsOf(model);
   const Delta = Quill.import('delta');
   const source = bindingOptions.source ?? Symbol('quill');
   const failed = failureReporter(storage, id, path);
@@ -358,13 +372,30 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   // null while nothing composes or nothing came.
   let held = null;
   let isComposing = false;
+  let isWriting = false;
   const readingNow = () => {
     reading ??= quillToSpans(quill.getContents().ops, model);
     return reading;
   };
   const fit = createFit(readingNow, diffSpans);
 
-  const { isQuillLineEdit, fieldOp, quillOp } = opsOf(model);
+  // Quill's own call for the field's change, silent. A blot that throws in the midst of it leaves the scroll's batch
+  // open, and Quill hears no typing from then on: closed, what it tells of a change half made heard by no one here.
+  const write = (change) => {
+    isWriting = true;
+    try {
+      quill.updateContents(change, 'silent');
+    } catch (error) {
+      try {
+        quill.scroll.batchEnd();
+      } catch {
+        // The document it stopped in is read again whatever it is.
+      }
+      throw error;
+    } finally {
+      isWriting = false;
+    }
+  };
 
   // Quill's document read again after the field's change landed: what it shows otherwise is held, never sent for.
   const settle = (expected) => {
@@ -377,7 +408,7 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   // The field's reading `expected` shown: the smallest change from what Quill shows, made silently.
   const land = (expected) => {
     const change = quill.getContents().diff(new Delta(spansToQuill(expected, model)));
-    if (change.ops.length > 0) quill.updateContents(change, 'silent');
+    if (change.ops.length > 0) write(change);
     settle(expected);
   };
 
@@ -385,10 +416,10 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   // the field lacked of the document before, so the fit goes with it.
   const local = (delta, before) => {
     if (fit.unfit.length === 0) {
-      const ops = layout.fromQuill(delta, isQuillLineEdit, fieldOp);
-      if (ops !== null) {
+      const edit = layout.fromQuill(delta, ops.isQuillLineEdit, ops.fieldOp);
+      if (edit !== null) {
         reading = null;
-        return ops;
+        return edit;
       }
     }
     const base = fit.unfit.length > 0 ? fit.base : (reading ?? quillToSpans(before.ops, model));
@@ -401,7 +432,7 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   };
   const reportChanges = failed('editor.change', bindingOptions.onError);
   const onText = (delta, before, from) => {
-    if (report === null || layout === null || from === 'silent') return;
+    if (report === null || layout === null || isWriting || from === 'silent') return;
     let out;
     try {
       out = local(delta.ops, before);
@@ -424,9 +455,9 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   // A peer's change is never answered with an edit.
   const take = (delta) => {
     if (fit.unfit.length === 0) {
-      const ops = layout.toQuillDelta(delta, isFieldLineEdit, quillOp);
-      if (ops !== null) {
-        if (ops.length > 0) quill.updateContents(ops, 'silent');
+      const change = layout.toQuillDelta(delta, isFieldLineEdit, ops.quillOp);
+      if (change !== null) {
+        if (change.length > 0) write(change);
         reading = null;
         return;
       }
@@ -435,9 +466,9 @@ const createQuill = (storage, id, path, modules, options = {}) => {
     land(deltaToSpans(compose(spansToDelta(base), delta)));
   };
   const adapter = {
-    setContents: (ops) => {
-      if (isComposing) held = { contents: ops, delta: [] };
-      else land(deltaToSpans(ops));
+    setContents: (contents) => {
+      if (isComposing) held = { contents, delta: [] };
+      else land(deltaToSpans(contents));
     },
     updateContents: (delta) => {
       if (!isComposing) return void take(delta);
@@ -477,12 +508,17 @@ const createQuill = (storage, id, path, modules, options = {}) => {
       typeof target.getContents !== 'function' ||
       typeof target.updateContents !== 'function' ||
       typeof target.on !== 'function' ||
-      typeof target.off !== 'function'
+      typeof target.off !== 'function' ||
+      typeof target.scroll?.query !== 'function' ||
+      typeof target.scroll.registry?.register !== 'function'
     ) {
-      throw new ArgumentError('attach() takes a Quill editor');
+      throw new ArgumentError('attach() takes a Quill 2 editor');
     }
     if (text !== null) throw new ArgumentError('attach(): this binding is attached already');
     quill = target;
+    register(Quill, quill.scroll.registry);
+    model = createModel({ formats, ...registryOf(Quill, quill.scroll) });
+    ops = opsOf(model);
     // Quill's history records what it hears, a silent change too: undone, a peer's text went with this editor's.
     if (quill.history?.options !== undefined) quill.history.options.userOnly = true;
     isComposing = quill.composition?.isComposing === true;

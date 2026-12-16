@@ -30,6 +30,8 @@ const STRUCTURE = new Set(['header', 'list', 'blockquote', 'code-block']);
 // The placeholders of what Quill has no blot for (src/quill/quill.js registers them): the marker is their value.
 const EMBED_BLOT = 'syncom-embed';
 const BLOCK_BLOT = 'syncom-block';
+// The placeholder's value for a slot whose marker is null: Quill takes an embed of no value for text, its name.
+const NOTHING = 'null';
 // Quill's value of a code block that names no language.
 const PLAIN = 'plain';
 
@@ -93,20 +95,33 @@ const checkEmbed = (key, rule) => {
   }
 };
 
+// The embeds `formats.embeds` takes out with a null, by name and by the marker's type: no marker makes one of them.
+const takenOut = (given) => {
+  const out = new Set();
+  if (given === undefined) return out;
+  for (const name of Object.keys(given)) {
+    if (given[name] !== null) continue;
+    out.add(name);
+    if (Object.hasOwn(DEFAULT_FORMATS.embeds, name)) out.add(DEFAULT_FORMATS.embeds[name].type);
+  }
+  return out;
+};
+
 /**
- * The model of a set of formats: `options.formats` (`{ lines, marks, embeds }`, over `DEFAULT_FORMATS`),
- * `options.kindOf(name)` — `'block'`, `'inline'` or null — what a Quill registers under an embed's name (without it
- * the formats say) and `options.accepts(name, value)`, whether its blot shows the value as it is.
+ * The model of a set of formats: `options.formats` (`{ lines, marks, embeds }`, over `DEFAULT_FORMATS`) and what one
+ * editor's registry says, where there is one: `options.kindOf(name)` — `'block'`, `'inline'` or null — what it holds
+ * under an embed's name (without it the formats say) and `options.shows(name, value)`, whether its blot shows the
+ * value as it is.
  */
 const createModel = (options = {}) => {
   if (!isObject(options)) throw new ArgumentError('createQuill() takes options as an object');
-  const { formats = {}, kindOf = null, accepts = null } = options;
+  const { formats = {}, kindOf = null, shows = null } = options;
   if (!isObject(formats)) throw new ArgumentError('createQuill() takes formats as an object');
-  if (kindOf !== null && typeof kindOf !== 'function') {
-    throw new ArgumentError('createQuill() takes kindOf as a function');
-  }
-  if (accepts !== null && typeof accepts !== 'function') {
-    throw new ArgumentError('createQuill() takes accepts as a function');
+  for (const name of ['kindOf', 'shows']) {
+    const given = options[name];
+    if (given !== undefined && given !== null && typeof given !== 'function') {
+      throw new ArgumentError(`createQuill() takes ${name} as a function`);
+    }
   }
   const lines = new Set(DEFAULT_FORMATS.lines);
   if (formats.lines !== undefined) {
@@ -136,8 +151,12 @@ const createModel = (options = {}) => {
   for (const entry of embeds) {
     if (entry[1].attrs !== undefined) for (const key of Object.keys(entry[1].attrs)) embedAttrs.add(key);
   }
-  // Whether Quill shows an embed's value as it is (an image's URL it does not sanitize away).
-  const holds = accepts ?? (() => true);
+  const excluded = takenOut(formats.embeds);
+  // Whether Quill shows an embed's value as it is. Quill takes an embed of no value for text: its name, spelled out.
+  const holds = (name, value) => {
+    if (value === undefined || value === null || excluded.has(name)) return false;
+    return shows === null || shows(name, value);
+  };
   const model = { lines, marks, embeds, quillMarks, quillEmbeds, embedAttrs, kind, holds };
   MODELS.add(model);
   return model;
@@ -195,11 +214,17 @@ const attributesOf = (marks, model) => {
 
 // Embeds
 
+// The marker a placeholder holds; null for one that holds none (its HTML may be pasted from anywhere).
+const markerHeld = (value, isEmbed) => {
+  if (!isObject(value) || typeof value.type !== 'string' || value.type.length === 0) return null;
+  return value.isEmbed === isEmbed ? value : { ...value, isEmbed };
+};
+
 /** An embed of Quill (`{ [name]: value }` and its op's attributes) as a marker; a placeholder's is its value. */
 const markerOfEmbed = (insert, attributes, model) => {
   const name = Object.keys(insert)[0];
   const value = insert[name];
-  if (name === EMBED_BLOT || name === BLOCK_BLOT) return value;
+  if (name === EMBED_BLOT || name === BLOCK_BLOT) return markerHeld(value, name === EMBED_BLOT);
   const rule = model.embeds.get(name);
   const isBlock = model.kind(name) === 'block';
   if (rule === undefined) return { type: name, parents: [], attrs: { value }, isEmbed: !isBlock };
@@ -216,13 +241,14 @@ const markerOfEmbed = (insert, attributes, model) => {
 /** A marker as Quill's embed `{ insert, attributes? }`: by the rule of its type where a Quill has it, else a placeholder. */
 const embedOfMarker = (marker, model) => {
   const isBlock = isObject(marker) && marker.isEmbed === false;
-  const placeholder = { insert: { [isBlock ? BLOCK_BLOT : EMBED_BLOT]: marker } };
+  const placeholder = { insert: { [isBlock ? BLOCK_BLOT : EMBED_BLOT]: marker ?? NOTHING } };
   if (!isObject(marker) || typeof marker.type !== 'string' || !isObject(marker.attrs)) return placeholder;
   const back = model.quillEmbeds.get(marker.type);
   const name = back === undefined ? marker.type : back.name;
   if (model.kind(name) !== (isBlock ? 'block' : 'inline')) return placeholder;
   const key = back?.rule.key ?? 'value';
-  // A value the blot would make another (a URL it sanitizes) is the placeholder's: the field keeps it whole.
+  // A value the blot would make another (a URL it sanitizes) or would not take is the placeholder's: the field keeps
+  // it whole.
   if (!Object.hasOwn(marker.attrs, key) || !model.holds(name, marker.attrs[key])) return placeholder;
   const op = { insert: { [name]: marker.attrs[key] } };
   const own = back?.rule.attrs;
@@ -524,14 +550,16 @@ const spansToQuill = (spans, options) => {
     line ??= {};
     if (span.type === 'text') {
       const attributes = attributesOf(span.marks, model);
+      // A carriage return is a line break to Quill.
+      const text = span.text.includes('\r') ? span.text.replace(/\r\n?/g, '\n') : span.text;
       let from = 0;
-      for (let at = span.text.indexOf('\n'); at !== -1; at = span.text.indexOf('\n', at + 1)) {
-        if (at > from) pushInsert(ops, span.text.slice(from, at), attributes);
+      for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) {
+        if (at > from) pushInsert(ops, text.slice(from, at), attributes);
         // A line break of the text is one of Quill's, with the line's formats: a code block's next line.
         pushInsert(ops, '\n', hasKeys(line) ? line : undefined);
         from = at + 1;
       }
-      if (from < span.text.length) pushInsert(ops, span.text.slice(from), attributes);
+      if (from < text.length) pushInsert(ops, text.slice(from), attributes);
       continue;
     }
     const embed = embedOfMarker(span.value, model);

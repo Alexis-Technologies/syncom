@@ -217,16 +217,18 @@ describe('Quill', { skip }, () => {
       { formats: { embeds: { mention: { key: 'id' } } } },
       { formats: null },
       { kindOf: 1 },
-      { accepts: 1 },
+      { shows: 1 },
       null,
     ]) {
       assert.throws(() => M.createModel(bad), INVALID_ARGUMENT, JSON.stringify(bad));
     }
     assert.throws(() => M.quillToSpans([{ retain: 1 }]), INVALID_ARGUMENT);
     assert.throws(() => M.quillToSpans([{ insert: 1 }]), INVALID_ARGUMENT);
-    // A placeholder whose marker does not read holds none (an adapter registers the placeholders with its Quill).
-    Q.createQuill({}, 'id', 'notes', env);
-    assert.strictEqual(env.Quill.import('formats/syncom-embed').value({ getAttribute: () => '{' }), null);
+    // A placeholder holds a marker of its own kind, or none: its HTML may come from a clipboard.
+    const held = (value) => M.markerOfEmbed({ 'syncom-embed': value }, undefined, M.createModel());
+    const marker = { type: 'rule', parents: [], attrs: {}, isEmbed: true };
+    assert.deepStrictEqual([held(marker), held({ ...marker, isEmbed: false })], [marker, marker]);
+    for (const value of [true, 'null', {}, { type: 1 }, null]) assert.strictEqual(held(value), null);
   });
 
   it('should map an index of Quill to the field’s and back, line by line, and translate an edit inside lines', () => {
@@ -585,5 +587,158 @@ describe('Quill', { skip }, () => {
     await again.end();
     assert.strictEqual(quill.getText(), 'anew!x\n');
     assert.strictEqual((await storage.get(id)).notes, 'late anew!');
+  });
+
+  it('should show as a placeholder what this editor’s own registry lacks — Quill’s `formats`, no KaTeX, a value no blot takes — and never stop on it', async (t2) => {
+    const image = { type: 'image', attrs: { src: 'https://example.test/a.png' } };
+    const formula = { type: 'formula', attrs: { value: 'e=mc^2' } };
+    const { katex } = env.window;
+    t2.after(() => void (env.window.katex = katex));
+    const CASES = [
+      {
+        name: 'formats',
+        options: { formats: ['bold'] },
+        markers: [image, formula, { type: 'rule' }],
+        isShown: [0, 0, 0],
+      },
+      { name: 'katex', markers: [image, formula, { type: 'rule' }], isShown: [1, 0, 0], hasNoKatex: true },
+      {
+        name: 'values',
+        markers: [
+          { type: 'formula', attrs: { value: null } },
+          { type: 'image', attrs: {} },
+          { type: 'cursor', attrs: { value: 'x' } },
+        ],
+        isShown: [0, 0, 0],
+      },
+    ];
+    for (const { name, options, markers, isShown: shown, hasNoKatex = false } of CASES) {
+      env.window.katex = hasNoKatex ? undefined : katex;
+      for (const isOpen of [false, true]) {
+        const storage = await createDatabase(t2, `registry-${name}-${isOpen}`);
+        const id = await storage.insert({});
+        await storage.updateText(id, 'notes', 'ab');
+        const quill = editorOf(t2, options);
+        const errors = [];
+        const qb = Q.createQuill(storage, id, 'notes', env, { onError: (error) => errors.push(error.message) });
+        t2.after(() => qb.stop());
+        if (isOpen) {
+          await qb.attach(quill).ready;
+          quill.insertText(2, '.', 'user');
+          await qb.binding.flush();
+        }
+        // From the end: every one right after `a`.
+        for (const marker of markers.toReversed()) await storage.insertEmbed(id, 'notes', isOpen ? 2 : 1, marker);
+        if (!isOpen) await qb.attach(quill).ready;
+        await tick();
+        const { ops } = quill.getContents();
+        assert.strictEqual(ops[0].insert, 'a', name);
+        assert.deepStrictEqual(
+          markers.map((_marker, at) => (Object.hasOwn(ops[at + 1].insert, 'syncom-embed') ? 0 : 1)),
+          shown,
+          `${name}, ${isOpen ? 'open' : 'opening'}`,
+        );
+        quill.insertText(quill.getLength() - 1, '!', 'user');
+        await qb.binding.flush();
+        assert.ok(await isShown(storage, id, quill));
+        const held = (await fieldOf(storage, id)).filter((span) => span.type === 'embed').map((span) => span.value);
+        assert.deepStrictEqual(
+          held.map(({ type, attrs }) => [type, attrs.src ?? attrs.value]),
+          markers.map(({ type, attrs = {} }) => [type, attrs.src ?? attrs.value]),
+          'the field keeps each as it is',
+        );
+        assert.deepStrictEqual([errors, qb.binding.stopped], [[], false], name);
+      }
+    }
+  });
+
+  it('should keep an embed taken out of the formats a placeholder under any key, a marker of null, and a line break of a peer’s text in step', async (t2) => {
+    const storage = await createDatabase(t2, 'peers');
+    const id = await storage.insert({});
+    const quill = editorOf(t2);
+    const errors = [];
+    const qb = Q.createQuill(storage, id, 'notes', env, {
+      formats: { embeds: { video: null } },
+      onError: (error) => errors.push(error.message),
+    });
+    t2.after(() => qb.stop());
+    await qb.attach(quill).ready;
+    quill.insertText(0, 'hello', 'user');
+    await qb.binding.flush();
+    await storage.splitBlock(id, 'notes', 6, { type: 'video', attrs: { src: 'https://example.test/' } });
+    await storage.splitBlock(id, 'notes', 7, { type: 'video', attrs: { value: 'https://example.test/' } });
+    await storage.applyDelta(id, 'notes', [{ retain: 2 }, { insert: { embed: null } }]);
+    await tick();
+    assert.strictEqual(quill.root.querySelectorAll('iframe').length, 0);
+    assert.strictEqual(quill.root.querySelectorAll('.syncom-block').length, 2);
+    assert.deepStrictEqual(
+      [quill.getText(), quill.getContents().ops[1]],
+      ['hello\n', { insert: { 'syncom-embed': 'null' } }],
+    );
+    // A lone carriage return is a line of Quill's: shown as one, and its line's format lands where Quill has it.
+    await storage.splice(id, 'notes', 5, 0, '\r');
+    await waitUntil(() => quill.getText() === 'hel\nlo\n');
+    quill.formatLine(6, 1, 'header', 1, 'user');
+    await qb.binding.flush();
+    assert.ok(await isShown(storage, id, quill));
+    const spans = await fieldOf(storage, id);
+    assert.deepStrictEqual(
+      spans.map((span) => span.value?.type ?? span.text ?? span.value),
+      ['paragraph', 'h', null, 'el', 'heading', 'lo', 'video', 'video'],
+    );
+    assert.deepStrictEqual(errors, []);
+  });
+
+  it('should read the editor again where a blot throws in the midst of Quill’s change, and leave Quill hearing its typing even where the binding stops on it', async (t2) => {
+    const Embed = env.Quill.import('blots/embed');
+    let throws = 0;
+    class Fragile extends Embed {
+      static blotName = 'fragile';
+      static className = 'fragile';
+      static tagName = 'SPAN';
+      static value = (node) => node.getAttribute('data-value');
+      static create(value) {
+        const node = super.create(value);
+        node.setAttribute('data-value', value);
+        return node;
+      }
+      constructor(scroll, node) {
+        super(scroll, node);
+        if (throws > 0) {
+          throws--;
+          throw new Error('fragile');
+        }
+      }
+    }
+    env.Quill.register(Fragile, true);
+    const storage = await createDatabase(t2, 'throws');
+    const id = await storage.insert({});
+    const quill = editorOf(t2);
+    const errors = [];
+    const qb = Q.createQuill(storage, id, 'notes', env, { onError: (error) => errors.push(error.message) });
+    t2.after(() => qb.stop());
+    await qb.attach(quill).ready;
+    quill.insertText(0, 'hello', 'user');
+    await qb.binding.flush();
+    throws = 1;
+    await storage.insertEmbed(id, 'notes', 3, { type: 'fragile', attrs: { value: 'v' } });
+    await tick();
+    assert.deepStrictEqual(errors, ['fragile']);
+    assert.deepStrictEqual(quill.getContents().ops[1], { insert: { fragile: 'v' } });
+    // Quill's batch is closed: what is typed in the DOM is heard.
+    quill.root.querySelector('p').lastChild.data = 'llo, typed';
+    await tick();
+    await qb.binding.flush();
+    assert.ok(await isShown(storage, id, quill));
+    assert.ok((await storage.get(id)).notes.endsWith('llo, typed'));
+    // Failures in a row stop the binding; the editor is the application's, and tells what is typed in it as before.
+    throws = Infinity;
+    await storage.insertEmbed(id, 'notes', 3, { type: 'fragile', attrs: { value: 'w' } });
+    await waitUntil(() => qb.binding.stopped);
+    let heard = 0;
+    quill.on('text-change', () => heard++);
+    quill.root.querySelector('p').lastChild.data += '!';
+    await tick();
+    assert.strictEqual(heard, 1);
   });
 });
