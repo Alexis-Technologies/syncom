@@ -11,15 +11,12 @@ const { memory } = require('../src/memory/memory.js');
 const { createUndo } = require('../src/undo/undo.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
+const { optional } = require('./utils/optional.js');
 
-const load = () => {
-  try {
-    return { state: require('@codemirror/state'), view: require('@codemirror/view') };
-  } catch {
-    return null;
-  }
-};
-const cm = load();
+const cm = optional(['@codemirror/state', '@codemirror/view'], () => ({
+  state: require('@codemirror/state'),
+  view: require('@codemirror/view'),
+}));
 const skip = cm === null ? '@codemirror/* is not installed' : false;
 const CM = require('../src/codemirror/codemirror.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');

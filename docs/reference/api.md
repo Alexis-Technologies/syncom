@@ -1770,13 +1770,15 @@ builds on. See [Editors](../guide/editors).
 
 | Member | Notes |
 | --- | --- |
-| `createTextBinding(storage, id, path, adapter, { source, window, onReset, onError, onStop }?)` | Binds an editor, through an adapter (`setContents(ops)`, `updateContents(delta)`, `onChange(listener)`), to text field `path` of record `id` over a [text handle](./text#the-text-handle) (`openText()`): the editor's edits are made at once over the handle's reading and logged `window` ms later (the storage's `defer` by default) as one transaction, keystrokes that continue each other as one op; every other writer's change reaches the editor as a delta in its indices. `{ id, field, source, ready, shadow, pending, flush(), stop() }`; a reset, the record gone or a flush not logged (`ALX_ERR_UNLOGGED`) reloads the editor and drops what was not logged (`onReset`); five failures in a row stop it (`onStop`) |
+| `createTextBinding(storage, id, path, adapter, { source, window, onReset, onError, onStop }?)` | Binds an editor, through an adapter (`setContents(ops)`, `updateContents(delta)`, `onChange(listener, fail)`: `fail(error)` for an edit the adapter could not read), to text field `path` of record `id` over a [text handle](./text#the-text-handle) (`openText()`): the editor's edits are made at once over the handle's reading and logged `window` ms later (the storage's `defer` by default) as one transaction, keystrokes that continue each other as one op; every other writer's change reaches the editor as a delta in its indices. `{ id, field, source, ready, shadow, pending, flush(), stop() }`; a reset, the record gone or a flush not logged (`ALX_ERR_UNLOGGED`) reloads the editor and drops what was not logged (`onReset`); five failures in a row stop it (`onStop`) |
 | `compose(a, b)`, `transform(a, b, priority?)`, `transformIndex(index, delta, priority?)`, `applyToText(text, delta)` | Deltas (Quill's form): the two as one; `b` rewritten to apply after `a` (with `priority`, `a`'s insert first at a tie); where an index is once a delta has applied; a text once a delta has applied (an embed slot as U+FFFC) |
 | `spansToDelta(spans)`, `deltaToSpans(ops)`, `spansToBlocks(spans)`, `blocksToSpans(blocks)` | A reading as a document delta and back; typed spans cut at the block markers (what `blocks()` reads) and back |
 | `diffSpans(before, after)`, `diffBlocks(before, after)` | The delta that takes one reading to another — cuts and inserts, a marker changed as `{ retain: 1, attributes: { embed } }`, marks changed over what stays — for `applyDelta()` |
 | `selectionToTokens(storage, id, path, { anchor, head? })`, `tokensToSelection(storage, tokens)` | A selection as cursor tokens `{ id, field, anchor, head }` that survive the edits around it, and back to indices (`null` once a place is gone) |
 | `presenceCursors(presence, storage, id, path, { key }?)` | The cursors a presence room holds on the field — each state's `key` (`cursor`) as tokens — resolved: `[{ node, state, anchor, head }]` |
 | `createFit(read, diff)` | For an adapter: what its document differs from the field by, held for the editor's next edit — `{ unfit, base, hold(base, unfit?, back?), send(local, base), toDoc(index), toField(index) }` |
+| `unfitReporter(storage, id, path, name, onUnfit?)` | For an adapter: `(unfit) => void`, what its document leaves out of the field to `onUnfit` each time, or a warn `editor.unfit` once; a delta that only adds is not told |
+| `followCursors({ presence, storage, id, path, key, binding, selection, draw, report })` | For an adapter: a presence room followed until `stop()` — the other nodes' cursors on the field to `draw(cursors)` as the room changes and on `show()`, the editor's `selection()` published on `share()` once its edits are logged. Each runs one at a time and once more for what came meanwhile, so a burst of keystrokes is two lookups of the whole room and the last selection is the one published |
 | `undoSteps(manager, binding, report)` | For an adapter's commands: `{ undo(run), redo(run) }` over an undo manager — whether there is a step and, with `run`, the step taken once the binding's edits are logged; a failure to `report` |
 | `failureReporter(storage, id, path)` | `(event, onError?) => (error) => void`: a failure of an adapter's own work to `onError`, or a warn `event` |
 
@@ -1798,6 +1800,30 @@ builds on. See [Editors](../guide/editors).
 | --- | --- |
 | `createCodeMirror(storage, id, path, { state, view? }, options?)` | The @codemirror modules are the caller's, injected. `{ extension, source, binding, attach(view), cursors(presence, { field, className, render }?) → { extension, stop() }, commands(undoManager) → { undo, redo, keys }, stop() }`; `options` as `createTextBinding`'s |
 | `deltaOfChanges(changeSet)`, `changesOfDelta(delta)` | A ChangeSet as a delta over the document before it, and a delta as change specs |
+
+## Quill (subpath)
+
+`@alexify/syncom/quill` — a Quill 2 editor bound to a text field. See [Editors](../guide/editors#bind-quill).
+
+| Member | Notes |
+| --- | --- |
+| `createQuill(storage, id, path, { Quill }, options?)` | Quill's class is the caller's, injected. `{ source, binding, attach(quill), cursors(presence, { field, label, color, onError }?) → { stop() }, commands(undoManager, { onError }?) → { undo, redo, bindings }, indexOf(index), posOf(index), stop() }`; `options` as `createTextBinding`'s, `formats` (`{ lines, marks, embeds }`) over `DEFAULT_FORMATS`, a `null` taking one out, and `onUnfit(delta)` for the structure Quill cannot hold. `attach` reads the editor's own registry, puts the placeholders in it and sets Quill's `history.options.userOnly`; `bindings` go into `modules.keyboard.bindings`; `cursors` needs the editor's quill-cursors module (`modules/cursors`) |
+| `quillToSpans(ops, { formats }?)`, `spansToQuill(spans, { formats }?)` | A Quill document (inserts alone) as typed spans with ProseMirror's block markers, and back; a marker Quill has no blot for is a `syncom-embed` or `syncom-block` placeholder holding it. A list is read 64 levels deep |
+| `DEFAULT_FORMATS` | What the document maps by default, in the table below |
+
+| Quill | The field |
+| --- | --- |
+| a line | `paragraph`; its formats other than the ones below are the marker's `attrs` (`align`, `direction`, `indent`) |
+| `header: n` | `heading { level: n }` |
+| `code-block` (a run of lines) | one `code_block`, its lines joined by `\n`; a language other than `plain` as `attrs.language` |
+| `blockquote` (a run of lines) | a `blockquote` container, a `paragraph` with `parents: ['blockquote']` per line |
+| `list: bullet` / `ordered` (a run of lines) | a `bullet_list {}` / `ordered_list { order: 1 }` container, a `list_item` and a `paragraph` per line; `indent` nests a list in the item before |
+| `list: checked` / `unchecked` | as `bullet`, the item `{ checked: true }` / `{ checked: false }` |
+| `bold`, `italic`, `code`, `link` | the marks `strong`, `em`, `code`, `link { href, title: null }`; any other inline format a mark of its own name |
+| `{ image: src }` (its `alt`, `title`) | an embed `image { src, alt, title }` |
+| `{ video: src }` | a leaf block `video { src }`, its formats (`width`, `height`, `align`) the marker's `attrs`, as any block embed's |
+| a block format the editor's registry has (`table`) | an attribute of the line's textblock |
+| `{ formula: value }`, another embed `{ name: value }` | an embed `{ type: name, attrs: { value } }` |
 
 ## Store (subpath)
 

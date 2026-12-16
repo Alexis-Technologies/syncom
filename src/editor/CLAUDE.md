@@ -8,7 +8,7 @@ The binding over a text handle, what the adapters share and never do. The rules 
 src/editor/editor.js      the @alexify/syncom/editor subpath — the editor-agnostic binding (over a text handle,
                           `openText`: edits at once, others' changes as deltas, reloads), delta compose/transform,
                           diffSpans/diffBlocks, spans↔blocks, selections as tokens, presence cursors, what an adapter
-                          shares (createFit, undoSteps, failureReporter); requires text/myers.js, text/quill.js and argument-errors.js only
+                          shares (createFit, unfitReporter, followCursors, undoSteps, failureReporter); requires text/myers.js, text/quill.js and argument-errors.js only
 ```
 
 ## Rules
@@ -26,7 +26,7 @@ src/editor/editor.js      the @alexify/syncom/editor subpath — the editor-agno
   editor's. A storage's `applyDelta(…, { expect, revision })` (EDIT-4) is for a caller without a
   handle: a whole document's delta made over a reading it holds.
 - **An editor adapter injects its editor and fits the field to its schema.** `/prosemirror`
-  (and `/codemirror`) take the editor's modules as an argument and require nothing of them
+  (and `/codemirror`, `/quill`) take the editor's modules as an argument and require nothing of them
   — the packages are devDependencies for skip-guarded tests and optional peerDependencies for
   their types. A ProseMirror document is a marker per block-level node in document order
   (`docToSpans`/`spansToDoc`); what the schema cannot hold is left out when it is read back.
@@ -43,3 +43,7 @@ src/editor/editor.js      the @alexify/syncom/editor subpath — the editor-agno
   that fails other than ALX_ERR_STALE reloads the editor from the handle's reading at once and the
   binding stops after `MAX_FAILURES` in a row: never retry in a microtask loop (it starved the
   event loop for hours once).
+- **What the adapters share is written once.** A room's cursors shown and the selection published are `followCursors`,
+  what a document leaves out is told by `unfitReporter`: each was three copies, and each copy had a gap of its own (a
+  lookup a peer and keystroke, the last selection dropped, a loss told by one adapter alone). An adapter that cannot
+  read its editor's edit hands the error to `fail`, `onChange`'s second argument — never a delta made up to be refused.

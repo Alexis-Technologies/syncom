@@ -20,17 +20,25 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 const createEditor = () => {
   let ops = [];
   const listeners = new Set();
+  let refuse = null;
   const editor = {
     setContents: (next) => void (ops = E.compose([], next)),
     updateContents: (delta) => void (ops = E.compose(ops, delta)),
-    onChange: (listener) => {
+    onChange: (listener, fail) => {
       listeners.add(listener);
+      refuse = fail;
       return () => listeners.delete(listener);
     },
+    // A failure of the adapter's own: an edit it could not read.
+    fail: (error) => refuse(error),
     getContents: () => ops,
     text: () => ops.map((op) => (typeof op.insert === 'string' ? op.insert : E.EMBED)).join(''),
     edit: (delta) => {
       ops = E.compose(ops, delta);
+      for (const listener of listeners) listener(delta);
+    },
+    // An edit as the editor reports it, in a shape of its own the fake's document does not hold.
+    report: (delta) => {
       for (const listener of listeners) listener(delta);
     },
     type: (index, text, attributes) =>
@@ -329,6 +337,86 @@ const runEditorTests = (assert, createStorage) => {
     assert.deepStrictEqual([editor.text(), (await storage.get(id)).body], ['base!', 'base!']);
   });
 
+  it('should read the editor again on an edit that is no delta, and throw nothing into the editor’s call', async (t2) => {
+    const storage = await createStorage(t2, 'A');
+    const id = await storage.insert({});
+    await storage.updateText(id, 'body', 'abcdef');
+    const editor = createEditor();
+    const errors = [];
+    const resets = [];
+    const binding = E.createTextBinding(storage, id, 'body', editor, {
+      onError: (error) => errors.push(error.code),
+      onReset: () => resets.push(editor.text()),
+    });
+    t2.after(() => binding.stop());
+    await binding.ready;
+    // An embed in the editor's own shape (Quill's `{ image }`), not the binding's `{ embed }`: the editor shows a
+    // character the field lacks, so it is read again — and the edit typed after it lands where the field has it.
+    assert.doesNotThrow(() => editor.report([{ retain: 1 }, { insert: { image: 'a.png' } }]));
+    assert.deepStrictEqual([errors, resets], [['ALX_ERR_INVALID_ARGUMENT'], ['abcdef']]);
+    editor.type(4, 'X');
+    await binding.flush();
+    assert.deepStrictEqual([editor.text(), (await storage.get(id)).body], ['abcdXef', 'abcdXef']);
+  });
+
+  it('should read the editor again on a failure the adapter tells of, as it is told, and stop on the fifth in a row with that reason', async (t2) => {
+    const warned = [];
+    const logger = { warn: (entry) => warned.push(entry) };
+    const storage = await createStorage(t2, 'A', { logger });
+    const id = await storage.insert({});
+    await storage.updateText(id, 'body', 'base');
+    const editor = createEditor();
+    const errors = [];
+    const stops = [];
+    let resets = 0;
+    const onError = (error) => errors.push(error.message);
+    const onReset = () => resets++;
+    const onStop = (reason) => stops.push(reason.message);
+    const binding = E.createTextBinding(storage, id, 'body', editor, { onError, onReset, onStop });
+    // Before the field is read there is nothing to read again.
+    editor.fail(new Error('early'));
+    await binding.ready;
+    for (let i = 1; i <= 5; i++) editor.fail(new Error(`own ${i}`));
+    editor.fail(new Error('late'));
+    assert.deepStrictEqual([errors, resets], [['own 1', 'own 2', 'own 3', 'own 4', 'own 5'], 4]);
+    assert.deepStrictEqual([stops, binding.stopped], [['own 5'], true]);
+    const stopped = () => warned.filter((entry) => entry.event === 'editor.stopped');
+    assert.deepStrictEqual(stopped(), [], 'onStop heard it');
+    // With no one to hear it, a binding that stopped says so: what is typed from then on is kept nowhere.
+    const other = createEditor();
+    const unheard = E.createTextBinding(storage, id, 'body', other, { onError });
+    await unheard.ready;
+    for (let i = 1; i <= 5; i++) other.fail(new Error(`own ${i}`));
+    assert.deepStrictEqual(
+      stopped().map(({ field, err }) => [field, err.message]),
+      [['body', 'own 5']],
+    );
+    const quiet = E.createTextBinding(storage, id, 'body', createEditor());
+    await quiet.ready;
+    quiet.stop();
+    assert.strictEqual(stopped().length, 1, 'a stop asked for is no failure');
+  });
+
+  it('should tell what an adapter’s document leaves out of the field, each time to onUnfit or once in the log, and nothing of what it adds', () => {
+    const warned = [];
+    const storage = { logger: { warn: (entry) => warned.push(entry) } };
+    const added = [{ insert: { embed: { type: 'paragraph' } } }];
+    const cut = [{ retain: 2 }, { delete: 1 }];
+    const restyled = [{ retain: 2, attributes: { comment: null } }];
+    const tell = E.unfitReporter(storage, 'r', 'body', 'quill');
+    for (const unfit of [[], added, cut, restyled]) tell(unfit);
+    assert.deepStrictEqual(warned, [{ event: 'editor.unfit', id: 'r', field: 'body', ops: 2 }]);
+    const heard = [];
+    const told = E.unfitReporter(storage, 'r', 'body', 'quill', (unfit) => heard.push(unfit));
+    for (const unfit of [[], added, cut, restyled]) told(unfit);
+    assert.deepStrictEqual(heard, [cut, restyled]);
+    const error = new Error('no');
+    E.unfitReporter(storage, 'r', 'body', 'quill', () => {
+      throw error;
+    })(cut);
+    assert.deepStrictEqual(warned.at(-1), { event: 'listener.error', name: 'quill', err: error });
+  });
+
   it('should drop what is typed before the field is read: it is over contents the load replaces', async (t2) => {
     const storage = await createStorage(t2, 'A');
     const id = await storage.insert({});
@@ -406,6 +494,18 @@ const runEditorTests = (assert, createStorage) => {
       spans: [{ type: 'text', text: 'ab', marks: {} }],
     });
     assert.throws(() => E.deltaToSpans([{ retain: 1 }]), INVALID_ARGUMENT);
+    // A block's slot is never paired with an embed, nor with text: a block that gives way to an image is a cut and an
+    // insert, so a mark the field holds on the block's slot never comes to show on the image.
+    const paragraph = { type: 'paragraph', parents: [], attrs: {}, isEmbed: false };
+    const image = { type: 'image', parents: [], attrs: { src: 'a.png' }, isEmbed: true };
+    assert.deepStrictEqual(
+      E.diffSpans([{ type: 'block', value: paragraph }], [{ type: 'embed', value: image, marks: { bold: true } }]),
+      [{ delete: 1 }, { insert: { embed: image }, attributes: { bold: true } }],
+    );
+    assert.deepStrictEqual(
+      E.diffSpans([{ type: 'text', text: '\uFFFB', marks: {} }], [{ type: 'block', value: paragraph }]),
+      [{ delete: 1 }, { insert: { embed: paragraph } }],
+    );
     // A new reading: the heading's level, a word, the image gone, a mark off, a paragraph under a quote.
     const after = E.spansToBlocks(before);
     after[0].attrs = { level: 2 };
@@ -523,6 +623,97 @@ const runEditorTests = (assert, createStorage) => {
     await assert.rejects(() => E.tokensToSelection(storage, { id }), INVALID_ARGUMENT);
     await assert.rejects(() => E.selectionToTokens(storage, id, 'body', {}), INVALID_ARGUMENT);
     await assert.rejects(() => E.presenceCursors({}, storage, id, 'body'), INVALID_ARGUMENT);
+  });
+
+  it('should follow a room’s cursors with one lookup of them all, run once more for what came meanwhile, and publish the selection last made', async (t2) => {
+    const storage = await createStorage(t2, 'A');
+    const id = await storage.insert({});
+    await storage.updateText(id, 'body', 'hello world');
+    const presence = createPresence(storage, { timeout: 5000 });
+    t2.after(() => presence.destroy());
+    const at = [];
+    for (let i = 0; i < 12; i++) at.push(await storage.cursor(id, 'body', i));
+    const states = [];
+    for (let i = 0; i < 50; i++) {
+      states.push([`peer${i}`, 1, Date.now(), { cursor: { id, field: 'body', anchor: at[i % 11] } }]);
+    }
+    await presence.apply({ p: 1, scope: '*', s: states });
+    let lookups = 0;
+    const counted = {
+      logger: storage.logger,
+      cursor: (...args) => storage.cursor(...args),
+      positions: (...args) => {
+        lookups++;
+        return storage.positions(...args);
+      },
+    };
+    // A room whose `set` takes a while: a selection moved meanwhile is the one published in the end.
+    let sets = 0;
+    const slow = {
+      node: presence.node,
+      get local() {
+        return presence.local;
+      },
+      states: () => presence.states(),
+      on: (...args) => presence.on(...args),
+      off: (...args) => presence.off(...args),
+      set: async (state) => {
+        sets++;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return presence.set(state);
+      },
+    };
+    const drawn = [];
+    const errors = [];
+    let anchor = 1;
+    const binding = { flush: async () => {} };
+    const follow = E.followCursors({
+      presence: slow,
+      storage: counted,
+      id,
+      path: 'body',
+      binding: () => binding,
+      selection: () => ({ anchor, head: anchor }),
+      draw: (cursors) => drawn.push(cursors.length),
+      report: (error) => errors.push(error),
+    });
+    for (let i = 0; i < 20; i++) follow.show();
+    await waitUntil(() => drawn.length === 2);
+    assert.deepStrictEqual([drawn, lookups], [[50, 50], 2]);
+    follow.share();
+    await waitUntil(() => sets === 1);
+    for (anchor = 2; anchor < 9; anchor++) follow.share();
+    await waitUntil(() => presence.local?.cursor?.anchor === at[9]);
+    assert.strictEqual(sets, 2, 'the ones between are passed over');
+    // A token of a peer's this field cannot read costs that peer its cursor alone.
+    await presence.apply({
+      p: 1,
+      scope: '*',
+      s: [['bad', 1, Date.now(), { cursor: { id, field: 'body', anchor: 'x' } }]],
+    });
+    await waitUntil(() => drawn.length > 2);
+    assert.strictEqual(drawn.at(-1), 50);
+    // A set that fails is told, and the selection goes with the next one.
+    const { set } = slow;
+    slow.set = () => Promise.reject(new Error('refused'));
+    anchor = 4;
+    follow.share();
+    await waitUntil(() => errors.length === 1);
+    slow.set = set;
+    follow.share();
+    await waitUntil(() => presence.local.cursor.anchor === at[4]);
+    follow.stop();
+    const before = drawn.length;
+    follow.show();
+    anchor = 5;
+    follow.share();
+    await presence.apply({
+      p: 1,
+      scope: '*',
+      s: [['late', 1, Date.now(), { cursor: { id, field: 'body', anchor: at[1] } }]],
+    });
+    await tick();
+    assert.deepStrictEqual([drawn.length, presence.local.cursor.anchor], [before, at[4]]);
   });
 
   it('should keep the laws of the delta algebra over random deltas; one style in any key order is one op', () => {

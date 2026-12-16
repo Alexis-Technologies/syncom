@@ -31,7 +31,9 @@
 // `spansToDelta`/`deltaToSpans`; selections as cursor tokens that survive
 // the edits around them, and a presence room's cursors resolved to
 // indices. For an adapter: `createFit` (what its document differs from the
-// field by), `undoSteps` (its undo commands), `failureReporter`.
+// field by), `unfitReporter` (saying so), `followCursors` (a presence room's
+// cursors shown, its own selection published), `undoSteps` (its undo
+// commands), `failureReporter`.
 // Requires src/text/myers.js (the text plugin's Myers diff), src/text/quill.js and
 // src/argument-errors.js only. The delta algebra is src/text/quill.js's (quill-delta's
 // rules, BSD-3-Clause; THIRD_PARTY_NOTICES.md); what is exported here checks what it is
@@ -44,6 +46,12 @@ const { push, chop } = quill;
 
 // Two values alike as JSON (a marker, an attribute's value).
 const isSame = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
+// of syncom's; `on` on any other.
+const LISTEN = Symbol.for('syncom.listen');
+const listen = (target, name, listener) =>
+  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
 
 const EMBED = '￼';
 // A failure — a flush not logged, an editor or a handle that refused — reloads
@@ -188,7 +196,13 @@ const blocksToSpans = (blocks) => {
   return spans;
 };
 
-// A reading flattened: its text, and per unit the marks and the marker.
+// What a block marker's slot reads as in a flattened reading: a character of its own, so the diff never pairs a
+// block with an embed. Paired, a block's slot became the embed — the field's marks on a block's slot, which no
+// reading shows, came to show on it, and a peer's change to the embed the diff stood for went with the slot cut.
+const BLOCK_UNIT = '\uFFFB';
+
+// A reading flattened: its text (a block's slot as BLOCK_UNIT, an embed's as EMBED), and per unit the marks and
+// the marker (undefined for text).
 const flatten = (spans) => {
   let text = '';
   const attrs = [];
@@ -202,12 +216,19 @@ const flatten = (spans) => {
         markers.push(undefined);
       }
     } else {
-      text += EMBED;
+      text += span.type === 'embed' ? EMBED : BLOCK_UNIT;
       attrs.push(span.type === 'embed' ? marksOf(span) : undefined);
       markers.push(span.value);
     }
   }
   return { text, attrs, markers };
+};
+
+// The insert of unit `at` of a flattened reading.
+const insertOf = (flat, at) => {
+  const op = flat.markers[at] === undefined ? { insert: flat.text[at] } : { insert: { embed: flat.markers[at] } };
+  if (flat.attrs[at] !== undefined) op.attributes = flat.attrs[at];
+  return op;
 };
 
 // The attributes that take `a`'s marks to `b`'s: a value changed or added, null for one gone.
@@ -239,6 +260,12 @@ const diffSpans = (before, after) => {
   let bi = 0;
   const retain = (count) => {
     for (let i = 0; i < count; i++) {
+      // A character of the text the diff paired with a slot (text may hold U+FFFB): a cut and an insert.
+      if ((a.markers[ai + i] === undefined) !== (b.markers[bi + i] === undefined)) {
+        push(ops, { delete: 1 });
+        push(ops, insertOf(b, bi + i));
+        continue;
+      }
       const attributes = attributesBetween(a.attrs[ai + i], b.attrs[bi + i]);
       const marker = a.markers[ai + i];
       const hasChanged = marker !== undefined && !isSame(marker, b.markers[bi + i]);
@@ -261,12 +288,7 @@ const diffSpans = (before, after) => {
       push(ops, { delete: count });
       ai += count;
     }
-    for (let j = 0; j < text.length; j++) {
-      const at = bi + j;
-      const op = b.text[at] === EMBED ? { insert: { embed: b.markers[at] ?? null } } : { insert: b.text[at] };
-      if (b.attrs[at] !== undefined) op.attributes = b.attrs[at];
-      push(ops, op);
-    }
+    for (let j = 0; j < text.length; j++) push(ops, insertOf(b, bi + j));
     bi += text.length;
   }
   retain(a.text.length - ai);
@@ -310,25 +332,44 @@ const tokensToSelection = async (storage, tokens) => {
   return anchorPlace === null || headPlace === null ? null : { anchor: anchorPlace.index, head: headPlace.index };
 };
 
+// Where `tokens` stand, asked for at once. A peer's state is the peer's word: a token this field cannot read fails them
+// all, and each pair is then asked for on its own — that peer's cursor left out, never every cursor of the room.
+const placesOf = async (storage, id, path, tokens) => {
+  try {
+    return await storage.positions(id, path, tokens);
+  } catch {
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 2) {
+      try {
+        const places = await storage.positions(id, path, [tokens[i], tokens[i + 1]]);
+        out.push(places[0], places[1]);
+      } catch {
+        out.push(null, null);
+      }
+    }
+    return out;
+  }
+};
+
 /** The cursors a presence room holds on `path` of `id` — each state's `key` (`cursor`) as tokens — resolved to indices now. */
 const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } = {}) => {
   if (!presence || typeof presence.states !== 'function') throw new ArgumentError('presenceCursors() takes a presence');
-  const out = [];
+  const found = [];
+  const tokens = [];
   for (const entry of presence.states()) {
-    const node = entry[0];
-    const state = entry[1];
-    const tokens = state?.[key];
-    if (!tokens || tokens.id !== id || tokens.field !== path || typeof tokens.anchor !== 'string') continue;
-    if (tokens.head !== undefined && typeof tokens.head !== 'string') continue;
-    // A peer's state is the peer's word: a token this field cannot read is
-    // that peer's cursor left out, never every cursor of the room.
-    let selection = null;
-    try {
-      selection = await tokensToSelection(storage, tokens);
-    } catch {
-      continue;
-    }
-    if (selection !== null) out.push({ node, state, ...selection });
+    const cursor = entry[1]?.[key];
+    if (!cursor || cursor.id !== id || cursor.field !== path || typeof cursor.anchor !== 'string') continue;
+    if (cursor.head !== undefined && typeof cursor.head !== 'string') continue;
+    found.push({ node: entry[0], state: entry[1] });
+    tokens.push(cursor.anchor, cursor.head ?? cursor.anchor);
+  }
+  const out = [];
+  if (found.length === 0) return out;
+  const places = await placesOf(storage, id, path, tokens);
+  for (let i = 0; i < found.length; i++) {
+    const anchor = places[2 * i];
+    const head = places[2 * i + 1];
+    if (anchor !== null && head !== null) out.push({ ...found[i], anchor: anchor.index, head: head.index });
   }
   return out;
 };
@@ -397,19 +438,27 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
       broken(error);
     }
   };
-  const unsubscribe = adapter.onChange((delta) => {
+  const edited = (delta) => {
     // Typed before the field was read: over contents the load replaces.
     if (isStopped || handle === null) return;
-    checkDelta('onChange', delta);
     try {
+      // What the editor reports goes no further than here: an edit that is no
+      // delta, or one the handle refuses, leaves the editor apart from the
+      // field — it is read again, never thrown into the editor's own call.
+      checkDelta('onChange', delta);
       handle.applyDelta(delta);
     } catch (error) {
-      // The handle refused what the editor shows: the two part ways — read again.
       return void broken(error);
     }
     // After a failure, the next flush that is logged ends the run of them.
     if (failures > 0) handle.flushed.then(() => void (failures = 0), NOOP);
-  });
+  };
+  // A failure of the adapter's own — an edit it could not read: the editor is
+  // apart from the field as after one the handle refuses, and told as it is.
+  const failed = (error) => {
+    if (!isStopped && handle !== null) broken(error);
+  };
+  const unsubscribe = adapter.onChange(edited, failed);
   // Stopped — by `stop()`, or after MAX_FAILURES in a row (`reason` the last
   // failure): nothing more is taken; what the editor typed is logged as the
   // handle closes.
@@ -419,6 +468,10 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     stopObserve();
     unsubscribe();
     if (handle !== null) void handle.close().catch(NOOP);
+    // The editor goes on taking what is typed in it, and nothing keeps it: said, where no one hears the stop.
+    if (reason !== null && onStop === null) {
+      storage.logger?.warn?.({ event: 'editor.stopped', id, field: path, err: reason });
+    }
     if (onStop !== null) {
       try {
         onStop(reason);
@@ -483,6 +536,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
 // itself, so a peer's change is never answered with an edit — and composed
 // in front of the editor's next edit (`send`). `toDoc`/`toField` map an
 // index across it; the way back is `diff(read(), base)`, made when asked.
+/** A fit over the document `read()` reads, `diff(from, to)` the delta between two of its readings. */
 const createFit = (read, diff) => {
   if (typeof read !== 'function' || typeof diff !== 'function') {
     throw new ArgumentError('createFit() takes read and diff');
@@ -490,6 +544,104 @@ const createFit = (read, diff) => {
   return new Fit(read, diff);
 };
 
+// Whether `unfit` takes something of the field's away or makes it another, more than what a document adds of its own
+// (the line an empty one shows).
+const isLoss = (unfit) => {
+  for (const op of unfit) if (op.delete !== undefined || op.attributes !== undefined) return true;
+  return false;
+};
+
+/**
+ * How an adapter says what its document leaves out of the field, which the editor's next edit sends to every peer:
+ * `unfit` to `onUnfit` each time, or a warn `editor.unfit` once; `name` the adapter's.
+ */
+const unfitReporter = (storage, id, path, name, onUnfit) => {
+  let hasWarned = false;
+  return (unfit) => {
+    if (!isLoss(unfit)) return;
+    if (typeof onUnfit === 'function') {
+      try {
+        onUnfit(unfit);
+      } catch (error) {
+        storage.logger?.warn?.({ event: 'listener.error', name, err: error });
+      }
+    } else if (!hasWarned) {
+      hasWarned = true;
+      storage.logger?.warn?.({ event: 'editor.unfit', id, field: path, ops: unfit.length });
+    }
+  };
+};
+
+// `run` one call at a time, and once more after the one in flight where it was asked for meanwhile: however many ask,
+// the last one's state is what it ran over. A failure goes to `report`.
+const trailing = (run, report) => {
+  let isRunning = false;
+  let isAsked = false;
+  const start = async () => {
+    isRunning = true;
+    while (isAsked) {
+      isAsked = false;
+      try {
+        await run();
+      } catch (error) {
+        report(error);
+      }
+    }
+    isRunning = false;
+  };
+  return () => {
+    isAsked = true;
+    if (!isRunning) void start();
+  };
+};
+
+/**
+ * An adapter's side of a presence room, from here until `stop()`: the other nodes' cursors on the field to `draw` as
+ * the room changes and on `show()`, and the editor's `selection()` — `{ anchor, head }` in the field's indices, or null
+ * — published under `key` on `share()`, once every edit the binding (`binding()`, null before it is made) sent landed.
+ */
+const followCursors = ({ presence, storage, id, path, key = 'cursor', binding, selection, draw, report }) => {
+  let isStopped = false;
+  let published = null;
+  const show = trailing(async () => {
+    if (isStopped) return;
+    const found = await presenceCursors(presence, storage, id, path, { key });
+    if (isStopped) return;
+    const others = [];
+    for (const cursor of found) if (cursor.node !== presence.node) others.push(cursor);
+    draw(others);
+  }, report);
+  const share = trailing(async () => {
+    const text = binding();
+    if (isStopped || text === null) return;
+    await text.flush();
+    const range = isStopped ? null : selection();
+    if (range === null) return;
+    const tokens = await selectionToTokens(storage, id, path, range);
+    const next = JSON.stringify(tokens);
+    if (isStopped || tokens === null || next === published) return;
+    await presence.set({ ...presence.local, [key]: tokens });
+    published = next;
+  }, report);
+  listen(presence, 'change', show);
+  show();
+  return {
+    show,
+    share,
+    stop: () => {
+      isStopped = true;
+      presence.off('change', show);
+    },
+  };
+};
+
+/**
+ * Undo and redo over an undo manager of the storage's (`createUndo()` of
+ * @alexify/syncom/undo) for an adapter's commands: `undo(run)`/`redo(run)`
+ * answer whether there is a step to take and, when `run`, take it once
+ * every edit the binding (`binding()`, null before it is made) sent has
+ * landed; a failure goes to `report`.
+ */
 const undoSteps = (manager, binding, report) => {
   if (!manager || typeof manager.undo !== 'function' || typeof manager.redo !== 'function') {
     throw new ArgumentError('commands() takes an undo manager: createUndo() from @alexify/syncom/undo');
@@ -506,6 +658,7 @@ const undoSteps = (manager, binding, report) => {
   return { undo: step('undo', 'canUndo'), redo: step('redo', 'canRedo') };
 };
 
+/** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
 const failureReporter = (storage, id, path) => (event, onError) => (error) => {
   if (typeof onError === 'function') onError(error);
   else storage.logger?.warn?.({ event, id, field: path, err: error });
@@ -550,15 +703,6 @@ class Fit {
   }
 }
 
-/** A fit over the document `read()` reads, `diff(from, to)` the delta between two of its readings. */
-/**
- * Undo and redo over an undo manager of the storage's (`createUndo()` of
- * @alexify/syncom/undo) for an adapter's commands: `undo(run)`/`redo(run)`
- * answer whether there is a step to take and, when `run`, take it once
- * every edit the binding (`binding()`, null before it is made) sent has
- * landed; a failure goes to `report`.
- */
-/** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
 module.exports = {
   EMBED,
   compose,
@@ -576,6 +720,8 @@ module.exports = {
   presenceCursors,
   createTextBinding,
   createFit,
+  unfitReporter,
+  followCursors,
   undoSteps,
   failureReporter,
 };

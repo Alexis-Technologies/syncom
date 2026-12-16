@@ -11,22 +11,19 @@ const { memory } = require('../src/memory/memory.js');
 const { createUndo } = require('../src/undo/undo.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
+const { optional } = require('./utils/optional.js');
 
-const load = () => {
-  try {
-    return {
-      model: require('prosemirror-model'),
-      state: require('prosemirror-state'),
-      transform: require('prosemirror-transform'),
-      view: require('prosemirror-view'),
-      basic: require('prosemirror-schema-basic'),
-      list: require('prosemirror-schema-list'),
-    };
-  } catch {
-    return null;
-  }
-};
-const pm = load();
+const PACKAGES = ['model', 'state', 'transform', 'view', 'schema-basic', 'schema-list'].map(
+  (name) => `prosemirror-${name}`,
+);
+const pm = optional(PACKAGES, () => ({
+  model: require('prosemirror-model'),
+  state: require('prosemirror-state'),
+  transform: require('prosemirror-transform'),
+  view: require('prosemirror-view'),
+  basic: require('prosemirror-schema-basic'),
+  list: require('prosemirror-schema-list'),
+}));
 const skip = pm === null ? 'prosemirror-* is not installed' : false;
 const PM = require('../src/prosemirror/prosemirror.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
@@ -296,6 +293,7 @@ describe('ProseMirror', { skip }, () => {
     const storage = await createDatabase(t2, 'fit');
     const id = await storage.insert({});
     await storage.updateText(id, 'body', 'plain text, no block');
+    await storage.mark(id, 'body', 0, 5, 'comment', 'c1');
     const unfit = [];
     const pmb = PM.createProseMirror(storage, id, 'body', pm, { onUnfit: (delta) => unfit.push(delta) });
     assert.throws(() => pmb.indexOf(1), { name: 'ArgumentError', message: 'indexOf(): attach() first' });
@@ -307,7 +305,7 @@ describe('ProseMirror', { skip }, () => {
     await pmb.binding.flush();
     assert.strictEqual(storage.vector[storage.nodeId], written, 'opening the editor writes nothing');
     assert.strictEqual(unfit.length, 1, 'what the schema cannot hold is said');
-    assert.ok(unfit[0].length > 0);
+    assert.deepStrictEqual(unfit[0].at(-1), { retain: 5, attributes: { comment: null } });
     assert.strictEqual(view.state.doc.textContent, 'plain text, no block');
     assert.deepStrictEqual((await storage.spans(id, 'body'))[0].type, 'text', 'the field as it was');
     // Position 1 is the default paragraph's start: index 1 of the document, index 0 of the field.

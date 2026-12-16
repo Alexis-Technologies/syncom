@@ -214,6 +214,41 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **Quill.** `@alexify/syncom/quill`: `createQuill(storage, id, path, { Quill }, options)` — Quill 2's own class,
+  injected — and `attach(quill)`. The document is held as the ProseMirror adapter holds one: a marker per block-level
+  node, a line a textblock (`header` a heading, a run of code lines one code block), the quote or the list it stands
+  in containers, an item a line's own, its other formats the textblock's attrs; `bold` is `strong` and `italic` `em`,
+  an image a slot of ProseMirror's image, a video a leaf. So a field reads the same in Quill, in ProseMirror and in
+  `blocks()`, and a heading or a list on the last line, which the binding over Quill's own deltas refused, is held. An
+  edit inside lines leaves op by op through a layout of the lines, any other as the difference of two readings; a
+  peer's change lands the same two ways, silently, with the selection carried; what Quill shows otherwise goes with
+  the editor's next edit, never as an answer; a marker Quill has no blot for, or an image URL its `sanitize` would
+  change, is a placeholder that keeps it. `commands(undoManager)` gives undo and redo and the key bindings for
+  Quill's keyboard module, ahead of its history, which is made to record this editor's edits alone — it took a peer's
+  text back. `cursors(presence)` drives the editor's quill-cursors module. `formats` maps lines, marks and embeds of
+  your own; `quillToSpans`/`spansToQuill` are exported. Quill and quill-cursors are optional peer dependencies;
+  the typings describe what the adapter reads of them, as quill 2.0's own do not compile under `nodenext`. Budget:
+  `/quill` 14.2 KB (13.8 measured), of it 2.7 for what the review below found.
+- **The Quill adapter, reviewed.** Found by probes and by a fuzz whose third node is no Quill and writes what Quill
+  never would (`QUILL_FUZZ=<seeds>` runs more of it):
+  - An IME: a peer's change that landed while one composed took the composed text with it and went to the field a second
+    time. It waits for the composition to end.
+  - A peer's marker could stop the binding for every client of the field: a formula where the page has no KaTeX, any
+    embed a Quill made with `formats` does not list, a mark named `cursor`, a heading of level 7. The editor's own
+    registry is asked for each value first, and what it does not take is a placeholder or is not shown.
+  - The first keystroke in Quill took the marks it has no format for off the field, for everyone: a ProseMirror comment,
+    a link of another protocol. They stay, and so do a paragraph's `id`, an image's title, where an ordered list starts.
+  - What Quill has formats for and the field had not: a video's width and alignment, a table module's cells.
+  - Structure Quill cannot hold is told before the next edit sends it, by `onUnfit` or a warn, as ProseMirror's is.
+  - `formats: { embeds: { video: null } }` keeps a peer's video out under any key of its marker.
+  - A document opens in an empty editor three times as fast (10 000 lines under jsdom: 6.3 s, now 2.0).
+- **`followCursors()` and `unfitReporter()` of `/editor`, for an adapter.** The three adapters had a copy each of a
+  room's cursors and the selection published, and each copy a gap: every peer's cursor was asked for on its own at
+  every keystroke (20 keystrokes in a room of 50 were 1020 lookups, now 2), and CodeMirror's and Quill's dropped the
+  selection made while one was being published. An adapter tells a failure of its own through the second argument of its
+  `onChange(listener, fail)`, and `onStop` hears that error rather than one made up to be refused. A binding that stops
+  on failures with no `onStop` is logged as `editor.stopped`. `onUnfit` tells a loss alone, in ProseMirror too: the
+  paragraph an empty document shows is none.
 - **`signal` and `onProgress` of `branch()`, `merge()`, `importJSON()` and `migrateStorage({ mode: 'merge' })`.** A
   signal stops the call between two pages or amid a file: a fork leaves nothing, the others go on from there when they
   are called again. `onProgress({ blobs, digest, size })` hears of each file. The files go four at once between stores
@@ -2296,6 +2331,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **`diffSpans` never pairs a block's slot with an embed.** The diff read a block marker's slot and an embed's as one
+  character, so a block that gave way to an image could stay as the image's slot, the marker set over it. The field
+  keeps marks on a block's slot that no reading shows; they came to show on the image, and a peer's change to the image
+  the diff stood for went with the slot it cut. Two Quill editors bolding an image while the other joined lines parted
+  that way. A block's slot is now a character of its own to the diff, and one paired with text is a cut and an insert.
+- **An editor's edit that is no delta reloads the editor.** `createTextBinding` checked what the adapter reported
+  outside its `try`: an embed in the editor's own shape (Quill's `{ insert: { image } }` where the binding takes
+  `{ insert: { embed } }`) threw `ALX_ERR_INVALID_ARGUMENT` into the editor's call, the editor kept a character the
+  field lacked, and every edit after it landed one place off on every node. It is now a failure like a refused one:
+  `onError` hears it and the editor is read from the field again.
 - **Nothing goes to a host that asks for proof of the key before the proof.** The dialer signed the challenge after it
   had taken the host as greeted, so an op that landed in between — a bootstrap's word, a write — was pushed first and
   refused 403 `UNPROVEN`, told as an `error`, the peer behind until it recovered; the bytes owed went the same way. The

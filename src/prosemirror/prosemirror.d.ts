@@ -43,7 +43,8 @@ export interface ProseMirrorOptions extends TextBindingOptions {
    * The field holds what this schema cannot (a mark, a node): the editor's
    * document leaves it out, and the next edit sends that change to every
    * peer — the delta from the field to the document. A warn
-   * (`editor.unfit`, once) without one.
+   * (`editor.unfit`, once) without one. What the document only adds (an
+   * empty one's paragraph) is not told.
    */
   onUnfit?: (delta: DeltaOp[]) => void;
 }

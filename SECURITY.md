@@ -202,6 +202,12 @@ These are the areas where a report matters most, roughly in order:
   `telemetry.includeIdentity` is on (the default): documented behaviour.
 - Anything requiring an attacker to already have write access to the storage
   directory, except where it defeats `validate` (see Chain integrity above).
+- What an application does with a field's content outside the editor. A text
+  field's embeds, links and attributes are the word of every node that may
+  write the record. The editor adapters hand an editor only what its own
+  formats take (a placeholder otherwise); HTML an editor exports is the
+  editor's, and Quill 2.0.3's `getSemanticHTML()` does not escape a
+  formula's or a video's value (CVE-2025-15056): sanitize it.
 - A bucket's own policy, its encryption and who else may read it. `atRest()`
   over an engine does not reach a blobs store of its own; a store left
   unwrapped holds the attachments in the clear, which is documented behaviour.

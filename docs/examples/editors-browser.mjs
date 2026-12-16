@@ -1,4 +1,4 @@
-// docs-examples: browser-only (an EditorView and Quill need a DOM; docs/examples/editors.mjs runs the same adapters in Node)
+// docs-examples: browser-only (an EditorView needs a DOM; docs/examples/editors.mjs runs the same adapters in Node)
 // The Editors page (docs/guide/editors.md) shows the regions of this file.
 import { createDatabase } from '@alexify/syncom/all';
 import { createPresence } from '@alexify/syncom/presence';
@@ -8,24 +8,6 @@ const { id } = await db.Task.insert({ title: 'Release notes' });
 const presence = createPresence(db);
 db.sync.presence(presence);
 const element = document.querySelector('#editor');
-
-// #region quill
-import Quill from 'quill';
-import { createTextBinding } from '@alexify/syncom/editor';
-
-const quill = new Quill(element, { theme: 'snow' });
-const binding = createTextBinding(db, id, 'notes', {
-  setContents: (ops) => quill.setContents(ops, 'silent'),
-  updateContents: (delta) => quill.updateContents(delta, 'silent'),
-  onChange: (listener) => {
-    const handler = (delta, _old, source) => source === 'user' && listener(delta.ops);
-    quill.on('text-change', handler);
-    return () => quill.off('text-change', handler);
-  },
-});
-await binding.ready;
-// #endregion quill
-binding.stop();
 
 // #region prosemirror
 import * as model from 'prosemirror-model';
