@@ -27,7 +27,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/editor/CLAUDE.md](./src/editor/CLAUDE.md) | The editor binding: over a text handle, what the adapters share and never do |
 | [src/prosemirror/CLAUDE.md](./src/prosemirror/CLAUDE.md) | The ProseMirror adapter: the document as one text with block markers |
 | [src/codemirror/CLAUDE.md](./src/codemirror/CLAUDE.md) | The CodeMirror adapter: a ChangeSet as a delta, line breaks fitted |
-| [src/quill/CLAUDE.md](./src/quill/CLAUDE.md) | The Quill adapter: Quill's lines as ProseMirror's block markers, the fast path exact or not taken, placeholders |
+| [src/quill/CLAUDE.md](./src/quill/CLAUDE.md) | The Quill adapter: Quill's lines as ProseMirror's block markers, the fast path exact or not taken, the editor's own registry asked first, what stays the field's, an IME's DOM left alone |
 | [src/undo/CLAUDE.md](./src/undo/CLAUDE.md) | Undo: the stack of inverse patches over the commit event |
 | [src/signing/CLAUDE.md](./src/signing/CLAUDE.md) | Signing: the node id as the key, what a signature covers, the async halves |
 | [src/telemetry/CLAUDE.md](./src/telemetry/CLAUDE.md) | Telemetry: the injected writer and its contract |
@@ -214,7 +214,7 @@ Where syncom keeps a way of its own, on purpose:
   condition would never see the browser typings); `layered().close()` closes the layers it was handed (the composite
   owns them, as layered.js documents); `new Function` in `src/contracts/contracts.js` (a contract of the node's own
   chain alone, SECURITY.md); no `Symbol.asyncDispose` until the first release settles the API.
-- **`max-lines-per-function` warns 59 times in `src/`**: the sequential protocols (the open sequence, the write paths,
+- **`max-lines-per-function` warns 57 times in `src/`**: the sequential protocols (the open sequence, the write paths,
   the hosting procedures) stay long, as `js-conventions` allows; a new warning is a reason to look, not a failure.
 
 ## Release process

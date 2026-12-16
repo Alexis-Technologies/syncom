@@ -536,6 +536,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
 // itself, so a peer's change is never answered with an edit — and composed
 // in front of the editor's next edit (`send`). `toDoc`/`toField` map an
 // index across it; the way back is `diff(read(), base)`, made when asked.
+/** A fit over the document `read()` reads, `diff(from, to)` the delta between two of its readings. */
 const createFit = (read, diff) => {
   if (typeof read !== 'function' || typeof diff !== 'function') {
     throw new ArgumentError('createFit() takes read and diff');
@@ -550,8 +551,10 @@ const isLoss = (unfit) => {
   return false;
 };
 
-// How an adapter says what its document leaves out of the field, which the editor's next edit sends to every peer:
-// `unfit` to `onUnfit` each time, or a warn `editor.unfit` once; `name` the adapter's.
+/**
+ * How an adapter says what its document leaves out of the field, which the editor's next edit sends to every peer:
+ * `unfit` to `onUnfit` each time, or a warn `editor.unfit` once; `name` the adapter's.
+ */
 const unfitReporter = (storage, id, path, name, onUnfit) => {
   let hasWarned = false;
   return (unfit) => {
@@ -592,9 +595,11 @@ const trailing = (run, report) => {
   };
 };
 
-// An adapter's side of a presence room, from here until `stop()`: the other nodes' cursors on the field to `draw` as
-// the room changes and on `show()`, and the editor's `selection()` — `{ anchor, head }` in the field's indices, or null —
-// published under `key` on `share()`, once every edit the binding (`binding()`, null before it is made) sent has landed.
+/**
+ * An adapter's side of a presence room, from here until `stop()`: the other nodes' cursors on the field to `draw` as
+ * the room changes and on `show()`, and the editor's `selection()` — `{ anchor, head }` in the field's indices, or null
+ * — published under `key` on `share()`, once every edit the binding (`binding()`, null before it is made) sent landed.
+ */
 const followCursors = ({ presence, storage, id, path, key = 'cursor', binding, selection, draw, report }) => {
   let isStopped = false;
   let published = null;
@@ -630,6 +635,13 @@ const followCursors = ({ presence, storage, id, path, key = 'cursor', binding, s
   };
 };
 
+/**
+ * Undo and redo over an undo manager of the storage's (`createUndo()` of
+ * @alexify/syncom/undo) for an adapter's commands: `undo(run)`/`redo(run)`
+ * answer whether there is a step to take and, when `run`, take it once
+ * every edit the binding (`binding()`, null before it is made) sent has
+ * landed; a failure goes to `report`.
+ */
 const undoSteps = (manager, binding, report) => {
   if (!manager || typeof manager.undo !== 'function' || typeof manager.redo !== 'function') {
     throw new ArgumentError('commands() takes an undo manager: createUndo() from @alexify/syncom/undo');
@@ -646,6 +658,7 @@ const undoSteps = (manager, binding, report) => {
   return { undo: step('undo', 'canUndo'), redo: step('redo', 'canRedo') };
 };
 
+/** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
 const failureReporter = (storage, id, path) => (event, onError) => (error) => {
   if (typeof onError === 'function') onError(error);
   else storage.logger?.warn?.({ event, id, field: path, err: error });
@@ -690,15 +703,6 @@ class Fit {
   }
 }
 
-/** A fit over the document `read()` reads, `diff(from, to)` the delta between two of its readings. */
-/**
- * Undo and redo over an undo manager of the storage's (`createUndo()` of
- * @alexify/syncom/undo) for an adapter's commands: `undo(run)`/`redo(run)`
- * answer whether there is a step to take and, when `run`, take it once
- * every edit the binding (`binding()`, null before it is made) sent has
- * landed; a failure goes to `report`.
- */
-/** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
 module.exports = {
   EMBED,
   compose,

@@ -228,7 +228,27 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   text back. `cursors(presence)` drives the editor's quill-cursors module. `formats` maps lines, marks and embeds of
   your own; `quillToSpans`/`spansToQuill` are exported. Quill and quill-cursors are optional peer dependencies;
   the typings describe what the adapter reads of them, as quill 2.0's own do not compile under `nodenext`. Budget:
-  `/quill` 11.5 KB (11.0 measured).
+  `/quill` 14.2 KB (13.8 measured), of it 2.7 for what the review below found.
+- **The Quill adapter, reviewed.** Found by probes and by a fuzz whose third node is no Quill and writes what Quill
+  never would (`QUILL_FUZZ=<seeds>` runs more of it):
+  - An IME: a peer's change that landed while one composed took the composed text with it and went to the field a second
+    time. It waits for the composition to end.
+  - A peer's marker could stop the binding for every client of the field: a formula where the page has no KaTeX, any
+    embed a Quill made with `formats` does not list, a mark named `cursor`, a heading of level 7. The editor's own
+    registry is asked for each value first, and what it does not take is a placeholder or is not shown.
+  - The first keystroke in Quill took the marks it has no format for off the field, for everyone: a ProseMirror comment,
+    a link of another protocol. They stay, and so do a paragraph's `id`, an image's title, where an ordered list starts.
+  - What Quill has formats for and the field had not: a video's width and alignment, a table module's cells.
+  - Structure Quill cannot hold is told before the next edit sends it, by `onUnfit` or a warn, as ProseMirror's is.
+  - `formats: { embeds: { video: null } }` keeps a peer's video out under any key of its marker.
+  - A document opens in an empty editor three times as fast (10 000 lines under jsdom: 6.3 s, now 2.0).
+- **`followCursors()` and `unfitReporter()` of `/editor`, for an adapter.** The three adapters had a copy each of a
+  room's cursors and the selection published, and each copy a gap: every peer's cursor was asked for on its own at
+  every keystroke (20 keystrokes in a room of 50 were 1020 lookups, now 2), and CodeMirror's and Quill's dropped the
+  selection made while one was being published. An adapter tells a failure of its own through the second argument of its
+  `onChange(listener, fail)`, and `onStop` hears that error rather than one made up to be refused. A binding that stops
+  on failures with no `onStop` is logged as `editor.stopped`. `onUnfit` tells a loss alone, in ProseMirror too: the
+  paragraph an empty document shows is none.
 - **`signal` and `onProgress` of `branch()`, `merge()`, `importJSON()` and `migrateStorage({ mode: 'merge' })`.** A
   signal stops the call between two pages or amid a file: a fork leaves nothing, the others go on from there when they
   are called again. `onProgress({ blobs, digest, size })` hears of each file. The files go four at once between stores

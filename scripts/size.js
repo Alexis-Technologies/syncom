@@ -484,11 +484,13 @@ const ENTRIES = [
   // The Quill adapter: the editor binding it stands on and the document model — a line as a textblock with its
   // containers, the layout that carries an index across the markers — the placeholders, the undo bindings and the
   // cursors. Quill and quill-cursors are injected, never bundled. 11.5, set by measure (11.0 measured, 2026-12-16).
+  // 14.2 with what the review of the adapter added, by measure (11.1 → 13.8, 2026-12-17): an IME's composition waited
+  // for, the editor's own registry asked for every value, the field as this Quill shows it at its best, what is lost said.
   {
     label: 'quill — browser (@alexify/syncom/quill)',
     entry: 'src/quill/quill.js',
     platform: 'browser',
-    budget: 11.5,
+    budget: 14.2,
   },
   // The ProseMirror adapter: the editor binding it stands on (4.9) and the document as one text with block
   // markers, the replace step, the cursors' decorations, the undo commands. ProseMirror itself is injected, never

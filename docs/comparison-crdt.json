@@ -1034,7 +1034,7 @@
         "editors": {
           "mark": "✅",
           "text": "`/prosemirror`, `/codemirror` and `/quill` (the editor's modules injected), `/editor` for any editor through a three-function adapter",
-          "source": "src/prosemirror/prosemirror.js:221; src/codemirror/codemirror.js:81; src/quill/quill.js:319; src/editor/editor.js:469; docs/guide/editors.md"
+          "source": "src/prosemirror/prosemirror.js:290; src/codemirror/codemirror.js:116; src/quill/quill.js:207; src/editor/editor.js:389; docs/guide/editors.md"
         },
         "cursor": {
           "mark": "✅",

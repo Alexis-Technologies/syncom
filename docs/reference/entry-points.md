@@ -127,7 +127,7 @@ fails when one passes its budget or when a bare import reaches a browser bundle.
 carries the core modules it stands on, so the rows do not add up: in an app bundle those are counted once,
 and the script checks it (the core and every block bundled together weigh what `/all` weighs, within
 0.3 KB). The editor adapters carry the generic binding under them, and none bundles its editor. The
-numbers below were measured on 2026-12-15 (`/quill` on 2026-12-16); `pnpm size` prints the current ones with their
+numbers below were measured on 2026-12-15 (the editors on 2026-12-17); `pnpm size` prints the current ones with their
 budgets.
 
 | Entry | min+gzip | Entry | min+gzip |
@@ -144,8 +144,8 @@ budgets.
 | `/wrpc` | 1.0 KB | `/contracts` | 1.3 KB |
 | `/search` | 1.3 KB | `/order` | 1.2 KB |
 | `/undo` | 9.3 KB | `/branch` | 7.7 KB |
-| `/presence` | 4.8 KB | `/editor` | 4.8 KB |
-| `/codemirror` | 6.7 KB | `/prosemirror` | 8.0 KB |
+| `/presence` | 4.8 KB | `/editor` | 5.4 KB |
+| `/codemirror` | 7.1 KB | `/prosemirror` | 8.4 KB |
 | `/store` | 1.5 KB | `/inspect` | 5.6 KB |
 | `/dump` | 11.8 KB | `/pipeline` | 4.0 KB |
 | `/cleanup` | 3.8 KB | `/connector` | 11.2 KB |
@@ -156,6 +156,6 @@ budgets.
 | `/attachments` | 12.1 KB | `/shared` | 9.5 KB |
 | `/testing` | 10.2 KB | `/mcp` | 3.1 KB |
 | `/blobs` | 7.0 KB | `/s3` | 8.0 KB |
-| `/quill` | 11.0 KB | | |
+| `/quill` | 13.8 KB | | |
 
 `/sqlite` and `/mongodb` are Node only and carry no browser budget (8.1 KB and 11.7 KB bundled for Node).

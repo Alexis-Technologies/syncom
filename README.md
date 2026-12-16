@@ -102,10 +102,10 @@ with every plugin registered (see
 | undo — browser (@alexify/syncom/undo) | 58.2 KB | 25.6 KB | 9.3 KB | 9.3 KB |
 | branch — browser (@alexify/syncom/branch) | 40.0 KB | 18.7 KB | 7.7 KB | 7.7 KB |
 | presence — browser (@alexify/syncom/presence) | 29.2 KB | 12.0 KB | 4.8 KB | 4.8 KB |
-| editor — browser (@alexify/syncom/editor) | 30.0 KB | 13.0 KB | 4.8 KB | 6.5 KB |
-| codemirror — browser (@alexify/syncom/codemirror) | 41.2 KB | 17.8 KB | 6.7 KB | 8.0 KB |
-| quill — browser (@alexify/syncom/quill) | 72.5 KB | 31.3 KB | 11.0 KB | 11.5 KB |
-| prosemirror — browser (@alexify/syncom/prosemirror) | 50.0 KB | 21.3 KB | 8.0 KB | 9.5 KB |
+| editor — browser (@alexify/syncom/editor) | 33.8 KB | 14.5 KB | 5.4 KB | 6.5 KB |
+| codemirror — browser (@alexify/syncom/codemirror) | 44.0 KB | 18.9 KB | 7.1 KB | 8.0 KB |
+| quill — browser (@alexify/syncom/quill) | 93.8 KB | 39.5 KB | 13.8 KB | 14.2 KB |
+| prosemirror — browser (@alexify/syncom/prosemirror) | 52.3 KB | 22.2 KB | 8.4 KB | 9.5 KB |
 | store — browser (@alexify/syncom/store) | 8.9 KB | 3.6 KB | 1.5 KB | 1.5 KB |
 | inspect — browser (@alexify/syncom/inspect) | 28.4 KB | 13.0 KB | 5.6 KB | 5.8 KB |
 | all — browser (@alexify/syncom/all) | 1541.1 KB | 613.0 KB | 212.9 KB | 212.9 KB |

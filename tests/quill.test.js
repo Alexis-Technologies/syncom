@@ -2,7 +2,7 @@
 
 // The Quill adapter (src/quill/quill.js) and its document model (src/quill/model.js) over a real Quill 2 and
 // quill-cursors in jsdom (devDependencies; skipped without them), the model held to ProseMirror's reading of the same
-// document (QUILL-1…6).
+// document (QUILL-1…9).
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,7 +12,12 @@ const { createUndo } = require('../src/undo/undo.js');
 const { createPresence } = require('../src/presence/presence.js');
 const PM = require('../src/prosemirror/prosemirror.js');
 const { diffSpans, compose, spansToDelta, deltaToSpans } = require('../src/editor/editor.js');
-const M = require('../src/quill/model.js');
+const M = {
+  ...require('../src/quill/formats.js'),
+  ...require('../src/quill/model.js'),
+  ...require('../src/quill/layout.js'),
+};
+const { registryOf } = require('../src/quill/registry.js');
 const Q = require('../src/quill/quill.js');
 const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
 const { installDom, composeIn } = require('./utils/dom.js');
@@ -59,13 +64,15 @@ const editorOf = (t, options = {}) => {
 // What a field reads as, and the reading of what Quill shows: the same when the editor holds the field.
 const fieldOf = async (storage, id) => (await storage.spans(id, 'notes')) ?? [];
 const shows = (quill) => M.quillToSpans(quill.getContents().ops);
-// What they differ by, the styles that are the field's alone left out.
-const unshown = (field, shown) => {
-  const unfit = diffSpans(field, shown);
-  const kept = M.keptBy(field, unfit, M.createModel());
-  return kept === null ? unfit : diffSpans(deltaToSpans(compose(spansToDelta(field), kept)), shown);
+// What they differ by, what is the field's alone left out.
+const unshown = (field, quill) => {
+  const model = M.createModel(registryOf(env.Quill, quill.scroll));
+  const base = M.shownOf(field, model);
+  const unfit = diffSpans(base, shows(quill));
+  const dropped = M.droppedBy(base, unfit, model);
+  return dropped === null ? unfit : diffSpans(deltaToSpans(compose(spansToDelta(base), dropped)), shows(quill));
 };
-const isShown = async (storage, id, quill) => unshown(await fieldOf(storage, id), shows(quill)).length === 0;
+const isShown = async (storage, id, quill) => unshown(await fieldOf(storage, id), quill).length === 0;
 
 // Every format the model maps by default, one document of each.
 const DOCUMENTS = {
@@ -635,7 +642,7 @@ describe('Quill', { skip }, () => {
     assert.strictEqual((await storage.get(id)).notes, 'late anew!');
   });
 
-  it('should show as a placeholder what this editor’s own registry lacks — Quill’s `formats`, no KaTeX, a value no blot takes — and never stop on it', async (t2) => {
+  it('should show as a placeholder what this editor’s own registry lacks — a Quill made with some formats alone, no KaTeX, a value no blot takes — and never stop on it', async (t2) => {
     const image = { type: 'image', attrs: { src: 'https://example.test/a.png' } };
     const formula = { type: 'formula', attrs: { value: 'e=mc^2' } };
     const { katex } = env.window;
@@ -854,6 +861,60 @@ describe('Quill', { skip }, () => {
     }
   });
 
+  it('should ask Quill for one block a line — a heading or code, else the innermost list or quote — and for no value it would not take, so a field shows the same whatever way it came', async (t2) => {
+    const marker = (type, parents, attrs = {}) => ({ insert: { embed: { type, parents, attrs, isEmbed: false } } });
+    const LIST = ['bullet_list', 'list_item'];
+    const LINES = [
+      [marker('bullet_list', []), marker('list_item', ['bullet_list']), marker('heading', LIST, { level: 2 })],
+      [marker('paragraph', LIST, { align: 'center', indent: 3 })],
+      [marker('blockquote', LIST), marker('paragraph', [...LIST, 'blockquote'])],
+      [marker('blockquote', []), marker('bullet_list', ['blockquote']), marker('list_item', ['blockquote', LIST[0]])],
+      [marker('paragraph', ['blockquote', ...LIST], { align: 'sideways' })],
+      [marker('heading', [], { level: 1, indent: 2, align: null })],
+      [marker('code_block', LIST, { language: 'js' })],
+    ];
+    const storage = await createDatabase(t2, 'one-block');
+    const id = await storage.insert({});
+    const bind = async () => {
+      const quill = editorOf(t2);
+      const binding = Q.createQuill(storage, id, 'notes', env, { onUnfit: () => {} });
+      t2.after(() => binding.stop());
+      await binding.attach(quill).ready;
+      return quill;
+    };
+    const live = await bind();
+    let end = 0;
+    for (const markers of LINES) {
+      const retained = end > 0 ? [{ retain: end }] : [];
+      await storage.applyDelta(id, 'notes', [...retained, ...markers, { insert: 'x' }]);
+      end += markers.length + 1;
+      await tick();
+    }
+    const opened = await bind();
+    assert.deepStrictEqual(live.getContents().diff(opened.getContents()).ops, []);
+    const formats = live
+      .getContents()
+      .ops.flatMap(({ insert, attributes }) => (/\n$/.test(insert) ? [attributes] : []));
+    assert.deepStrictEqual(formats, [
+      { header: 2 },
+      { list: 'bullet', align: 'center' },
+      { blockquote: true },
+      { list: 'bullet' },
+      { header: 1, indent: 2 },
+      { 'code-block': 'js' },
+    ]);
+    // Nothing is asked for again: a peer's keystroke is the one change Quill makes of it.
+    const changes = [];
+    const own = live.updateContents.bind(live);
+    live.updateContents = (change, source) => {
+      changes.push(change.ops ?? change);
+      return own(change, source);
+    };
+    await storage.splice(id, 'notes', 3, 0, 'y');
+    await waitUntil(() => live.getText().startsWith('yx'));
+    assert.deepStrictEqual(changes, [[{ insert: 'y' }]]);
+  });
+
   it('should open an empty editor with the document laid whole, the caret where it was, and one that shows text by what differs', async (t2) => {
     const storage = await createDatabase(t2, 'open');
     const id = await storage.insert({});
@@ -921,6 +982,38 @@ describe('Quill', { skip }, () => {
     const paragraph = { type: 'paragraph', parents: [], attrs: {}, isEmbed: false };
     assert.deepStrictEqual(heard, [[{ retain: 3 }, { retain: 1, attributes: { embed: paragraph } }]]);
     assert.strictEqual(warned.length, 1);
+  });
+
+  it('should keep each node of a run its own where Quill leaves one of the run out: none is taken for the one of its type beside it', async (t2) => {
+    const storage = await createDatabase(t2, 'run');
+    const id = await storage.insert({});
+    const block = (type, attrs = {}) => ({ insert: { embed: { type, parents: [], attrs, isEmbed: false } } });
+    // An embed in code and a list of no items, neither of which Quill shows: past the first the difference meets the run
+    // from its end, and cuts a slot of it that is not the list's.
+    await storage.applyDelta(id, 'notes', [
+      block('code_block'),
+      { insert: { embed: { type: 'mention', parents: [], attrs: {}, isEmbed: true } } },
+      block('horizontal_rule', { n: 1 }),
+      block('horizontal_rule', { n: 2 }),
+      block('horizontal_rule', { n: 3 }),
+      block('ordered_list'),
+      block('paragraph'),
+    ]);
+    const quill = editorOf(t2);
+    const unfit = [];
+    const qb = Q.createQuill(storage, id, 'notes', env, { onUnfit: (delta) => unfit.push(delta) });
+    t2.after(() => qb.stop());
+    await qb.attach(quill).ready;
+    assert.strictEqual(unfit.length, 1);
+    // Before the run: what follows is met from its end again.
+    quill.insertText(0, '!', 'user');
+    await qb.binding.flush();
+    const spans = await fieldOf(storage, id);
+    assert.deepStrictEqual(
+      spans.map((span) => span.value?.attrs.n ?? span.value?.type ?? span.text),
+      ['code_block', '!', 1, 2, 3, 'paragraph'],
+    );
+    assert.ok(await isShown(storage, id, quill));
   });
 
   it('should hold a block embed’s formats and every line format the editor’s registry has: a video’s size and place, a table’s cells', async (t2) => {
