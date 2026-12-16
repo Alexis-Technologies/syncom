@@ -6,6 +6,8 @@
 // (quill-cursors 6). A function, not a side-effect import: a test calls it where it means to, and the lint's
 // `import/no-unassigned-import` stays as it is.
 
+const { optional } = require('./optional.js');
+
 let installed = null;
 
 /**
@@ -14,12 +16,9 @@ let installed = null;
  */
 const installDom = () => {
   if (installed !== null) return installed;
-  let JSDOM = null;
-  try {
-    ({ JSDOM } = require('jsdom'));
-  } catch {
-    return null;
-  }
+  const jsdom = optional(['jsdom'], () => require('jsdom'));
+  if (jsdom === null) return null;
+  const { JSDOM } = jsdom;
   const { window } = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true });
   for (const name of Object.getOwnPropertyNames(window)) {
     if (name in globalThis) continue;
@@ -48,4 +47,25 @@ const installDom = () => {
   return installed;
 };
 
-module.exports = { installDom };
+/**
+ * An IME over the text node `node`, as a browser runs one: `compositionstart`, the node's text changed in the DOM
+ * (`type`), and `compositionend` (`end`) — what the editor hears of the typing comes with the end alone. Each settles
+ * once the editor's MutationObserver has run.
+ */
+const composeIn = (window, node) => {
+  const fire = (name) => node.dispatchEvent(new window.CompositionEvent(name, { bubbles: true }));
+  const observed = () => new Promise((resolve) => setTimeout(resolve, 3));
+  fire('compositionstart');
+  return {
+    type: async (text) => {
+      node.data += text;
+      await observed();
+    },
+    end: async () => {
+      fire('compositionend');
+      await observed();
+    },
+  };
+};
+
+module.exports = { installDom, composeIn };

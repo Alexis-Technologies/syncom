@@ -16,30 +16,28 @@ const M = require('../src/quill/model.js');
 const Q = require('../src/quill/quill.js');
 const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
 const { installDom } = require('./utils/dom.js');
+const { optional } = require('./utils/optional.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
+const PACKAGES = ['quill', 'quill-cursors', 'prosemirror-schema-basic', 'prosemirror-schema-list', 'prosemirror-model'];
 // The DOM first: Quill listens on `document` as it loads.
 const load = () => {
   const window = installDom();
   if (window === null) return null;
-  try {
-    // Quill's formula blot renders through KaTeX, which a page loads: a stand-in that writes the source.
-    window.katex = { render: (value, node) => void (node.textContent = value) };
-    const Quill = require('quill').default;
-    Quill.register('modules/cursors', require('quill-cursors').default, true);
-    const { schema } = require('prosemirror-schema-basic');
-    const { addListNodes } = require('prosemirror-schema-list');
-    const { Schema } = require('prosemirror-model');
-    const pmSchema = new Schema({
-      nodes: addListNodes(schema.spec.nodes, 'paragraph block*', 'block'),
-      marks: schema.spec.marks,
-    });
-    return { Quill, window, pmSchema };
-  } catch {
-    return null;
-  }
+  // Quill's formula blot renders through KaTeX, which a page loads: a stand-in that writes the source.
+  window.katex = { render: (value, node) => void (node.textContent = value) };
+  const Quill = require('quill').default;
+  Quill.register('modules/cursors', require('quill-cursors').default, true);
+  const { schema } = require('prosemirror-schema-basic');
+  const { addListNodes } = require('prosemirror-schema-list');
+  const { Schema } = require('prosemirror-model');
+  const pmSchema = new Schema({
+    nodes: addListNodes(schema.spec.nodes, 'paragraph block*', 'block'),
+    marks: schema.spec.marks,
+  });
+  return { Quill, window, pmSchema };
 };
-const env = load();
+const env = optional(PACKAGES, load);
 const skip = env === null ? 'quill, quill-cursors, jsdom or prosemirror-* is not installed' : false;
 
 const createDatabase = async (t, name, options = {}) => {

@@ -11,22 +11,19 @@ const { memory } = require('../src/memory/memory.js');
 const { createUndo } = require('../src/undo/undo.js');
 const { createPresence } = require('../src/presence/presence.js');
 const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
+const { optional } = require('./utils/optional.js');
 
-const load = () => {
-  try {
-    return {
-      model: require('prosemirror-model'),
-      state: require('prosemirror-state'),
-      transform: require('prosemirror-transform'),
-      view: require('prosemirror-view'),
-      basic: require('prosemirror-schema-basic'),
-      list: require('prosemirror-schema-list'),
-    };
-  } catch {
-    return null;
-  }
-};
-const pm = load();
+const PACKAGES = ['model', 'state', 'transform', 'view', 'schema-basic', 'schema-list'].map(
+  (name) => `prosemirror-${name}`,
+);
+const pm = optional(PACKAGES, () => ({
+  model: require('prosemirror-model'),
+  state: require('prosemirror-state'),
+  transform: require('prosemirror-transform'),
+  view: require('prosemirror-view'),
+  basic: require('prosemirror-schema-basic'),
+  list: require('prosemirror-schema-list'),
+}));
 const skip = pm === null ? 'prosemirror-* is not installed' : false;
 const PM = require('../src/prosemirror/prosemirror.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
