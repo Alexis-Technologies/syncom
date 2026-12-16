@@ -27,11 +27,14 @@ export interface QuillDelta {
 /** The Quill editor the adapter drives: what of Quill 2's API it reads. */
 export interface QuillEditor {
   getContents(): QuillDelta;
+  getLength(): number;
+  setContents(delta: QuillDelta | QuillOp[], source?: string): unknown;
   updateContents(delta: QuillDelta | QuillOp[], source?: string): unknown;
   on(name: string, handler: (...args: any[]) => void): unknown;
   off(name: string, handler: (...args: any[]) => void): unknown;
   getModule(name: string): unknown;
   getSelection(): { index: number; length: number } | null;
+  setSelection(index: number, length: number, source?: string): unknown;
   /** The document's root blot: its registry says what this editor shows, and takes the placeholders of the rest. */
   readonly scroll: {
     query(name: string): unknown;

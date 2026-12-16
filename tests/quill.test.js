@@ -854,6 +854,37 @@ describe('Quill', { skip }, () => {
     }
   });
 
+  it('should open an empty editor with the document laid whole, the caret where it was, and one that shows text by what differs', async (t2) => {
+    const storage = await createDatabase(t2, 'open');
+    const id = await storage.insert({});
+    await storage.applyDelta(id, 'notes', spansToDelta(M.quillToSpans([...DOCUMENTS.headings, ...DOCUMENTS.embeds])));
+    const calls = [];
+    const open = async (contents) => {
+      const quill = editorOf(t2);
+      if (contents !== undefined) quill.setContents(contents, 'silent');
+      for (const name of ['setContents', 'updateContents']) {
+        const own = quill[name].bind(quill);
+        quill[name] = (...args) => {
+          calls.push([name, args[1]]);
+          return own(...args);
+        };
+      }
+      quill.focus();
+      const binding = Q.createQuill(storage, id, 'notes', env);
+      t2.after(() => binding.stop());
+      await binding.attach(quill).ready;
+      assert.ok(await isShown(storage, id, quill));
+      return quill;
+    };
+    const { index, length } = (await open()).getSelection();
+    assert.deepStrictEqual([index, length], [0, 0]);
+    await open([{ insert: 'Title' }, { insert: '\n', attributes: { header: 1 } }]);
+    assert.deepStrictEqual(calls, [
+      ['setContents', 'silent'],
+      ['updateContents', 'silent'],
+    ]);
+  });
+
   it('should say what Quill leaves out of the field before its next edit sends it, and nothing of an empty field’s line', async (t2) => {
     const warned = [];
     const logger = { warn: (entry) => void (entry.event.startsWith('editor.') && warned.push(entry)) };
@@ -1051,8 +1082,13 @@ describe('Quill', { skip }, () => {
         assert.deepStrictEqual(diffSpans(field, plain(shows(quill))), [], `seed ${seed}`);
         binding.stop();
       }
-      const [one, two] = sides.map(({ quill }) => quill.getContents());
+      // An editor opened on the field as it is now shows what the two that followed it here do.
+      const fresh = { quill: editorOf(t2), binding: Q.createQuill(other, id, 'notes', env) };
+      await fresh.binding.attach(fresh.quill).ready;
+      fresh.binding.stop();
+      const [one, two, three] = [...sides, fresh].map(({ quill }) => quill.getContents());
       assert.deepStrictEqual(one.diff(two).ops, [], `seed ${seed}`);
+      assert.deepStrictEqual(one.diff(three).ops, [], `seed ${seed}, opened last`);
       await Promise.all(nodes.map((node) => node.close()));
     }
   });

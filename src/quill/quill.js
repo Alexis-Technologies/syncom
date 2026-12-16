@@ -386,10 +386,11 @@ const createQuill = (storage, id, path, modules, options = {}) => {
 
   // Quill's own call for the field's change, silent. A blot that throws in the midst of it leaves the scroll's batch
   // open, and Quill hears no typing from then on: closed, what it tells of a change half made heard by no one here.
-  const write = (change) => {
+  const write = (change, isWhole = false) => {
     isWriting = true;
     try {
-      quill.updateContents(change, 'silent');
+      if (isWhole) quill.setContents(change, 'silent');
+      else quill.updateContents(change, 'silent');
     } catch (error) {
       try {
         quill.scroll.batchEnd();
@@ -418,10 +419,18 @@ const createQuill = (storage, id, path, modules, options = {}) => {
     fit.hold(base, unfit);
     tell(unfit);
   };
-  // The field's reading `expected` shown: the smallest change from what Quill shows, made silently.
+  // The field's reading `expected` shown, silently: the smallest change from what Quill shows — or the document whole
+  // where it shows one empty line, which Quill lays in blocks and a change op by op (four times slower at 10 000 lines).
   const land = (expected) => {
-    const change = quill.getContents().diff(new Delta(spansToQuill(expected, model)));
-    if (change.ops.length > 0) write(change);
+    const contents = new Delta(spansToQuill(expected, model));
+    if (expected.length > 0 && quill.getLength() <= 1) {
+      const isFocused = quill.getSelection() !== null;
+      write(contents, true);
+      if (isFocused) quill.setSelection(0, 0, 'silent');
+    } else {
+      const change = quill.getContents().diff(contents);
+      if (change.ops.length > 0) write(change);
+    }
     settle(expected);
   };
 
