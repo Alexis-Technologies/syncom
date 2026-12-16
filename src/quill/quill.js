@@ -14,13 +14,16 @@
 // What Quill makes of the field otherwise — an empty field shows one line, a paragraph's `\n` is a line of its own, a
 // container it cannot hold is left out — goes to the field with the editor's next edit, never as an answer to a peer:
 // until then the adapter holds the difference (`createFit`) and maps every index across it. What Quill has no blot
-// for is a placeholder holding the marker, so nothing of it is lost. Undo is the storage's (`@alexify/syncom/undo`
+// for is a placeholder holding the marker, so nothing of it is lost. While an IME composes the DOM is its own: a
+// peer's change waits (`held`) and lands once the composition ends, an edit and an index crossing what waits. Undo is the storage's (`@alexify/syncom/undo`
 // over the binding's `source`); Quill's own history is made to record this editor's edits alone, as it otherwise takes
 // a peer's back. Requires editor/editor.js, quill/model.js and argument-errors.js only.
 
 const {
   createTextBinding,
   compose,
+  transform,
+  transformIndex,
   spansToDelta,
   deltaToSpans,
   diffSpans,
@@ -65,6 +68,23 @@ const colorOf = (node) => {
 const hasKeys = (object) => {
   for (const key in object) if (Object.hasOwn(object, key)) return true;
   return false;
+};
+
+// Where `index` of the text once `delta` has applied stood before it; a place inside what it inserted is the insert's.
+const indexBefore = (index, delta) => {
+  let now = 0;
+  let was = 0;
+  for (const op of delta) {
+    if (op.delete !== undefined) {
+      was += op.delete;
+      continue;
+    }
+    const length = op.retain ?? (typeof op.insert === 'string' ? op.insert.length : 1);
+    if (index <= now + length) return op.retain === undefined ? was : was + (index - now);
+    now += length;
+    if (op.retain !== undefined) was += length;
+  }
+  return was + (index - now);
 };
 
 // A placeholder blot over `Base` (Quill's inline or block embed): the marker its value, a `data-type` to style it by.
@@ -333,6 +353,11 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   let reading = null;
   let layout = null;
   const started = [];
+  // What reached the field while an IME composes: a change written into Quill then takes the composed text with it,
+  // and Quill tells the two as one edit of the user's. `contents` a reload's, `delta` the peers' changes after it —
+  // null while nothing composes or nothing came.
+  let held = null;
+  let isComposing = false;
   const readingNow = () => {
     reading ??= quillToSpans(quill.getContents().ops, model);
     return reading;
@@ -385,23 +410,39 @@ const createQuill = (storage, id, path, modules, options = {}) => {
       reportChanges(error);
       out = REFUSED;
     }
+    if (held !== null && out !== REFUSED) {
+      // What was composed over contents a reload replaces goes with them, as what is typed before the first load.
+      if (held.contents !== null) return;
+      // The field has what is held already: the edit goes after it, and it lands after the edit.
+      const sent = transform(held.delta, out, true);
+      held.delta = transform(out, held.delta, false);
+      out = sent;
+    }
     if (out.length > 0) report(out);
   };
 
   // A peer's change is never answered with an edit.
-  const adapter = {
-    setContents: (ops) => land(deltaToSpans(ops)),
-    updateContents: (delta) => {
-      if (fit.unfit.length === 0) {
-        const ops = layout.toQuillDelta(delta, isFieldLineEdit, quillOp);
-        if (ops !== null) {
-          if (ops.length > 0) quill.updateContents(ops, 'silent');
-          reading = null;
-          return;
-        }
+  const take = (delta) => {
+    if (fit.unfit.length === 0) {
+      const ops = layout.toQuillDelta(delta, isFieldLineEdit, quillOp);
+      if (ops !== null) {
+        if (ops.length > 0) quill.updateContents(ops, 'silent');
+        reading = null;
+        return;
       }
-      const base = fit.unfit.length > 0 ? fit.base : readingNow();
-      land(deltaToSpans(compose(spansToDelta(base), delta)));
+    }
+    const base = fit.unfit.length > 0 ? fit.base : readingNow();
+    land(deltaToSpans(compose(spansToDelta(base), delta)));
+  };
+  const adapter = {
+    setContents: (ops) => {
+      if (isComposing) held = { contents: ops, delta: [] };
+      else land(deltaToSpans(ops));
+    },
+    updateContents: (delta) => {
+      if (!isComposing) return void take(delta);
+      held ??= { contents: null, delta: [] };
+      held.delta = compose(held.delta, delta);
     },
     onChange: (listener) => {
       report = listener;
@@ -409,6 +450,25 @@ const createQuill = (storage, id, path, modules, options = {}) => {
         if (report === listener) report = null;
       };
     },
+  };
+
+  const onCompositionStart = () => {
+    isComposing = true;
+  };
+  // Quill has told the composed text by now (its `text-change` runs ahead of `composition-end`).
+  const onCompositionEnd = () => {
+    isComposing = false;
+    if (held === null) return;
+    const { contents, delta } = held;
+    held = null;
+    if (report === null) return;
+    try {
+      if (contents === null) take(delta);
+      else land(deltaToSpans(compose(contents, delta)));
+    } catch (error) {
+      reportChanges(error);
+      report(REFUSED);
+    }
   };
 
   const attach = (target) => {
@@ -425,7 +485,10 @@ const createQuill = (storage, id, path, modules, options = {}) => {
     quill = target;
     // Quill's history records what it hears, a silent change too: undone, a peer's text went with this editor's.
     if (quill.history?.options !== undefined) quill.history.options.userOnly = true;
+    isComposing = quill.composition?.isComposing === true;
     quill.on('text-change', onText);
+    quill.on('composition-start', onCompositionStart);
+    quill.on('composition-end', onCompositionEnd);
     text = createTextBinding(storage, id, path, adapter, { ...bindingOptions, source });
     for (const start of started) start();
     return text;
@@ -434,9 +497,12 @@ const createQuill = (storage, id, path, modules, options = {}) => {
   const attached = (name) => {
     if (quill === null) throw new ArgumentError(`${name}(): attach() first`);
   };
-  const toField = (index) => fit.toField(layout === null ? index : layout.toField(index));
+  const toField = (index) => {
+    const at = fit.toField(layout === null ? index : layout.toField(index));
+    return held === null ? at : transformIndex(at, held.delta);
+  };
   const toQuill = (index) => {
-    const at = fit.toDoc(index);
+    const at = fit.toDoc(held === null ? index : indexBefore(index, held.delta));
     return layout === null ? at : layout.toQuill(at);
   };
 
@@ -473,6 +539,8 @@ const createQuill = (storage, id, path, modules, options = {}) => {
     stop: () => {
       text?.stop();
       quill?.off('text-change', onText);
+      quill?.off('composition-start', onCompositionStart);
+      quill?.off('composition-end', onCompositionEnd);
       report = null;
     },
   });

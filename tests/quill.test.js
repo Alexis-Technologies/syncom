@@ -15,7 +15,7 @@ const { diffSpans } = require('../src/editor/editor.js');
 const M = require('../src/quill/model.js');
 const Q = require('../src/quill/quill.js');
 const { createMesh, settle, waitUntil, prng } = require('./utils/mesh.js');
-const { installDom } = require('./utils/dom.js');
+const { installDom, composeIn } = require('./utils/dom.js');
 const { optional } = require('./utils/optional.js');
 const { INVALID_ARGUMENT } = require('./utils/errors.js');
 
@@ -522,5 +522,68 @@ describe('Quill', { skip }, () => {
     assert.throws(() => Q.createQuill(storage, id, 'notes', {}), INVALID_ARGUMENT);
     assert.throws(() => Q.createQuill(storage, id, 'notes', env).attach({}), INVALID_ARGUMENT);
     assert.throws(() => Q.createQuill(storage, id, 'notes', env).indexOf(0), INVALID_ARGUMENT);
+  });
+
+  it('should hold a peer’s changes while an IME composes and land them once it ends, in the line it composes in and in another, the field and the editor the same', async (t2) => {
+    for (const line of [0, 1]) {
+      for (const peers of [1, 6]) {
+        const storage = await createDatabase(t2, `ime-${line}-${peers}`);
+        const id = await storage.insert({});
+        const quill = editorOf(t2);
+        const errors = [];
+        const qb = Q.createQuill(storage, id, 'notes', env, { onError: (error) => errors.push(error) });
+        t2.after(() => qb.stop());
+        await qb.attach(quill).ready;
+        quill.insertText(0, 'top\nhello', 'user');
+        await qb.binding.flush();
+        const ime = composeIn(env.window, quill.root.querySelectorAll('p')[line].firstChild);
+        await ime.type('n');
+        for (let i = 0; i < peers; i++) await storage.splice(id, 'notes', 1 + i, 0, `${i}`);
+        // A line of the peer's too: no edit inside a line.
+        await storage.splitBlock(id, 'notes', 1, { type: 'paragraph' });
+        await tick();
+        const typed = ['top', 'hello'];
+        typed[line] += 'n';
+        // The DOM the IME writes in stands untouched; every index is the field's as the storage has it already.
+        assert.strictEqual(quill.root.querySelectorAll('p')[line].textContent, typed[line]);
+        assert.strictEqual(qb.indexOf(0), 2 + peers);
+        assert.strictEqual(qb.posOf(2 + peers), 0);
+        await ime.type('i');
+        await ime.end();
+        await qb.binding.flush();
+        await tick();
+        typed[line] += 'i';
+        const digits = '012345'.slice(0, peers);
+        assert.strictEqual(quill.getText(), `\n${digits}${typed[0]}\n${typed[1]}\n`);
+        assert.ok(await isShown(storage, id, quill));
+        assert.deepStrictEqual(errors, []);
+      }
+    }
+  });
+
+  it('should read the field again after an IME whose field was reset meanwhile, and hear nothing once stopped in one', async (t2) => {
+    const storage = await createDatabase(t2, 'ime-reset');
+    const id = await storage.insert({});
+    const quill = editorOf(t2);
+    const qb = Q.createQuill(storage, id, 'notes', env);
+    await qb.attach(quill).ready;
+    quill.insertText(0, 'hello', 'user');
+    await qb.binding.flush();
+    const ime = composeIn(env.window, quill.root.querySelector('p').firstChild);
+    await ime.type('n');
+    await storage.unset(id, 'notes');
+    await storage.updateText(id, 'notes', 'anew');
+    await storage.splice(id, 'notes', 4, 0, '!');
+    await tick();
+    await ime.end();
+    await waitUntil(() => quill.getText() === 'anew!\n');
+    assert.deepStrictEqual(await fieldOf(storage, id), [{ type: 'text', text: 'anew!', marks: {} }]);
+    const again = composeIn(env.window, quill.root.querySelector('p').firstChild);
+    await again.type('x');
+    await storage.splice(id, 'notes', 0, 0, 'late ');
+    qb.stop();
+    await again.end();
+    assert.strictEqual(quill.getText(), 'anew!x\n');
+    assert.strictEqual((await storage.get(id)).notes, 'late anew!');
   });
 });
