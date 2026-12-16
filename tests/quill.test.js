@@ -237,6 +237,30 @@ describe('Quill', { skip }, () => {
     for (const value of [true, 'null', {}, { type: 1 }, null]) assert.strictEqual(held(value), null);
   });
 
+  it('should read names and depths no Quill makes without a prototype of theirs or a cost of their size', () => {
+    const own = (text) => JSON.parse(text);
+    const hostile = own('{"__proto__":{"header":1},"align":"center"}');
+    const block = (attrs) => ({ type: 'block', value: { type: 'paragraph', parents: [], attrs, isEmbed: false } });
+    const [line] = M.spansToQuill([block(hostile)]);
+    assert.deepStrictEqual(Object.getPrototypeOf(line.attributes), Object.prototype);
+    assert.deepStrictEqual(line, { insert: '\n', attributes: { align: 'center' } });
+    const [marked] = M.spansToQuill([{ type: 'text', text: 'a', marks: own('{"__proto__":{"bold":true},"em":true}') }]);
+    assert.strictEqual(marked.attributes.bold, undefined);
+    assert.deepStrictEqual(Object.keys(marked.attributes), ['italic']);
+    const read = M.quillToSpans([
+      { insert: 'a', attributes: own('{"__proto__":{"strong":true},"italic":true}') },
+      { insert: '\n', attributes: hostile },
+    ]);
+    assert.strictEqual(read[1].marks.strong, undefined);
+    assert.deepStrictEqual(Object.keys(read[0].value.attrs), ['align']);
+    const video = { insert: { video: 'v' }, attributes: own('{"__proto__":{"src":"x"},"width":"5"}') };
+    assert.deepStrictEqual(Object.keys(M.quillToSpans([video])[0].value.attrs), ['src', 'width']);
+    // A list nested past any a Quill shows: as deep as the model goes, whatever the number says.
+    const deep = M.quillToSpans([{ insert: '\n', attributes: { list: 'bullet', indent: 1e9 } }]);
+    assert.ok(deep.length < 200, `${deep.length} markers`);
+    assert.deepStrictEqual(M.quillToSpans(M.spansToQuill(deep)), deep);
+  });
+
   it('should map an index of Quill to the field’s and back, line by line, and translate an edit inside lines', () => {
     const spans = M.quillToSpans([...DOCUMENTS.lists, ...DOCUMENTS.code, ...DOCUMENTS.embeds]);
     const layout = new M.Layout(spans);

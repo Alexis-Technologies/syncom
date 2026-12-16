@@ -1807,8 +1807,8 @@ builds on. See [Editors](../guide/editors).
 
 | Member | Notes |
 | --- | --- |
-| `createQuill(storage, id, path, { Quill }, options?)` | Quill's class is the caller's, injected. `{ source, binding, attach(quill), cursors(presence, { field, label, color, onError }?) → { stop() }, commands(undoManager, { onError }?) → { undo, redo, bindings }, indexOf(index), posOf(index), stop() }`; `options` as `createTextBinding`'s, and `formats` (`{ lines, marks, embeds }`) over `DEFAULT_FORMATS`. `attach` sets Quill's `history.options.userOnly`; `bindings` go into `modules.keyboard.bindings`; `cursors` needs the editor's quill-cursors module (`modules/cursors`) |
-| `quillToSpans(ops, { formats }?)`, `spansToQuill(spans, { formats }?)` | A Quill document (inserts alone) as typed spans with ProseMirror's block markers, and back; a marker Quill has no blot for is a `syncom-embed` or `syncom-block` placeholder holding it |
+| `createQuill(storage, id, path, { Quill }, options?)` | Quill's class is the caller's, injected. `{ source, binding, attach(quill), cursors(presence, { field, label, color, onError }?) → { stop() }, commands(undoManager, { onError }?) → { undo, redo, bindings }, indexOf(index), posOf(index), stop() }`; `options` as `createTextBinding`'s, `formats` (`{ lines, marks, embeds }`) over `DEFAULT_FORMATS`, a `null` taking one out, and `onUnfit(delta)` for the structure Quill cannot hold. `attach` reads the editor's own registry, puts the placeholders in it and sets Quill's `history.options.userOnly`; `bindings` go into `modules.keyboard.bindings`; `cursors` needs the editor's quill-cursors module (`modules/cursors`) |
+| `quillToSpans(ops, { formats }?)`, `spansToQuill(spans, { formats }?)` | A Quill document (inserts alone) as typed spans with ProseMirror's block markers, and back; a marker Quill has no blot for is a `syncom-embed` or `syncom-block` placeholder holding it. A list is read 64 levels deep |
 | `DEFAULT_FORMATS` | What the document maps by default, in the table below |
 
 | Quill | The field |
@@ -1821,7 +1821,8 @@ builds on. See [Editors](../guide/editors).
 | `list: checked` / `unchecked` | as `bullet`, the item `{ checked: true }` / `{ checked: false }` |
 | `bold`, `italic`, `code`, `link` | the marks `strong`, `em`, `code`, `link { href, title: null }`; any other inline format a mark of its own name |
 | `{ image: src }` (its `alt`, `title`) | an embed `image { src, alt, title }` |
-| `{ video: src }` | a leaf block `video { src }` |
+| `{ video: src }` | a leaf block `video { src }`, its formats (`width`, `height`, `align`) the marker's `attrs`, as any block embed's |
+| a block format the editor's registry has (`table`) | an attribute of the line's textblock |
 | `{ formula: value }`, another embed `{ name: value }` | an embed `{ type: name, attrs: { value } }` |
 
 ## Store (subpath)

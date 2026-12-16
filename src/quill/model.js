@@ -33,6 +33,8 @@ const BLOCK_BLOT = 'syncom-block';
 // The placeholder's value for a slot whose marker is null: Quill takes an embed of no value for text, its name.
 const NOTHING = 'null';
 const MAX_LEVEL = 6;
+// How deep a list is read: Quill's own `indent` ends at 8, a document handed to `quillToSpans` may say any number.
+const MAX_INDENT = 64;
 // Quill's value of a code block that names no language.
 const PLAIN = 'plain';
 
@@ -367,7 +369,8 @@ const pathOf = (formats, stack) => {
   const path = [];
   const list = formats.list;
   if (typeof list === 'string') {
-    const depth = Number.isSafeInteger(formats.indent) && formats.indent > 0 ? formats.indent : 0;
+    const isNested = Number.isSafeInteger(formats.indent) && formats.indent > 0;
+    const depth = isNested ? Math.min(formats.indent, MAX_INDENT) : 0;
     for (let level = 0; level <= depth; level++) {
       const open = stack[2 * level];
       // An item the line nests in keeps its list and itself; the line's own list is of its own kind.

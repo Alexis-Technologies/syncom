@@ -93,14 +93,23 @@ ProseMirror, and `db.blocks()` sees Quill's headings and lists.
 
 Typing, a cut or a format inside lines goes to the field op by op. Enter, a join, a line's format and a block embed
 go as the difference between the document before and after, which costs time linear in its size. A peer's change
-reaches Quill silently and Quill moves the selection through it.
+reaches Quill silently and Quill moves the selection through it. While an IME composes, a peer's change waits for the
+composition to end, so it never takes the text being composed with it.
 
-Opening an editor writes nothing. Quill always shows at least one line, so an empty field shows an empty paragraph
-whose marker goes out with the first edit; a paragraph's text with a line break in it, an image inside a code
-block and a container Quill cannot hold are fitted the same way, never as an answer to a peer. What Quill has no
-blot for, such as ProseMirror's horizontal rule or an image whose URL Quill's sanitizer would rewrite, is shown as a
-placeholder (`.syncom-embed` inline, `.syncom-block` for a block, with the marker's type in `data-type`) that keeps
-it as it is. Style them as you like.
+Opening an editor writes nothing. What this editor has no format for stays in the field:
+
+- **A mark or an attribute**, such as a ProseMirror comment, a paragraph's `id` or a link of a protocol Quill does not
+  take, is not shown and no edit in Quill touches it. An attribute of a line goes when that line's own format is
+  changed in Quill: a paragraph made a heading is another block.
+- **An embed or a leaf** it has no blot for, such as ProseMirror's horizontal rule, or whose value its blot would change
+  or throw for (an image URL it sanitizes, a formula where the page has no KaTeX), is a placeholder: `.syncom-embed`
+  inline, `.syncom-block` for a block, with the marker's type in `data-type`. Style them as you like.
+
+Structure Quill cannot hold is another matter. A table's cells, a list nested past Quill's nine levels, a line break
+in a paragraph's text and an image inside a code block are shown the way Quill has them, and that goes to every peer
+with the editor's next edit, never as an answer to a peer. `onUnfit(delta)` hears it first; without the option it is
+logged once as `editor.unfit`. An editor you keep read-only (`quill.disable()`) sends nothing. Quill always shows at
+least one line, so an empty field shows an empty paragraph, whose marker goes out with the first edit the same way.
 
 Undo is the database's. `commands(undo)` returns `undo()`, `redo()` and `bindings` for Quill's keyboard module, which
 take Mod-z, Mod-Shift-z and Mod-y ahead of Quill's own history. The adapter also makes Quill's history record this
@@ -113,9 +122,22 @@ Formats of your own map through `formats`:
 
 <<< @/examples/editors-quill.mjs#formats
 
-A mark of your own keeps its Quill name unless you map it, an embed is a marker of the type you name with the
-embed's value under `key`, and a line format is an attribute of the line's textblock. `quillToSpans()` and
+A mark of your own keeps its Quill name unless you map it, and an embed is a marker of the type you name with the
+embed's value under `key`. A line format, yours or a module's such as the table's, is an attribute of the line's
+textblock, and a block embed's formats (a video's `width`, its `align`) are the marker's. `quillToSpans()` and
 `spansToQuill()` convert a Quill document and the field's spans directly.
+
+### What a peer may put in your page
+
+The field is written by every node that may write the record, so its embeds and links are a peer's word. Quill sanitizes
+the addresses it puts in the page, and the adapter shows nothing Quill's own formats would not. Two things are yours:
+
+- **Which embeds a peer may show.** A video is an `<iframe>` of any web address. Give Quill its
+  [`formats`](https://quilljs.com/docs/configuration#formats) option and whatever it leaves out is a placeholder, or
+  take one out of the adapter with `formats: { embeds: { video: null } }`.
+- **The HTML you export.** Quill 2.0.3's `getSemanticHTML()` writes a formula's and a video's value into the HTML as it
+  is ([CVE-2025-15056](https://nvd.nist.gov/vuln/detail/CVE-2025-15056)), so a peer's formula can carry a script. Pass
+  its result through a sanitizer before you show or store it.
 
 ## Two editors, two nodes
 
@@ -177,8 +199,8 @@ of its `onChange(listener, fail)`: the binding tells the error and reads the edi
 - A delta of many pieces is many ops in one transaction; keystrokes typed one after another are one op.
 - A stacking mark (`many: true`) is not a delta's; the binding leaves such marks as they are.
 - The binding touches one field. The record's other fields and its deletion are the database's as ever.
-- Quill and ProseMirror share a field through the formats both hold. A format one of them lacks, such as Quill's
-  `align` in ProseMirror or a ProseMirror node Quill has no blot for, is fitted by that editor's next edit. Bind one
+- Quill and ProseMirror share a field through the formats both hold. A format ProseMirror's schema lacks, such as
+  Quill's `align`, is taken out by that editor's next edit, and structure Quill lacks is fitted by Quill's. Bind one
   field to one kind of editor where that matters.
 - Two editors' first edits over a field without markers each send the paragraph Quill shows, which leaves one empty
   line more.
