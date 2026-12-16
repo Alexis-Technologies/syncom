@@ -20,13 +20,17 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
 const createEditor = () => {
   let ops = [];
   const listeners = new Set();
+  let refuse = null;
   const editor = {
     setContents: (next) => void (ops = E.compose([], next)),
     updateContents: (delta) => void (ops = E.compose(ops, delta)),
-    onChange: (listener) => {
+    onChange: (listener, fail) => {
       listeners.add(listener);
+      refuse = fail;
       return () => listeners.delete(listener);
     },
+    // A failure of the adapter's own: an edit it could not read.
+    fail: (error) => refuse(error),
     getContents: () => ops,
     text: () => ops.map((op) => (typeof op.insert === 'string' ? op.insert : E.EMBED)).join(''),
     edit: (delta) => {
@@ -353,6 +357,64 @@ const runEditorTests = (assert, createStorage) => {
     editor.type(4, 'X');
     await binding.flush();
     assert.deepStrictEqual([editor.text(), (await storage.get(id)).body], ['abcdXef', 'abcdXef']);
+  });
+
+  it('should read the editor again on a failure the adapter tells of, as it is told, and stop on the fifth in a row with that reason', async (t2) => {
+    const warned = [];
+    const logger = { warn: (entry) => warned.push(entry) };
+    const storage = await createStorage(t2, 'A', { logger });
+    const id = await storage.insert({});
+    await storage.updateText(id, 'body', 'base');
+    const editor = createEditor();
+    const errors = [];
+    const stops = [];
+    let resets = 0;
+    const onError = (error) => errors.push(error.message);
+    const onReset = () => resets++;
+    const onStop = (reason) => stops.push(reason.message);
+    const binding = E.createTextBinding(storage, id, 'body', editor, { onError, onReset, onStop });
+    // Before the field is read there is nothing to read again.
+    editor.fail(new Error('early'));
+    await binding.ready;
+    for (let i = 1; i <= 5; i++) editor.fail(new Error(`own ${i}`));
+    editor.fail(new Error('late'));
+    assert.deepStrictEqual([errors, resets], [['own 1', 'own 2', 'own 3', 'own 4', 'own 5'], 4]);
+    assert.deepStrictEqual([stops, binding.stopped], [['own 5'], true]);
+    const stopped = () => warned.filter((entry) => entry.event === 'editor.stopped');
+    assert.deepStrictEqual(stopped(), [], 'onStop heard it');
+    // With no one to hear it, a binding that stopped says so: what is typed from then on is kept nowhere.
+    const other = createEditor();
+    const unheard = E.createTextBinding(storage, id, 'body', other, { onError });
+    await unheard.ready;
+    for (let i = 1; i <= 5; i++) other.fail(new Error(`own ${i}`));
+    assert.deepStrictEqual(
+      stopped().map(({ field, err }) => [field, err.message]),
+      [['body', 'own 5']],
+    );
+    const quiet = E.createTextBinding(storage, id, 'body', createEditor());
+    await quiet.ready;
+    quiet.stop();
+    assert.strictEqual(stopped().length, 1, 'a stop asked for is no failure');
+  });
+
+  it('should tell what an adapter’s document leaves out of the field, each time to onUnfit or once in the log, and nothing of what it adds', () => {
+    const warned = [];
+    const storage = { logger: { warn: (entry) => warned.push(entry) } };
+    const added = [{ insert: { embed: { type: 'paragraph' } } }];
+    const cut = [{ retain: 2 }, { delete: 1 }];
+    const restyled = [{ retain: 2, attributes: { comment: null } }];
+    const tell = E.unfitReporter(storage, 'r', 'body', 'quill');
+    for (const unfit of [[], added, cut, restyled]) tell(unfit);
+    assert.deepStrictEqual(warned, [{ event: 'editor.unfit', id: 'r', field: 'body', ops: 2 }]);
+    const heard = [];
+    const told = E.unfitReporter(storage, 'r', 'body', 'quill', (unfit) => heard.push(unfit));
+    for (const unfit of [[], added, cut, restyled]) told(unfit);
+    assert.deepStrictEqual(heard, [cut, restyled]);
+    const error = new Error('no');
+    E.unfitReporter(storage, 'r', 'body', 'quill', () => {
+      throw error;
+    })(cut);
+    assert.deepStrictEqual(warned.at(-1), { event: 'listener.error', name: 'quill', err: error });
   });
 
   it('should drop what is typed before the field is read: it is over contents the load replaces', async (t2) => {

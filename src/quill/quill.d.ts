@@ -6,7 +6,7 @@
 // that. A Quill 2 editor and class are assignable to them (tests/quill.test-d.ts).
 
 import type { Database, TextMethods, TextSpan } from '../../index.js';
-import type { TextBinding, TextBindingOptions, PresenceCursor } from '../editor/editor.js';
+import type { DeltaOp, TextBinding, TextBindingOptions, PresenceCursor } from '../editor/editor.js';
 import type { Presence } from '../presence/presence.js';
 import type { UndoManager } from '../undo/undo.js';
 
@@ -83,6 +83,13 @@ export interface QuillFormats {
 
 export interface QuillOptions extends TextBindingOptions {
   formats?: QuillFormats;
+  /**
+   * The field holds structure Quill cannot (a table's cells, a list past its levels, a break in a paragraph's text):
+   * Quill shows it otherwise, and the next edit sends that to every peer — the delta from the field to the document.
+   * A warn (`editor.unfit`, once) without one. A mark or an attr Quill has no format for stays in the field, and what
+   * the document only adds (an empty one's paragraph) is not told.
+   */
+  onUnfit?: (delta: DeltaOp[]) => void;
 }
 
 /** A key binding of Quill's keyboard module, as `modules.keyboard.bindings` takes it. */

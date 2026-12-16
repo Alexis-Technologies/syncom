@@ -293,6 +293,7 @@ describe('ProseMirror', { skip }, () => {
     const storage = await createDatabase(t2, 'fit');
     const id = await storage.insert({});
     await storage.updateText(id, 'body', 'plain text, no block');
+    await storage.mark(id, 'body', 0, 5, 'comment', 'c1');
     const unfit = [];
     const pmb = PM.createProseMirror(storage, id, 'body', pm, { onUnfit: (delta) => unfit.push(delta) });
     assert.throws(() => pmb.indexOf(1), { name: 'ArgumentError', message: 'indexOf(): attach() first' });
@@ -304,7 +305,7 @@ describe('ProseMirror', { skip }, () => {
     await pmb.binding.flush();
     assert.strictEqual(storage.vector[storage.nodeId], written, 'opening the editor writes nothing');
     assert.strictEqual(unfit.length, 1, 'what the schema cannot hold is said');
-    assert.ok(unfit[0].length > 0);
+    assert.deepStrictEqual(unfit[0].at(-1), { retain: 5, attributes: { comment: null } });
     assert.strictEqual(view.state.doc.textContent, 'plain text, no block');
     assert.deepStrictEqual((await storage.spans(id, 'body'))[0].type, 'text', 'the field as it was');
     // Position 1 is the default paragraph's start: index 1 of the document, index 0 of the field.

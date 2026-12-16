@@ -17,6 +17,7 @@ import {
   createFit,
   undoSteps,
   failureReporter,
+  unfitReporter,
   EMBED,
 } from '../src/editor/editor.js';
 import type {
@@ -106,5 +107,7 @@ expectError(
     () => {},
   ),
 );
+const tell = unfitReporter(storage, 'id', 'body', 'mine', (delta) => expectType<DeltaOp[]>(delta));
+expectType<void>(tell([{ delete: 1 }]));
 const reporter = failureReporter(storage, 'id', 'body');
 reporter('editor.undo', (e) => expectType<Error>(e))(new Error('x'));

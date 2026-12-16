@@ -3,7 +3,7 @@ import Quill from 'quill';
 import { createQuill, quillToSpans, spansToQuill, DEFAULT_FORMATS } from '../src/quill/quill.js';
 import type { QuillBinding, QuillKeyBinding, QuillOp, QuillEditor, QuillClass } from '../src/quill/quill.js';
 import type { Database, TextSpan } from '../src/all/all.js';
-import type { TextBinding } from '../src/editor/editor.js';
+import type { DeltaOp, TextBinding } from '../src/editor/editor.js';
 import { createUndo } from '../src/undo/undo.js';
 import { createPresence } from '../src/presence/presence.js';
 
@@ -17,6 +17,7 @@ const qb = createQuill(
   { Quill },
   {
     onError: (error) => error.message,
+    onUnfit: (delta) => expectType<DeltaOp[]>(delta),
     formats: {
       marks: { bold: null, underline: { mark: 'u' } },
       embeds: { mention: { type: 'mention', key: 'id' } },

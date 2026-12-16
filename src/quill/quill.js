@@ -30,6 +30,7 @@ const {
   selectionToTokens,
   presenceCursors,
   createFit,
+  unfitReporter,
   undoSteps,
   failureReporter,
 } = require('../editor/editor.js');
@@ -53,9 +54,6 @@ const { ArgumentError } = require('../argument-errors.js');
 const LISTEN = Symbol.for('syncom.listen');
 const listen = (target, name, listener) =>
   typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
-
-// An edit the binding refuses (no delta): it reloads the editor from the field, as it does for one the handle refuses.
-const REFUSED = Object.freeze([Object.freeze({})]);
 
 // A caret's colour where the presence state names none, by its node.
 const COLORS = ['#2563eb', '#db2777', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626'];
@@ -380,16 +378,20 @@ const commandsOf = (scope, manager, { onError } = {}) => {
 const createQuill = (storage, id, path, modules, options = {}) => {
   checkModules(modules);
   const { Quill } = modules;
-  const { formats, ...bindingOptions } = options ?? {};
+  const { formats, onUnfit, ...bindingOptions } = options ?? {};
   // The formats checked here; what an editor's registry holds is known once there is one (`attach`).
   let model = createModel({ formats });
   let ops = opsOf(model);
   const Delta = Quill.import('delta');
   const source = bindingOptions.source ?? Symbol('quill');
   const failed = failureReporter(storage, id, path);
+  // What Quill could not hold goes to every peer with the editor's next edit: said, never silent.
+  const tell = unfitReporter(storage, id, path, 'quill', onUnfit);
   let quill = null;
   let text = null;
+  // The binding's ears, while it has any: an edit, and a failure to read one.
   let report = null;
+  let refuse = null;
   // The document Quill shows read as the field's spans (null once an edit inside lines made it stale), and where its
   // lines stand in each: both of Quill's document, which the field differs from by the fit.
   let reading = null;
@@ -437,8 +439,9 @@ const createQuill = (storage, id, path, modules, options = {}) => {
       base = deltaToSpans(compose(spansToDelta(base), kept));
       unfit = diffSpans(base, reading);
     }
-    if (unfit.length === 0) fit.hold(null);
-    else fit.hold(base, unfit);
+    if (unfit.length === 0) return void fit.hold(null);
+    fit.hold(base, unfit);
+    tell(unfit);
   };
   // The field's reading `expected` shown: the smallest change from what Quill shows, made silently.
   const land = (expected) => {
@@ -465,7 +468,6 @@ const createQuill = (storage, id, path, modules, options = {}) => {
     layout = new Layout(after);
     return out;
   };
-  const reportChanges = failed('editor.change', bindingOptions.onError);
   const onText = (delta, before, from) => {
     if (report === null || layout === null || isWriting || from === 'silent') return;
     let out;
@@ -473,10 +475,9 @@ const createQuill = (storage, id, path, modules, options = {}) => {
       out = local(delta.ops, before);
     } catch (error) {
       // Never thrown into Quill's own call: told, and the editor is read from the field again.
-      reportChanges(error);
-      out = REFUSED;
+      return void refuse(error);
     }
-    if (held !== null && out !== REFUSED) {
+    if (held !== null) {
       // What was composed over contents a reload replaces goes with them, as what is typed before the first load.
       if (held.contents !== null) return;
       // The field has what is held already: the edit goes after it, and it lands after the edit.
@@ -510,8 +511,9 @@ const createQuill = (storage, id, path, modules, options = {}) => {
       held ??= { contents: null, delta: [] };
       held.delta = compose(held.delta, delta);
     },
-    onChange: (listener) => {
+    onChange: (listener, fail) => {
       report = listener;
+      refuse = fail;
       return () => {
         if (report === listener) report = null;
       };
@@ -532,8 +534,7 @@ const createQuill = (storage, id, path, modules, options = {}) => {
       if (contents === null) take(delta);
       else land(deltaToSpans(compose(contents, delta)));
     } catch (error) {
-      reportChanges(error);
-      report(REFUSED);
+      refuse(error);
     }
   };
 

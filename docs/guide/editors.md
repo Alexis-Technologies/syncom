@@ -37,6 +37,8 @@ A change no delta can describe, the record written whole, the field removed, the
 the editor from the field, and `onReset` tells you. So does a flush that cannot be logged because a hook or
 a validator refused it: what was not logged is dropped. An editor that throws on a change is reloaded the
 same way, and after five failures in a row the binding stops (`onError` hears each one, `onStop` the last).
+The editor itself goes on taking what is typed, and from then on nothing keeps it: make it read-only in `onStop`
+(`onStop: () => quill.disable()`). Without an `onStop` the stop is logged as `editor.stopped`.
 
 ## Bind ProseMirror
 
@@ -61,7 +63,8 @@ and publishes this editor's selection.
 Opening an editor writes nothing. When the field holds something the schema cannot (a mark or a node type it
 lacks), or lacks something the schema needs (the paragraph an empty document must have), the editor shows
 the schema's version and the difference goes out with the user's next edit, never as an answer to a peer.
-Without an `onUnfit` option that is logged once as `editor.unfit`. Bind one field to one schema.
+`onUnfit(delta)` hears what the document leaves out of the field before that edit sends it; without the option it
+is logged once as `editor.unfit`. Bind one field to one schema.
 
 ## Bind CodeMirror
 
@@ -157,10 +160,11 @@ refused with `ALX_ERR_STALE` instead of landing in the wrong place when the fiel
 `compose()`, `transform()` and `applyToText()` are the delta algebra the binding is built from, written here
 so the subpath needs no dependency.
 
-To write an adapter for another editor, the three helpers the ProseMirror and CodeMirror adapters share are
-exported: `createFit()` holds what an editor's document differs from the field by, `undoSteps()` turns an
-undo stack into commands, and `failureReporter()` routes an adapter's own failures. The
-[reference](../reference/api#editor-subpath) lists their signatures.
+To write an adapter for another editor, the helpers the shipped adapters share are exported: `createFit()` holds
+what an editor's document differs from the field by, `unfitReporter()` says what it leaves out, `undoSteps()` turns
+an undo stack into commands, and `failureReporter()` routes an adapter's own failures. An edit your adapter cannot
+read goes to the second argument of its `onChange(listener, fail)`: the binding tells the error and reads the editor
+from the field again. The [reference](../reference/api#editor-subpath) lists their signatures.
 
 ## Limits
 

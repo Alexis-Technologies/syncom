@@ -31,7 +31,8 @@
 // `spansToDelta`/`deltaToSpans`; selections as cursor tokens that survive
 // the edits around them, and a presence room's cursors resolved to
 // indices. For an adapter: `createFit` (what its document differs from the
-// field by), `undoSteps` (its undo commands), `failureReporter`.
+// field by), `unfitReporter` (saying so), `undoSteps` (its undo commands),
+// `failureReporter`.
 // Requires src/text/myers.js (the text plugin's Myers diff), src/text/quill.js and
 // src/argument-errors.js only. The delta algebra is src/text/quill.js's (quill-delta's
 // rules, BSD-3-Clause; THIRD_PARTY_NOTICES.md); what is exported here checks what it is
@@ -411,7 +412,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
       broken(error);
     }
   };
-  const unsubscribe = adapter.onChange((delta) => {
+  const edited = (delta) => {
     // Typed before the field was read: over contents the load replaces.
     if (isStopped || handle === null) return;
     try {
@@ -425,7 +426,13 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     }
     // After a failure, the next flush that is logged ends the run of them.
     if (failures > 0) handle.flushed.then(() => void (failures = 0), NOOP);
-  });
+  };
+  // A failure of the adapter's own — an edit it could not read: the editor is
+  // apart from the field as after one the handle refuses, and told as it is.
+  const failed = (error) => {
+    if (!isStopped && handle !== null) broken(error);
+  };
+  const unsubscribe = adapter.onChange(edited, failed);
   // Stopped — by `stop()`, or after MAX_FAILURES in a row (`reason` the last
   // failure): nothing more is taken; what the editor typed is logged as the
   // handle closes.
@@ -435,6 +442,10 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     stopObserve();
     unsubscribe();
     if (handle !== null) void handle.close().catch(NOOP);
+    // The editor goes on taking what is typed in it, and nothing keeps it: said, where no one hears the stop.
+    if (reason !== null && onStop === null) {
+      storage.logger?.warn?.({ event: 'editor.stopped', id, field: path, err: reason });
+    }
     if (onStop !== null) {
       try {
         onStop(reason);
@@ -504,6 +515,32 @@ const createFit = (read, diff) => {
     throw new ArgumentError('createFit() takes read and diff');
   }
   return new Fit(read, diff);
+};
+
+// Whether `unfit` takes something of the field's away or makes it another, more than what a document adds of its own
+// (the line an empty one shows).
+const isLoss = (unfit) => {
+  for (const op of unfit) if (op.delete !== undefined || op.attributes !== undefined) return true;
+  return false;
+};
+
+// How an adapter says what its document leaves out of the field, which the editor's next edit sends to every peer:
+// `unfit` to `onUnfit` each time, or a warn `editor.unfit` once; `name` the adapter's.
+const unfitReporter = (storage, id, path, name, onUnfit) => {
+  let hasWarned = false;
+  return (unfit) => {
+    if (!isLoss(unfit)) return;
+    if (typeof onUnfit === 'function') {
+      try {
+        onUnfit(unfit);
+      } catch (error) {
+        storage.logger?.warn?.({ event: 'listener.error', name, err: error });
+      }
+    } else if (!hasWarned) {
+      hasWarned = true;
+      storage.logger?.warn?.({ event: 'editor.unfit', id, field: path, ops: unfit.length });
+    }
+  };
 };
 
 const undoSteps = (manager, binding, report) => {
@@ -592,6 +629,7 @@ module.exports = {
   presenceCursors,
   createTextBinding,
   createFit,
+  unfitReporter,
   undoSteps,
   failureReporter,
 };

@@ -44,6 +44,7 @@ const {
   selectionToTokens,
   presenceCursors,
   createFit,
+  unfitReporter,
   undoSteps,
   failureReporter,
 } = require('../editor/editor.js');
@@ -310,27 +311,12 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   const toField = (index) => fit.toField(index);
   const failed = failureReporter(storage, id, path);
   // What the schema could not hold is dropped from the document — and goes
-  // to every peer with the next edit: said, never silent (`onUnfit` hears
-  // the delta from the field to the document; a warn once otherwise).
-  let hasWarned = false;
-  const tell = () => {
-    const { unfit } = fit;
-    if (unfit.length === 0) return;
-    if (typeof options.onUnfit === 'function') {
-      try {
-        options.onUnfit(unfit);
-      } catch (error) {
-        storage.logger?.warn?.({ event: 'listener.error', name: 'prosemirror', err: error });
-      }
-    } else if (!hasWarned) {
-      hasWarned = true;
-      storage.logger?.warn?.({ event: 'editor.unfit', id, field: path, ops: unfit.length });
-    }
-  };
+  // to every peer with the next edit: said, never silent.
+  const tell = unfitReporter(storage, id, path, 'prosemirror', options.onUnfit);
   // The document `doc` built from the field `base`: what it differs by is held.
   const hold = (base, doc) => {
     fit.hold(base, diffSpans(base, docToSpans(doc)));
-    tell();
+    tell(fit.unfit);
   };
 
   const plugin = new Plugin({

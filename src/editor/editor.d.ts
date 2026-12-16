@@ -95,12 +95,13 @@ export declare function presenceCursors(
 /**
  * What an editor gives the binding: its document replaced whole, a delta
  * applied without being reported back, and its own edits reported as
- * deltas over the document as it was.
+ * deltas over the document as it was — or, with `fail`, an edit it could not
+ * read: the binding tells the error and reads the editor from the field again.
  */
 export interface EditorAdapter {
   setContents(ops: DeltaOp[]): void;
   updateContents(delta: DeltaOp[]): void;
-  onChange(listener: (delta: DeltaOp[]) => void): () => void;
+  onChange(listener: (delta: DeltaOp[]) => void, fail: (error: Error) => void): () => void;
 }
 
 export interface TextBindingOptions {
@@ -114,7 +115,9 @@ export interface TextBindingOptions {
   onError?: (error: Error) => void;
   /**
    * The binding stopped: `stop()` (`null`), five failures in a row, or a
-   * first load that failed (the last failure). Nothing more is taken.
+   * first load that failed (the last failure). Nothing more is taken, and the
+   * editor goes on being typed in: make it read-only here. A failure is
+   * logged at warn (`editor.stopped`) without one.
    */
   onStop?: (reason: Error | null) => void;
 }
@@ -173,6 +176,21 @@ export interface Fit<Base> {
 
 /** A fit over the document `read()` reads, `diff(from, to)` the delta between two of its readings. */
 export declare function createFit<Base>(read: () => Base, diff: (from: Base, to: Base) => DeltaOp[]): Fit<Base>;
+
+/**
+ * How an adapter says what its document leaves out of the field, which the
+ * editor's next edit sends to every peer: the delta from the field to the
+ * document to `onUnfit` each time, or a warn (`editor.unfit`) once; `name` the
+ * adapter's. A delta that only adds (the paragraph an empty document shows)
+ * is not told.
+ */
+export declare function unfitReporter(
+  storage: Database,
+  id: string,
+  path: string,
+  name: string,
+  onUnfit?: (delta: DeltaOp[]) => void,
+): (unfit: DeltaOp[]) => void;
 
 /** What `undoSteps` takes: an undo manager of the storage's (`createUndo()` of @alexify/syncom/undo). */
 export interface UndoStepsManager {

@@ -409,7 +409,7 @@ describe('Quill', { skip }, () => {
     };
     assert.doesNotThrow(() => quill.insertText(3, '\ntwo', 'user'));
     await waitUntil(() => quill.getText() === 'one\n');
-    assert.deepStrictEqual(errors.slice(0, 1), ['read failed']);
+    assert.deepStrictEqual(errors, ['read failed'], 'told once, as it was');
     quill.insertText(3, '!', 'user');
     await qb.binding.flush();
     assert.ok(await isShown(storage, id, quill));
@@ -812,6 +812,44 @@ describe('Quill', { skip }, () => {
       assert.strictEqual(quill.root.querySelectorAll('a').length, 0);
       assert.deepStrictEqual(errors, []);
     }
+  });
+
+  it('should say what Quill leaves out of the field before its next edit sends it, and nothing of an empty field’s line', async (t2) => {
+    const warned = [];
+    const logger = { warn: (entry) => void (entry.event.startsWith('editor.') && warned.push(entry)) };
+    const storage = await createDatabase(t2, 'unfit', { logger });
+    const empty = await storage.insert({});
+    const id = await storage.insert({});
+    const marker = (type, parents) => ({ insert: { embed: { type, parents, attrs: {}, isEmbed: false } } });
+    await storage.applyDelta(id, 'notes', [
+      marker('table', []),
+      marker('table_row', ['table']),
+      marker('table_cell', ['table', 'table_row']),
+      marker('paragraph', ['table', 'table_row', 'table_cell']),
+      { insert: 'cell' },
+    ]);
+    const bind = async (record, options) => {
+      const binding = Q.createQuill(storage, record, 'notes', env, options);
+      t2.after(() => binding.stop());
+      await binding.attach(editorOf(t2)).ready;
+      return binding;
+    };
+    await bind(empty);
+    assert.deepStrictEqual(warned, []);
+    await bind(id);
+    await storage.splice(id, 'notes', 4, 0, 'a ');
+    await tick();
+    assert.deepStrictEqual(
+      warned.map(({ event, id: record, field }) => [event, record, field]),
+      [['editor.unfit', id, 'notes']],
+      'once for a binding',
+    );
+    const heard = [];
+    await bind(id, { onUnfit: (unfit) => heard.push(unfit) });
+    // The cell's paragraph, which Quill shows outside the table its placeholders keep.
+    const paragraph = { type: 'paragraph', parents: [], attrs: {}, isEmbed: false };
+    assert.deepStrictEqual(heard, [[{ retain: 3 }, { retain: 1, attributes: { embed: paragraph } }]]);
+    assert.strictEqual(warned.length, 1);
   });
 
   it('should hold a block embed’s formats and every line format the editor’s registry has: a video’s size and place, a table’s cells', async (t2) => {
