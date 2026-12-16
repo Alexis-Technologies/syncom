@@ -31,8 +31,9 @@
 // `spansToDelta`/`deltaToSpans`; selections as cursor tokens that survive
 // the edits around them, and a presence room's cursors resolved to
 // indices. For an adapter: `createFit` (what its document differs from the
-// field by), `unfitReporter` (saying so), `undoSteps` (its undo commands),
-// `failureReporter`.
+// field by), `unfitReporter` (saying so), `followCursors` (a presence room's
+// cursors shown, its own selection published), `undoSteps` (its undo
+// commands), `failureReporter`.
 // Requires src/text/myers.js (the text plugin's Myers diff), src/text/quill.js and
 // src/argument-errors.js only. The delta algebra is src/text/quill.js's (quill-delta's
 // rules, BSD-3-Clause; THIRD_PARTY_NOTICES.md); what is exported here checks what it is
@@ -45,6 +46,12 @@ const { push, chop } = quill;
 
 // Two values alike as JSON (a marker, an attribute's value).
 const isSame = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
+// of syncom's; `on` on any other.
+const LISTEN = Symbol.for('syncom.listen');
+const listen = (target, name, listener) =>
+  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
 
 const EMBED = '￼';
 // A failure — a flush not logged, an editor or a handle that refused — reloads
@@ -325,25 +332,44 @@ const tokensToSelection = async (storage, tokens) => {
   return anchorPlace === null || headPlace === null ? null : { anchor: anchorPlace.index, head: headPlace.index };
 };
 
+// Where `tokens` stand, asked for at once. A peer's state is the peer's word: a token this field cannot read fails them
+// all, and each pair is then asked for on its own — that peer's cursor left out, never every cursor of the room.
+const placesOf = async (storage, id, path, tokens) => {
+  try {
+    return await storage.positions(id, path, tokens);
+  } catch {
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 2) {
+      try {
+        const places = await storage.positions(id, path, [tokens[i], tokens[i + 1]]);
+        out.push(places[0], places[1]);
+      } catch {
+        out.push(null, null);
+      }
+    }
+    return out;
+  }
+};
+
 /** The cursors a presence room holds on `path` of `id` — each state's `key` (`cursor`) as tokens — resolved to indices now. */
 const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } = {}) => {
   if (!presence || typeof presence.states !== 'function') throw new ArgumentError('presenceCursors() takes a presence');
-  const out = [];
+  const found = [];
+  const tokens = [];
   for (const entry of presence.states()) {
-    const node = entry[0];
-    const state = entry[1];
-    const tokens = state?.[key];
-    if (!tokens || tokens.id !== id || tokens.field !== path || typeof tokens.anchor !== 'string') continue;
-    if (tokens.head !== undefined && typeof tokens.head !== 'string') continue;
-    // A peer's state is the peer's word: a token this field cannot read is
-    // that peer's cursor left out, never every cursor of the room.
-    let selection = null;
-    try {
-      selection = await tokensToSelection(storage, tokens);
-    } catch {
-      continue;
-    }
-    if (selection !== null) out.push({ node, state, ...selection });
+    const cursor = entry[1]?.[key];
+    if (!cursor || cursor.id !== id || cursor.field !== path || typeof cursor.anchor !== 'string') continue;
+    if (cursor.head !== undefined && typeof cursor.head !== 'string') continue;
+    found.push({ node: entry[0], state: entry[1] });
+    tokens.push(cursor.anchor, cursor.head ?? cursor.anchor);
+  }
+  const out = [];
+  if (found.length === 0) return out;
+  const places = await placesOf(storage, id, path, tokens);
+  for (let i = 0; i < found.length; i++) {
+    const anchor = places[2 * i];
+    const head = places[2 * i + 1];
+    if (anchor !== null && head !== null) out.push({ ...found[i], anchor: anchor.index, head: head.index });
   }
   return out;
 };
@@ -543,6 +569,67 @@ const unfitReporter = (storage, id, path, name, onUnfit) => {
   };
 };
 
+// `run` one call at a time, and once more after the one in flight where it was asked for meanwhile: however many ask,
+// the last one's state is what it ran over. A failure goes to `report`.
+const trailing = (run, report) => {
+  let isRunning = false;
+  let isAsked = false;
+  const start = async () => {
+    isRunning = true;
+    while (isAsked) {
+      isAsked = false;
+      try {
+        await run();
+      } catch (error) {
+        report(error);
+      }
+    }
+    isRunning = false;
+  };
+  return () => {
+    isAsked = true;
+    if (!isRunning) void start();
+  };
+};
+
+// An adapter's side of a presence room, from here until `stop()`: the other nodes' cursors on the field to `draw` as
+// the room changes and on `show()`, and the editor's `selection()` — `{ anchor, head }` in the field's indices, or null —
+// published under `key` on `share()`, once every edit the binding (`binding()`, null before it is made) sent has landed.
+const followCursors = ({ presence, storage, id, path, key = 'cursor', binding, selection, draw, report }) => {
+  let isStopped = false;
+  let published = null;
+  const show = trailing(async () => {
+    if (isStopped) return;
+    const found = await presenceCursors(presence, storage, id, path, { key });
+    if (isStopped) return;
+    const others = [];
+    for (const cursor of found) if (cursor.node !== presence.node) others.push(cursor);
+    draw(others);
+  }, report);
+  const share = trailing(async () => {
+    const text = binding();
+    if (isStopped || text === null) return;
+    await text.flush();
+    const range = isStopped ? null : selection();
+    if (range === null) return;
+    const tokens = await selectionToTokens(storage, id, path, range);
+    const next = JSON.stringify(tokens);
+    if (isStopped || tokens === null || next === published) return;
+    await presence.set({ ...presence.local, [key]: tokens });
+    published = next;
+  }, report);
+  listen(presence, 'change', show);
+  show();
+  return {
+    show,
+    share,
+    stop: () => {
+      isStopped = true;
+      presence.off('change', show);
+    },
+  };
+};
+
 const undoSteps = (manager, binding, report) => {
   if (!manager || typeof manager.undo !== 'function' || typeof manager.redo !== 'function') {
     throw new ArgumentError('commands() takes an undo manager: createUndo() from @alexify/syncom/undo');
@@ -630,6 +717,7 @@ module.exports = {
   createTextBinding,
   createFit,
   unfitReporter,
+  followCursors,
   undoSteps,
   failureReporter,
 };

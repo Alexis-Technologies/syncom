@@ -27,10 +27,9 @@ const {
   spansToDelta,
   deltaToSpans,
   diffSpans,
-  selectionToTokens,
-  presenceCursors,
   createFit,
   unfitReporter,
+  followCursors,
   undoSteps,
   failureReporter,
 } = require('../editor/editor.js');
@@ -48,12 +47,6 @@ const {
   Layout,
 } = require('./model.js');
 const { ArgumentError } = require('../argument-errors.js');
-
-// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
-// of syncom's; `on` on any other.
-const LISTEN = Symbol.for('syncom.listen');
-const listen = (target, name, listener) =>
-  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
 
 // A caret's colour where the presence state names none, by its node.
 const COLORS = ['#2563eb', '#db2777', '#16a34a', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626'];
@@ -256,24 +249,26 @@ const taking = (step) => () => {
   return false;
 };
 
-// The room's cursors in the module: a cursor made for a node first seen, every one moved to where its tokens stand in
-// Quill, the ones no longer in the room taken away.
-const show = (module, shown, found, own, toQuill, { label, color }) => {
+// The room's cursors in the module: a cursor made for a node first seen, and anew for one whose name or colour is
+// another now, every one moved to where its tokens stand in Quill, the ones no longer in the room taken away.
+const show = (module, shown, found, toQuill, { label, color }) => {
   const seen = new Set();
   for (const cursor of found) {
-    if (cursor.node === own) continue;
-    seen.add(cursor.node);
-    if (!shown.has(cursor.node)) {
-      const name = label === null ? String(cursor.state?.name ?? cursor.node) : label(cursor);
-      const hue = color === null ? (cursor.state?.color ?? colorOf(cursor.node)) : color(cursor);
-      module.createCursor(cursor.node, name, hue);
-      shown.add(cursor.node);
+    const { node, state } = cursor;
+    seen.add(node);
+    const name = label === null ? String(state?.name ?? node) : label(cursor);
+    const hue = color === null ? (state?.color ?? colorOf(node)) : color(cursor);
+    const look = JSON.stringify([name, hue]);
+    if (shown.get(node) !== look) {
+      if (shown.has(node)) module.removeCursor(node);
+      module.createCursor(node, name, hue);
+      shown.set(node, look);
     }
     const anchor = toQuill(cursor.anchor);
     const head = toQuill(cursor.head);
-    module.moveCursor(cursor.node, { index: Math.min(anchor, head), length: Math.abs(head - anchor) });
+    module.moveCursor(node, { index: Math.min(anchor, head), length: Math.abs(head - anchor) });
   }
-  for (const node of shown) {
+  for (const node of shown.keys()) {
     if (seen.has(node)) continue;
     module.removeCursor(node);
     shown.delete(node);
@@ -288,66 +283,46 @@ const cursorsOf = (scope, presence, { field = 'cursor', label = null, color = nu
     throw new ArgumentError('cursors() takes a presence');
   }
   const { storage, id, path } = scope;
-  const shown = new Set();
+  // By node, the name and the colour its cursor was made with.
+  const shown = new Map();
   let isStopped = false;
-  let turn = 0;
-  let published = null;
-  let isPublishing = false;
-  const refresh = async () => {
-    const quill = scope.editor();
-    if (quill === null || isStopped) return;
-    const module = quill.getModule?.('cursors');
+  let follow = null;
+  const draw = (found) => {
+    const module = scope.editor().getModule?.('cursors');
     if (!module || typeof module.createCursor !== 'function' || typeof module.moveCursor !== 'function') {
       throw new ArgumentError('cursors() needs the editor’s cursors module: quill-cursors registered and enabled');
     }
-    const mine = ++turn;
-    const found = await presenceCursors(presence, storage, id, path, { key: field });
-    if (isStopped || mine !== turn) return;
-    show(module, shown, found, presence.node, scope.toQuill, { label, color });
+    show(module, shown, found, scope.toQuill, { label, color });
   };
-  const publish = async () => {
-    const text = scope.binding();
-    if (isPublishing || text === null || isStopped) return;
-    isPublishing = true;
-    try {
-      await text.flush();
-      const range = isStopped ? null : scope.editor().getSelection?.();
-      if (range === null || range === undefined) return;
-      const selection = { anchor: scope.toField(range.index), head: scope.toField(range.index + range.length) };
-      const tokens = await selectionToTokens(storage, id, path, selection);
-      const next = JSON.stringify(tokens);
-      if (isStopped || tokens === null || next === published) return;
-      published = next;
-      await presence.set({ ...presence.local, [field]: tokens });
-    } finally {
-      isPublishing = false;
-    }
+  const selection = () => {
+    const range = scope.editor().getSelection?.() ?? null;
+    if (range === null) return null;
+    return { anchor: scope.toField(range.index), head: scope.toField(range.index + range.length) };
   };
-  const reportCursors = scope.failed('editor.cursors', onError);
-  const changed = () => void refresh().catch(reportCursors);
-  const share = () => void publish().catch(reportCursors);
   // The editor's document or selection moved (a peer's change too, which Quill tells as `editor-change` alone).
   const moved = (name) => {
-    changed();
-    if (name === 'selection-change' || name === 'text-change') queueMicrotask(share);
+    follow.show();
+    if (name === 'selection-change' || name === 'text-change') queueMicrotask(follow.share);
   };
   const start = () => {
-    listen(presence, 'change', changed);
+    if (isStopped) return;
+    const report = scope.failed('editor.cursors', onError);
+    const { binding } = scope;
+    follow = followCursors({ presence, storage, id, path, key: field, binding, selection, draw, report });
     scope.editor().on('editor-change', moved);
-    changed();
-    share();
+    follow.share();
   };
   if (scope.editor() === null) scope.started.push(start);
   else start();
   return {
     stop: () => {
       isStopped = true;
-      presence.off('change', changed);
+      if (follow === null) return;
+      follow.stop();
       const quill = scope.editor();
-      if (quill === null) return;
       quill.off('editor-change', moved);
       const module = quill.getModule?.('cursors');
-      for (const node of shown) module?.removeCursor?.(node);
+      for (const node of shown.keys()) module?.removeCursor?.(node);
       shown.clear();
     },
   };

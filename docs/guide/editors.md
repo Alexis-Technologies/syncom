@@ -161,10 +161,11 @@ refused with `ALX_ERR_STALE` instead of landing in the wrong place when the fiel
 so the subpath needs no dependency.
 
 To write an adapter for another editor, the helpers the shipped adapters share are exported: `createFit()` holds
-what an editor's document differs from the field by, `unfitReporter()` says what it leaves out, `undoSteps()` turns
-an undo stack into commands, and `failureReporter()` routes an adapter's own failures. An edit your adapter cannot
-read goes to the second argument of its `onChange(listener, fail)`: the binding tells the error and reads the editor
-from the field again. The [reference](../reference/api#editor-subpath) lists their signatures.
+what an editor's document differs from the field by, `unfitReporter()` says what it leaves out, `followCursors()`
+shows a room's cursors and publishes the editor's own, `undoSteps()` turns an undo stack into commands, and
+`failureReporter()` routes an adapter's own failures. An edit your adapter cannot read goes to the second argument
+of its `onChange(listener, fail)`: the binding tells the error and reads the editor from the field again. The
+[reference](../reference/api#editor-subpath) lists their signatures.
 
 ## Limits
 

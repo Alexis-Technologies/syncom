@@ -41,20 +41,13 @@ const {
   deltaToSpans,
   diffSpans,
   transformIndex,
-  selectionToTokens,
-  presenceCursors,
   createFit,
   unfitReporter,
+  followCursors,
   undoSteps,
   failureReporter,
 } = require('../editor/editor.js');
 const { ArgumentError } = require('../argument-errors.js');
-
-// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
-// of syncom's; `on` on any other.
-const LISTEN = Symbol.for('syncom.listen');
-const listen = (target, name, listener) =>
-  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
 
 const marksOf = (marks) => {
   const out = {};
@@ -481,17 +474,10 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
       },
       props: { decorations: (state) => cursorKey.getState(state) },
       view: (editor) => {
-        let isStopped = false;
-        let shown = 0;
-        let published = null;
-        const refresh = async () => {
-          const mine = ++shown;
-          const cursors = await presenceCursors(presence, storage, id, path, { key: field });
-          if (isStopped || mine !== shown) return;
+        const draw = (cursors) => {
           const { doc } = editor.state;
           const decorations = [];
           for (const cursor of cursors) {
-            if (cursor.node === presence.node) continue;
             const head = posOfIndex(doc, toDoc(cursor.head));
             const anchor = posOfIndex(doc, toDoc(cursor.anchor));
             decorations.push(Decoration.widget(head, () => (render ?? caret)(cursor), { key: cursor.node }));
@@ -502,35 +488,30 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
           }
           editor.dispatch(editor.state.tr.setMeta(cursorKey, DecorationSet.create(doc, decorations)));
         };
-        const publish = async () => {
-          if (text === null) return;
-          await text.flush();
-          if (isStopped) return;
-          const { doc, selection } = editor.state;
-          const tokens = await selectionToTokens(storage, id, path, {
-            anchor: toField(indexOfPos(doc, selection.anchor)),
-            head: toField(indexOfPos(doc, selection.head)),
-          });
-          const next = JSON.stringify(tokens);
-          if (isStopped || tokens === null || next === published) return;
-          published = next;
-          await presence.set({ ...presence.local, [field]: tokens });
-        };
-        const reportCursors = failed('editor.cursors', onError);
-        const changed = () => void refresh().catch(reportCursors);
-        listen(presence, 'change', changed);
-        changed();
+        const follow = followCursors({
+          presence,
+          storage,
+          id,
+          path,
+          key: field,
+          binding: () => text,
+          selection: () => {
+            const { doc, selection } = editor.state;
+            return {
+              anchor: toField(indexOfPos(doc, selection.anchor)),
+              head: toField(indexOfPos(doc, selection.head)),
+            };
+          },
+          draw,
+          report: failed('editor.cursors', onError),
+        });
         return {
           update: (_editor, before) => {
-            if (!before.selection.eq(editor.state.selection) || !before.doc.eq(editor.state.doc)) {
-              void publish().catch(reportCursors);
-            }
-            if (!before.doc.eq(editor.state.doc)) changed();
+            const isEdited = !before.doc.eq(editor.state.doc);
+            if (isEdited || !before.selection.eq(editor.state.selection)) follow.share();
+            if (isEdited) follow.show();
           },
-          destroy: () => {
-            isStopped = true;
-            presence.off('change', changed);
-          },
+          destroy: follow.stop,
         };
       },
     });

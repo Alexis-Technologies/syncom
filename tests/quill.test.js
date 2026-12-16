@@ -513,8 +513,24 @@ describe('Quill', { skip }, () => {
     await waitUntil(() => module.cursors().length === 0);
     await presence.apply({ p: 1, scope: '*', s: [['other', 3, Date.now(), { cursor: tokens }]] });
     await waitUntil(() => module.cursors().length === 1);
+    // A name and a colour are the state's as it is now.
+    await presence.apply({
+      p: 1,
+      scope: '*',
+      s: [['other', 4, Date.now(), { cursor: tokens, name: 'Bo', color: '#000' }]],
+    });
+    await waitUntil(() => module.cursors()[0]?.name === 'Bo');
+    assert.deepStrictEqual([module.cursors().length, module.cursors()[0].color], [1, '#000']);
     cursors.stop();
     assert.strictEqual(module.cursors().length, 0);
+    // Stopped before the editor is there: nothing is heard once it is.
+    const early = Q.createQuill(storage, id, 'notes', env);
+    t2.after(() => early.stop());
+    early.cursors(presence).stop();
+    const late = editorOf(t2, { modules: { cursors: true } });
+    await early.attach(late).ready;
+    await tick();
+    assert.strictEqual(late.getModule('cursors').cursors().length, 0);
     // An editor without the cursors module: told, never thrown.
     const failures = [];
     const plain = Q.createQuill(storage, id, 'notes', env);

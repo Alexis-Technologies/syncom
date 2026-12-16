@@ -24,20 +24,13 @@ const {
   createTextBinding,
   diffSpans,
   applyToText,
-  selectionToTokens,
-  presenceCursors,
   createFit,
+  followCursors,
   undoSteps,
   failureReporter,
   EMBED,
 } = require('../editor/editor.js');
 const { ArgumentError } = require('../argument-errors.js');
-
-// syncom's own listener (src/symbols.js LISTEN: left by the application's bare `off()`/`clear()`), on an emitter
-// of syncom's; `on` on any other.
-const LISTEN = Symbol.for('syncom.listen');
-const listen = (target, name, listener) =>
-  typeof target[LISTEN] === 'function' ? target[LISTEN](name, listener) : target.on(name, listener);
 
 /** A ChangeSet as a delta over the document before it. */
 const deltaOfChanges = (changes) => {
@@ -233,18 +226,11 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
       }
     }
     let isStopped = false;
-    let shown = 0;
-    let published = null;
-    let isPublishing = false;
-    const refresh = async () => {
-      if (view === null) return;
-      const mine = ++shown;
-      const found = await presenceCursors(presence, storage, id, path, { key: field });
-      if (isStopped || mine !== shown) return;
+    let follow = null;
+    const draw = (found) => {
       const length = view.state.doc.length;
       const ranges = [];
       for (const cursor of found) {
-        if (cursor.node === presence.node) continue;
         const head = Math.min(toDoc(cursor.head), length);
         const anchor = Math.min(toDoc(cursor.anchor), length);
         ranges.push(Decoration.widget({ widget: new Caret(cursor), side: 1 }).range(head));
@@ -257,31 +243,27 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
       }
       view.dispatch({ effects: set.of(Decoration.set(ranges, true)) });
     };
-    const publish = async () => {
-      if (isPublishing || text === null) return;
-      isPublishing = true;
-      try {
-        await text.flush();
-        if (isStopped) return;
-        const { anchor, head } = view.state.selection.main;
-        const tokens = await selectionToTokens(storage, id, path, { anchor: toField(anchor), head: toField(head) });
-        const next = JSON.stringify(tokens);
-        if (isStopped || tokens === null || next === published) return;
-        published = next;
-        await presence.set({ ...presence.local, [field]: tokens });
-      } finally {
-        isPublishing = false;
-      }
-    };
-    const reportCursors = failed('editor.cursors', onError);
-    const changed = () => void refresh().catch(reportCursors);
-    const share = () => void publish().catch(reportCursors);
-    started.push(() => {
-      listen(presence, 'change', changed);
-      changed();
+    const share = () => follow?.share();
+    const start = () => {
+      if (isStopped) return;
+      follow = followCursors({
+        presence,
+        storage,
+        id,
+        path,
+        key: field,
+        binding: () => text,
+        selection: () => {
+          const { anchor, head } = view.state.selection.main;
+          return { anchor: toField(anchor), head: toField(head) };
+        },
+        draw,
+        report: failed('editor.cursors', onError),
+      });
       share();
-    });
-    if (view !== null) started[started.length - 1]();
+    };
+    if (view === null) started.push(start);
+    else start();
     const decorations = StateField.define({
       create: () => Decoration.none,
       update: (value, tr) => {
@@ -299,7 +281,7 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
       extension: decorations,
       stop: () => {
         isStopped = true;
-        presence.off('change', changed);
+        follow?.stop();
       },
     };
   };

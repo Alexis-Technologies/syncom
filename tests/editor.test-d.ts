@@ -18,6 +18,7 @@ import {
   undoSteps,
   failureReporter,
   unfitReporter,
+  followCursors,
   EMBED,
 } from '../src/editor/editor.js';
 import type {
@@ -107,6 +108,17 @@ expectError(
     () => {},
   ),
 );
+const follow = followCursors({
+  presence: createPresence(storage),
+  storage,
+  id: 'id',
+  path: 'body',
+  binding: () => null,
+  selection: () => ({ anchor: 0, head: 1 }),
+  draw: (cursors) => expectType<PresenceCursor[]>(cursors),
+  report: (error) => error.message,
+});
+expectType<void>(follow.share());
 const tell = unfitReporter(storage, 'id', 'body', 'mine', (delta) => expectType<DeltaOp[]>(delta));
 expectType<void>(tell([{ delete: 1 }]));
 const reporter = failureReporter(storage, 'id', 'body');

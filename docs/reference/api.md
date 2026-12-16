@@ -1778,6 +1778,7 @@ builds on. See [Editors](../guide/editors).
 | `presenceCursors(presence, storage, id, path, { key }?)` | The cursors a presence room holds on the field — each state's `key` (`cursor`) as tokens — resolved: `[{ node, state, anchor, head }]` |
 | `createFit(read, diff)` | For an adapter: what its document differs from the field by, held for the editor's next edit — `{ unfit, base, hold(base, unfit?, back?), send(local, base), toDoc(index), toField(index) }` |
 | `unfitReporter(storage, id, path, name, onUnfit?)` | For an adapter: `(unfit) => void`, what its document leaves out of the field to `onUnfit` each time, or a warn `editor.unfit` once; a delta that only adds is not told |
+| `followCursors({ presence, storage, id, path, key, binding, selection, draw, report })` | For an adapter: a presence room followed until `stop()` — the other nodes' cursors on the field to `draw(cursors)` as the room changes and on `show()`, the editor's `selection()` published on `share()` once its edits are logged. Each runs one at a time and once more for what came meanwhile, so a burst of keystrokes is two lookups of the whole room and the last selection is the one published |
 | `undoSteps(manager, binding, report)` | For an adapter's commands: `{ undo(run), redo(run) }` over an undo manager — whether there is a step and, with `run`, the step taken once the binding's edits are logged; a failure to `report` |
 | `failureReporter(storage, id, path)` | `(event, onError?) => (error) => void`: a failure of an adapter's own work to `onError`, or a warn `event` |
 

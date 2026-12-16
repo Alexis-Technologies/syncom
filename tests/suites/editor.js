@@ -625,6 +625,97 @@ const runEditorTests = (assert, createStorage) => {
     await assert.rejects(() => E.presenceCursors({}, storage, id, 'body'), INVALID_ARGUMENT);
   });
 
+  it('should follow a room’s cursors with one lookup of them all, run once more for what came meanwhile, and publish the selection last made', async (t2) => {
+    const storage = await createStorage(t2, 'A');
+    const id = await storage.insert({});
+    await storage.updateText(id, 'body', 'hello world');
+    const presence = createPresence(storage, { timeout: 5000 });
+    t2.after(() => presence.destroy());
+    const at = [];
+    for (let i = 0; i < 12; i++) at.push(await storage.cursor(id, 'body', i));
+    const states = [];
+    for (let i = 0; i < 50; i++) {
+      states.push([`peer${i}`, 1, Date.now(), { cursor: { id, field: 'body', anchor: at[i % 11] } }]);
+    }
+    await presence.apply({ p: 1, scope: '*', s: states });
+    let lookups = 0;
+    const counted = {
+      logger: storage.logger,
+      cursor: (...args) => storage.cursor(...args),
+      positions: (...args) => {
+        lookups++;
+        return storage.positions(...args);
+      },
+    };
+    // A room whose `set` takes a while: a selection moved meanwhile is the one published in the end.
+    let sets = 0;
+    const slow = {
+      node: presence.node,
+      get local() {
+        return presence.local;
+      },
+      states: () => presence.states(),
+      on: (...args) => presence.on(...args),
+      off: (...args) => presence.off(...args),
+      set: async (state) => {
+        sets++;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return presence.set(state);
+      },
+    };
+    const drawn = [];
+    const errors = [];
+    let anchor = 1;
+    const binding = { flush: async () => {} };
+    const follow = E.followCursors({
+      presence: slow,
+      storage: counted,
+      id,
+      path: 'body',
+      binding: () => binding,
+      selection: () => ({ anchor, head: anchor }),
+      draw: (cursors) => drawn.push(cursors.length),
+      report: (error) => errors.push(error),
+    });
+    for (let i = 0; i < 20; i++) follow.show();
+    await waitUntil(() => drawn.length === 2);
+    assert.deepStrictEqual([drawn, lookups], [[50, 50], 2]);
+    follow.share();
+    await waitUntil(() => sets === 1);
+    for (anchor = 2; anchor < 9; anchor++) follow.share();
+    await waitUntil(() => presence.local?.cursor?.anchor === at[9]);
+    assert.strictEqual(sets, 2, 'the ones between are passed over');
+    // A token of a peer's this field cannot read costs that peer its cursor alone.
+    await presence.apply({
+      p: 1,
+      scope: '*',
+      s: [['bad', 1, Date.now(), { cursor: { id, field: 'body', anchor: 'x' } }]],
+    });
+    await waitUntil(() => drawn.length > 2);
+    assert.strictEqual(drawn.at(-1), 50);
+    // A set that fails is told, and the selection goes with the next one.
+    const { set } = slow;
+    slow.set = () => Promise.reject(new Error('refused'));
+    anchor = 4;
+    follow.share();
+    await waitUntil(() => errors.length === 1);
+    slow.set = set;
+    follow.share();
+    await waitUntil(() => presence.local.cursor.anchor === at[4]);
+    follow.stop();
+    const before = drawn.length;
+    follow.show();
+    anchor = 5;
+    follow.share();
+    await presence.apply({
+      p: 1,
+      scope: '*',
+      s: [['late', 1, Date.now(), { cursor: { id, field: 'body', anchor: at[1] } }]],
+    });
+    await tick();
+    assert.deepStrictEqual([drawn.length, presence.local.cursor.anchor], [before, at[4]]);
+  });
+
   it('should keep the laws of the delta algebra over random deltas; one style in any key order is one op', () => {
     const rnd = prng(29);
     const randomDelta = (length) => {

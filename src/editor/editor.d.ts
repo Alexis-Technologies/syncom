@@ -192,6 +192,32 @@ export declare function unfitReporter(
   onUnfit?: (delta: DeltaOp[]) => void,
 ): (unfit: DeltaOp[]) => void;
 
+/** What `followCursors` takes: a presence room, the field, and the adapter's side of both. */
+export interface CursorFollowing {
+  presence: Presence;
+  storage: TextStorage;
+  id: string;
+  path: string;
+  /** The key of the presence state a selection travels under; `cursor` by default. */
+  key?: string;
+  /** The text binding, null before it is made. */
+  binding: () => TextBinding | null;
+  /** The editor's selection in the field's indices, or null. */
+  selection: () => { anchor: number; head: number } | null;
+  /** The other nodes' cursors on the field, to show; a throw goes to `report`. */
+  draw: (cursors: PresenceCursor[]) => void;
+  report: (error: Error) => void;
+}
+
+/**
+ * An adapter's side of a presence room, until `stop()`: the other nodes'
+ * cursors to `draw` as the room changes and on `show()`, the editor's
+ * selection published on `share()` once its edits have landed. Each runs one
+ * at a time, and once more for what came meanwhile: a burst of keystrokes is
+ * two lookups of the whole room, and the selection last made is published.
+ */
+export declare function followCursors(options: CursorFollowing): { show(): void; share(): void; stop(): void };
+
 /** What `undoSteps` takes: an undo manager of the storage's (`createUndo()` of @alexify/syncom/undo). */
 export interface UndoStepsManager {
   readonly canUndo: boolean;
