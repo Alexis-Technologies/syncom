@@ -148,13 +148,13 @@ const OUTCOME_REFUSED = Object.freeze({ 'syncom.outcome': 'refused' });
 const SEGMENT_SEALED = Object.freeze({ 'syncom.log.event': 'sealed' });
 const SEGMENT_DROPPED = Object.freeze({ 'syncom.log.event': 'dropped' });
 
-const add = (instrument, value, attributes) => {
+const addTo = (instrument, value, attributes) => {
   try {
     instrument?.add(value, attributes);
   } catch {}
 };
 
-const record = (instrument, value, attributes) => {
+const recordTo = (instrument, value, attributes) => {
   try {
     instrument?.record(value, attributes);
   } catch {}
@@ -164,7 +164,7 @@ const record = (instrument, value, attributes) => {
  * Builds the writer once from the `telemetry` option. Idempotent on a writer:
  * Storage builds its own and hands that same object to OpLog and SyncManager.
  */
-const createTelemetry = (telemetry) => {
+const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
   if (!telemetry || typeof telemetry !== 'object') return DISABLED;
   if (isWriter(telemetry)) return writerOf(telemetry);
 
@@ -178,6 +178,20 @@ const createTelemetry = (telemetry) => {
   if (!tracer && !meter) return DISABLED;
 
   const shouldIncludeIdentity = telemetry.includeIdentity !== false;
+  // Which database a record is of, where several share a meter: `syncom.db` on every metric and span, the
+  // attributes a call site keeps frozen merged once.
+  const dbAttributes = typeof dbName === 'string' ? Object.freeze({ 'syncom.db': dbName }) : null;
+  const merged = new WeakMap();
+  const withDb = (attributes) => {
+    if (dbAttributes === null) return attributes;
+    if (attributes === undefined || attributes === null) return dbAttributes;
+    if (!Object.isFrozen(attributes)) return { ...attributes, 'syncom.db': dbName };
+    let both = merged.get(attributes);
+    if (both === undefined) merged.set(attributes, (both = Object.freeze({ ...attributes, 'syncom.db': dbName })));
+    return both;
+  };
+  const add = (instrument, value, attributes) => addTo(instrument, value, withDb(attributes));
+  const record = (instrument, value, attributes) => recordTo(instrument, value, withDb(attributes));
 
   let commits = null;
   let writeDuration = null;
@@ -467,6 +481,7 @@ const createTelemetry = (telemetry) => {
       if (!shouldIncludeIdentity) {
         for (const key of IDENTITY_KEYS) delete attributes[key];
       }
+      if (dbAttributes !== null) attributes['syncom.db'] = dbAttributes['syncom.db'];
       return startSpanWith(tracer, name, { attributes }, handle, fn);
     },
 
@@ -692,8 +707,8 @@ const createTelemetry = (telemetry) => {
 /** The plugin: the writer built from `createDatabase({ telemetry })`, handed to the core. */
 const telemetry = Object.freeze({
   name: 'telemetry',
-  setup({ options }) {
-    return { telemetry: createTelemetry(options.telemetry) };
+  setup({ options, storage }) {
+    return { telemetry: createTelemetry(options.telemetry, { name: storage?.name ?? null }) };
   },
 });
 

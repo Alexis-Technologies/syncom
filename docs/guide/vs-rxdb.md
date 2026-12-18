@@ -24,7 +24,7 @@ ecosystem with storages for every JavaScript runtime and replication plugins for
 and part of its storage layer is paid (RxDB Premium). syncom is a zero-dependency pre-release
 (0.0.1, not on npm yet), MIT from end to end, and much narrower.
 
-This page compares the two feature by feature, every row decided from source code: 300
+This page compares the two feature by feature, every row decided from source code: 301
 rows in eight sections. [Compared with alternatives](/guide/comparison) puts both next to seventeen
 other libraries, and [Benchmarks](/guide/benchmarks) measures them on the same scenarios.
 
@@ -363,6 +363,7 @@ in code. Pages marked *Not in syncom* explain why the feature is missing and wha
 <tr class="sc-matrix-group"><td colspan="3"><strong>Tabs and instances</strong></td></tr>
 <tr><td>Several tabs on one database</td><td>✅ <code>@alexify/syncom/shared</code>: <code>openShared()</code> in every tab over one engine — one leads (a full database), the others follow (read-only over the same engine, the leader's writes heard through the engine's change stream) and write through it over a channel; the leader gone, a follower takes its place with the same node id and log</td><td>✅ <code>multiInstance: true</code> (default): every tab opens it; changes cross over BroadcastChannel</td></tr>
 <tr><td>Leader election</td><td>✅ the election of <code>/shared</code>: Web Locks (<code>navigator.locks</code>) where they are, a heartbeat over a BroadcastChannel else; <code>waitForLeadership()</code>, <code>isLeader()</code>, the <code>leader</code> event; the database's own lock the last word</td><td>✅ <code>rxdb/plugins/leader-election</code>: <code>waitForLeadership()</code>, <code>isLeader()</code>; Web Locks when available</td></tr>
+<tr><td>A second open of one database in a process</td><td>✅ a second writer of the same path over the same engine is <code>ALX_ERR_LOCKED</code> before its engine opens; <code>closeDuplicates: true</code> closes the one before it; <code>lock: 'wait'</code> waits for it</td><td>✅ a name already used with that storage throws <code>DB8</code>; <code>closeDuplicates: true</code> closes the earlier instances first; <code>ignoreDuplicate</code> allows a second one, in dev-mode only (<code>DB9</code> otherwise)</td></tr>
 </tbody>
 </table>
 

@@ -869,6 +869,7 @@ export type DataErrorCode =
   | 'ALX_ERR_NO_CHAIN'
   | 'ALX_ERR_PLUGIN_MISSING'
   | 'ALX_ERR_LOCK_UNSUPPORTED'
+  | 'ALX_ERR_NAME_MISMATCH'
   | 'ALX_ERR_BLOB_TOO_LARGE'
   | 'ALX_ERR_PRESENCE_SIZE';
 
@@ -1916,6 +1917,8 @@ export interface LockOptions {
 
 /** What `storage.stats()` answers — every number from memory, no I/O. */
 export interface StorageStats {
+  /** What the database is called (`storage.name`). */
+  name: string;
   closed: boolean;
   /** Opened with `readOnly: true`, or a writer whose lease was lost. */
   readOnly: boolean;
@@ -2039,8 +2042,20 @@ export interface StorageHooks {
 }
 
 export interface StorageOptions<S extends Schema = Schema> {
+  /** Where the database lives: a directory (or OPFS path), or what another engine keys it by. Its `name` when absent. */
   path?: string;
+  /**
+   * What the database is called — in logs (`db`), events, spans (`syncom.db`), messages and `stats()` — and its
+   * `path` when that is absent: 1 to 128 characters, no control character. Kept with the database at its first open
+   * (`name.json`): a later open that names another is refused with `ALX_ERR_NAME_MISMATCH`, one that names none takes
+   * it. The path where absent.
+   */
   name?: string;
+  /**
+   * Close the instance of this process open at the same path over the same engine before this one opens (a module a
+   * dev server reloads): without it a second open under `lock: 'fail'` rejects with `ALX_ERR_LOCKED` at once.
+   */
+  closeDuplicates?: boolean;
   /** The backend; the platform's (`node:fs`, OPFS) when absent. */
   fsi?: Fsi;
   /**
@@ -2450,7 +2465,7 @@ export interface StorageEvents {
    * The engine's lease on the database (MongoDB): renewed; a renewal failed and is being retried (`late`, once
    * per run of failures); gone to another instance or given up (`lost` — with the `error` event `ALX_ERR_LEASE_LOST`).
    */
-  lease: (event: { state: 'renewed' | 'late' | 'lost'; path: string }) => void;
+  lease: (event: { state: 'renewed' | 'late' | 'lost'; path: string; name: string }) => void;
   /**
    * A peer's op refused by the field-kind rule (`ALX_ERR_OP_REFUSED`,
    * `rejected`), skipped because the record would not pass its entity's
@@ -2826,6 +2841,8 @@ export interface Database {
   /** `createDatabase({ sync: { signatures } })`: `'verify'`, `'require'` or `false`. */
   readonly signatures: 'verify' | 'require' | false;
   readonly path: string;
+  /** What the database is called: the name given, the one it was first opened with, else its path. */
+  readonly name: string;
   readonly log: OpLog;
   readonly vector: VersionVector;
   /** Whether every write is refused: opened with `readOnly: true` (a follower), or a writer whose lease was lost. */

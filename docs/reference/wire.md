@@ -498,7 +498,7 @@ The rest of a directory: `node.json` `{ id, plugins }` (the node's id and
 the kind plugins it was opened with), `keys/sign-public.pem` and
 `keys/sign-private.pem` (the Ed25519 pair the id is), `keys/public.pem` and
 `keys/private.pem` (the RSA pair that seals an encrypted record),
-`schema.json`, `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
+`schema.json`, `name.json` (`{ name }`), `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
 stamp, rows }` — derived, rebuilt when stale; a row is `[id, type, v, encrypted, fields, gone, seventh]`, cut after
 its last cell that says something: the seventh a live record's search text, or the stamp of a tombstone's delete —
 a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](../guide/cleanup)), `proofs/<xx>.json`

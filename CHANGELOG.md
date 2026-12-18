@@ -228,6 +228,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A database has a name.** `createDatabase({ name })` was an alias of `path`; it is now what the database is called
+  — its path where it is given none, and the path its name where that is absent. Every log record carries it as
+  `db`, every span and metric as `syncom.db`, the `lease` event and the shared facade's events as `name`, the messages
+  of its errors (`Database 'inbox' at tenant-7/inbox …`) and `stats().name`; `db.name` reads it. It is kept with the
+  database at its first open (`name.json` of its root namespace): an open that names none takes it, a follower reads
+  its writer's, and one that names another rejects with `ALX_ERR_NAME_MISMATCH` (`DataError`, `{ name, stored, path }`).
+  A branch is called `<parent's name>:<path>` unless named.
+- **A second writer of one database in a process is met before its engine opens.** The writers of a process are held
+  by their engine (or the files engine's backend) and path (src/registry.js): a second one is `ALX_ERR_LOCKED` at once
+  under `lock: 'fail'` (`is open in this process already`), waits for the first under `'wait'`, and
+  `closeDuplicates: true` closes the instance before it first — a module a dev server reloads. A follower and
+  `lock: false` are never counted.
+
 - **Quill.** `@alexify/syncom/quill`: `createQuill(storage, id, path, { Quill }, options)` — Quill 2's own class,
   injected — and `attach(quill)`. The document is held as the ProseMirror adapter holds one: a marker per block-level
   node, a line a textblock (`header` a heading, a run of code lines one code block), the quote or the list it stands

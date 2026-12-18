@@ -577,7 +577,8 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     const successor = await syncom.createDatabase({
       ...base,
       path: 'hub',
-      engine,
+      // Another process over the same server: an engine of its own, which this process's registry does not hold.
+      engine: mongoEngine({ client, name: 'leased' }),
       plugins,
       sync: { sharedLog: log() },
     });

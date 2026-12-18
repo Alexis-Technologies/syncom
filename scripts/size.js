@@ -267,7 +267,10 @@ const ENTRIES = [
   // `log.pinned`) (2026-12-15) (85.762 KB measured, 352 B of it). 85.8, raised by measure.
   // 87.3 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
   // `leasedDb`, src/runtime.js) (2026-12-18) (87.282 KB measured, 1557 B of it). 87.3, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 87.3 },
+  // 88.05 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (88.036 KB measured, 772 B of it). 88.05, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 88.05 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -449,7 +452,10 @@ const ENTRIES = [
     // `log.pinned`) (2026-12-15) (7.020 KB measured, 42 B of it). 7.05, raised by measure.
     // 7.7 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
     // (blobs/carry.js) (2026-12-15) (7.661 KB measured, 657 B of it). 7.7, raised by measure.
-    budget: 7.7,
+    // 7.75 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+    // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
+    // `closeDuplicates`) (2026-12-18) (7.700 KB measured, 40 B of it). 7.75, raised by measure.
+    budget: 7.75,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -851,7 +857,10 @@ const ENTRIES = [
   // `#proveFirst`) (2026-12-15) (212.862 KB measured, 47 B of it). 212.9, raised by measure.
   // 214.45 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
   // `leasedDb`, src/runtime.js) (2026-12-18) (214.415 KB measured, 1590 B of it). 214.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 214.45 },
+  // 215.4 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (215.353 KB measured, 960 B of it). 215.4, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 215.4 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1236,7 +1245,10 @@ const ENTRIES = [
   // measured, 148 B of it). 51.05, raised by measure.
   // 51.1 with the pushes and the uploads to a host held behind the proof of the key (src/sync/manager.js
   // `#proveFirst`) (2026-12-15) (51.059 KB measured, 36 B of it). 51.1, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.1 },
+  // 51.15 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (51.130 KB measured, 73 B of it). 51.15, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.15 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1286,7 +1298,10 @@ const ENTRIES = [
     // `log.pinned`) (2026-12-15) (5.281 KB measured, 39 B of it). 5.3, raised by measure.
     // 5.4 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
     // (blobs/carry.js) (2026-12-15) (5.373 KB measured, 94 B of it). 5.4, raised by measure.
-    budget: 5.4,
+    // 5.55 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+    // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
+    // `closeDuplicates`) (2026-12-18) (5.529 KB measured, 160 B of it). 5.55, raised by measure.
+    budget: 5.55,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1611,7 +1626,10 @@ const ENTRIES = [
     // tab's refusal; code review №8, S-2; 2026-12-13) (9.429 KB measured, 88 B of it). 9.45, raised by measure.
     // 9.5 with the promise of a follower's raw blobs handle kept, so puts that come together share one (`#openRaw`;
     // code review №8, R-12; 2026-12-13) (9.483 KB measured, 56 B of it). 9.5, raised by measure.
-    budget: 9.5,
+    // 9.55 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+    // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
+    // `closeDuplicates`) (2026-12-18) (9.514 KB measured, 32 B of it). 9.55, raised by measure.
+    budget: 9.55,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
@@ -1636,7 +1654,10 @@ const ENTRIES = [
   // 10.25 with a session's buffer as long as the blob was said to be, a one-part put with no head asked first, a
   // host's `has` at the probe alone for a small upload (code review №8, P-7, P-8, P-9; 2026-12-13) (10.208 KB
   // measured, 94 B of it). 10.25, raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.25 },
+  // 10.3 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
+  // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
+  // (2026-12-18) (10.294 KB measured, 72 B of it). 10.3, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.3 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

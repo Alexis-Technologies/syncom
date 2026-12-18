@@ -32,6 +32,8 @@ const defaultFsi = require('./fsi.js');
 const { checkFsi } = require('./backend.js');
 const { checkEngine, checkEngineDb, kvNamespace } = require('./engine.js');
 const { readOnlyDb, leasedDb } = require('./readonly.js');
+const { withFields } = require('./logger.js');
+const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock } = require('./lock.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
@@ -113,6 +115,9 @@ const REINDEX_PAGE = 500;
 // How many chain blocks a cold read verified are kept parsed: the records of a batch are read close together.
 const VERIFIED_BLOCKS = 8;
 
+// The root namespace's key that says what the database is called (src/database.js #loadName).
+const NAME_FILE = 'name.json';
+
 const createDatabase = (options) => new Database(options);
 
 // Whether a proper prefix of the path `field` is among `prefixes` (a Set): `a` or `a/b` for `a/b/c`.
@@ -125,6 +130,13 @@ const isUnder = (field, prefixes) => {
 
 class Database extends Emitter {
   #path;
+  // What the database is called — the name given, the one it was first opened with (`name.json`), else its path —
+  // and what every log record of it carries (`{ db }`).
+  #name;
+  #logFields;
+  // What the process registry keys this writer by (src/registry.js): the engine given, else the files engine's backend.
+  #medium;
+  #isRegistered = false;
   #identity = null;
   #seal = null;
   #chain = null;
@@ -290,6 +302,8 @@ class Database extends Emitter {
     this.#options = options;
     this.#settings = settings;
     this.#path = settings.path;
+    this.#name = settings.name;
+    this.#logFields = { db: settings.name };
     this.#lockOptions = settings.lock;
     this.#isReadOnly = settings.readOnly;
     this.#cacheMax = settings.cacheMax;
@@ -324,7 +338,7 @@ class Database extends Emitter {
       const ref = this.#records.get(id);
       if (ref !== undefined && ref.deref() === undefined) this.#records.delete(id);
     });
-    this.#logger = createLogger(options.logger);
+    this.#logger = withFields(createLogger(options.logger), this.#logFields);
     this.#otel = DISABLED;
     this.#engine = this.#engineOf(options);
     this.#hooks = normalizeHooks(options.hooks, STORAGE_HOOKS, 'Storage');
@@ -342,9 +356,78 @@ class Database extends Emitter {
       if (options.fsi !== undefined) {
         throw new ArgumentError('createDatabase({ engine, fsi }): an engine or a backend, not both');
       }
+      this.#medium = options.engine;
       return checkEngine(options.engine, 'createDatabase({ engine })');
     }
-    return filesEngine(checkFsi(options.fsi === undefined ? defaultFsi : options.fsi, 'createDatabase({ fsi })'));
+    const fsi = checkFsi(options.fsi === undefined ? defaultFsi : options.fsi, 'createDatabase({ fsi })');
+    this.#medium = fsi;
+    return filesEngine(fsi);
+  }
+
+  // Where this database is, for a message: its path, and its name where that is another.
+  #where() {
+    return this.#name === this.#path ? `at ${this.#path}` : `'${this.#name}' at ${this.#path}`;
+  }
+
+  // A second writer of this process over the same medium and path (src/registry.js), before its engine opens:
+  // refused at once under `lock: 'fail'` (ALX_ERR_LOCKED, as the lock would after the engine opened), waited for
+  // through the lock under `'wait'`, or — `closeDuplicates` — the instance before it closed first (a module a dev
+  // server reloads opens its database again while the one before it is still open). A follower and `lock: false`
+  // hold nothing here.
+  async #checkDuplicate() {
+    if (this.#isReadOnly || this.#lockOptions === null) return;
+    const held = registry.openAt(this.#medium, this.#path);
+    // One that lost its lease or is closing writes nothing more: the lock decides.
+    if (held === null || held.stats().closed || held.stats().lock?.lost === true) return;
+    if (this.#settings.closeDuplicates) {
+      await held.close().catch((cause) => this.#logger.warn({ event: 'open.duplicate.close.failed', err: cause }));
+      return;
+    }
+    if (this.#lockOptions.mode !== 'fail') return;
+    throw new SyncomError(`Database ${this.#where()} is open in this process already`, {
+      code: 'ALX_ERR_LOCKED',
+      path: this.#path,
+    });
+  }
+
+  // Held in the registry once the lock is this instance's.
+  #register() {
+    registry.hold(this.#medium, this.#path, this);
+    this.#isRegistered = true;
+  }
+
+  #unregister() {
+    if (!this.#isRegistered) return;
+    this.#isRegistered = false;
+    registry.forget(this.#medium, this.#path, this);
+  }
+
+  // The name the database was first opened with (`name.json` of its root namespace): one given that is another is
+  // refused (ALX_ERR_NAME_MISMATCH), none given takes it. Whether one was there: a writer of a database that has none
+  // writes its own once the identity is read (a moved source writes nothing).
+  async #loadName() {
+    const store = kvNamespace(this.#db.kv, '');
+    const text = await store.get(NAME_FILE);
+    let stored = null;
+    if (text !== null) {
+      try {
+        stored = JSON.parse(text)?.name ?? null;
+      } catch {
+        stored = null;
+      }
+    }
+    if (typeof stored === 'string') {
+      if (this.#settings.isNamed && stored !== this.#name) {
+        throw new DataError(`Database at ${this.#path} is named '${stored}', not '${this.#name}'`, {
+          code: 'ALX_ERR_NAME_MISMATCH',
+          details: { name: this.#name, stored, path: this.#path },
+        });
+      }
+      this.#name = stored;
+      this.#logFields.db = stored;
+      return true;
+    }
+    return false;
   }
 
   // The schema is the plugin's to read (`createDatabase({ schema, validator })` into
@@ -426,6 +509,7 @@ class Database extends Emitter {
         `createDatabase({ readOnly }): the ${this.#engine.name} engine is not shared — one instance per database`,
       );
     }
+    await this.#checkDuplicate();
     // The engine's database: every store the open reads and writes through.
     const opened = await this.#engine.open(this.#path, { logger: this.#logger, durable: this.#settings.durable });
     const db = checkEngineDb(opened, 'createDatabase({ engine })');
@@ -460,10 +544,12 @@ class Database extends Emitter {
         // A lease that tells of its renewals (an engine's own; one served over a port does not): the `lease` events.
         this.#unleash = this.#lock.subscribe?.((event) => this.#leaseState(event)) ?? null;
         this.#lockWaitMs = now() - startedMs;
+        this.#register();
       }
       await this.#open();
     } catch (error) {
       // The open's error is the one thrown: a release or a close that fails after it is said, never put in its place.
+      this.#unregister();
       this.#unhear?.();
       await this.#lock?.release().catch((cause) => this.#logger.warn({ event: 'open.release.failed', err: cause }));
       await this.#db.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
@@ -483,6 +569,8 @@ class Database extends Emitter {
     if (this.#isReadOnly && typeof this.#options.sync?.connect === 'function') {
       throw new ArgumentError('createDatabase({ readOnly }): a read-only database does not dial — it reads and serves');
     }
+    // The name first: the plugins set up under it (a span's `syncom.db`).
+    const isNameStored = await this.#loadName();
     const context = {
       fsi,
       db,
@@ -577,6 +665,9 @@ class Database extends Emitter {
       measure: (ms, ok) => this.#engineWrote(ms, ok),
     });
     await this.#loadIdentity();
+    if (!isNameStored && !this.#isReadOnly) {
+      await kvNamespace(this.#db.kv, '').put(NAME_FILE, JSON.stringify({ name: this.#name }), { atomic: true });
+    }
     await this.#loadSchema();
     // The folded tombstones listed before the catalog loads: what a read of a gone row falls back to.
     await this.#entries.open();
@@ -854,7 +945,7 @@ class Database extends Emitter {
     let why = 'it was opened with readOnly: true';
     if (this.#isLeaseLost) why = 'its lease was lost';
     else if (!this.#isReadOnly) why = 'its lock was let go of';
-    return new SyncomError(`Database at ${this.#path} is read-only (${why}): ${what} refused`, {
+    return new SyncomError(`Database ${this.#where()} is read-only (${why}): ${what} refused`, {
       code: 'ALX_ERR_READ_ONLY',
       path: this.#path,
       lease: this.#isLeaseLost,
@@ -876,14 +967,14 @@ class Database extends Emitter {
     this.#db = readOnlyDb(this.#db, (what) => this.#refused(what));
     this.#log?.readOnly(this.#db.log);
     this.#logger.error({ event: 'storage.lease.lost', path: this.#path, err: cause });
-    const message = `Database at ${this.#path} lost its lease: read-only from here on`;
+    const message = `Database ${this.#where()} lost its lease: read-only from here on`;
     notify(
       this,
       this.#logger,
       'error',
       new SyncomError(message, { code: 'ALX_ERR_LEASE_LOST', path: this.#path, cause }),
     );
-    notify(this, this.#logger, 'lease', { state: 'lost', path: this.#path });
+    notify(this, this.#logger, 'lease', { state: 'lost', path: this.#path, name: this.#name });
   }
 
   // A write of the lock key's holder, asked before it reaches the medium: nothing while the lease holds, a promise
@@ -905,7 +996,7 @@ class Database extends Emitter {
   #leaseState({ state, error }) {
     if (this.#isClosed || this.#isLeaseLost) return;
     if (state === 'late') this.#logger.warn({ event: 'storage.lease.late', path: this.#path, err: error });
-    notify(this, this.#logger, 'lease', { state, path: this.#path });
+    notify(this, this.#logger, 'lease', { state, path: this.#path, name: this.#name });
   }
 
   // The engine's change stream, subscribed: what it brings goes to #hearChange.
@@ -965,7 +1056,7 @@ class Database extends Emitter {
     this.#unhear?.();
     this.#unhear = null;
     this.#logger.warn({ event: 'follow.lost', path: this.#path, err: cause });
-    const message = `Database at ${this.#path} lost the writer's change stream: every record is read again`;
+    const message = `Database ${this.#where()} lost the writer's change stream: every record is read again`;
     notify(
       this,
       this.#logger,
@@ -1613,6 +1704,11 @@ class Database extends Emitter {
     return this.#path;
   }
 
+  /** What the database is called: the name given, the one it was first opened with, else its path. */
+  get name() {
+    return this.#name;
+  }
+
   get log() {
     return this.#log;
   }
@@ -1677,6 +1773,7 @@ class Database extends Emitter {
     const log = this.#log;
     const health = log.health;
     return {
+      name: this.#name,
       closed: this.#isClosed,
       plugins: this.plugins,
       queue: this.#queued,
@@ -3185,10 +3282,11 @@ class Database extends Emitter {
       await this.#lock?.release().catch(NOOP);
     } else await step(() => this.#lock?.release());
     await step(() => this.#db.close());
+    this.#unregister();
     notify(this, this.#logger, 'close');
     if (failures.length === 1) throw failures[0];
     if (failures.length > 1) {
-      const message = `Closing the database at ${this.#path} failed ${failures.length} times`;
+      const message = `Closing the database ${this.#where()} failed ${failures.length} times`;
       throw new SyncomError(message, { code: 'ALX_ERR_CLOSE_FAILED', errors: failures, cause: failures[0] });
     }
   }

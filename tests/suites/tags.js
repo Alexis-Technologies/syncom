@@ -222,7 +222,7 @@ const runTagTests = (assert, createStorage) => {
     );
     assert.deepStrictEqual(
       warnings.filter((event) => event.event === 'tags.dropped'),
-      [{ event: 'tags.dropped', name: 't1', reason: 'catalog' }],
+      [{ db: storage.name, event: 'tags.dropped', name: 't1', reason: 'catalog' }],
     );
     const saved = JSON.parse(await storage.fsi.read(storage.path, 'tags.json'));
     assert.deepStrictEqual(

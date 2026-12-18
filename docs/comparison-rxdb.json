@@ -143,6 +143,10 @@
         {
           "id": "leader",
           "title": "Leader election"
+        },
+        {
+          "id": "duplicateOpen",
+          "title": "A second open of one database in a process"
         }
       ]
     },
@@ -3094,6 +3098,12 @@
           "mark": "✅",
           "text": "`llms.txt` on the docs site; `CLAUDE.md` in the repository",
           "source": "docs/public/llms.txt; CLAUDE.md"
+        },
+        "duplicateOpen": {
+          "mark": "✅",
+          "text": "a second writer of the same path over the same engine is `ALX_ERR_LOCKED` before its engine opens; `closeDuplicates: true` closes the one before it; `lock: 'wait'` waits for it",
+          "source": "src/registry.js; src/database.js (#checkDuplicate); tests/database-name.test.js",
+          "detail": "A follower and `lock: false` are never counted; the lock refuses a second instance of another process the same way."
         }
       }
     },
@@ -4827,6 +4837,11 @@
           "source": "rxdb@17.6.0 docs-src/docusaurus.config.ts:152-178; scripts/generate-error-messages.mjs:15,32; npm rxdb@17.6.0 ERROR-MESSAGES.md; https://rxdb.info/releases/17.0.0.html",
           "note": "In the 17.6.0 tarball all 215 entries of ERROR-MESSAGES.md are headed `## undefined`, and COL23 states a limit of 16 collections where the code enforces 13.",
           "detail": "The 17.0.0 notes say errors carry `cause`, `fix` and `docs` properties. In the code `RxError` has `code`, `message`, `url` and `parameters`; dev-mode appends cause, fix and docs to the message text (src/rx-error.ts:51-69; src/plugins/dev-mode/index.ts:100-122)."
+        },
+        "duplicateOpen": {
+          "mark": "✅",
+          "text": "a name already used with that storage throws `DB8`; `closeDuplicates: true` closes the earlier instances first; `ignoreDuplicate` allows a second one, in dev-mode only (`DB9` otherwise)",
+          "source": "rxdb@17.6.0 src/rx-database.ts:717-718, 812-877"
         }
       }
     }

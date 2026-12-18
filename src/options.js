@@ -60,6 +60,22 @@ const normalizeLock = (lock) => {
   return options;
 };
 
+// A database's name: what it is called among its instances, in logs, events, spans and messages — 128 characters at
+// most, no control character.
+const NAME_MAX = 128;
+const checkName = (name) => {
+  if (typeof name !== 'string' || name.length === 0 || name.length > NAME_MAX) {
+    throw new ArgumentError(`createDatabase({ name }): name must be a string of 1 to ${NAME_MAX} characters`);
+  }
+  for (let i = 0; i < name.length; i++) {
+    const code = name.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      throw new ArgumentError('createDatabase({ name }): name must hold no control character');
+    }
+  }
+  return name;
+};
+
 const positiveInteger = (value, message) => {
   if (!Number.isInteger(value) || value < 1) throw new ArgumentError(message);
   return value;
@@ -78,6 +94,13 @@ const normalizeStorageOptions = (options) => {
     throw new ArgumentError('createDatabase({ maxListeners }): maxListeners must be a positive integer');
   }
   const lock = normalizeLock(options.lock);
+  // The name is the database's own, the path where it lives: one stands for the other where it is not given.
+  const isNamed = options.name !== undefined;
+  if (isNamed) checkName(options.name);
+  if (options.closeDuplicates !== undefined && typeof options.closeDuplicates !== 'boolean') {
+    throw new ArgumentError('createDatabase({ closeDuplicates }): closeDuplicates must be a boolean');
+  }
+  const path = options.path || options.name || 'syncom';
   // A follower: reads what another instance writes through the same engine, writes nothing, holds no lock.
   if (options.readOnly !== undefined && typeof options.readOnly !== 'boolean') {
     throw new ArgumentError('createDatabase({ readOnly }): readOnly must be a boolean');
@@ -167,7 +190,10 @@ const normalizeStorageOptions = (options) => {
   // (src/plugin.js); nothing is registered process-wide.
   const plugins = createPlugins(options.plugins ?? []);
   return {
-    path: options.path || options.name || 'syncom',
+    path,
+    name: isNamed ? options.name : path,
+    isNamed,
+    closeDuplicates: options.closeDuplicates === true,
     maxListeners,
     durable: options.durable === true,
     lock,

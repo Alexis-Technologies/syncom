@@ -94,11 +94,11 @@ export interface SharedOptions<S extends Schema = Schema> extends StorageOptions
 
 export interface SharedEvents {
   /** This instance leads: at the start, or after a failover (`generation` counted up). */
-  leader: (event: { path: string; generation: number }) => void;
+  leader: (event: { path: string; name: string; generation: number }) => void;
   /** This instance follows: at the start, or after it yielded. */
-  follower: (event: { path: string; generation: number }) => void;
+  follower: (event: { path: string; name: string; generation: number }) => void;
   /** Every live thing was made again over a new instance. */
-  rebind: (event: { path: string; generation: number }) => void;
+  rebind: (event: { path: string; name: string; generation: number }) => void;
   /** The current instance's `error` events, and `ALX_ERR_PROMOTE_FAILED` when the elected instance could not open. */
   error: (error: Error & { code: string }) => void;
 }
@@ -238,6 +238,8 @@ export interface Shared {
   readonly leader: boolean;
   isLeader(): boolean;
   readonly path: string;
+  /** What the database is called: the current instance's `name`. */
+  readonly name: string;
   readonly nodeId: string;
   /** Counted up at every change of instance. */
   readonly generation: number;

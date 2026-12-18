@@ -279,17 +279,25 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
   it('should be LOCKED while another instance holds the lease, take it once it lapsed and wait for it under lock: wait', async () => {
     const client = createFakeMongo();
     const engine = mongoEngine({ client, name: 'leased' });
+    // Another process over the same server: an engine of its own, which this process's registry does not hold.
+    const other = mongoEngine({ client, name: 'leased' });
     const a = await createDatabase({ ...base, path: 'app', engine, lock: { staleAfter: 200 } });
     const { lock } = a.stats();
     assert.deepStrictEqual([lock.kind, lock.mode, lock.lost], ['native', 'fail', false]);
     assert.ok(lock.expiresAt > Date.now() && lock.expiresAt <= Date.now() + 200, 'when the lease lapses');
-    await assert.rejects(() => createDatabase({ ...base, path: 'app', engine }), {
+    await assert.rejects(() => createDatabase({ ...base, path: 'app', engine: other }), {
       code: 'ALX_ERR_LOCKED',
       path: 'app',
+      message: /is leased by another instance/,
     });
-    await assert.rejects(() => createDatabase({ ...base, path: 'app', engine, lock: { mode: 'wait', timeout: 60 } }), {
+    await assert.rejects(() => createDatabase({ ...base, path: 'app', engine }), {
       code: 'ALX_ERR_LOCKED',
+      message: /is open in this process already/,
     });
+    await assert.rejects(
+      () => createDatabase({ ...base, path: 'app', engine: other, lock: { mode: 'wait', timeout: 60 } }),
+      { code: 'ALX_ERR_LOCKED' },
+    );
     await a.close();
     // A lapsed lease (its holder gone without a close) is taken over.
     await client
@@ -310,6 +318,8 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
   it('should keep the lease on the server’s clock: a client a minute ahead or behind takes no live lease, a lapsed one is taken when the server says so, the generation one up', async () => {
     const client = createFakeMongo();
     const engine = mongoEngine({ client, name: 'clock' });
+    // Another process over the same server: an engine of its own, which this process's registry does not hold.
+    const other = mongoEngine({ client, name: 'clock' });
     const locks = client.db('clock').collection('locks');
     const a = await createDatabase({ ...base, path: 'app', engine, lock: { staleAfter: 200 } });
     const first = await locks.findOne({ _id: 'app' });
@@ -327,7 +337,11 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     };
     for (const ms of [60_000, -60_000]) {
       await skewed(ms, () =>
-        assert.rejects(() => createDatabase({ ...base, path: 'app', engine }), { code: 'ALX_ERR_LOCKED', path: 'app' }),
+        assert.rejects(() => createDatabase({ ...base, path: 'app', engine: other }), {
+          code: 'ALX_ERR_LOCKED',
+          path: 'app',
+          message: /is leased by another instance/,
+        }),
       );
     }
     const still = await locks.findOne({ _id: 'app' });
@@ -336,7 +350,7 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     a.on('error', (error) => errors.push(error.code));
     // The server's clock moves past the lease, whatever any client's says: the next opener takes it.
     client.advance(201);
-    const b = await createDatabase({ ...base, path: 'app', engine });
+    const b = await createDatabase({ ...base, path: 'app', engine: other });
     const second = await locks.findOne({ _id: 'app' });
     assert.strictEqual(second.gen, 2);
     assert.notStrictEqual(second.owner, first.owner);

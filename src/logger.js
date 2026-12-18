@@ -16,4 +16,16 @@ const createLogger = (logger) => {
   return { debug: bind('debug'), info: bind('info'), warn: bind('warn'), error: bind('error') };
 };
 
-module.exports = { createLogger };
+// A logger whose every record carries `fields` (`{ db }`: which database said it, where several share a process) —
+// read at each call, so a field set after the logger was made is in every record from there on. A level that hears
+// nothing is left as it is.
+const withFields = (logger, fields) => {
+  const level = (write) =>
+    write === NOOP
+      ? NOOP
+      : (record, ...rest) =>
+          write(typeof record === 'object' && record !== null ? { ...fields, ...record } : record, ...rest);
+  return { debug: level(logger.debug), info: level(logger.info), warn: level(logger.warn), error: level(logger.error) };
+};
+
+module.exports = { createLogger, withFields };

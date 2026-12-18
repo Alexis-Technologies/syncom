@@ -205,6 +205,7 @@ directory:
 ```
 board/
 ├── node.json      this node's identity: its signing key with the signing plugin, else what getId minted
+├── name.json      what the database is called, kept from its first open
 ├── keys/          the key pairs of the signing and encryption plugins
 ├── blockchain/    one block per write, and the tail (the chain plugin, unless chain: false)
 ├── lock.json      while an instance holds the directory

@@ -17,7 +17,7 @@ than a few favourable rows. syncom is the first column. It is tinted, and on a w
 pinned next to the features while the table scrolls, so every row can be read against it.
 
 How fast each one is, measured on the same scenarios, is on the [Benchmarks](/guide/benchmarks)
-page. RxDB, the closest of them, is compared with syncom feature by feature, in 300 rows, on
+page. RxDB, the closest of them, is compared with syncom feature by feature, in 301 rows, on
 [Compared with RxDB](/guide/vs-rxdb), and the three CRDT libraries, as CRDT libraries only, in 141
 rows on [Compared with CRDT libraries](/guide/vs-crdt).
 

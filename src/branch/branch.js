@@ -24,6 +24,8 @@ const { DEFAULT_PAGE_SIZE } = require('../sync/protocol.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { PLUGINS, DB, SOURCE } = require('../symbols.js');
 
+// The longest name a database takes (src/options.js).
+const NAME_MAX = 128;
 const FILE = 'branch.json';
 const FORMAT = 1;
 // The digests `branch.json` names of those the branch was made without.
@@ -207,7 +209,10 @@ const branch = async (parent, given = {}) => {
   const Database = parent.constructor;
   const plugins = rest.plugins ?? parent[PLUGINS].modules;
   const where = engine === null ? { fsi } : { engine };
-  const child = await new Database({ ...rest, ...where, path, sync, plugins });
+  // The branch is a database of its own, called after the one it forked from unless it is named.
+  const forkName = `${parent.name}:${path}`;
+  const name = rest.name ?? (forkName.length <= NAME_MAX ? forkName : path);
+  const child = await new Database({ ...rest, ...where, path, name, sync, plugins });
   const origin = parent.nodeId;
   const carrier = carrierOf(parent, child, carried, isCarrying);
   let forkedAt = null;

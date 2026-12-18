@@ -631,7 +631,7 @@ class Shared extends Emitter {
     this.#db = db;
     this.#isLeader = false;
     this.#relay(db);
-    notify(this, this.#logger(), 'follower', { path: this.#path, generation: this.#generation });
+    notify(this, this.#logger(), 'follower', { path: this.#path, name: this.#nameOf(), generation: this.#generation });
   }
 
   #relay(db) {
@@ -675,7 +675,7 @@ class Shared extends Emitter {
       this.#relay(writer);
       if (!first) this.#rebind();
       this.#logger().info({ event: 'tabs.promoted', path: this.#path, generation: this.#generation, first });
-      notify(this, this.#logger(), 'leader', { path: this.#path, generation: this.#generation });
+      notify(this, this.#logger(), 'leader', { path: this.#path, name: this.#nameOf(), generation: this.#generation });
       const waiters = this.#waiters;
       this.#waiters = [];
       for (let i = 0; i < waiters.length; i++) {
@@ -745,7 +745,7 @@ class Shared extends Emitter {
         this.#logger().warn({ event: 'tabs.rebind.failed', path: this.#path, err: error });
       }
     }
-    notify(this, this.#logger(), 'rebind', { path: this.#path, generation: this.#generation });
+    notify(this, this.#logger(), 'rebind', { path: this.#path, name: this.#nameOf(), generation: this.#generation });
   }
 
   /** The current instance: the leader's `Database`, or a follower's read-only one. */
@@ -762,6 +762,14 @@ class Shared extends Emitter {
   }
   get path() {
     return this.#path;
+  }
+  /** What the database is called: the current instance's name (src/database.js `name`). */
+  get name() {
+    return this.#nameOf();
+  }
+  // The current instance's name, else the one asked for, else the path.
+  #nameOf() {
+    return this.#db?.name ?? this.#options.name ?? this.#path;
   }
   /** Counted up at every change of instance (a promotion, a yield): what a live thing was made again at. */
   get generation() {

@@ -45,6 +45,7 @@ batching them for a frame.
 ```
 board/
 ├── node.json        { id, plugins }: this node's identity and the kinds it ran with
+├── name.json        { name }: what the database is called, kept from its first open
 ├── schema.json      { version, migrated, hash }: the schema this directory last ran
 ├── lock.json        { id, pid, host, started, ttl, … }: present while an instance holds the directory, beaten in lock.<id>.beat
 ├── keys/            public.pem, private.pem (RSA, seals records); sign-public.pem, sign-private.pem (Ed25519, signs ops)

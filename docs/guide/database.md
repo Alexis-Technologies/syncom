@@ -122,6 +122,27 @@ Two browser tabs are two instances, so the second tab sees `ALX_ERR_LOCKED` too.
 several tabs, let one tab lead and the others follow: [Leader election](./leader-election) shows how, and
 [SharedWorker](./storage-shared-worker) covers the alternatives.
 
+## Name a database
+
+A database's `path` says where it lives; its `name` says what it is called. Give one when several databases share a
+process or an engine, or when the path is long or changes between deployments: every log record carries it as `db`,
+every span and metric as `syncom.db`, and the `lease` event and error messages name it too. Without a name the
+database is called by its path.
+
+<<< @/examples/database-name.mjs#name
+
+The name is kept with the database at its first open. An open that names none takes it, a follower reads its
+writer's, and an open that names another rejects with `ALX_ERR_NAME_MISMATCH`, so two instances never disagree on
+what one database is called:
+
+<<< @/examples/database-name.mjs#kept
+
+A second writer of the same database in one process is refused at once with `ALX_ERR_LOCKED`, before its engine
+opens. A dev server that reloads the module that opened it would meet that refusal on every reload: pass
+`closeDuplicates: true`, and the instance before it is closed first.
+
+<<< @/examples/database-name.mjs#duplicates
+
 ## Know when a write is on disk
 
 A write resolves once its op is in the log on disk, so it survives a crash from that moment. The record's
@@ -181,6 +202,6 @@ and `transact()` gives you atomic writes across records, which RxDB does not hav
 
 :::
 
-<FromRxdb page="rx-database" :rows="['exclusiveOpen', 'idGeneration', 'transactions', 'cas', 'deleteDatabase', 'docCache']" />
+<FromRxdb page="rx-database" :rows="['exclusiveOpen', 'duplicateOpen', 'idGeneration', 'transactions', 'cas', 'deleteDatabase', 'docCache']" />
 
 Every method and property of a database is in the [API reference](../reference/api#database).

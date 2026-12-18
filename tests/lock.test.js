@@ -25,7 +25,10 @@ describe('Exclusive open (lockfile)', () => {
     assert.strictEqual(lock.pid, process.pid);
     assert.strictEqual(typeof lock.id, 'string');
     assert.strictEqual(typeof lock.since, 'number');
-    await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED', message: /is locked by another instance/ });
+    await assert.rejects(() => createDatabase(), {
+      code: 'ALX_ERR_LOCKED',
+      message: /is open in this process already/,
+    });
     await assert.rejects(() => createDatabase({ lock: 'fail' }), { code: 'ALX_ERR_LOCKED' });
     await first.close();
     await assert.rejects(() => fs.stat(path.join(dir, LOCK_FILE)), { code: 'ENOENT' });

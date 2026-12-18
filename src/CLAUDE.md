@@ -36,7 +36,7 @@ src/readonly.js           readOnlyDb — an engine's database that refuses every
 src/layered/layered.js    @alexify/syncom/layered — layered([top, …, bottom], { write, fill, queue }): one fsi over several, a multi-level
                           cache; 'back' drains its queue before any lower layer is consulted; create is exclusive across layers
 src/emitter.js            the Emitter both halves extend; LISTEN, syncom's own listeners a bare `off()` leaves — requires argument-errors.js only
-src/logger.js             createLogger, the duck-typed logger writer — no requires
+src/logger.js             createLogger, the duck-typed logger writer; withFields, a logger whose every record carries `{ db }` — no requires
 src/crypto/digest.js      sha256, hashOf — SHA-256 of a value's JSON as hex: the chain's, the schema hash's, an op's digest and fingerprint;
                           node:crypto here, src/crypto/digest.browser.js in the browser; `sha256` async on both, `hashText` (what the write
                           path names every op by) at once on both, `hashOf` at once but a promise in the browser past 64 KiB
@@ -64,6 +64,8 @@ src/patch.js              patches — the one vocabulary of diff()/applyPatches(
 src/symbols.js            COMMIT / REFRESH / SOURCE — the module-private seams between Database and what it hands out — no requires
 src/lazy.js               lazyField, putLazy, copyData, assignData — a field read when it is read (a list's, `mod.lazy`): an accessor the data and the delta share, copied as it is — no requires
 src/options.js            normalizeStorageOptions — createDatabase()'s plain options checked and defaulted (lock, cache, chain, skew…)
+src/registry.js           openAt, hold, forget — the writers of this process by their medium (the engine given, else the files engine's
+                          backend) and path: a duplicate met before its engine opens, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
                           (pid, host, start) or by its beat; isLockKey — requires errors.js, engine.js, random.js, runtime.js only
 src/catalog.js            the record catalog: live ids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
@@ -551,17 +553,18 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   their own); a stale lock is taken over by one opener at a time, under the exclusive `lock.json.takeover`, and only if
   the lock and its holder's beat are still the ones judged; `'wait'` gives up after `timeout` (60 s by default; Web
   Locks through the request's signal). `createDatabase({ lock: { ... } })` is the object form (`normalizeLock`). The lock
-  key is a LEASE: `lock.json` is made once and never written again, its holder beats under `lock.<id>.beat` (a key no
-  one else writes — the kv has no compare-and-set, and a beat must never land over a lock another opener took) every
-  third of its `ttl` (`staleAfter`, 30 s), a lock is stale by its process (another pid of the host dead, this pid of
-  another `started`) or by a beat older than the holder's own `ttl` — never the opener's, which may be shorter — and the
-  holder fences itself: `leasedDb` asks `check()` before every write. Two thirds of `ttl` without a beat that landed
-  (a blocked event loop, a sleep, a clock that jumped) is a beat no longer safe to lay plainly — a stale holder that
-  beats late is the two-writers bug, as an opener may be taking the lock over that very moment — so the lease takes
-  its lock again under `lock.json.takeover`, the exclusive step every taker needs too (the writes wait on `check()`'s
-  promise): the lock still its own, it beats there and writes on; the guard or the lock another opener's,
-  `ALX_ERR_LEASE_LOST` through `#lostLease`. `close()` halts the beats before a sweep — one landing after it would make
-  the directory again.
+  key is a LEASE: `lock.json` is made once and never written again; its holder beats under `lock.<id>.beat` (nobody
+  else writes it: the kv has no compare-and-set) every third of its `ttl` (30 s); a lock is stale by its process (another
+  pid of the host dead, this pid of another `started`) or by a beat older than the HOLDER's `ttl`. `leasedDb` asks
+  `check()` before every write; past two thirds of `ttl` a plain beat is the two-writers bug, so the lease takes its lock
+  again under `lock.json.takeover` (writes wait), and is lost (`#lostLease`) only where the lock or the guard is another
+  opener's. `close()` halts the beats before a sweep.
+- **A database is called by its name, and held in its process.** `#loadName` reads the root's `name.json` BEFORE the
+  api plugins set up (a span's `syncom.db`, every log record's `db` through `withFields`), refuses another name
+  (`ALX_ERR_NAME_MISMATCH`), and a writer of a database without one writes it after the identity loads. Coordination
+  is never by name — the lock, its Web Lock, the election stay by `path`. `#checkDuplicate` meets a second writer of
+  this process (src/registry.js, by medium and path) before its engine opens: refused under `'fail'`, waited for under
+  `'wait'`, closed first under `closeDuplicates`; a test modelling another process opens through an engine of its own.
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,
   `pieces`, `copies`, `log`, `write(batch)`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
   the lock — a key of the root namespace, or the engine's own lease where `capabilities.lock` is `'native'` (lost, the

@@ -32,6 +32,7 @@ const shared = await openShared({
 expectType<Shared>(shared);
 expectType<Database>(shared.db);
 expectType<boolean>(shared.leader);
+expectType<string>(shared.name);
 expectType<'locks' | 'heartbeat' | 'follower' | 'alone'>(shared.mode);
 expectType<string>(await shared.insert({ title: 'x' }));
 await shared.set('t1', { title: 'y' });

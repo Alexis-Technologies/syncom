@@ -114,7 +114,7 @@ describe('signing as a plugin', () => {
     await born.close();
     const rekeyed = await core.createDatabase({ path: 'born', fsi, logger, plugins: [signing] });
     assert.match(rekeyed.nodeId, KEY);
-    assert.deepStrictEqual(warnings, [{ event: 'identity.rekeyed', from: uuid, to: rekeyed.nodeId }]);
+    assert.deepStrictEqual(warnings, [{ db: 'born', event: 'identity.rekeyed', from: uuid, to: rekeyed.nodeId }]);
     await rekeyed.close();
     const settled = await core.createDatabase({ path: 'born', fsi, logger, plugins: [signing] });
     assert.strictEqual(settled.nodeId, rekeyed.nodeId);

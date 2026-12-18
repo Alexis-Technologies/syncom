@@ -1110,6 +1110,7 @@ describe('a direct transfer', () => {
       [
         {
           level: 'warn',
+          db: db.name,
           event: 'sync.direct.failed',
           url: 'mem://host',
           digest: entry.digest,
