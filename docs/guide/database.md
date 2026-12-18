@@ -112,7 +112,8 @@ API in the browser, and through a lock file elsewhere. A second open of the same
 <<< @/examples/database.mjs#lock
 
 `lock: 'wait'` waits until the other instance closes instead, and `lock: false` leaves coordination to
-you. A crashed process does not leave the path locked for good; the [`lock`
+you. A crashed process or worker thread does not leave the path locked for good: the holder renews its lock every
+10 seconds, and a lock nobody renewed for 30 is taken over. The [`lock`
 option](../reference/api#createdatabase-options) has the details.
 
 <<< @/examples/database.mjs#lock-wait
@@ -162,7 +163,8 @@ node to its peers.
 - The catalog of every record (its id, collection and indexed fields) is kept in memory. That suits the
   tens of thousands of records a local-first app holds, not millions.
 - The lock is per machine. On a network file system shared by several machines, coordinate yourself and
-  pass `lock: false`.
+  pass `lock: false`. A lock left by a process or a worker thread that died is taken over once nobody renewed it
+  for `lock.staleAfter` (30 seconds).
 
 ## Coming from RxDB
 

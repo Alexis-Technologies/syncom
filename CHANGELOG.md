@@ -57,6 +57,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **The lock key is a lease that frees itself.** A `lock.json` was held for as long as its pid was alive, whatever
+  its age: a worker thread that crashed or was `terminate()`d without `close()`, a container restarted under the same
+  pid, or a pid another process took kept the database locked until the process restarted. `lock.json` now names its
+  holder (`{ id, pid, threadId, host, started, since, ttl }`) and is never written again; the holder beats under a key
+  of its own (`lock.<id>.beat`) every third of `lock.staleAfter`, which is 30 s now (it was 30 minutes for a lock whose
+  pid could not be checked). A lock is stale once its process is known gone (another pid of the host, dead; this pid
+  of an earlier start) or once it was not beaten for its holder's lease. The holder fences itself: two thirds of the
+  lease without a beat that landed (a blocked event loop, a laptop that slept, a clock that jumped) is no longer safe
+  to beat plainly, so it takes its lock again under `lock.json.takeover` while its writes wait, and goes on where
+  nobody took it; where the lock or the guard is another opener's it is `ALX_ERR_LEASE_LOST` (`reason: 'taken'`, or
+  `'late'` when the medium failed), and the database is read-only from there.
+  `stats().lock.expiresAt` and the `lease` event now speak of the lock key too. Node.js's `navigator.locks` is one
+  thread's (a worker's lock is not seen by another thread), so it is still never used for the lock.
+
 - **`branchInfo().missing` is `{ count, sample }`.** It listed every digest a branch was made without: a fork with
   `attachments: false` of a store of 5 000 files wrote 335 KB of them into `branch.json`, read whole at every
   `branchInfo()`. It counts them and names the first hundred.

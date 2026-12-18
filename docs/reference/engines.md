@@ -124,7 +124,7 @@ What the root namespace's keys hold:
 | `schema.json` | `{ version, migrated, hash }`: the schema version and snapshot hash this directory last ran, and when that version first ran here (see [Versions and the lens](./api#versions-and-the-lens)) |
 | `tags.json` | `{ format: 1, tags: [{ name, eventId, seq, ts, vector, createdAt }] }`, oldest first; `tags.corrupt.json` once it could not be read (see [Tags](./versions#tags)) |
 | `branch.json` | `{ format: 1, parent, forkedAt, createdAt }`, in a branch only (see [Branches](./versions#branches)) |
-| `lock.json` | `{ pid, id, since }` while an instance holds the database through the lock key outside a browser (see [One instance per database](#one-instance-per-database)) |
+| `lock.json` | `{ id, pid, threadId, host, started, since, ttl }` while an instance holds the database through the lock key outside a browser, never written again; its holder beats under `lock.<id>.beat` (`{ at }`) (see [One instance per database](#one-instance-per-database)) |
 | `revoked.json` | `{ v: 1, nodes: { [node]: scopes } }`: the scopes a host took back, per peer |
 | `moved.json` | `{ to: { path, engine }, at }`: where `rotateAtRest()` copied the database; the directory opens nowhere until `dropDatabase()` (`ALX_ERR_MOVED`) |
 | `copy.json` | `{ from, started }` while `copyEngine()` writes a target; a target that holds it without an identity is a copy cut short |
@@ -486,12 +486,25 @@ for two different ops, which every peer drops as a duplicate. So `createDatabase
 it reads anything, with one of two mechanisms:
 
 - **The lock key** (`capabilities.lock: 'kv'`). In a browser context (`window` or `self` defined) with Web
-  Locks, a Web Lock named `syncom:<path>`, released when the tab or worker dies. Elsewhere, `lock.json` in the
-  database's root namespace, `{ pid, id, since }`: stale once that process is gone, or after `staleAfter` ms
-  when there is no way to tell (no pid, no `process.kill`). Where `kv.create` exists two openers racing for a
-  free lock lose deterministically; without it the last write wins and the other reads it back and tries again.
-  `close()` releases it; a crash leaves a stale file the next open takes over. The lock is per machine: on a
-  shared network filesystem, coordinate yourself and pass `lock: false`.
+  Locks, a Web Lock named `syncom:<path>`, released when the tab or worker dies (Node.js's `navigator.locks` is one
+  thread's, so it is not used there). Elsewhere, `lock.json` in the database's root namespace, made once with
+  `kv.create` and never written again: `{ id, pid, threadId, host, started, since, ttl }`, `ttl` the holder's
+  `staleAfter`. The lock is a lease: its holder beats under a key of its own, `lock.<id>.beat` (`{ at }`), every
+  third of `ttl` — a key nobody else writes, so a beat never lands over a lock another opener took, with no
+  compare-and-set in the kv. It is stale once its process is known gone (another pid of this host, dead; this very
+  pid with another `started`, the pid's earlier incarnation, as when a container restarts under the same pid), or
+  once it was not beaten for `ttl` (a worker thread that died or was terminated, a pid another process took,
+  another host, whose pids say nothing here). Two openers racing for a free lock lose deterministically; a stale one
+  is taken over by one opener at a time under `lock.json.takeover`, and only if the lock and its beat are still the
+  ones it judged. The holder fences itself: a beat that failed is `late` and tried again every `poll` ms, and two
+  thirds of `ttl` without one that landed — a blocked event loop, a laptop that slept, a clock that jumped, which
+  every write asks before it reaches the medium — is a beat no longer safe to lay plainly, so the holder takes its
+  lock again under `lock.json.takeover`, the exclusive step a taker needs too, while the writes wait: the lock still
+  its own, it beats there and writes on; the guard or the lock another opener's, the lock is lost
+  (`ALX_ERR_LEASE_LOST`, `reason: 'taken'`; `'late'` when the medium failed the reclaim), and the database is
+  read-only from there. `close()` releases it; a crash leaves
+  a lock the next open takes over once it is stale. Clocks are compared only on one machine: on a shared network
+  filesystem, coordinate yourself and pass `lock: false`.
 - **The engine's lease** (`capabilities.lock: 'native'`, MongoDB). A document per path in `locks`,
   `{ owner, gen, expires }`, on the server's clock (`$$NOW`, never the client's): made, or taken once it
   lapsed with its generation `gen` one up. Every lease the engine holds is renewed every third of `staleAfter`
@@ -510,10 +523,10 @@ it reads anything, with one of two mechanisms:
 | `'fail'` (default) | A second open rejects with `ALX_ERR_LOCKED` |
 | `'wait'` | Polls until the database is free (or stale, or lapsed) |
 | `false` | No lock: coordinating instances is yours |
-| `{ mode, staleAfter, poll, timeout }` | `mode` `'fail'` or `'wait'`; `staleAfter` (the lock key: 30 minutes; the lease: 30 000 ms, its length); `poll` (100 ms); `timeout` turns a `'wait'` that never ends into `ALX_ERR_LOCKED` |
+| `{ mode, staleAfter, poll, timeout }` | `mode` `'fail'` or `'wait'`; `staleAfter` (30 000 ms: the lease's length, the lock key's or the engine's); `poll` (100 ms); `timeout` turns a `'wait'` that never ends into `ALX_ERR_LOCKED` |
 
-`db.stats().lock` is `{ kind: 'kv' | 'native', mode, expiresAt, lost }` (`expiresAt` the lease's, on this
-clock; `null` for the lock key) or `null` under `lock: false`. `dropDatabase(path, { engine | fsi })` holds the
+`db.stats().lock` is `{ kind: 'kv' | 'native', mode, expiresAt, lost }` (`expiresAt` when the lease lapses unless
+renewed, on this clock; `null` once lost) or `null` under `lock: false`. `dropDatabase(path, { engine | fsi })` holds the
 same lock while it removes a closed database; an open instance's is `ALX_ERR_LOCKED`.
 
 A second instance that only reads is a **follower**, `createDatabase({ readOnly: true })`, over an engine whose

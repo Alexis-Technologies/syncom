@@ -23,7 +23,10 @@ origin, so there is one leader per lock name per origin: the tabs of `app.exampl
 themselves, and two databases with different names elect two leaders.
 
 Node.js has Web Locks too (`navigator.locks`; Node.js 24.0.0 does not yet), which is how the examples on this
-page run. Where a platform has no locks but has a `BroadcastChannel`, the election falls back to a heartbeat.
+page run. A Node.js lock is one thread's, though: a worker thread does not see the lock another thread holds, so
+instances in worker threads of one process elect through the heartbeat, over a `BroadcastChannel` of
+`node:worker_threads`. Where a platform has no locks but has a `BroadcastChannel`, the election falls back to a
+heartbeat.
 
 ## Elect a leader for your own work
 

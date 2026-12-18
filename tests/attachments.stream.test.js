@@ -653,7 +653,15 @@ describe('attachments as streams', () => {
     const db = await open(t, { logger });
     const id = await db.insert({ title: 'kept' });
     await db.attachments.put(id, 'kept.bin', pattern(1000));
-    const held = (await db[DB].estimate()).usage;
+    // What the database holds but its lock's beat (src/lock.js): the clock moved on below beats once more.
+    const usage = async () => {
+      let beats = 0;
+      for (const key of await db[DB].kv.list('')) {
+        if (key.endsWith('.beat')) beats += (await db[DB].kv.get('', key)).length;
+      }
+      return (await db[DB].estimate()).usage - beats;
+    };
+    const held = await usage();
     // An upload cut off halfway: a part of it lies in the store, named by nothing.
     const session = await db[DB].blobs.write();
     await session.write(pattern(2 * MIB));
@@ -667,7 +675,7 @@ describe('attachments as streams', () => {
     // Taken, and said where the caller reads it: the result, not the log alone.
     assert.deepStrictEqual(await db.attachments.sweep(), { blobs: 1, marked: 1, removed: 0, pending: 0, sessions: 1 });
     assert.deepStrictEqual([infos.at(-1).event, infos.at(-1).sessions], ['attachments.sweep', 1]);
-    assert.strictEqual((await db[DB].estimate()).usage, held);
+    assert.strictEqual(await usage(), held);
     assert.strictEqual((await db.attachments.get(id, 'kept.bin')).bytes.length, 1000);
   });
 });

@@ -1900,9 +1900,13 @@ export interface PeerRef {
 /** The lock's knobs: `createDatabase({ lock: { mode, staleAfter, poll, timeout, signal } })`. */
 export interface LockOptions {
   mode?: 'fail' | 'wait';
-  /** A lockfile whose process cannot be checked is stale after this many ms (default 30 minutes); an engine's lease (MongoDB) lapses after it unless renewed (default 30 s). */
+  /**
+   * The lease's length in ms (default 30 000): the lock key's holder beats every third of it and is lost after two
+   * thirds without a beat that landed; a lock key not beaten for its holder's lease is stale. An engine's lease
+   * (MongoDB) lapses after it unless renewed.
+   */
   staleAfter?: number;
-  /** How often `'wait'` looks again, in ms (default 100); how often a failed renewal of an engine's lease is tried again. */
+  /** How often `'wait'` looks again, in ms (default 100); how often a failed beat or renewal of a lease is tried again. */
   poll?: number;
   /** How long `'wait'` waits before `ALX_ERR_LOCKED`, in ms (default 60 000; `Infinity` for good). */
   timeout?: number;

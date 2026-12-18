@@ -265,7 +265,9 @@ const ENTRIES = [
   // (2026-12-15) (85.418 KB measured, 236 B of it). 85.45, raised by measure.
   // 85.8 with what waits for a newer schema version bounded, counted and told (src/hold.js `isTooNew`, `waitingOf`;
   // `log.pinned`) (2026-12-15) (85.762 KB measured, 352 B of it). 85.8, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 85.8 },
+  // 87.3 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+  // `leasedDb`, src/runtime.js) (2026-12-18) (87.282 KB measured, 1557 B of it). 87.3, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 87.3 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -345,7 +347,9 @@ const ENTRIES = [
     // review №8, P-5; 2026-12-13) (13.411 KB measured, 58 B of it). 13.45, raised by measure.
     // 13.5 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go
     // of kept (src/proofs.js) (2026-12-15) (13.456 KB measured, 21 B of it). 13.5, raised by measure.
-    budget: 13.5,
+    // 14.55 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+    // `leasedDb`, src/runtime.js) (2026-12-18) (14.542 KB measured, 1112 B of it). 14.55, raised by measure.
+    budget: 14.55,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -845,7 +849,9 @@ const ENTRIES = [
   // (blobs/carry.js) (2026-12-15) (212.816 KB measured, 98 B of it). 212.85, raised by measure.
   // 212.9 with the pushes and the uploads to a host held behind the proof of the key (src/sync/manager.js
   // `#proveFirst`) (2026-12-15) (212.862 KB measured, 47 B of it). 212.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 212.9 },
+  // 214.45 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+  // `leasedDb`, src/runtime.js) (2026-12-18) (214.415 KB measured, 1590 B of it). 214.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 214.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1005,7 +1011,9 @@ const ENTRIES = [
     // (14.653 KB measured, 35 B of it). 14.7, raised by measure.
     // 14.75 with the browser hasher's pause by `scheduler.yield()` or a message, never a timer a browser clamps (code
     // review №8, P-5; 2026-12-13) (14.710 KB measured, 58 B of it). 14.75, raised by measure.
-    budget: 14.75,
+    // 15.85 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+    // `leasedDb`, src/runtime.js) (2026-12-18) (15.812 KB measured, 1119 B of it). 15.85, raised by measure.
+    budget: 15.85,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1427,7 +1435,9 @@ const ENTRIES = [
   // move reads it (2026-12-15) (11.151 KB measured, 133 B of it). 11.2, raised by measure.
   // 11.85 with the attachments' bytes brought four at once, with a signal, progress, a span and a count
   // (blobs/carry.js) (2026-12-15) (11.828 KB measured, 655 B of it). 11.85, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 11.85 },
+  // 12.95 with the lock key a lease that frees itself and fences its holder (src/lock.js `KvLease`, src/readonly.js
+  // `leasedDb`, src/runtime.js) (2026-12-18) (12.911 KB measured, 1109 B of it). 12.95, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 12.95 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

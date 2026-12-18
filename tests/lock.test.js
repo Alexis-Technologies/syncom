@@ -66,11 +66,15 @@ describe('Exclusive open (lockfile)', () => {
     const corrupt = await createDatabase();
     await corrupt.close();
     await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify({ pid: process.pid, id: 'mine', since: Date.now() }));
-    await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' }, 'a live pid is held, whatever its age');
+    await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' }, 'this pid, beaten lately: held');
     // pid 1 is alive and (almost always) not ours to signal: EPERM means alive. Windows has no pid 1 (no init).
     if (process.platform === 'win32') return;
+    await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify({ pid: 1, id: 'init', since: Date.now() }));
+    await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' }, 'a live pid, beaten lately: held');
+    // A live pid that has not beaten for its lease is a pid another process took: stale, whoever runs under it now.
     await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify({ pid: 1, id: 'init', since: 0 }));
-    await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' });
+    const reused = await createDatabase();
+    await reused.close();
   });
 
   it('should leave a lock that is not ours alone on close, and release ours on a failed open', async (t2) => {
@@ -237,7 +241,9 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
       code: 'ALX_ERR_LOCKED',
       message: /still locked/,
     });
-    assert.deepStrictEqual(first.stats().lock, { kind: 'kv', mode: 'fail', expiresAt: null, lost: false });
+    const { expiresAt, ...held } = first.stats().lock;
+    assert.deepStrictEqual(held, { kind: 'kv', mode: 'fail', lost: false });
+    assert.ok(expiresAt > Date.now() && expiresAt <= Date.now() + 30_000, 'the lease lapses within its 30 s');
     await first.close();
     // A stale lock by age: staleAfter tunable, pid absent.
     await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify({ id: 'old', since: Date.now() - 5_000 }));
@@ -247,5 +253,208 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
     for (const lock of [{ mode: 'maybe' }, { poll: -1 }, { timeout: 'soon' }, { nope: 1 }, 'later', 1]) {
       assert.throws(() => syncom.createDatabase({ path: dir, logger: false, lock }), TypeError, JSON.stringify(lock));
     }
+  });
+});
+
+describe('Exclusive open: the lock key is a lease', () => {
+  const { Worker } = require('node:worker_threads');
+  const { memory } = require('../src/memory/memory.js');
+  const { processInfo } = require('../src/runtime.js');
+  const { beatKeyOf, isLockKey, TAKEOVER_FILE } = require('../src/lock.js');
+  const me = processInfo();
+  const bodyOf = (fields) => JSON.stringify({ id: 'other', host: me.host, since: Date.now(), ttl: 60_000, ...fields });
+  const waitFor = async (check, ms = 3000) => {
+    const deadline = Date.now() + ms;
+    while (!(await check())) {
+      if (Date.now() > deadline) throw new Error('timed out');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  it('should name its holder in the lock and beat under a key of its own', async (t2) => {
+    const { dir, open: createDatabase } = await openTemp(t2);
+    const db = await createDatabase({ lock: { staleAfter: 300 } });
+    const lock = JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8'));
+    assert.deepStrictEqual(Object.keys(lock).sort(), ['host', 'id', 'pid', 'since', 'started', 'threadId', 'ttl']);
+    assert.strictEqual(lock.host, me.host);
+    assert.strictEqual(lock.started, me.started);
+    assert.strictEqual(lock.ttl, 300);
+    const beat = path.join(dir, beatKeyOf(lock.id));
+    await waitFor(async () =>
+      fs.stat(beat).then(
+        () => true,
+        () => false,
+      ),
+    );
+    assert.ok(Date.now() - JSON.parse(await fs.readFile(beat, 'utf8')).at < 300);
+    assert.strictEqual(
+      JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8')).since,
+      lock.since,
+      'never rewritten',
+    );
+    const events = [];
+    db.on('lease', (event) => events.push(event.state));
+    await waitFor(() => events.includes('renewed'));
+    await db.close();
+    await assert.rejects(() => fs.stat(beat), { code: 'ENOENT' }, 'the beat goes with the lock');
+    assert.ok(isLockKey(LOCK_FILE) && isLockKey(TAKEOVER_FILE) && isLockKey(beatKeyOf('x')) && !isLockKey('node.json'));
+  });
+
+  it('should free the lock a terminated worker thread held, once its lease lapsed', async (t2) => {
+    const { dir, open: createDatabase } = await openTemp(t2);
+    const worker = new Worker(
+      `const { parentPort } = require('node:worker_threads');
+       const syncom = require(${JSON.stringify(path.join(__dirname, '../src/all/all.js'))});
+       syncom.createDatabase({ path: ${JSON.stringify(dir)}, logger: false, lock: { staleAfter: 300 } })
+         .then(() => parentPort.postMessage('open'), (error) => parentPort.postMessage(String(error)));`,
+      { eval: true },
+    );
+    assert.strictEqual(await new Promise((resolve) => worker.once('message', resolve)), 'open');
+    await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' }, 'held while the worker beats');
+    await worker.terminate();
+    const started = Date.now();
+    const db = await createDatabase({ lock: { mode: 'wait', poll: 20, timeout: 5_000 } });
+    assert.ok(Date.now() - started < 3_000, 'taken once the worker stopped beating, not at the restart of the process');
+    await db.close();
+  });
+
+  it("should take over this pid's lock of an earlier start at once: a container restarted under the same pid", async (t2) => {
+    const { dir, open: createDatabase } = await openTemp(t2);
+    await fs.writeFile(path.join(dir, LOCK_FILE), bodyOf({ pid: process.pid, started: me.started - 60_000 }));
+    const db = await createDatabase();
+    assert.notStrictEqual(JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8')).id, 'other');
+    await db.close();
+    // The same pid and start: another thread of this process, judged by its beat — fresh, held.
+    await fs.writeFile(path.join(dir, LOCK_FILE), bodyOf({ pid: process.pid, started: me.started }));
+    await assert.rejects(() => createDatabase(), { code: 'ALX_ERR_LOCKED' });
+    await fs.writeFile(path.join(dir, beatKeyOf('other')), JSON.stringify({ at: Date.now() - 120_000 }));
+    const after = await createDatabase();
+    await after.close();
+    await assert.rejects(() => fs.stat(path.join(dir, beatKeyOf('other'))), { code: 'ENOENT' }, 'its beat taken too');
+  });
+
+  it("should judge another host's lock by its beat alone, and keep to the holder's own lease", async () => {
+    const fsi = memory();
+    await fsi.write('far', LOCK_FILE, bodyOf({ pid: 2 ** 31 - 1, host: 'elsewhere' }));
+    await assert.rejects(
+      () => acquireLock({ fsi, path: 'far', mode: 'fail' }),
+      { code: 'ALX_ERR_LOCKED' },
+      'a dead pid there says nothing here',
+    );
+    await fsi.write('far', beatKeyOf('other'), JSON.stringify({ at: Date.now() - 61_000 }));
+    const taken = await acquireLock({ fsi, path: 'far', mode: 'fail' });
+    await taken.release();
+    // A holder that promised to beat within a minute keeps its lock against an opener whose own lease is shorter.
+    await fsi.write('far', LOCK_FILE, bodyOf({ pid: process.pid, started: me.started, since: Date.now() - 5_000 }));
+    await assert.rejects(() => acquireLock({ fsi, path: 'far', mode: 'fail', staleAfter: 1_000 }), {
+      code: 'ALX_ERR_LOCKED',
+    });
+  });
+
+  it('should take its lock again under the guard once it could not beat in time, and write on: a blocked event loop, a clock that jumped', async () => {
+    const fsi = memory();
+    const db = await syncom.createDatabase({
+      path: 'blocked',
+      fsi,
+      logger: false,
+      defer: 0,
+      lock: { staleAfter: 300 },
+    });
+    const errors = [];
+    db.on('error', (error) => errors.push(error));
+    await db.insert({ n: 1 });
+    const until = Date.now() + 260;
+    while (Date.now() < until);
+    await db.insert({ n: 2 });
+    const real = Date.now;
+    Date.now = () => real() + 31_000;
+    try {
+      await db.insert({ n: 3 });
+    } finally {
+      Date.now = real;
+    }
+    assert.deepStrictEqual(errors, [], 'nobody took the lock: nothing lost');
+    assert.strictEqual(db.stats().lock.lost, false);
+    assert.strictEqual(await fsi.exists('blocked', TAKEOVER_FILE), false, 'the guard let go of');
+    assert.strictEqual((await db.list()).length, 3);
+    await db.close();
+  });
+
+  it('should say a beat that failed as late, try again every poll, and beat on once the medium answers', async () => {
+    const fsi = memory();
+    let failing = 2;
+    const flaky = {
+      ...fsi,
+      write: async (dir, name, text) => {
+        if (name.endsWith('.beat') && failing > 0) {
+          failing--;
+          throw Object.assign(new Error('the disk said no'), { code: 'EIO' });
+        }
+        return fsi.write(dir, name, text);
+      },
+    };
+    const db = await syncom.createDatabase({
+      path: 'flaky',
+      fsi: flaky,
+      logger: false,
+      defer: 0,
+      lock: { staleAfter: 600, poll: 20 },
+    });
+    const events = [];
+    db.on('lease', (event) => events.push(event.state));
+    await waitFor(() => events.includes('renewed'));
+    assert.deepStrictEqual(events.slice(0, 2), ['late', 'renewed'], 'one late for the run of two failures');
+    assert.strictEqual(failing, 0);
+    await db.insert({ n: 1 });
+    assert.strictEqual(db.stats().lock.lost, false);
+    await db.close();
+  });
+
+  it("should lose the lease at its reclaim when the lock or the guard is another opener's", async () => {
+    for (const taker of ['lock', 'guard']) {
+      const fsi = memory();
+      const db = await syncom.createDatabase({
+        path: 'reclaim',
+        fsi,
+        logger: false,
+        defer: 0,
+        lock: { staleAfter: 300 },
+      });
+      const errors = [];
+      db.on('error', (error) => errors.push(error));
+      const theirs = bodyOf({ pid: process.pid, started: me.started, id: 'theirs' });
+      if (taker === 'lock') {
+        await fsi.remove('reclaim', LOCK_FILE);
+        await fsi.write('reclaim', LOCK_FILE, theirs);
+      } else await fsi.write('reclaim', TAKEOVER_FILE, theirs);
+      const real = Date.now;
+      Date.now = () => real() + 31_000;
+      try {
+        await assert.rejects(() => db.insert({ n: 1 }), { code: 'ALX_ERR_READ_ONLY', lease: true }, taker);
+      } finally {
+        Date.now = real;
+      }
+      assert.strictEqual(errors.length, 1, taker);
+      assert.strictEqual(errors[0].code, 'ALX_ERR_LEASE_LOST');
+      assert.strictEqual(errors[0].cause.reason, 'taken');
+      assert.deepStrictEqual(db.stats().lock, { kind: 'kv', mode: 'fail', expiresAt: null, lost: true });
+      await db.close();
+      if (taker === 'lock') assert.strictEqual(await fsi.read('reclaim', LOCK_FILE), theirs, 'theirs left as it was');
+    }
+  });
+
+  it('should lose the lease, never beat over it, once another opener took the lock', async () => {
+    const fsi = memory();
+    const db = await syncom.createDatabase({ path: 'taken', fsi, logger: false, defer: 0, lock: { staleAfter: 300 } });
+    const errors = [];
+    db.on('error', (error) => errors.push(error));
+    const theirs = bodyOf({ pid: process.pid, started: me.started, id: 'theirs' });
+    await fsi.remove('taken', LOCK_FILE);
+    await fsi.write('taken', LOCK_FILE, theirs);
+    await waitFor(() => errors.length === 1);
+    assert.strictEqual(errors[0].cause.reason, 'taken');
+    await assert.rejects(() => db.insert({ n: 1 }), { code: 'ALX_ERR_READ_ONLY' });
+    await db.close();
+    assert.strictEqual(await fsi.read('taken', LOCK_FILE), theirs, 'the lock that is not its own stays as it was');
   });
 });

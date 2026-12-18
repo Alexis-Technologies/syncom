@@ -9,6 +9,7 @@
     "./src/index.js": "./src/index.browser.js",
     "./src/fsi.js": "./src/fsi.browser.js",
     "./src/utils.js": "./src/utils.browser.js",
+    "./src/runtime.js": "./src/runtime.browser.js",
     "./src/crypto/digest.js": "./src/crypto/digest.browser.js",
     "./src/crypto/hasher.js": "./src/crypto/hasher.browser.js",
     "./src/sync/blobs/direct-body.js": "./src/sync/blobs/direct-body.browser.js",

@@ -40,7 +40,15 @@ describe('introspection', () => {
     assert.ok(stats.log.segments >= 1, 'rollAfter 2: something was sealed');
     assert.ok(stats.log.latestTs > 0);
     assert.strictEqual(typeof stats.chain.tail, 'string');
-    assert.deepStrictEqual(stats.lock, { kind: 'kv', mode: 'fail', expiresAt: null, lost: false });
+    assert.deepStrictEqual(
+      { ...stats.lock, expiresAt: typeof stats.lock.expiresAt },
+      {
+        kind: 'kv',
+        mode: 'fail',
+        expiresAt: 'number',
+        lost: false,
+      },
+    );
     assert.strictEqual(pinned.i, 0);
     const bare = await openTemp(t, { chain: false, lock: false });
     assert.strictEqual(bare.stats().chain, null);

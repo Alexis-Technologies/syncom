@@ -31,7 +31,8 @@ src/engine.js             the engine contract (isEngine/checkEngine/checkEngineD
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
 src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every id admitted — requires engine.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
-src/readonly.js           readOnlyDb — an engine's database that refuses every write: what `createDatabase({ readOnly })` opens over — no requires
+src/readonly.js           readOnlyDb — an engine's database that refuses every write: what `createDatabase({ readOnly })` opens over;
+                          leasedDb — one whose every write asks the lock key's lease first; one shape, gatedDb — no requires
 src/layered/layered.js    @alexify/syncom/layered — layered([top, …, bottom], { write, fill, queue }): one fsi over several, a multi-level
                           cache; 'back' drains its queue before any lower layer is consulted; create is exclusive across layers
 src/emitter.js            the Emitter both halves extend; LISTEN, syncom's own listeners a bare `off()` leaves — requires argument-errors.js only
@@ -46,6 +47,8 @@ src/crypto/keys.js        loadKeyPair — the on-disk key pairs (RSA for sealing
 src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and
                           the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
 src/scope.js              GLOBAL_SCOPE, isInScope, isOpInScope — the one definition of "in scope" — no requires
+src/runtime.js            processInfo — the host, the process's start and the thread a lock key names; src/runtime.browser.js
+                          answers nulls (a tab locks through Web Locks) — requires node:os and node:worker_threads only
 src/random.js             randomText — base 36 of crypto.getRandomValues: the ids an instance draws (an epoch, a token, a lock's owner) — no requires
 src/blame.js              lastEditorOf, editorsOf — who wrote what, from a record's meta (registers' clocks, counters' sums, sets' slots, the plugins' `editors` hook); never the log
 src/crc32.js              CRC-32 of a string's UTF-8, 8 hex digits — the checksum every log file carries; zlib's in Node.js, the table of src/crc32.browser.js where it is absent and in the browser (package.json#browser)
@@ -61,7 +64,8 @@ src/patch.js              patches — the one vocabulary of diff()/applyPatches(
 src/symbols.js            COMMIT / REFRESH / SOURCE — the module-private seams between Database and what it hands out — no requires
 src/lazy.js               lazyField, putLazy, copyData, assignData — a field read when it is read (a list's, `mod.lazy`): an accessor the data and the delta share, copied as it is — no requires
 src/options.js            normalizeStorageOptions — createDatabase()'s plain options checked and defaulted (lock, cache, chain, skew…)
-src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, stale by pid or age — requires errors.js, engine.js, random.js only
+src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
+                          (pid, host, start) or by its beat; isLockKey — requires errors.js, engine.js, random.js, runtime.js only
 src/catalog.js            the record catalog: live ids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
 src/sorted.js             SortedIndex — a sorted (keys, id) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
@@ -130,7 +134,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   never silently downgraded. A new api plugin adds a hook name here and a line in
   `docs/reference/api.md` Plugins; it never reaches the storage's state except through `ctx`
   and the hooks.
-- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `crc32`, `crypto/digest` and `crypto/hasher`
+- **Browser halves are `*.browser.js`** (dot, not dash): `fsi`, `utils`, `runtime`, `crc32`, `crypto/digest` and `crypto/hasher`
   in the core, `signing/ed25519`, `encryption/rsa` and `sync/blobs/direct-body` in their subpaths. Everything else
   (storage, log, ops, the rest of sync, chain, wrpc adapter, and the require-free `emitter`, `logger`, `scope`,
   `crypto/keys`, `crypto/pem`) is shared; the two `utils` halves only re-export `Emitter`/`createLogger`
@@ -542,10 +546,22 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
 - **`createDatabase()` is exclusive by default (`lock: 'fail'`).** A test that opens the same directory twice must
   `close()` the first storage or pass `lock: false`; `bench/storage.js` does the latter. Never weaken the default to
   make a test pass — two instances minting the same seq is the bug the lock exists for. `acquireLock` takes Web Locks
-  in a browser and otherwise needs the store's exclusive `create`: a backend without it is `ALX_ERR_LOCK_UNSUPPORTED`
-  (it once wrote the lock and read it back, and two openers each read their own); a stale lock is taken over by one
-  opener at a time, under the exclusive `lock.json.takeover`; `'wait'` gives up after `timeout` (60 s by default; Web
-  Locks through the request's signal). `createDatabase({ lock: { ... } })` is the object form (`normalizeLock`).
+  in a browser (never Node's `navigator.locks`: it is one thread's) and otherwise needs the store's exclusive `create`:
+  a backend without it is `ALX_ERR_LOCK_UNSUPPORTED` (it once wrote the lock and read it back, and two openers each read
+  their own); a stale lock is taken over by one opener at a time, under the exclusive `lock.json.takeover`, and only if
+  the lock and its holder's beat are still the ones judged; `'wait'` gives up after `timeout` (60 s by default; Web
+  Locks through the request's signal). `createDatabase({ lock: { ... } })` is the object form (`normalizeLock`). The lock
+  key is a LEASE: `lock.json` is made once and never written again, its holder beats under `lock.<id>.beat` (a key no
+  one else writes — the kv has no compare-and-set, and a beat must never land over a lock another opener took) every
+  third of its `ttl` (`staleAfter`, 30 s), a lock is stale by its process (another pid of the host dead, this pid of
+  another `started`) or by a beat older than the holder's own `ttl` — never the opener's, which may be shorter — and the
+  holder fences itself: `leasedDb` asks `check()` before every write. Two thirds of `ttl` without a beat that landed
+  (a blocked event loop, a sleep, a clock that jumped) is a beat no longer safe to lay plainly — a stale holder that
+  beats late is the two-writers bug, as an opener may be taking the lock over that very moment — so the lease takes
+  its lock again under `lock.json.takeover`, the exclusive step every taker needs too (the writes wait on `check()`'s
+  promise): the lock still its own, it beats there and writes on; the guard or the lock another opener's,
+  `ALX_ERR_LEASE_LOST` through `#lostLease`. `close()` halts the beats before a sweep — one landing after it would make
+  the directory again.
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,
   `pieces`, `copies`, `log`, `write(batch)`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
   the lock — a key of the root namespace, or the engine's own lease where `capabilities.lock` is `'native'` (lost, the

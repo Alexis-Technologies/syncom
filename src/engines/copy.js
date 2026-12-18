@@ -21,7 +21,7 @@ const { checkEngine, checkEngineDb, kvNamespace, KV_NAMESPACES } = require('../e
 const { KEY_FILE_MODE } = require('../crypto/keys.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { acquireLock, LOCK_FILE } = require('./../lock.js');
+const { acquireLock, isLockKey } = require('./../lock.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -64,7 +64,7 @@ const lost = (path, cause) =>
 // The database held the way createDatabase() holds it: the engine's lease, or the lock key.
 const hold = async (db, path, onLost) => {
   if (db.capabilities.lock === 'native' && typeof db.lock === 'function') return db.lock({ mode: 'fail', onLost });
-  return acquireLock({ store: kvNamespace(db.kv, ''), path, mode: 'fail' });
+  return acquireLock({ store: kvNamespace(db.kv, ''), path, mode: 'fail', onLost });
 };
 
 // The tags a database holds, from tags.json (none when it does not read).
@@ -137,13 +137,14 @@ const rethrow = (error) => {
   throw error;
 };
 
-// The kv texts of `ns`, as puts: the lock key is the holder's, the identity is kept for last.
+// The kv texts of `ns`, as puts: the lock's keys (the lock, its guard, a holder's beat) are the holder's, the identity
+// is kept for last.
 const kvPuts = async (source, ns, { identity }) => {
   const puts = [];
   const keys = await source.kv.list(ns);
   for (let k = 0; k < keys.length; k++) {
     const key = keys[k];
-    if (ns === '' && (key === LOCK_FILE || key === COPY_FILE || key === MOVED_FILE)) continue;
+    if (ns === '' && (isLockKey(key) || key === COPY_FILE || key === MOVED_FILE)) continue;
     if (ns === '' && (key === NODE_FILE) !== identity) continue;
     const value = await source.kv.get(ns, key);
     if (value === null) continue;

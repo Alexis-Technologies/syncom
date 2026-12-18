@@ -45,7 +45,7 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   `node.json` — lands LAST, so a copy cut short is no node of that name, and a copy that fails removes what it wrote
   (`to.remove(path)`: the target was empty). A copy MARKS its target first — `copy.json` `{ from, started }` in the
   root namespace, removed last — so one cut short by a crash (the mark without `node.json`) is taken away by the next
-  copy into that target before it begins; `lock.json`, `copy.json` and `moved.json` (a rotated source's fence,
+  copy into that target before it begins; the lock's keys (`isLockKey`: `lock.json`, its guard, a holder's beat), `copy.json` and `moved.json` (a rotated source's fence,
   src/identity.js) are never copied. The sealed entries go as one segment, `batch` entries a group: retention
   compacts it as a whole, which it would have done piece by piece. The kv namespaces copied are `KV_NAMESPACES`
   (src/engine.js) and a tag's — a plugin's namespace of its own is added there.

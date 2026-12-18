@@ -37,7 +37,15 @@ describe('a read-only database', () => {
     const follower = await createDatabase({ ...base, path: 'app', engine, readOnly: true });
     assert.strictEqual(follower.stats().readOnly, true);
     assert.strictEqual(follower.stats().lock, null, 'no lock of its own: the writer holds the database');
-    assert.deepStrictEqual(writer.stats().lock, { kind: 'kv', mode: 'fail', expiresAt: null, lost: false });
+    assert.deepStrictEqual(
+      { ...writer.stats().lock, expiresAt: typeof writer.stats().lock.expiresAt },
+      {
+        kind: 'kv',
+        mode: 'fail',
+        expiresAt: 'number',
+        lost: false,
+      },
+    );
     assert.strictEqual(follower.nodeId, writer.nodeId, 'the same node: it is the same database');
     assert.strictEqual((await follower.get(id)).title, 'Draft');
     assert.strictEqual((await follower.get(id)).body.length, 2000);

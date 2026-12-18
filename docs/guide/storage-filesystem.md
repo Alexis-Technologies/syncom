@@ -46,7 +46,7 @@ batching them for a frame.
 board/
 ├── node.json        { id, plugins }: this node's identity and the kinds it ran with
 ├── schema.json      { version, migrated, hash }: the schema this directory last ran
-├── lock.json        { pid, id, since }: present while an instance holds the directory
+├── lock.json        { id, pid, host, started, ttl, … }: present while an instance holds the directory, beaten in lock.<id>.beat
 ├── keys/            public.pem, private.pem (RSA, seals records); sign-public.pem, sign-private.pem (Ed25519, signs ops)
 ├── blockchain/      <hash>.json per block; .blockchain.json holds the tail
 ├── data/            <id>.json per record (capitals marked: Task-1 is task-1^1.json); a list or text of 1 024 runs or more keeps its runs in <id>~<n>.json beside it
@@ -95,8 +95,10 @@ alone has no `sync`, so `durable` can do nothing there and says so at debug leve
 <<< @/examples/storage-filesystem.mjs#locked
 
 Two instances over one directory would hand out the same sequence number for two different operations, so the
-first instance holds the directory with `lock.json` and a second open rejects with `ALX_ERR_LOCKED`. A lock whose
-process is gone is stale, and the next open takes it over. To wait instead:
+first instance holds the directory with `lock.json` and a second open rejects with `ALX_ERR_LOCKED`. The holder
+renews its lock every 10 seconds; a lock whose process is gone, or that nobody renewed for 30 seconds (a worker
+thread that crashed, a container restarted under the same pid), is stale, and the next open takes it over. To wait
+instead:
 
 <<< @/examples/storage-filesystem.mjs#wait
 

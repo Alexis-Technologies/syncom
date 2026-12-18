@@ -31,7 +31,7 @@ const { project, namedId, idReason } = require('./schema/entity.js');
 const defaultFsi = require('./fsi.js');
 const { checkFsi } = require('./backend.js');
 const { checkEngine, checkEngineDb, kvNamespace } = require('./engine.js');
-const { readOnlyDb } = require('./readonly.js');
+const { readOnlyDb, leasedDb } = require('./readonly.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock } = require('./lock.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
@@ -447,10 +447,16 @@ class Database extends Emitter {
         const startedMs = now();
         // The engine's own lease where it has one (MongoDB), the lock key of the root namespace otherwise.
         const isNative = db.capabilities.lock === 'native' && typeof db.lock === 'function';
+        const onLost = (error) => this.#lostLease(error);
         this.#lock = isNative
-          ? await db.lock({ ...lock, onLost: (error) => this.#lostLease(error) })
-          : await acquireLock({ store: kvNamespace(db.kv, ''), path: this.#path, ...lock });
+          ? await db.lock({ ...lock, onLost })
+          : await acquireLock({ store: kvNamespace(db.kv, ''), path: this.#path, ...lock, onLost });
         this.#lockKind = isNative ? 'native' : 'kv';
+        // The lock key has no fence on the medium, as the engine's lease has: the holder fences itself — every write
+        // asks whether the lease still holds (beaten within two thirds of its length), and one that does not is lost.
+        if (!isNative && typeof this.#lock.check === 'function') {
+          this.#db = leasedDb(this.#db, (what) => this.#leaseHolds(what));
+        }
         // A lease that tells of its renewals (an engine's own; one served over a port does not): the `lease` events.
         this.#unleash = this.#lock.subscribe?.((event) => this.#leaseState(event)) ?? null;
         this.#lockWaitMs = now() - startedMs;
@@ -845,7 +851,9 @@ class Database extends Emitter {
   // writer's whose lease was lost (nothing of it is written any more: what
   // was logged but not landed is held as ALX_ERR_UNPERSISTED).
   #refused(what) {
-    const why = this.#isLeaseLost ? 'its lease was lost' : 'it was opened with readOnly: true';
+    let why = 'it was opened with readOnly: true';
+    if (this.#isLeaseLost) why = 'its lease was lost';
+    else if (!this.#isReadOnly) why = 'its lock was let go of';
     return new SyncomError(`Database at ${this.#path} is read-only (${why}): ${what} refused`, {
       code: 'ALX_ERR_READ_ONLY',
       path: this.#path,
@@ -876,6 +884,19 @@ class Database extends Emitter {
       new SyncomError(message, { code: 'ALX_ERR_LEASE_LOST', path: this.#path, cause }),
     );
     notify(this, this.#logger, 'lease', { state: 'lost', path: this.#path });
+  }
+
+  // A write of the lock key's holder, asked before it reaches the medium: nothing while the lease holds, a promise
+  // while it takes its lock again past its fence (a blocked event loop, a sleep, a clock that jumped), refused once
+  // it is gone — taken, or a reclaim that failed, which the lease tells #lostLease first.
+  #leaseHolds(what) {
+    const verdict = this.#lock?.check() ?? true;
+    if (verdict === true) return undefined;
+    if (verdict === false) throw this.#refused(what);
+    return verdict.then((held) => {
+      if (!held) throw this.#refused(what);
+      return undefined;
+    });
   }
 
   // The lease's life, as the engine tells it: every renewal, and the first
@@ -3157,7 +3178,9 @@ class Database extends Emitter {
     this.#unleash?.();
     if (sweep) {
       // Swept while the lock is held: nothing opens the directory meanwhile. The lock went with the rest: its
-      // release finds nothing to let go of.
+      // release finds nothing to let go of. Its beats stop first — one landing after the sweep would make the
+      // directory again.
+      await step(async () => this.#lock?.halt?.());
       await step(() => this.#engine.remove(this.#path));
       await this.#lock?.release().catch(NOOP);
     } else await step(() => this.#lock?.release());

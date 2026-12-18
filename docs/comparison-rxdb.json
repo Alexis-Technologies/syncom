@@ -1754,10 +1754,10 @@
         },
         "exclusiveOpen": {
           "mark": "✅",
-          "text": "Web Locks or `lock.json` (pid); `'fail'` → `ALX_ERR_LOCKED`, `'wait'`, `false`",
+          "text": "Web Locks or `lock.json` (a lease); `'fail'` → `ALX_ERR_LOCKED`, `'wait'`, `false`",
           "note": "Two browser tabs are two instances: the second sees `ALX_ERR_LOCKED`, so one tab or a worker must own the storage.",
-          "source": "src/lock.js:83-131; docs/guide/database.md#one-instance-per-directory",
-          "detail": "A lockfile is stale when its pid is gone, or after 30 minutes when that cannot be told; per machine only."
+          "source": "src/lock.js; docs/guide/database.md#open-one-instance-per-path",
+          "detail": "A lockfile is a lease its holder beats every 10 s: stale when its process is gone or after 30 s without a beat (a terminated worker thread, a container restarted under the same pid); per machine only."
         },
         "integrityRepair": {
           "mark": "✅",
