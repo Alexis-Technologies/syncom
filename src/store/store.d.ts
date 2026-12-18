@@ -57,7 +57,7 @@ export declare function toStore<T = unknown>(
 /** A record as `get()` reads it — or the field at `path` — read again after every turn that changed it. */
 export declare function toStore<R = RecordData>(
   storage: Database,
-  id: string,
+  sid: string,
   options?: StoreOptions<R | null> & { path?: string },
 ): SyncomStore<R | null | undefined>;
 

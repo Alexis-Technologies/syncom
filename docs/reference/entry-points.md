@@ -32,7 +32,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | `@alexify/syncom/sync` | the sync manager: nodes, links, pushes, the feed, the bootstrap, the hosting unit; the core keeps `applyRemote()` and `outbound()` | `createDatabase({ plugins: [sync] })` |
 | `@alexify/syncom/schema` | entity definitions: collections, validation, indexes, migrations and the lens, `migrate()`, `check()` | `createDatabase({ plugins: [schema], schema })` |
 | `@alexify/syncom/query` | the cursor behind `select()`, `count()` and `watch()` on a collection; the catalog stays in the core | `createDatabase({ plugins: [query] })` |
-| `@alexify/syncom/versions` | the past: `get(id, { at })`, `history()`, `diff()`, `restore()`, the tags; `applyPatches()` and `compact()` stay in the core | `createDatabase({ plugins: [versions] })` |
+| `@alexify/syncom/versions` | the past: `get(sid, { at })`, `history()`, `diff()`, `restore()`, the tags; `applyPatches()` and `compact()` stay in the core | `createDatabase({ plugins: [versions] })` |
 | `@alexify/syncom/local` | local documents: `db.local` and `collection.local`, JSON values beside the records that never become an op | `createDatabase({ plugins: [local] })` |
 | `@alexify/syncom/telemetry` | the OpenTelemetry adapter: `{ api }` or `{ tracer, meter }` into the writer the engine records through; `createTelemetry()` | `createDatabase({ plugins: [telemetry], telemetry })` |
 | `@alexify/syncom/attachments` | bytes beside a record in the engine's blobs store, named on it as a register that replicates; fetched from a peer on demand, checked by digest | `createDatabase({ plugins: [attachments({ compression })] })` |
@@ -89,7 +89,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
   `telemetry`, a directory that holds tags without `versions`. A directory keeps the key it was given as
   its id when opened without `signing`; one born without it is rekeyed once, with a warning, when the
   plugin arrives.
-- Without `signing` the node id is what `getId` mints (a UUID by default), ops go unsigned and unchecked;
+- Without `signing` the node id is what `getSid` mints (a UUID by default), ops go unsigned and unchecked;
   without `chain` no block is written and `validate()` is `ALX_ERR_NO_CHAIN`; without `sync`, `db.sync` is
   `ALX_ERR_PLUGIN_MISSING`. `db.plugins` lists the plugins a database runs with, `db.kinds` the kind plugins among
   them (what `hello` carries).
@@ -102,7 +102,7 @@ their twins; everything else is the same code on both platforms:
 | Node.js | Browser | Backed by |
 | --- | --- | --- |
 | `src/fsi.js` | `src/fsi.browser.js` | OPFS (`navigator.storage.getDirectory()`) |
-| `src/utils.js` | `src/utils.browser.js` | `crypto.randomUUID()`, the default `getId` |
+| `src/utils.js` | `src/utils.browser.js` | `crypto.randomUUID()`, the default `getSid` |
 | `src/crc32.js` | `src/crc32.browser.js` | a CRC-32 table in JavaScript |
 | `src/crypto/digest.js` | `src/crypto/digest.browser.js` | Web Crypto SHA-256 |
 | `src/signing/ed25519.js` | `src/signing/ed25519.browser.js` | Web Crypto Ed25519 (`@alexify/syncom/signing`) |

@@ -14,22 +14,22 @@ const { decompose } = require('./compose.js');
 const { ancestorsOf, isUnder } = require('./paths.js');
 const { diffViews, realize } = require('./patch.js');
 const { traced } = require('./telemetry/writer.js');
-const { asJson, isRecordId, invalidId } = require('./shape.js');
+const { asJson, isRecordSid, invalidSid } = require('./shape.js');
 const { SyncomError, ArgumentError } = require('./errors.js');
 
-const sealed = (id, rest = '') =>
-  new SyncomError(`Record ${id} is encrypted here${rest}`, { code: 'ALX_ERR_ENCRYPTED' });
+const sealed = (sid, rest = '') =>
+  new SyncomError(`Record ${sid} is encrypted here${rest}`, { code: 'ALX_ERR_ENCRYPTED' });
 
 // What an entry reads as, the way `get()` hands a record out: an encrypted
 // one as its data, a live one through the lens, a tombstone or none as null.
-const reading = async (core, id, entry) => {
+const reading = async (core, sid, entry) => {
   if (entry === null) return null;
   if (entry.encrypted) return asJson(entry.data);
-  return isAlive(entry) ? asJson(await core.view(id, entry)) : null;
+  return isAlive(entry) ? asJson(await core.view(sid, entry)) : null;
 };
 
 /**
- * Realizes `patches` on record `id` as ops of this node's own, in one turn
+ * Realizes `patches` on record `sid` as ops of this node's own, in one turn
  * of the mutation queue — `put` a `set`, `write`, `inc`, `add`, `remove`
  * (`elements` as observed, or exactly the `removals` named), `splice`,
  * `treeMove`/`treeRemove`, `delete`, `purge`. `source` rides on the
@@ -44,8 +44,8 @@ const reading = async (core, id, entry) => {
 // and appended together once all of them are made: a restore lands whole or
 // not at all, a hook or a validator that throws on a later op leaves
 // nothing written. The batch is done when it has landed.
-const runOps = async (core, id, ops, { actor, source, message }) => {
-  await rehearse(core, id, ops);
+const runOps = async (core, sid, ops, { actor, source, message }) => {
+  await rehearse(core, sid, ops);
   const { result: count, done } = await transact(
     core,
     async (tx) => {
@@ -53,7 +53,7 @@ const runOps = async (core, id, ops, { actor, source, message }) => {
       for (const entry of ops) {
         const type = entry[0];
         const payload = entry[1];
-        if ((await tx.commit(type, id, payload, { actor })) !== null) made++;
+        if ((await tx.commit(type, sid, payload, { actor })) !== null) made++;
       }
       return made;
     },
@@ -71,20 +71,20 @@ const runOps = async (core, id, ops, { actor, source, message }) => {
     }
     if (type === 'delete') isGone = true;
   }
-  if (isPurged) await core.scrub(id);
-  if (isGone) core.forget(id);
+  if (isPurged) await core.scrub(sid);
+  if (isGone) core.forget(sid);
   return count;
 };
 
-const applyPatches = async (core, id, patches, { actor, source = null, message } = {}) => {
-  if (!isRecordId(id)) throw invalidId(id);
+const applyPatches = async (core, sid, patches, { actor, source = null, message } = {}) => {
+  if (!isRecordSid(sid)) throw invalidSid(sid);
   if (!Array.isArray(patches)) throw new ArgumentError('applyPatches() takes an array of patches');
   const ops = [];
   for (let i = 0; i < patches.length; i++) {
     // A hole of the caller's list is no patch, as the `map` this loop replaced skipped it.
     if (i in patches) ops.push(realize(patches[i], core.plugins));
   }
-  const apply = () => runOps(core, id, ops, { actor, source, message });
+  const apply = () => runOps(core, sid, ops, { actor, source, message });
   const { otel } = core;
   if (!otel.enabled) return core.run(apply);
   const attributes = { 'syncom.ops.count': ops.length };
@@ -94,7 +94,7 @@ const applyPatches = async (core, id, patches, { actor, source = null, message }
 };
 
 /**
- * Rewrites record `id` as the ops its reading takes today — a `write` of
+ * Rewrites record `sid` as the ops its reading takes today — a `write` of
  * the registers, then one op per field of another kind: an `inc`, an
  * `add`, one `splice` (a text or a list becomes one run, a text's embed
  * markers riding on it), one `tree` move per node, and the marks of a text
@@ -109,16 +109,16 @@ const applyPatches = async (core, id, patches, { actor, source = null, message }
  * with any whole-record write. Resolves to how many ops it took; `0` for
  * a record that is not there, `ALX_ERR_ENCRYPTED` for an encrypted one.
  */
-const compact = async (core, id, { actor, source = null, message } = {}) => {
-  if (!isRecordId(id)) throw invalidId(id);
-  const entry = await core.entries.load(id);
-  if (entry?.encrypted) throw sealed(id);
+const compact = async (core, sid, { actor, source = null, message } = {}) => {
+  if (!isRecordSid(sid)) throw invalidSid(sid);
+  const entry = await core.entries.load(sid);
+  if (entry?.encrypted) throw sealed(sid);
   if (entry === null || !isAlive(entry)) return 0;
   const { plugins } = core;
   const kinds = kindsOf(entry, plugins);
   // The reading in the op model's terms: flat, every path a field; a field
   // under a member that is not shown is unreachable and goes with the rewrite.
-  const view = decompose(await core.view(id, entry), entry, plugins);
+  const view = decompose(await core.view(sid, entry), entry, plugins);
   for (const field of Object.keys(kinds)) {
     if (!Object.hasOwn(view, field)) delete kinds[field];
   }
@@ -173,9 +173,9 @@ const compact = async (core, id, { actor, source = null, message } = {}) => {
         const patch = round[i];
         ops.push(realize(patch.field === undefined ? patch : { ...patch, field: rename(patch.field) }, plugins));
       }
-      count += await runOps(core, id, ops, options);
+      count += await runOps(core, sid, ops, options);
       // The lists this round made again: their elements' new names, by position.
-      const now = await core.current(id);
+      const now = await core.current(sid);
       for (const patch of round) {
         if (patch.field === undefined || !nests(patch.field)) continue;
         const mod = plugins.byName[kinds[patch.field]];

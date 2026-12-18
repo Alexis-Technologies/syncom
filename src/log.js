@@ -111,9 +111,9 @@ class OpLog {
   #pending = [];
   #pendingHead = 0;
   #sealApplied;
-  // Record id → the seqs of its entries: what a scrub rewrites, found
+  // Record sid → the seqs of its entries: what a scrub rewrites, found
   // without a walk over everything retained.
-  #byId = new Map();
+  #bySid = new Map();
   // The entries held for a newer schema version, by seq, in log order: few, and asked for by every page of a snapshot.
   #held = new Map();
   // Whether the log is past its retention for a pin's sake, and that was said.
@@ -206,7 +206,7 @@ class OpLog {
   }
 
   // The entries the store loaded — sorted, unique — taken in: the counter,
-  // the vector, the clock, the index by id and the fingerprints.
+  // the vector, the clock, the index by sid and the fingerprints.
   #take(entries) {
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
@@ -276,21 +276,21 @@ class OpLog {
 
   #indexEntry(entry) {
     if (entry.held !== undefined) this.#held.set(entry.seq, entry);
-    const id = entry.op?.id;
-    if (typeof id !== 'string') return;
-    let seqs = this.#byId.get(id);
-    if (!seqs) this.#byId.set(id, (seqs = new Set()));
+    const sid = entry.op?.sid;
+    if (typeof sid !== 'string') return;
+    let seqs = this.#bySid.get(sid);
+    if (!seqs) this.#bySid.set(sid, (seqs = new Set()));
     seqs.add(entry.seq);
   }
 
   #unindexEntry(entry) {
     this.#held.delete(entry.seq);
-    const id = entry.op?.id;
-    if (typeof id !== 'string') return;
-    const seqs = this.#byId.get(id);
+    const sid = entry.op?.sid;
+    if (typeof sid !== 'string') return;
+    const seqs = this.#bySid.get(sid);
     if (!seqs) return;
     seqs.delete(entry.seq);
-    if (seqs.size === 0) this.#byId.delete(id);
+    if (seqs.size === 0) this.#bySid.delete(sid);
   }
 
   // An entry joins its stream: last, as seqs run up a stream in log order —
@@ -997,9 +997,9 @@ class OpLog {
     return { journaled, open, unapplied, torn, lost, appendFailures: this.#appendFailures };
   }
 
-  /** Every record id the retained entries name, unsorted. */
-  ids() {
-    return [...this.#byId.keys()];
+  /** Every record sid the retained entries name, unsorted. */
+  sids() {
+    return [...this.#bySid.keys()];
   }
 
   /**
@@ -1029,7 +1029,7 @@ class OpLog {
   }
 
   /**
-   * Strips the payload of every entry of `id` — `data`, `meta`, `key`,
+   * Strips the payload of every entry of `sid` — `data`, `meta`, `key`,
    * `value`, and the `nonce` that salted their digest — in memory and in
    * the files that hold them, flagging each `scrubbed`; the op keeps its
    * position, origin, seq and stamp, its signature and digest, so the
@@ -1038,11 +1038,11 @@ class OpLog {
    * crash in the middle tears it — a torn segment is skipped at the next
    * open (what it held is gone from `since`, and a peer resuming through it
    * bootstraps), a torn open file is dropped — the price of forgetting over
-   * a backend with no rename. Takes one id or an array of them: a file
+   * a backend with no rename. Takes one sid or an array of them: a file
    * holding entries of several is rewritten once.
    */
-  scrub(ids, { skip = false } = {}) {
-    const list = typeof ids === 'string' ? [ids] : ids;
+  scrub(sids, { skip = false } = {}) {
+    const list = typeof sids === 'string' ? [sids] : sids;
     return this.#serialize(() => {
       const otel = this.#otel;
       if (!otel.enabled) return this.#scrub(list, skip);
@@ -1057,25 +1057,25 @@ class OpLog {
   }
 
   // `skip`: the entries are flagged `skipped` too — never applied here again, by a replay or a fold
-  // (`forget(id)`: the record is gone from this node, its ops stay in the stream as headers).
-  async #scrub(ids, skip = false) {
-    // Every entry of each id (from the index, not a walk), for the files to
+  // (`forget(sid)`: the record is gone from this node, its ops stay in the stream as headers).
+  async #scrub(sids, skip = false) {
+    // Every entry of each sid (from the index, not a walk), for the files to
     // rewrite; the ones still holding a payload, for the count. A rewrite
-    // that failed last time left the files behind memory: the id stays
+    // that failed last time left the files behind memory: the sid stays
     // marked torn, and the next scrub rewrites them whether or not
     // anything is fresh.
     // The files to rewrite are the ones holding what this scrub takes —
-    // every file of an id only after a rewrite that failed: a file whose
-    // entries of the id were scrubbed before is as it should be, and a peer
-    // that sends op after op for a purged id must not cost a rewrite of
+    // every file of a sid only after a rewrite that failed: a file whose
+    // entries of the sid were scrubbed before is as it should be, and a peer
+    // that sends op after op for a purged sid must not cost a rewrite of
     // every segment that ever held it.
     const taken = [];
     let fresh = 0;
-    for (let k = 0; k < ids.length; k++) {
-      const id = ids[k];
-      const seqs = this.#byId.get(id);
+    for (let k = 0; k < sids.length; k++) {
+      const sid = sids[k];
+      const seqs = this.#bySid.get(sid);
       if (seqs === undefined) continue;
-      const isTorn = this.#torn.has(id);
+      const isTorn = this.#torn.has(sid);
       for (const seq of seqs) {
         const entry = this.#entryAt(seq);
         if (!entry) continue;
@@ -1090,19 +1090,19 @@ class OpLog {
       }
     }
     if (taken.length === 0) return 0;
-    for (let k = 0; k < ids.length; k++) this.#torn.add(ids[k]);
+    for (let k = 0; k < sids.length; k++) this.#torn.add(sids[k]);
     // The lane is this scrub's: no append or roll changes `seqs` meanwhile.
     // The medium writes the files (or rows) holding what was taken again, as
     // the entries are now, each once; a copy kept as evidence that names one
-    // of the ids goes whole.
+    // of the sids goes whole.
     taken.sort(ascending);
     await this.#store.scrub(taken, {
-      id: ids.length === 1 ? ids[0] : null,
-      ids: ids.slice(),
+      sid: sids.length === 1 ? sids[0] : null,
+      sids: sids.slice(),
       sealedTo: this.#sealedTo,
       entriesBetween: (from, to) => this.#between(from, to),
     });
-    for (let k = 0; k < ids.length; k++) this.#torn.delete(ids[k]);
+    for (let k = 0; k < sids.length; k++) this.#torn.delete(sids[k]);
     return fresh;
   }
 
@@ -1156,9 +1156,9 @@ class OpLog {
     yield* this.#entries;
   }
 
-  /** Every retained entry of the record `id`, oldest first — what `repair()` rebuilds from. */
-  entriesOf(id) {
-    const seqs = this.#byId.get(id);
+  /** Every retained entry of the record `sid`, oldest first — what `repair()` rebuilds from. */
+  entriesOf(sid) {
+    const seqs = this.#bySid.get(sid);
     if (!seqs) return [];
     const entries = [];
     const sorted = [...seqs];

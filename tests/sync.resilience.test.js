@@ -27,7 +27,7 @@ describe('a page that fails: a break in the stream', () => {
         D: {
           hooks: {
             beforeApply: ({ op }) => {
-              if (op.id === poison && failures < 1) {
+              if (op.sid === poison && failures < 1) {
                 failures++;
                 throw new Error('not yet');
               }
@@ -70,7 +70,7 @@ describe('a page that fails: a break in the stream', () => {
         D: {
           hooks: {
             beforeApply: ({ op }) => {
-              if (broken && op.id === 'bad') throw new Error('always');
+              if (broken && op.sid === 'bad') throw new Error('always');
             },
           },
         },

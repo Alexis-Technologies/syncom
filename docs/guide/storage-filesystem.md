@@ -50,7 +50,7 @@ board/
 ├── lock.json        { id, pid, host, started, ttl, … }: present while an instance holds the directory, beaten in lock.<id>.beat
 ├── keys/            public.pem, private.pem (RSA, seals records); sign-public.pem, sign-private.pem (Ed25519, signs ops)
 ├── blockchain/      <hash>.json per block; .blockchain.json holds the tail
-├── data/            <id>.json per record (capitals marked: Task-1 is task-1^1.json); a list or text of 1 024 runs or more keeps its runs in <id>~<n>.json beside it
+├── data/            <sid>.json per record (capitals marked: Task-1 is task-1^1.json); a list or text of 1 024 runs or more keeps its runs in <sid>~<n>.json beside it
 ├── index/           catalog.json: the catalog of records and indexed values (derived, rebuilt when missing)
 ├── log/             index.json, seg-<from>.json per sealed segment, open/ for the groups not sealed yet
 ├── tags.json        { format, tags }: the tags taken here, and tags/<name>/ with what each tag keeps
@@ -77,7 +77,7 @@ before the record lands loses nothing: the next open replays the logged operatio
 torn by the crash is dropped before anyone was told of it, and the files the log does not replay (its index,
 `node.json`, `tags.json`, the catalog) are written to a temporary file and renamed into place.
 
-A record file torn in the middle of a write reads as `ALX_ERR_INTEGRITY` until `repair(id)` rebuilds it. A disk that
+A record file torn in the middle of a write reads as `ALX_ERR_INTEGRITY` until `repair(sid)` rebuilds it. A disk that
 fills up after the log took a write does not fail it: the write resolves, the record stays readable from memory,
 and the database's `error` event carries `ALX_ERR_UNPERSISTED` until the next open lands it.
 

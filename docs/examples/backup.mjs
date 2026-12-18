@@ -26,15 +26,15 @@ import { importJSON } from '@alexify/syncom/dump';
 const restored = await createDatabase({ path: 'restored', schema });
 const dump = JSON.parse(await readFile('board.backup.json', 'utf8'));
 console.log(await importJSON(restored, dump)); // { mode: 'merge', records: 1, blobs: 0, missing: [] }
-console.log(await restored.Task.get(task.id)); // { title: 'Back me up', done: false, $type: 'Task' }
+console.log(await restored.Task.get(task.sid)); // { title: 'Back me up', done: false, $type: 'Task' }
 console.log(restored.nodeId === board.nodeId); // false: the records came back, as a new node
 // #endregion restore
-assert.deepEqual(await restored.Task.get(task.id), { title: 'Back me up', done: false, $type: 'Task' });
+assert.deepEqual(await restored.Task.get(task.sid), { title: 'Back me up', done: false, $type: 'Task' });
 assert.notEqual(restored.nodeId, board.nodeId);
 await restored.close();
 
 const bytes = new Uint8Array([137, 80, 78, 71]);
-await board.attachments.put(task.id, 'screenshot.png', bytes, { type: 'image/png' });
+await board.attachments.put(task.sid, 'screenshot.png', bytes, { type: 'image/png' });
 // #region attachments
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
@@ -67,13 +67,13 @@ const blobs = (digest) => {
 };
 console.log(await importJSON(whole, saved, { blobs })); // { mode: 'merge', records: 1, blobs: 1, missing: [] }
 // #endregion restore-attachments
-assert.deepEqual([...(await whole.attachments.get(task.id, 'screenshot.png')).bytes], [...bytes]);
+assert.deepEqual([...(await whole.attachments.get(task.sid, 'screenshot.png')).bytes], [...bytes]);
 await whole.close();
 // The next backup of the same directory writes the new files alone.
 const { readdir, stat } = await import('node:fs/promises');
 const [file] = await readdir('board-backup/blobs');
 const before = await stat(`board-backup/blobs/${file}`);
-await board.attachments.put(task.id, 'notes.txt', 'Seen on Safari', { type: 'text/plain' });
+await board.attachments.put(task.sid, 'notes.txt', 'Seen on Safari', { type: 'text/plain' });
 await backupWithFiles(board, 'board-backup');
 assert.equal((await readdir('board-backup/blobs')).length, 2);
 assert.equal((await stat(`board-backup/blobs/${file}`)).mtimeMs, before.mtimeMs);

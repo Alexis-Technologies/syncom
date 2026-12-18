@@ -11,7 +11,7 @@ live record with React's own hook: no adapter package, no provider, nothing to i
 This page builds a task list that updates as tasks change, here or on another node.
 
 The components on this page call `createElement` (imported as `h`) so they run without a build step. In
-JSX, `h('li', { key: row.id }, row.title)` is `<li key={row.id}>{row.title}</li>`.
+JSX, `h('li', { key: row.sid }, row.title)` is `<li key={row.sid}>{row.title}</li>`.
 
 ## Make the stores once
 
@@ -49,7 +49,7 @@ store's `getSnapshot` answers its `initial` value there.
 
 ## Show one record
 
-`toStore(db, id)` follows one record as `get()` reads it. Wrap it in a function in the same module:
+`toStore(db, sid)` follows one record as `get()` reads it. Wrap it in a function in the same module:
 
 <<< @/examples/react.mjs#record
 
@@ -58,7 +58,7 @@ and read it in a component:
 <<< @/examples/react-tasks.mjs#task
 
 The value is `undefined` until the first read answers and `null` once the record is deleted, so the
-component can tell "loading" from "gone". `toStore(db, id, { path: 'title' })` follows one field instead.
+component can tell "loading" from "gone". `toStore(db, sid, { path: 'title' })` follows one field instead.
 
 ## Limitations
 

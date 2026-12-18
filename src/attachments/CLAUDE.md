@@ -26,7 +26,7 @@ src/attachments/streams.js the pieces' side: isStreamSource and chunksOf (a Blob
 sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.list()` FIRST, then the marks
   (`#mark`): the live rows (`all()` minus `gone`) read `SWEEP_PAGE` at a time through `loadMany` (a sealed record's
   data as the key here opens it), every valid register's digest marked, and the registers of what is held for a newer
-  schema version (`heldIds`, `loadHeld`); with `tags` the copies of every tag in
+  schema version (`heldSids`, `loadHeld`); with `tags` the copies of every tag in
   `tags.json` and of `.pending` (the engine's `copies`, the record file's `data`; a sealed copy reads as none) — then
   every digest LISTED that nothing holds removed (`#remove`): A BATCH AT A TIME where the store removes many at once
   (`removeMany`, optional in the contract — a bucket's DeleteObjects; `REMOVED_AT_ONCE`), one by one where it does not
@@ -54,7 +54,7 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   blob is stored — the store holds bytes the record's key does not cover. Nothing of a blob is an op, and a peer's op
   never carries bytes.
 - **Bytes are believed by digest alone, and a register only as far as it is one.** A node that reads a register whose
-  bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { id, name })`, `syncom/blob { digest, id, name }`
+  bytes it lacks asks the connected peers (`sync.fetchBytes(digest, { sid, name })`, `syncom/blob { digest, sid, name }`
   — a host serves a digest only where a live record in the peer's scopes names it, src/sync/blobs/host.js `blobNamed`;
   a digest alone only under `allow.blob: 'any'`), hashes what it got and keeps it only when the hash is the digest
   (`sync.blob.mismatch` otherwise, the next peer asked; where none served them the plugin's ALX_ERR_BLOB_NOT_FOUND
@@ -75,7 +75,7 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   inflated whole on a register's word — or to another length). A fetched blob is kept ONCE: the dialer's `fetchBytes`
   puts it (a store that refuses is `sync.blob.keep.failed`, the bytes answered all the same), the plugin never puts
   what it fetched. `fetchBytes` is the WHOLE fetch, for a reader that answers a Uint8Array; `sync.fetchBlob` fetches
-  into the store in pieces and answers `{ size, via }` (src/sync/CLAUDE.md). `get(id, name, { fetch: false })` asks
+  into the store in pieces and answers `{ size, via }` (src/sync/CLAUDE.md). `get(sid, name, { fetch: false })` asks
   nobody. The bytes never come DOWN ahead of a read — an attachment reaches a dialer when it reads it — and go UP with
   a push, on a chain of the peer's own, kept on disk until they went. How — the probe, the stream, a refusal against a
   failure, a follower hub, what waits — is [src/sync/blobs/CLAUDE.md](../sync/blobs/CLAUDE.md)'s, not repeated here.
@@ -103,14 +103,14 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   `compressed` where the plugin compresses, and into `keep` (src/blobs/pipe.js) with no digest and no length — so the
   cap is the store's `maxBytes`, `long` is `ALX_ERR_BLOB_TOO_LARGE`, and what the source or the store threw is thrown
   as it came. Nothing of a put that did not finish is kept, and a put refused before its bytes — a name that is none,
-  a sealed record, a record that is not there or an id that is none (the core's own refusal: an `update` of nothing
-  where `has(id)` is false, which changes nothing if the record came to be meanwhile), a signal aborted already —
+  a sealed record, a record that is not there or a sid that is none (the core's own refusal: an `update` of nothing
+  where `has(sid)` is false, which changes nothing if the record came to be meanwhile), a signal aborted already —
   reads none: the source is the caller's still. A put that did not land is counted as what ended it — `put/aborted`
   for the caller's signal, `put/failed` for anything else but a refused argument. The sweep's race is closed by
   `keep`'s `before(digest)`, awaited once the digest is known and BEFORE the commit: `put` counts itself into
   `#pending` and waits for `#removing` there, with no await between the two — for a stream the digest is known only
   when the last byte went, and committed first, a removal in flight would take what the register is about to name (the
-  bytes cannot be read again). `stream(id, name, { start, end, fetch, signal })` reads through
+  bytes cannot be read again). `stream(sid, name, { start, end, fetch, signal })` reads through
   `streamed(blobs).read()`: a plain blob by the range itself, its size held to the register BEFORE a byte is handed
   out (the reading let go of, `letGo` — an object store's body is a connection); a compressed one from its start
   through `inflated` and `sliced`, which throws the moment the bytes pass `length` (`inflated`), where they end short
@@ -128,7 +128,7 @@ sweep')` first (ALX_ERR_CLOSED, ALX_ERR_READ_ONLY on a follower), then `blobs.li
   says — and only as far as it says (`inflate(stored, encoding, limit)`, `sliced` for a stream) — so a node without the
   option reads what a node with it wrote, and a register cannot make a node inflate past its own word. Bytes in hand
   go through the same transforms as a stream of one chunk (`wholeOf`): there is one way to compress.
-- **A link is a signature for a reader, and three things about it are not the register's to decide.** `url(id, name, {
+- **A link is a signature for a reader, and three things about it are not the register's to decide.** `url(sid, name, {
 expires })` answers `{ url, expires, public }` and moves no byte: signed HERE where the engine's own store signs
   and holds the blob — the seam's `blobStore()?.presign`, past the read-only wrapper, so a follower signs as its
   writer does; `check` first, a URL to nothing is no link — else by a host this node dials
@@ -163,7 +163,7 @@ expires })` answers `{ url, expires, public }` and moves no byte: signed HERE wh
   that unit ALONE — never the node's own calls — which is why the node's rule is the plugin's option, and a host
   reaches it through the plugin's own seam (`db.attachments[SOURCE]`: `{ rule, shown }`, beside `hold` and a dump's
   `read` and `take` by digest — `publishingOf` in src/sync/blobs/host.js, null without the plugin; the core lends nothing for it). A rule is asked with the record
-  (`seam.load(id)`, read only where a rule is), `node` null for the node's own call. In a follower tab a rule of the
+  (`seam.load(sid)`, read only where a rule is), `node` null for the node's own call. In a follower tab a rule of the
   call is a function, which crosses no channel: refused there (src/shared/shared.js `#leaders`), never dropped — the
   leader's rule decides. The copy is laid in four places and they must stay four: at a local put or `publish()`
   (`#lay`: awaited, its failure `attachments.publish.failed` and never the write's — the register landed); by a host

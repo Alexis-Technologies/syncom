@@ -17,7 +17,7 @@
 // was delivered. `run({ drop: true })` takes the kv entry and the row too —
 // a late op then makes a new record, and a peer that never saw the deletion
 // keeps its copy: documented, not the default. Folds and drops go `BATCH`
-// ids a turn of the queue. `runEach` runs a sweep on a timer, stopped with
+// sids a turn of the queue. `runEach` runs a sweep on a timer, stopped with
 // the database. `leader` — what `openShared()` answers, duck-typed (`db`,
 // `isLeader()`, `live()`) — sweeps the leading instance alone: `run()`
 // sweeps nothing where this instance follows, and the timer runs while it
@@ -51,7 +51,7 @@ const isLeader = (value) =>
   typeof value.live === 'function' &&
   typeof value.isLeader === 'function';
 
-// The delete op of `id` this node made, among the retained entries: the newest, or null (a peer's, or dropped).
+// The delete op of `sid` this node made, among the retained entries: the newest, or null (a peer's, or dropped).
 const ownDelete = (entries, nodeId) => {
   let found = null;
   for (let i = 0; i < entries.length; i++) {
@@ -102,9 +102,9 @@ const cleanup = (
   // this node's own folds (nothing is lost) and, under `awaitSync`, is never
   // dropped — a node that only hosts cannot prove its compacted delete
   // reached anyone, and a drop is the one irreversible outcome.
-  const acknowledged = (target, id, row, forDrop) => {
+  const acknowledged = (target, sid, row, forDrop) => {
     const seam = target[SOURCE];
-    const op = ownDelete(seam.entriesOf(id), target.nodeId);
+    const op = ownDelete(seam.entriesOf(sid), target.nodeId);
     if (op === null) return row.deleted[1] !== target.nodeId || !forDrop;
     const key = opKey(op);
     const nodes = seam.nodes();
@@ -122,7 +122,7 @@ const cleanup = (
     const seam = target[SOURCE];
     const counts = { folded: 0, dropped: 0, skipped: 0 };
     const horizon = now() - minimumDeletedTime;
-    const ids = seam.all().slice();
+    const sids = seam.all().slice();
     let folding = [];
     let dropping = [];
     const flush = async () => {
@@ -139,21 +139,21 @@ const cleanup = (
         dropping = [];
       }
     };
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
-      const row = seam.row(id);
+    for (let i = 0; i < sids.length; i++) {
+      const sid = sids[i];
+      const row = seam.row(sid);
       if (row === null || !row.gone) continue;
-      if (seam.folded(id)) {
+      if (seam.folded(sid)) {
         if (!drop) continue;
-        if (!awaitSync || acknowledged(target, id, row, true)) dropping.push(id);
+        if (!awaitSync || acknowledged(target, sid, row, true)) dropping.push(sid);
         else counts.skipped++;
       } else if (
         row.deleted === undefined ||
         row.deleted[0] > horizon ||
-        (awaitSync && !acknowledged(target, id, row, false))
+        (awaitSync && !acknowledged(target, sid, row, false))
       ) {
         counts.skipped++;
-      } else folding.push(id);
+      } else folding.push(sid);
       if (folding.length + dropping.length >= BATCH) await flush();
     }
     await flush();

@@ -134,7 +134,7 @@ describe('a direct transfer (browser)', () => {
     // A probe that asks for a URL, one PUT of the whole to it, and the word that it went: no byte over the link.
     assert.deepStrictEqual(
       calls.filter((name) => name.includes('digest')),
-      ['digest,direct,id,name,size', 'digest,done,id,name,size'],
+      ['digest,direct,name,sid,size', 'digest,done,name,sid,size'],
     );
     assert.deepStrictEqual(
       signing.requests.map((request) => [request.method, request.status, request.headers['content-length']]),

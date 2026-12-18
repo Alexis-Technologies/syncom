@@ -77,10 +77,10 @@ export interface ProseMirrorBinding {
   stop(): void;
 }
 
-/** Binds a ProseMirror editor to text field `path` of record `id`. */
+/** Binds a ProseMirror editor to text field `path` of record `sid`. */
 export declare function createProseMirror(
   storage: Database & TextMethods,
-  id: string,
+  sid: string,
   path: string,
   pm: ProseMirrorModules,
   options?: ProseMirrorOptions,

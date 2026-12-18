@@ -83,7 +83,7 @@ value: null, headers: { hole: '1' } }`, `shared.hole` warned — which the hub t
   JSON prefix `["<p>",` by `$regex`, then `$project` without `fullDocument.t` — under `fullDocument:
 'updateLookup'`, because every put is an upsert and an update event carries no document otherwise. Every
   record and log document carries `w`, the writer's token — one per `open(path)`, so two handles of one engine
-  tell each other apart — and what carries its own is dropped. A deletion carries no document, so the ids this
+  tell each other apart — and what carries its own is dropped. A deletion carries no document, so the sids this
   instance removed are remembered (`deleted`, once the write landed, only while a subscription is live) and
   dropped once. One message per document, never per set: a follower re-reads what it hears. The stream's
   `error`, `close` and `end` are listened to (an unheard `error` would crash the process): the listener hears

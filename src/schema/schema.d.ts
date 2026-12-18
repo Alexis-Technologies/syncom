@@ -1,6 +1,6 @@
 // The schema as a plugin (@alexify/syncom/schema): `createDatabase({ plugins: [schema],
 // schema, validator })` reads the entity definitions once — validators,
-// id fields, indexes, search fields, migrations, the lens — and the core
+// sid fields, indexes, search fields, migrations, the lens — and the core
 // applies them: collections on the storage, validation on the write path,
 // `schemaInfo`, `migrate()`, `check()`. The option types are the core's
 // (index.d.ts) and are re-exported here; without the plugin `createDatabase({ schema })`

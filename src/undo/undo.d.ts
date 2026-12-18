@@ -17,8 +17,8 @@ export interface UndoOptions {
   actor?: string;
   /** Keep to commits whose `source` (a transaction's, a Record's save) is one of these. */
   trackedSources?: Iterable<unknown>;
-  /** Keep to these records — ids, or a predicate on the id. */
-  records?: Iterable<string> | ((id: string) => boolean);
+  /** Keep to these records — sids, or a predicate on the sid. */
+  records?: Iterable<string> | ((sid: string) => boolean);
   /** Keep to these fields and what hangs under them; a whole-record change is then not tracked. */
   paths?: readonly string[];
   /** The `push` listener. */

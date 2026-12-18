@@ -1,6 +1,6 @@
 'use strict';
 
-// The observers of records (`storage.observe(id, path?, listener)`): per
+// The observers of records (`storage.observe(sid, path?, listener)`): per
 // record, what to call with its changes of a turn. One `transaction`
 // listener of the storage's own feeds them all, attached at the first
 // observer — the event is built only while something listens, so observers
@@ -29,7 +29,7 @@ const touching = (list, path) => {
 class Observers {
   #emitter;
   #logger;
-  #byId = new Map();
+  #bySid = new Map();
   #feeding = null;
 
   // `emitter` raises the `transaction` events; `logger()` is asked when a listener fails.
@@ -41,15 +41,15 @@ class Observers {
   /** Listeners registered, over every record. */
   get count() {
     let count = 0;
-    for (const set of this.#byId.values()) count += set.size;
+    for (const set of this.#bySid.values()) count += set.size;
     return count;
   }
 
-  /** Watches record `id` (`path` null: the whole record); returns the function that stops watching. */
-  add(id, path, listener) {
+  /** Watches record `sid` (`path` null: the whole record); returns the function that stops watching. */
+  add(sid, path, listener) {
     const watch = { path, listener };
-    let set = this.#byId.get(id);
-    if (set === undefined) this.#byId.set(id, (set = new Set()));
+    let set = this.#bySid.get(sid);
+    if (set === undefined) this.#bySid.set(sid, (set = new Set()));
     set.add(watch);
     if (this.#feeding === null) {
       this.#feeding = (event) => this.#feed(event);
@@ -57,39 +57,39 @@ class Observers {
     }
     return () => {
       set.delete(watch);
-      if (set.size === 0 && this.#byId.get(id) === set) this.#byId.delete(id);
+      if (set.size === 0 && this.#bySid.get(sid) === set) this.#bySid.delete(sid);
     };
   }
 
   // A turn's changes handed to the observers of the records they are of.
   #feed(event) {
-    const byId = new Map();
+    const bySid = new Map();
     for (const change of event.changes) {
-      if (!this.#byId.has(change.id)) continue;
-      let list = byId.get(change.id);
-      if (list === undefined) byId.set(change.id, (list = []));
+      if (!this.#bySid.has(change.sid)) continue;
+      let list = bySid.get(change.sid);
+      if (list === undefined) bySid.set(change.sid, (list = []));
       list.push(change);
     }
-    for (const entry of byId) {
-      const id = entry[0];
+    for (const entry of bySid) {
+      const sid = entry[0];
       const list = entry[1];
       // A copy: a listener may observe or let go, which changes the set walked.
-      const watches = [...this.#byId.get(id)];
+      const watches = [...this.#bySid.get(sid)];
       for (const { path, listener } of watches) {
         const mine = path === null ? list : touching(list, path);
         if (mine.length === 0) continue;
         try {
           const out = listener(mine, event);
-          if (out && typeof out.then === 'function') out.catch((error) => this.#warn(id, error));
+          if (out && typeof out.then === 'function') out.catch((error) => this.#warn(sid, error));
         } catch (error) {
-          this.#warn(id, error);
+          this.#warn(sid, error);
         }
       }
     }
   }
 
-  #warn(id, error) {
-    this.#logger().warn({ event: 'listener.error', name: 'observe', id, err: error });
+  #warn(sid, error) {
+    this.#logger().warn({ event: 'listener.error', name: 'observe', sid, err: error });
   }
 }
 

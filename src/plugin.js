@@ -25,7 +25,7 @@
 //                                             (src/lazy.js) — a list's, a copy of the whole; optional
 //       coalesce(a, b)                      → the value of one op that does what op `a` then op `b` of its
 //                                             stream do — `a`'s stamp and header kept — or null; optional
-//       resolve(core, id, type, payload, current)
+//       resolve(core, sid, type, payload, current)
 //                                           → the op's value, inside the queue (null: nothing to write)
 //       diff(field, kind, from, to, context)
 //                                           → the patches from one reading to another (`context.from`/`.to`:
@@ -41,7 +41,7 @@
 //                                             is (src/entries.js); null to keep the block whole; optional
 //       values(entry, field)                → what the field holds beside its reading (a text's embed
 //                                             markers by index), for the commit event; optional
-//       methods                             → { name: (core, id, …args) }, the storage's methods
+//       methods                             → { name: (core, sid, …args) }, the storage's methods
 //       hints                               → { kind: 'a text; use …' }, for ALX_ERR_FIELD_KIND
 //     A block is immutable once it is in an entry and carries `ts`, the
 //     newest stamp it holds — what latestClock and isAlive read without

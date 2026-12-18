@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A live demo: three real syncom databases in this page — a server holding the tasks of two teams, and a laptop
 // and a phone that dial it, each granted one team's scope — over @alexify/syncom/testing's in-process link with a
-// latency you can see. A record's scope is `sync.scope(id, data)` (here its `team`; none is the global scope), a
+// latency you can see. A record's scope is `sync.scope(sid, data)` (here its `team`; none is the global scope), a
 // dialer asks for its scopes in `addNode({ scopes })`, and the host's `authorize(context, hello)` decides what each
 // node may claim. The reader adds tasks on the server and sees each dialer receive only its own team's and
 // everyone's; adds one of the other team on a dialer and sees it stay there, never sent; pushes it anyway, as a
@@ -57,7 +57,7 @@ const teams = reactive<Record<Name, Team>>({ laptop: 'design', server: 'design',
 // What each dialer asks for (its registry entry), and what the host granted at hello, less what it took back.
 const asks = reactive<Record<Dialer, string[]>>({ laptop: [], phone: [] });
 const granted = reactive<Record<Dialer, string[] | null>>({ laptop: null, phone: null });
-// The ops a dialer wrote outside its scopes, by record id — what "push anyway" sends — and the ones refused.
+// The ops a dialer wrote outside its scopes, by record sid — what "push anyway" sends — and the ones refused.
 const outside = reactive<Record<Dialer, Record<string, boolean>>>({ laptop: {}, phone: {} });
 const refused = reactive<Record<Dialer, Record<string, boolean>>>({ laptop: {}, phone: {} });
 const packets = ref<Packet[]>([]);
@@ -211,8 +211,8 @@ const start = async () => {
         // A dialer's own write outside what it asks for stays here: kept, so it can be pushed anyway.
         const own = name === 'server' ? null : (db(name).sync.listNodes()[0]?.scopes ?? []);
         if (!via && own !== null && op.scope && !own.includes(op.scope)) {
-          ops[name as Dialer].set(op.id, op);
-          outside[name as Dialer][op.id] = true;
+          ops[name as Dialer].set(op.sid, op);
+          outside[name as Dialer][op.sid] = true;
           note(name, 'out of scope: kept here, not sent', 'you');
         }
         void refresh(name);

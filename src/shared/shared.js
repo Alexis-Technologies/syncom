@@ -69,7 +69,7 @@ const MUTATORS = Object.freeze([
   'restore',
   'compact',
 ]);
-// What a recorded transaction may call: the writers a transaction's api has, `insert` excepted (its id is minted
+// What a recorded transaction may call: the writers a transaction's api has, `insert` excepted (its sid is minted
 // where it runs, which a follower's function never learns in time).
 const TX_WRITERS = Object.freeze([
   'set',
@@ -94,7 +94,7 @@ const TX_WRITERS = Object.freeze([
   'treeMove',
   'treeRemove',
 ]);
-// The core's option of createState's first write (`update(id, delta, { [CREATE]: true })`, src/symbols.js — the
+// The core's option of createState's first write (`update(sid, delta, { [CREATE]: true })`, src/symbols.js — the
 // registry's symbol, so nothing of the core is required here). A symbol crosses no wire: a recorded `update` carrying
 // it goes as `[name, args, { create: true }]`, the flag beside the args where a follower's own options never reach.
 const CREATE = Symbol.for('syncom.create');
@@ -103,7 +103,7 @@ const CREATE = Symbol.for('syncom.create');
 const READERS = Object.freeze(['get', 'has', 'hasRecord', 'list', 'getCachedData']);
 // A collection's writers a follower forwards (`collection` procedure: `[name, method, args]`) — the list of
 // src/collection.js COLLECTION_WRITERS, kept here so nothing of the core is bundled; `insert`, `upsert` and
-// `insertIfAbsent` answer the id (a Document does not cross a wire), a bulk its verdicts with the errors described.
+// `insertIfAbsent` answer the sid (a Document does not cross a wire), a bulk its verdicts with the errors described.
 const COLLECTION_WRITERS = Object.freeze([
   'insert',
   'upsert',
@@ -116,10 +116,10 @@ const COLLECTION_WRITERS = Object.freeze([
   'bulkUpsert',
   'bulkRemove',
 ]);
-const ANSWER_ID = new Set(['insert', 'upsert', 'insertIfAbsent']);
+const ANSWER_SID = new Set(['insert', 'upsert', 'insertIfAbsent']);
 const BULK = new Set(['bulkInsert', 'bulkUpsert', 'bulkRemove']);
 // The collection's readers a SharedCollection answers from the current instance's collection.
-const COLLECTION_READERS = Object.freeze(['get', 'select', 'count', 'findByIds', 'distinct', 'countBy', 'document']);
+const COLLECTION_READERS = Object.freeze(['get', 'select', 'count', 'findBySids', 'distinct', 'countBy', 'document']);
 const LOCAL_WRITERS = new Set(['set', 'delete']);
 // Every procedure `serve()` mounts: the writers, the recorded transaction and the three beside them.
 const PROCEDURES = Object.freeze(MUTATORS.concat(['transact', 'collection', 'local', 'fetchBlob', 'attachment']));
@@ -178,7 +178,7 @@ const collectionWrite = async (db, params) => {
   if (collection === undefined) throw noCollection(name);
   if (!COLLECTION_WRITERS.includes(method)) throw new ArgumentError(`collection: ${String(method)} is not a writer`);
   const out = await Reflect.apply(collection[method], collection, Array.isArray(args) ? args : []);
-  if (ANSWER_ID.has(method)) return out.id;
+  if (ANSWER_SID.has(method)) return out.sid;
   if (BULK.has(method)) {
     const refused = [];
     for (let i = 0; i < out.error.length; i++) refused.push({ ...out.error[i], error: describe(out.error[i].error) });
@@ -200,12 +200,12 @@ const localWrite = (db, params) => {
 };
 const fetchBlob = async (db, params) => {
   const digest = params[0];
-  const id = params[1];
+  const sid = params[1];
   const name = params[2];
-  const { size } = await db.sync.fetchBlob(digest, { id, name });
+  const { size } = await db.sync.fetchBlob(digest, { sid, name });
   return { length: size };
 };
-// What of an attachment is the leader's to do: `[method, id, name, options]` — a URL to it (signed where the
+// What of an attachment is the leader's to do: `[method, sid, name, options]` — a URL to it (signed where the
 // leader's store signs or publishes, or by a host it dials), and the mark that makes it public or takes that back.
 const ATTACHMENT_CALLS = new Set(['url', 'publish', 'unpublish']);
 const attachment = (db, params) => {
@@ -241,17 +241,17 @@ const stopOf = async (stop, logger) => {
 const openShared = (options) => new Shared(options)[START]();
 
 class SharedDocument extends Emitter {
-  #id;
+  #sid;
   #doc = null;
   #error = null;
   #ready;
   #off;
-  constructor(shared, id, logger) {
+  constructor(shared, sid, logger) {
     super();
-    this.#id = id;
+    this.#sid = sid;
     let isFirst = true;
     this.#off = shared.live((db) => {
-      const bound = db.document(id).then((doc) => {
+      const bound = db.document(sid).then((doc) => {
         this.#doc = doc;
         this.#error = null;
         const listener = (data, delta) => notify(this, logger(), 'update', data, delta);
@@ -260,7 +260,7 @@ class SharedDocument extends Emitter {
           doc
             .data()
             .then((data) => notify(this, logger(), 'update', data, null))
-            .catch((error) => logger().warn({ event: 'tabs.rebind.failed', id, err: error }));
+            .catch((error) => logger().warn({ event: 'tabs.rebind.failed', sid, err: error }));
         }
         isFirst = false;
         return () => doc.off('update', listener);
@@ -271,13 +271,13 @@ class SharedDocument extends Emitter {
       return bound;
     });
   }
-  get id() {
-    return this.#id;
+  get sid() {
+    return this.#sid;
   }
   /** The record as the current instance reads it; what the bind threw where it failed. */
   async data() {
     await this.#ready;
-    if (this.#doc === null) throw this.#error ?? new ArgumentError(`document(${this.#id}): not bound`);
+    if (this.#doc === null) throw this.#error ?? new ArgumentError(`document(${this.#sid}): not bound`);
     return this.#doc.data();
   }
   /** The instance's Document behind this one (null until the first is read). */
@@ -291,7 +291,7 @@ class SharedDocument extends Emitter {
 
 // A collection of the shared database: its readers the current instance's collection's (asked at every call, so a
 // failover changes nothing), its writers the leader's — run here where this instance leads, forwarded else — and
-// answered the same on both roles: `insert`/`upsert`/`insertIfAbsent` the id, a bulk its verdicts with the errors
+// answered the same on both roles: `insert`/`upsert`/`insertIfAbsent` the sid, a bulk its verdicts with the errors
 // made again. `modify()` and `remove()` are the leader's alone: a function does not cross, a write by query is a
 // read-modify-write the leader makes — ALX_ERR_NOT_LEADER on a follower, with the hint.
 class SharedCollection {
@@ -315,16 +315,16 @@ class SharedCollection {
     return BULK.has(method) ? revived(answer) : answer;
   }
   /** `fn` over the record, inside the leader's queue: the leader's; on a follower ALX_ERR_NOT_LEADER — `update()` the fields instead. */
-  modify(id, fn, options) {
+  modify(sid, fn, options) {
     if (!this.#shared.leader) {
       return Promise.reject(notLeader(this.#shared.path, 'modify()', 'read the record and update() its fields'));
     }
-    return this.collection.modify(id, fn, options);
+    return this.collection.modify(sid, fn, options);
   }
   /** Every record of the collection removed: the leader's; on a follower ALX_ERR_NOT_LEADER. */
   remove(options) {
     if (!this.#shared.leader) {
-      return Promise.reject(notLeader(this.#shared.path, 'a write by query', 'delete() the ids on the leader'));
+      return Promise.reject(notLeader(this.#shared.path, 'a write by query', 'delete() the sids on the leader'));
     }
     return this.collection.remove(options);
   }
@@ -357,68 +357,68 @@ class SharedAttachments {
   get #attachments() {
     return this.#shared.db.attachments;
   }
-  async put(id, name, bytes, options = {}) {
+  async put(sid, name, bytes, options = {}) {
     const shared = this.#shared;
-    if (shared.leader) return shared.db.attachments.put(id, name, bytes, options);
+    if (shared.leader) return shared.db.attachments.put(sid, name, bytes, options);
     // The bytes into the shared store through a raw handle — in pieces where they come in pieces, never over the
     // channel — and the register forwarded.
     const blobs = await shared[RAW_BLOBS]();
     const { entry, field } = await this.#attachments.store(name, bytes, { ...options, blobs });
-    await shared[WRITE]('update', [id, { [field]: entry }]);
+    await shared[WRITE]('update', [sid, { [field]: entry }]);
     return entry;
   }
   // A read on a follower that lacks the bytes: the leader fetches them into the shared store, and they are read here.
-  async #read(how, id, name, options) {
+  async #read(how, sid, name, options) {
     const { fetch = true } = options;
     try {
-      return await this.#attachments[how](id, name, { ...options, fetch: false });
+      return await this.#attachments[how](sid, name, { ...options, fetch: false });
     } catch (error) {
       if (error?.code !== 'ALX_ERR_BLOB_NOT_FOUND' || fetch !== true || this.#shared.leader) throw error;
-      await this.#shared[CALL]('fetchBlob', [error.digest, id, name]);
-      return this.#attachments[how](id, name, { ...options, fetch: false });
+      await this.#shared[CALL]('fetchBlob', [error.digest, sid, name]);
+      return this.#attachments[how](sid, name, { ...options, fetch: false });
     }
   }
-  get(id, name, options = {}) {
-    if (this.#shared.leader) return this.#attachments.get(id, name, options);
-    return this.#read('get', id, name, options);
+  get(sid, name, options = {}) {
+    if (this.#shared.leader) return this.#attachments.get(sid, name, options);
+    return this.#read('get', sid, name, options);
   }
-  stream(id, name, options = {}) {
-    if (this.#shared.leader) return this.#attachments.stream(id, name, options);
-    return this.#read('stream', id, name, options);
+  stream(sid, name, options = {}) {
+    if (this.#shared.leader) return this.#attachments.stream(sid, name, options);
+    return this.#read('stream', sid, name, options);
   }
   // A URL is the leader's to get: a follower's database dials nobody. And the mark is a write, the leader's too.
   // What is public is decided where the copy is laid — by the LEADER's rule (`attachments({ isPublic })`): a rule
   // of the call is a function, which crosses no channel, so on a follower it is refused, never dropped on the way
   // (the leader would publish by its own rule, and the caller believe its own was asked).
-  #leaders(method, id, name, options) {
+  #leaders(method, sid, name, options) {
     if (typeof options?.isPublic === 'function' && !this.#shared.leader) {
       const message = `shared.attachments.${method}(): isPublic is the leader’s to decide — a function crosses no channel`;
       return Promise.reject(new ArgumentError(message));
     }
-    const params = options === undefined ? [method, id, name] : [method, id, name, options];
+    const params = options === undefined ? [method, sid, name] : [method, sid, name, options];
     return this.#shared[CALL]('attachment', params);
   }
-  url(id, name, options = {}) {
-    return this.#leaders('url', id, name, options);
+  url(sid, name, options = {}) {
+    return this.#leaders('url', sid, name, options);
   }
-  publish(id, name, options) {
-    return this.#leaders('publish', id, name, options);
+  publish(sid, name, options) {
+    return this.#leaders('publish', sid, name, options);
   }
-  unpublish(id, name) {
-    return this.#shared[CALL]('attachment', ['unpublish', id, name]);
+  unpublish(sid, name) {
+    return this.#shared[CALL]('attachment', ['unpublish', sid, name]);
   }
-  has(id, name) {
-    return this.#attachments.has(id, name);
+  has(sid, name) {
+    return this.#attachments.has(sid, name);
   }
-  list(id) {
-    return this.#attachments.list(id);
+  list(sid) {
+    return this.#attachments.list(sid);
   }
   /** The leader's sweep over the shared store; ALX_ERR_READ_ONLY on a follower (its puts in flight are not the leader's to see). */
   sweep(options) {
     return this.#attachments.sweep(options);
   }
-  async remove(id, name) {
-    await this.#shared[WRITE]('unset', [id, [this.#attachments.field(name)]]);
+  async remove(sid, name) {
+    await this.#shared[WRITE]('unset', [sid, [this.#attachments.field(name)]]);
   }
 }
 
@@ -823,7 +823,7 @@ class Shared extends Emitter {
 
   /**
    * The collection named: its readers the current instance's, its writers the leader's — `insert`, `upsert` and
-   * `insertIfAbsent` answer the id on both roles, a bulk its verdicts; `modify()` and `remove()` on a follower are
+   * `insertIfAbsent` answer the sid on both roles, a bulk its verdicts; `modify()` and `remove()` on a follower are
    * ALX_ERR_NOT_LEADER. A collection that is not there is a TypeError.
    */
   collection(name) {
@@ -884,9 +884,9 @@ class Shared extends Emitter {
     };
   }
   /** A Document that follows the instance: re-read once after a failover. */
-  document(id) {
+  document(sid) {
     this.#check();
-    return new SharedDocument(this, id, () => this.#logger());
+    return new SharedDocument(this, sid, () => this.#logger());
   }
   [READ](name, args) {
     const db = this.db;
@@ -1034,8 +1034,8 @@ class Shared extends Emitter {
   /**
    * On the leader, the database's own transaction. On a follower, a RECORDED one: `fn(tx)` runs here against a
    * recorder whose writers note the call and answer at once (`get`/`has` read this instance), and the batch is
-   * carried to the leader as one transaction — so `fn` never reads what it wrote, and `insert` is refused (its id
-   * would be the leader's); `set(id, data)` with an id of your own instead.
+   * carried to the leader as one transaction — so `fn` never reads what it wrote, and `insert` is refused (its sid
+   * would be the leader's); `set(sid, data)` with a sid of your own instead.
    */
   async transact(fn, options = {}) {
     if (typeof fn !== 'function') throw new ArgumentError('transact() takes a function');
@@ -1043,11 +1043,11 @@ class Shared extends Emitter {
     if (this.#isLeader) return this.#db.transact(fn, options);
     const ops = [];
     const tx = {
-      get: (id) => this.#db.get(id),
-      has: (id) => this.#db.has(id),
+      get: (sid) => this.#db.get(sid),
+      has: (sid) => this.#db.has(sid),
       insert: async () => {
         throw new ArgumentError(
-          "transact() on a follower cannot insert(): the id would be the leader's — set(id, data) instead",
+          "transact() on a follower cannot insert(): the sid would be the leader's — set(sid, data) instead",
         );
       },
     };

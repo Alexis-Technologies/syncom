@@ -54,7 +54,7 @@ await phone.sync.awaitInSync();
 await settle([server, phone]);
 assert.deepEqual(snapshots, [{ url: 'mem://server', records: 31 }]);
 assert.equal((await phone.Task.select({}).fetch()).length, 31);
-assert.deepEqual(await server.Task.get(offline.id), { title: 'Written in the drawer', done: false, $type: 'Task' });
+assert.deepEqual(await server.Task.get(offline.sid), { title: 'Written in the drawer', done: false, $type: 'Task' });
 
 // #region newcomer
 const tablet = await open('tablet'); // a new device: its first sync joins a snapshot

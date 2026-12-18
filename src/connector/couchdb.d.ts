@@ -20,7 +20,7 @@ export interface CouchdbHandlers<T = RecordData> {
   pull: Required<PullHandlers<T, string | number>>;
   push: PushHandlers<T>;
   /** The `_rev` this adapter last saw for a document, or undefined. */
-  revisionOf(id: string): string | undefined;
+  revisionOf(sid: string): string | undefined;
 }
 
 export function couchdb<T = RecordData>(options: CouchdbOptions): CouchdbHandlers<T>;

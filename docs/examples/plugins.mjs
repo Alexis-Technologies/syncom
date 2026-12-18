@@ -68,9 +68,9 @@ const archive = {
   name: 'archive',
   setup: () => ({}), // nothing to set up before the log opens
   methods: {
-    // Called as db.archive(id) or tx.archive(id): syncom passes its write core first
-    archive: async (core, id) => {
-      await core.commit('set', id, { data: { archived: true, archivedAt: Date.now() } });
+    // Called as db.archive(sid) or tx.archive(sid): syncom passes its write core first
+    archive: async (core, sid) => {
+      await core.commit('set', sid, { data: { archived: true, archivedAt: Date.now() } });
     },
   },
 };
@@ -94,17 +94,18 @@ const auditTrail = (write) => ({
   name: 'audit-trail',
   // Called once the database is open, with the database itself as `storage`
   open: ({ storage }) => {
-    storage.on('commit', ({ op }) => write({ id: op.id, type: op.type, at: op.ts }));
+    storage.on('commit', ({ op }) => write({ sid: op.sid, type: op.type, at: op.ts }));
   },
 });
 
 const trail = [];
 const audited = await createDatabase({ path: 'audited', plugins: [auditTrail((line) => trail.push(line))] });
 await audited.insert({ title: 'Watched' });
-console.log(trail); // [ { id: '…', type: 'write', at: … } ]
+console.log(trail); // [ { sid: '…', type: 'write', at: … } ]
 // #endregion own-open
 assert.equal(trail.length, 1);
 assert.equal(trail[0].type, 'write');
+assert.equal(trail[0].sid, (await audited.list())[0]);
 assert.equal(typeof trail[0].at, 'number');
 await audited.close();
 

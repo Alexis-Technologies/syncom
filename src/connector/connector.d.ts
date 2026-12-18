@@ -10,7 +10,7 @@ import type { Database, RecordData } from '../../index.js';
 
 /** A document as a backend hands it over: the record's data, or a deletion. */
 export interface ConnectorDocument<T = RecordData> {
-  id: string;
+  sid: string;
   data?: T | null;
   deleted?: boolean;
 }
@@ -31,13 +31,13 @@ export interface PullResult<T = RecordData, C = unknown> {
 
 /** What a push hands the backend: the record as this node reads it, and what the backend was last known to hold. */
 export interface PushRow<T = RecordData> {
-  id: string;
+  sid: string;
   data: T | null;
   deleted: boolean;
   /**
    * The backend's state as this node last knew it (null: it holds nothing) — what a compare-and-set backend checks
    * against. `undefined` is a probe — "tell me what you hold": the handler answers the row among the refused as the
-   * backend holds it (`{ id, data, deleted }`, a deletion for nothing) and writes nothing; the connector then pushes
+   * backend holds it (`{ sid, data, deleted }`, a deletion for nothing) and writes nothing; the connector then pushes
    * the row again with that state assumed, or lands a conflict.
    */
   assumed: T | null | undefined;
@@ -59,22 +59,22 @@ export interface PullHandlers<T = RecordData, C = unknown> {
   ) => (() => void) | void;
 }
 
-/** A row the backend refuses by name (an id it cannot carry, a body too large): parked until a turn of the record or `reSync()`. */
+/** A row the backend refuses by name (a sid it cannot carry, a body too large): parked until a turn of the record or `reSync()`. */
 export interface PushRefusal {
-  id: string;
+  sid: string;
   error: { code?: string; message?: string } | Error;
 }
 
-/** A row set aside: its record's id, and why — the `reason` its `refused` event told (its first 64 characters). */
+/** A row set aside: its record's sid, and why — the `reason` its `refused` event told (its first 64 characters). */
 export interface ParkedRow {
-  id: string;
+  sid: string;
   reason: string;
 }
 
 export interface PushHandlers<T = RecordData> {
   /**
-   * Rows to land on the backend; answers the ones it refused — each as the backend holds it (a conflict, `{ id,
-   * data, deleted }`), or `{ id, error }` for one refused by name.
+   * Rows to land on the backend; answers the ones it refused — each as the backend holds it (a conflict, `{ sid,
+   * data, deleted }`), or `{ sid, error }` for one refused by name.
    */
   handler: (
     rows: PushRow<T>[],
@@ -99,13 +99,13 @@ export interface ReplicateOptions<T = RecordData, C = unknown> {
   /** Documents asked for per pull, rows per push; default 100. */
   batchSize?: number;
   /** Reshape what comes in and what goes out. */
-  modifier?: { pull?: (data: T, id: string) => T; push?: (data: T, id: string) => T };
+  modifier?: { pull?: (data: T, sid: string) => T; push?: (data: T, sid: string) => T };
   /**
    * A row the backend refused: what the record should be — the backend's state wins without it. Answer the data
    * to keep, `null` to delete; anything else keeps the backend's state.
    */
   resolve?: (conflict: {
-    id: string;
+    sid: string;
     local: T | null;
     remote: T | null;
     deleted: boolean;
@@ -121,7 +121,7 @@ export interface ConnectorEvents {
   sent: (event: { rows: number }) => void;
   /** The backend refused a row: what this node held, what the backend holds, what the record was set to. */
   conflict: (event: {
-    id: string;
+    sid: string;
     local: RecordData | null;
     remote: RecordData | null;
     deleted: boolean;
@@ -135,7 +135,7 @@ export interface ConnectorEvents {
    * `'answer'` (neither a document nor an error), `'conflict'` (a backend refusing a row that assumed exactly what
    * it holds, twice), or the code of a resolution the engine refused. A row told on push is parked.
    */
-  refused: (event: { direction: 'pull' | 'push'; id: string; reason: string; cause?: unknown }) => void;
+  refused: (event: { direction: 'pull' | 'push'; sid: string; reason: string; cause?: unknown }) => void;
   /**
    * A handler, or the landing of what it answered, failed (`ALX_ERR_REPLICATION_FAILED`, `direction` `'pull'` or `'push'`);
    * tried again after `retryIn` ms — `retryTime` doubled per failure in a row up to `maxRetryTime`, with jitter.

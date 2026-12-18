@@ -354,7 +354,7 @@ trust it decides by a rule of its own, given to the plugin:
 
 <<< @/examples/attachments-s3-public.mjs#device
 
-The rule gets the record's id, the attachment's name, its entry, the record's data and the id of the node that
+The rule gets the record's sid, the attachment's name, its entry, the record's data and the id of the node that
 asks (`null` when the server's own code asks), and only `true` publishes. It is the node's rule: the server's own
 `put()`, `publish()`, `url()` and `sweep()` go by it, and so does every [unit](./replication-server) that names no
 rule of its own. A rule that throws publishes nothing, and the server logs `attachments.public.failed`.

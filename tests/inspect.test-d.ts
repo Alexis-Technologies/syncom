@@ -5,6 +5,7 @@ import type { Inspection, IndexSuggestion } from '../src/inspect/inspect.js';
 
 declare const storage: Database;
 expectType<Promise<Inspection>>(inspect(storage, 'id'));
+expectType<string>((await inspect(storage, 'id')).sid);
 const advisor = indexAdvisor(storage);
 expectType<IndexSuggestion[]>(advisor.suggest());
 expectType<void>(advisor.stop());

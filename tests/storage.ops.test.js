@@ -21,7 +21,14 @@ const openTemp = async (t, options = {}) => {
   return { dir, storage };
 };
 
-const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
+const remoteOp = (origin, seq, type, id, extra = {}) => ({
+  origin,
+  seq,
+  ts: Date.now() + seq,
+  type,
+  sid: id,
+  ...extra,
+});
 
 describe('Storage replication model', () => {
   it('should make every local write an op with this node as origin', async (t2) => {
@@ -43,7 +50,7 @@ describe('Storage replication model', () => {
         ['delete', 4],
       ],
     );
-    assert.ok(ops.every(({ op, via }) => op.origin === storage.nodeId && op.id === id && via === null));
+    assert.ok(ops.every(({ op, via }) => op.origin === storage.nodeId && op.sid === id && via === null));
     assert.deepStrictEqual(ops[1].op.data, { title: 'Final' });
     assert.deepStrictEqual(storage.vector, { [storage.nodeId]: 4 });
     assert.strictEqual(storage.log.length, 4);
@@ -316,7 +323,7 @@ describe('Storage replication model', () => {
     await assert.rejects(() => storage.updateText(id, 'items', 'x'), /list; use splice\(\), push/);
     await assert.rejects(() => storage.updateText(id, 7, 'x'), INVALID_ARGUMENT);
     await assert.rejects(() => storage.updateText(id, 'body', 5), INVALID_ARGUMENT);
-    await assert.rejects(() => storage.updateText('bad id!', 'body', 'x'), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => storage.updateText('bad id!', 'body', 'x'), { code: 'ALX_ERR_INVALID_SID' });
     // Through a live Record; a reset frees the field as for any kind.
     const record = await storage.document(id);
     assert.strictEqual(await record.updateText('body', 'hello'), 1);
@@ -519,7 +526,7 @@ describe('Storage replication model', () => {
     assert.strictEqual((await storage.get(id)).body, `${E}he${E}llo world`);
     await assert.rejects(() => storage.joinBlock(id, 'body', 1), {
       code: 'ALX_ERR_NOT_FOUND',
-      id,
+      sid: id,
       field: 'body',
       index: 1,
     });
@@ -671,14 +678,14 @@ describe('Storage replication model', () => {
     await assert.rejects(() => storage.treeMove(id, 'outline', 'a', 'c1'), {
       name: 'SyncomError',
       code: 'ALX_ERR_CYCLE',
-      id,
+      sid: id,
       field: 'outline',
       node: 'a',
       parent: 'c1',
     });
     await assert.rejects(() => storage.treeMove(id, 'outline', 'a', 'root', { after: 'nope' }), {
       code: 'ALX_ERR_NOT_FOUND',
-      id,
+      sid: id,
       field: 'outline',
       node: 'nope',
     });
@@ -855,7 +862,7 @@ describe('Storage replication model', () => {
     // write brings a deleted record back), a plugin's kind included.
     await storage.delete(gone);
     await assert.rejects(() => storage.update(gone, { n: 4 }), { code: 'ALX_ERR_NOT_FOUND', message: /not found/ });
-    await assert.rejects(() => storage.inc(gone, 'hits', 1), { code: 'ALX_ERR_NOT_FOUND', id: gone });
+    await assert.rejects(() => storage.inc(gone, 'hits', 1), { code: 'ALX_ERR_NOT_FOUND', sid: gone });
     await assert.rejects(() => storage.add(gone, 'tags', ['a']), { code: 'ALX_ERR_NOT_FOUND' });
     await assert.rejects(() => storage.remove(gone, 'tags', ['a']), { code: 'ALX_ERR_NOT_FOUND' });
     await assert.rejects(() => storage.unset(gone, 'n'), { code: 'ALX_ERR_NOT_FOUND' });
@@ -896,7 +903,7 @@ describe('Storage replication model', () => {
     const again = await storage.applyRemote([
       written,
       remoteOp('peer', 3, 'set', 'r1', { data: { b: 1 } }),
-      { origin: storage.nodeId, seq: 1, ts: 1, type: 'write', id: 'x', data: {} },
+      { origin: storage.nodeId, seq: 1, ts: 1, type: 'write', sid: 'x', data: {} },
       'garbage',
     ]);
     assert.deepStrictEqual(again, {
@@ -1018,10 +1025,10 @@ describe('Storage replication model', () => {
     assert.strictEqual(ops[0].scope, undefined);
     assert.strictEqual(ops[1].scope, 'Doc');
     const docs = await storage.snapshot({ scopes: ['Doc'] });
-    assert.deepStrictEqual(docs.records.map((r) => r.id).sort(), [global, doc].sort());
+    assert.deepStrictEqual(docs.records.map((r) => r.sid).sort(), [global, doc].sort());
     const other = await storage.snapshot({ scopes: ['Other'] });
     assert.deepStrictEqual(
-      other.records.map((r) => r.id),
+      other.records.map((r) => r.sid),
       [global],
     );
   });
@@ -1087,7 +1094,7 @@ describe('Storage replication model', () => {
     await first.applyRemote([remoteOp('peer', 1, 'write', 'r', { data: { p: 1 } })]);
     const { nodeId } = first;
     assert.ok(
-      first.log.tail().some((entry) => entry.op.id === 'lost'),
+      first.log.tail().some((entry) => entry.op.sid === 'lost'),
       'a batch whose record write failed is never sealed, whatever lands after it',
     );
     await first.close();
@@ -1139,14 +1146,14 @@ describe('Storage replication model', () => {
     });
     assert.strictEqual(errors.length, 1);
     assert.strictEqual(errors[0].code, 'ALX_ERR_OP_UNREADABLE');
-    assert.strictEqual(errors[0].op.id, bad);
+    assert.strictEqual(errors[0].op.sid, bad);
     assert.ok(errors[0].cause instanceof Error);
     assert.deepStrictEqual(await storage.get('fine'), { n: 3 });
     assert.strictEqual(storage.vector.peer, 2, 'the stream went on');
-    const logged = storage.log.since(undefined).find((entry) => entry.op.origin === 'peer' && entry.op.id === bad);
+    const logged = storage.log.since(undefined).find((entry) => entry.op.origin === 'peer' && entry.op.sid === bad);
     assert.strictEqual(logged.skipped, true, 'logged and flagged, so a replay leaves it alone too');
     // The torn file is evidence, reported with a code, never a bare SyntaxError.
-    await assert.rejects(() => storage.get(bad), { code: 'ALX_ERR_INTEGRITY', id: bad });
+    await assert.rejects(() => storage.get(bad), { code: 'ALX_ERR_INTEGRITY', sid: bad });
   });
 
   it('should rank a local write above a snapshot joined from a peer whose clock is ahead', async (t2) => {
@@ -1154,9 +1161,9 @@ describe('Storage replication model', () => {
     const ahead = Date.now() + 3_600_000;
     const meta = (clock, extra = {}) => ({ clock, base: null, deleted: null, counters: {}, ...extra });
     await storage.mergeSnapshot([
-      { id: 'reg', data: { title: 'remote' }, meta: meta({ title: [ahead, 'peer'] }) },
-      { id: 'reset', data: { n: 1 }, meta: meta({ n: [ahead, 'peer'] }, { base: [ahead, 'peer'] }) },
-      { id: 'gone', data: {}, meta: meta({}, { base: [ahead, 'peer'], deleted: [ahead, 'peer'] }) },
+      { sid: 'reg', data: { title: 'remote' }, meta: meta({ title: [ahead, 'peer'] }) },
+      { sid: 'reset', data: { n: 1 }, meta: meta({ n: [ahead, 'peer'] }, { base: [ahead, 'peer'] }) },
+      { sid: 'gone', data: {}, meta: meta({}, { base: [ahead, 'peer'], deleted: [ahead, 'peer'] }) },
     ]);
     const ops = [];
     storage.on('change', (op) => ops.push(op));
@@ -1169,7 +1176,7 @@ describe('Storage replication model', () => {
     assert.deepStrictEqual(await storage.get('gone'), { hits: 1 }, 'a write lands above a joined tombstone');
     // Joining the same, now older, snapshot again is still a no-op.
     const before = ops.length;
-    await storage.mergeSnapshot([{ id: 'reg', data: { title: 'remote' }, meta: meta({ title: [ahead, 'peer'] }) }]);
+    await storage.mergeSnapshot([{ sid: 'reg', data: { title: 'remote' }, meta: meta({ title: [ahead, 'peer'] }) }]);
     assert.strictEqual(ops.length, before);
     assert.deepStrictEqual(await storage.get('reg'), { title: 'local' });
   });
@@ -1181,7 +1188,7 @@ describe('Storage replication model', () => {
     // rollAfter 1 seals every append: the reopen has no tail to replay from.
     const options = { path: dir, logger: false, sync: { log: { rollAfter: 1 } } };
     const first = await syncom.createDatabase(options);
-    await first.applyRemote([{ origin: 'peer', seq: 1, ts: ahead, type: 'write', id: 'r', data: { n: 1 } }]);
+    await first.applyRemote([{ origin: 'peer', seq: 1, ts: ahead, type: 'write', sid: 'r', data: { n: 1 } }]);
     await first.close();
 
     const second = await syncom.createDatabase(options);
@@ -1292,7 +1299,7 @@ describe('Storage: contained events', () => {
     const id = await storage.insert({ n: 0 });
     let echoed = null;
     storage.once('change', (op) => {
-      echoed = storage.update(op.id, { echoed: true });
+      echoed = storage.update(op.sid, { echoed: true });
     });
     await storage.update(id, { n: 1 });
     await echoed;
@@ -1335,8 +1342,8 @@ describe("Storage: what a peer's op must look like", () => {
       { ...ok, seq: 2, origin: 'peer@scope' },
       { ...ok, seq: 2, origin: '' },
       { ...ok, seq: 2, scope: 'a@b' },
-      { ...ok, seq: 2, id: '../evil' },
-      { ...ok, seq: 2, id: 'a/b' },
+      { ...ok, seq: 2, sid: '../evil' },
+      { ...ok, seq: 2, sid: 'a/b' },
       { ...ok, seq: 2, v: 0 },
       { ...ok, seq: 0 },
       { ...ok, seq: 2.5 },
@@ -1409,8 +1416,8 @@ describe("Storage: what a peer's op must look like", () => {
     const meta = { clock: { g: [far, 'peer'] }, base: null, deleted: null, counters: {} };
     const fine = { ...meta, clock: { g: [near, 'peer'] } };
     await storage.mergeSnapshot([
-      { id: 'skewed', data: { g: 1 }, meta },
-      { id: 'fine', data: { g: 1 }, meta: fine },
+      { sid: 'skewed', data: { g: 1 }, meta },
+      { sid: 'fine', data: { g: 1 }, meta: fine },
     ]);
     assert.strictEqual(await storage.get('skewed'), null);
     assert.deepStrictEqual(await storage.get('fine'), { g: 1 });
@@ -1451,7 +1458,7 @@ describe("Storage: what a peer's op must look like", () => {
     for (const op of ops) assert.ok(op.ts <= horizon, `${op.type} stamped ${op.ts - Date.now()} ms ahead`);
     const ignored = warnings.filter((entry) => entry.event === 'clock.skew.ignored');
     assert.strictEqual(ignored.length, 1);
-    assert.deepStrictEqual([ignored[0].id, ignored[0].ts], ['shared', far]);
+    assert.deepStrictEqual([ignored[0].sid, ignored[0].ts], ['shared', far]);
     assert.deepStrictEqual(await storage.get('shared'), { title: 'theirs', tags: ['x'] });
   });
 
@@ -1478,8 +1485,8 @@ describe("Storage: what a peer's op must look like", () => {
     const { storage } = await openTemp(t2);
     const meta = { clock: { a: [1, 'peer'] }, base: null, deleted: null, counters: {} };
     await storage.mergeSnapshot([
-      { id: '../evil', data: { a: 1 }, meta },
-      { id: 'ok', data: { a: 1 }, meta },
+      { sid: '../evil', data: { a: 1 }, meta },
+      { sid: 'ok', data: { a: 1 }, meta },
       'garbage',
     ]);
     assert.deepStrictEqual(await storage.list(), ['ok']);
@@ -1527,8 +1534,8 @@ describe('a snapshot page joined as one batch', () => {
     await b.close();
     const { storage: c } = await openTemp(t2, {
       hooks: {
-        beforeWrite: (ctx) => void hooks.push(['before', ctx.type, ctx.id]),
-        afterWrite: (ctx, op) => void hooks.push(['after', op.type, op.id]),
+        beforeWrite: (ctx) => void hooks.push(['before', ctx.type, ctx.sid]),
+        afterWrite: (ctx, op) => void hooks.push(['after', op.type, op.sid]),
       },
     });
     const seen = [];
@@ -1559,8 +1566,8 @@ describe('a snapshot page joined as one batch', () => {
     await storage.saveData('sealed', { mine: true }, { encrypted: true });
     const meta = { clock: { a: [1, 'peer'] }, base: null, deleted: null, counters: {} };
     await storage.mergeSnapshot([
-      { id: 'sealed', data: { a: 1 }, meta },
-      { id: 'ok', data: { a: 1 }, meta },
+      { sid: 'sealed', data: { a: 1 }, meta },
+      { sid: 'ok', data: { a: 1 }, meta },
     ]);
     assert.deepStrictEqual(await storage.get('sealed'), { mine: true });
     assert.deepStrictEqual(await storage.get('ok'), { a: 1 });
@@ -1579,7 +1586,7 @@ describe('a snapshot page joined as one batch', () => {
     t2.after(() => storage.close().catch(() => {}));
     const page = await storage.snapshot({ limit: 10 });
     assert.deepStrictEqual(
-      page.records.map((r) => r.id).sort(),
+      page.records.map((r) => r.sid).sort(),
       [ids[0], ids[2], ids[3]].sort(),
       'the unreadable record is left out of the page, not a failure of it',
     );
@@ -1590,7 +1597,7 @@ describe('a snapshot page joined as one batch', () => {
     let pages = 0;
     do {
       const next = await storage.snapshot({ cursor, limit: 1 });
-      paged.push(...next.records.map((r) => r.id));
+      paged.push(...next.records.map((r) => r.sid));
       cursor = next.cursor;
       pages++;
     } while (cursor !== null);
@@ -1666,9 +1673,9 @@ describe('Storage: the bounds of the sequence and tree engines', () => {
     const meta = (extra) => ({ clock: {}, base: null, deleted: null, counters: {}, ...extra });
     const block = (more = {}) => ({ k: 'tree', ts: MAX_MOVES + 1, moves: { ...moves, ...more } });
     await storage.mergeSnapshot([
-      { id: 'full', data: {}, meta: meta({ blocks: { outline: block() } }) },
+      { sid: 'full', data: {}, meta: meta({ blocks: { outline: block() } }) },
       {
-        id: 'past',
+        sid: 'past',
         data: {},
         meta: meta({
           clock: { n: [1, 'peer'] },
@@ -1793,7 +1800,7 @@ describe('surrogate pairs', () => {
     const { storage } = await openTemp(t);
     const id = await storage.insert({});
     await storage.push(id, 'body', 'a😀b');
-    const inside = { code: 'ALX_ERR_SURROGATE', id, field: 'body', index: 2 };
+    const inside = { code: 'ALX_ERR_SURROGATE', sid: id, field: 'body', index: 2 };
     await assert.rejects(() => storage.splice(id, 'body', 2, 0, 'x'), inside);
     await assert.rejects(() => storage.splice(id, 'body', 0, 2), inside, 'a cut ending inside the pair');
     await assert.rejects(() => storage.mark(id, 'body', 0, 2, 'bold', true), inside);
@@ -1831,7 +1838,7 @@ describe('paths: a field as a path of stable segments, read composed', () => {
     });
     assert.deepStrictEqual(storage.getCachedData(id)['profile/city'], 'Kyiv', 'raw: the paths apart');
     assert.deepStrictEqual(
-      (await storage.User.select({ 'profile.city': 'Kyiv' }).fetch()).map((row) => row.id),
+      (await storage.User.select({ 'profile.city': 'Kyiv' }).fetch()).map((row) => row.sid),
       [id],
     );
     const record = await storage.document(id);
@@ -1917,7 +1924,7 @@ describe('children of list elements and tree nodes: composed, reachable, named',
     // A path under an element that is not there is refused before the stamp.
     await assert.rejects(() => storage.update(id, { 'items/9:9:Z/body': 'nope' }), {
       code: 'ALX_ERR_NOT_FOUND',
-      id,
+      sid: id,
       field: 'items',
       elem: '9:9:Z',
     });

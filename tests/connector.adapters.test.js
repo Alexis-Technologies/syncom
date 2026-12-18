@@ -120,7 +120,7 @@ const lookbackCase =
       for (;;) {
         const page = await handlers.pull.handler(checkpoint, size);
         assert.ok(page.documents.length <= size, 'never more than a page');
-        for (const doc of page.documents) ids.push(doc.deleted === true ? `-${doc.id}` : doc.id);
+        for (const doc of page.documents) ids.push(doc.deleted === true ? `-${doc.sid}` : doc.sid);
         // A full page moves the checkpoint — though its position may not: what the connector's stall guard reads.
         if (page.documents.length >= size) assert.notDeepStrictEqual(page.checkpoint, checkpoint);
         checkpoint = page.checkpoint;
@@ -275,7 +275,7 @@ describe('Connector adapters', () => {
       const halt = busy.pull.stream((page) => pages.push(page));
       await waitUntil(() => pages.length > 0, { timeout: 10_000 });
       halt();
-      assert.deepStrictEqual(pages[0].documents, [{ id: 'a', data: { n: 1 } }]);
+      assert.deepStrictEqual(pages[0].documents, [{ sid: 'a', data: { n: 1 } }]);
       assert.ok(tries >= 3);
     });
 
@@ -291,7 +291,7 @@ describe('Connector adapters', () => {
         statusCode: 503,
         message: /_changes answered 503: busy/,
       });
-      await assert.rejects(() => down.push.handler([{ id: 'x', data: {}, deleted: false, assumed: null }]), {
+      await assert.rejects(() => down.push.handler([{ sid: 'x', data: {}, deleted: false, assumed: null }]), {
         statusCode: 503,
       });
       const adapter = couchdb({ url: 'https://couch.test/db/', fetch: couch.fetch });
@@ -301,12 +301,12 @@ describe('Connector adapters', () => {
       // An id only CouchDB's own documents may have: refused by row, the rest of the batch written.
       assert.deepStrictEqual(
         await adapter.push.handler([
-          { id: '_design-ish', data: { a: 1 }, deleted: false, assumed: null },
-          { id: 'fine', data: { a: 1 }, deleted: false, assumed: null },
+          { sid: '_design-ish', data: { a: 1 }, deleted: false, assumed: null },
+          { sid: 'fine', data: { a: 1 }, deleted: false, assumed: null },
         ]),
         [
           {
-            id: '_design-ish',
+            sid: '_design-ish',
             error: { code: 'bad_request', message: 'Only reserved document ids may start with underscore.' },
           },
         ],
@@ -317,12 +317,12 @@ describe('Connector adapters', () => {
       const probed = couchdb({ url: 'https://couch.test/db', fetch: couch.fetch });
       assert.deepStrictEqual(
         await probed.push.handler([
-          { id: 'p1', data: { a: 2 }, deleted: false, assumed: undefined },
-          { id: 'p2', data: { a: 2 }, deleted: false, assumed: undefined },
+          { sid: 'p1', data: { a: 2 }, deleted: false, assumed: undefined },
+          { sid: 'p2', data: { a: 2 }, deleted: false, assumed: undefined },
         ]),
         [
-          { id: 'p1', data: { a: 1 } },
-          { id: 'p2', deleted: true },
+          { sid: 'p1', data: { a: 1 } },
+          { sid: 'p2', deleted: true },
         ],
       );
       assert.deepStrictEqual(couch.read('p1'), { a: 1 });
@@ -370,7 +370,7 @@ describe('Connector adapters', () => {
       const learn = (doc) => {
         if (doc.rev === null || doc.rev === undefined) revs.delete(doc.id);
         else revs.set(doc.id, doc.rev);
-        return { id: doc.id, data: doc.data, deleted: doc.deleted };
+        return { sid: doc.id, data: doc.data, deleted: doc.deleted };
       };
       return graphql({
         url: 'https://gql.test/graphql',
@@ -386,10 +386,10 @@ describe('Connector adapters', () => {
             'mutation pushTasks($rows: [TaskInput!]!) { pushTasks(rows: $rows) { conflicts { id data deleted rev } written { id rev } } }',
           variables: (rows) => ({
             rows: rows.map((row) => ({
-              id: row.id,
+              id: row.sid,
               data: row.data,
               deleted: row.deleted,
-              assumedRev: revs.get(row.id) ?? null,
+              assumedRev: revs.get(row.sid) ?? null,
             })),
           }),
           read: (data) => {
@@ -488,22 +488,22 @@ describe('Connector adapters', () => {
       let checkpoint = null;
       for (;;) {
         const page = await adapter.pull.handler(checkpoint, 2);
-        for (const doc of page.documents) seen.push(doc.id);
+        for (const doc of page.documents) seen.push(doc.sid);
         checkpoint = page.checkpoint;
         if (page.documents.length < 2) break;
       }
       assert.deepStrictEqual(seen, ['t0', 't1', 't2', 't3', 't4', 'later'], 'every document once, in order');
-      assert.deepStrictEqual(checkpoint, { at: at + 1, id: 'later' });
+      assert.deepStrictEqual(checkpoint, { at: at + 1, sid: 'later' });
       assert.deepStrictEqual((await adapter.pull.handler(checkpoint, 2)).documents, [], 'nothing repeated');
       // A checkpoint that is not `{ at, id }` — a stamp alone, another adapter's — is no checkpoint: the pull
       // starts from the beginning, and answers the shape it writes.
-      for (const alien of [at + 1, String(at + 1), { at: at + 1 }, { at: String(at + 1), id: 'later' }]) {
+      for (const alien of [at + 1, String(at + 1), { at: at + 1 }, { at: String(at + 1), sid: 'later' }]) {
         const page = await adapter.pull.handler(alien, 10);
         assert.deepStrictEqual(
-          page.documents.map((doc) => doc.id),
+          page.documents.map((doc) => doc.sid),
           ['t0', 't1', 't2', 't3', 't4', 'later'],
         );
-        assert.deepStrictEqual(page.checkpoint, { at: at + 1, id: 'later' });
+        assert.deepStrictEqual(page.checkpoint, { at: at + 1, sid: 'later' });
       }
       assert.deepStrictEqual(await mongodb({ collection: client.db('app').collection('none') }).pull.handler(7, 10), {
         documents: [],
@@ -521,7 +521,7 @@ describe('Connector adapters', () => {
             { _id: id, _rev: ++rev, _updated: at, ...(deleted ? { _deleted: true } : data) },
             { upsert: true },
           ),
-        mark: (id, at) => ({ at, id }),
+        mark: (id, at) => ({ at, sid: id }),
       })(t3);
       // A document another app wrote without the adapter's stamp has no position: handed over at the start, as
       // without a lookback, and it moves nothing.
@@ -529,7 +529,7 @@ describe('Connector adapters', () => {
       await bare.replaceOne({ _id: 'old' }, { _id: 'old', n: 1 }, { upsert: true });
       const adapter = mongodb({ collection: bare, changes: false, lookback: 1000 });
       assert.deepStrictEqual(await adapter.pull.handler(null, 10), {
-        documents: [{ id: 'old', data: { n: 1 } }],
+        documents: [{ sid: 'old', data: { n: 1 } }],
         checkpoint: null,
         reread: 0,
       });
@@ -539,14 +539,14 @@ describe('Connector adapters', () => {
       const adapter = mongodb({ collection: guarded, changes: false, now: () => 1000 });
       const forged = { title: 'x', _rev: 99, _updated: 9e15, _deleted: true, _id: 'other' };
       assert.deepStrictEqual(
-        await adapter.push.handler([{ id: 'r', data: forged, deleted: false, assumed: null }]),
+        await adapter.push.handler([{ sid: 'r', data: forged, deleted: false, assumed: null }]),
         [],
       );
       const stored = await guarded.findOne({ _id: 'r' });
       assert.deepStrictEqual(stored, { _id: 'r', title: 'x', _rev: 1, _updated: 1000 });
       assert.deepStrictEqual(await adapter.pull.handler(null, 10), {
-        documents: [{ id: 'r', data: { title: 'x' } }],
-        checkpoint: { at: 1000, id: 'r' },
+        documents: [{ sid: 'r', data: { title: 'x' } }],
+        checkpoint: { at: 1000, sid: 'r' },
       });
     });
 
@@ -563,12 +563,12 @@ describe('Connector adapters', () => {
       );
       const adapter = mongodb({ collection: other, changes: false });
       const conflicts = await adapter.push.handler([
-        { id: 'taken', data: { title: 'mine' }, deleted: false, assumed: null },
+        { sid: 'taken', data: { title: 'mine' }, deleted: false, assumed: null },
       ]);
-      assert.deepStrictEqual(conflicts, [{ id: 'taken', data: { title: 'theirs' } }]);
+      assert.deepStrictEqual(conflicts, [{ sid: 'taken', data: { title: 'theirs' } }]);
       assert.strictEqual(adapter.revisionOf('taken'), 3);
       assert.deepStrictEqual(
-        await adapter.push.handler([{ id: 'taken', data: { title: 'mine' }, deleted: false, assumed: null }]),
+        await adapter.push.handler([{ sid: 'taken', data: { title: 'mine' }, deleted: false, assumed: null }]),
         [],
       );
       assert.strictEqual(adapter.revisionOf('taken'), 4);
@@ -576,12 +576,12 @@ describe('Connector adapters', () => {
       const fresh = mongodb({ collection: other, changes: false });
       assert.deepStrictEqual(
         await fresh.push.handler([
-          { id: 'taken', data: { title: 'probe' }, deleted: false, assumed: undefined },
-          { id: 'absent', data: { title: 'probe' }, deleted: false, assumed: undefined },
+          { sid: 'taken', data: { title: 'probe' }, deleted: false, assumed: undefined },
+          { sid: 'absent', data: { title: 'probe' }, deleted: false, assumed: undefined },
         ]),
         [
-          { id: 'taken', data: { title: 'mine' } },
-          { id: 'absent', deleted: true },
+          { sid: 'taken', data: { title: 'mine' } },
+          { sid: 'absent', deleted: true },
         ],
       );
       assert.strictEqual(fresh.revisionOf('taken'), 4, 'the revision learned by the probe');
@@ -599,8 +599,8 @@ describe('Connector adapters', () => {
         changes: false,
       });
       assert.deepStrictEqual(
-        await refusing.push.handler([{ id: 'r1', data: { n: 'x' }, deleted: false, assumed: null }]),
-        [{ id: 'r1', error: { code: '121', message: 'Document failed validation' } }],
+        await refusing.push.handler([{ sid: 'r1', data: { n: 'x' }, deleted: false, assumed: null }]),
+        [{ sid: 'r1', error: { code: '121', message: 'Document failed validation' } }],
       );
       const offline = mongodb({
         collection: {
@@ -612,7 +612,7 @@ describe('Connector adapters', () => {
         },
         changes: false,
       });
-      await assert.rejects(() => offline.push.handler([{ id: 'r1', data: {}, deleted: false, assumed: null }]), {
+      await assert.rejects(() => offline.push.handler([{ sid: 'r1', data: {}, deleted: false, assumed: null }]), {
         message: 'connection closed',
       });
       // A change stream that errs says END once; stopped, it says nothing more.
@@ -659,32 +659,32 @@ describe('Connector adapters', () => {
       let checkpoint = null;
       for (;;) {
         const page = await adapter.pull.handler(checkpoint, 2);
-        for (const doc of page.documents) seen.push(doc.id);
+        for (const doc of page.documents) seen.push(doc.sid);
         checkpoint = page.checkpoint;
         if (page.documents.length < 2) break;
       }
       assert.deepStrictEqual(seen, ['t0', 't1', 't2', 't3', 't4'], 'every row once, in order');
-      assert.deepStrictEqual(checkpoint, { at: shared, id: 't4' });
+      assert.deepStrictEqual(checkpoint, { at: shared, sid: 't4' });
       assert.deepStrictEqual((await adapter.pull.handler(checkpoint, 2)).documents, [], 'nothing repeated');
       // A checkpoint that is not `{ at, id }` — a stamp alone, later than every row here — is no checkpoint:
       // the pull starts from the beginning.
-      for (const alien of [`${shared}z`, { at: `${shared}z` }, { at: 1, id: 't4' }]) {
+      for (const alien of [`${shared}z`, { at: `${shared}z` }, { at: 1, sid: 't4' }]) {
         const page = await adapter.pull.handler(alien, 10);
         assert.strictEqual(page.documents.length, 5);
-        assert.deepStrictEqual(page.checkpoint, { at: shared, id: 't4' });
+        assert.deepStrictEqual(page.checkpoint, { at: shared, sid: 't4' });
       }
       // The modified column set by a trigger: the adapter keeps the stored stamp — not its own `now()` — so the
       // next update matches it; before, every second edit was a conflict the backend won.
       const tasks = supabase({ client: triggered, table: 'tasks' });
       assert.deepStrictEqual(
-        await tasks.push.handler([{ id: 'r1', data: { n: 1 }, deleted: false, assumed: null }]),
+        await tasks.push.handler([{ sid: 'r1', data: { n: 1 }, deleted: false, assumed: null }]),
         [],
       );
       const stored = triggered.read('tasks', 'r1').updated_at;
       assert.strictEqual(typeof stored, 'string');
       assert.strictEqual(tasks.stampOf('r1'), stored, 'the stored stamp, not the adapter’s');
       assert.deepStrictEqual(
-        await tasks.push.handler([{ id: 'r1', data: { n: 2 }, deleted: false, assumed: { n: 1 } }]),
+        await tasks.push.handler([{ sid: 'r1', data: { n: 2 }, deleted: false, assumed: { n: 1 } }]),
         [],
         'the next update matches',
       );
@@ -696,7 +696,7 @@ describe('Connector adapters', () => {
         adapter: (options) => supabase({ client, table: 'looked', stream: false, ...options }),
         put: (id, data, at, { deleted = false } = {}) =>
           client.write('looked', { id, ...data }, { deleted, at: iso(at) }),
-        mark: (id, at) => ({ at: iso(at), id }),
+        mark: (id, at) => ({ at: iso(at), sid: id }),
       })(t3);
       // Stamps `Date.parse` does not read (the fake's own counter): nothing to rewind by — every row once, in
       // order, the checkpoint moving, as without a lookback.
@@ -706,12 +706,12 @@ describe('Connector adapters', () => {
       let checkpoint = null;
       for (;;) {
         const page = await adapter.pull.handler(checkpoint, 2);
-        for (const doc of page.documents) seen.push(doc.id);
+        for (const doc of page.documents) seen.push(doc.sid);
         checkpoint = page.checkpoint;
         if (page.documents.length < 2) break;
       }
       assert.deepStrictEqual(seen, ['p0', 'p1', 'p2', 'p3', 'p4']);
-      assert.deepStrictEqual(checkpoint, { at: client.read('plain', 'p4').updated_at, id: 'p4' });
+      assert.deepStrictEqual(checkpoint, { at: client.read('plain', 'p4').updated_at, sid: 'p4' });
       assert.deepStrictEqual((await adapter.pull.handler(checkpoint, 2)).documents, []);
     });
     it('should check the options; a client without channels has no stream; an error answer is a failure; a probe reads the row back; a code of the database refuses the row by name; the channel’s error says END', async () => {
@@ -736,12 +736,12 @@ describe('Connector adapters', () => {
       const fresh = supabase({ client, table: 'tasks', now: client.stamp });
       const held = client.read('tasks', 'b1');
       const probed = await fresh.push.handler([
-        { id: 'b1', data: { title: 'probe' }, deleted: false, assumed: undefined },
-        { id: 'absent', data: { title: 'probe' }, deleted: false, assumed: undefined },
+        { sid: 'b1', data: { title: 'probe' }, deleted: false, assumed: undefined },
+        { sid: 'absent', data: { title: 'probe' }, deleted: false, assumed: undefined },
       ]);
-      assert.deepStrictEqual(probed[0].id, 'b1');
+      assert.deepStrictEqual(probed[0].sid, 'b1');
       assert.deepStrictEqual(probed[0].data.title, held.title);
-      assert.deepStrictEqual(probed[1], { id: 'absent', deleted: true });
+      assert.deepStrictEqual(probed[1], { sid: 'absent', deleted: true });
       assert.deepStrictEqual(client.read('tasks', 'b1'), held);
       assert.strictEqual(fresh.stampOf('b1'), held.updated_at, 'the stamp learned by the probe');
       // A code of the database's refuses the row by name (a constraint, a type); an error without a code (the
@@ -752,14 +752,14 @@ describe('Connector adapters', () => {
         table: 'tasks',
       });
       assert.deepStrictEqual(
-        await refusing.push.handler([{ id: 'r1', data: { n: -1 }, deleted: false, assumed: null }]),
-        [{ id: 'r1', error: { code: '23514', message: 'check' } }],
+        await refusing.push.handler([{ sid: 'r1', data: { n: -1 }, deleted: false, assumed: null }]),
+        [{ sid: 'r1', error: { code: '23514', message: 'check' } }],
       );
       const offline = supabase({
         client: { from: () => ({ insert: () => ({ select: () => answer({ message: 'fetch failed' }) }) }) },
         table: 'tasks',
       });
-      await assert.rejects(() => offline.push.handler([{ id: 'r1', data: {}, deleted: false, assumed: null }]), {
+      await assert.rejects(() => offline.push.handler([{ sid: 'r1', data: {}, deleted: false, assumed: null }]), {
         message: /fetch failed/,
       });
       // The channel's error (or timeout, or close by the server) says END once; stopped, it says nothing more.
@@ -792,25 +792,25 @@ describe('Connector adapters', () => {
       let checkpoint = null;
       for (;;) {
         const page = await adapter.pull.handler(checkpoint, 2);
-        for (const doc of page.documents) seen.push(doc.id);
+        for (const doc of page.documents) seen.push(doc.sid);
         checkpoint = page.checkpoint;
         if (page.documents.length < 2) break;
       }
       assert.deepStrictEqual(seen, ['u0', 'u1', 'u2', 'u3', 'u4'], 'every document once, in order');
-      assert.deepStrictEqual(Object.keys(checkpoint).sort(), ['id', 'nanoseconds', 'seconds']);
-      assert.strictEqual(checkpoint.id, 'u4');
+      assert.deepStrictEqual(Object.keys(checkpoint).sort(), ['nanoseconds', 'seconds', 'sid']);
+      assert.strictEqual(checkpoint.sid, 'u4');
       assert.deepStrictEqual((await adapter.pull.handler(checkpoint, 2)).documents, [], 'nothing repeated');
       // A checkpoint that is not `{ seconds, nanoseconds, id }` — milliseconds, a stamp without an id — is no
       // checkpoint: the pull starts from the beginning.
       const at = micro.docs.get('u4').serverTimestamp.toMillis();
       micro.write('u5', { n: 5 });
-      for (const alien of [{ at, id: 'u4' }, at, { seconds: checkpoint.seconds, nanoseconds: 0 }]) {
+      for (const alien of [{ at, sid: 'u4' }, at, { seconds: checkpoint.seconds, nanoseconds: 0 }]) {
         const page = await adapter.pull.handler(alien, 10);
         assert.deepStrictEqual(
-          page.documents.map((doc) => doc.id),
+          page.documents.map((doc) => doc.sid),
           ['u0', 'u1', 'u2', 'u3', 'u4', 'u5'],
         );
-        assert.strictEqual(page.checkpoint.id, 'u5');
+        assert.strictEqual(page.checkpoint.sid, 'u5');
       }
     });
     it('should pull a Firestore document stamped behind the checkpoint under a lookback; what the connector knows of the window is passed over; the checkpoint moves forward alone; a pending stamp still waits', async (t3) => {
@@ -826,7 +826,7 @@ describe('Connector adapters', () => {
         adapter: (extra) => firestore(lookedOptions(extra)),
         put: (id, data, at, { deleted = false } = {}) =>
           looked.write(id, data, { deleted, at: Timestamp.fromMillis(at) }),
-        mark: (id, at) => ({ seconds: Math.floor(at / 1000), nanoseconds: (at % 1000) * 1e6, id }),
+        mark: (id, at) => ({ seconds: Math.floor(at / 1000), nanoseconds: (at % 1000) * 1e6, sid: id }),
       })(t3);
       // A write of the SDK's own cache, its stamp not set yet: left out, and nothing moves by it.
       const pending = createFakeFirestore();
@@ -842,8 +842,8 @@ describe('Connector adapters', () => {
       assert.deepStrictEqual(await adapter.pull.handler(null, 2), { documents: [], checkpoint: null, reread: 0 });
       pending.write('p1', { n: 1 });
       const page = await adapter.pull.handler(null, 2);
-      assert.deepStrictEqual(page.documents, [{ id: 'p1', data: { n: 1 } }]);
-      assert.strictEqual(page.checkpoint.id, 'p1');
+      assert.deepStrictEqual(page.documents, [{ sid: 'p1', data: { n: 1 } }]);
+      assert.strictEqual(page.checkpoint.sid, 'p1');
     });
     it('should check the options; without onSnapshot no stream; a pending stamp waits; a transaction run again begins afresh; a probe reads the document back; an id the SDK refuses is the row’s; 600 rows go in two transactions; onSnapshot’s error says END', async () => {
       assert.throws(() => firestore({}), { name: 'ArgumentError', message: /sdk/ });
@@ -890,8 +890,8 @@ describe('Connector adapters', () => {
       own.write('p2', { title: 'landed' });
       const adapter = firestore({ sdk: own.sdk, database: own.database, collection: own.collection });
       const page = await adapter.pull.handler(null, 10);
-      assert.deepStrictEqual(page.documents, [{ id: 'p2', data: { title: 'landed' } }]);
-      assert.strictEqual(page.checkpoint.id, 'p2');
+      assert.deepStrictEqual(page.documents, [{ sid: 'p2', data: { title: 'landed' } }]);
+      assert.strictEqual(page.checkpoint.sid, 'p2');
       assert.strictEqual(own.pendingWaits, 1);
       assert.deepStrictEqual(await adapter.pull.handler(page.checkpoint, 10), {
         documents: [],
@@ -901,19 +901,19 @@ describe('Connector adapters', () => {
       own.race = () => own.write('p2', { title: 'changed meanwhile' });
       own.attempts = 0;
       let conflicts = await adapter.push.handler([
-        { id: 'p2', data: { title: 'mine' }, deleted: false, assumed: { title: 'landed' } },
+        { sid: 'p2', data: { title: 'mine' }, deleted: false, assumed: { title: 'landed' } },
       ]);
       assert.strictEqual(own.attempts, 2);
-      assert.deepStrictEqual(conflicts, [{ id: 'p2', data: { title: 'changed meanwhile' } }]);
+      assert.deepStrictEqual(conflicts, [{ sid: 'p2', data: { title: 'changed meanwhile' } }]);
       assert.deepStrictEqual(own.read('p2'), { title: 'changed meanwhile' });
       // A row that assumes nothing of a document that is there is a conflict; one that assumes nothing of a tombstone is written.
       own.write('p3', { title: 'there' });
       own.write('p4', null, { deleted: true });
       conflicts = await adapter.push.handler([
-        { id: 'p3', data: { title: 'new' }, deleted: false, assumed: null },
-        { id: 'p4', data: { title: 'back' }, deleted: false, assumed: null },
+        { sid: 'p3', data: { title: 'new' }, deleted: false, assumed: null },
+        { sid: 'p4', data: { title: 'back' }, deleted: false, assumed: null },
       ]);
-      assert.deepStrictEqual(conflicts, [{ id: 'p3', data: { title: 'there' } }]);
+      assert.deepStrictEqual(conflicts, [{ sid: 'p3', data: { title: 'there' } }]);
       assert.deepStrictEqual(own.read('p4'), { title: 'back' });
       // The stream says RESYNC for a confirmed change, and nothing after it is stopped.
       const signals = [];
@@ -929,22 +929,22 @@ describe('Connector adapters', () => {
       // A probe: the document as it stands, nothing written; an id the SDK refuses is that row's refusal.
       own.attempts = 0;
       conflicts = await adapter.push.handler([
-        { id: 'p3', data: { title: 'probe' }, deleted: false, assumed: undefined },
-        { id: 'p9', data: { title: 'probe' }, deleted: false, assumed: undefined },
-        { id: '__bad__', data: { title: 'x' }, deleted: false, assumed: null },
-        { id: 'p7', data: { title: 'written' }, deleted: false, assumed: null },
+        { sid: 'p3', data: { title: 'probe' }, deleted: false, assumed: undefined },
+        { sid: 'p9', data: { title: 'probe' }, deleted: false, assumed: undefined },
+        { sid: '__bad__', data: { title: 'x' }, deleted: false, assumed: null },
+        { sid: 'p7', data: { title: 'written' }, deleted: false, assumed: null },
       ]);
       assert.deepStrictEqual(conflicts, [
-        { id: '__bad__', error: { code: 'invalid-argument', message: conflicts[0].error.message } },
-        { id: 'p3', data: { title: 'there' } },
-        { id: 'p9', deleted: true },
+        { sid: '__bad__', error: { code: 'invalid-argument', message: conflicts[0].error.message } },
+        { sid: 'p3', data: { title: 'there' } },
+        { sid: 'p9', deleted: true },
       ]);
       assert.deepStrictEqual(own.read('p3'), { title: 'there' });
       assert.deepStrictEqual(own.read('p7'), { title: 'written' });
       assert.strictEqual(own.attempts, 1);
       // Firestore takes 500 writes a transaction: 600 rows go in two.
       const many = [];
-      for (let i = 0; i < 600; i++) many.push({ id: `m${i}`, data: { i }, deleted: false, assumed: null });
+      for (let i = 0; i < 600; i++) many.push({ sid: `m${i}`, data: { i }, deleted: false, assumed: null });
       own.attempts = 0;
       assert.deepStrictEqual(await adapter.push.handler(many), []);
       assert.strictEqual(own.attempts, 2);
@@ -977,8 +977,8 @@ describe('Connector adapters', () => {
       });
       t3.after(() => replication.cancel().catch(() => {}));
       const told = [];
-      replication.on('refused', (event) => told.push(['refused', event.id, event.reason]));
-      replication.on('conflict', (event) => told.push(['conflict', event.id]));
+      replication.on('refused', (event) => told.push(['refused', event.sid, event.reason]));
+      replication.on('conflict', (event) => told.push(['conflict', event.sid]));
       await replication.awaitInitialReplication();
       assert.deepStrictEqual(await db.get('t1'), { title: 'with a due date', due: 86_400_000, $type: 'Task' });
       await db.Task.update('t1', { title: 'edited' });
@@ -1020,7 +1020,7 @@ describe('Connector adapters', () => {
             ...extra,
           }),
         put: (id, data, at, { deleted = false } = {}) => looked.write(id, data, { deleted, at: iso(at) }),
-        mark: (id, at) => ({ updatedAt: iso(at), id }),
+        mark: (id, at) => ({ updatedAt: iso(at), sid: id }),
       })(t3);
     });
     it('should check the options; without a client no stream; made or taken away between the read and the write is a conflict; another failure is thrown; a probe reads the document back; an id Appwrite cannot carry is refused by name', async () => {
@@ -1052,31 +1052,31 @@ describe('Connector adapters', () => {
       // Made between the read and the create: 409, the document as it stands.
       own.race = () => own.write('a1', { title: 'first' });
       let conflicts = await adapter.push.handler([
-        { id: 'a1', data: { title: 'mine' }, deleted: false, assumed: null },
+        { sid: 'a1', data: { title: 'mine' }, deleted: false, assumed: null },
       ]);
-      assert.deepStrictEqual(conflicts, [{ id: 'a1', data: { title: 'first' } }]);
+      assert.deepStrictEqual(conflicts, [{ sid: 'a1', data: { title: 'first' } }]);
       // Taken away between the read and the update: 404, a deletion.
       own.race = () => own.remove('a1');
       conflicts = await adapter.push.handler([
-        { id: 'a1', data: { title: 'mine' }, deleted: false, assumed: { title: 'first' } },
+        { sid: 'a1', data: { title: 'mine' }, deleted: false, assumed: { title: 'first' } },
       ]);
-      assert.deepStrictEqual(conflicts, [{ id: 'a1', deleted: true }]);
+      assert.deepStrictEqual(conflicts, [{ sid: 'a1', deleted: true }]);
       // A row that assumes nothing of a tombstone is written; one that assumes nothing of a document there is a conflict.
       own.write('a2', null, { deleted: true });
       own.write('a3', { title: 'there' });
       conflicts = await adapter.push.handler([
-        { id: 'a2', data: { title: 'back' }, deleted: false, assumed: null },
-        { id: 'a3', data: { title: 'new' }, deleted: false, assumed: null },
+        { sid: 'a2', data: { title: 'back' }, deleted: false, assumed: null },
+        { sid: 'a3', data: { title: 'new' }, deleted: false, assumed: null },
       ]);
-      assert.deepStrictEqual(conflicts, [{ id: 'a3', data: { title: 'there' } }]);
+      assert.deepStrictEqual(conflicts, [{ sid: 'a3', data: { title: 'there' } }]);
       assert.deepStrictEqual(own.read('a2'), { title: 'back' });
       // A pull: the documents in the order they were updated, then nothing after the checkpoint.
       const page = await adapter.pull.handler(null, 10);
       assert.deepStrictEqual(
-        page.documents.map((d) => d.id),
+        page.documents.map((d) => d.sid),
         ['a3', 'a2'],
       );
-      assert.deepStrictEqual(page.checkpoint, { updatedAt: own.docs.get('a2').$updatedAt, id: 'a2' });
+      assert.deepStrictEqual(page.checkpoint, { updatedAt: own.docs.get('a2').$updatedAt, sid: 'a2' });
       assert.deepStrictEqual(await adapter.pull.handler(page.checkpoint, 10), {
         documents: [],
         checkpoint: page.checkpoint,
@@ -1093,7 +1093,7 @@ describe('Connector adapters', () => {
         },
       });
       await assert.rejects(
-        () => erring.push.handler([{ id: 'a3', data: { title: 'x' }, deleted: false, assumed: { title: 'there' } }]),
+        () => erring.push.handler([{ sid: 'a3', data: { title: 'x' }, deleted: false, assumed: { title: 'there' } }]),
         {
           name: 'AppwriteException',
           code: 500,
@@ -1103,15 +1103,15 @@ describe('Connector adapters', () => {
       // that row's refusal, the rest of the batch written.
       const long = `a${'x'.repeat(40)}`;
       conflicts = await adapter.push.handler([
-        { id: 'a3', data: { title: 'probe' }, deleted: false, assumed: undefined },
-        { id: 'a9', data: { title: 'probe' }, deleted: false, assumed: undefined },
-        { id: long, data: { title: 'x' }, deleted: false, assumed: null },
-        { id: 'a4', data: { title: 'written' }, deleted: false, assumed: null },
+        { sid: 'a3', data: { title: 'probe' }, deleted: false, assumed: undefined },
+        { sid: 'a9', data: { title: 'probe' }, deleted: false, assumed: undefined },
+        { sid: long, data: { title: 'x' }, deleted: false, assumed: null },
+        { sid: 'a4', data: { title: 'written' }, deleted: false, assumed: null },
       ]);
       assert.deepStrictEqual(conflicts, [
-        { id: 'a3', data: { title: 'there' } },
-        { id: 'a9', deleted: true },
-        { id: long, error: { code: '400', message: conflicts[2].error.message } },
+        { sid: 'a3', data: { title: 'there' } },
+        { sid: 'a9', deleted: true },
+        { sid: long, error: { code: '400', message: conflicts[2].error.message } },
       ]);
       assert.match(conflicts[2].error.message, /36/);
       assert.deepStrictEqual(own.read('a3'), { title: 'there' });
@@ -1142,7 +1142,7 @@ describe('Connector adapters', () => {
       assert.deepStrictEqual(await adapter.pull.handler(null, 10), { documents: [], checkpoint: 0 });
       assert.strictEqual(adapter.fileId(), null);
       assert.deepStrictEqual(
-        await adapter.push.handler([{ id: 'd1', data: { a: 1 }, deleted: false, assumed: null }]),
+        await adapter.push.handler([{ sid: 'd1', data: { a: 1 }, deleted: false, assumed: null }]),
         [],
       );
       assert.match(adapter.fileId(), /^f\d+$/);
@@ -1150,13 +1150,13 @@ describe('Connector adapters', () => {
       assert.strictEqual(adapter.positionOf('d1'), 1);
       const byId = gdrive({ fetch: fresh.fetch, token: 't', fileId: adapter.fileId() });
       fresh.calls.length = 0;
-      assert.deepStrictEqual((await byId.pull.handler(0, 10)).documents, [{ id: 'd1', data: { a: 1 } }]);
+      assert.deepStrictEqual((await byId.pull.handler(0, 10)).documents, [{ sid: 'd1', data: { a: 1 } }]);
       assert.ok(!fresh.calls.includes('GET /drive/v3/files'));
       fresh.etagInHeader = true;
       fresh.write('d2', { b: 2 });
-      assert.deepStrictEqual((await byId.pull.handler(1, 10)).documents, [{ id: 'd2', data: { b: 2 } }]);
+      assert.deepStrictEqual((await byId.pull.handler(1, 10)).documents, [{ sid: 'd2', data: { b: 2 } }]);
       assert.deepStrictEqual(
-        await byId.push.handler([{ id: 'd2', data: { b: 3 }, deleted: false, assumed: { b: 2 } }]),
+        await byId.push.handler([{ sid: 'd2', data: { b: 3 }, deleted: false, assumed: { b: 2 } }]),
         [],
       );
       assert.deepStrictEqual(fresh.read('d2'), { b: 3 });
@@ -1173,8 +1173,8 @@ describe('Connector adapters', () => {
       // Both devices find no file, both make one: the oldest is the collection's, the other is deleted, and the
       // second device's rows are judged against the first's file.
       const [a, b] = await Promise.all([
-        first.push.handler([{ id: 'from-a', data: { a: 1 }, deleted: false, assumed: null }]),
-        second.push.handler([{ id: 'from-b', data: { b: 1 }, deleted: false, assumed: null }]),
+        first.push.handler([{ sid: 'from-a', data: { a: 1 }, deleted: false, assumed: null }]),
+        second.push.handler([{ sid: 'from-b', data: { b: 1 }, deleted: false, assumed: null }]),
       ]);
       assert.deepStrictEqual([a, b], [[], []]);
       assert.strictEqual(shared.store.byName('race.json').length, 1, 'one file of the collection');
@@ -1185,7 +1185,7 @@ describe('Connector adapters', () => {
       // A device that lists later finds the oldest, whatever order the list comes in.
       shared.store.create('race.json');
       const third = gdrive({ fetch: shared.fetch, token: 't', name: 'race.json' });
-      assert.deepStrictEqual((await third.pull.handler(null, 10)).documents.map((doc) => doc.id).sort(), [
+      assert.deepStrictEqual((await third.pull.handler(null, 10)).documents.map((doc) => doc.sid).sort(), [
         'from-a',
         'from-b',
       ]);
@@ -1194,7 +1194,7 @@ describe('Connector adapters', () => {
       shared.noEtag = true;
       const blind = gdrive({ fetch: shared.fetch, token: 't', name: 'race.json' });
       await assert.rejects(
-        () => blind.push.handler([{ id: 'from-c', data: { c: 1 }, deleted: false, assumed: null }]),
+        () => blind.push.handler([{ sid: 'from-c', data: { c: 1 }, deleted: false, assumed: null }]),
         { statusCode: 428, message: /no ETag/ },
       );
       assert.strictEqual(shared.read('from-c'), null);
@@ -1207,17 +1207,17 @@ describe('Connector adapters', () => {
       // The phone reads the drive while it holds no file; then the laptop makes the file.
       assert.deepStrictEqual(await phone.pull.handler(null, 10), { documents: [], checkpoint: 0 });
       assert.deepStrictEqual(
-        await laptop.push.handler([{ id: 'from-laptop', data: { a: 1 }, deleted: false, assumed: null }]),
+        await laptop.push.handler([{ sid: 'from-laptop', data: { a: 1 }, deleted: false, assumed: null }]),
         [],
       );
       // The phone's push finds the laptop's file: read again and the rows judged against it — a row the file
       // contradicts a conflict, the other written into it.
       assert.deepStrictEqual(
         await phone.push.handler([
-          { id: 'from-phone', data: { b: 1 }, deleted: false, assumed: null },
-          { id: 'from-laptop', data: { a: 9 }, deleted: false, assumed: null },
+          { sid: 'from-phone', data: { b: 1 }, deleted: false, assumed: null },
+          { sid: 'from-laptop', data: { a: 9 }, deleted: false, assumed: null },
         ]),
-        [{ id: 'from-laptop', data: { a: 1 } }],
+        [{ sid: 'from-laptop', data: { a: 1 } }],
       );
       assert.deepStrictEqual(late.read('from-laptop'), { a: 1 });
       assert.deepStrictEqual(late.read('from-phone'), { b: 1 });
@@ -1240,7 +1240,7 @@ describe('Connector adapters', () => {
       replication.on('error', (error) => errors.push(error));
       await replication.awaitInitialReplication();
       tasksDrive.write('from-laptop', { a: 1 });
-      const { id } = await db.Task.insert({ title: 'from the phone' });
+      const { sid: id } = await db.Task.insert({ title: 'from the phone' });
       await replication.awaitInSync();
       assert.deepStrictEqual(tasksDrive.read(id), { title: 'from the phone' });
       assert.deepStrictEqual(tasksDrive.read('from-laptop'), { a: 1 });
@@ -1249,10 +1249,10 @@ describe('Connector adapters', () => {
       tasksDrive.noEtag = true;
       const blind = gdrive({ fetch: tasksDrive.fetch, token: 't', name: 'tasks.json' });
       const ids = [];
-      for (const doc of (await blind.pull.handler(null, 10)).documents) ids.push(doc.id);
+      for (const doc of (await blind.pull.handler(null, 10)).documents) ids.push(doc.sid);
       assert.deepStrictEqual(ids.sort(), [id, 'from-laptop'].sort());
       await assert.rejects(
-        () => blind.push.handler([{ id: 'from-c', data: { c: 1 }, deleted: false, assumed: null }]),
+        () => blind.push.handler([{ sid: 'from-c', data: { c: 1 }, deleted: false, assumed: null }]),
         { statusCode: 428, message: /no ETag/ },
       );
       assert.strictEqual(tasksDrive.read('from-c'), null);
@@ -1287,7 +1287,7 @@ describe('Connector adapters', () => {
       assert.strictEqual(adapter.pull.stream, undefined);
       assert.deepStrictEqual(await adapter.pull.handler(null, 10), { documents: [], checkpoint: 0 });
       assert.deepStrictEqual(
-        await adapter.push.handler([{ id: 'd1', data: { a: 1 }, deleted: false, assumed: null }]),
+        await adapter.push.handler([{ sid: 'd1', data: { a: 1 }, deleted: false, assumed: null }]),
         [],
       );
       assert.deepStrictEqual(fresh.read('d1'), { a: 1 });
@@ -1310,11 +1310,11 @@ describe('Connector adapters', () => {
       await first.pull.handler(null, 10);
       await second.pull.handler(null, 10);
       assert.deepStrictEqual(
-        await first.push.handler([{ id: 'from-a', data: { a: 1 }, deleted: false, assumed: null }]),
+        await first.push.handler([{ sid: 'from-a', data: { a: 1 }, deleted: false, assumed: null }]),
         [],
       );
       assert.deepStrictEqual(
-        await second.push.handler([{ id: 'from-b', data: { b: 1 }, deleted: false, assumed: null }]),
+        await second.push.handler([{ sid: 'from-b', data: { b: 1 }, deleted: false, assumed: null }]),
         [],
       );
       assert.deepStrictEqual(shared.read('from-a'), { a: 1 });
@@ -1342,7 +1342,7 @@ describe('Connector adapters', () => {
       load: async () => ({ etag: '"1"', text: '[1]' }),
       save: async () => ({ etag: '"2"' }),
     });
-    await assert.rejects(() => shaped.push.handler([{ id: 'x', data: {}, deleted: false, assumed: null }]), {
+    await assert.rejects(() => shaped.push.handler([{ sid: 'x', data: {}, deleted: false, assumed: null }]), {
       message: /collection file/,
     });
     let saves = 0;
@@ -1355,7 +1355,7 @@ describe('Connector adapters', () => {
         throw error;
       },
     });
-    await assert.rejects(() => contended.push.handler([{ id: 'x', data: { a: 1 }, deleted: false, assumed: null }]), {
+    await assert.rejects(() => contended.push.handler([{ sid: 'x', data: { a: 1 }, deleted: false, assumed: null }]), {
       statusCode: 412,
     });
     assert.strictEqual(saves, RETRIES + 1);
@@ -1370,7 +1370,7 @@ describe('Connector adapters', () => {
         throw error;
       },
     });
-    await assert.rejects(() => raced.push.handler([{ id: 'x', data: { a: 1 }, deleted: false, assumed: null }]), {
+    await assert.rejects(() => raced.push.handler([{ sid: 'x', data: { a: 1 }, deleted: false, assumed: null }]), {
       statusCode: 409,
     });
     assert.strictEqual(made, RETRIES + 1);
@@ -1380,7 +1380,7 @@ describe('Connector adapters', () => {
         throw new Error('boom');
       },
     });
-    await assert.rejects(() => other.push.handler([{ id: 'x', data: { a: 1 }, deleted: false, assumed: null }]), {
+    await assert.rejects(() => other.push.handler([{ sid: 'x', data: { a: 1 }, deleted: false, assumed: null }]), {
       message: 'boom',
     });
     assert.strictEqual(
@@ -1400,8 +1400,8 @@ describe('Connector adapters', () => {
       },
     };
     const idle = jsonFile(store, { poll: 5 });
-    assert.deepStrictEqual(await idle.push.handler([{ id: 'x', data: { a: 1 }, deleted: false, assumed: { a: 0 } }]), [
-      { id: 'x', deleted: true },
+    assert.deepStrictEqual(await idle.push.handler([{ sid: 'x', data: { a: 1 }, deleted: false, assumed: { a: 0 } }]), [
+      { sid: 'x', deleted: true },
     ]);
     const signals = [];
     const stop = idle.pull.stream((s) => signals.push(s));
@@ -1424,7 +1424,7 @@ describe('Connector adapters', () => {
       },
       { poll: 5 },
     );
-    assert.deepStrictEqual((await live.pull.handler(null, 10)).documents, [{ id: 'y', data: { b: 1 } }]);
+    assert.deepStrictEqual((await live.pull.handler(null, 10)).documents, [{ sid: 'y', data: { b: 1 } }]);
     await live.pull.handler(1, 10);
     assert.strictEqual(loads, 1);
     const seen = [];
@@ -1440,12 +1440,12 @@ describe('Connector adapters', () => {
     // A probe: the document as the file holds it, nothing saved; a deletion for none.
     assert.deepStrictEqual(
       await live.push.handler([
-        { id: 'y', data: { b: 2 }, deleted: false, assumed: undefined },
-        { id: 'z', data: { b: 2 }, deleted: false, assumed: undefined },
+        { sid: 'y', data: { b: 2 }, deleted: false, assumed: undefined },
+        { sid: 'z', data: { b: 2 }, deleted: false, assumed: undefined },
       ]),
       [
-        { id: 'y', data: { b: 1 } },
-        { id: 'z', deleted: true },
+        { sid: 'y', data: { b: 1 } },
+        { sid: 'z', deleted: true },
       ],
     );
     assert.strictEqual(loads, 1, 'nothing loaded again, nothing saved');

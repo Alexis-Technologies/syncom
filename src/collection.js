@@ -2,12 +2,12 @@
 
 // A Collection: an entity's records, `db.<Entity>` — what the application
 // holds for a collection. It writes through the database's public API and
-// the `[SOURCE]`/`[CURSOR]` seams (src/symbols.js) — the id its data names
-// through `namedId` (src/schema/entity.js), a bulk as one transaction with
+// the `[SOURCE]`/`[CURSOR]` seams (src/symbols.js) — the sid its data names
+// through `namedSid` (src/schema/entity.js), a bulk as one transaction with
 // a verdict per row — and nothing below them. The Document (a live view of
 // one record) and the Reference live in src/document.js. An emitter
 // (src/emitter.js, the events contained through src/hooks.js `notify`):
-// `change` (`{ id, action }`), `insert`, `update` and `remove` (`{ id }`)
+// `change` (`{ sid, action }`), `insert`, `update` and `remove` (`{ sid }`)
 // from the catalog's action stream, told on a microtask after the landing —
 // one listener of the catalog per collection, taken at the first `on()`,
 // let go of with the last listener.
@@ -17,7 +17,7 @@ const { notify } = require('./hooks.js');
 const { isPlainObject, MAX_BATCH } = require('./shape.js');
 const { SOURCE, CURSOR } = require('./symbols.js');
 const { SyncomError, ArgumentError, DataError } = require('./errors.js');
-const { namedId, idReason } = require('./schema/entity.js');
+const { namedSid, sidReason } = require('./schema/entity.js');
 
 // A bulk write's rows: an array of at most MAX_BATCH (one transaction).
 const list = (method, rows) => {
@@ -33,10 +33,10 @@ const list = (method, rows) => {
 // How many records `remove()` takes in one transaction.
 const PAGE = 500;
 
-// A collection with no definition names its records by an `id` field.
-const LOOSE = Object.freeze({ id: null, idField: 'id' });
+// A collection with no definition names its records by a `sid` field.
+const LOOSE = Object.freeze({ sid: null, sidField: 'sid' });
 
-// A row's own verdict — on its data, its id, its collection — as against a failure of the batch
+// A row's own verdict — on its data, its sid, its collection — as against a failure of the batch
 // (the disk, the log, the database closed), which fails the whole write.
 const ROW_CODES = new Set([
   'ALX_ERR_VALIDATION_FAILED',
@@ -47,7 +47,7 @@ const ROW_CODES = new Set([
   'ALX_ERR_CYCLE',
   'ALX_ERR_ENCRYPTED',
   'ALX_ERR_HOOK_FAILED',
-  'ALX_ERR_INVALID_ID',
+  'ALX_ERR_INVALID_SID',
   'ALX_ERR_TYPE_IMMUTABLE',
 ]);
 const isOwnVerdict = (error) => error instanceof TypeError || ROW_CODES.has(error?.code);
@@ -84,8 +84,8 @@ class Collection extends Emitter {
   // What the catalog says of a record of this collection, heard inside the landing and told on a microtask after
   // it — the row in place by then, the landing never held by a listener: `change` with the action, then the
   // action's own event; contained like every event. The subscription goes once no listener is left.
-  #hear(id, action) {
-    this.#queued.push(id, action);
+  #hear(sid, action) {
+    this.#queued.push(sid, action);
     if (this.#queued.length === 2) queueMicrotask(() => this.#tell());
   }
 
@@ -94,15 +94,15 @@ class Collection extends Emitter {
     this.#queued = [];
     const { logger } = this.#storage;
     for (let i = 0; i < queued.length; i += 2) {
-      notify(this, logger, 'change', { id: queued[i], action: queued[i + 1] });
-      notify(this, logger, queued[i + 1], { id: queued[i] });
+      notify(this, logger, 'change', { sid: queued[i], action: queued[i + 1] });
+      notify(this, logger, queued[i + 1], { sid: queued[i] });
     }
     this.#unlisten();
   }
 
   #listen() {
     if (this.#unsubscribe !== null) return;
-    this.#unsubscribe = this.#storage[SOURCE].subscribe(this.#name, (changed, id, action) => this.#hear(id, action));
+    this.#unsubscribe = this.#storage[SOURCE].subscribe(this.#name, (changed, sid, action) => this.#hear(sid, action));
   }
 
   // Nothing listens any more — `off()` of the last, a `once()` that fired — and the catalog's subscription goes.
@@ -137,17 +137,17 @@ class Collection extends Emitter {
   }
 
   // A live record of another collection (or of none): what the catalog says
-  // of `id`. An unknown id is not foreign — it is simply absent.
-  #foreign(id) {
-    const row = this.#storage[SOURCE].row(id);
+  // of `sid`. An unknown sid is not foreign — it is simply absent.
+  #foreign(sid) {
+    const row = this.#storage[SOURCE].row(sid);
     return row !== null && !row.gone && row.type !== this.#name;
   }
 
-  #mine(id) {
-    if (this.#foreign(id)) {
-      throw new SyncomError(`Record ${id} is not a ${this.#name}`, {
+  #mine(sid) {
+    if (this.#foreign(sid)) {
+      throw new SyncomError(`Record ${sid} is not a ${this.#name}`, {
         code: 'ALX_ERR_NOT_FOUND',
-        id,
+        sid,
         entity: this.#name,
       });
     }
@@ -159,25 +159,25 @@ class Collection extends Emitter {
     return { ...data, $type: this.#name };
   }
 
-  // The id a record's data names under this collection's definition — a
-  // composite id (its fields stay in the data), or the id field's value (the
-  // field leaves it) — with the data to write: `{ id, data }`, as `namedId`
-  // derives it for every writer; a TypeError (ALX_ERR_INVALID_ID) when it names none.
+  // The sid a record's data names under this collection's definition — a
+  // composite sid (its fields stay in the data), or the sid field's value (the
+  // field leaves it) — with the data to write: `{ sid, data }`, as `namedSid`
+  // derives it for every writer; a TypeError (ALX_ERR_INVALID_SID) when it names none.
   #named(method, data) {
     const def = this.#storage[SOURCE].definition(this.#name) ?? LOOSE;
-    const named = namedId(def, data);
+    const named = namedSid(def, data);
     if (named === null) {
-      throw new DataError(`${method}(): a ${this.#name} needs its id under ${def.idField || 'an id field'}`, {
-        code: 'ALX_ERR_INVALID_ID',
+      throw new DataError(`${method}(): a ${this.#name} needs its sid under ${def.sidField || 'a sid field'}`, {
+        code: 'ALX_ERR_INVALID_SID',
         details: {
           entity: this.#name,
-          field: def.idField || null,
+          field: def.sidField || null,
         },
       });
     }
-    if (named.id === null) {
-      throw new DataError(`${method}(): a ${this.#name} ${idReason(named)}`, {
-        code: 'ALX_ERR_INVALID_ID',
+    if (named.sid === null) {
+      throw new DataError(`${method}(): a ${this.#name} ${sidReason(named)}`, {
+        code: 'ALX_ERR_INVALID_SID',
         details: {
           entity: this.#name,
           field: named.field,
@@ -187,32 +187,32 @@ class Collection extends Emitter {
     return named;
   }
 
-  // The id a row's data names, where it names one and well — for a refused row's report; null otherwise.
-  #knownId(data) {
+  // The sid a row's data names, where it names one and well — for a refused row's report; null otherwise.
+  #knownSid(data) {
     if (!isPlainObject(data)) return null;
-    const named = namedId(this.#storage[SOURCE].definition(this.#name) ?? LOOSE, data);
-    return named !== null && named.id !== null ? named.id : null;
+    const named = namedSid(this.#storage[SOURCE].definition(this.#name) ?? LOOSE, data);
+    return named !== null && named.sid !== null ? named.sid : null;
   }
 
   /**
-   * Writes a new record of this collection: under the id its data names
-   * (the entity's composite id, or its id field — a live record there is
+   * Writes a new record of this collection: under the sid its data names
+   * (the entity's composite sid, or its sid field — a live record there is
    * `ALX_ERR_EXISTS`), else under a minted one. Resolves to the record's Document.
    */
   async insert(data, options = {}) {
-    const id = await this.#storage.insert(this.#typed('insert', data), options);
-    return this.#storage.document(id);
+    const sid = await this.#storage.insert(this.#typed('insert', data), options);
+    return this.#storage.document(sid);
   }
 
   /**
-   * Writes the record its data names (the composite id, or the id field —
-   * a TypeError without one) whole, new or not: `set()` by the named id.
+   * Writes the record its data names (the composite sid, or the sid field —
+   * a TypeError without one) whole, new or not: `set()` by the named sid.
    * Resolves to the record's Document.
    */
   async upsert(data, options = {}) {
     const named = this.#named('upsert', this.#typed('upsert', data));
-    await this.#storage.set(named.id, named.data, options);
-    return this.#storage.document(named.id);
+    await this.#storage.set(named.sid, named.data, options);
+    return this.#storage.document(named.sid);
   }
 
   /**
@@ -222,23 +222,23 @@ class Collection extends Emitter {
    * `ALX_ERR_NOT_FOUND`).
    */
   async insertIfAbsent(data, options = {}) {
-    const { id, data: record } = this.#named('insertIfAbsent', this.#typed('insertIfAbsent', data));
+    const { sid, data: record } = this.#named('insertIfAbsent', this.#typed('insertIfAbsent', data));
     await this.#storage.transact(
       async (tx) => {
-        if (await tx.has(id)) return;
-        await tx.set(id, record, { actor: options.actor });
+        if (await tx.has(sid)) return;
+        await tx.set(sid, record, { actor: options.actor });
       },
       { actor: options.actor },
     );
-    return this.document(id);
+    return this.document(sid);
   }
 
   // A bulk write: ONE transaction, a verdict per row — a row refused on its
-  // own account (its validator, a unique key, its id, its collection) goes
+  // own account (its validator, a unique key, its sid, its collection) goes
   // to `error` and the rest go on; a failure of the batch (the disk, the log)
-  // throws and nothing lands. Resolves to `{ success, error }` — the ids
-  // written, and `{ index, id, data, error }` per refused row.
-  async #bulk(method, rows, options, write, idOf) {
+  // throws and nothing lands. Resolves to `{ success, error }` — the sids
+  // written, and `{ index, sid, data, error }` per refused row.
+  async #bulk(method, rows, options, write, sidOf) {
     list(method, rows);
     const success = [];
     const error = [];
@@ -246,15 +246,15 @@ class Collection extends Emitter {
       await this.#storage.transact(
         async (tx) => {
           for (let i = 0; i < rows.length; i++) {
-            let id = null;
+            let sid = null;
             try {
-              id = await write(tx, rows[i]);
+              sid = await write(tx, rows[i]);
             } catch (cause) {
               if (!isOwnVerdict(cause)) throw cause;
-              error.push({ index: i, id: cause.id ?? id ?? idOf(rows[i]), data: rows[i], error: cause });
+              error.push({ index: i, sid: cause.sid ?? sid ?? sidOf(rows[i]), data: rows[i], error: cause });
               continue;
             }
-            success.push(id);
+            success.push(sid);
           }
         },
         { actor: options.actor, message: options.message },
@@ -283,14 +283,14 @@ class Collection extends Emitter {
       options,
       async (tx, data) => {
         const record = this.#typed('bulkInsert', data);
-        const id = await tx.insert(record, options);
-        return id;
+        const sid = await tx.insert(record, options);
+        return sid;
       },
-      (data) => this.#knownId(data),
+      (data) => this.#knownSid(data),
     );
   }
 
-  /** Writes every row whole under the id its data names, as one transaction with a verdict per row. */
+  /** Writes every row whole under the sid its data names, as one transaction with a verdict per row. */
   bulkUpsert(rows, options = {}) {
     return this.#bulk(
       'bulkUpsert',
@@ -298,29 +298,29 @@ class Collection extends Emitter {
       options,
       async (tx, data) => {
         const named = this.#named('bulkUpsert', this.#typed('bulkUpsert', data));
-        await tx.set(named.id, named.data, options);
-        return named.id;
+        await tx.set(named.sid, named.data, options);
+        return named.sid;
       },
-      (data) => this.#knownId(data),
+      (data) => this.#knownSid(data),
     );
   }
 
-  /** Deletes every id of this collection, as one transaction with a verdict per row: an absent or foreign one is `ALX_ERR_NOT_FOUND`. */
-  bulkRemove(ids, options = {}) {
+  /** Deletes every sid of this collection, as one transaction with a verdict per row: an absent or foreign one is `ALX_ERR_NOT_FOUND`. */
+  bulkRemove(sids, options = {}) {
     return this.#bulk(
       'bulkRemove',
-      ids,
+      sids,
       options,
-      async (tx, id) => {
-        if (typeof id !== 'string') throw new ArgumentError('bulkRemove() takes ids');
-        this.#mine(id);
-        if (!(await tx.has(id))) {
-          throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id, entity: this.#name });
+      async (tx, sid) => {
+        if (typeof sid !== 'string') throw new ArgumentError('bulkRemove() takes sids');
+        this.#mine(sid);
+        if (!(await tx.has(sid))) {
+          throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid, entity: this.#name });
         }
-        await tx.delete(id, options);
-        return id;
+        await tx.delete(sid, options);
+        return sid;
       },
-      (id) => (typeof id === 'string' ? id : null),
+      (sid) => (typeof sid === 'string' ? sid : null),
     );
   }
 
@@ -342,41 +342,41 @@ class Collection extends Emitter {
     }
     const { purge = false, actor } = options;
     const source = this.#storage[SOURCE];
-    // The ids as the call begins (the catalog's list, never edited): the pages come from it.
-    const live = source.ids(this.#name);
+    // The sids as the call begins (the catalog's list, never edited): the pages come from it.
+    const live = source.sids(this.#name);
     let removed = 0;
     let at = 0;
     while (at < live.length) {
-      const ids = [];
+      const sids = [];
       const sealed = [];
-      for (; at < live.length && ids.length < PAGE; at++) {
+      for (; at < live.length && sids.length < PAGE; at++) {
         const row = source.row(live[at]);
         if (row === null || row.gone) continue;
         if (row.encrypted) sealed.push(live[at]);
-        else ids.push(live[at]);
+        else sids.push(live[at]);
       }
       for (let i = 0; i < sealed.length; i++) await this.#storage.delete(sealed[i], { actor });
-      if (ids.length > 0) {
-        if (purge) await source.purgeMany(ids, { actor });
+      if (sids.length > 0) {
+        if (purge) await source.purgeMany(sids, { actor });
         else {
           await this.#storage.transact(
             async (tx) => {
-              for (let i = 0; i < ids.length; i++) await tx.delete(ids[i], { actor });
+              for (let i = 0; i < sids.length; i++) await tx.delete(sids[i], { actor });
             },
             { actor },
           );
         }
       }
-      removed += ids.length + sealed.length;
+      removed += sids.length + sealed.length;
     }
     this.#storage.logger.info({ event: 'collection.remove', entity: this.#name, purge, removed });
     return { removed };
   }
 
   /** The record, or null when it is absent or belongs to another collection. */
-  async get(id, options = {}) {
-    if (this.#foreign(id)) return null;
-    return this.#storage.get(id, options);
+  async get(sid, options = {}) {
+    if (this.#foreign(sid)) return null;
+    return this.#storage.get(sid, options);
   }
 
   /**
@@ -394,20 +394,20 @@ class Collection extends Emitter {
   }
 
   /**
-   * The records of `ids` that are live and of this collection, as a Map by
-   * id — one read of the engine for the ones not cached (`records.getMany`);
-   * an id absent, gone or of another collection is left out. To follow a
-   * set of ids, `select({ id: { $in: ids } }).watch(...)`.
+   * The records of `sids` that are live and of this collection, as a Map by
+   * sid — one read of the engine for the ones not cached (`records.getMany`);
+   * a sid absent, gone or of another collection is left out. To follow a
+   * set of sids, `select({ sid: { $in: sids } }).watch(...)`.
    */
-  async findByIds(ids) {
-    if (!Array.isArray(ids)) throw new ArgumentError('findByIds() takes an array of ids');
-    const found = await this.#storage[SOURCE].loadMany(ids);
+  async findBySids(sids) {
+    if (!Array.isArray(sids)) throw new ArgumentError('findBySids() takes an array of sids');
+    const found = await this.#storage[SOURCE].loadMany(sids);
     const out = new Map();
     for (const entry of found) {
-      const id = entry[0];
+      const sid = entry[0];
       const data = entry[1];
       if (data === null || data.$type !== this.#name) continue;
-      out.set(id, JSON.parse(JSON.stringify(data)));
+      out.set(sid, JSON.parse(JSON.stringify(data)));
     }
     return out;
   }
@@ -423,39 +423,39 @@ class Collection extends Emitter {
   }
 
   /** Replaces the record wholesale, stamped as this collection's. */
-  async set(id, data, options) {
+  async set(sid, data, options) {
     if (!isPlainObject(data)) throw new ArgumentError('set() takes a plain object');
-    return this.#storage.set(id, { ...data, $type: this.#name }, options);
+    return this.#storage.set(sid, { ...data, $type: this.#name }, options);
   }
 
-  async delete(id, options = {}) {
-    this.#mine(id);
-    return this.#storage.delete(id, options);
+  async delete(sid, options = {}) {
+    this.#mine(sid);
+    return this.#storage.delete(sid, options);
   }
 
-  async update(id, delta, options = {}) {
+  async update(sid, delta, options = {}) {
     const isNamingType =
       isPlainObject(delta) && (Object.hasOwn(delta, '$type') || Object.hasOwn(delta.$set ?? {}, '$type'));
     if (isNamingType) throw new ArgumentError('$type is immutable; update() may not name it');
-    this.#mine(id);
-    return this.#storage.update(id, delta, options);
+    this.#mine(sid);
+    return this.#storage.update(sid, delta, options);
   }
 
-  async unset(id, fields, options = {}) {
-    this.#mine(id);
-    return this.#storage.unset(id, fields, options);
+  async unset(sid, fields, options = {}) {
+    this.#mine(sid);
+    return this.#storage.unset(sid, fields, options);
   }
 
   /** Changes the record by a function, inside the queue — the database's `modify()` for a record of this collection. */
-  async modify(id, fn, options = {}) {
-    this.#mine(id);
-    return this.#storage.modify(id, fn, options);
+  async modify(sid, fn, options = {}) {
+    this.#mine(sid);
+    return this.#storage.modify(sid, fn, options);
   }
 
-  /** The live Document of `id` — of this collection, or `ALX_ERR_NOT_FOUND`. */
-  async document(id) {
-    this.#mine(id);
-    return this.#storage.document(id);
+  /** The live Document of `sid` — of this collection, or `ALX_ERR_NOT_FOUND`. */
+  async document(sid) {
+    this.#mine(sid);
+    return this.#storage.document(sid);
   }
 }
 

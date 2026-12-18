@@ -89,7 +89,7 @@ const recordSpanError = (handle, error, includeIdentity) => {
     handle.error = true;
     const span = handle?.span;
     if (!span) return;
-    // A message such as "Record <id> is invalid" is identity too: without
+    // A message such as "Record <sid> is invalid" is identity too: without
     // it, the status says what kind of failure, not whose.
     if (includeIdentity) span.recordException?.(error);
     const message = includeIdentity ? error?.message : `${error?.code ?? error?.name ?? 'error'}`;
@@ -366,7 +366,7 @@ const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
       });
       insertsNamed = meter.createCounter('syncom.insert.named', {
         unit: '{insert}',
-        description: 'Inserts under an id the data named, by result: ok, exists',
+        description: 'Inserts under a sid the data named, by result: ok, exists',
       });
       sharedOps = meter.createCounter('syncom.shared.ops', {
         unit: '{op}',

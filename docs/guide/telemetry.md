@@ -83,7 +83,7 @@ an idle queue opens no span (a span costs the promises that path exists to spare
 
 <<< @/examples/telemetry.mjs#writer
 
-`includeIdentity: false` keeps record ids, peer urls, node ids and scopes off spans, and records a
+`includeIdentity: false` keeps record sids, peer urls, node ids and scopes off spans, and records a
 failure's `code` instead of the exception, whose message names the record. None of those is ever a metric
 label at any setting. `createTelemetry()` builds the writer the core records through, which you can hand to
 `createDatabase({ telemetry })` as it is (the core takes a writer without the plugin) or to an `OpLog` opened

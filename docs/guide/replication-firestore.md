@@ -64,9 +64,9 @@ connector still compares Firestore's own shape, so an edit's transaction checks 
 | `stream` | `true` | Listen with `onSnapshot`; `false` and the connector pulls every `retryTime` |
 | `lookback` | `0` | How far before its checkpoint each pull starts, in ms |
 
-The pull's checkpoint is `{ seconds, nanoseconds, id }`: the last document's stamp, whole, and its id. A cursor of
-milliseconds would skip or repeat the rest of a commit's documents, so the adapter keeps the stamp as the server set
-it. A checkpoint of any other shape is no checkpoint: the pull starts from the beginning. A document whose stamp is still pending (a write of the SDK's own cache, not yet on the server) is left to the next
+The pull's checkpoint is `{ seconds, nanoseconds, sid }`: the last document's stamp, whole, and its sid (a record's
+sid is its document ID). A cursor of milliseconds would skip or repeat the rest of a commit's documents, so the
+adapter keeps the stamp as the server set it. A checkpoint of any other shape is no checkpoint: the pull starts from the beginning. A document whose stamp is still pending (a write of the SDK's own cache, not yet on the server) is left to the next
 pull, and `waitForPendingWrites` is awaited first where the SDK has it. A push writes at most 500 rows per transaction,
 Firestore's limit. `onSnapshot` watches the newest document, and each change the server confirmed is a `RESYNC`; the
 listener's error is an `END`, and the connector listens again after a backoff.
@@ -91,8 +91,8 @@ its checkpoint, the connector passes over the documents it already knows, and th
   (`sdk: { ...firestoreSdk, getDocs: firestoreSdk.getDocsFromServer }`), which the SDK documents as returning an
   error when the network is not available.
 - **Deletions are documents.** A `deleteDoc` by another client is never seen; set `_deleted: true` instead.
-- **Ids Firestore keeps for itself.** An id of the form `__name__` is refused by the SDK; the connector parks that row
-  as `refused` with the SDK's error code, and the rest of the batch goes on. A value the SDK cannot store (a nested
+- **Document IDs Firestore keeps for itself.** A sid of the form `__name__` is refused by the SDK; the connector
+  parks that row as `refused` with the SDK's error code, and the rest of the batch goes on. A value the SDK cannot store (a nested
   array) is refused the same way.
 - **Firestore types need a modifier.** A `Timestamp`, a `GeoPoint` or a reference in your own fields makes the
   document refused on pull with the reason `value` unless `modifier.pull` turns it into JSON

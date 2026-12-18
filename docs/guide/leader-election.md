@@ -95,7 +95,7 @@ The new leader opens the database beside its follower, moves everything it hande
 instance, and only then closes the follower, so `shared.db` is never empty. It is the same node as
 before: the same node id, the same log, the same list of peers. The server sees a reconnect, not a new
 node, and the new leader dials where the old one did. `generation` counts up at every change of instance,
-and the `rebind` event fires once everything was moved. A live `shared.document(id)` keeps working across
+and the `rebind` event fires once everything was moved. A live `shared.document(sid)` keeps working across
 the change and reads the record again once from the new instance.
 
 A follower's write that reached no leader (the old one was already gone) waits for the new leader and runs

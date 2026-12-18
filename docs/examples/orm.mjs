@@ -50,10 +50,10 @@ assert.deepEqual(
 
 // #region hidden
 console.log(Object.keys(task)); // [ 'title', 'done', '$type' ]: the fields, no methods
-console.log(await board.Task.get(task.id)); // { title: 'Write the docs', done: true, $type: 'Task' }: nothing of them saved
+console.log(await board.Task.get(task.sid)); // { title: 'Write the docs', done: true, $type: 'Task' }: nothing of them saved
 // #endregion hidden
 assert.ok(!Object.keys(task).includes('label'));
-assert.deepEqual(await board.Task.get(task.id), { title: 'Write the docs', done: true, $type: 'Task' });
+assert.deepEqual(await board.Task.get(task.sid), { title: 'Write the docs', done: true, $type: 'Task' });
 await board.close();
 
 // #region clash

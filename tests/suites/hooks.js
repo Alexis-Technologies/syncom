@@ -10,7 +10,7 @@ const { MemoryLink } = require('../utils/memory-link.js');
 const { packOps } = require('../../src/ops.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
 
-const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
+const remoteOp = (origin, seq, type, sid, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, sid, ...extra });
 
 const runHooksTests = (assert, createStorage) => {
   const hookError = (hook) => ({ name: 'HookError', code: 'ALX_ERR_HOOK_FAILED', hook });
@@ -134,7 +134,7 @@ const runHooksTests = (assert, createStorage) => {
         },
       ],
     );
-    assert.ok(seen.every((ctx) => ctx.id === id && ctx.via === null && ctx.from === null));
+    assert.ok(seen.every((ctx) => ctx.sid === id && ctx.via === null && ctx.from === null));
     // A splice's context carries the call as the caller made it.
     const splice = seen.find((ctx) => ctx.type === 'splice');
     assert.deepStrictEqual([splice.index, splice.count, splice.content], [0, 0, 'hi']);
@@ -261,7 +261,7 @@ const runHooksTests = (assert, createStorage) => {
     const reads = [];
     const storage = await createStorage(t2, 'A', {
       hooks: {
-        beforeWrite: async ({ id, data }) => {
+        beforeWrite: async ({ sid: id, data }) => {
           reads.push(await storage.get(id));
           if (data?.echo) await storage.update(id, { echoed: true });
         },
@@ -281,7 +281,7 @@ const runHooksTests = (assert, createStorage) => {
     let deny = false;
     const storage = await createStorage(t2, 'A', {
       hooks: {
-        beforeRead: ({ id }) => {
+        beforeRead: ({ sid: id }) => {
           if (deny) throw new Error(`no ${id}`);
         },
         afterRead: (ctx, data) => {
@@ -306,7 +306,7 @@ const runHooksTests = (assert, createStorage) => {
     assert.deepStrictEqual([record.name, record.ssn], ['Ada L.', '***'], 'a changed Record is redacted still');
     assert.strictEqual(storage.getCachedData(id).ssn, '123', 'the cache is raw');
     const page = await storage.snapshot();
-    assert.strictEqual(page.records.find((r) => r.id === id).data.ssn, '123', 'replication is raw');
+    assert.strictEqual(page.records.find((r) => r.sid === id).data.ssn, '123', 'replication is raw');
     assert.strictEqual(await storage.swap(id, { name: 'Ada L.' }, { ssn: '123' }), true, 'swap compares raw');
     assert.deepStrictEqual(await storage.get(id), { name: 'Ada L.', ssn: '***' });
     deny = true;
@@ -696,7 +696,7 @@ const runReadHookQueueTests = (assert, createStorage) => {
     const echoes = [];
     const storage = await createStorage(t2, 'A', {
       hooks: {
-        afterRead: async ({ id }, data) => {
+        afterRead: async ({ sid: id }, data) => {
           if (data?.slow) await held;
           // Once per record: a later read of the echoed record queues nothing,
           // so no write is left running behind the test.

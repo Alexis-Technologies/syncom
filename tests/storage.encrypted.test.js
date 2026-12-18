@@ -42,7 +42,7 @@ describe('encrypted storage', () => {
     assert.deepStrictEqual(updates.at(-1), { title: 'Swapped' });
 
     const note = await storage.Note.insert({ text: 'n' });
-    assert.deepStrictEqual((await storage.list()).sort(), [id, note.id].sort());
+    assert.deepStrictEqual((await storage.list()).sort(), [id, note.sid].sort());
     assert.strictEqual(await storage.has(id), true);
     await assert.rejects(() => storage.inc(id, 'hits', 1), /encrypted/);
     assert.strictEqual(ops.length, 0, 'encrypted records never leave the node');
@@ -52,13 +52,13 @@ describe('encrypted storage', () => {
     await storage.delete(id);
     assert.strictEqual(await storage.get(id), null);
     assert.strictEqual(await storage.has(id), false);
-    assert.deepStrictEqual(await storage.list(), [note.id]);
+    assert.deepStrictEqual(await storage.list(), [note.sid]);
     assert.strictEqual(await record.data(), null);
 
     // A cold reopen decrypts with the stored key pair.
     await storage.close();
     const reopened = await syncom.createDatabase({ path: dir, logger: false, encrypted: true });
-    assert.deepStrictEqual(await reopened.get(note.id), { text: 'n', $type: 'Note' });
+    assert.deepStrictEqual(await reopened.get(note.sid), { text: 'n', $type: 'Note' });
     await reopened.close();
   });
 
@@ -90,7 +90,7 @@ describe('encrypted storage', () => {
     t2.after(() => cleanupTemp(dir));
     const storage = await syncom.createDatabase({ path: dir, logger: false, encrypted: true });
     const id = await storage.insert({ secret: 'mine' });
-    const op = { origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', id, data: { secret: 'theirs' } };
+    const op = { origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'set', sid: id, data: { secret: 'theirs' } };
     const result = await storage.applyRemote([op]);
     assert.strictEqual(result.applied, 1);
     assert.strictEqual(result.skipped, 1, 'accepted for the log and the vector, not for the record');

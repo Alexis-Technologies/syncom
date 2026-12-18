@@ -32,15 +32,15 @@ const editOffline = async ({ server, laptop, phone, links, all }) => {
   await settle(all);
   links.laptop.disconnect();
   links.phone.disconnect();
-  await laptop.Task.update(task.id, { starts: 5 }); // 5..10 on the laptop
-  await phone.Task.update(task.id, { due: 3 }); // 1..3 on the phone
+  await laptop.Task.update(task.sid, { starts: 5 }); // 5..10 on the laptop
+  await phone.Task.update(task.sid, { due: 3 }); // 1..3 on the phone
   await links.laptop.reconnect();
   await settle([server, laptop]);
   await links.phone.reconnect();
   await settle(all);
   const days = [];
   for (const db of all) {
-    const { starts, due } = await db.Task.get(task.id);
+    const { starts, due } = await db.Task.get(task.sid);
     days.push(`${starts}..${due}`);
   }
   return days; // as the server, the laptop and the phone read the task

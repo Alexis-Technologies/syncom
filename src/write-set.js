@@ -1,7 +1,7 @@
 'use strict';
 
 // A write set as the engine contract shapes it (src/engine.js): every
-// namespace, key, tag and piece's name a key, every id one `isId` admits,
+// namespace, key, tag and piece's name a key, every sid one `isSid` admits,
 // every value a text, a record an object — refused with the member's name.
 // What the files engine checks before a key becomes a file name, and a
 // served engine (src/engines/remote.js) before a value becomes a filter.
@@ -13,26 +13,26 @@ const { ArgumentError } = require('./argument-errors.js');
 // A record row's pieces: `{ put: [[name, text]…], remove: [name…] }`, either optional.
 const checkPieces = (row, fail) => {
   const pieces = row.pieces;
-  if (pieces === null || typeof pieces !== 'object') fail(`record ${row.id}: pieces`);
+  if (pieces === null || typeof pieces !== 'object') fail(`record ${row.sid}: pieces`);
   const made = pieces.put;
   if (made !== undefined) {
-    if (!Array.isArray(made)) fail(`record ${row.id}: pieces.put is a list`);
+    if (!Array.isArray(made)) fail(`record ${row.sid}: pieces.put is a list`);
     for (let k = 0; k < made.length; k++) {
       if (!Array.isArray(made[k]) || !isKvKey(made[k][0]) || typeof made[k][1] !== 'string') {
-        fail(`record ${row.id}: a piece is [name, text]`);
+        fail(`record ${row.sid}: a piece is [name, text]`);
       }
     }
   }
   const dropped = pieces.remove;
   if (dropped !== undefined) {
-    if (!Array.isArray(dropped)) fail(`record ${row.id}: pieces.remove is a list`);
+    if (!Array.isArray(dropped)) fail(`record ${row.sid}: pieces.remove is a list`);
     for (let k = 0; k < dropped.length; k++) {
-      if (!isKvKey(dropped[k])) fail(`record ${row.id}: a piece's name`);
+      if (!isKvKey(dropped[k])) fail(`record ${row.sid}: a piece's name`);
     }
   }
 };
 
-const checkWriteSet = (batch, isId, label) => {
+const checkWriteSet = (batch, isSid, label) => {
   const fail = (what) => {
     throw new ArgumentError(`${label}: ${what}`);
   };
@@ -62,14 +62,14 @@ const checkWriteSet = (batch, isId, label) => {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (row === null || typeof row !== 'object') fail('a record row is an object');
-      if (!isId(row.id)) fail(`${JSON.stringify(row.id)} is not a record id`);
+      if (!isSid(row.sid)) fail(`${JSON.stringify(row.sid)} is not a record sid`);
       const isObjectRow = row.stored !== undefined;
       const isTextRow = row.text !== undefined;
-      if (isObjectRow === isTextRow) fail(`record ${row.id}: stored or text, one of them`);
+      if (isObjectRow === isTextRow) fail(`record ${row.sid}: stored or text, one of them`);
       if (isObjectRow && (row.stored === null || typeof row.stored !== 'object' || Array.isArray(row.stored))) {
-        fail(`record ${row.id}: stored is an object`);
+        fail(`record ${row.sid}: stored is an object`);
       }
-      if (isTextRow && typeof row.text !== 'string') fail(`record ${row.id}: text is a text`);
+      if (isTextRow && typeof row.text !== 'string') fail(`record ${row.sid}: text is a text`);
       if (row.pieces !== undefined) checkPieces(row, fail);
     }
   }
@@ -77,7 +77,7 @@ const checkWriteSet = (batch, isId, label) => {
   if (removed !== undefined) {
     if (!Array.isArray(removed)) fail('remove is a list');
     for (let i = 0; i < removed.length; i++) {
-      if (!isId(removed[i])) fail(`${JSON.stringify(removed[i])} is not a record id`);
+      if (!isSid(removed[i])) fail(`${JSON.stringify(removed[i])} is not a record sid`);
     }
   }
   const copied = batch.copies?.put;
@@ -85,8 +85,8 @@ const checkWriteSet = (batch, isId, label) => {
     if (!Array.isArray(copied)) fail('copies.put is a list');
     for (let i = 0; i < copied.length; i++) {
       const copy = copied[i];
-      if (!Array.isArray(copy) || !isKvKey(copy[0]) || !isId(copy[1]) || typeof copy[2] !== 'string') {
-        fail('a copy is [tag, id, text]');
+      if (!Array.isArray(copy) || !isKvKey(copy[0]) || !isSid(copy[1]) || typeof copy[2] !== 'string') {
+        fail('a copy is [tag, sid, text]');
       }
     }
   }
@@ -94,7 +94,9 @@ const checkWriteSet = (batch, isId, label) => {
   if (uncopied !== undefined) {
     if (!Array.isArray(uncopied)) fail('copies.remove is a list');
     for (let i = 0; i < uncopied.length; i++) {
-      if (!Array.isArray(uncopied[i]) || !isKvKey(uncopied[i][0]) || !isId(uncopied[i][1])) fail('a copy is [tag, id]');
+      if (!Array.isArray(uncopied[i]) || !isKvKey(uncopied[i][0]) || !isSid(uncopied[i][1])) {
+        fail('a copy is [tag, sid]');
+      }
     }
   }
   return batch;

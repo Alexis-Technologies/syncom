@@ -107,7 +107,7 @@ runs this arrangement over the memory engine, which is shared within one process
 ## Split the data into buckets
 
 A hub that holds every tenant's data does not have to send all of it to everyone. Give each record a
-scope with `sync.scope(id, data)` (a tenant, a project, a team), register each client with the scopes
+scope with `sync.scope(sid, data)` (a tenant, a project, a team), register each client with the scopes
 it may hold, and the hub sends each client its scopes alone and takes from it only writes to them.
 Sequence numbers run per origin and scope, so a client of one scope sees no holes in its streams.
 [Partial sync](./partial-sync) shows the setup, and scopes work the same on every topology above.

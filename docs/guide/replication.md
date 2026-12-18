@@ -82,8 +82,8 @@ node whose dial failed is not waited for.
 
 The phone did nothing to receive the task. The laptop pushed the op to the server, the server's feed
 carried it to the phone, and the phone's live query ran again, the same way it does for a local write.
-`awaitDocumentPushed(id)` resolves once every node the laptop pushes to holds the laptop's newest write of
-that record, which is how you show "saved to the server" in a UI.
+`awaitDocumentPushed(sid)` resolves once every node the laptop pushes to holds the laptop's newest write of
+the record of that sid (the string that names it, `task.sid` here), which is how you show "saved to the server" in a UI.
 
 ## Go offline and come back
 
@@ -158,7 +158,7 @@ holds, and each takes a `{ signal }` to give up waiting.
 | --- | --- |
 | `awaitInitialReplication()` | every enabled node has been reached and its feed read to the end at least once since it was dialed |
 | `awaitInSync()` | every enabled node is connected, nothing is left to push to it, and its feed is read to the end, right now |
-| `awaitDocumentPushed(id)` | every node this node pushes to holds this node's newest write of the record |
+| `awaitDocumentPushed(sid)` | every node this node pushes to holds this node's newest write of the record |
 
 "In sync" means in sync with the hosts this node dials, at that moment. A write that another node has
 not pushed to the server yet is not part of it, and a node that is disabled, or whose dial failed, is not

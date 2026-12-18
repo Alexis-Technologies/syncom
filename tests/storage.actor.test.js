@@ -28,13 +28,13 @@ describe('Actor on ops', () => {
     await storage.inc(id, 'hits', 1, { actor: 'bob' });
     await storage.swap(id, { n: 3 }, { n: 2 }, { actor: 'cy' });
     const post = await storage.Post.insert({ title: 'a' }, { actor: 'dee' });
-    await storage.Post.update(post.id, { title: 'b' }, { actor: 'eve' });
+    await storage.Post.update(post.sid, { title: 'b' }, { actor: 'eve' });
     const record = await storage.document(id);
     record.n = 4;
     await record.save({ actor: 'fay' });
     await record.inc('hits', 1, { actor: 'gus' });
     await record.delete({ actor: 'hal' });
-    await storage.Post.delete(post.id, { actor: 'ivy' });
+    await storage.Post.delete(post.sid, { actor: 'ivy' });
     assert.deepStrictEqual(
       ops.map((op) => [op.type, op.actor]),
       [
@@ -50,14 +50,14 @@ describe('Actor on ops', () => {
         ['delete', 'ivy'],
       ],
     );
-    assert.strictEqual('actor' in ((await storage.get(post.id)) ?? {}), false, 'never in the record');
+    assert.strictEqual('actor' in ((await storage.get(post.sid)) ?? {}), false, 'never in the record');
     const page = await storage.snapshot();
     assert.strictEqual(
       page.records.some((r) => 'actor' in r.meta),
       false,
       'nor in the meta',
     );
-    await storage.mergeSnapshot([{ id: 'from-peer', data: { x: 1 }, meta: page.records[0].meta }]);
+    await storage.mergeSnapshot([{ sid: 'from-peer', data: { x: 1 }, meta: page.records[0].meta }]);
     assert.strictEqual(ops.at(-1).type, 'merge');
     assert.strictEqual(ops.at(-1).actor, undefined);
   });
@@ -126,7 +126,7 @@ describe('Actor on ops', () => {
     );
     // Whatever a peer puts there is taken as it is — a claim, not a check.
     const result = await b.applyRemote([
-      { origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'write', id: 'p', data: { n: 1 }, actor: 7 },
+      { origin: 'peer', seq: 1, ts: Date.now() + 1, type: 'write', sid: 'p', data: { n: 1 }, actor: 7 },
     ]);
     assert.strictEqual(result.applied, 1);
     assert.strictEqual(b.log.since(undefined).at(-1).op.actor, 7);

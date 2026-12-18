@@ -330,9 +330,9 @@ describe('attachments as streams', () => {
     await assert.rejects(db.attachments.put(id, 'typed.bin', again.chunks, { type: '' }), INVALID_ARGUMENT);
     await assert.rejects(db.attachments.put('absent', 'a.bin', again.chunks), {
       code: 'ALX_ERR_NOT_FOUND',
-      id: 'absent',
+      sid: 'absent',
     });
-    await assert.rejects(db.attachments.put('no id!', 'a.bin', again.chunks), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(db.attachments.put('no id!', 'a.bin', again.chunks), { code: 'ALX_ERR_INVALID_SID' });
     assert.deepStrictEqual(again.seen, { read: 0, released: false });
     assert.strictEqual(seen.sessions, 1, 'no session of the store for any of the five');
     // Bytes in hand for a record that is not there are not stored either.

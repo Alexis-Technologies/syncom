@@ -323,10 +323,10 @@ const push = (host) => async (context, args) => {
     const named = [];
     for (let i = 0; i < taking.length; i++) {
       const op = taking[i];
-      if (!isPlainObject(op.data) || typeof op.id !== 'string') continue;
+      if (!isPlainObject(op.data) || typeof op.sid !== 'string') continue;
       named.length = 0;
       namedBlobs(op.data, named);
-      for (let j = 0; j < named.length; j++) host.shared.expect(node, `${named[j][1]}/${op.id}/${named[j][0]}`);
+      for (let j = 0; j < named.length; j++) host.shared.expect(node, `${named[j][1]}/${op.sid}/${named[j][0]}`);
     }
     return {
       ...result,

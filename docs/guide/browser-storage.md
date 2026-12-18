@@ -83,7 +83,7 @@ When the origin is full, a write fails in one of two places:
   `cause`, and the next write goes through once there is room.
 - **The record cannot land.** The op is already in the log and replicates, so the write resolves and its record is
   held in memory, where reads find it. The database's `error` event carries `ALX_ERR_UNPERSISTED` with `quota: true` and
-  the ids, and the next open replays the log onto the storage.
+  the records' sids, and the next open replays the log onto the storage.
 
 OPFS needs a secure context (HTTPS or `localhost`), and so does Web Crypto, which syncom hashes with on every
 storage, IndexedDB included, so serve the app over one.

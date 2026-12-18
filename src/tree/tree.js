@@ -124,14 +124,14 @@ const join = (a, b) => moves.joinTrees(a, b);
 // no room left between its neighbours (an index past MAX_FI), is
 // ALX_ERR_OUT_OF_RANGE. Siblings that share an index order by stamp, and a node put
 // after one of them lands after all of them.
-const resolve = (core, id, type, payload, current) => {
+const resolve = (core, sid, type, payload, current) => {
   const { key, node, parent, after, before } = payload;
   const held = current ? blockOf(current, key) : undefined;
   const state = moves.stateOf(held ?? moves.createTree());
   if (moves.under(state, node, parent)) {
     const where = parent === node ? 'itself' : `${parent}, a node under it`;
-    const message = `Node ${node} of field ${key} of record ${id} cannot go under ${where}`;
-    throw new SyncomError(message, { code: 'ALX_ERR_CYCLE', id, field: key, node, parent });
+    const message = `Node ${node} of field ${key} of record ${sid} cannot go under ${where}`;
+    throw new SyncomError(message, { code: 'ALX_ERR_CYCLE', sid, field: key, node, parent });
   }
   // The siblings without the node in one pass: where it was, and where the
   // sibling it lands after or before is among the others.
@@ -152,8 +152,8 @@ const resolve = (core, id, type, payload, current) => {
   let at = siblings.length;
   if (next !== undefined) {
     if (i < 0) {
-      const message = `Node ${next} is not under ${parent ?? 'the root'} of field ${key} of record ${id}`;
-      throw new SyncomError(message, { code: 'ALX_ERR_NOT_FOUND', id, field: key, node: next });
+      const message = `Node ${next} is not under ${parent ?? 'the root'} of field ${key} of record ${sid}`;
+      throw new SyncomError(message, { code: 'ALX_ERR_NOT_FOUND', sid, field: key, node: next });
     }
     at = after !== undefined ? i + 1 : i;
   }
@@ -161,10 +161,10 @@ const resolve = (core, id, type, payload, current) => {
   if (parent !== moves.TRASH) {
     const depth = (parent === null ? 0 : moves.depthOf(state, parent)) + moves.heightOf(state, node);
     if (depth > moves.MAX_DEPTH) {
-      const message = `Node ${node} of field ${key} of record ${id} would reach level ${depth}; a tree reads ${moves.MAX_DEPTH}`;
+      const message = `Node ${node} of field ${key} of record ${sid} would reach level ${depth}; a tree reads ${moves.MAX_DEPTH}`;
       throw new SyncomError(message, {
         code: 'ALX_ERR_OUT_OF_RANGE',
-        id,
+        sid,
         field: key,
         node,
         depth,
@@ -185,10 +185,10 @@ const resolve = (core, id, type, payload, current) => {
   }
   const fractionalIndex = between(lower, upper);
   if (fractionalIndex.length > moves.MAX_FI) {
-    const message = `No room left between the neighbours of node ${node} in field ${key} of record ${id}; move a sibling away or reset the field`;
+    const message = `No room left between the neighbours of node ${node} in field ${key} of record ${sid}; move a sibling away or reset the field`;
     throw new SyncomError(message, {
       code: 'ALX_ERR_OUT_OF_RANGE',
-      id,
+      sid,
       field: key,
       node,
       reason: 'fi',
@@ -288,12 +288,12 @@ const compact = () => [];
  * and with `ALX_ERR_NOT_FOUND` for a sibling not under `parent`; a move to where
  * the node already is makes no op.
  */
-const treeMove = async (core, id, key, node, parent = null, { after, before, actor } = {}) => {
+const treeMove = async (core, sid, key, node, parent = null, { after, before, actor } = {}) => {
   treeArgs('treeMove', key, node, parent, { after, before });
   const payload = { key, node, parent };
   if (after !== undefined) payload.after = after;
   if (before !== undefined) payload.before = before;
-  await core.commit('tree', id, payload, { actor });
+  await core.commit('tree', sid, payload, { actor });
 };
 
 /**
@@ -301,9 +301,9 @@ const treeMove = async (core, id, key, node, parent = null, { after, before, act
  * move under the trash, which no reading shows. A node not yet known here
  * is created there, so a creation of it elsewhere lands removed.
  */
-const treeRemove = async (core, id, key, node, { actor } = {}) => {
+const treeRemove = async (core, sid, key, node, { actor } = {}) => {
   treeArgs('treeRemove', key, node, null);
-  await core.commit('tree', id, { key, node, parent: moves.TRASH }, { actor });
+  await core.commit('tree', sid, { key, node, parent: moves.TRASH }, { actor });
 };
 
 /** The tree kind: register with `createDatabase({ plugins: [tree] })`. */

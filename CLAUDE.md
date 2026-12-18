@@ -10,7 +10,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 
 | File | What it holds |
 | --- | --- |
-| [src/CLAUDE.md](./src/CLAUDE.md) | The core: every top-level module of `src/` and the rules that span the core: plugins and the seam of the api plugins, ids, a peer's op, own keys, the op model and its kinds, paths, the three write paths, the log, stamps, the hash chain, purge, the catalog, locks, fsi, hooks and events |
+| [src/CLAUDE.md](./src/CLAUDE.md) | The core: every top-level module of `src/` and the rules that span the core: plugins and the seam of the api plugins, sids, a peer's op, own keys, the op model and its kinds, paths, the three write paths, the log, stamps, the hash chain, purge, the catalog, locks, fsi, hooks and events |
 | [src/files/CLAUDE.md](./src/files/CLAUDE.md) | The files engine: today's layout byte for byte, the order of a write set |
 | [src/memory/CLAUDE.md](./src/memory/CLAUDE.md) | The backend and the engine in memory: objects, not texts; a path outlives its instance |
 | [src/idb/CLAUDE.md](./src/idb/CLAUDE.md) | IndexedDB: the file store and the engine over object stores — a key range, a transaction per write set |
@@ -96,12 +96,12 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
 - **Every error syncom throws on purpose has a `code`, and every code starts with `ALX_ERR_`.** `src/errors.js`:
   - a failure that can happen to correct calling code — given the data, the files or the peers — is
     `new SyncomError(message, { code, cause, ...fields })`, its code in the `SyncomErrorCode` union of `index.d.ts`,
-    a field laid on the error by its name (`err.id`); `HookError` and `ValidationError` (its message syncom's
+    a field laid on the error by its name (`err.sid`); `HookError` and `ValidationError` (its message syncom's
     `describeIssues`) extend it and set their code themselves;
   - a wrong argument, option, definition or hook result is an `ArgumentError` (it extends `TypeError`; one code,
     `ALX_ERR_INVALID_ARGUMENT`), or an `ArgumentRangeError` (a `RangeError`, the same code) where the API always threw
     a `RangeError` (`src/order/order.js`). Never a bare `TypeError`, `RangeError` or `Error` for it;
-  - a value that is data (`ALX_ERR_INVALID_ID`, `ALX_ERR_TYPE_IMMUTABLE`, `ALX_ERR_INVALID_VERSION`,
+  - a value that is data (`ALX_ERR_INVALID_SID`, `ALX_ERR_TYPE_IMMUTABLE`, `ALX_ERR_INVALID_VERSION`,
     `ALX_ERR_PRESENCE_SIZE`…) or configuration (`ALX_ERR_NO_CHAIN`, `ALX_ERR_PLUGIN_MISSING`) is
     `new DataError(message, { code, details })` (a `TypeError`, one shape: `details` null where the code documents
     nothing) — the `DataErrorCode` union, never in `SyncomErrorCode`.
@@ -209,7 +209,7 @@ Where syncom keeps a way of its own, on purpose:
   engine's nodes in memory (a rope's, a tree log's `{ n, m, w }`), which a minifier keeps — bytes in every bundle; and
   `i`/`j`/`k`, `x`/`y`, a comparator's `a`/`b`, a binary search's `lo`/`hi`/`mid`, ProseMirror's `attrs`. The rest is
   held by oxlint's `id-length` (`src/**`) and `tests/package/naming.test.js` (booleans, abbreviations).
-- **On purpose, against a skill:** the API's positional arguments (`swap(id, changes, prev)`, `move(key, from, to)`:
+- **On purpose, against a skill:** the API's positional arguments (`swap(sid, changes, prev)`, `move(key, from, to)`:
   RxDB's shape); `browser` before `types` in `exports` (`.`, `./signing`, `./encryption`: a resolver with the browser
   condition would never see the browser typings); `layered().close()` closes the layers it was handed (the composite
   owns them, as layered.js documents); `new Function` in `src/contracts/contracts.js` (a contract of the node's own

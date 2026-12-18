@@ -21,7 +21,7 @@ src/schema/entity.js      project / unproject / foldSet — the record as its va
   validator (adapted in `src/schema/define.js`, the schema plugin's; the core
   only applies what the plugin's `schema` hook handed it, through
   `src/schema/entity.js`) sees
-  the record as the op leaves it, under `idField` and without `$type`, and
+  the record as the op leaves it, under `sidField` and without `$type`, and
   for a local `write`/`set` what it returns is folded back INTO the op
   (defaults, aliases, stripped keys), so peers receive the validated record;
   a `set` keeps only its own keys plus the ones the record lacked. A local
@@ -80,7 +80,7 @@ src/schema/entity.js      project / unproject / foldSet — the record as its va
   version is a client's word), never what a host this node reads sends; (1) the log PINS it until it lands (`#replayHeld`: this node runs its version, or
   opens with `'apply'` — `isAppliedHere`, the one reading of the flag), whatever the retention; dropped, it was gone for
   good, since this node's vector counts it; (2) `snapshot()` serves a record with what is held of it (`heldOver`,
-  `heldIds`): whoever joins through this node adopts that vector and is never offered those ops again; (3) it is held
+  `heldSids`): whoever joins through this node adopts that vector and is never offered those ops again; (3) it is held
   LAST in `applyOne`, behind the pusher's scopes, the purge's scrub and `authorizeWrite`, judged against `judgedOf` (the
   held state, kept for the batch): held first, a peer that claimed a newer version wrote what no rule was asked about;
   (4) the same state joined twice is one op (`mergeOne` applies it over the held state). A reader of records that

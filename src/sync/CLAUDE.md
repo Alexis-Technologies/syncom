@@ -173,7 +173,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   what it refused in the push's answer (`refused`, `reason: 'rule'` with the record as it holds it; `'scope'` without
   it) and the dialer sets itself straight (`#refused`: the fields the op touched — `touchedBy`: a set's keys, an
   unset's names, a kind's op's `key`, the whole record for a write, a delete, a merge or an op the log compacted —
-  brought to the host's through the seam's `revert(id, current, fields, { actor: 'revert', kinds })` — a field AND
+  brought to the host's through the seam's `revert(sid, current, fields, { actor: 'revert', kinds })` — a field AND
   every path under it, an op at the field laying a floor the paths are made again above (`#revert`) — which diffs the
   reading by kind (`diffViews`: a counter by an inc, a set by adds and removes, a text by its splices) so what the
   host accepted since stands — `kinds`, the refusal's, says which of the host's fields are no registers (`refuse` in

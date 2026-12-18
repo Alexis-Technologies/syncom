@@ -528,7 +528,7 @@ describe('drop()', () => {
     await again.drop();
     const empty = await inner.open('app', {});
     try {
-      assert.deepStrictEqual(await empty.records.ids({ limit: 1 }), []);
+      assert.deepStrictEqual(await empty.records.sids({ limit: 1 }), []);
       assert.strictEqual(await empty.kv.has('', 'node.json'), false);
     } finally {
       await empty.close();

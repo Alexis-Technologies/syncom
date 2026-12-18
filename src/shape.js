@@ -2,7 +2,7 @@
 
 const { DataError } = require('./argument-errors.js');
 // The shapes checked where something enters a storage — a caller's object, a
-// record id, an origin or a scope, a peer's op — and the JSON copy taken at
+// record sid, an origin or a scope, a peer's op — and the JSON copy taken at
 // that boundary. No requires beyond ./errors.js: this file ships to the browser as it is.
 
 const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -17,20 +17,20 @@ const own = (object, key) =>
 // cache, the log entries and the next op's base to themselves.
 const asJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
-// A record id is a file name on three platforms (the files engine marks its
+// A record sid is a file name on three platforms (the files engine marks its
 // capitals, src/files/files.js `fileName`: macOS and Windows fold case), a
 // key in every peer's catalog and a line in every peer's log: letters,
-// digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at most. Checked where an id
+// digits, `.`, `_`, `-`, `@`, not starting with a dot, 128 characters at most. Checked where a sid
 // enters — the local write path, a peer's op, a snapshot record — so
 // nothing below has to.
-const RECORD_ID = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
+const RECORD_SID = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 // The length first: a regular expression flattens a string built by
 // concatenation (a text's reading) before it reads its first character.
-const isRecordId = (id) => typeof id === 'string' && id.length <= 128 && RECORD_ID.test(id);
-const invalidId = (id) => {
-  const shown = typeof id === 'string' ? JSON.stringify(id) : typeof id;
-  return new DataError(`Invalid record id ${shown}: letters, digits, . _ - @, not starting with a dot, 128 at most`, {
-    code: 'ALX_ERR_INVALID_ID',
+const isRecordSid = (sid) => typeof sid === 'string' && sid.length <= 128 && RECORD_SID.test(sid);
+const invalidSid = (sid) => {
+  const shown = typeof sid === 'string' ? JSON.stringify(sid) : typeof sid;
+  return new DataError(`Invalid record sid ${shown}: letters, digits, . _ - @, not starting with a dot, 128 at most`, {
+    code: 'ALX_ERR_INVALID_SID',
   });
 };
 
@@ -185,7 +185,7 @@ const isWellFormed = (op) =>
   (op.msg === undefined || (typeof op.msg === 'string' && op.msg.length <= MAX_MESSAGE)) &&
   (op.scrubbed === undefined || op.scrubbed === true) &&
   (op.withheld === undefined || (op.withheld === true && op.scrubbed === true)) &&
-  (op.type === 'advance' ? isPlainObject(op.vector) : isRecordId(op.id)) &&
+  (op.type === 'advance' ? isPlainObject(op.vector) : isRecordSid(op.sid)) &&
   // The source of a joined state is part of its stream's name.
   ((op.type !== 'advance' && op.type !== 'merge') || op.from === undefined || isStreamName(op.from)) &&
   (op.proofs === undefined || (op.type === 'advance' && Array.isArray(op.proofs))) &&
@@ -258,8 +258,8 @@ module.exports = {
   isPlainObject,
   own,
   asJson,
-  isRecordId,
-  invalidId,
+  isRecordSid,
+  invalidSid,
   isStreamName,
   isKeyId,
   OP_TYPES,

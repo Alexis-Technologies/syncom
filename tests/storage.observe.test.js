@@ -101,7 +101,7 @@ describe('observe and deltas', () => {
     assert.deepStrictEqual(mine, [3]);
     assert.deepStrictEqual(await storage.get(other), { n: 4 });
     // Arguments.
-    assert.throws(() => storage.observe('bad id!', () => {}), { code: 'ALX_ERR_INVALID_ID' });
+    assert.throws(() => storage.observe('bad id!', () => {}), { code: 'ALX_ERR_INVALID_SID' });
     assert.throws(() => storage.observe(other, 'n', 'x'), INVALID_ARGUMENT);
     assert.throws(() => storage.observe(other, 7, () => {}), INVALID_ARGUMENT);
     assert.throws(() => storage.observe(other), INVALID_ARGUMENT);

@@ -14,9 +14,9 @@
 //
 //   store     keyPath            holds
 //   kv        [p, ns, key]       { value } — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records   [p, id]            { stored } the record as the engine was handed it, or { text } one that is no record
-//   pieces    [p, id, name]      { text } the runs of a large block, by the name the record's meta holds
-//   copies    [p, tag, id]       { text } a tag's copies of records
+//   records   [p, sid]           { stored } the record as the engine was handed it, or { text } one that is no record
+//   pieces    [p, sid, name]     { text } the runs of a large block, by the name the record's meta holds
+//   copies    [p, tag, sid]      { text } a tag's copies of records
 //   log       [p, seq]           { entry, first } an entry of the op log and the first seq of its group
 //   meta      [p, key]           the log's index and sealed segments, the catalog's rows
 //
@@ -32,9 +32,9 @@ const { randomText } = require('../random.js');
 const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts'];
 const KEYS = {
   kv: ['p', 'ns', 'key'],
-  records: ['p', 'id'],
-  pieces: ['p', 'id', 'name'],
-  copies: ['p', 'tag', 'id'],
+  records: ['p', 'sid'],
+  pieces: ['p', 'sid', 'name'],
+  copies: ['p', 'tag', 'sid'],
   log: ['p', 'seq'],
   meta: ['p', 'key'],
   blobs: ['p', 'digest'],
@@ -67,7 +67,7 @@ const completion = (tx) =>
       );
   });
 
-const unreadable = (id) => unreadableRecord(SyncomError, id);
+const unreadable = (sid) => unreadableRecord(SyncomError, sid);
 
 // A record given as text: the object it parses to, or the text kept aside (read as ALX_ERR_INTEGRITY).
 const parsed = (text) => {
@@ -222,62 +222,62 @@ const idbEngine = ({
         }),
     };
 
-    const rowOf = (id, row) => {
+    const rowOf = (sid, row) => {
       if (row === undefined) return null;
-      if (row.stored === undefined) throw unreadable(id);
+      if (row.stored === undefined) throw unreadable(sid);
       return row.stored;
     };
     const records = {
-      get: (id) =>
+      get: (sid) =>
         transaction(['records'], 'readonly', async ({ records: store }) =>
-          rowOf(id, await request(store.get([path, id]))),
+          rowOf(sid, await request(store.get([path, sid]))),
         ),
-      raw: (id) =>
+      raw: (sid) =>
         transaction(['records'], 'readonly', async ({ records: store }) => {
-          const row = await request(store.get([path, id]));
+          const row = await request(store.get([path, sid]));
           if (row === undefined) return null;
           return row.stored === undefined ? row.text : JSON.stringify(row.stored);
         }),
-      has: (id) =>
+      has: (sid) =>
         transaction(
           ['records'],
           'readonly',
-          async ({ records: store }) => (await request(store.getKey([path, id]))) !== undefined,
+          async ({ records: store }) => (await request(store.getKey([path, sid]))) !== undefined,
         ),
-      getMany: (ids) =>
+      getMany: (sids) =>
         transaction(['records'], 'readonly', async ({ records: store }) => {
           const requests = [];
-          for (let i = 0; i < ids.length; i++) requests.push(request(store.get([path, ids[i]])));
+          for (let i = 0; i < sids.length; i++) requests.push(request(store.get([path, sids[i]])));
           const rows = await Promise.all(requests);
           const found = new Map();
           for (let i = 0; i < rows.length; i++) {
-            const stored = rowOf(ids[i], rows[i]);
-            if (stored !== null) found.set(ids[i], stored);
+            const stored = rowOf(sids[i], rows[i]);
+            if (stored !== null) found.set(sids[i], stored);
           }
           return found;
         }),
-      ids: ({ after = null, limit = Infinity } = {}) =>
+      sids: ({ after = null, limit = Infinity } = {}) =>
         transaction(['records'], 'readonly', async ({ records: store }) => {
           const keys = await request(
             store.getAllKeys(under([path], { after }), limit === Infinity ? undefined : limit),
           );
-          const ids = [];
-          for (let i = 0; i < keys.length; i++) ids.push(keys[i][1]);
-          return ids;
+          const sids = [];
+          for (let i = 0; i < keys.length; i++) sids.push(keys[i][1]);
+          return sids;
         }),
     };
 
     const pieces = {
-      get: (id, name) =>
+      get: (sid, name) =>
         transaction(
           ['pieces'],
           'readonly',
-          async ({ pieces: store }) => (await request(store.get([path, id, name])))?.text ?? null,
+          async ({ pieces: store }) => (await request(store.get([path, sid, name])))?.text ?? null,
         ),
       // Every piece of the record in one range, the ones named kept.
-      getMany: (id, names) =>
+      getMany: (sid, names) =>
         transaction(['pieces'], 'readonly', async ({ pieces: store }) => {
-          const rows = await request(store.getAll(under([path, id])));
+          const rows = await request(store.getAll(under([path, sid])));
           const wanted = new Set(names);
           const found = new Map();
           for (let i = 0; i < rows.length; i++) {
@@ -285,34 +285,34 @@ const idbEngine = ({
           }
           return found;
         }),
-      remove: (id, name) =>
-        transaction(['pieces'], 'readwrite', ({ pieces: store }) => void store.delete([path, id, name])),
+      remove: (sid, name) =>
+        transaction(['pieces'], 'readwrite', ({ pieces: store }) => void store.delete([path, sid, name])),
     };
 
     const copies = {
-      get: (tag, id) =>
+      get: (tag, sid) =>
         transaction(
           ['copies'],
           'readonly',
-          async ({ copies: store }) => (await request(store.get([path, tag, id])))?.text ?? null,
+          async ({ copies: store }) => (await request(store.get([path, tag, sid])))?.text ?? null,
         ),
-      has: (tag, id) =>
+      has: (tag, sid) =>
         transaction(
           ['copies'],
           'readonly',
-          async ({ copies: store }) => (await request(store.getKey([path, tag, id]))) !== undefined,
+          async ({ copies: store }) => (await request(store.getKey([path, tag, sid]))) !== undefined,
         ),
-      ids: (tag) =>
+      sids: (tag) =>
         transaction(['copies'], 'readonly', async ({ copies: store }) => {
           const keys = await request(store.getAllKeys(under([path, tag])));
-          const ids = [];
-          for (let i = 0; i < keys.length; i++) ids.push(keys[i][2]);
-          return ids;
+          const sids = [];
+          for (let i = 0; i < keys.length; i++) sids.push(keys[i][2]);
+          return sids;
         }),
-      put: (tag, id, text) =>
-        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.put({ p: path, tag, id, text })),
-      remove: (tag, id) =>
-        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete([path, tag, id])),
+      put: (tag, sid, text) =>
+        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.put({ p: path, tag, sid, text })),
+      remove: (tag, sid) =>
+        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete([path, tag, sid])),
       drop: (tag) => transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete(under([path, tag]))),
     };
 
@@ -521,7 +521,7 @@ const idbEngine = ({
       if (batch.records !== undefined || batch.remove !== undefined) names.push('records', 'pieces');
       if (batch.copies !== undefined) names.push('copies');
       if (names.length === 0) return;
-      const ids = [];
+      const sids = [];
       await transaction(names, 'readwrite', (stores) => {
         const puts = batch.kv?.put;
         if (puts !== undefined) {
@@ -536,32 +536,32 @@ const idbEngine = ({
             const made = row.pieces?.put;
             if (made !== undefined) {
               for (let k = 0; k < made.length; k++) {
-                stores.pieces.put({ p: path, id: row.id, name: made[k][0], text: made[k][1] });
+                stores.pieces.put({ p: path, sid: row.sid, name: made[k][0], text: made[k][1] });
               }
             }
             stores.records.put({
               p: path,
-              id: row.id,
+              sid: row.sid,
               ...(row.stored !== undefined ? { stored: row.stored } : parsed(row.text)),
             });
             const dropped = row.pieces?.remove;
             if (dropped !== undefined) {
-              for (let k = 0; k < dropped.length; k++) stores.pieces.delete([path, row.id, dropped[k]]);
+              for (let k = 0; k < dropped.length; k++) stores.pieces.delete([path, row.sid, dropped[k]]);
             }
-            ids.push(row.id);
+            sids.push(row.sid);
           }
         }
         const removed = batch.remove;
         if (removed !== undefined) {
           for (let i = 0; i < removed.length; i++) {
             stores.records.delete([path, removed[i]]);
-            ids.push(removed[i]);
+            sids.push(removed[i]);
           }
         }
         const copied = batch.copies?.put;
         if (copied !== undefined) {
           for (let i = 0; i < copied.length; i++) {
-            stores.copies.put({ p: path, tag: copied[i][0], id: copied[i][1], text: copied[i][2] });
+            stores.copies.put({ p: path, tag: copied[i][0], sid: copied[i][1], text: copied[i][2] });
           }
         }
         const removals = batch.kv?.remove;
@@ -569,10 +569,10 @@ const idbEngine = ({
           for (let i = 0; i < removals.length; i++) stores.kv.delete([path, removals[i][0], removals[i][1]]);
         }
       });
-      if (ids.length > 0) post({ p: path, records: ids });
+      if (sids.length > 0) post({ p: path, records: sids });
     };
 
-    // What another instance over the same database wrote: `{ records: ids }`
+    // What another instance over the same database wrote: `{ records: sids }`
     // or `{ log: [first, last] }`, this instance's own writes left out.
     const changes = canBroadcast
       ? {

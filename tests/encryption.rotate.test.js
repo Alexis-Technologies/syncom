@@ -191,7 +191,7 @@ describe('Key rotation at rest', () => {
     const stale = memory();
     const cut = await filesEngine(atRest(stale, { key: KEY_A })).open('p3', { logger: null });
     await cut.kv.put('', 'copy.json', '{"from":"p2","started":0}');
-    await cut.write({ records: [{ id: 'leftover', text: '{"data":{"left":true}}' }] });
+    await cut.write({ records: [{ sid: 'leftover', text: '{"data":{"left":true}}' }] });
     await cut.close();
     await rotateAtRest(
       { fsi: other, filesEngine },

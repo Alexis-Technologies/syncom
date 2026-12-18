@@ -32,7 +32,7 @@ that this database ran another version before this open; it is `null` when nothi
 <FigLens />
 
 `up(data, context)` receives the record without `$type` and returns it as it is under the next version. The
-`context` carries `entity`, `id`, `from` and `to`. A migration may be `async`. The chain runs from the record's
+`context` carries `entity`, the record's `sid`, `from` and `to`. A migration may be `async`. The chain runs from the record's
 version up to the current one, so a version 1 record read by version 4 goes through `2`, `3` and `4` in order. A
 migration keyed by version alone (`{ 2: { up } }` instead of `{ 2: { Task: { up } } }`) applies to every record.
 

@@ -18,11 +18,11 @@ src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name
   transaction landed, so a crash between hands the turn over again, never skips it. A handler that throws STOPS the
   pipeline before the turn (`halt`): the checkpoint stays, the database's `error` event carries `ALX_ERR_PIPELINE_FAILED`
   (`name`, `eventId`, `cause`), `errors` keeps the newest twenty, and `start()` hands the turn over again — the
-  checkpoint never moves past a turn the handler did not finish. A replay from the log hands the ids alone
-  (`changes: null`); where the log cannot resume, every record of the source once (`rebuilt`) — both `PAGE` (500) ids
+  checkpoint never moves past a turn the handler did not finish. A replay from the log hands the sids alone
+  (`changes: null`); where the log cannot resume, every record of the source once (`rebuilt`) — both `PAGE` (500) sids
   per batch (`paged`), one transaction each, the checkpoint after the last page alone (`final`): a failure in the
   middle starts the replay over. A live turn that comes while one is handled joins the live batch waiting (`push`:
-  the ids each once, the changes in order, the newer `eventId`) while it holds under `PAGE` ids — one live batch waits
+  the sids each once, the changes in order, the newer `eventId`) while it holds under `PAGE` sids — one live batch waits
   at a time. A checkpoint that does not parse is `pipeline.checkpoint.unreadable` and a rebuild. The source of a
   change is its row's collection — a tombstone's row keeps it — or, of a purge, the change's `type`. Reads of the
   target are never held up (RxDB's `awaitBeforeReads` was refused: a read that waits for a write that waits for the

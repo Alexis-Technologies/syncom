@@ -26,13 +26,13 @@ const AHEAD_MAX = 10;
 const LENS = new Set(['migrations', 'validate', 'both']);
 const ENTITY_KEYS = [
   'schema',
-  'idField',
+  'sidField',
   'validate',
   'index',
   'unique',
   'fields',
   'search',
-  'id',
+  'sid',
   'refs',
   'methods',
   'statics',
@@ -172,14 +172,14 @@ const fieldMap = (schema) => {
   return null;
 };
 
-// The key the record id is handed to the validator under: `id` when the
+// The key the record sid is handed to the validator under: `sid` when the
 // schema has it, metaschema's `<entityName>Id` when it has that, nothing
-// (`false`) for a schema that shows its fields and has neither, and `id`
+// (`false`) for a schema that shows its fields and has neither, and `sid`
 // for one that shows nothing (a function, a JSON Schema).
-const deriveIdField = (schema, entity) => {
+const deriveSidField = (schema, entity) => {
   const map = fieldMap(schema);
-  if (map === null) return 'id';
-  if (Object.hasOwn(map, 'id')) return 'id';
+  if (map === null) return 'sid';
+  if (Object.hasOwn(map, 'sid')) return 'sid';
   const key = `${lowerCamel(entity)}Id`;
   return Object.hasOwn(map, key) ? key : false;
 };
@@ -254,7 +254,7 @@ const explicitUnique = (value, entity) => {
 
 // Indexes as metaschema lays them out: a pseudo-field with a field list
 // under `unique`, `index` or `primary` in `schema.indexes` (a `primary` is
-// a storage hint here — the primary key is the record id), and `unique:
+// a storage hint here — the primary key is the record sid), and `unique:
 // true` / `index: true` on a field. A `many` relation, or anything else, is
 // left alone.
 const derivedIndexes = (schema) => {
@@ -301,17 +301,17 @@ const dedupe = (keys) => {
   return out;
 };
 
-// A composite id: `{ fields, separator? }` — the record id is the fields' values joined by the
-// separator ('.' unless given), every character of which must be of the id class.
+// A composite sid: `{ fields, separator? }` — the record sid is the fields' values joined by the
+// separator ('.' unless given), every character of which must be of the sid class.
 const SEPARATOR = /^[A-Za-z0-9._@-]+$/;
-const compositeId = (value, entity) => {
+const compositeSid = (value, entity) => {
   if (value === undefined) return null;
-  if (!isObject(value)) throw fail(entity, 'id must be { fields, separator? }');
+  if (!isObject(value)) throw fail(entity, 'sid must be { fields, separator? }');
   const fields = fieldList(value.fields);
-  if (fields === null) throw fail(entity, 'id.fields must be a non-empty array of field names');
+  if (fields === null) throw fail(entity, 'sid.fields must be a non-empty array of field names');
   const separator = value.separator === undefined ? '.' : value.separator;
   if (typeof separator !== 'string' || !SEPARATOR.test(separator)) {
-    throw fail(entity, 'id.separator must be of the id class ([A-Za-z0-9._@-])');
+    throw fail(entity, 'sid.separator must be of the sid class ([A-Za-z0-9._@-])');
   }
   return { fields, separator };
 };
@@ -389,11 +389,11 @@ const normalizeEntity = (name, def, validator) => {
     if (!ENTITY_KEY.has(key)) throw fail(name, `unknown key '${key}' (expected ${ENTITY_KEYS.join(', ')})`);
   }
   const { schema, validate, fields } = def;
-  const id = compositeId(def.id, name);
+  const sid = compositeSid(def.sid, name);
   if (validate !== undefined && validate !== false) throw fail(name, 'validate may only be false');
   if (fields !== undefined && !isObject(fields)) throw fail(name, 'fields must be an object');
-  const idField = def.idField === undefined ? deriveIdField(schema, name) : def.idField;
-  if (idField !== false && !isField(idField)) throw fail(name, 'idField must be a field name or false');
+  const sidField = def.sidField === undefined ? deriveSidField(schema, name) : def.sidField;
+  if (sidField !== false && !isField(sidField)) throw fail(name, 'sidField must be a field name or false');
   const derived = def.index === undefined || def.unique === undefined ? derivedIndexes(schema) : null;
   const { index, indexes } = def.index === undefined ? derived : explicitIndex(def.index, name);
   const unique = dedupe(def.unique === undefined ? derived.unique : explicitUnique(def.unique, name));
@@ -403,8 +403,8 @@ const normalizeEntity = (name, def, validator) => {
     schema,
     standard: isStandard(schema),
     validator: shouldValidate ? normalizeValidator(schema, name, validator) : null,
-    idField,
-    id,
+    sidField,
+    sid,
     index,
     indexes,
     unique,
@@ -487,7 +487,7 @@ const aheadMaxOf = (value, ahead) => {
 /**
  * `createDatabase({ schema, validator })` normalized: `{ version, entities, snapshot,
  * migrations, ahead, aheadMax, lens }` — the entities a Map of `{ name, schema,
- * standard, validator, idField, index, unique, fields, search }`, `snapshot` whatever
+ * standard, validator, sidField, sid, index, unique, fields, search }`, `snapshot` whatever
  * JSON describes the schema (hashed by the storage, exchanged in hello),
  * `migrations` the up-chain, `ahead` what to do with an op from a newer
  * version, `aheadMax` how many versions newer one a peer pushes may be held, `lens` which steps read an older record. Unknown keys, a malformed
@@ -547,4 +547,4 @@ const normalizeSchema = (schema, { validator } = {}) => {
   return { version, entities, snapshot: schema.snapshot, migrations, ahead, aheadMax, lens };
 };
 
-module.exports = { toIssues, normalizeValidator, deriveIdField, derivedIndexes, defineEntity, normalizeSchema };
+module.exports = { toIssues, normalizeValidator, deriveSidField, derivedIndexes, defineEntity, normalizeSchema };

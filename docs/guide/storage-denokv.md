@@ -19,7 +19,7 @@ engine of the package is built on a Deno-only API, and none has been run against
 ## Get the same result
 
 An engine is a contract any store with keys, values and transactions can meet: small texts by namespace and
-key, records by id, the op log's medium, and one write set at a time, landed whole where the store has atomic
+key, records by sid, the op log's medium, and one write set at a time, landed whole where the store has atomic
 commits (Deno KV's `atomic()` does). [Engines and backends](../reference/engines) specifies it, and
 `tests/suites/engine.js` in the repository is the test an engine of your own must pass. Until then, a Deno
 process can keep its database in memory and [replicate](./replication) it to a node with durable storage.

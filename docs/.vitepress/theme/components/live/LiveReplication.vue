@@ -125,7 +125,7 @@ const start = async () => {
       logs[name] = [];
       online[name] = true;
       db(name).on('change', (op: any, via: any, meta: any) => {
-        if (op.id !== recordId) return;
+        if (op.sid !== recordId) return;
         const from = via ? (names.get(via.node) ?? 'server') : 'you';
         const origin = names.get(op.origin) ?? 'server';
         logs[name].unshift({ key: ++serial, text: describe(meta.changes), from: via ? origin : 'you' });

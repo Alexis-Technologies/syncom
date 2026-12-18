@@ -51,7 +51,7 @@ but each op still merges on its own when it arrives, by the rules below.
 
 ## Write only if the record still holds what you expect
 
-`swap(id, changes, expected)` writes only if the fields of `expected` still hold those values, compared
+`swap(sid, changes, expected)` writes only if the fields of `expected` still hold those values, compared
 inside the node's write queue so that two swaps on one expectation can never both succeed; claiming a task
 is the example on [Database](./database#write-only-if-a-value-has-not-changed). For a condition that is
 more than equality, `update()` takes a [query](./query) to match first:

@@ -117,10 +117,10 @@ assert.equal(client.channels, 1, 'the Realtime channel is open');
 // #region use
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
 await replication.awaitInSync();
-console.log(client.read('tasks', task.id));
+console.log(client.read('tasks', task.sid));
 // { title: 'Write the docs', done: false, id: '…', deleted: false, updated_at: '2026-11-15T09:30:00.000Z' }
 // #endregion use
-assert.deepEqual((({ title, done, deleted }) => ({ title, done, deleted }))(client.read('tasks', task.id)), {
+assert.deepEqual((({ title, done, deleted }) => ({ title, done, deleted }))(client.read('tasks', task.sid)), {
   title: 'Write the docs',
   done: false,
   deleted: false,
@@ -136,9 +136,9 @@ await client
 await waitUntil(async () => (await board.Task.get('t2')) !== null && (await board.Task.get('t1')) === null);
 assert.deepEqual(await board.Task.get('t2'), { title: 'Review the PR', done: false, $type: 'Task' });
 
-await board.Task.delete(task.id);
+await board.Task.delete(task.sid);
 await replication.awaitInSync();
-assert.equal(client.read('tasks', task.id).deleted, true);
+assert.equal(client.read('tasks', task.sid).deleted, true);
 await replication.cancel();
 assert.equal(client.channels, 0, 'cancel() removes the channel');
 

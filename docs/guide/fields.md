@@ -59,7 +59,7 @@ as the total of all of them, so increments made on two nodes at once all count. 
 
 <<< @/examples/fields.mjs#counter
 
-`inc()`, and `add()` and `remove()` below, are calls of the database by id, like the others on
+`inc()`, and `add()` and `remove()` below, are calls of the database by sid, like the others on
 [Database](./database#read-and-write-records-by-id). A collection has no `inc()`: through `db.Task`, use
 the `$inc`, `$addToSet` and `$pull` [operators](#update-operators-pick-the-kind-for-you) of `update()`.
 
@@ -75,7 +75,7 @@ array sorted by that text.
 
 <<< @/examples/fields.mjs#set
 
-Do not confuse `db.remove(id, field, elements)` with `db.Task.remove()`, which deletes every record of
+Do not confuse `db.remove(sid, field, elements)` with `db.Task.remove()`, which deletes every record of
 the collection. Use a set for tags, labels, members and other collections where order does not matter and
 an element is either in or out.
 
@@ -114,7 +114,7 @@ A write and a query spell the same path differently, because they look at differ
 A write names a field, and `assignee/name` is a field of its own, so its segments are joined by `/`. A
 query reads the record put together, where `assignee` is an object with a `name` key, so it reaches in
 with a dot, as MongoDB does. A dot in a write is an ordinary character of the field's name:
-`update(id, { 'a.b': 1 })` writes a field called `a.b`.
+`update(sid, { 'a.b': 1 })` writes a field called `a.b`.
 
 ## Update operators pick the kind for you
 
@@ -152,7 +152,7 @@ moment later, the task stays deleted on both nodes once they meet:
 Bob's edits reach every node, but they stay under the tombstone where no read finds them, so the record
 reads as gone everywhere, whichever of the two arrived first. Once Bob's device knows of the delete, a field
 method on the record (`update()`, `inc()`, `add()`, `remove()`, `unset()`, a list, text or tree edit)
-rejects with `ALX_ERR_NOT_FOUND`. Only a whole-record write (`set()`, `upsert()`, or `insert()` of the same id)
+rejects with `ALX_ERR_NOT_FOUND`. Only a whole-record write (`set()`, `upsert()`, or `insert()` of the same sid)
 brings a deleted record back: it holds what that write gives it, and the edits of a field stamped after
 it.
 

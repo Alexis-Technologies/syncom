@@ -18,10 +18,10 @@ const board = await createDatabase({
 });
 
 const task = await board.Task.insert({ title: 'Write the docs' });
-console.log(await board.Task.get(task.id));
+console.log(await board.Task.get(task.sid));
 // { title: 'Write the docs', done: false, $type: 'Task' }   done: the default the validator filled in
 // #endregion validate
-assert.deepEqual(await board.Task.get(task.id), { title: 'Write the docs', done: false, $type: 'Task' });
+assert.deepEqual(await board.Task.get(task.sid), { title: 'Write the docs', done: false, $type: 'Task' });
 
 // #region refused
 try {
@@ -39,22 +39,22 @@ assert.deepEqual(refused.issues, [{ path: ['title'], message: 'value is too shor
 assert.equal(await board.Task.count({}), 1, 'nothing was written');
 
 // #region every-write
-await board.inc(task.id, 'votes', 1); // the record after the op: votes is 1, a number
-await board.add(task.id, 'tags', ['docs']); // tags holds strings
+await board.inc(task.sid, 'votes', 1); // the record after the op: votes is 1, a number
+await board.add(task.sid, 'tags', ['docs']); // tags holds strings
 
-await board.add(task.id, 'tags', [42]).catch((error) => console.log(error.issues));
+await board.add(task.sid, 'tags', [42]).catch((error) => console.log(error.issues));
 // [ { path: [ 'tags', 1 ], message: 'not of expected type: string', code: 'type' } ]
-await board.Task.update(task.id, { priority: 'high' }).catch((error) => console.log(error.issues));
+await board.Task.update(task.sid, { priority: 'high' }).catch((error) => console.log(error.issues));
 // [ { path: [], message: 'has unexpected keys: priority', code: 'unexpected' } ]
 // #endregion every-write
-assert.deepEqual(await board.Task.get(task.id), {
+assert.deepEqual(await board.Task.get(task.sid), {
   title: 'Write the docs',
   done: false,
   $type: 'Task',
   votes: 1,
   tags: ['docs'],
 });
-assert.equal((await board.add(task.id, 'tags', [42]).catch((error) => error)).code, 'ALX_ERR_VALIDATION_FAILED');
+assert.equal((await board.add(task.sid, 'tags', [42]).catch((error) => error)).code, 'ALX_ERR_VALIDATION_FAILED');
 
 // #region check
 const draft = await board.check('Task', { title: 'Plan the release' });
@@ -75,9 +75,9 @@ const notes = await createDatabase({
   schema: { entities: { Task: { schema: trimmed } } },
 });
 const note = await notes.Task.insert({ title: '  Call the printer  ' });
-console.log(await notes.Task.get(note.id)); // { title: 'Call the printer', $type: 'Task' }
+console.log(await notes.Task.get(note.sid)); // { title: 'Call the printer', $type: 'Task' }
 // #endregion function
-assert.deepEqual(await notes.Task.get(note.id), { title: 'Call the printer', $type: 'Task' });
+assert.deepEqual(await notes.Task.get(note.sid), { title: 'Call the printer', $type: 'Task' });
 const thrown = await notes.Task.insert({ title: 7 }).catch((error) => error);
 assert.deepEqual(thrown.issues, [{ path: [], message: 'title must be a string' }]);
 assert.equal(thrown.cause.message, 'title must be a string');
@@ -154,7 +154,7 @@ server.on('error', (error) => errors.push(error));
 const empty = await mesh.get('laptop').Task.insert({ title: '' });
 await settle(mesh.storages);
 assert.equal(errors[0].code, 'ALX_ERR_OP_INVALID');
-assert.equal(errors[0].op.id, empty.id);
+assert.equal(errors[0].op.sid, empty.sid);
 assert.equal(await server.Task.count({}), 0);
 assert.equal(await mesh.get('laptop').Task.count({}), 2, 'the laptop keeps what it wrote');
 await mesh.close();

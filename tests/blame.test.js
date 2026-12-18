@@ -67,7 +67,7 @@ describe('blame', () => {
     await a.delete(id);
     assert.strictEqual(await a.lastEditorOf(id, 'title'), null);
     assert.deepStrictEqual(await a.editorsOf(id), []);
-    await assert.rejects(() => a.lastEditorOf('bad id!', 'title'), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => a.lastEditorOf('bad id!', 'title'), { code: 'ALX_ERR_INVALID_SID' });
     await assert.rejects(() => a.lastEditorOf(id, 7), INVALID_ARGUMENT);
     await assert.rejects(() => a.editorOf(id, 'body', -1), INVALID_ARGUMENT);
     // A list: the inserter of an element; a counter a single node bumped twice names it once.

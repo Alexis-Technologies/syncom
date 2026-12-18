@@ -5,15 +5,15 @@
 // text (node.json, the lock, the keys, the catalog), every entry of the op
 // log and the log's index — under the one key of src/encryption/encryption.js
 // (AES-256-GCM, `enc1:`), bound to its place the way a file is bound to its
-// name — and to its database: `<path.length>:<path>/` then `data/<id>.json`,
-// `data/<piece>`, `tags/<tag>/data/<id>.json`, `<ns>/<key>`, `log/<seq>`,
+// name — and to its database: `<path.length>:<path>/` then `data/<sid>.json`,
+// `data/<piece>`, `tags/<tag>/data/<sid>.json`, `<ns>/<key>`, `log/<seq>`,
 // `log/index.json` — so a ciphertext opens nowhere else, not at the same
 // place in another database of the engine. The keys stay in the clear
-// — an id, a seq, a tag's name, a kv key — and so does the log index's
+// — a sid, a seq, a tag's name, a kv key — and so does the log index's
 // `floor`, which the medium reads to tell a sealed seq from an open one; a
 // native engine keeps no index of its own over it (`indexes: false` — the
 // core's catalog is saved sealed, as kv). A record goes in as text (the
-// medium keeps a text that is no JSON as it is, `raw(id)` hands it back); a
+// medium keeps a text that is no JSON as it is, `raw(sid)` hands it back); a
 // blob goes in as BYTES, sealed in segments under a key of its own that the
 // cipher's `sealBytes`/`openBytes` seal at the blob's place (./sealed-blobs.js)
 // — as a stream where the engine's blobs stream — and the files engine is not
@@ -25,17 +25,17 @@ const { checkEngine, capabilitiesOf, unreadableRecord } = require('../engine.js'
 const { sealedKeyspace } = require('./sealed-blobs.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
-const unreadable = (id) => unreadableRecord(SyncomError, id);
+const unreadable = (sid) => unreadableRecord(SyncomError, sid);
 
 // A record's text, decrypted: the object it parses to, or ALX_ERR_INTEGRITY.
-const parsed = (id, text) => {
+const parsed = (sid, text) => {
   let value = null;
   try {
     value = JSON.parse(text);
   } catch {
-    throw unreadable(id);
+    throw unreadable(sid);
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(id);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(sid);
   return value;
 };
 
@@ -45,9 +45,9 @@ const parsed = (id, text) => {
 const placeOf = (path) => {
   const at = `${path.length}:${path}/`;
   return {
-    record: (id) => `${at}data/${id}.json`,
+    record: (sid) => `${at}data/${sid}.json`,
     piece: (name) => `${at}data/${name}`,
-    copy: (tag, id) => `${at}tags/${tag}/data/${id}.json`,
+    copy: (tag, sid) => `${at}tags/${tag}/data/${sid}.json`,
     kv: (ns, key) => (ns === '' ? `${at}${key}` : `${at}${ns}/${key}`),
     blob: (digest) => `${at}blobs/${digest}`,
     log: (seq) => `${at}log/${seq}`,
@@ -104,33 +104,33 @@ const atRestEngine = (engine, cipher) => {
     }
 
     const records = {
-      get: async (id) => {
-        const text = await db.records.raw(id);
-        return text === null ? null : parsed(id, await open(recordKey(id), text));
+      get: async (sid) => {
+        const text = await db.records.raw(sid);
+        return text === null ? null : parsed(sid, await open(recordKey(sid), text));
       },
-      raw: async (id) => {
-        const text = await db.records.raw(id);
-        return text === null ? null : open(recordKey(id), text);
+      raw: async (sid) => {
+        const text = await db.records.raw(sid);
+        return text === null ? null : open(recordKey(sid), text);
       },
-      has: (id) => db.records.has(id),
-      getMany: async (ids) => {
+      has: (sid) => db.records.has(sid),
+      getMany: async (sids) => {
         const found = new Map();
-        for (let i = 0; i < ids.length; i++) {
-          const stored = await records.get(ids[i]);
-          if (stored !== null) found.set(ids[i], stored);
+        for (let i = 0; i < sids.length; i++) {
+          const stored = await records.get(sids[i]);
+          if (stored !== null) found.set(sids[i], stored);
         }
         return found;
       },
-      ids: (options) => db.records.ids(options),
+      sids: (options) => db.records.sids(options),
     };
 
     const pieces = {
-      get: async (id, name) => {
-        const text = await db.pieces.get(id, name);
+      get: async (sid, name) => {
+        const text = await db.pieces.get(sid, name);
         return text === null ? null : open(pieceKey(name), text);
       },
-      getMany: async (id, names) => {
-        const sealed = await db.pieces.getMany(id, names);
+      getMany: async (sid, names) => {
+        const sealed = await db.pieces.getMany(sid, names);
         const found = new Map();
         for (const entry of sealed) {
           const name = entry[0];
@@ -139,18 +139,18 @@ const atRestEngine = (engine, cipher) => {
         }
         return found;
       },
-      remove: (id, name) => db.pieces.remove(id, name),
+      remove: (sid, name) => db.pieces.remove(sid, name),
     };
 
     const copies = {
-      get: async (tag, id) => {
-        const text = await db.copies.get(tag, id);
-        return text === null ? null : open(copyKey(tag, id), text);
+      get: async (tag, sid) => {
+        const text = await db.copies.get(tag, sid);
+        return text === null ? null : open(copyKey(tag, sid), text);
       },
-      has: (tag, id) => db.copies.has(tag, id),
-      ids: (tag) => db.copies.ids(tag),
-      put: async (tag, id, text) => db.copies.put(tag, id, await seal(copyKey(tag, id), text)),
-      remove: (tag, id) => db.copies.remove(tag, id),
+      has: (tag, sid) => db.copies.has(tag, sid),
+      sids: (tag) => db.copies.sids(tag),
+      put: async (tag, sid, text) => db.copies.put(tag, sid, await seal(copyKey(tag, sid), text)),
+      remove: (tag, sid) => db.copies.remove(tag, sid),
       drop: (tag) => db.copies.drop(tag),
     };
 
@@ -224,8 +224,9 @@ const atRestEngine = (engine, cipher) => {
       async saveIndex(index) {
         await db.log.saveIndex({ floor: index.floor, e: await seal(INDEX, JSON.stringify(index)) });
       },
-      // The entries at `seqs` as they are now, sealed before the medium writes them again.
-      async scrub(seqs, { id, sealedTo, entriesBetween }) {
+      // The entries at `seqs` as they are now, sealed before the medium writes them again; what else the log says
+      // of the scrub (the records it is of, `sealedTo`) goes on as it came.
+      async scrub(seqs, { entriesBetween, ...options }) {
         const bySeq = new Map();
         for (let i = 0; i < seqs.length; i++) {
           const held = entriesBetween(seqs[i], seqs[i]);
@@ -238,7 +239,7 @@ const atRestEngine = (engine, cipher) => {
           }
           return out;
         };
-        await db.log.scrub(seqs, { id, sealedTo, entriesBetween: sealedBetween });
+        await db.log.scrub(seqs, { ...options, entriesBetween: sealedBetween });
       },
     };
 
@@ -284,7 +285,7 @@ const atRestEngine = (engine, cipher) => {
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
           const text = row.stored !== undefined ? JSON.stringify(row.stored) : row.text;
-          const next = { id: row.id, text: await seal(recordKey(row.id), text) };
+          const next = { sid: row.sid, text: await seal(recordKey(row.sid), text) };
           if (row.pieces !== undefined) next.pieces = await sealedPieces(row.pieces);
           out.push(next);
         }
@@ -299,9 +300,9 @@ const atRestEngine = (engine, cipher) => {
           for (let i = 0; i < copied.length; i++) {
             const copy = copied[i];
             const tag = copy[0];
-            const id = copy[1];
+            const sid = copy[1];
             const text = copy[2];
-            out.push([tag, id, await seal(copyKey(tag, id), text)]);
+            out.push([tag, sid, await seal(copyKey(tag, sid), text)]);
           }
           sealed.copies.put = out;
         }

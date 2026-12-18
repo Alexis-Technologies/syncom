@@ -48,7 +48,7 @@ const hosting = async (t, bytes, { engine = syncom.memoryEngine(), unit = {}, lo
     await link.call('syncom/hello', { node: `peer-${++n}`, version: 1 });
     return link;
   };
-  return { host, digest, id, named: { digest, id, name: 'f' }, peer };
+  return { host, digest, id, named: { digest, sid: id, name: 'f' }, peer };
 };
 // A stream announced, the call that names it, then the chunks — as the dialer does it.
 const send = (link, args, chunks, { end = true, size = args.size } = {}) => {
@@ -196,19 +196,19 @@ describe('a reading of a store is opened where it is read, and let go of on ever
     await link.call('syncom/hello', { node: 'reader', version: 1 });
     side.seen.opened = 0;
     for (let i = 0; i < 20; i++) {
-      await assert.rejects(link.call('syncom/blob', { digest: large.digest, id, name: 'film.bin' }), {
+      await assert.rejects(link.call('syncom/blob', { digest: large.digest, sid: id, name: 'film.bin' }), {
         code: 413,
         reason: 'NEEDS_STREAM',
       });
     }
     assert.deepStrictEqual([side.seen.opened, side.seen.released], [0, 0], 'refused by the size, no reading opened');
     // One that fits is read to its end.
-    const answer = await link.call('syncom/blob', { digest: small.digest, id, name: 'note.txt' });
+    const answer = await link.call('syncom/blob', { digest: small.digest, sid: id, name: 'note.txt' });
     assert.strictEqual(answer.size, 1000);
     assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
     // A blob that is not there is the one 404, with the size asked and no reading opened.
     await host[DB].blobs.remove(large.digest);
-    await assert.rejects(link.call('syncom/blob', { digest: large.digest, id, name: 'film.bin' }), { code: 404 });
+    await assert.rejects(link.call('syncom/blob', { digest: large.digest, sid: id, name: 'film.bin' }), { code: 404 });
     assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
   });
 
@@ -248,7 +248,7 @@ describe('a reading of a store is opened where it is read, and let go of on ever
     const text = new MemoryLink(unit);
     await text.call('syncom/hello', { node: 'writer', version: 1 });
     const base64 = 'A'.repeat(Math.ceil((4 * MIB + 3) / 3) * 4);
-    await assert.rejects(text.call('syncom/blobPut', { digest: large.digest, id, name: 'film.bin', base64 }), {
+    await assert.rejects(text.call('syncom/blobPut', { digest: large.digest, sid: id, name: 'film.bin', base64 }), {
       code: 413,
       reason: 'NEEDS_STREAM',
     });
@@ -272,7 +272,7 @@ describe('a reading of a store is opened where it is read, and let go of on ever
       throw Object.assign(new Error('Too many streams'), { code: 429 });
     };
     side.seen.opened = 0;
-    await assert.rejects(link.call('syncom/blob', { digest: entry.digest, id, name: 'film.bin' }), { code: 429 });
+    await assert.rejects(link.call('syncom/blob', { digest: entry.digest, sid: id, name: 'film.bin' }), { code: 429 });
     assert.deepStrictEqual([side.seen.opened, side.seen.released], [1, 1]);
   });
 
@@ -345,7 +345,7 @@ describe('a reading of a store is opened where it is read, and let go of on ever
     const link = new MemoryLink(dialer.sync.unit({ access: 'public' }));
     await link.call('syncom/hello', { node: 'reader', version: 1 });
     const opened = fake.bodies.opened;
-    await assert.rejects(link.call('syncom/blob', { digest: large.digest, id, name: 'large' }), { code: 413 });
+    await assert.rejects(link.call('syncom/blob', { digest: large.digest, sid: id, name: 'large' }), { code: 413 });
     assert.strictEqual(fake.bodies.opened, opened);
   });
 });
@@ -816,7 +816,7 @@ describe('a node that closes ends the transfers of blobs it makes and serves', (
     const link = new MemoryLink(up.sync.unit({ access: 'public' }), { streams: true });
     await link.call('syncom/hello', { node: 'peer-1', version: 1 });
     const stream = link.createStream('syncom/blobPut', bytes.length);
-    const answered = link.call('syncom/blobPut', { digest, id, name: 'f', stream: stream.id, size: bytes.length });
+    const answered = link.call('syncom/blobPut', { digest, sid: id, name: 'f', stream: stream.id, size: bytes.length });
     answered.catch(() => {});
     await stream.writeAll(bytes.subarray(0, MIB + 5));
     await waitUntil(() => taking.seen.chunks.length > 0);
@@ -831,8 +831,8 @@ describe('a node that closes ends the transfers of blobs it makes and serves', (
     // once: a closed database's store took the blob, and over SQLite its file was opened again for it.)
     await stream.writeAll(bytes.subarray(MIB + 5)).catch(() => {});
     const closing = { code: 503, reason: 'CLOSING' };
-    await assert.rejects(link.call('syncom/blobPut', { digest, id, name: 'f', size: bytes.length }), closing);
-    await assert.rejects(link.call('syncom/blob', { digest, id, name: 'f' }), closing);
+    await assert.rejects(link.call('syncom/blobPut', { digest, sid: id, name: 'f', size: bytes.length }), closing);
+    await assert.rejects(link.call('syncom/blob', { digest, sid: id, name: 'f' }), closing);
     assert.strictEqual(await (await taking.inner.open(up[DB].path)).has(digest), false);
     assert.strictEqual(taking.seen.sessions, 1, 'no session was opened after the close');
 
@@ -845,7 +845,7 @@ describe('a node that closes ends the transfers of blobs it makes and serves', (
     await reader.call('syncom/hello', { node: 'peer-2', version: 1 });
     reads.seen.opened = 0;
     reads.seen.released = 0;
-    const answer = await reader.call('syncom/blob', { digest: entry.digest, id: did, name: 'film.bin' });
+    const answer = await reader.call('syncom/blob', { digest: entry.digest, sid: did, name: 'film.bin' });
     const readable = reader.stream(answer.id);
     const iterator = readable[Symbol.asyncIterator]();
     await iterator.next();
@@ -965,11 +965,11 @@ describe('a size is a peer’s word', () => {
     // Where nobody serves it, the word of the one that named it too large is what the reader is told.
     await dialer[DB].blobs.remove(entry.digest);
     await honest[DB].blobs.remove(entry.digest);
-    await assert.rejects(dialer.sync.fetchBlob(entry.digest, { id, name: 'a.txt' }), {
+    await assert.rejects(dialer.sync.fetchBlob(entry.digest, { sid: id, name: 'a.txt' }), {
       name: 'DataError',
       code: 'ALX_ERR_BLOB_TOO_LARGE',
     });
-    await assert.rejects(dialer.sync.fetchBytes(entry.digest, { id, name: 'a.txt' }), {
+    await assert.rejects(dialer.sync.fetchBytes(entry.digest, { sid: id, name: 'a.txt' }), {
       code: 'ALX_ERR_BLOB_TOO_LARGE',
     });
   });
@@ -1027,7 +1027,7 @@ describe('a unit carries no more transfers of a blob at once than it was told', 
         blobs.push([{ digest, name: `f${i}` }, bytes]);
       }
       const id = await host.insert(registers);
-      return blobs.map(([args, bytes]) => [{ ...args, id, size: bytes.length }, bytes]);
+      return blobs.map(([args, bytes]) => [{ ...args, sid: id, size: bytes.length }, bytes]);
     };
     return { host, gate, busy, peer, named };
   };
@@ -1063,9 +1063,9 @@ describe('a unit carries no more transfers of a blob at once than it was told', 
     await assert.rejects(send(first, more[0][0], [pattern(3000, 99)]), { code: 400, reason: 'BLOB_MISMATCH' });
     assert.strictEqual((await send(first, more[0][0], [more[0][1]])).have, true);
     // A download holds a slot until its stream was read to the end.
-    const reading = await first.call('syncom/blob', { digest: blobs[0][0].digest, id: blobs[0][0].id, name: 'f0' });
+    const reading = await first.call('syncom/blob', { digest: blobs[0][0].digest, sid: blobs[0][0].sid, name: 'f0' });
     await assert.rejects(
-      first.call('syncom/blob', { digest: blobs[1][0].digest, id: blobs[1][0].id, name: 'f1' }),
+      first.call('syncom/blob', { digest: blobs[1][0].digest, sid: blobs[1][0].sid, name: 'f1' }),
       BUSY,
     );
     assert.strictEqual(busy.at(-1), 'served');
@@ -1073,7 +1073,7 @@ describe('a unit carries no more transfers of a blob at once than it was told', 
     for await (const chunk of first.stream(reading.id)) size += chunk.length;
     assert.strictEqual(size, 3000);
     await waitUntil(async () => {
-      const answer = await first.call('syncom/blob', { digest: blobs[1][0].digest, id: blobs[1][0].id, name: 'f1' });
+      const answer = await first.call('syncom/blob', { digest: blobs[1][0].digest, sid: blobs[1][0].sid, name: 'f1' });
       for await (const chunk of first.stream(answer.id)) assert.ok(chunk.length > 0);
       return true;
     });
@@ -1213,7 +1213,7 @@ describe('a blob’s bytes between a node and its host', () => {
       ],
     );
     // Whose upload it was, and of which record: a failure with a digest alone could be asked of nobody.
-    assert.ok(failed.every((event) => event.id === named.id && event.node.startsWith('peer-')));
+    assert.ok(failed.every((event) => event.sid === named.sid && event.node.startsWith('peer-')));
     const refused = warned.filter((event) => event.event === 'sync.blobPut.refused');
     assert.deepStrictEqual(
       refused.map((event) => [event.code, event.reason]),
@@ -1229,7 +1229,7 @@ describe('a blob’s bytes between a node and its host', () => {
     assert.deepStrictEqual(counted, ['failed', 'failed', 'refused', 'refused', 'refused', 'mismatch']);
     // A refusal names the blob it was about: the digest, the record, the name and the size, as the call said them.
     for (const event of refused) {
-      assert.deepStrictEqual([event.digest, event.id, event.name, event.size], [digest, named.id, 'f', size]);
+      assert.deepStrictEqual([event.digest, event.sid, event.name, event.size], [digest, named.sid, 'f', size]);
     }
     // They are a peer's words, so each is logged only where it is the shape it should be, and a text cut to a name's.
     warned.length = 0;
@@ -1237,16 +1237,16 @@ describe('a blob’s bytes between a node and its host', () => {
     const put = (args) => link.call('syncom/blobPut', args);
     await assert.rejects(put({ ...named, name: 'no such', size }), { code: 404, reason: 'NOT_NAMED' });
     await assert.rejects(put({ ...named, size: 2 ** 40 }), { code: 413, reason: 'BLOB_TOO_LARGE' });
-    const junk = { digest: 'x'.repeat(5000), id: { $ne: null }, name: 'n'.repeat(5000), size: 'many' };
+    const junk = { digest: 'x'.repeat(5000), sid: { $ne: null }, name: 'n'.repeat(5000), size: 'many' };
     await assert.rejects(put(junk), { code: 400, reason: 'BAD_DIGEST' });
     await assert.rejects(link.call('syncom/blob', { ...named, name: 'no such' }), { code: 404 });
     assert.deepStrictEqual(
-      warned.map(({ event, reason, digest: of, id, name, size: said }) => [event, reason, of, id, name, said]),
+      warned.map(({ event, reason, digest: of, sid, name, size: said }) => [event, reason, of, sid, name, said]),
       [
-        ['sync.blobPut.refused', 'NOT_NAMED', digest, named.id, 'no such', size],
-        ['sync.blobPut.refused', 'BLOB_TOO_LARGE', digest, named.id, 'f', 2 ** 40],
+        ['sync.blobPut.refused', 'NOT_NAMED', digest, named.sid, 'no such', size],
+        ['sync.blobPut.refused', 'BLOB_TOO_LARGE', digest, named.sid, 'f', 2 ** 40],
         ['sync.blobPut.refused', 'BAD_DIGEST', null, null, 'n'.repeat(256), null],
-        ['sync.blob.refused', 'BLOB_NOT_FOUND', digest, named.id, 'no such', null],
+        ['sync.blob.refused', 'BLOB_NOT_FOUND', digest, named.sid, 'no such', null],
       ],
     );
     // The same bytes, whole, are taken.
@@ -1571,7 +1571,7 @@ describe('what a transfer of a blob leaves in telemetry', () => {
     spans.length = 0;
     assert.strictEqual(gauge('sessions'), 0);
     gate.isClosed = true;
-    const fetching = dialer.sync.fetchBlob(digests[0], { id, name: 'down.bin' });
+    const fetching = dialer.sync.fetchBlob(digests[0], { sid: id, name: 'down.bin' });
     await waitUntil(() => gate.held === 1);
     assert.strictEqual(gauge('sessions'), 1);
     assert.deepStrictEqual(transfers(), [['syncom.blob.download', 90_000, 'link', null, null, false]]);
@@ -1582,7 +1582,7 @@ describe('what a transfer of a blob leaves in telemetry', () => {
     assert.deepStrictEqual(counted.at(-1), ['fetched/ok', 'number']);
     // A transfer that failed ends its span as failed, with why.
     spans.length = 0;
-    await assert.rejects(dialer.sync.fetchBlob(digests[1], { id, name: 'wrong.bin' }), { failed: 1 });
+    await assert.rejects(dialer.sync.fetchBlob(digests[1], { sid: id, name: 'wrong.bin' }), { failed: 1 });
     assert.deepStrictEqual(transfers(), [
       ['syncom.blob.download', 50_000, 'link', 'failed', 'ALX_ERR_BLOB_MISMATCH', true],
     ]);
@@ -1693,7 +1693,14 @@ describe('a blob going up beside the pushes', () => {
     const entry = await dialer.attachments.put(id, 'film.bin', bytes);
     await dialer.sync.awaitInSync();
     // (`via`: over the link — a stream, or the call's own base64 — and not by a URL the host signed.)
-    const of = { url: 'mem://host', digest: entry.digest, id, attachment: 'film.bin', via: 'link', size: bytes.length };
+    const of = {
+      url: 'mem://host',
+      digest: entry.digest,
+      sid: id,
+      attachment: 'film.bin',
+      via: 'link',
+      size: bytes.length,
+    };
     assert.deepStrictEqual(told, [
       { direction: 'upload', ...of, bytes: 0, phase: 'start' },
       { direction: 'upload', ...of, bytes: 16 * 65_536, phase: 'progress' },
@@ -1711,12 +1718,14 @@ describe('a blob going up beside the pushes', () => {
     ];
     told.length = 0;
     await dialer[DB].blobs.remove(entry.digest);
-    await dialer.sync.fetchBlob(entry.digest, { id, name: 'film.bin' });
+    await dialer.sync.fetchBlob(entry.digest, { sid: id, name: 'film.bin' });
     assert.deepStrictEqual(
       told.map((event) => [event.direction, event.phase, event.bytes]),
       steps('download'),
     );
-    assert.ok(told.every((event) => event.id === id && event.attachment === 'film.bin' && event.size === bytes.length));
+    assert.ok(
+      told.every((event) => event.sid === id && event.attachment === 'film.bin' && event.size === bytes.length),
+    );
     // A whole fetch is told the same: `attachments.get()` of a blob this node lacks said nothing of its bytes.
     told.length = 0;
     await dialer[DB].blobs.remove(entry.digest);
@@ -1769,7 +1778,7 @@ describe('a blob going up beside the pushes', () => {
       flying.push(dialer.sync.transfers());
     });
     assert.deepStrictEqual(dialer.sync.transfers(), []);
-    await assert.rejects(dialer.sync.fetchBlob(digest, { id, name: 'f' }), {
+    await assert.rejects(dialer.sync.fetchBlob(digest, { sid: id, name: 'f' }), {
       code: 'ALX_ERR_BLOB_NOT_FOUND',
       failed: 1,
     });
@@ -1786,7 +1795,7 @@ describe('a blob going up beside the pushes', () => {
       direction: 'download',
       url: 'mem://host',
       digest,
-      id,
+      sid: id,
       attachment: 'f',
       via: 'link',
       size: bytes.length,
@@ -1797,7 +1806,7 @@ describe('a blob going up beside the pushes', () => {
     // Fetched again over a link that holds: a transfer of its own, from its start.
     isFailing = false;
     told.length = 0;
-    await dialer.sync.fetchBlob(digest, { id, name: 'f' });
+    await dialer.sync.fetchBlob(digest, { sid: id, name: 'f' });
     assert.deepStrictEqual([told[0].phase, told.at(-1).phase, told.at(-1).bytes], ['start', 'end', bytes.length]);
   });
 });
@@ -1862,7 +1871,7 @@ describe('a node asks one peer for a few blobs at once, and a peer that says wai
     await waitUntil(() => dialer.hasRecord(ID));
     const link = links.at(-1);
     const asked = () => link.calls.filter((method) => method === 'syncom/blob').length;
-    const fetch = (blob) => dialer.sync.fetchBlob(blob.digest, { id: ID, name: blob.name });
+    const fetch = (blob) => dialer.sync.fetchBlob(blob.digest, { sid: ID, name: blob.name });
     const digests = blobs.map((blob) => blob.digest);
     return { dialer, unit, link, gate, blobs, digests, results, asked, fetch };
   };
@@ -1917,7 +1926,7 @@ describe('a node asks one peer for a few blobs at once, and a peer that says wai
     // Another peer of the unit holds its one slot: a download announced and not read yet.
     const other = new MemoryLink(unit, { streams: true });
     await other.call('syncom/hello', { node: 'other', version: 1 });
-    const held = await other.call('syncom/blob', { digest: blobs[0].digest, id: ID, name: blobs[0].name });
+    const held = await other.call('syncom/blob', { digest: blobs[0].digest, sid: ID, name: blobs[0].name });
     const waiting = (code, reason) => (error) => {
       assert.strictEqual(error.code, 'ALX_ERR_BLOB_NOT_FOUND');
       assert.deepStrictEqual([error.asked, error.busy, error.cause.code, error.cause.reason], [1, 1, code, reason]);
@@ -1939,7 +1948,7 @@ describe('a node asks one peer for a few blobs at once, and a peer that says wai
     link.call = call;
     assert.deepStrictEqual(await fetch(blobs[2]), FETCHED);
     // And a blob nobody holds is still said so: no peer told this node to wait for it.
-    await assert.rejects(dialer.sync.fetchBlob('0'.repeat(64), { id: ID, name: 'none' }), (error) => {
+    await assert.rejects(dialer.sync.fetchBlob('0'.repeat(64), { sid: ID, name: 'none' }), (error) => {
       assert.deepStrictEqual([error.code, error.asked, error.busy], ['ALX_ERR_BLOB_NOT_FOUND', 1, 0]);
       assert.match(error.message, /No connected peer holds blob/);
       return true;
@@ -1981,7 +1990,7 @@ describe('a blob fetched from a peer', () => {
     return { dialer, links };
   };
   const asked = (link) => link.calls.filter((method) => method === 'syncom/blob').length;
-  const named = { id: ID, name: NAME };
+  const named = { sid: ID, name: NAME };
 
   it('should serve a blob from the host’s store a part at a time and write it into a session of the dialer’s: neither end holds it, and one transfer serves everyone who asks meanwhile', async (t) => {
     const bytes = pattern(3 * MIB + 17);
@@ -2106,7 +2115,7 @@ describe('a blob fetched from a peer', () => {
     ]) {
       await assert.rejects(read, (error) => {
         assert.match(error.message, /are not here, and no connected peer served them \(1 asked\)/);
-        return failure({ digest, id: ID, attachment: NAME })(error);
+        return failure({ digest, sid: ID, attachment: NAME })(error);
       });
     }
     // A blob nobody holds is still said so, with no failure in it.
@@ -2141,7 +2150,7 @@ describe('a blob fetched from a peer', () => {
       return true;
     });
     assert.strictEqual(hostSide.seen.gets, 0, 'refused by its size, never read whole');
-    assert.deepStrictEqual(await dialer.sync.fetchBlob(fitsDigest, { id: ID, name: 'fits' }), {
+    assert.deepStrictEqual(await dialer.sync.fetchBlob(fitsDigest, { sid: ID, name: 'fits' }), {
       size: 4 * MIB,
       via: 'mem://text',
     });
@@ -2208,7 +2217,7 @@ describe('a blob fetched from a peer', () => {
         name: 'ArgumentError',
         message: new RegExp(`^${fetch}\\(\\) takes a digest`),
       });
-      await assert.rejects(dialer.sync[fetch](digest, { id: ID }), { name: 'ArgumentError' });
+      await assert.rejects(dialer.sync[fetch](digest, { sid: ID }), { name: 'ArgumentError' });
     }
     // An engine without a blobs store: the bytes are answered whole, and there is nowhere to fetch a blob into.
     const plain = syncom.memoryEngine();

@@ -137,7 +137,7 @@ const variant = (build, memory, handle = false) => {
       const seen = new Set();
       const done = new Promise((resolve) => {
         const onChange = (op) => {
-          seen.add(op.id);
+          seen.add(op.sid);
           if (seen.size >= want) {
             replica.storage.off('change', onChange);
             resolve();

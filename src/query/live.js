@@ -12,11 +12,11 @@
 // A window (`offset + limit`) holds that many rows from the top; a row that
 // leaves a full window, or moves past it, calls for a run of the cursor —
 // the successor beyond the window is not known — as does a `$text` query,
-// whose order is the index's ranking. Emits only when the rows changed: an
-// id came, went or moved, or a row reads as another object — and delivers a
+// whose order is the index's ranking. Emits only when the rows changed: a
+// sid came, went or moved, or a row reads as another object — and delivers a
 // row that stayed as the very copy it delivered before (`#delivered`), so a
 // change costs one copy, not one per row, and a subscriber may tell a row
-// that moved by its identity. `count` mode keeps the matching ids alone and
+// that moved by its identity. `count` mode keeps the matching sids alone and
 // emits the number when it moves. One listener of the catalog, however many
 // subscribers. Requires shape.js, errors.js and argument-errors.js only: it
 // ships to the browser.
@@ -44,14 +44,14 @@ class Live {
   #mode;
   #logger;
   #subscribers = new Map();
-  // The rows kept, in order, up to the window's length; by id, and the
+  // The rows kept, in order, up to the window's length; by sid, and the
   // object each was built from (the identity a change is told by).
   #rows = [];
   #index = new Map();
   #identity = new Map();
-  // Count mode: the matching ids.
-  #ids = new Set();
-  // What was delivered of each row, by id: handed out again while the row reads the same (`#placed` drops the copy
+  // Count mode: the matching sids.
+  #sids = new Set();
+  // What was delivered of each row, by sid: handed out again while the row reads the same (`#placed` drops the copy
   // of one that reads as another, `#load` the copies of what a run read anew, `#out` those of the rows that left).
   #delivered = new Map();
   #count = -1;
@@ -65,7 +65,7 @@ class Live {
 
   /**
    * `spec`: `{ entity, wanted (offset + limit), offset, compare, covered,
-   * textual, rowOf(id) → row | null (async where the record is read),
+   * textual, rowOf(sid) → row | null (async where the record is read),
    * matches(row), project(row) → what is delivered of a row, top() → rows
    * (a run of the cursor), deliver(rows) → what the subscribers get (populated rows: read whole, every
    * time), deliverOne(row) → the copy of one row (where nothing is populated), onRows(rows) (the cache's) }`.
@@ -105,7 +105,7 @@ class Live {
     this.#onStop();
   }
 
-  // A record of the entity changed: reduced in a turn of its own, the ids
+  // A record of the entity changed: reduced in a turn of its own, the sids
   // that change meanwhile with it; one that leaves a covered row as it was
   // changed nothing a covered cursor reads.
   #hear(changed, id) {
@@ -133,13 +133,13 @@ class Live {
           hasMoved = true;
           continue;
         }
-        const ids = [...this.#pending];
+        const sids = [...this.#pending];
         this.#pending.clear();
-        for (let i = 0; i < ids.length && !this.#shouldRerun; i++) {
+        for (let i = 0; i < sids.length && !this.#shouldRerun; i++) {
           if (otel?.enabled) otel.recordQueryLive('reduce');
-          const row = await this.#spec.rowOf(ids[i]);
-          if (this.#mode === 'count') hasMoved = this.#counted(ids[i], row) || hasMoved;
-          else hasMoved = this.#placed(ids[i], row) || hasMoved;
+          const row = await this.#spec.rowOf(sids[i]);
+          if (this.#mode === 'count') hasMoved = this.#counted(sids[i], row) || hasMoved;
+          else hasMoved = this.#placed(sids[i], row) || hasMoved;
         }
       }
       if (hasMoved && !this.#isStopped) await this.#emit();
@@ -162,25 +162,25 @@ class Live {
     this.#rows = rows;
     this.#index.clear();
     this.#identity = new Map();
-    this.#ids.clear();
+    this.#sids.clear();
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const identity = this.#spec.identityOf(row);
       // Read anew: the copy of a row whose view is another goes.
-      if (was.get(row.id) !== identity) this.#delivered.delete(row.id);
-      this.#index.set(row.id, row);
-      this.#identity.set(row.id, identity);
-      this.#ids.add(row.id);
+      if (was.get(row.sid) !== identity) this.#delivered.delete(row.sid);
+      this.#index.set(row.sid, row);
+      this.#identity.set(row.sid, identity);
+      this.#sids.add(row.sid);
     }
     this.#hasRun = true;
   }
 
-  // Count mode: the id in or out of the matching set.
-  #counted(id, row) {
+  // Count mode: the sid in or out of the matching set.
+  #counted(sid, row) {
     const isMatching = row !== null && this.#spec.matches(row);
-    if (isMatching === this.#ids.has(id)) return false;
-    if (isMatching) this.#ids.add(id);
-    else this.#ids.delete(id);
+    if (isMatching === this.#sids.has(sid)) return false;
+    if (isMatching) this.#sids.add(sid);
+    else this.#sids.delete(sid);
     return true;
   }
 
@@ -202,8 +202,8 @@ class Live {
       this.#identity.set(id, this.#spec.identityOf(row));
       if (rows.length > wanted) {
         const dropped = rows.pop();
-        this.#index.delete(dropped.id);
-        this.#identity.delete(dropped.id);
+        this.#index.delete(dropped.sid);
+        this.#identity.delete(dropped.sid);
       }
       return true;
     }
@@ -241,8 +241,8 @@ class Live {
 
   async #emit() {
     if (this.#mode === 'count') {
-      if (this.#ids.size === this.#count) return;
-      this.#count = this.#ids.size;
+      if (this.#sids.size === this.#count) return;
+      this.#count = this.#sids.size;
       for (const entry of this.#subscribers.keys()) this.#call(entry, this.#count);
       return;
     }
@@ -261,9 +261,9 @@ class Live {
     const out = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      let copy = kept.get(row.id);
+      let copy = kept.get(row.sid);
       if (copy === undefined) copy = this.#spec.deliverOne(row);
-      fresh.set(row.id, copy);
+      fresh.set(row.sid, copy);
       out.push(copy);
     }
     this.#delivered = fresh;
@@ -274,7 +274,7 @@ class Live {
   async #tell(entry) {
     if (this.#isStopped || !this.#subscribers.has(entry)) return;
     try {
-      if (this.#mode === 'count') this.#call(entry, this.#ids.size);
+      if (this.#mode === 'count') this.#call(entry, this.#sids.size);
       else this.#call(entry, await this.#out());
     } catch (error) {
       this.#fail(error, entry);

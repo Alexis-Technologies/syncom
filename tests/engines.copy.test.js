@@ -154,7 +154,7 @@ describe('a database copied between engines', () => {
     const target = await plain.open('p');
     assert.strictEqual(await target.kv.has('', 'node.json'), false, 'nothing written');
     assert.deepStrictEqual(await target.kv.list(''), []);
-    assert.deepStrictEqual(await target.records.ids({ limit: 1 }), []);
+    assert.deepStrictEqual(await target.records.sids({ limit: 1 }), []);
     // A source without blobs copies into such a target; one with blobs into an engine that keeps them.
     await source.blobs.remove(threes);
     const counts = await copyEngine(from, without, { path: 'p' });
@@ -562,7 +562,7 @@ describe('a database copied between engines', () => {
   });
 });
 
-// What a copy must get right whatever the engines: every id whatever order the
+// What a copy must get right whatever the engines: every sid whatever order the
 // source lists in, nothing left behind by a copy that failed, the identity
 // last, the keys' mode kept.
 describe('a copy out of a files engine: order, failure, the keys', () => {
@@ -591,7 +591,7 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     }
     for (let i = 0; i < ids.length; i += 300) {
       const rows = [];
-      for (const id of ids.slice(i, i + 300)) rows.push({ id, stored: stored({ id }) });
+      for (const id of ids.slice(i, i + 300)) rows.push({ sid: id, stored: stored({ id }) });
       await source.write({ records: rows });
     }
     await source.close();
@@ -599,7 +599,7 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     const copied = await copyEngine(from, to, { path: 'app', batch: 200 });
     assert.strictEqual(copied.records, 1500);
     const target = await to.open('app', { logger: null });
-    const got = await target.records.ids();
+    const got = await target.records.sids();
     assert.strictEqual(got.length, 1500);
     assert.deepStrictEqual(got, ids.slice().sort());
     await target.close();
@@ -617,8 +617,8 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
         ],
       },
       records: [
-        { id: 'a', stored: stored({ a: 1 }) },
-        { id: 'b', stored: stored({ b: 1 }) },
+        { sid: 'a', stored: stored({ a: 1 }) },
+        { sid: 'b', stored: stored({ b: 1 }) },
       ],
     });
     await source.close();
@@ -644,7 +644,7 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     await assert.rejects(copyEngine(from, to, { path: 'app', batch: 1 }), /disk full/);
     const after = await inner.open('app', { logger: null });
     assert.strictEqual(await after.kv.has('', 'node.json'), false, 'no identity on a target the copy left');
-    assert.deepStrictEqual(await after.records.ids(), [], 'no record either');
+    assert.deepStrictEqual(await after.records.sids(), [], 'no record either');
     await after.close();
     sets.length = 0;
     failAt = Infinity;
@@ -660,8 +660,8 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     const source = await from.open('torn', { logger: null });
     await source.write({
       records: [
-        { id: 'a', stored: stored({ a: 1 }) },
-        { id: 'torn', text: '{"data":' },
+        { sid: 'a', stored: stored({ a: 1 }) },
+        { sid: 'torn', text: '{"data":' },
       ],
     });
     await source.close();

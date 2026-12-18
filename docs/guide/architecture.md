@@ -66,8 +66,8 @@ events](./hooks)).
 
 ## A local write
 
-`db.Task.update(id, { done: true })`, step by step. An insert, an increment, a splice, a tree move, a
-delete or a purge take the same road with another op type.
+`db.Task.update(sid, { done: true })`, step by step, where `sid` is the string that names the record. An
+insert, an increment, a splice, a tree move, a delete or a purge take the same road with another op type.
 
 ```mermaid
 sequenceDiagram
@@ -79,7 +79,7 @@ sequenceDiagram
   participant B as chain plugin
   participant E as EntryStore + Catalog
   participant S as SyncManager
-  A->>Q: update(id, { done: true })
+  A->>Q: update(sid, { done: true })
   Q->>C: run when the queue reaches it
   C->>C: beforeWrite hook · kind check · stamp from the clock · index resolved · applyOp
   C->>C: validator (folded into the op) · unique keys
@@ -186,7 +186,7 @@ flowchart TB
   commit -. commit event .-> undo["undo subpath<br/>inverse patches, applied<br/>through applyPatches()"]
 ```
 
-A version is a fold: `get(id, { at })` and `history(id)` take the log's entries of the record up to a
+A version is a fold: `get(sid, { at })` and `history(sid)` take the log's entries of the record up to a
 cut (an event id, a stamp or a vector) and fold them with the same `applyOp`, which is exact while the
 log still holds what the record depends on. A tag is copy-on-write at the record store: before a
 record's first change after the newest tag, its file is copied into that tag. Patches are the write
@@ -204,14 +204,14 @@ directory:
 
 ```
 board/
-├── node.json      this node's identity: its signing key with the signing plugin, else what getId minted
+├── node.json      this node's identity: its signing key with the signing plugin, else what getSid minted
 ├── name.json      what the database is called, kept from its first open
 ├── keys/          the key pairs of the signing and encryption plugins
 ├── blockchain/    one block per write, and the tail (the chain plugin, unless chain: false)
 ├── lock.json      while an instance holds the directory
 ├── schema.json    the schema version this directory last ran
-├── index/         catalog.json: derived (ids, indexes, search text), rebuilt when missing
-├── data/          <id>.json per record: data, meta, the block that committed it; a large text's runs in pieces beside it
+├── index/         catalog.json: derived (sids, indexes, search text), rebuilt when missing
+├── data/          <sid>.json per record: data, meta, the block that committed it; a large text's runs in pieces beside it
 ├── log/           the operation log: the journal of open groups and the sealed segments
 ├── tombstones/    tombstones folded by cleanup
 ├── remote/        one file per registered sync node

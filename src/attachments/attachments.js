@@ -7,13 +7,13 @@
 // node that holds the name but not the bytes asks the peers it dials
 // (`syncom/blob`, through the sync plugin), checks the digest and keeps
 // them; none has them, `ALX_ERR_BLOB_NOT_FOUND`. `createDatabase({ plugins:
-// [attachments()] })` hands the core `db.attachments`: `put(id, name, bytes,
-// { type })`, `get(id, name, { fetch })`, `has`, `list(id)`, `remove(id,
+// [attachments()] })` hands the core `db.attachments`: `put(sid, name, bytes,
+// { type })`, `get(sid, name, { fetch })`, `has`, `list(sid)`, `remove(sid,
 // name)` — the engine must have a `blobs` store (`capabilities.blobs`).
 // Bytes in hand are put and read whole, 64 MiB at most; bytes that come in
 // pieces — a Blob, a ReadableStream, an iterable of chunks — are written
 // into a session of the store as they go by (src/blobs/pipe.js `keep`) and
-// read back with `stream(id, name, { start, end })`, held whole nowhere and
+// read back with `stream(sid, name, { start, end })`, held whole nowhere and
 // as large as the store takes (./streams.js is the pieces' side of it).
 // `attachments({ compression: 'gzip' | 'deflate' })` stores the bytes
 // compressed through CompressionStream where the platform has it — the
@@ -30,8 +30,8 @@
 // or its store takes, and says so where the bytes are asked for.
 // Requires errors.js, blobs/door.js, blobs/stream.js, blobs/bounds.js, blobs/pipe.js,
 // streams.js, symbols.js, crypto/digest.js, telemetry/writer.js, blobs/response.js,
-// blobs/public.js and blobs/register.js only: the id is checked where it enters the core (`get`, `update`, `unset`), as
-// every id is.
+// blobs/public.js and blobs/register.js only: the sid is checked where it enters the core (`get`, `update`,
+// `unset`), as every sid is.
 
 const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { checkBlobBytes, MAX_BLOB_BYTES } = require('../blobs/door.js');
@@ -165,7 +165,7 @@ class Attachments {
   #logger;
   // The node's own rule of what is public (`attachments({ isPublic })`), or null: the store's own decides.
   #rule;
-  // The invalid registers warned about, once each (`<id>/<name>`).
+  // The invalid registers warned about, once each (`<sid>/<name>`).
   #warned = new Set();
   // The digests of the puts in flight — between the blob's put and the register's landing — and how many each.
   #pending = new Map();
@@ -268,23 +268,23 @@ class Attachments {
   }
 
   // The attachment's name rides as `attachment`: a field named `name` would be the error's own.
-  #invalid(id, name) {
-    return new SyncomError(`The register of attachment ${name} of ${id} is no register`, {
+  #invalid(sid, name) {
+    return new SyncomError(`The register of attachment ${name} of ${sid} is no register`, {
       code: 'ALX_ERR_ATTACHMENT_INVALID',
-      id,
+      sid,
       attachment: name,
     });
   }
 
   // The register of a name on a record, as the record reads now: `{ digest, type, length, encoding? }`, null where
   // the record names none — ALX_ERR_ATTACHMENT_INVALID where it names something that is no register.
-  async #entry(id, name) {
-    const data = await this.#storage.get(id);
+  async #entry(sid, name) {
+    const data = await this.#storage.get(sid);
     const held = data?.[FIELD];
     if (!isPlainObject(held)) return null;
     const entry = held[checkName(name)];
     if (entry === undefined || entry === null) return null;
-    if (!isRegister(entry)) throw this.#invalid(id, name);
+    if (!isRegister(entry)) throw this.#invalid(sid, name);
     return entry;
   }
 
@@ -365,20 +365,20 @@ class Attachments {
    * where the plugin was told to), the name on the record. Answers `{ digest, type, length, encoding? }`. `bytes`
    * is bytes in hand or bytes that come in pieces (`store`); `{ type, signal, onProgress }`.
    */
-  async put(id, name, bytes, options = {}) {
+  async put(sid, name, bytes, options = {}) {
     checkName(name);
     // A sealed record takes none: the blobs store holds bytes the record's key does not cover. Said before a byte
     // of a stream is read.
-    const row = this.#storage[SOURCE].row(id);
+    const row = this.#storage[SOURCE].row(sid);
     if (row !== null && row.encrypted === true) {
-      throw new SyncomError(`attachments.put(): record ${id} is sealed — its bytes would lie in the clear`, {
+      throw new SyncomError(`attachments.put(): record ${sid} is sealed — its bytes would lie in the clear`, {
         code: 'ALX_ERR_ENCRYPTED',
-        id,
+        sid,
       });
     }
-    // Nor does a record that is not there, or an id that is none: refused before a byte is read or stored, by the
+    // Nor does a record that is not there, or a sid that is none: refused before a byte is read or stored, by the
     // core in its own words — an update of nothing, which changes nothing where the record came to be meanwhile.
-    if (!(await this.#storage.has(id))) await this.#storage.update(id, {});
+    if (!(await this.#storage.has(sid))) await this.#storage.update(sid, {});
     let release = null;
     // In flight from the moment the digest is known — before the blob shows: a sweep meanwhile keeps the blob the
     // register is about to name, and one that is removing these very bytes is waited for (`#hold`). A removal that
@@ -388,9 +388,9 @@ class Attachments {
     };
     try {
       const { entry, field, stored } = await this.store(name, bytes, { ...options, blobs: this.#blobs, before });
-      await this.#storage.update(id, { [field]: entry });
+      await this.#storage.update(sid, { [field]: entry });
       // Laid anew: the blob was put a moment ago, and asking first whether a copy is there costs what laying does.
-      await this.#lay(id, name, entry, true, null);
+      await this.#lay(sid, name, entry, true, null);
       this.#stats.puts++;
       const otel = this.#otel();
       if (otel.enabled) otel.recordBlob('put', 'ok', stored);
@@ -435,14 +435,14 @@ class Attachments {
   // `shown`, the copies a live record's register publishes — a tag's copy publishes none.
   async #mark(seam, tags, marked, shown) {
     // The live records, a page at a time: a row that is gone names nothing.
-    const ids = seam.all();
+    const sids = seam.all();
     let page = [];
     const markPage = async () => {
       const found = await seam.loadMany(page);
       for (const pair of found) {
-        const id = pair[0];
+        const sid = pair[0];
         const data = pair[1];
-        const rule = shown === null ? null : (name, entry) => shown.isShown(entry, id, name, data);
+        const rule = shown === null ? null : (name, entry) => shown.isShown(entry, sid, name, data);
         markOf(data, marked, rule === null ? null : { rule, found: shown.found });
       }
       page = [];
@@ -453,15 +453,15 @@ class Attachments {
       }
       shown.found.length = 0;
     };
-    for (let i = 0; i < ids.length; i++) {
-      const row = seam.row(ids[i]);
+    for (let i = 0; i < sids.length; i++) {
+      const row = seam.row(sids[i]);
       if (row === null || row.gone === true) continue;
-      page.push(ids[i]);
+      page.push(sids[i]);
       if (page.length >= SWEEP_PAGE) await markPage();
     }
     if (page.length > 0) await markPage();
     // What is held for a newer schema version names its blobs before anything of it reads here.
-    for (const id of seam.heldIds()) markOf(await seam.loadHeld(id), marked);
+    for (const sid of seam.heldSids()) markOf(await seam.loadHeld(sid), marked);
     if (!tags) return;
     // A tag's copies: the records as they were, their registers too (a sealed copy reads as none here).
     const names = [PENDING_TAG];
@@ -479,7 +479,7 @@ class Attachments {
       }
     }
     for (let i = 0; i < names.length; i++) {
-      const copied = await this.#db.copies.ids(names[i]);
+      const copied = await this.#db.copies.sids(names[i]);
       for (let k = 0; k < copied.length; k++) {
         const raw = await this.#db.copies.get(names[i], copied[k]);
         if (raw === null) continue;
@@ -517,12 +517,12 @@ class Attachments {
     // a sweep: it threw for one record, it may for every one.
     const publication = seam.blobStore()?.publication;
     let isSaid = false;
-    const isShown = (entry, id, name, data) => {
+    const isShown = (entry, sid, name, data) => {
       const failed = (error) => {
-        if (!isSaid) this.#ruleFailed(id, name, entry.digest, error);
+        if (!isSaid) this.#ruleFailed(sid, name, entry.digest, error);
         isSaid = true;
       };
-      return isPublic(publication, rule, { id, name, entry, data, node: null }, failed);
+      return isPublic(publication, rule, { sid, name, entry, data, node: null }, failed);
     };
     const shown = publication === undefined ? null : { copies: new Set(), found: [], isShown };
     if (shown !== null) this.#showing.add(shown.copies);
@@ -606,8 +606,8 @@ class Attachments {
     return removed;
   }
 
-  #ruleFailed(id, name, digest, error) {
-    this.#logger.warn({ event: 'attachments.public.failed', id, name, digest, err: error });
+  #ruleFailed(sid, name, digest, error) {
+    this.#logger.warn({ event: 'attachments.public.failed', sid, name, digest, err: error });
   }
 
   // The copy of a public attachment laid where this node's store publishes — at once (`again`: laid anew, with
@@ -615,36 +615,36 @@ class Attachments {
   // the node's (`attachments({ isPublic })`), else by the store's own (src/blobs/public.js: the one order, a sync
   // host's too); a rule is asked with the record, read for it alone. Answers the copy's URL, or null: no
   // publication here, not public, or no such blob in this store. A sweep that runs meanwhile is told.
-  async #copy(id, name, entry, again, called) {
+  async #copy(sid, name, entry, again, called) {
     const seam = this.#storage[SOURCE];
     const publication = seam.blobStore()?.publication;
     if (publication === undefined) return null;
     const rule = called ?? this.#rule;
-    const data = rule === null ? null : await seam.load(id);
-    const failed = (error) => this.#ruleFailed(id, name, entry.digest, error);
-    if (!isPublic(publication, rule, { id, name, entry, data, node: null }, failed)) return null;
+    const data = rule === null ? null : await seam.load(sid);
+    const failed = (error) => this.#ruleFailed(sid, name, entry.digest, error);
+    if (!isPublic(publication, rule, { sid, name, entry, data, node: null }, failed)) return null;
     return copyUrl(publication, entry, (digest, variant) => this.#shown(digest, variant), again);
   }
 
   // The same after a write of this node's own, where a store that fails must not fail the write: the register
   // landed, and the copy is laid by the first `url()` that asks.
-  async #lay(id, name, entry, again, called) {
+  async #lay(sid, name, entry, again, called) {
     try {
-      await this.#copy(id, name, entry, again, called);
+      await this.#copy(sid, name, entry, again, called);
     } catch (error) {
       this.#logger.warn({ event: 'attachments.publish.failed', digest: entry.digest, err: error });
     }
   }
 
   // `publish` and `unpublish`: the register written with or without `access`, where it says otherwise.
-  async #access(id, name, access) {
-    const entry = await this.#entry(id, name);
+  async #access(sid, name, access) {
+    const entry = await this.#entry(sid, name);
     if (entry === null) return null;
     if (entry.access === access) return entry;
     const next = { ...entry };
     if (access === undefined) delete next.access;
     else next.access = access;
-    await this.#storage.update(id, { [this.field(name)]: next });
+    await this.#storage.update(sid, { [this.field(name)]: next });
     return next;
   }
 
@@ -655,10 +655,10 @@ class Attachments {
    * for this call, else the node's (`attachments({ isPublic })`), else the publishing store's `publicAccess` —
    * under `'all'` every attachment is public already — so a node whose rule says no writes the mark and lays nothing.
    */
-  async publish(id, name, { isPublic: given } = {}) {
+  async publish(sid, name, { isPublic: given } = {}) {
     const rule = ruleOf(given, 'attachments.publish()');
-    const entry = await this.#access(id, name, PUBLIC);
-    if (entry !== null) await this.#lay(id, name, entry, true, rule);
+    const entry = await this.#access(sid, name, PUBLIC);
+    if (entry !== null) await this.#lay(sid, name, entry, true, rule);
     return entry;
   }
 
@@ -666,8 +666,8 @@ class Attachments {
    * Takes the mark back (replicated). The published copy stays, and its URL is read by whoever has it, until a
    * `sweep()` finds that no live register publishes its bytes. Answers the register, or null.
    */
-  unpublish(id, name) {
-    return this.#access(id, name, undefined);
+  unpublish(sid, name) {
+    return this.#access(sid, name, undefined);
   }
 
   /**
@@ -678,24 +678,24 @@ class Attachments {
    * The bytes are answered WHOLE, so an attachment past 64 MiB is `ALX_ERR_BLOB_TOO_LARGE` here: `stream()` reads it.
    * `signal` ends the wait with its reason.
    */
-  async get(id, name, { fetch = true, signal = null } = {}) {
-    const entry = await this.#entry(id, name);
+  async get(sid, name, { fetch = true, signal = null } = {}) {
+    const entry = await this.#entry(sid, name);
     if (entry === null) return null;
     if (entry.length > MAX_BLOB_BYTES) {
-      throw new DataError(`attachments.get(): ${name} of ${id} is ${entry.length} bytes — read it with stream()`, {
+      throw new DataError(`attachments.get(): ${name} of ${sid} is ${entry.length} bytes — read it with stream()`, {
         code: 'ALX_ERR_BLOB_TOO_LARGE',
         details: { length: entry.length, max: MAX_BLOB_BYTES },
       });
     }
     let stored = await this.#blobs.get(entry.digest);
     if (stored === null) {
-      if (fetch !== true) throw this.#missing(id, name, entry.digest);
-      stored = await unlessAborted(() => this.#fetch('fetchBytes', entry.digest, id, name), signal);
+      if (fetch !== true) throw this.#missing(sid, name, entry.digest);
+      stored = await unlessAborted(() => this.#fetch('fetchBytes', entry.digest, sid, name), signal);
       this.#stats.fetched++;
     }
     const bytes = entry.encoding === undefined ? stored : await inflate(stored, entry.encoding, entry.length);
-    if (bytes === null) throw this.#mismatch(id, name, entry.digest, 'inflated');
-    if (bytes.length !== entry.length) throw this.#mismatch(id, name, entry.digest, 'length');
+    if (bytes === null) throw this.#mismatch(sid, name, entry.digest, 'inflated');
+    if (bytes.length !== entry.length) throw this.#mismatch(sid, name, entry.digest, 'length');
     this.#stats.gets++;
     const otel = this.#otel();
     if (otel.enabled) otel.recordBlob('get', 'ok', bytes.length);
@@ -714,8 +714,8 @@ class Attachments {
    * moment it does, and one that ends short of it where the read reaches the end. `signal` ends the stream with
    * its reason.
    */
-  async stream(id, name, { fetch = true, start, end, signal = null } = {}) {
-    const entry = await this.#entry(id, name);
+  async stream(sid, name, { fetch = true, start, end, signal = null } = {}) {
+    const entry = await this.#entry(sid, name);
     if (entry === null) return null;
     const { digest, length, encoding } = entry;
     const range = rangeOf({ start, end }, length, 'attachments.stream()');
@@ -724,25 +724,25 @@ class Attachments {
     const part = encoding === undefined ? { start: range[0], end: range[1] } : undefined;
     let reading = await view.read(digest, part);
     if (reading === null) {
-      if (fetch !== true) throw this.#missing(id, name, digest);
-      await unlessAborted(() => this.#fetch('fetchBlob', digest, id, name), signal);
+      if (fetch !== true) throw this.#missing(sid, name, digest);
+      await unlessAborted(() => this.#fetch('fetchBlob', digest, sid, name), signal);
       this.#stats.fetched++;
       reading = await view.read(digest, part);
-      if (reading === null) throw this.#missing(id, name, digest);
+      if (reading === null) throw this.#missing(sid, name, digest);
     }
     let bytes = reading.chunks;
     if (encoding === undefined) {
       if (reading.size !== length) {
         await letGo(bytes);
-        throw this.#mismatch(id, name, digest, 'length');
+        throw this.#mismatch(sid, name, digest, 'length');
       }
     } else {
       bytes = sliced(inflated(bytes, encoding), {
         start: range[0],
         end: range[1],
         length,
-        onPast: () => this.#mismatch(id, name, digest, 'inflated'),
-        onShort: () => this.#mismatch(id, name, digest, 'length'),
+        onPast: () => this.#mismatch(sid, name, digest, 'inflated'),
+        onShort: () => this.#mismatch(sid, name, digest, 'length'),
       });
     }
     this.#stats.gets++;
@@ -763,17 +763,17 @@ class Attachments {
    * register's type, and is a download for a type a browser may not show (src/blobs/response.js). NOTHING checks
    * the bytes behind a URL: its reader gets what the store holds.
    */
-  async url(id, name, { expires, isPublic: given } = {}) {
+  async url(sid, name, { expires, isPublic: given } = {}) {
     if (expires !== undefined && !isSeconds(expires, Infinity)) {
       throw new ArgumentError('attachments.url(): expires is whole seconds, 1 or more');
     }
     const rule = ruleOf(given, 'attachments.url()');
-    const entry = await this.#entry(id, name);
+    const entry = await this.#entry(sid, name);
     if (entry === null) return null;
     const { digest } = entry;
     // Public — by this call's rule, the node's or the store's, in that order — and this node's store publishes: the
     // copy's URL, which does not end, laid now where it is not there.
-    const open = await this.#copy(id, name, entry, false, rule);
+    const open = await this.#copy(sid, name, entry, false, rule);
     if (open !== null) return { url: open, expires: null, public: true };
     // The engine's own store, past the wrapper that refuses a follower's writes: a signature writes nothing.
     const presign = this.#storage[SOURCE].blobStore()?.presign;
@@ -796,27 +796,27 @@ class Attachments {
       // No sync plugin: nobody to ask.
     }
     if (sync === null) {
-      throw new SyncomError(`Nobody signs a URL to attachment ${name} of ${id}`, {
+      throw new SyncomError(`Nobody signs a URL to attachment ${name} of ${sid}`, {
         code: 'ALX_ERR_BLOB_URL_UNAVAILABLE',
-        id,
+        sid,
         attachment: name,
         digest,
         asked: 0,
       });
     }
-    const link = await sync.blobLink(digest, { id, name, expires });
+    const link = await sync.blobLink(digest, { sid, name, expires });
     return { url: link.url, expires: link.expires, public: link.public };
   }
 
   /** Whether this node holds the bytes of the attachment named (not whether the record names it). */
-  async has(id, name) {
-    const entry = await this.#entry(id, name);
+  async has(sid, name) {
+    const entry = await this.#entry(sid, name);
     return entry === null ? false : this.#blobs.has(entry.digest);
   }
 
   /** The record's attachments: `[{ name, digest, type, length, encoding? }]`, by name; a register that is none is left out, warned once. */
-  async list(id) {
-    const data = await this.#storage.get(id);
+  async list(sid) {
+    const data = await this.#storage.get(sid);
     const held = data?.[FIELD];
     const out = [];
     if (!isPlainObject(held)) return out;
@@ -826,10 +826,10 @@ class Attachments {
       const entry = held[names[i]];
       if (isRegister(entry)) out.push({ name: names[i], ...entry });
       else if (entry !== null && entry !== undefined) {
-        const key = `${id}/${names[i]}`;
+        const key = `${sid}/${names[i]}`;
         if (!this.#warned.has(key)) {
           this.#warned.add(key);
-          this.#logger.warn({ event: 'attachments.register.invalid', id, name: names[i] });
+          this.#logger.warn({ event: 'attachments.register.invalid', sid, name: names[i] });
         }
       }
     }
@@ -837,26 +837,26 @@ class Attachments {
   }
 
   /** Takes the name off the record (an `unset`: replicated); the bytes stay in the store. */
-  async remove(id, name) {
-    await this.#storage.unset(id, [this.field(name)]);
+  async remove(sid, name) {
+    await this.#storage.unset(sid, [this.field(name)]);
   }
 
-  #mismatch(id, name, digest, reason) {
+  #mismatch(sid, name, digest, reason) {
     this.#stats.mismatches++;
     this.#otel().recordBlob('get', 'mismatch', 0);
     return new SyncomError(
-      `The bytes of attachment ${name} of ${id} (${digest}) are not what the register says (${reason})`,
-      { code: 'ALX_ERR_BLOB_MISMATCH', id, attachment: name, digest, reason },
+      `The bytes of attachment ${name} of ${sid} (${digest}) are not what the register says (${reason})`,
+      { code: 'ALX_ERR_BLOB_MISMATCH', sid, attachment: name, digest, reason },
     );
   }
 
   // `fetch` is what the fetch said, where one was made (`sync.fetchBlob`'s ALX_ERR_BLOB_NOT_FOUND): how many peers
   // were asked, how many said to wait or failed on the way, and the last one's reason — kept, or a reader cannot
   // tell a blob nobody holds from a link that broke under it.
-  #missing(id, name, digest, fetch = null) {
+  #missing(sid, name, digest, fetch = null) {
     this.#stats.missing++;
     this.#otel().recordBlob('get', 'missing', 0);
-    const fields = { code: 'ALX_ERR_BLOB_NOT_FOUND', id, attachment: name, digest };
+    const fields = { code: 'ALX_ERR_BLOB_NOT_FOUND', sid, attachment: name, digest };
     let asked = '';
     if (fetch !== null) {
       fields.asked = fetch.asked;
@@ -865,26 +865,26 @@ class Attachments {
       fields.cause = fetch.cause ?? undefined;
       asked = `, and no connected peer served them (${fetch.asked} asked)`;
     }
-    return new SyncomError(`The bytes of attachment ${name} of ${id} (${digest}) are not here${asked}`, fields);
+    return new SyncomError(`The bytes of attachment ${name} of ${sid} (${digest}) are not here${asked}`, fields);
   }
 
   // The bytes asked of the peers, through the sync plugin where it runs: checked by digest and kept there (once —
   // the fetch puts them into this node's store; a store that refuses a whole fetch is its warning), answered here.
   // `fetchBytes` answers them whole, `fetchBlob` fetches them into the store in pieces.
-  async #fetch(how, digest, id, name) {
+  async #fetch(how, digest, sid, name) {
     let sync = null;
     try {
       sync = this.#storage.sync;
     } catch {
       // No sync plugin: nobody to ask.
     }
-    if (sync === null || typeof sync[how] !== 'function') throw this.#missing(id, name, digest);
+    if (sync === null || typeof sync[how] !== 'function') throw this.#missing(sid, name, digest);
     try {
       // Named: a host serves a blob to a peer that names a record in its scopes holding the digest.
-      return await sync[how](digest, { id, name });
+      return await sync[how](digest, { sid, name });
     } catch (error) {
       if (error?.code !== 'ALX_ERR_BLOB_NOT_FOUND') throw error;
-      throw this.#missing(id, name, digest, error);
+      throw this.#missing(sid, name, digest, error);
     }
   }
 }

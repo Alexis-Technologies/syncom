@@ -21,9 +21,9 @@ Inside a method, `this` is the document, so it reads the record's fields as prop
 
 <<< @/examples/orm.mjs#use
 
-A collection's `insert()` returns a document, so the methods are there at once. `document(id)` returns the same
+A collection's `insert()` returns a document, so the methods are there at once. `document(sid)` returns the same
 kind of document for a record that exists. Rows from a query are plain objects, not documents, and have no
-methods; take the `id` and call `document(id)` when you need them.
+methods; take the `sid` and call `document(sid)` when you need them.
 
 ## Methods are not data
 
@@ -36,7 +36,7 @@ node on an older version of the app calls its older methods on the same records.
 ## Names a document already has
 
 A method or a static cannot take a name the document or the collection already answers to (`save`, `data`,
-`delete`, `select`, `insert`, `id`...). `createDatabase()` refuses such a definition with a `TypeError`, so a typo
+`delete`, `select`, `insert`, `sid`...). `createDatabase()` refuses such a definition with a `TypeError`, so a typo
 never silently replaces a built-in:
 
 <<< @/examples/orm.mjs#clash

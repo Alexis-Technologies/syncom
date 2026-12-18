@@ -18,7 +18,7 @@ const T = require('../src/tree/moves.js');
 const { applyOp, createDatabase } = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 
-const op = (ts, origin, value) => ({ origin, seq: ts, ts, type: 'tree', id: 'r', key: 'outline', value });
+const op = (ts, origin, value) => ({ origin, seq: ts, ts, type: 'tree', sid: 'r', key: 'outline', value });
 
 let seed = 7;
 const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -36,7 +36,7 @@ const merged = (block) =>
     seq: 1,
     ts: 1,
     type: 'merge',
-    id: 'r',
+    sid: 'r',
     data: {},
     meta: { clock: {}, counters: {}, blocks: { outline: block } },
   }).entry;
@@ -111,7 +111,7 @@ const main = async () => {
     parent = `c${i}`;
   }
   const meta = { clock: {}, counters: {}, blocks: { outline: { k: 'tree', ts: 10_000, moves: chain } } };
-  let deep = applyOp(null, { origin: 'A', seq: 1, ts: 1, type: 'merge', id: 'r', data: {}, meta }).entry;
+  let deep = applyOp(null, { origin: 'A', seq: 1, ts: 1, type: 'merge', sid: 'r', data: {}, meta }).entry;
   let at = 10_000;
   await bench(
     'applyOp — one move after a chain of 10 000 nodes',
@@ -144,7 +144,7 @@ const main = async () => {
   for (const size of [2000, 8000, 32_000]) {
     const rid = `t${size}`;
     await storage.mergeSnapshot([
-      { id: rid, data: {}, meta: { clock: {}, counters: {}, blocks: { outline: randomBlock(size) } } },
+      { sid: rid, data: {}, meta: { clock: {}, counters: {}, blocks: { outline: randomBlock(size) } } },
     ]);
     await bench(`storage.treeMove — a random tree of ${size.toLocaleString('en-US')} nodes (memory fsi)`, async () => {
       const move = anyMove(size);

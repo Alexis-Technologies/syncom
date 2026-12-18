@@ -15,14 +15,14 @@ src/search/distance.js   isVector, cosine, euclidean, manhattan, dot, DISTANCES 
 - **`$text` is the catalog's.** An entity's `search` fields are joined into
   its catalog row as `row.text` (the seventh cell) and handed to the
   injected `TextIndex` (`createDatabase({ search })`, built per entity in
-  `#defineSchema`) LAZILY: `#insert`/`#remove` leave the last word per id in
+  `#defineSchema`) LAZILY: `#insert`/`#remove` leave the last word per sid in
   `#textPending`, and `candidates` flushes it before a `$text` query reads the
   index (re-indexing a text on every keystroke cost the whole text each time)
   — under a try/catch that logs `catalog.search`: derived state never fails a
   write. A `put` that leaves a row as it was posts nothing, saves nothing and
   wakes the watchers with `changed: false` — a covered cursor does not run. `compileQuery` takes
   `$text` at the top level only and makes no test of it; `fieldsOf` skips it;
-  `Catalog.candidates` seeds `#narrow` with the index's ranked ids (a fresh
+  `Catalog.candidates` seeds `#narrow` with the index's ranked sids (a fresh
   Set) and every `meet` keeps the seed's order, so an unordered cursor hands
   rows out best first. Never apply a limit inside the index (the equality
   intersection comes after, and `count()` needs every match), never persist

@@ -34,7 +34,7 @@ graphql<{ title: string }>({
     variables: (rows) => ({ rows }),
     read: (data: { refused: { id: string; code: string }[] }) => {
       const rows: (ConnectorDocument<{ title: string }> | PushRefusal)[] = [];
-      for (const row of data.refused) rows.push({ id: row.id, error: { code: row.code } });
+      for (const row of data.refused) rows.push({ sid: row.id, error: { code: row.code } });
       return rows;
     },
   },

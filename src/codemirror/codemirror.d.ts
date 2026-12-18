@@ -59,10 +59,10 @@ export interface CodeMirrorBinding {
   stop(): void;
 }
 
-/** Binds a CodeMirror editor to text field `path` of record `id`. */
+/** Binds a CodeMirror editor to text field `path` of record `sid`. */
 export declare function createCodeMirror(
   storage: Database & TextMethods,
-  id: string,
+  sid: string,
   path: string,
   cm: CodeMirrorModules,
   options?: TextBindingOptions,

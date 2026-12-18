@@ -77,7 +77,7 @@ console.log(JSON.parse(drive.file('tasks.json').text));
 // { seq: 1, docs: { '…': { n: 1, data: { title: 'Write the docs', done: false } } } }
 // #endregion use
 const file = JSON.parse(drive.file('tasks.json').text);
-assert.deepEqual(file, { seq: 1, docs: { [task.id]: { n: 1, data: { title: 'Write the docs', done: false } } } });
+assert.deepEqual(file, { seq: 1, docs: { [task.sid]: { n: 1, data: { title: 'Write the docs', done: false } } } });
 
 // #region devices
 // The phone replicates the same file; its first pull reads what the laptop wrote.
@@ -88,13 +88,13 @@ const onPhone = replicate(phone, {
   ...gdrive({ token: accessToken, name: 'tasks.json', poll: 30_000 }),
 });
 await onPhone.awaitInitialReplication();
-await phone.Task.update(task.id, { done: true });
+await phone.Task.update(task.sid, { done: true });
 await onPhone.awaitInSync(); // written under the file's ETag
 
 await replication.reSync(); // or wait for the next probe of the ETag
-console.log(await laptop.Task.get(task.id)); // { title: 'Write the docs', done: true, $type: 'Task' }
+console.log(await laptop.Task.get(task.sid)); // { title: 'Write the docs', done: true, $type: 'Task' }
 // #endregion devices
-assert.deepEqual(await laptop.Task.get(task.id), { title: 'Write the docs', done: true, $type: 'Task' });
+assert.deepEqual(await laptop.Task.get(task.sid), { title: 'Write the docs', done: true, $type: 'Task' });
 
 // Both devices write before either has read the other's write: the second upload's ETag is stale (412), the adapter
 // reads the file again and writes both.
@@ -102,10 +102,10 @@ const fromLaptop = await laptop.Task.insert({ title: 'From the laptop', done: fa
 const fromPhone = await phone.Task.insert({ title: 'From the phone', done: false });
 await Promise.all([replication.awaitInSync(), onPhone.awaitInSync()]);
 const both = JSON.parse(drive.file('tasks.json').text);
-assert.ok(both.docs[fromLaptop.id] && both.docs[fromPhone.id], 'one file holds both writes');
+assert.ok(both.docs[fromLaptop.sid] && both.docs[fromPhone.sid], 'one file holds both writes');
 await Promise.all([replication.reSync(), onPhone.reSync()]);
-assert.deepEqual(await laptop.Task.get(fromPhone.id), { title: 'From the phone', done: false, $type: 'Task' });
-assert.deepEqual(await phone.Task.get(fromLaptop.id), { title: 'From the laptop', done: false, $type: 'Task' });
+assert.deepEqual(await laptop.Task.get(fromPhone.sid), { title: 'From the phone', done: false, $type: 'Task' });
+assert.deepEqual(await phone.Task.get(fromLaptop.sid), { title: 'From the laptop', done: false, $type: 'Task' });
 
 // Two devices that start on an empty drive at the same time each make a file; the oldest wins and holds both. A
 // device that read the drive before the file existed and pushes after the other made it reads that file and writes
@@ -127,7 +127,7 @@ const [ta, tb] = await Promise.all([
 await Promise.all([ra.awaitInSync(), rb.awaitInSync()]);
 assert.equal(store.files.size, 1, 'one collection file');
 const one = JSON.parse([...store.files.values()][0].text);
-assert.ok(one.docs[ta.id] && one.docs[tb.id]);
+assert.ok(one.docs[ta.sid] && one.docs[tb.sid]);
 assert.deepEqual(failures, [], 'no push refused on the way');
 
 // A device whose last read found no file pushes after the other made it: the file is read, the row written into it.
@@ -144,7 +144,7 @@ await made.Task.insert({ title: 'Made the file', done: false });
 await rm.awaitInSync();
 const fromLate = await late.Task.insert({ title: 'Late', done: false });
 await rl.awaitInSync();
-assert.ok(JSON.parse(elsewhere.file('tasks.json').text).docs[fromLate.id], 'into the file the other device made');
+assert.ok(JSON.parse(elsewhere.file('tasks.json').text).docs[fromLate.sid], 'into the file the other device made');
 assert.deepEqual(failures, []);
 
 for (const r of [replication, onPhone, ra, rb, rl, rm]) await r.cancel();

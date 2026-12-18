@@ -56,7 +56,7 @@ describe('memory engine', () => {
   it('should keep a record as the object it was handed, raw() stringifying it on demand', async () => {
     const db = await memoryEngine().open('objects');
     const record = stored({ title: 'x' });
-    await db.write({ records: [{ id: 'r', stored: record }] });
+    await db.write({ records: [{ sid: 'r', stored: record }] });
     assert.strictEqual(await db.records.get('r'), record, 'the same object');
     assert.strictEqual(await db.records.raw('r'), JSON.stringify(record));
     assert.strictEqual(db.size, 1);
@@ -120,7 +120,7 @@ describe('memory engine: the log under a wrapper', () => {
     const entry = (seq, secret) => ({
       seq,
       fp: null,
-      op: { type: 'write', id: 'r', origin: 'n', seq, ts: seq, value: { secret } },
+      op: { type: 'write', sid: 'r', origin: 'n', seq, ts: seq, value: { secret } },
     });
     const held = [entry(1, 'a'), entry(2, 'b'), entry(3, 'c')];
     const fail = (error) => {
@@ -129,7 +129,7 @@ describe('memory engine: the log under a wrapper', () => {
     await db.log.append(held, null, { first: 1, last: 3, sealedTo: 0, onFail: fail, entriesBetween: () => [] });
     const stripped = { ...entry(2, null), scrubbed: true };
     const entriesBetween = (from, to) => (from <= 2 && to >= 2 ? [stripped] : []);
-    await db.log.scrub([2], { id: 'r', sealedTo: 0, entriesBetween });
+    await db.log.scrub([2], { sid: 'r', sealedTo: 0, entriesBetween });
     const { entries } = await db.log.load();
     assert.strictEqual(entries[1], stripped, 'the copy a wrapper kept is swapped for what the log holds now');
     assert.strictEqual(entries[0], held[0]);

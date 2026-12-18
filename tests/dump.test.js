@@ -2,7 +2,7 @@
 
 // Dumps (src/dump/dump.js): export → import as a merge gives a node what the
 // source holds, record by record and tombstone by tombstone; insert keeps
-// the ids, makes new ops and writes each record as it reads here; a dump of
+// the sids, makes new ops and writes each record as it reads here; a dump of
 // an older schema version comes through the lens, one of a newer is refused
 // where it could not be read right; migrateStorage moves a database between engines as the same node (copy)
 // or into a new one (merge).
@@ -29,7 +29,7 @@ describe('dumps', () => {
   it('should equal the source after export then import (merge) on an empty node, record by record and tombstone by tombstone', async (t2) => {
     const source = await openAt(t2, '/s');
     const ids = [];
-    for (let i = 0; i < 12; i++) ids.push((await source.Post.insert({ kind: i % 2 ? 'a' : 'b', n: i })).id);
+    for (let i = 0; i < 12; i++) ids.push((await source.Post.insert({ kind: i % 2 ? 'a' : 'b', n: i })).sid);
     await source.inc(ids[0], 'hits', 3);
     await source.add(ids[1], 'tags', ['x', 'y']);
     await source.push(ids[2], 'body', 'hello');
@@ -47,7 +47,7 @@ describe('dumps', () => {
       seq,
       ts: dead.meta.deleted[0] + seq,
       type,
-      id,
+      sid: id,
       data: { back: true, $type: 'Post' },
     });
     await source.applyRemote([above(1, 'write', ids[6]), above(2, 'set', ids[7])]);
@@ -62,7 +62,7 @@ describe('dumps', () => {
     assert.strictEqual(dump.eventId, source.log.lastEventId);
     assert.strictEqual(dump.records.length, 13, 'live records and tombstones, the purged one too');
     assert.ok(dump.records.every((record) => record.meta && typeof record.meta === 'object'));
-    const byId = new Map(dump.records.map((record) => [record.id, record]));
+    const byId = new Map(dump.records.map((record) => [record.sid, record]));
     assert.strictEqual(byId.get(ids[4]).deleted, true, 'a tombstone');
     assert.strictEqual(byId.get(ids[5]).deleted, true, 'a purge');
     assert.strictEqual(byId.get(ids[6]).deleted, false, 'revived: alive');
@@ -95,15 +95,15 @@ describe('dumps', () => {
       pages.reduce((sum, n) => sum + n, 0),
       11,
     );
-    assert.ok(pages.length >= 3 && pages.every((n) => n <= 5), 'pages of five ids at most');
+    assert.ok(pages.length >= 3 && pages.every((n) => n <= 5), 'pages of five records at most');
     const plain = await exportJSON(source, { meta: false, collections: ['Tag'] });
     assert.strictEqual(plain.meta, false);
     assert.deepStrictEqual(
       plain.records.map((record) => Object.keys(record)),
-      [['id', 'data']],
+      [['sid', 'data']],
     );
     assert.deepStrictEqual(plain.records[0].data, { name: 't', $type: 'Tag' });
-    // Insert: the ids kept, new ops of this node; a foreign dump the same way; a tombstone deletes.
+    // Insert: the sids kept, new ops of this node; a foreign dump the same way; a tombstone deletes.
     const other = await openAt(t2, '/o');
     const logged = other.log.length;
     assert.deepStrictEqual(
@@ -111,8 +111,8 @@ describe('dumps', () => {
         other,
         {
           records: [
-            { id: 'x1', data: { kind: 'a', n: 1, $type: 'Post' } },
-            { id: 'x2', data: { n: 2 } },
+            { sid: 'x1', data: { kind: 'a', n: 1, $type: 'Post' } },
+            { sid: 'x2', data: { n: 2 } },
           ],
         },
         { mode: 'insert' },
@@ -130,12 +130,12 @@ describe('dumps', () => {
     assert.strictEqual(await other.get(ids[7]), null, 'a tombstone with a field op above it deletes');
     assert.strictEqual(await other.get(ids[5]), null, 'a purge deletes');
     // A foreign record flagged dead deletes; a dump of another format is refused.
-    await importJSON(other, { records: [{ id: 'x2', data: {}, deleted: true }] }, { mode: 'insert' });
+    await importJSON(other, { records: [{ sid: 'x2', data: {}, deleted: true }] }, { mode: 'insert' });
     assert.strictEqual(await other.get('x2'), null);
     await assert.rejects(importJSON(other, { ...dump, format: 2 }), /format 2/);
     // No meta: no merge.
-    await assert.rejects(importJSON(target, { records: [{ id: 'y', data: {} }] }), INVALID_ARGUMENT);
-    await assert.rejects(importJSON(target, { records: [{ id: 'bad id', data: {} }] }), INVALID_ARGUMENT);
+    await assert.rejects(importJSON(target, { records: [{ sid: 'y', data: {} }] }), INVALID_ARGUMENT);
+    await assert.rejects(importJSON(target, { records: [{ sid: 'bad id', data: {} }] }), INVALID_ARGUMENT);
     await assert.rejects(importJSON(target, dump, { mode: 'nope' }), INVALID_ARGUMENT);
     await assert.rejects(exportJSON({}), INVALID_ARGUMENT);
   });
@@ -145,7 +145,7 @@ describe('dumps', () => {
     const to = memoryEngine();
     let db = await syncom.createDatabase({ engine: from, path: 'm', defer: 0, logger: false, schema });
     const ids = [];
-    for (let i = 0; i < 20; i++) ids.push((await db.Post.insert({ kind: 'k', n: i })).id);
+    for (let i = 0; i < 20; i++) ids.push((await db.Post.insert({ kind: 'k', n: i })).sid);
     await db.delete(ids[0]);
     const { nodeId, vector } = db;
     const held = JSON.parse(JSON.stringify(vector));
@@ -193,7 +193,7 @@ describe('dumps: an insert writes a record as it reads', () => {
     for (const hasSnapshot of [false, true]) {
       const of = (schemaOf, fields) => (hasSnapshot ? { ...schemaOf, snapshot: { Post: fields } } : schemaOf);
       const source = await memoryAt(t, { schema: of(first, ['title']) });
-      const { id } = await source.Post.insert({ title: 'one', n: 1 });
+      const { sid: id } = await source.Post.insert({ title: 'one', n: 1 });
       for (const meta of [true, false]) {
         const dump = carried(await exportJSON(source, { meta }));
         const target = await memoryAt(t, { schema: of(second, ['name']) });
@@ -210,7 +210,7 @@ describe('dumps: an insert writes a record as it reads', () => {
 
   it('should read a dump without meta as the version of the node that made it, whatever version its records were stored at', async (t) => {
     const source = await memoryAt(t, { schema: first });
-    const { id } = await source.Post.insert({ title: 'one' });
+    const { sid: id } = await source.Post.insert({ title: 'one' });
     const upgraded = await memoryAt(t, { schema: second });
     await importJSON(upgraded, carried(await exportJSON(source)));
     assert.strictEqual((await upgraded[SOURCE].entry(id)).meta.v, 1, 'joined as it was: the lens reads it');
@@ -223,13 +223,13 @@ describe('dumps: an insert writes a record as it reads', () => {
 
   it('should take records that name no version as this one, and as the version the caller names', async (t) => {
     const target = await memoryAt(t, { schema: second });
-    await importJSON(target, { records: [{ id: 'now', data: { name: 'n', $type: 'Post' } }] }, { mode: 'insert' });
+    await importJSON(target, { records: [{ sid: 'now', data: { name: 'n', $type: 'Post' } }] }, { mode: 'insert' });
     assert.deepStrictEqual(await target.Post.get('now'), { name: 'n', $type: 'Post' });
     // A `meta` of somebody else's making is no meta: the record is its data all the same.
     const meta = { revision: '3-abc' };
-    await importJSON(target, { records: [{ id: 'own', data: { name: 'm' }, meta }] }, { mode: 'insert' });
+    await importJSON(target, { records: [{ sid: 'own', data: { name: 'm' }, meta }] }, { mode: 'insert' });
     assert.deepStrictEqual(await target.get('own'), { name: 'm' });
-    const old = { schema: { version: 1 }, records: [{ id: 'old', data: { title: 'o', $type: 'Post' } }] };
+    const old = { schema: { version: 1 }, records: [{ sid: 'old', data: { title: 'o', $type: 'Post' } }] };
     await importJSON(target, old, { mode: 'insert' });
     assert.deepStrictEqual(await target.Post.get('old'), { name: 'o', $type: 'Post' });
     assert.deepStrictEqual(old.records[0].data, { title: 'o', $type: 'Post' }, 'the dump is the caller’s still');
@@ -237,7 +237,7 @@ describe('dumps: an insert writes a record as it reads', () => {
 
   it('should keep a tree whose nodes carry fields, and a list whose elements do, as they read', async (t) => {
     const source = await memoryAt(t, { schema: first });
-    const { id } = await source.Post.insert({ title: 'one', profile: { zip: 1 } });
+    const { sid: id } = await source.Post.insert({ title: 'one', profile: { zip: 1 } });
     await source.treeMove(id, 'outline', 'r');
     await source.update(id, { 'outline/r/title': 'root', 'profile/city': 'Kyiv' });
     await source.push(id, 'items', [{ t: 'x' }, { t: 'y' }]);
@@ -254,7 +254,7 @@ describe('dumps: an insert writes a record as it reads', () => {
 
   it('should keep the value of a field whose kind no plugin here knows', async (t) => {
     const source = await memoryAt(t, { schema: first });
-    const { id } = await source.Post.insert({ title: 'one' });
+    const { sid: id } = await source.Post.insert({ title: 'one' });
     await source.push(id, 'body', 'hello');
     await source.treeMove(id, 'outline', 'r');
     await source.update(id, { 'outline/r/title': 'root' });
@@ -276,7 +276,7 @@ describe('dumps: an insert writes a record as it reads', () => {
   it('should lay an attachment as a field of its own, whichever shape the dump holds it in', async (t) => {
     const options = { schema: first, plugins: [attachments()] };
     const source = await memoryAt(t, options);
-    const { id } = await source.Post.insert({ title: 'one' });
+    const { sid: id } = await source.Post.insert({ title: 'one' });
     const entry = await source.attachments.put(id, 'a.txt', 'AAA', { type: 'text/plain' });
     for (const meta of [true, false]) {
       const target = await memoryAt(t, options);
@@ -289,7 +289,7 @@ describe('dumps: an insert writes a record as it reads', () => {
     // What is no register under the name stays as it was given: another database's stubs.
     const target = await memoryAt(t, options);
     const stubs = { 'b.txt': { stub: true, revpos: 2 } };
-    await importJSON(target, { records: [{ id: 'x', data: { _attachments: stubs } }] }, { mode: 'insert' });
+    await importJSON(target, { records: [{ sid: 'x', data: { _attachments: stubs } }] }, { mode: 'insert' });
     assert.deepStrictEqual((await target.get('x'))._attachments, stubs);
   });
 });
@@ -304,7 +304,7 @@ describe('dumps: the version a dump is of', () => {
     for (const snapshots of [null, [{ Post: ['title'] }, { Post: ['name'] }]]) {
       const of = (schemaOf, at) => (snapshots === null ? schemaOf : { ...schemaOf, snapshot: snapshots[at] });
       const source = await memoryAt(t, { schema: of(first, 0) });
-      const { id } = await source.Post.insert({ title: 'one' });
+      const { sid: id } = await source.Post.insert({ title: 'one' });
       const target = await memoryAt(t, { schema: of(second, 1) });
       assert.strictEqual((await importJSON(target, carried(await exportJSON(source)))).records, 1);
       assert.deepStrictEqual(await target.Post.get(id), { name: 'one', $type: 'Post' });
@@ -314,7 +314,7 @@ describe('dumps: the version a dump is of', () => {
 
   it('should merge a dump of a newer version, each record of its own version', async (t) => {
     const source = await memoryAt(t, { schema: second });
-    const { id } = await source.Post.insert({ name: 'new' });
+    const { sid: id } = await source.Post.insert({ name: 'new' });
     const dump = carried(await exportJSON(source));
     const target = await memoryAt(t, { schema: first });
     await importJSON(target, dump);
@@ -324,7 +324,7 @@ describe('dumps: the version a dump is of', () => {
 
   it('should hold the newer records of a merged dump where newer versions are held, and dump them on', async (t) => {
     const source = await memoryAt(t, { schema: second });
-    const { id } = await source.Post.insert({ name: 'new' });
+    const { sid: id } = await source.Post.insert({ name: 'new' });
     const engine = memoryEngine();
     const options = { engine, path: 'held', schema: { ...first, ahead: 'hold' } };
     const holding = await memoryAt(t, options);
@@ -335,30 +335,30 @@ describe('dumps: the version a dump is of', () => {
     assert.strictEqual(holding.log.held().length, 1);
     // Its own dump holds both, and comes back to a node of the same version.
     const again = carried(await exportJSON(holding));
-    assert.deepStrictEqual(again.records.map((record) => record.id).sort(), [id, own.id].sort());
+    assert.deepStrictEqual(again.records.map((record) => record.sid).sort(), [id, own.sid].sort());
     assert.deepStrictEqual(
-      (await exportJSON(holding, { meta: false })).records.map((record) => record.id),
-      [own.id],
+      (await exportJSON(holding, { meta: false })).records.map((record) => record.sid),
+      [own.sid],
       'what reads here alone',
     );
     const restored = await memoryAt(t, { schema: { ...first, ahead: 'hold' } });
     await importJSON(restored, again);
-    assert.deepStrictEqual(await restored.list(), [own.id]);
+    assert.deepStrictEqual(await restored.list(), [own.sid]);
     assert.strictEqual(restored.log.held().length, 1);
     await holding.close();
     const upgraded = await memoryAt(t, { engine, path: 'held', schema: second });
     assert.deepStrictEqual(await upgraded.Post.get(id), { name: 'new', $type: 'Post' });
-    assert.deepStrictEqual(await upgraded.Post.get(own.id), { name: 'old', $type: 'Post' });
+    assert.deepStrictEqual(await upgraded.Post.get(own.sid), { name: 'old', $type: 'Post' });
   });
 
   it('should refuse to insert a dump of a newer version, whole and whatever the caller forces: it would be stamped as this one', async (t) => {
     const source = await memoryAt(t, { schema: second });
-    const { id } = await source.Post.insert({ name: 'new' });
+    const { sid: id } = await source.Post.insert({ name: 'new' });
     const refusal = { code: 'ALX_ERR_SCHEMA_MISMATCH', reason: 'version', expected: 1, given: 2 };
     for (const meta of [true, false]) {
       const dump = carried(await exportJSON(source, { meta }));
       dump.records.unshift({
-        id: 'aa',
+        sid: 'aa',
         data: { title: 'first', $type: 'Post' },
         ...(meta ? { meta: { clock: {} } } : {}),
       });
@@ -376,7 +376,7 @@ describe('dumps: the version a dump is of', () => {
 
   it('should refuse a dump of this version under another schema hash in either mode, unless forced', async (t) => {
     const source = await memoryAt(t, { schema: { ...first, snapshot: { Post: ['title'] } } });
-    const { id } = await source.Post.insert({ title: 'one' });
+    const { sid: id } = await source.Post.insert({ title: 'one' });
     const schemaOf = { ...first, snapshot: { Post: ['title', 'due'] } };
     for (const mode of ['merge', 'insert']) {
       const target = await memoryAt(t, { schema: schemaOf });
@@ -399,7 +399,7 @@ describe('dumps: the version a dump is of', () => {
 
   it('should ask nothing of a dump where this database has no schema', async (t) => {
     const source = await memoryAt(t, { schema: { ...second, snapshot: { Post: ['name'] } } });
-    const { id } = await source.Post.insert({ name: 'new' });
+    const { sid: id } = await source.Post.insert({ name: 'new' });
     for (const mode of ['merge', 'insert']) {
       const target = await memoryAt(t);
       await importJSON(target, carried(await exportJSON(source)), { mode });

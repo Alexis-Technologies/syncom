@@ -40,9 +40,9 @@ const fromLaptop = await laptop.Task.insert({ title: 'Pushed to hub 1', done: fa
 const fromHub2 = await hub2.Task.insert({ title: 'Written on hub 2', done: false });
 // laptop → hub 1 → the broker's log → hub 2, and hub 2 → the log → hub 1 → laptop
 // #endregion across
-await waitUntil(async () => (await hub2.Task.get(fromLaptop.id)) !== null && laptop.hasRecord(fromHub2.id));
-assert.deepEqual(await hub2.Task.get(fromLaptop.id), { title: 'Pushed to hub 1', done: false, $type: 'Task' });
-assert.deepEqual(await laptop.Task.get(fromHub2.id), { title: 'Written on hub 2', done: false, $type: 'Task' });
+await waitUntil(async () => (await hub2.Task.get(fromLaptop.sid)) !== null && laptop.hasRecord(fromHub2.sid));
+assert.deepEqual(await hub2.Task.get(fromLaptop.sid), { title: 'Pushed to hub 1', done: false, $type: 'Task' });
+assert.deepEqual(await laptop.Task.get(fromHub2.sid), { title: 'Written on hub 2', done: false, $type: 'Task' });
 
 // #region move
 const snapshots = [];
@@ -58,7 +58,7 @@ console.log(snapshots.length); // 0: resumed from its cursor, no snapshot
 await waitUntil(() => laptop.sync.peers()[0]?.subscribed && laptop.sync.peers()[0].node === hub2.nodeId);
 assert.equal(laptop.sync.listNodes()[0].remote.epoch, 'shared:syncom');
 const later = await hub1.Task.insert({ title: 'Written on hub 1 later', done: false });
-await waitUntil(() => laptop.hasRecord(later.id));
+await waitUntil(() => laptop.hasRecord(later.sid));
 assert.deepEqual(snapshots, []);
 console.log(hub1.sync.shared().relayed > 0, hub2.sync.shared().applied > 0);
 

@@ -39,16 +39,16 @@ export interface SupabaseOptions {
 /** The position of a pull: the modified stamp of the last row and its primary key (the ties at one stamp by key). */
 export interface SupabaseCheckpoint {
   at: string;
-  id: string;
+  sid: string;
   /** Under a `lookback`, while a run is under way: the position its next page reads on after. */
-  from?: { at: string; id: string };
+  from?: { at: string; sid: string };
 }
 
 export interface SupabaseHandlers<T = RecordData> {
   pull: PullHandlers<T, SupabaseCheckpoint>;
   push: PushHandlers<T>;
   /** The modified stamp this adapter last saw for a row, or undefined. */
-  stampOf(id: string): string | undefined;
+  stampOf(sid: string): string | undefined;
 }
 
 export function supabase<T = RecordData>(options: SupabaseOptions): SupabaseHandlers<T>;

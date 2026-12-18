@@ -30,8 +30,8 @@ describe('tombstone cleanup', () => {
     const mesh = await createMesh(t2, ['A', 'B'], [['A', 'B']], createStorage);
     const a = mesh.get('A');
     const b = mesh.get('B');
-    const gone = (await a.Post.insert({ title: 'old' })).id;
-    const kept = (await a.Post.insert({ title: 'kept' })).id;
+    const gone = (await a.Post.insert({ title: 'old' })).sid;
+    const kept = (await a.Post.insert({ title: 'kept' })).sid;
     await settle([a, b]);
     await a.delete(gone);
     await settle([a, b]);
@@ -39,7 +39,7 @@ describe('tombstone cleanup', () => {
     // Not yet: B is registered and enabled, but the delete is not acknowledged while the link is cut
     // (a node disabled is left out: it bootstraps from a snapshot, which carries a folded tombstone).
     mesh.links.get('mem://B').disconnect();
-    const late = (await a.Post.insert({ title: 'later' })).id;
+    const late = (await a.Post.insert({ title: 'later' })).sid;
     await a.delete(late);
     assert.deepStrictEqual(
       await sweeper.run(),
@@ -60,11 +60,11 @@ describe('tombstone cleanup', () => {
     const entry = await a[SOURCE].entry(gone);
     assert.ok(entry !== null && entry.meta.deleted !== null, 'rebuilt from the row');
     await a.applyRemote([
-      { origin: 'peer', seq: 1, ts: entry.meta.deleted[0] - 1, type: 'set', id: gone, data: { title: 'stale' } },
+      { origin: 'peer', seq: 1, ts: entry.meta.deleted[0] - 1, type: 'set', sid: gone, data: { title: 'stale' } },
     ]);
     assert.strictEqual(await a.get(gone), null, 'an op below the tombstone is moot');
     const page = await a.snapshot({ limit: 100 });
-    const row = page.records.find((record) => record.id === gone);
+    const row = page.records.find((record) => record.sid === gone);
     assert.deepStrictEqual(row.data, {});
     assert.deepStrictEqual(row.meta.deleted, entry.meta.deleted);
     // A revival above the stamp writes a file again.
@@ -116,8 +116,8 @@ describe('tombstone cleanup', () => {
     };
     const schema = { entities: { Post: { index: ['title'] } } };
     let db = await openAt({ schema });
-    const id = (await db.Post.insert({ title: 'old' })).id;
-    const live = (await db.Post.insert({ title: 'live' })).id;
+    const id = (await db.Post.insert({ title: 'old' })).sid;
+    const live = (await db.Post.insert({ title: 'live' })).sid;
     await db.delete(id);
     const row = db[SOURCE].row(id);
     // The delete's stamp may lead the wall clock by a tick (the clock is monotonic): the sweep's `now` is ahead.
@@ -126,7 +126,7 @@ describe('tombstone cleanup', () => {
     assert.deepStrictEqual(await sweeper.run(), { folded: 1, dropped: 0, skipped: 0 });
     const entry = await db[SOURCE].entry(id);
     const stale = [
-      { origin: 'peer', seq: 1, ts: entry.meta.deleted[0] - 1, type: 'set', id, data: { title: 'stale' } },
+      { origin: 'peer', seq: 1, ts: entry.meta.deleted[0] - 1, type: 'set', sid: id, data: { title: 'stale' } },
     ];
     // A fold torn on files leaves a file AND an entry: made by hand for the live record.
     await db[DB].kv.put('tombstones', live, JSON.stringify({ type: 'Post', data: {}, meta: entry.meta }));
@@ -152,7 +152,7 @@ describe('tombstone cleanup', () => {
     await fsi.remove('/r/index', 'catalog.json');
     db = await openAt({ schema });
     assert.deepStrictEqual(db[SOURCE].row(id), row, 'rebuilt from nothing');
-    assert.deepStrictEqual(await db.Post.select().fetch(), [{ id: live, title: 'live', $type: 'Post' }]);
+    assert.deepStrictEqual(await db.Post.select().fetch(), [{ sid: live, title: 'live', $type: 'Post' }]);
     // Revived above the stamp: a file again, the entry gone.
     await db.Post.set(id, { title: 'back' });
     assert.strictEqual(db[SOURCE].folded(id), false);
@@ -184,7 +184,7 @@ describe('tombstone cleanup', () => {
     const schema = { entities: { Post: {} } };
     const db = await syncom.createDatabase({ path: '/f', engine, defer: 0, logger: false, schema });
     t2.after(() => db.close().catch(() => {}));
-    const id = (await db.Post.insert({ title: 'x' })).id;
+    const id = (await db.Post.insert({ title: 'x' })).sid;
     await db.delete(id, { data: { why: 'gone' } });
     const sweeper = cleanup(db, { minimumDeletedTime: 0, awaitSync: false, now: () => Date.now() + 60_000 });
     failing = true;
@@ -218,9 +218,9 @@ describe('tombstone cleanup', () => {
     const base = Date.now() + 1_000;
     // A peer's record, deleted with data, then a field unset ABOVE the delete: the watermark outlives the record.
     const history = [
-      { origin: 'peer', seq: 1, ts: base, type: 'write', id, data: { $type: 'Post', x: 'before', y: 1 }, v: 1 },
-      { origin: 'peer', seq: 2, ts: base + 10, type: 'delete', id, data: { why: 'gone' } },
-      { origin: 'peer', seq: 3, ts: base + 30, type: 'unset', id, value: ['x'] },
+      { origin: 'peer', seq: 1, ts: base, type: 'write', sid: id, data: { $type: 'Post', x: 'before', y: 1 }, v: 1 },
+      { origin: 'peer', seq: 2, ts: base + 10, type: 'delete', sid: id, data: { why: 'gone' } },
+      { origin: 'peer', seq: 3, ts: base + 30, type: 'unset', sid: id, value: ['x'] },
     ];
     await folding.applyRemote(history);
     await plain.applyRemote(history);
@@ -228,7 +228,7 @@ describe('tombstone cleanup', () => {
     assert.deepStrictEqual(await sweeper.run(), { folded: 1, dropped: 0, skipped: 0 });
     assert.ok(folding[SOURCE].folded(id));
     // A late op below the watermark but above the delete: moot on both, or the folded node would revive the record.
-    const late = [{ origin: 'other', seq: 1, ts: base + 20, type: 'set', id, data: { x: 'late' } }];
+    const late = [{ origin: 'other', seq: 1, ts: base + 20, type: 'set', sid: id, data: { x: 'late' } }];
     await folding.applyRemote(late);
     await plain.applyRemote(late);
     assert.strictEqual(await plain.get(id), null, 'the unfolded peer');
@@ -240,7 +240,7 @@ describe('tombstone cleanup', () => {
     assert.strictEqual(mine.data.why, 'gone');
     // A snapshot page hands the tombstone on whole.
     const page = await folding.snapshot({ limit: 10 });
-    const row = page.records.find((record) => record.id === id);
+    const row = page.records.find((record) => record.sid === id);
     assert.deepStrictEqual(row.meta, theirs.meta);
     assert.strictEqual(row.data.why, 'gone');
   });

@@ -53,7 +53,7 @@ subscriptions, its databases. `engine.close()` closes your end and leaves the se
 ## Restrict what the other side can do
 
 The serving side trusts the port as much as it trusts the code on its other end, and no further. A call can only
-name a store and a method of the engine contract; every key, id, tag and path is checked before the engine sees it,
+name a store and a method of the engine contract; every key, sid, tag and path is checked before the engine sees it,
 because a key becomes a file name in the files engine and a filter in MongoDB. `remove(path)` deletes only what that
 port opened, and with `allow` the port opens nothing else:
 

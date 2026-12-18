@@ -63,11 +63,11 @@ An editor wants its own stack: only its own edits, only its field, and the caret
 <<< @/examples/undo.mjs#editor
 
 `trackedSources` keeps the stack to commits whose `source` is one of them, the `source` of a transaction or
-of a document's `save()`; `records` keeps it to some ids, and `paths` to some fields and what hangs under
-them. Every step carries `meta`, an object of your own: fill it in `onPush`, read it in `onPop`, and it
-travels to the redo step and back. Keep the caret there as a [cursor token](./text#keep-a-caret-where-it-belongs),
-which survives the edits in between. The [ProseMirror and CodeMirror adapters](./editors) wire all of this
-into undo and redo commands for you.
+of a document's `save()`; `records` keeps it to some records by their sids, and `paths` to some fields and
+what hangs under them. Every step carries `meta`, an object of your own: fill it in `onPush`, read it in
+`onPop`, and it travels to the redo step and back. Keep the caret there as a
+[cursor token](./text#keep-a-caret-where-it-belongs), which survives the edits in between. The
+[ProseMirror and CodeMirror adapters](./editors) wire all of this into undo and redo commands for you.
 
 ## What to know
 

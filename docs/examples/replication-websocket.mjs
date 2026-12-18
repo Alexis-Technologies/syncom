@@ -33,7 +33,7 @@ await laptop.sync.awaitInitialReplication();
 // #endregion link
 const first = await server.Task.insert({ title: 'Before the restart', done: false });
 await settle([server, laptop], { timeout: 10_000 });
-assert.notEqual(await laptop.Task.get(first.id), null);
+assert.notEqual(await laptop.Task.get(first.sid), null);
 
 // #region restart
 const events = [];
@@ -51,7 +51,7 @@ await laptop.sync.awaitInSync();
 // events: { connected: false }, { connected: true, reconnected: true }, … and no bootstrap
 // #endregion restart
 await settle([server, laptop], { timeout: 15_000 });
-assert.deepEqual(await server.Task.get(offline.id), {
+assert.deepEqual(await server.Task.get(offline.sid), {
   title: 'Written while the server was down',
   done: false,
   $type: 'Task',
@@ -75,7 +75,7 @@ await kiosk.sync.awaitInitialReplication();
 // #endregion sse
 await waitUntil(async () => (await kiosk.Task.count({})) === 2, { timeout: 10_000 });
 const fromKiosk = await kiosk.Task.insert({ title: 'Written over SSE', done: false });
-await waitUntil(() => server.hasRecord(fromKiosk.id), { timeout: 10_000 });
+await waitUntil(() => server.hasRecord(fromKiosk.sid), { timeout: 10_000 });
 
 // #region thin
 // A script that keeps no database: one HTTP request per call, the hello carried in it.

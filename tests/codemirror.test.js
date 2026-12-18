@@ -229,7 +229,7 @@ describe('CodeMirror', { skip }, () => {
     assert.strictEqual(presence.local.cursor.field, 'body');
     // Another node's cursor, over a range: a caret and a highlight.
     const tokens = {
-      id,
+      sid: id,
       field: 'body',
       anchor: await storage.cursor(id, 'body', 0),
       head: await storage.cursor(id, 'body', 5),

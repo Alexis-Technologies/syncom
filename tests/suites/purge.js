@@ -36,27 +36,27 @@ const runPurgeTests = (assert, createStorage) => {
     storage.on('change', (op) => ops.push(op));
     const hooks = [];
     const person = await storage.Person.insert({ name: 'Ada', ssn: SECRET });
-    await storage.update(person.id, { ssn: SECRET, note: 'x' });
-    await storage.inc(person.id, 'visits', 3);
-    await storage.add(person.id, 'aliases', [SECRET]);
-    await storage.splice(person.id, 'notes', 0, 0, SECRET);
+    await storage.update(person.sid, { ssn: SECRET, note: 'x' });
+    await storage.inc(person.sid, 'visits', 3);
+    await storage.add(person.sid, 'aliases', [SECRET]);
+    await storage.splice(person.sid, 'notes', 0, 0, SECRET);
     const keep = await storage.insert({ ssn: 'KEEP' });
     assert.strictEqual(await holdsSecret(storage), true, 'before: the payload is in the log and the record');
-    const record = await storage.document(person.id);
+    const record = await storage.document(person.sid);
     const updates = [];
     record.on('update', (data) => updates.push(data));
-    await storage.purge(person.id, { actor: 'dpo' });
+    await storage.purge(person.sid, { actor: 'dpo' });
     assert.strictEqual(await holdsSecret(storage), false, 'after: gone from data/ and log/');
     assert.deepStrictEqual(updates, [null]);
-    assert.strictEqual(await storage.get(person.id), null);
-    assert.strictEqual(await storage.has(person.id), false);
-    assert.strictEqual(storage.hasRecord(person.id), false);
+    assert.strictEqual(await storage.get(person.sid), null);
+    assert.strictEqual(await storage.has(person.sid), false);
+    assert.strictEqual(storage.hasRecord(person.sid), false);
     assert.deepStrictEqual(await storage.list(), [keep]);
     assert.strictEqual(await storage.Person.count(), 0);
     assert.strictEqual(await storage.validate(), true, 'the chain is intact');
     const purge = ops.at(-1);
-    assert.deepStrictEqual([purge.type, purge.actor, purge.id], ['purge', 'dpo', person.id]);
-    const entries = storage.log.since(undefined).filter((entry) => entry.op.id === person.id);
+    assert.deepStrictEqual([purge.type, purge.actor, purge.sid], ['purge', 'dpo', person.sid]);
+    const entries = storage.log.since(undefined).filter((entry) => entry.op.sid === person.sid);
     assert.ok(entries.length >= 6);
     const bare = (op) => !('data' in op) && !('key' in op) && !('value' in op) && !('nonce' in op);
     assert.ok(entries.every((entry) => entry.scrubbed === true && bare(entry.op)));
@@ -68,16 +68,16 @@ const runPurgeTests = (assert, createStorage) => {
       assert.strictEqual(await verifyOp(entry.op, 'require'), 'ok', `${entry.op.type} after the scrub`);
     }
     const page = await storage.snapshot();
-    const tombstone = page.records.find((r) => r.id === person.id);
+    const tombstone = page.records.find((r) => r.sid === person.sid);
     assert.deepStrictEqual(tombstone.data, {});
     assert.ok(Array.isArray(tombstone.meta.purged));
     // Nothing lands on it: a local set or write, a peer's newer write.
-    await storage.set(person.id, { name: 'Back', ssn: SECRET });
-    await assert.rejects(() => storage.update(person.id, { name: 'Back' }), /not found/);
+    await storage.set(person.sid, { name: 'Back', ssn: SECRET });
+    await assert.rejects(() => storage.update(person.sid, { name: 'Back' }), /not found/);
     await storage.applyRemote([
-      { origin: 'peer', seq: 1, ts: Date.now() + 100_000, type: 'write', id: person.id, data: { ssn: SECRET } },
+      { origin: 'peer', seq: 1, ts: Date.now() + 100_000, type: 'write', sid: person.sid, data: { ssn: SECRET } },
     ]);
-    assert.strictEqual(await storage.get(person.id), null);
+    assert.strictEqual(await storage.get(person.sid), null);
     assert.strictEqual(await holdsSecret(storage), false, 'the peer’s op was scrubbed on arrival');
     const arrived = storage.log.since(undefined).at(-1);
     assert.deepStrictEqual(
@@ -86,12 +86,12 @@ const runPurgeTests = (assert, createStorage) => {
       'logged and relayed as a scrub leaves it: no payload, no rewrite to come',
     );
     assert.strictEqual(storage.vector.peer, 1, 'but counted');
-    await storage.purge(person.id);
-    assert.strictEqual(await storage.get(person.id), null, 'idempotent');
+    await storage.purge(person.sid);
+    assert.strictEqual(await storage.get(person.sid), null, 'idempotent');
     // A reopen replays nothing of it.
     await storage.close();
     storage = await createStorage(t2, 'A', { schema: { entities: { Person: {} } }, sync: { log: { rollAfter: 1 } } });
-    assert.strictEqual(await storage.get(person.id), null);
+    assert.strictEqual(await storage.get(person.sid), null);
     assert.deepStrictEqual(await storage.get(keep), { ssn: 'KEEP' });
     assert.strictEqual(await holdsSecret(storage), false);
     assert.deepStrictEqual(hooks, []);
@@ -200,7 +200,7 @@ const runPurgeTests = (assert, createStorage) => {
     await d.mergeSnapshot(page.records, { from: a.nodeId });
     assert.strictEqual(await d.get(id), null);
     assert.strictEqual(await holdsSecret(d), false, 'the joiner scrubbed its own log');
-    const entries = d.log.since(undefined).filter((entry) => entry.op.id === id);
+    const entries = d.log.since(undefined).filter((entry) => entry.op.sid === id);
     assert.ok(entries.length >= 3, 'the two ops it held and the merge');
     assert.ok(entries.every((entry) => entry.scrubbed === true));
     assert.strictEqual(await d.validate(), true);

@@ -24,15 +24,15 @@
 //
 //   collection  _id (the key as JSON)   fields beside it
 //   kv          [p, ns, key]            p, ns, key, v, gen — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records     [p, id]                 p, id, t, w, gen — the record's JSON as the engine was handed it, the writer's token
-//   pieces      [p, id, name]           p, id, name, t, gen — the runs of a large block
-//   copies      [p, tag, id]            p, tag, id, t, gen — a tag's copies of records
+//   records     [p, sid]                p, sid, t, w, gen — the record's JSON as the engine was handed it, the writer's token
+//   pieces      [p, sid, name]          p, sid, name, t, gen — the runs of a large block
+//   copies      [p, tag, sid]           p, tag, sid, t, gen — a tag's copies of records
 //   log         [p, seq]                p, seq, first, last, e, w, gen — an entry of the op log (JSON), the first and last seq of its group
 //   meta        [p, key]                p, key, v, gen — the log's index and sealed segments
 //   locks       p                       owner, gen, expires — the lease: its holder's token, its generation, when it lapses (a Date, the server's)
 //
 // A point read is `findOne({ _id })`; a range is the flat fields over an
-// index (`{ p, id: { $gt } }` sorted by `id` over `{ p: 1, id: 1 }`).
+// index (`{ p, sid: { $gt } }` sorted by `sid` over `{ p: 1, sid: 1 }`).
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
@@ -46,12 +46,12 @@ const LOCKS = 'locks';
 const DEFAULT_LEASE = 30_000;
 const INDEXES = {
   kv: { p: 1, ns: 1, key: 1 },
-  records: { p: 1, id: 1 },
-  pieces: { p: 1, id: 1 },
-  copies: { p: 1, tag: 1, id: 1 },
+  records: { p: 1, sid: 1 },
+  pieces: { p: 1, sid: 1 },
+  copies: { p: 1, tag: 1, sid: 1 },
   log: { p: 1, seq: 1 },
   meta: { p: 1, key: 1 },
-  catalog: { p: 1, id: 1 },
+  catalog: { p: 1, sid: 1 },
   blobs: { p: 1, digest: 1 },
   blobParts: { p: 1, id: 1, n: 1 },
 };
@@ -63,17 +63,17 @@ const locked = (path, why = 'is leased by another instance') =>
   new SyncomError(`Database at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const unreadable = (id, cause = null) => unreadableRecord(SyncomError, id, cause);
+const unreadable = (sid, cause = null) => unreadableRecord(SyncomError, sid, cause);
 
 // A record's text read back: the object it parses to, or ALX_ERR_INTEGRITY.
-const parsed = (id, text) => {
+const parsed = (sid, text) => {
   let value = null;
   try {
     value = JSON.parse(text);
   } catch {
-    throw unreadable(id);
+    throw unreadable(sid);
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(id);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(sid);
   return value;
 };
 
@@ -316,42 +316,43 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
 
     const records = {
-      get: async (id) => {
-        const doc = await one(collections.records, keyOf([path, id]), { _id: 0, t: 1 });
-        return doc === null ? null : parsed(id, doc.t);
+      get: async (sid) => {
+        const doc = await one(collections.records, keyOf([path, sid]), { _id: 0, t: 1 });
+        return doc === null ? null : parsed(sid, doc.t);
       },
-      raw: async (id) => (await one(collections.records, keyOf([path, id]), { _id: 0, t: 1 }))?.t ?? null,
-      has: async (id) => (await one(collections.records, keyOf([path, id]), { _id: 1 })) !== null,
+      raw: async (sid) => (await one(collections.records, keyOf([path, sid]), { _id: 0, t: 1 }))?.t ?? null,
+      has: async (sid) => (await one(collections.records, keyOf([path, sid]), { _id: 1 })) !== null,
       // One query over the keys (`$in`), the result in the order asked.
-      getMany: async (ids) => {
+      getMany: async (sids) => {
         const keys = [];
-        for (let i = 0; i < ids.length; i++) keys.push(keyOf([path, ids[i]]));
-        const docs = await many(collections.records, { _id: { $in: keys } }, { projection: { _id: 0, id: 1, t: 1 } });
+        for (let i = 0; i < sids.length; i++) keys.push(keyOf([path, sids[i]]));
+        const docs = await many(collections.records, { _id: { $in: keys } }, { projection: { _id: 0, sid: 1, t: 1 } });
         const texts = new Map();
-        for (let i = 0; i < docs.length; i++) texts.set(docs[i].id, docs[i].t);
+        for (let i = 0; i < docs.length; i++) texts.set(docs[i].sid, docs[i].t);
         const found = new Map();
-        for (let i = 0; i < ids.length; i++) {
-          const text = texts.get(ids[i]);
-          if (text !== undefined) found.set(ids[i], parsed(ids[i], text));
+        for (let i = 0; i < sids.length; i++) {
+          const text = texts.get(sids[i]);
+          if (text !== undefined) found.set(sids[i], parsed(sids[i], text));
         }
         return found;
       },
-      ids: async ({ after = null, limit = Infinity } = {}) => {
-        const filter = after === null ? { p: path } : { p: path, id: { $gt: after } };
-        const options = { projection: { _id: 0, id: 1 }, sort: { id: 1 } };
+      sids: async ({ after = null, limit = Infinity } = {}) => {
+        const filter = after === null ? { p: path } : { p: path, sid: { $gt: after } };
+        const options = { projection: { _id: 0, sid: 1 }, sort: { sid: 1 } };
         if (limit !== Infinity) options.limit = limit;
         const docs = await many(collections.records, filter, options);
-        const ids = [];
-        for (let i = 0; i < docs.length; i++) ids.push(docs[i].id);
-        return ids;
+        const sids = [];
+        for (let i = 0; i < docs.length; i++) sids.push(docs[i].sid);
+        return sids;
       },
     };
 
     const pieces = {
-      get: async (id, piece) => (await one(collections.pieces, keyOf([path, id, piece]), { _id: 0, t: 1 }))?.t ?? null,
-      // Every piece of the record in one query over `{ p, id }`, the ones named kept.
-      getMany: async (id, names) => {
-        const docs = await many(collections.pieces, { p: path, id }, { projection: { _id: 0, name: 1, t: 1 } });
+      get: async (sid, piece) =>
+        (await one(collections.pieces, keyOf([path, sid, piece]), { _id: 0, t: 1 }))?.t ?? null,
+      // Every piece of the record in one query over `{ p, sid }`, the ones named kept.
+      getMany: async (sid, names) => {
+        const docs = await many(collections.pieces, { p: path, sid }, { projection: { _id: 0, name: 1, t: 1 } });
         const wanted = new Set(names);
         const found = new Map();
         for (let i = 0; i < docs.length; i++) {
@@ -359,20 +360,20 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         }
         return found;
       },
-      remove: (id, piece) =>
-        fenced((session) => bulk(collections.pieces, [deleteOf(keyOf([path, id, piece]))], session)),
+      remove: (sid, piece) =>
+        fenced((session) => bulk(collections.pieces, [deleteOf(keyOf([path, sid, piece]))], session)),
     };
 
     const copies = {
-      get: async (tag, id) => (await one(collections.copies, keyOf([path, tag, id]), { _id: 0, t: 1 }))?.t ?? null,
-      has: async (tag, id) => (await one(collections.copies, keyOf([path, tag, id]), { _id: 1 })) !== null,
-      ids: async (tag) =>
-        sorted(await many(collections.copies, { p: path, tag }, { projection: { _id: 0, id: 1 } }), 'id'),
-      put: (tag, id, text) =>
+      get: async (tag, sid) => (await one(collections.copies, keyOf([path, tag, sid]), { _id: 0, t: 1 }))?.t ?? null,
+      has: async (tag, sid) => (await one(collections.copies, keyOf([path, tag, sid]), { _id: 1 })) !== null,
+      sids: async (tag) =>
+        sorted(await many(collections.copies, { p: path, tag }, { projection: { _id: 0, sid: 1 } }), 'sid'),
+      put: (tag, sid, text) =>
         fenced((session) =>
-          bulk(collections.copies, [put(keyOf([path, tag, id]), { p: path, tag, id, t: text })], session),
+          bulk(collections.copies, [put(keyOf([path, tag, sid]), { p: path, tag, sid, t: text })], session),
         ),
-      remove: (tag, id) => fenced((session) => bulk(collections.copies, [deleteOf(keyOf([path, tag, id]))], session)),
+      remove: (tag, sid) => fenced((session) => bulk(collections.copies, [deleteOf(keyOf([path, tag, sid]))], session)),
       drop: (tag) =>
         fenced((session) =>
           bulk(collections.copies, [{ deleteMany: { filter: { p: path, tag, ...fence() } } }], session),
@@ -651,18 +652,18 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       if (rows !== undefined) {
         for (let i = 0; i < rows.length; i++) {
           const rowOf = rows[i];
-          const id = rowOf.id;
+          const sid = rowOf.sid;
           const makes = rowOf.pieces?.put;
           if (makes !== undefined) {
             for (let k = 0; k < makes.length; k++) {
-              made.push(put(keyOf([path, id, makes[k][0]]), { p: path, id, name: makes[k][0], t: makes[k][1] }));
+              made.push(put(keyOf([path, sid, makes[k][0]]), { p: path, sid, name: makes[k][0], t: makes[k][1] }));
             }
           }
           const text = rowOf.stored !== undefined ? JSON.stringify(rowOf.stored) : rowOf.text;
-          recordOps.push(put(keyOf([path, id]), { p: path, id, t: text, w: writer }));
+          recordOps.push(put(keyOf([path, sid]), { p: path, sid, t: text, w: writer }));
           const drops = rowOf.pieces?.remove;
           if (drops !== undefined) {
-            for (let k = 0; k < drops.length; k++) dropped.push(deleteOf(keyOf([path, id, drops[k]])));
+            for (let k = 0; k < drops.length; k++) dropped.push(deleteOf(keyOf([path, sid, drops[k]])));
           }
         }
       }
@@ -679,9 +680,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         for (let i = 0; i < copiesPut.length; i++) {
           const copy = copiesPut[i];
           const tag = copy[0];
-          const id = copy[1];
+          const sid = copy[1];
           const text = copy[2];
-          copied.push(put(keyOf([path, tag, id]), { p: path, tag, id, t: text }));
+          copied.push(put(keyOf([path, tag, sid]), { p: path, tag, sid, t: text }));
         }
       }
       const removals = batch.kv?.remove;
@@ -707,7 +708,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       }
     };
 
-    // What another instance over the same database wrote — `{ records: [id] }`
+    // What another instance over the same database wrote — `{ records: [sid] }`
     // per document, this instance's own left out — through a change stream
     // on `records`, matched to this path on the server (`fullDocument.p`; a
     // deletion carries no document, so by the key's prefix) and without the
@@ -914,7 +915,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       async load() {
         const head = await meta('catalog');
         if (head === null || typeof head !== 'object') return null;
-        const docs = await many(collections.catalog, { p: path }, { projection: { _id: 0, id: 1, row: 1 } });
+        const docs = await many(collections.catalog, { p: path }, { projection: { _id: 0, sid: 1, row: 1 } });
         const rows = [];
         for (let i = 0; i < docs.length; i++) {
           let row = null;
@@ -922,10 +923,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
             row = JSON.parse(docs[i].row);
           } catch (error) {
             // A row that does not read: no catalog — the core rebuilds it from the records, and that save replaces every row.
-            logger?.warn?.({ event: 'catalog.row.unreadable', id: docs[i].id, err: error });
+            logger?.warn?.({ event: 'catalog.row.unreadable', sid: docs[i].sid, err: error });
             return null;
           }
-          rows.push([docs[i].id, row]);
+          rows.push([docs[i].sid, row]);
         }
         return { indexes: head.indexes, stamp: head.stamp, rows };
       },
@@ -936,16 +937,16 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
             ops.push({ deleteMany: { filter: { p: path, ...fence() } } });
             const rows = all();
             for (let i = 0; i < rows.length; i++) {
-              ops.push(put(keyOf([path, rows[i][0]]), { p: path, id: rows[i][0], row: JSON.stringify(rows[i][1]) }));
+              ops.push(put(keyOf([path, rows[i][0]]), { p: path, sid: rows[i][0], row: JSON.stringify(rows[i][1]) }));
             }
           } else {
             for (const entry of changed) {
-              const id = entry[0];
+              const sid = entry[0];
               const row = entry[1];
               ops.push(
                 row === null
-                  ? deleteOf(keyOf([path, id]))
-                  : put(keyOf([path, id]), { p: path, id, row: JSON.stringify(row) }),
+                  ? deleteOf(keyOf([path, sid]))
+                  : put(keyOf([path, sid]), { p: path, sid, row: JSON.stringify(row) }),
               );
             }
           }

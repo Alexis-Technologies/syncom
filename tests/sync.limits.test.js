@@ -22,7 +22,14 @@ const openTemp = async (t, options = {}) => {
   return storage;
 };
 
-const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
+const remoteOp = (origin, seq, type, id, extra = {}) => ({
+  origin,
+  seq,
+  ts: Date.now() + seq,
+  type,
+  sid: id,
+  ...extra,
+});
 const ops = (origin, from, n, data = {}) =>
   Array.from({ length: n }, (_, i) => remoteOp(origin, from + i, 'write', `r${from + i}`, { data }));
 

@@ -1,7 +1,7 @@
 'use strict';
 
 // The real thing: metaschema entities as syncom entity definitions — the
-// Standard Schema path, the id field and the indexes read off a Schema, with
+// Standard Schema path, the sid field and the indexes read off a Schema, with
 // nothing configured. Skips (never fails) when @alexify/metaschema is not
 // installed; nothing under src/ requires it.
 
@@ -58,17 +58,17 @@ describe('syncom with metaschema', { skip: metaschema ? false : '@alexify/metasc
   it('should validate an entity of a model through ~standard, under its own id key', async (t2) => {
     const storage = await openTemp(t2, { schema: { entities: { Project: { schema: Project } } } });
     const project = await storage.Project.insert({ title: 'Alioth', slug: 'alioth', orgId: 'org1' });
-    assert.deepStrictEqual(await storage.get(project.id), {
+    assert.deepStrictEqual(await storage.get(project.sid), {
       name: 'Alioth',
       slug: 'alioth',
       orgId: 'org1',
       desc: '',
       $type: 'Project',
     });
-    // `projectId` is what the Registry kind adds; handed over as `id`, the
-    // id would be an unexpected key.
-    const checked = await storage.check('Project', { projectId: project.id, name: 'A', slug: 'a', orgId: 'o' });
-    assert.deepStrictEqual(checked, { projectId: project.id, name: 'A', slug: 'a', orgId: 'o', desc: '' });
+    // `projectId` is what the Registry kind adds; handed over as `sid`, the
+    // sid would be an unexpected key.
+    const checked = await storage.check('Project', { projectId: project.sid, name: 'A', slug: 'a', orgId: 'o' });
+    assert.deepStrictEqual(checked, { projectId: project.sid, name: 'A', slug: 'a', orgId: 'o', desc: '' });
     const unexpected = await storage.Project.insert({ name: 'x', slug: 'x', orgId: 'o', extra: 1 }).catch((e) => e);
     assert.strictEqual(unexpected.name, 'ValidationError');
     assert.strictEqual(unexpected.entity, 'Project');
@@ -83,28 +83,28 @@ describe('syncom with metaschema', { skip: metaschema ? false : '@alexify/metasc
         ['required', ['slug']],
       ],
     );
-    await storage.Project.update(project.id, { desc: 'd' });
-    assert.strictEqual((await storage.get(project.id)).desc, 'd');
+    await storage.Project.update(project.sid, { desc: 'd' });
+    assert.strictEqual((await storage.get(project.sid)).desc, 'd');
     // `slug: { unique: true }` and `byOrgName: { unique: [...] }` are the keys the catalog keeps.
     const duplicate = await storage.Project.insert({ name: 'Other', slug: 'alioth', orgId: 'org2' }).catch((e) => e);
     assert.strictEqual(duplicate.name, 'ValidationError');
     assert.deepStrictEqual(duplicate.issues, [
-      { path: ['slug'], message: `is not unique (held by ${project.id})`, code: 'unique', conflict: project.id },
+      { path: ['slug'], message: `is not unique (held by ${project.sid})`, code: 'unique', conflict: project.sid },
     ]);
     const sameName = await storage.Project.insert({ name: 'Alioth', slug: 'other', orgId: 'org1' }).catch((e) => e);
     assert.deepStrictEqual(sameName.issues[0].path, ['orgId', 'name']);
     assert.deepStrictEqual(
-      (await storage.Project.select({ orgId: 'org1' }).fetch()).map((r) => r.id),
-      [project.id],
+      (await storage.Project.select({ orgId: 'org1' }).fetch()).map((r) => r.sid),
+      [project.sid],
     );
-    await assert.rejects(() => storage.Project.update(project.id, { orgId: 7 }), { name: 'ValidationError' });
-    assert.strictEqual((await storage.get(project.id)).orgId, 'org1');
+    await assert.rejects(() => storage.Project.update(project.sid, { orgId: 7 }), { name: 'ValidationError' });
+    assert.strictEqual((await storage.get(project.sid)).orgId, 'org1');
   });
 
   it('should read the id field and the indexes off the schema as metaschema lays them out', () => {
     const { entities: definitions } = normalizeSchema({ entities: { Project: { schema: Project } } });
     const def = definitions.get('Project');
-    assert.strictEqual(def.idField, 'projectId');
+    assert.strictEqual(def.sidField, 'projectId');
     assert.strictEqual(def.standard, true);
     assert.deepStrictEqual(def.index, ['orgId']);
     assert.deepStrictEqual(def.unique, [['orgId', 'name'], ['slug']]);
@@ -150,7 +150,7 @@ describe('syncom with metaschema', { skip: metaschema ? false : '@alexify/metasc
     );
     const project = await a.Project.insert({ title: 'Alioth', slug: 'alioth', orgId: 'org1' });
     await settle([a, b, c]);
-    assert.strictEqual((await c.get(project.id)).name, 'Alioth', 'ops still flow');
+    assert.strictEqual((await c.get(project.sid)).name, 'Alioth', 'ops still flow');
   });
 
   it('should read v1 records with a v2 model through aliases and defaults; migrate() rewrites them', async (t2) => {
@@ -183,31 +183,31 @@ describe('syncom with metaschema', { skip: metaschema ? false : '@alexify/metasc
     const project = await a.Project.insert({ title: 'Alioth', slug: 'alioth', orgId: 'org1' });
     const other = await a.Project.insert({ title: 'Mizar', slug: 'mizar', orgId: 'org1' });
     await settle([a, b]);
-    assert.deepStrictEqual(await b.get(project.id), {
+    assert.deepStrictEqual(await b.get(project.sid), {
       name: 'Alioth',
       slug: 'alioth',
       orgId: 'org1',
       desc: '',
       $type: 'Project',
     });
-    assert.deepStrictEqual((await b.snapshot()).records.find((record) => record.id === project.id).data, {
+    assert.deepStrictEqual((await b.snapshot()).records.find((record) => record.sid === project.sid).data, {
       title: 'Alioth',
       slug: 'alioth',
       orgId: 'org1',
       $type: 'Project',
     });
     // B's first write to a v1 record migrates it first: the v2 shape, then the field.
-    await b.Project.update(project.id, { desc: 'A data modeler' });
+    await b.Project.update(project.sid, { desc: 'A data modeler' });
     await settle([a, b]);
     const written = { name: 'Alioth', slug: 'alioth', orgId: 'org1', desc: 'A data modeler', $type: 'Project' };
-    assert.deepStrictEqual(await b.get(project.id), written);
-    assert.deepStrictEqual(await a.get(project.id), written, 'A (v1) applies the v2 ops as they are');
+    assert.deepStrictEqual(await b.get(project.sid), written);
+    assert.deepStrictEqual(await a.get(project.sid), written, 'A (v1) applies the v2 ops as they are');
     // migrate() migrates the rest.
     assert.deepStrictEqual(await b.migrate(), { migrated: 1, counters: 0, sets: 0, lists: 0, texts: 0, trees: 0 });
     await settle([a, b]);
     const migrated = { name: 'Mizar', slug: 'mizar', orgId: 'org1', desc: '', $type: 'Project' };
-    assert.deepStrictEqual(await b.get(other.id), migrated);
-    assert.deepStrictEqual(await a.get(other.id), migrated, 'A (v1) applies the v2 op as it is');
+    assert.deepStrictEqual(await b.get(other.sid), migrated);
+    assert.deepStrictEqual(await a.get(other.sid), migrated, 'A (v1) applies the v2 op as it is');
     // What metaschema says of the change: a reader on v2 reads v1 data.
     assert.strictEqual(compatibility(diff(v1, model)), 'backward');
   });
@@ -220,7 +220,7 @@ describe('syncom with metaschema', { skip: metaschema ? false : '@alexify/metasc
     });
     const storage = await openTemp(t2, { schema: { entities: { Address: { schema: Address } } } });
     const address = await storage.Address.insert({ city: 'Kyiv', country: 'UA' });
-    assert.deepStrictEqual(await storage.get(address.id), { city: 'Kyiv', country: 'UA', $type: 'Address' });
+    assert.deepStrictEqual(await storage.get(address.sid), { city: 'Kyiv', country: 'UA', $type: 'Address' });
     const error = await storage.Address.insert({ city: 'Kyiv', country: 'Ukraine' }).catch((e) => e);
     assert.strictEqual(error.name, 'ValidationError');
     assert.deepStrictEqual(error.issues, [{ path: ['country'], message: 'is two letters', code: 'custom' }]);

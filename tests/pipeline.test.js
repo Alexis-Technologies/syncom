@@ -26,8 +26,8 @@ describe('pipelines', () => {
       syncom.createDatabase({ path: '/p', fsi, defer: 0, logger: false, schema, ...options });
     // The handler keeps, per customer, the sum of the orders — a derived collection — and counts what it saw.
     const seen = [];
-    const handler = async ({ ids, changes, replay }, tx) => {
-      for (const id of ids) {
+    const handler = async ({ sids, changes, replay }, tx) => {
+      for (const id of sids) {
         seen.push(id);
         const order = await tx.get(id);
         const customer = order === null ? null : order.customer;
@@ -48,8 +48,8 @@ describe('pipelines', () => {
     await pipeline.start();
     await pipeline.awaitIdle();
     assert.strictEqual(pipeline.rebuilt, true, 'no checkpoint: a rebuild of nothing');
-    const a = (await db.Order.insert({ customer: 'ann', amount: 10 })).id;
-    const b = (await db.Order.insert({ customer: 'ann', amount: 5 })).id;
+    const a = (await db.Order.insert({ customer: 'ann', amount: 10 })).sid;
+    const b = (await db.Order.insert({ customer: 'ann', amount: 5 })).sid;
     await db.Total.insert({ customer: 'nobody', sum: 0 });
     await db.transact(async (tx) => {
       await tx.update(a, { amount: 20 });
@@ -64,16 +64,16 @@ describe('pipelines', () => {
       orders: { [a]: 20, [b]: 5 },
     });
     assert.strictEqual((await db.get('total.bob')).sum, 1);
-    assert.strictEqual(seen.length, 4, 'two inserts, then one turn with two ids: each once');
+    assert.strictEqual(seen.length, 4, 'two inserts, then one turn with two sids: each once');
     // The checkpoint is the last turn of the source; the handler's own writes (the totals) lie past it.
     assert.ok(pipeline.checkpoint !== null);
-    assert.ok(db.log.since(pipeline.checkpoint).every((entry) => entry.op.id.startsWith('total.')));
+    assert.ok(db.log.since(pipeline.checkpoint).every((entry) => entry.op.sid.startsWith('total.')));
     // Stopped: the changes meanwhile wait for the next start, in the log.
     pipeline.stop();
-    const c = (await db.Order.insert({ customer: 'ann', amount: 100 })).id;
+    const c = (await db.Order.insert({ customer: 'ann', amount: 100 })).sid;
     await db.Order.update(b, { amount: 6 });
     await db.close();
-    // Reopened: the turns since the checkpoint replayed — the ids, once each — then the live ones.
+    // Reopened: the turns since the checkpoint replayed — the sids, once each — then the live ones.
     db = await openDb();
     const again = createPipeline(db, { name: 'totals', source: 'Order', handler });
     await again.start();
@@ -93,8 +93,8 @@ describe('pipelines', () => {
     const broken = createPipeline(db, {
       name: 'broken',
       source: 'Order',
-      handler: async ({ ids }) => {
-        if (arm && ids.includes(c)) throw new Error('boom');
+      handler: async ({ sids }) => {
+        if (arm && sids.includes(c)) throw new Error('boom');
       },
     });
     assert.strictEqual(broken.stopped, true, 'not started');
@@ -127,7 +127,7 @@ describe('pipelines', () => {
     const third = createPipeline(db, {
       name: 'totals',
       source: 'Order',
-      handler: ({ ids, rebuilt: whole }) => rebuilt.push([ids.length, whole]),
+      handler: ({ sids, rebuilt: whole }) => rebuilt.push([sids.length, whole]),
     });
     await third.start();
     await third.awaitIdle();
@@ -167,13 +167,13 @@ describe('pipelines', () => {
     const pipeline = createPipeline(db, {
       name: 'pages',
       source: 'Order',
-      handler: async ({ ids, changes, replay, rebuilt }) => {
+      handler: async ({ sids, changes, replay, rebuilt }) => {
         if (replay) {
           if (batches.length === failAt) throw new Error(`page ${failAt + 1}`);
-          batches.push([ids.length, rebuilt]);
+          batches.push([sids.length, rebuilt]);
           return;
         }
-        live.push([ids.slice(), changes.length]);
+        live.push([sids.slice(), changes.length]);
         if (live.length === 1) firstLive();
       },
     });
@@ -196,13 +196,13 @@ describe('pipelines', () => {
     const after = pipeline.checkpoint;
     assert.ok(after !== null);
     // Live: the first turn is handled and its checkpoint held; the three turns that land meanwhile join as one
-    // batch — the ids each once, every change — handed over after it.
+    // batch — the sids each once, every change — handed over after it.
     let open = null;
     gate = new Promise((resolve) => (open = resolve));
-    const a = (await db.Order.insert({ customer: 'live', amount: 1 })).id;
+    const a = (await db.Order.insert({ customer: 'live', amount: 1 })).sid;
     await handled;
-    const b = (await db.Order.insert({ customer: 'live', amount: 2 })).id;
-    const c = (await db.Order.insert({ customer: 'live', amount: 3 })).id;
+    const b = (await db.Order.insert({ customer: 'live', amount: 2 })).sid;
+    const c = (await db.Order.insert({ customer: 'live', amount: 3 })).sid;
     await db.Order.update(b, { amount: 20 });
     open();
     await pipeline.awaitIdle();
@@ -237,13 +237,21 @@ describe('pipelines', () => {
     const db = await syncom.createDatabase({ path: '/u', fsi, defer: 0, logger, schema });
     await db.Order.insert({ customer: 'x', amount: 1 });
     const seen = [];
-    const first = createPipeline(db, { name: 'totals', source: 'Order', handler: ({ ids }) => seen.push(ids.length) });
+    const first = createPipeline(db, {
+      name: 'totals',
+      source: 'Order',
+      handler: ({ sids }) => seen.push(sids.length),
+    });
     await first.start();
     await first.awaitIdle();
     first.stop();
     assert.ok(first.checkpoint !== null);
     await fsi.write('/u/pipeline', 'totals', '{nope');
-    const again = createPipeline(db, { name: 'totals', source: 'Order', handler: ({ ids }) => seen.push(ids.length) });
+    const again = createPipeline(db, {
+      name: 'totals',
+      source: 'Order',
+      handler: ({ sids }) => seen.push(sids.length),
+    });
     await again.start();
     await again.awaitIdle();
     assert.strictEqual(again.rebuilt, true);
@@ -259,17 +267,17 @@ describe('pipelines', () => {
     const pipeline = createPipeline(db, {
       name: 'deletes',
       source: 'Order',
-      handler: ({ ids, changes }) => {
-        for (const id of ids) {
-          const actions = changes.filter((change) => change.id === id).map((change) => change.action);
+      handler: ({ sids, changes }) => {
+        for (const id of sids) {
+          const actions = changes.filter((change) => change.sid === id).map((change) => change.action);
           heard.push([id, actions]);
         }
       },
     });
     await pipeline.start();
-    const id = (await db.Order.insert({ customer: 'ann', amount: 1 })).id;
+    const id = (await db.Order.insert({ customer: 'ann', amount: 1 })).sid;
     await db.delete(id);
-    const other = (await db.Order.insert({ customer: 'bob', amount: 2 })).id;
+    const other = (await db.Order.insert({ customer: 'bob', amount: 2 })).sid;
     await db.purge(other);
     await db.Total.insert({ customer: 'nobody', sum: 0 });
     await pipeline.awaitIdle();
@@ -312,8 +320,8 @@ describe('pipelines', () => {
         name: 'orders',
         source: 'Order',
         leader: shared,
-        handler: async ({ ids, replay }, tx) => {
-          for (const id of ids) {
+        handler: async ({ sids, replay }, tx) => {
+          for (const id of sids) {
             seen[key].push(replay ? `replay:${id}` : id);
             await tx.set(`seen.${id}`, { $type: 'Total', order: id });
           }
@@ -381,7 +389,7 @@ describe('pipelines', () => {
       name: 'lead',
       source: 'Order',
       leader: handle,
-      handler: ({ ids, replay, rebuilt }) => void seen.push([ids.length, replay, rebuilt]),
+      handler: ({ sids, replay, rebuilt }) => void seen.push([sids.length, replay, rebuilt]),
     });
     await pipeline.start();
     await db.Order.insert({ customer: 'ann', amount: 1 });

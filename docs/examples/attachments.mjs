@@ -18,33 +18,33 @@ const board = await createDatabase({
 const task = await board.Task.insert({ title: 'Fix the login page', done: false });
 const screenshot = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]); // the bytes of a PNG, say
 
-const entry = await board.attachments.put(task.id, 'screenshot.png', screenshot, { type: 'image/png' });
+const entry = await board.attachments.put(task.sid, 'screenshot.png', screenshot, { type: 'image/png' });
 console.log(entry); // { digest: '4c4b6a…', type: 'image/png', length: 8 }
 // #endregion put
 assert.match(entry.digest, /^[0-9a-f]{64}$/);
 assert.deepEqual({ type: entry.type, length: entry.length }, { type: 'image/png', length: 8 });
 
 // #region read
-const file = await board.attachments.get(task.id, 'screenshot.png');
+const file = await board.attachments.get(task.sid, 'screenshot.png');
 console.log(file.bytes); // Uint8Array(8) [ 137, 80, 78, 71, 13, 10, 26, 10 ]
-console.log(await board.attachments.list(task.id)); // [ { name: 'screenshot.png', digest: '4c4b6a…', type: 'image/png', length: 8 } ]
-console.log(await board.Task.get(task.id));
+console.log(await board.attachments.list(task.sid)); // [ { name: 'screenshot.png', digest: '4c4b6a…', type: 'image/png', length: 8 } ]
+console.log(await board.Task.get(task.sid));
 // { title: 'Fix the login page', done: false, $type: 'Task',
 //   _attachments: { 'screenshot.png': { digest: '4c4b6a…', type: 'image/png', length: 8 } } }
 // #endregion read
 assert.deepEqual(file.bytes, screenshot);
-assert.deepEqual((await board.Task.get(task.id))._attachments, { 'screenshot.png': entry });
-assert.deepEqual(await board.attachments.list(task.id), [{ name: 'screenshot.png', ...entry }]);
+assert.deepEqual((await board.Task.get(task.sid))._attachments, { 'screenshot.png': entry });
+assert.deepEqual(await board.attachments.list(task.sid), [{ name: 'screenshot.png', ...entry }]);
 
 // #region text
-await board.attachments.put(task.id, 'notes.txt', 'Steps to reproduce: …', { type: 'text/plain' });
-const notes = await board.attachments.get(task.id, 'notes.txt');
+await board.attachments.put(task.sid, 'notes.txt', 'Steps to reproduce: …', { type: 'text/plain' });
+const notes = await board.attachments.get(task.sid, 'notes.txt');
 console.log(new TextDecoder().decode(notes.bytes)); // Steps to reproduce: …
 // #endregion text
 assert.equal(new TextDecoder().decode(notes.bytes), 'Steps to reproduce: …');
 
 // #region remove
-await board.attachments.remove(task.id, 'screenshot.png'); // the name leaves the record; the bytes stay
+await board.attachments.remove(task.sid, 'screenshot.png'); // the name leaves the record; the bytes stay
 console.log(await board.attachments.sweep({ dryRun: true })); // { blobs: 2, marked: 1, removed: 1, pending: 0, sessions: 0 }
 await board.attachments.sweep(); // removes every blob no record names
 // #endregion remove
@@ -55,7 +55,7 @@ assert.deepEqual(await board.attachments.sweep({ dryRun: true }), {
   pending: 0,
   sessions: 0,
 });
-assert.equal(await board.attachments.get(task.id, 'screenshot.png'), null);
+assert.equal(await board.attachments.get(task.sid, 'screenshot.png'), null);
 await board.close();
 
 // #region compression

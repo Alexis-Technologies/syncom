@@ -16,8 +16,9 @@ it stopped, whatever happened in between.
 <<< @/examples/pipeline.mjs#create
 
 `createPipeline(db, { name, source, handler })` describes the pipeline; `start()` runs it. The handler gets the
-ids of the source's records that changed and a transaction to write through. Everything it writes through `tx`
-lands together or not at all, so the derived collection never holds half a batch.
+sids of the source's records that changed (a sid is the string that names a record) and a transaction to write
+through. Everything it writes through `tx` lands together or not at all, so the derived collection never holds
+half a batch.
 
 <<< @/examples/pipeline.mjs#write
 
@@ -32,14 +33,14 @@ at bootstrap. A task closed on another device produces an Activity record here t
 
 <<< @/examples/pipeline.mjs#batch
 
-Each batch carries `ids` (each changed record once), `changes` (what each write did, in order), the turn's
+Each batch carries `sids` (each changed record once), `changes` (what each write did, in order), the turn's
 `eventId` in the log, and two flags. `replay` is true when the batch comes from the log at start rather than from
 a live write, and then `changes` is `null`: read the records you need. `rebuilt` is true when the pipeline had no
 checkpoint to resume from and hands over every record of the source once, as it does on its very first start.
 
 Write the handler so that running it twice for the same records gives the same result. The pipeline hands each
-change over at least once and never skips one, so after a crash a batch can come again. Deriving by id, as the
-`done.<id>` records above do, makes that free.
+change over at least once and never skips one, so after a crash a batch can come again. Deriving by sid, as the
+`done.<sid>` records above do, makes that free.
 
 ## Restart without missing a change
 
@@ -56,7 +57,7 @@ every record of the source once, with `rebuilt: true`. Because the checkpoint is
 crash between the two hands the turn over again rather than losing it.
 
 A replay or a rebuild goes 500 records per batch, one transaction each, and writes the checkpoint after the last
-batch. Live writes that arrive while the handler is busy are merged into the one batch waiting (up to 500 ids),
+batch. Live writes that arrive while the handler is busy are merged into the one batch waiting (up to 500 sids),
 so a burst of writes becomes a few handler calls, not one per write.
 
 ## When the handler throws
@@ -105,7 +106,7 @@ again in the new one, as it would after a crash.
 ## Coming from RxDB
 
 The shape is the same as RxDB's pipelines: a handler per batch of changes, a checkpoint, at-least-once delivery.
-The differences are in what the handler gets (ids and changes, with a transaction for its writes) and in reads:
+The differences are in what the handler gets (sids and changes, with a transaction for its writes) and in reads:
 RxDB holds reads of the destination while a batch runs, which syncom does not, because a read that waits for a
 write that waits for a read can deadlock.
 

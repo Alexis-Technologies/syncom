@@ -124,8 +124,8 @@ describe('an engine over a message port', () => {
     const db = await engine.open('/p');
     await db.kv.create('', 'lock.json', '1');
     await assert.rejects(() => db.kv.create('', 'lock.json', '2'), { code: 'EEXIST' });
-    await db.write({ records: [{ id: 'torn', text: '{"data":' }] });
-    await assert.rejects(() => db.records.get('torn'), { name: 'SyncomError', code: 'ALX_ERR_INTEGRITY', id: 'torn' });
+    await db.write({ records: [{ sid: 'torn', text: '{"data":' }] });
+    await assert.rejects(() => db.records.get('torn'), { name: 'SyncomError', code: 'ALX_ERR_INTEGRITY', sid: 'torn' });
     await assert.rejects(() => db.log.drop({ from: 1, to: 2 }), { name: 'ArgumentError', message: /no such segment/ });
     // The served side's lease, held from here; lost there, heard here.
     const lost = [];
@@ -145,12 +145,12 @@ describe('an engine over a message port', () => {
     const heard = [];
     const stop = db.changes.subscribe((message) => heard.push(message));
     await settle();
-    await other.write({ records: [{ id: 'r', stored: stored({}) }] });
+    await other.write({ records: [{ sid: 'r', stored: stored({}) }] });
     await settle();
     assert.deepStrictEqual(heard, [{ p: '/p', records: ['r'] }]);
     stop();
     await settle();
-    await other.write({ records: [{ id: 's', stored: stored({}) }] });
+    await other.write({ records: [{ sid: 's', stored: stored({}) }] });
     await settle();
     assert.strictEqual(heard.length, 1, 'unsubscribed');
     // A group the served store cannot write fails here, through onFail.
@@ -420,7 +420,7 @@ describe('an engine over a message port', () => {
     await refused({ h, store: 'kv', method: 'get', args: ['../x', 'k'] }, 'not a namespace');
     await refused({ h, store: 'kv', method: 'put', args: ['', 'a/b', 'v'] }, 'not a key');
     await refused({ h, store: 'kv', method: 'get', args: ['', 'k', 1, 2, 3] }, 'too many arguments');
-    await refused({ h, store: 'records', method: 'get', args: [{ $exists: true }] }, 'not a record id');
+    await refused({ h, store: 'records', method: 'get', args: [{ $exists: true }] }, 'not a record sid');
     await refused({ h, store: 'records', method: 'getMany', args: ['r'] }, 'is a list');
     await refused({ h, store: 'pieces', method: 'get', args: ['r', '../p'] }, 'not a piece');
     await refused({ h, store: 'copies', method: 'drop', args: [{ $ne: null }] }, 'not a tag');

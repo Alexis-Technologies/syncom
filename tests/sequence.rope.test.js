@@ -28,7 +28,7 @@ const rng = (seed) => () => {
 };
 const pick = (random, n) => Math.floor(random() * n);
 
-const op = (type, ts, origin, value) => ({ origin, seq: ts, ts, type, id: 'r', key: 'body', value });
+const op = (type, ts, origin, value) => ({ origin, seq: ts, ts, type, sid: 'r', key: 'body', value });
 
 const indexOf = (entry) => (entry === null || entry.meta.blocks.body === undefined ? null : S.indexOf(entry, 'body'));
 
@@ -58,7 +58,7 @@ const step = (entry, ts, random) => {
     const value = random() < 0.7 ? true : null;
     return op('mark', ts, origin, { start: from, end: to, key: random() < 0.5 ? 'b' : 'i', value });
   }
-  return { origin, seq: ts, ts, type: 'write', id: 'r', data: { other: ts } };
+  return { origin, seq: ts, ts, type: 'write', sid: 'r', data: { other: ts } };
 };
 
 // Every reading of the engine against the oracle's over the same JSON.
@@ -138,7 +138,7 @@ describe('sequence rope against the legacy walk', () => {
   });
 
   it('should read the cut of a delete from the head: no block is forked, no rope re-hinted', () => {
-    const splice = (ts, value) => ({ origin: 'A', seq: ts, ts, type: 'splice', id: 'r', key: 'body', value });
+    const splice = (ts, value) => ({ origin: 'A', seq: ts, ts, type: 'splice', sid: 'r', key: 'body', value });
     let entry = applyOp(null, splice(1, { at: '^', content: 'x'.repeat(2000) })).entry;
     let ts = 1;
     // Typing and deleting across the text, as an editor does.
@@ -235,7 +235,7 @@ describe('sequence rope against the legacy walk', () => {
       const off = made.length > 0 && random() < 0.8 ? made[pick(random, made.length)] : `${ts - 1}:Z`;
       return op('mark', ts, origin, { off });
     }
-    return { origin, seq: ts, ts, type: 'write', id: 'r', data: { other: ts } };
+    return { origin, seq: ts, ts, type: 'write', sid: 'r', data: { other: ts } };
   };
 
   // The style at every index and the newer marks of every key, as the engine
@@ -292,7 +292,7 @@ describe('sequence rope against the legacy walk', () => {
 
   // ---- a list's reading, against the list read whole ----------------------------
 
-  const listOp = (type, ts, origin, value) => ({ origin, seq: ts, ts, type, id: 'r', key: 'items', value });
+  const listOp = (type, ts, origin, value) => ({ origin, seq: ts, ts, type, sid: 'r', key: 'items', value });
   const listOf = (entry) =>
     entry === null || entry.meta.blocks.items === undefined ? null : S.indexOf(entry, 'items');
 
@@ -323,7 +323,7 @@ describe('sequence rope against the legacy walk', () => {
       const payload = { elem: S.elemAt(idx, from), cut: S.slotAt(idx, from), at, value: S.valueAt(idx, from) };
       return listOp('move', ts, origin, payload);
     }
-    return { origin, seq: ts, ts, type: 'write', id: 'r', data: { other: ts } };
+    return { origin, seq: ts, ts, type: 'write', sid: 'r', data: { other: ts } };
   };
 
   // What the entry holds as the reading — derived op by op — against the same

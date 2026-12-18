@@ -13,7 +13,7 @@ const S = require('../src/text/sequence.js');
 const O = require('./utils/walk-oracle.js');
 const { applyOp } = require('../src/all/all.js');
 
-const op = (type, ts, origin, value, key = 'body') => ({ origin, seq: ts, ts, type, id: 'r', key, value });
+const op = (type, ts, origin, value, key = 'body') => ({ origin, seq: ts, ts, type, sid: 'r', key, value });
 
 // A small LCG: the same seed gives the same places on every machine.
 const rng = (seed) => () => {
@@ -197,7 +197,7 @@ describe('the sequence engine at scale', () => {
 
   it('should read a field read from a file under its own floor: a run anchored below an unset reads as the data does', () => {
     let entry = applyOp(null, op('splice', 1, 'A', { at: '^', content: 'abc' })).entry;
-    entry = applyOp(entry, { origin: 'A', seq: 2, ts: 2, type: 'unset', id: 'r', value: ['body'] }).entry;
+    entry = applyOp(entry, { origin: 'A', seq: 2, ts: 2, type: 'unset', sid: 'r', value: ['body'] }).entry;
     // Typed after the unset by a node that still saw the old text: anchored below the field's floor.
     entry = applyOp(entry, op('splice', 3, 'B', { at: '>1:2:A', content: 'xyz' })).entry;
     assert.strictEqual(entry.data.body, 'xyz');
@@ -255,7 +255,7 @@ describe('the sequence engine at scale', () => {
       seq: 1,
       ts: 20,
       type: 'merge',
-      id: 'r',
+      sid: 'r',
       data: { body: 'ab' },
       meta,
     }).entry;

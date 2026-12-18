@@ -50,8 +50,8 @@ file at once, for a process that may be killed between a write and the next fram
 
 When a file write fails (a full disk, a quota), the write is not undone, since it replicates from the log
 already. The record is held in memory until the next open, which replays it onto the file, and the
-database emits an `error` event with `code: 'ALX_ERR_UNPERSISTED'` and the `ids`. `stats().held` counts such
-records.
+database emits an `error` event with `code: 'ALX_ERR_UNPERSISTED'` and `sids`, the sids of the records (the
+strings that name them). `stats().held` counts such records.
 
 ## See how much room is left
 
@@ -71,7 +71,7 @@ because a file that changed under the chain is evidence first:
 
 <<< @/examples/health.mjs#repair
 
-`repair(id)` rebuilds the record from this node's own log: it replays the retained entries of the id from
+`repair(sid)` rebuilds the record from this node's own log: it replays the retained entries of the record from
 the first whole-record op among them (a `write`, a `merge`, a `delete` or a `purge`), and writes the result
 the usual way, with a chain block of its own. The result is what a peer replaying this log would hold, the
 same fold [`history()`](./versions) reads. A record the log cannot rebuild, because its whole-record op was
@@ -83,7 +83,7 @@ compacted away, it was never written here, or it is encrypted (an encrypted reco
 
 A record keeps what its fields merged from: a text typed into from many places keeps a run per place, a list
 reordered often keeps its old slots, a tree keeps every move of every node, a deleted range leaves
-tombstones. `compact(id)` rewrites the record as it reads today:
+tombstones. `compact(sid)` rewrites the record as it reads today:
 
 <<< @/examples/health.mjs#compact
 

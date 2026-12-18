@@ -83,8 +83,8 @@ expectType<number | undefined>(ruled.unpublished);
 expectError(db.attachments.sweep({ isPublic: true }));
 // The node's rule is the plugin's option; a call may name its own, which is asked in its place.
 attachments({
-  isPublic: ({ id, name, entry, data, node }) =>
-    entry.access === 'public' && node === null && id !== name && data !== null,
+  isPublic: ({ sid, name, entry, data, node }) =>
+    entry.access === 'public' && node === null && sid !== name && data !== null,
 });
 attachments({ compression: 'gzip', isPublic: null });
 expectError(attachments({ isPublic: 'all' }));

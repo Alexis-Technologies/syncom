@@ -224,7 +224,7 @@ const reportKinds = (batch) => {
   const { core } = batch;
   const { op, rejected, count, names } = batch.kinds;
   const kinds = [...names];
-  core.logger.warn({ event: 'sync.op.rejected', id: op.id, rejected, count, kinds });
+  core.logger.warn({ event: 'sync.op.rejected', sid: op.sid, rejected, count, kinds });
   const message = `Refused ${count} op${count > 1 ? 's' : ''} of a kind this node runs no plugin for (${kinds.join(', ')})`;
   core.emit('error', new SyncomError(message, { code: 'ALX_ERR_OP_REFUSED', op, rejected, count, kinds }));
 };
@@ -401,7 +401,7 @@ const skewed = (batch, op, ts) => {
 const admit = (batch, op, fp) => {
   const { core } = batch;
   if (fp === null) {
-    const shape = isPlainObject(op) ? { origin: op.origin, seq: op.seq, type: op.type, id: op.id } : typeof op;
+    const shape = isPlainObject(op) ? { origin: op.origin, seq: op.seq, type: op.type, sid: op.sid } : typeof op;
     core.logger.warn({ event: 'sync.op.malformed', op: shape });
     core.otel.recordMalformed();
     batch.malformed++;
@@ -448,11 +448,11 @@ const admit = (batch, op, fp) => {
 const currentOf = async (batch, op) => {
   const { core } = batch;
   try {
-    return batch.touched.get(op.id) ?? (await core.current(op.id));
+    return batch.touched.get(op.sid) ?? (await core.current(op.sid));
   } catch (error) {
-    const message = `Record ${op.id} is unreadable here; op ${op.origin}:${op.seq} skipped`;
+    const message = `Record ${op.sid} is unreadable here; op ${op.origin}:${op.seq} skipped`;
     const reported = new SyncomError(message, { code: 'ALX_ERR_OP_UNREADABLE', cause: error, op });
-    report(batch, { event: 'sync.op.unreadable', id: op.id, err: error }, 'unreadable', reported);
+    report(batch, { event: 'sync.op.unreadable', sid: op.sid, err: error }, 'unreadable', reported);
     skip(batch, op);
     return undefined;
   }
@@ -479,10 +479,10 @@ const outOfBounds = (batch, op, current) => {
   const { core, bound } = batch;
   if (bound === null) return false;
   try {
-    if (current && !isInScope(core.scopeOf(op.id, current.data), bound)) return true;
-    return !isInScope(core.scopeOf(op.id, dataAfter(op, current)), bound);
+    if (current && !isInScope(core.scopeOf(op.sid, current.data), bound)) return true;
+    return !isInScope(core.scopeOf(op.sid, dataAfter(op, current)), bound);
   } catch (error) {
-    core.logger.warn({ event: 'sync.op.scope', id: op.id, err: error });
+    core.logger.warn({ event: 'sync.op.scope', sid: op.sid, err: error });
     return true;
   }
 };
@@ -494,16 +494,16 @@ const reportConflicts = async (batch, op, entry) => {
   const { core } = batch;
   let conflicts = [];
   try {
-    conflicts = await core.conflicts(op.id, entry);
+    conflicts = await core.conflicts(op.sid, entry);
   } catch (error) {
     // A lens that throws for this record: the op is applied as it is (the
     // record is the peer's); only the unique check is lost.
-    core.logger.warn({ event: 'sync.op.lens', id: op.id, err: error });
+    core.logger.warn({ event: 'sync.op.lens', sid: op.sid, err: error });
   }
   for (const { fields, other } of conflicts) {
     core.otel.recordConflict('unique');
     const entity = entry.data.$type;
-    core.emit('conflict', { kind: 'unique', entity, fields, id: op.id, other, op });
+    core.emit('conflict', { kind: 'unique', entity, fields, sid: op.sid, other, op });
   }
 };
 
@@ -518,7 +518,7 @@ const reportLost = (batch, op, entry, lost) => {
     core.otel.recordConflict('register');
     core.emit('conflict', {
       kind: 'register',
-      id: op.id,
+      sid: op.sid,
       field,
       op,
       winner: { ts: held[0], origin: held[1], value: entry.data[field] },
@@ -543,7 +543,7 @@ const refuse = (batch, op, reason, current) => {
   (batch.stripped ??= new Set()).add(op);
   skip(batch, op);
   const actor = typeof op.actor === 'string' ? op.actor : null;
-  const refusal = { origin: op.origin, seq: op.seq, scope: op.scope ?? null, id: op.id, actor, reason };
+  const refusal = { origin: op.origin, seq: op.seq, scope: op.scope ?? null, sid: op.sid, actor, reason };
   if (current !== undefined) {
     refusal.current = visibleOf(current);
     if (refusal.current !== null) {
@@ -577,15 +577,15 @@ const judgedOf = (batch, op, current) => {
   if (core.ahead !== 'hold' || current?.encrypted) return current;
   if (current !== null && !isHeld(core, op)) return current;
   const states = (batch.states ??= new Map());
-  let state = states.get(op.id);
-  if (state === undefined) states.set(op.id, (state = heldOver(core, op.id, current)));
+  let state = states.get(op.sid);
+  if (state === undefined) states.set(op.sid, (state = heldOver(core, op.sid, current)));
   return state;
 };
 
 // The state an op of the batch leaves what it is judged by in, where anything was judged.
 const moved = (batch, op) => {
-  const state = batch.states?.get(op.id);
-  if (state !== undefined) batch.states.set(op.id, applyOp(state, op, batch.core.limits).entry);
+  const state = batch.states?.get(op.sid);
+  if (state !== undefined) batch.states.set(op.sid, applyOp(state, op, batch.core.limits).entry);
 };
 
 // Logged and relayed, flagged with the version it waits for, applied nowhere until then.
@@ -650,7 +650,7 @@ const applyOne = async (batch, op) => {
     // applied — flagged skipped, so neither a replay nor a fold of the log
     // applies what this node did not — and no rule is asked of it (a sealed
     // entry has no meta an op could be tried over).
-    core.logger.warn({ event: 'sync.op.encrypted', id: op.id });
+    core.logger.warn({ event: 'sync.op.encrypted', sid: op.sid });
     return void skip(batch, op);
   }
   // The host's rule on what a peer may write, asked before anything else may apply the op: refused, the op is
@@ -673,16 +673,16 @@ const applyOne = async (batch, op) => {
   if (rejected.length > 0) {
     if (onlyKinds(rejected)) refuseKind(batch, op, rejected);
     else {
-      const error = new SyncomError(`Refused op on ${op.id}`, { code: 'ALX_ERR_OP_REFUSED', op, rejected });
-      report(batch, { event: 'sync.op.rejected', id: op.id, rejected }, rejected[0].reason, error);
+      const error = new SyncomError(`Refused op on ${op.sid}`, { code: 'ALX_ERR_OP_REFUSED', op, rejected });
+      report(batch, { event: 'sync.op.rejected', sid: op.sid, rejected }, rejected[0].reason, error);
     }
   }
   // Invalid under this node's schema: skipped like a beforeApply `false` —
   // logged, relayed, replay-safe — and reported.
   const invalid = changed && !isAhead ? await core.invalid(op, entry) : null;
   if (invalid) {
-    const error = new SyncomError(`Invalid op on ${op.id}`, { code: 'ALX_ERR_OP_INVALID', op, ...invalid });
-    report(batch, { event: 'sync.op.invalid', id: op.id, ...invalid }, 'validation', error);
+    const error = new SyncomError(`Invalid op on ${op.sid}`, { code: 'ALX_ERR_OP_INVALID', op, ...invalid });
+    report(batch, { event: 'sync.op.invalid', sid: op.sid, ...invalid }, 'validation', error);
     return void skip(batch, op);
   }
   if (isAhead) core.emit('schema', { kind: 'ahead', op, held: false });
@@ -691,19 +691,19 @@ const applyOne = async (batch, op) => {
   core.otel.recordLag(op.ts);
   // A purge, and anything that lands on a purged record, is scrubbed from
   // this log too, once the batch is durable.
-  if (entry.meta.purged && !batch.stripped?.has(op)) (batch.purged ??= new Set()).add(op.id);
+  if (entry.meta.purged && !batch.stripped?.has(op)) (batch.purged ??= new Set()).add(op.sid);
   if (!changed) return;
   if (VALIDATED.has(op.type)) await reportConflicts(batch, op, entry);
-  batch.touched.set(op.id, entry);
+  batch.touched.set(op.sid, entry);
   // The batch's own object, joined in place (a path is never `__proto__`).
-  let joined = batch.deltas.get(op.id);
-  if (joined === undefined) batch.deltas.set(op.id, (joined = {}));
+  let joined = batch.deltas.get(op.sid);
+  if (joined === undefined) batch.deltas.set(op.sid, (joined = {}));
   assignData(joined, delta);
   batch.changes.set(op, changes);
 };
 
 // Log first, then the records, then the log is told the batch landed; a
-// purged id is scrubbed once everything is durable.
+// purged sid is scrubbed once everything is durable.
 const persist = async (batch) => {
   const { core, accepted, touched } = batch;
   if (accepted.length === 0) return;
@@ -736,9 +736,9 @@ const persist = async (batch) => {
   // Unapplied, a batch whose records did not land is replayed at the next open.
   if (hasLanded) core.log.applied(first, last);
   if (batch.purged) {
-    // The purged ids together: every log file holding one of them rewritten once.
+    // The purged sids together: every log file holding one of them rewritten once.
     const purged = [];
-    for (const id of batch.purged) purged.push(id);
+    for (const sid of batch.purged) purged.push(sid);
     await core.scrub(purged);
   }
 };
@@ -752,9 +752,9 @@ const announce = async (batch, result) => {
     await core.hook('afterApply', { via, peer, ops, ...result });
   } finally {
     for (const pair of touched) {
-      const id = pair[0];
+      const sid = pair[0];
       const entry = pair[1];
-      core.refresh(id, isAlive(entry) ? entry.data : null, batch.deltas.get(id), null, entry);
+      core.refresh(sid, isAlive(entry) ? entry.data : null, batch.deltas.get(sid), null, entry);
     }
     core.emit('apply', { via, peer, ops, ...result });
     const changes = [];
@@ -763,7 +763,7 @@ const announce = async (batch, result) => {
       const op = accepted[i];
       const own = batch.changes.get(op) ?? [];
       core.emit('change', op, via, { changes: own, seq: entries === undefined ? null : entries[i].seq });
-      for (const change of own) changes.push({ id: op.id, ...change });
+      for (const change of own) changes.push({ sid: op.sid, ...change });
     }
     if (ops.length > 0 && core.listening('transaction')) {
       const ts = ops[ops.length - 1].ts;

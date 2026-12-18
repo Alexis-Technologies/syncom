@@ -89,7 +89,7 @@ describe('transactions', () => {
       [true, null, source, 'first', 10, turn.ops[9].ts],
     );
     assert.deepStrictEqual(
-      turn.changes.map((change) => [change.id === id ? 'id' : 'other', change.action]),
+      turn.changes.map((change) => [change.sid === id ? 'id' : 'other', change.action]),
       [
         ['id', 'put'],
         ['id', 'put'],
@@ -155,7 +155,7 @@ describe('transactions', () => {
     await assert.rejects(() => storage.transact('x'), INVALID_ARGUMENT);
     await assert.rejects(() => storage.transact(() => {}, { message: 'x'.repeat(1025) }), INVALID_ARGUMENT);
     await assert.rejects(() => storage.transact((tx) => tx.purge(id)), /not transactional/);
-    await assert.rejects(() => storage.transact((tx) => tx.get('bad id!')), { code: 'ALX_ERR_INVALID_ID' });
+    await assert.rejects(() => storage.transact((tx) => tx.get('bad id!')), { code: 'ALX_ERR_INVALID_SID' });
     await assert.rejects(() => storage.transact((tx) => tx.update('absent', { n: 1 })), { code: 'ALX_ERR_NOT_FOUND' });
     await assert.rejects(() => storage.transact((tx) => tx.set(id, 'no')), INVALID_ARGUMENT);
     const sealed = await storage.insert({ secret: 1 }, { encrypted: true });

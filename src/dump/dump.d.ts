@@ -5,7 +5,7 @@ import type { AttachmentSource, Database, Engine, Entry, VersionVector, RecordDa
 
 /** A record of a dump: as a snapshot hands it (with its meta, and whether it reads as dead), or the data alone (`meta: false`). */
 export interface DumpRecord {
-  id: string;
+  sid: string;
   data: RecordData;
   meta?: Entry['meta'];
   /** Whether the record is dead — a tombstone, a purge — by its meta; an insert deletes it. */
@@ -86,7 +86,7 @@ export interface ImportOptions {
   onProgress?: ((event: { blobs: number; digest: string; size: number | null }) => void) | null;
 }
 
-/** The records a page at a time, in id order. */
+/** The records a page at a time, in sid order. */
 export function exportPages(db: Database, options?: ExportOptions): AsyncIterableIterator<DumpRecord[]>;
 /** The whole database as one JSON value. */
 export function exportJSON(db: Database, options?: ExportOptions): Promise<Dump>;
@@ -100,7 +100,7 @@ export function exportBlobs(
   options?: { skip?: ((digest: string) => boolean | Promise<boolean>) | null },
 ): AsyncIterableIterator<DumpBlob>;
 /**
- * A dump (or a foreign `{ records: [{ id, data }] }`) into `db`. `schema.version` says what version records without
+ * A dump (or a foreign `{ records: [{ sid, data }] }`) into `db`. `schema.version` says what version records without
  * a meta are of; this database's where nobody says. `ALX_ERR_SCHEMA_MISMATCH`, before anything lands: an insert of a
  * newer version — `reason` `'version'` — and a dump of this version
  * under another hash, unless forced — `'hash'`.

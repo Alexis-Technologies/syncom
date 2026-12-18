@@ -29,11 +29,11 @@ src/encryption/sealed-blobs.js  sealedKeyspace(blobs, placeOf, sealKey, openKey)
   route an encrypted entry through `applyOp`.
 - **At rest, a value is bound to its place — and, under an engine, to its database.** `atRest` seals with the place
   as AES-GCM's additional data — a file's name, or under an engine the database's path, length-prefixed
-  (`<n>:<path>/`), then `data/<id>.json`, `data/<piece>`, `tags/<tag>/data/<id>.json`, `<ns>/<key>`, `log/<seq>`,
+  (`<n>:<path>/`), then `data/<sid>.json`, `data/<piece>`, `tags/<tag>/data/<sid>.json`, `<ns>/<key>`, `log/<seq>`,
   `log/index.json` — so a ciphertext copied over another's place, or to the same place in another database of the
   engine (one key serves every path), does not open. What the place does not bind is the VERSION: an older
   ciphertext of the same place opens — the chain (`validate()`) tells a record rolled back, nothing tells a kv text
-  or a log entry; say so where at-rest is promised. The keys (an id, a seq, a tag, a kv
+  or a log entry; say so where at-rest is promised. The keys (a sid, a seq, a tag, a kv
   key) and the log index's `floor` stay in the clear: a medium tells a sealed seq from an open one by the floor. The
   engine wrapper writes a record as `text` and reads it through `raw` (a medium keeps a text that is no JSON as it
   is), and a blob as BYTES, never base64 (64 MiB cost 28× its size in heap as text) — the next rule. The files engine

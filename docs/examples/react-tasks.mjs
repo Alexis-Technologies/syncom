@@ -14,11 +14,11 @@ export const OpenTasks = () => {
     rows.map((row) =>
       h(
         'li',
-        { key: row.id },
+        { key: row.sid },
         h('input', {
           type: 'checkbox',
           checked: row.done,
-          onChange: () => board.Task.update(row.id, { done: !row.done }),
+          onChange: () => board.Task.update(row.sid, { done: !row.done }),
         }),
         row.title,
       ),
@@ -41,8 +41,8 @@ export const useTasks = (done) => {
 // #region task
 import { taskStore } from './board.js';
 
-export const TaskTitle = ({ id }) => {
-  const store = useMemo(() => taskStore(id), [id]);
+export const TaskTitle = ({ sid }) => {
+  const store = useMemo(() => taskStore(sid), [sid]);
   const task = useSyncExternalStore(store.subscribe, store.getSnapshot);
   if (task === undefined) return h('span', null, '…'); // the first read has not answered yet
   if (task === null) return h('span', null, 'deleted');

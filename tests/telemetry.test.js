@@ -84,7 +84,14 @@ const openTemp = async (t, options = {}) => {
   return { dir, storage };
 };
 
-const remoteOp = (origin, seq, type, id, extra = {}) => ({ origin, seq, ts: Date.now() + seq, type, id, ...extra });
+const remoteOp = (origin, seq, type, id, extra = {}) => ({
+  origin,
+  seq,
+  ts: Date.now() + seq,
+  type,
+  sid: id,
+  ...extra,
+});
 
 const sum = (dataPoints, predicate = () => true) =>
   dataPoints.filter(predicate).reduce((total, point) => total + (point.value.sum ?? point.value), 0);
@@ -104,7 +111,13 @@ const point = (dataPoints, attributes) =>
   );
 
 // Never a metric label: anything that identifies a record, a node or a peer.
-const IDENTITY_LABELS = ['syncom.record.id', 'syncom.op.origin', 'syncom.peer.url', 'syncom.peer.node', 'syncom.scope'];
+const IDENTITY_LABELS = [
+  'syncom.record.sid',
+  'syncom.op.origin',
+  'syncom.peer.url',
+  'syncom.peer.node',
+  'syncom.scope',
+];
 const assertNoIdentityLabels = (metrics) => {
   for (const metric of metrics) {
     for (const dataPoint of metric.dataPoints) {
@@ -207,8 +220,8 @@ describe('createTelemetry: what enables it', () => {
       return total;
     };
     // Named inserts: one ok, one exists.
-    await storage.Post.insert({ id: 'p1', n: 1 });
-    await assert.rejects(storage.Post.insert({ id: 'p1', n: 2 }), { code: 'ALX_ERR_EXISTS' });
+    await storage.Post.insert({ sid: 'p1', n: 1 });
+    await assert.rejects(storage.Post.insert({ sid: 'p1', n: 2 }), { code: 'ALX_ERR_EXISTS' });
     assert.deepStrictEqual(
       [
         await countOf('syncom.insert.named', 'syncom.result', 'ok'),
@@ -218,9 +231,9 @@ describe('createTelemetry: what enables it', () => {
     );
     // Bulk rows by verdict.
     await storage.Post.bulkInsert([
-      { id: 'p2', n: 2 },
-      { id: 'p1', n: 9 },
-      { id: 'p3', n: 3 },
+      { sid: 'p2', n: 2 },
+      { sid: 'p1', n: 9 },
+      { sid: 'p3', n: 3 },
     ]);
     assert.deepStrictEqual(
       [
@@ -350,7 +363,7 @@ describe('createTelemetry: what enables it', () => {
     const bytes = new TextEncoder().encode('the bytes of a file');
     const entry = await h1.attachments.put(first, 'f.txt', bytes, { type: 'text/plain' });
     await settle([h1, h2, c1, c2]);
-    const served = await link.call('syncom/blob', { digest: entry.digest, id: first, name: 'f.txt' });
+    const served = await link.call('syncom/blob', { digest: entry.digest, sid: first, name: 'f.txt' });
     assert.strictEqual(served.size, bytes.length);
     const got = await c1.attachments.get(first, 'f.txt');
     assert.strictEqual(got.length, bytes.length);
@@ -494,12 +507,12 @@ describe('createTelemetry: what enables it', () => {
     assert.ok((await rows('pull', 'applied')) >= 1, 'applied');
     // The first push fails and is tried again; then a row the backend refuses by name is parked.
     backend.fail('push', 1);
-    await storage.Task.insert({ id: 't2', title: 'pushed' });
+    await storage.Task.insert({ sid: 't2', title: 'pushed' });
     await replication.awaitInSync();
     assert.strictEqual(await rows('push', 'failed'), 1);
     assert.ok((await rows('push', 'pushed')) >= 1, 'pushed');
     backend.refuse('bad', new Error('refused by name'));
-    await storage.Task.insert({ id: 'bad', title: 'refused' });
+    await storage.Task.insert({ sid: 'bad', title: 'refused' });
     await replication.awaitInSync();
     assert.strictEqual(await rows('push', 'refused'), 1);
     assert.strictEqual(await rows('push', 'parked'), 1);
@@ -524,7 +537,7 @@ describe('createTelemetry: what enables it', () => {
     const named = (name) => tools.find((tool) => tool.name === name);
     await named('Task_query').execute({});
     await assert.rejects(named('Task_query').execute({ bogus: 1 }), { name: 'ArgumentError' });
-    await assert.rejects(named('Task_insert').execute({ data: { id: 't1', title: 'again' } }), {
+    await assert.rejects(named('Task_insert').execute({ data: { sid: 't1', title: 'again' } }), {
       code: 'ALX_ERR_EXISTS',
     });
     const calls = (verb, result) =>
@@ -590,7 +603,7 @@ describe('spans', () => {
     const otel = createTelemetry({ tracer, includeIdentity: false });
     otel.withSpan(
       'syncom.push',
-      { 'syncom.peer.url': 'ws://x', 'syncom.peer.node': 'n', 'syncom.record.id': 'r', 'syncom.ops.count': 3 },
+      { 'syncom.peer.url': 'ws://x', 'syncom.peer.node': 'n', 'syncom.record.sid': 'r', 'syncom.ops.count': 3 },
       (handle) => otel.endSpan(handle),
     );
     const [span] = spans();
@@ -761,7 +774,7 @@ describe('Storage telemetry', () => {
         ['delete', 'applied', '*'],
       ],
     );
-    assert.ok(spans.every((span) => span.attributes['syncom.record.id'] === id));
+    assert.ok(spans.every((span) => span.attributes['syncom.record.sid'] === id));
     assert.ok(spans.every((span) => span.status.code === 0));
     assert.strictEqual(spans[0].instrumentationScope.name, SCOPE_NAME);
     assert.strictEqual(
@@ -796,7 +809,7 @@ describe('Storage telemetry', () => {
     assert.deepStrictEqual(read(patches, ['syncom.ops.count', 'syncom.ops.applied']), [2, 2]);
     assert.strictEqual(named('syncom.commit').length, 6, 'the patch ops are commit spans too');
     for (const span of [tag, history, version, patches]) {
-      assert.strictEqual('syncom.record.id' in span.attributes, false, `${span.name} carries no identity`);
+      assert.strictEqual('syncom.record.sid' in span.attributes, false, `${span.name} carries no identity`);
     }
   });
 
@@ -873,7 +886,7 @@ describe('Storage telemetry', () => {
     const id = await storage.insert({ hits: 'text' });
     const { createSigner, tamper } = require('./utils/signed.js');
     const signer = await createSigner();
-    const forged = tamper(await signer.sign({ seq: 1, ts: Date.now(), type: 'write', id: 'r9', data: { z: 1 } }));
+    const forged = tamper(await signer.sign({ seq: 1, ts: Date.now(), type: 'write', sid: 'r9', data: { z: 1 } }));
     // The same op twice is a duplicate: one made anew at its seq could carry another stamp, if the clock ticked
     // between the two, and would be another op there (ALX_ERR_EQUIVOCATION).
     const written = remoteOp('peer', 1, 'write', 'r1', { data: { a: 1 } });
@@ -965,7 +978,7 @@ describe('Storage telemetry', () => {
     const { storage } = await openTemp(t2, { telemetry: { tracer, includeIdentity: false } });
     await storage.insert({ n: 1 });
     const [span] = named('syncom.commit');
-    assert.strictEqual(span.attributes['syncom.record.id'], undefined);
+    assert.strictEqual(span.attributes['syncom.record.sid'], undefined);
     assert.strictEqual(span.attributes['syncom.op.type'], 'write');
   });
 
@@ -1167,7 +1180,7 @@ describe('OpLog telemetry', () => {
     const telemetry = createTelemetry({ tracer, meter });
     const log = await openLog(dir, { telemetry, rollAfter: 2, retention: { ops: 4 } });
     for (let seq = 1; seq <= 8; seq++) {
-      await log.append([{ origin: 'n', seq, ts: seq, type: 'write', id: 'r', data: {} }]);
+      await log.append([{ origin: 'n', seq, ts: seq, type: 'write', sid: 'r', data: {} }]);
     }
     await log.close();
     const rolls = named('syncom.log.roll');
@@ -1244,7 +1257,7 @@ describe('What the engine adds beyond the write path', () => {
     const { meter, points } = createMetrics();
     const { dir, storage } = await openTemp(t2, {
       telemetry: { tracer, meter },
-      hooks: { beforeApply: ({ op }) => op.id !== 'skip' },
+      hooks: { beforeApply: ({ op }) => op.sid !== 'skip' },
     });
     storage.on('error', () => {});
     await storage.insert({ n: 1 });
@@ -1295,7 +1308,7 @@ describe('What the engine adds beyond the write path', () => {
     await storage.insert({ n: 1 });
     const commit = spans().find((s) => s.name === 'syncom.commit' && s.attributes['syncom.result'] === 'applied');
     assert.strictEqual('syncom.scope' in commit.attributes, false);
-    assert.strictEqual('syncom.record.id' in commit.attributes, false);
+    assert.strictEqual('syncom.record.sid' in commit.attributes, false);
   });
 
   it('should contain a hostile observable gauge; a meter without the factory keeps the rest', async () => {

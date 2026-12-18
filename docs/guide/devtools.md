@@ -14,7 +14,8 @@ intact.
 
 <<< @/examples/devtools.mjs#inspect
 
-`inspect(db, id)` reads one record without the lens or the hooks and writes nothing. What it answers:
+`inspect(db, sid)` reads one record (`sid` is its sid, the string that names it) without the lens or the hooks and
+writes nothing. What it answers:
 
 - `present`, `alive` and `encrypted`, the reset stamps `base`, `deleted` and `purged`, and `v`, the schema
   version the record was written under.
@@ -46,7 +47,7 @@ a report, a snapshot page, an op, a whole export, with every string replaced by 
 
 <<< @/examples/devtools.mjs#anonymize
 
-The same id, origin or word reads the same everywhere in the copy, so the structure of the case survives:
+The same sid, origin or word reads the same everywhere in the copy, so the structure of the case survives:
 which ops touched which record, which node wrote which field. Keys are hashed too by default, because a
 set's elements, the origins of a counter and the streams of a vector are keys; `keys: false` keeps them,
 which keeps field names readable. Numbers, booleans and nulls stay as they are, since counts, stamps and

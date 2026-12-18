@@ -26,7 +26,7 @@ describe('app state', () => {
     const mesh = await createMesh(t2, ['A', 'B'], [['A', 'B']], createStorage);
     const a = createState(mesh.get('A'), 'ui');
     const b = createState(mesh.get('B'), 'ui');
-    assert.strictEqual(a.id, 'state.ui');
+    assert.strictEqual(a.sid, 'state.ui');
     assert.deepStrictEqual(await a.get(), {});
     assert.strictEqual(await a.get('theme'), undefined);
     assert.strictEqual(await a.set('theme', 'dark'), 'dark');

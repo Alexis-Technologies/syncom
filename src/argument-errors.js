@@ -26,7 +26,7 @@ class ArgumentRangeError extends RangeError {
   }
 }
 
-// One shape for every code: `details` is null where the code documents nothing (`{ entity, field }` of an id a
+// One shape for every code: `details` is null where the code documents nothing (`{ entity, field }` of a sid a
 // collection refused, `{ length, max }` of a blob past the cap).
 class DataError extends TypeError {
   constructor(message, options = {}) {

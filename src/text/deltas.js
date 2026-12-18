@@ -7,7 +7,7 @@
 const sequence = require('./sequence.js');
 const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
 const { compose } = require('./quill.js');
-const { isRecordId, invalidId, isPlainObject, deepEqual } = require('../shape.js');
+const { isRecordSid, invalidSid, isPlainObject, deepEqual } = require('../shape.js');
 const { floorOf } = require('../vector.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { blockOf, render, revisionOf, marksAt, markerArgs } = require('./kind.js');
@@ -124,7 +124,7 @@ const isDeltaOp = (op) =>
  * a revision this call or `revision()` handed back for that text, spares
  * the comparison while the field still is at it (O(1) instead of the text).
  */
-const applyDelta = async (core, id, key, delta, { actor, message, source, expect, revision } = {}) => {
+const applyDelta = async (core, sid, key, delta, { actor, message, source, expect, revision } = {}) => {
   fieldName('applyDelta', key);
   const shape = 'applyDelta() takes a delta: [{ retain, attributes? } | { insert, attributes? } | { delete }]';
   if (!Array.isArray(delta)) throw new ArgumentError(shape);
@@ -138,20 +138,20 @@ const applyDelta = async (core, id, key, delta, { actor, message, source, expect
   if (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 0)) {
     throw new ArgumentError('applyDelta() takes revision as what applyDelta() or revision() handed back');
   }
-  if (!isRecordId(id)) throw invalidId(id);
+  if (!isRecordSid(sid)) throw invalidSid(sid);
   const { result, done } = await core.transact(
     async (tx) => {
       if (expect !== undefined) {
-        const entry = await tx.current(id);
+        const entry = await tx.current(sid);
         // The field still at the revision the text was read at: it reads as
         // that text, and the comparison — O(n), a rope flattened — is spared.
         if (revision === undefined || revisionOf(entry, key) !== revision) {
           const shown = entry && !entry.encrypted && blockOf(entry, key) !== undefined ? render(entry, key) : '';
           const text = typeof shown === 'string' ? shown : '';
           if (text !== expect) {
-            throw new SyncomError(`Field ${key} of ${id} changed under the delta`, {
+            throw new SyncomError(`Field ${key} of ${sid} changed under the delta`, {
               code: 'ALX_ERR_STALE',
-              id,
+              sid,
               field: key,
             });
           }
@@ -170,7 +170,7 @@ const applyDelta = async (core, id, key, delta, { actor, message, source, expect
       // landed inside, the ones that grew over it: what the delta's
       // attributes replace, a name at a time.
       const inserted = async (start, length, attributes) => {
-        const entry = await tx.current(id);
+        const entry = await tx.current(sid);
         const block = entry === null ? null : sequence.indexOf(entry, key);
         const have = block === null ? {} : marksAt(block, start, floorOf(entry.meta, key));
         const want = { ...attributes };
@@ -190,7 +190,7 @@ const applyDelta = async (core, id, key, delta, { actor, message, source, expect
             // alike are one retain, as a delta composes them.
             const marker = value === null ? null : markerArgs('applyDelta', value, value.isEmbed ?? true);
             for (let index = start; index < end; index++) {
-              count(await tx.commit('assign', id, { key, index, value: marker }, { actor }));
+              count(await tx.commit('assign', sid, { key, index, value: marker }, { actor }));
             }
           } else {
             // A delta says every insert's attributes itself: a mark it lays
@@ -199,19 +199,19 @@ const applyDelta = async (core, id, key, delta, { actor, message, source, expect
             markArgs('applyDelta', key, start, end, name, 'none');
             const marked = value === null ? null : jsonValue('applyDelta', value);
             const payload = { key, start, end, name, value: marked, expand: 'none' };
-            count(await tx.commit('mark', id, payload, { actor }));
+            count(await tx.commit('mark', sid, payload, { actor }));
           }
         }
       };
       for (const op of delta) {
         if (op.delete !== undefined) {
-          count(await tx.commit('splice', id, spliceArgs('applyDelta', key, at, op.delete), { actor }));
+          count(await tx.commit('splice', sid, spliceArgs('applyDelta', key, at, op.delete), { actor }));
         } else if (op.retain !== undefined) {
           if (op.attributes !== undefined) await marks(at, at + op.retain, op.attributes);
           at += op.retain;
         } else if (typeof op.insert === 'string') {
           if (op.insert.length === 0) continue;
-          count(await tx.commit('splice', id, spliceArgs('applyDelta', key, at, 0, op.insert), { actor }));
+          count(await tx.commit('splice', sid, spliceArgs('applyDelta', key, at, 0, op.insert), { actor }));
           await inserted(at, op.insert.length, op.attributes);
           at += op.insert.length;
         } else {
@@ -219,12 +219,12 @@ const applyDelta = async (core, id, key, delta, { actor, message, source, expect
           const marker = embed === null ? null : markerArgs('applyDelta', embed, embed.isEmbed ?? true);
           const payload = spliceArgs('applyDelta', key, at, 0, EMBED, { embeds: true });
           payload.vals = [[0, marker]];
-          count(await tx.commit('splice', id, payload, { actor }));
+          count(await tx.commit('splice', sid, payload, { actor }));
           await inserted(at, 1, op.attributes);
           at += 1;
         }
       }
-      return { ops, revision: revisionOf(await tx.current(id), key) };
+      return { ops, revision: revisionOf(await tx.current(sid), key) };
     },
     { actor, message, source },
   );

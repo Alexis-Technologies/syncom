@@ -5,8 +5,8 @@ description: Declare which fields of a record point at other records, follow the
 
 # Population
 
-A task has an assignee, and the assignee is a record of its own. syncom stores the reference as the id of the other
-record, a plain string, so it syncs and merges like any other field. Declare which fields are references, and
+A task has an assignee, and the assignee is a record of its own. syncom stores the reference as the sid of the other
+record (the string that names it), a plain string, so it syncs and merges like any other field. Declare which fields are references, and
 syncom resolves them for you: one at a time from a [document](./document), or for every row of a
 [query](./query).
 
@@ -22,15 +22,15 @@ declares it.
 
 <<< @/examples/population.mjs#write
 
-Write the id. Nothing checks it on write, because a reference may arrive before the record it points at: on another
+Write the sid. Nothing checks it on write, because a reference may arrive before the record it points at: on another
 device the person may be created a moment later and sync in after the task.
 
 ## Follow a reference from a document
 
 <<< @/examples/population.mjs#reference
 
-On a document, a declared field reads as a `Reference`: `id` is the id, `document()` resolves it to the live
-document of the record it names, and `toJSON()` gives the id back, so serializing a document writes the id as it
+On a document, a declared field reads as a `Reference`: `sid` is the sid, `document()` resolves it to the live
+document of the record it names, and `toJSON()` gives the sid back, so serializing a document writes the sid as it
 was stored. A field declared as many is an array of `Reference`s.
 
 `populate(field)` on the document resolves a field in one call, a document for one or an array for many:
@@ -42,7 +42,7 @@ was stored. A field declared as many is an array of `Reference`s.
 <<< @/examples/population.mjs#cursor
 
 `populate(fields)` on a cursor replaces each declared field of every row with the record it names, as a plain
-object with its `id`. It reads each field once per page of results, not once per row.
+object with its `sid`. It reads each field once per page of results, not once per row.
 
 ## When the record is gone
 
@@ -52,13 +52,13 @@ A reference to a record that was deleted, was never written, or belongs to anoth
 one resolves to `null`. Deleting a record does not touch the records that point at it; decide in your app whether
 to clear them, delete them too, or show the gap.
 
-Only declared fields become references. A field that happens to hold an id stays a string:
+Only declared fields become references. A field that happens to hold a sid stays a string:
 
 <<< @/examples/population.mjs#undeclared
 
 ## Limitations
 
-- References are not foreign keys. Nothing prevents writing an id that does not exist, and nothing cascades on
+- References are not foreign keys. Nothing prevents writing a sid that does not exist, and nothing cascades on
   delete.
 - Population reads the referenced records from this node. Under [partial sync](./partial-sync) a referenced record
   outside the node's scopes is not there and resolves to `null`.

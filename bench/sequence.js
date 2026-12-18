@@ -31,7 +31,7 @@ const { memory } = require('../src/memory/memory.js');
 const fs = require('node:fs');
 const { FILE: TRACE, loadTrace } = require('./compare/trace.js');
 
-const op = (type, ts, origin, key, value) => ({ origin, seq: ts, ts, type, id: 'r', key, value });
+const op = (type, ts, origin, key, value) => ({ origin, seq: ts, ts, type, sid: 'r', key, value });
 
 // A seeded index: the same places every run.
 const rng = (seed) => () => {

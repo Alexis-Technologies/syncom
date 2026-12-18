@@ -41,8 +41,8 @@ describe('outbound()', () => {
         const boot = random() < 0.1;
         const scope = scopes[Math.floor(random() * scopes.length)];
         const op = boot
-          ? { origin, type: 'merge', id: `r${i % 20}`, from: origins[Math.floor(random() * origins.length)], scope }
-          : { origin, type: 'set', id: `r${i % 20}`, data: { i }, scope };
+          ? { origin, type: 'merge', sid: `r${i % 20}`, from: origins[Math.floor(random() * origins.length)], scope }
+          : { origin, type: 'set', sid: `r${i % 20}`, data: { i }, scope };
         if (scope === undefined) delete op.scope;
         const key = opKey(op);
         op.seq = (seqs.get(key) ?? 0) + 1;

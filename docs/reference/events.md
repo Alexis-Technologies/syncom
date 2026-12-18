@@ -22,14 +22,14 @@ or a value that is not a function, is a `TypeError` at `createDatabase()`.
 | --- | --- | --- | --- |
 | `beforeWrite(ctx)` | Inside every local write, after the current record is loaded and before the op is stamped and applied — once per op, so once per hunk of `updateText()`, per patch of `applyPatches()`, `restore()` and `compact()`, per op of a schema migration, and per record a bootstrap joins (`merge`); a keystroke of a text handle at its flush | A plain object replaces `data` (`write` and `set` only; a `TypeError` for anything else) | The write is refused: nothing stamped, logged or written |
 | `afterWrite(ctx, op)` | After the write is durable — outside the mutation queue, in log order, before the call resolves; `op` is the op it became, `null` for an encrypted (local) write; not called when the write changed nothing (a tree move to where the node already is) or was refused | Ignored | The call rejects, but the op stays committed and is announced |
-| `beforeRead({ id, at? })` | Inside `get(id)`, before the read — with `at` for a read at a version (`{ tag }` for `at(name).get(id)`), once with `{ id, history: true }` for `history()` | Ignored | The read is refused |
-| `afterRead({ id, at? }, data)` | Inside `get(id)`, after the read — with `at` for a read at a version, and per version of `history()` (its event id) | Anything but `undefined` (including `null`) replaces what the caller sees | The read rejects |
+| `beforeRead({ sid, at? })` | Inside `get(sid)`, before the read — with `at` for a read at a version (`{ tag }` for `at(name).get(sid)`), once with `{ sid, history: true }` for `history()` | Ignored | The read is refused |
+| `afterRead({ sid, at? }, data)` | Inside `get(sid)`, after the read — with `at` for a read at a version, and per version of `history()` (its event id) | Anything but `undefined` (including `null`) replaces what the caller sees | The read rejects |
 | `beforeApply(ctx)` | Inside `applyRemote`, once per op of any kind, after the signature, duplicate, gap and scope checks and before the op is applied; not for an op held for a newer schema (`ahead: 'hold'`) or one on a record this node keeps sealed | `false` skips the op here (see [Skipping a peer's op](#skipping-a-peer-s-op)) | The whole batch is aborted before anything is durable |
 | `afterApply(batch)` | After a peer's batch is durable, once per `applyRemote` call; `batch` is the [apply result](#the-apply-result) with `via`, `peer` and `ops` (every accepted op, the skipped ones included) | Ignored | The call rejects; the batch stays and is announced |
 
 ### The write context
 
-`ctx` for a write is `{ type, id, data?, key?, value?, index?, count?, content?, to?, start?, end?, name?,
+`ctx` for a write is `{ type, sid, data?, key?, value?, index?, count?, content?, to?, start?, end?, name?,
 expand?, many?, off?, node?, parent?, after?, before?, meta?, current, encrypted, source, via, from, v,
 actor }`:
 
@@ -77,15 +77,15 @@ flush, after the events. A page from a peer:
 
 ```
 the page: signatures checked
-per op:   malformed (shape, id, skew) / duplicate / gap checks → the pushing peer's
+per op:   malformed (shape, sid, skew) / duplicate / gap checks → the pushing peer's
           scopes (a host) → authorizeWrite (a host) → beforeApply → apply → validate
 then:     append to the log → persist the records → afterApply → 'apply' → 'change' × n → 'transaction'
 ```
 
 ### Reads stay raw where it matters
 
-`afterRead` changes what `get()` — and everything that reads through it: `get(id, { at })`,
-`at(name).get(id)`, each version `history()` hands out, `Collection.get`, a contract's `DataReader`, a
+`afterRead` changes what `get()` — and everything that reads through it: `get(sid, { at })`,
+`at(name).get(sid)`, each version `history()` hands out, `Collection.get`, a contract's `DataReader`, a
 `Document` as it loads — hands back. It does not touch the record: `swap()` compares against the raw data,
 `snapshot()` replicates the raw data, `getCachedData()` and `has()` are raw, and so is what a cursor
 (`select()`), `diff()`, `spans()`, `cursor()` and `index()` read. A `Document` reads through `get()` as it
@@ -159,7 +159,7 @@ a gap that stops every later op of that stream at it. `beforeSend` sends the hea
 logged and relayed everywhere as a no-op (`scrubbed`) — and a host's `authorizeWrite` refuses the same
 way. Per-peer visibility is what [scopes](../guide/partial-sync) are for: a scope is its own stream, and a
 node only receives the scopes it asked for. Without `onRevoke`, the records of a revoked scope are
-forgotten (`forget(id)`: gone here, no op).
+forgotten (`forget(sid)`: gone here, no op).
 
 ## How events are delivered
 
@@ -181,11 +181,11 @@ while something listens. The presence `update`, `change` and `refused` events an
 | --- | --- | --- |
 | `change` | `(op, via, { changes, seq })` | Every op this node logs — a local write, a peer's accepted op (a skipped one included), a bootstrap's `merge` and `advance`; keystrokes sent without waiting, or typed through a transaction, that continue each other are one op (typed on at the end of their run, or a chain of cuts), announced once with the changes of each in order; `via` is `null` for a local write, otherwise `{ url, node }` of the peer it came from (`url` null on the hosting side); `changes` what the reading shows of the op, in the write API's terms and the reading's indices (`[]` for an `advance`, a skipped op); `seq` the op's position in this node's log (what a hub's relay to a shared log covers it by) |
 | `commit` | `({ op, seq, txn, source, before, after, kinds, changes, embeds? })` | A local write is durable — any kind of op made through the write API, `transact()`, `applyPatches()` and a schema migration included; never a peer's op, a bootstrap's `merge`, an encrypted write (it makes no op) or a write that changed nothing. `seq` is its log position, `txn` the seq of the first op of the transaction it was made in (its own for a single write), `changes` its [changes](#changes), `source` the `Document` whose `save()` it was or the `source` given to `transact()`/`applyPatches()` (`null` otherwise), `before`/`after` the record as copies in the op model's terms — every path a field of its own, not composed (`null` when absent or deleted), `kinds` every field's kind (`register`, `counter`, `set`, `list`, `text`, `tree`: as `after` holds it, or as `before` held a field that is gone), `was` the kind `before` held a field as where the op left it of another (a delete whose data lies under a counter's name, a migration that made a counter a register; absent otherwise), `embeds` the markers of a text's embed slots by index on each side, when a side holds any; `op.msg` the transaction's message. It fires after `afterWrite` and the `Document`'s `update`, before `change`; a transaction's fire once it has landed whole, in op order |
-| `transaction` | `({ local, via, source, message, ops, changes, ts, eventId })` | One turn's ops durable and announced, after their `change` events: a local write (`ops` one), a `transact()` (its ops, `source` and `message`), a peer's page (`local` false, `via` the peer), a joined snapshot (`local` true, `via` the host) — `changes` every op's, tagged with its record `id`, `ts` the last op's stamp, `eventId` the log position of the turn's last op, where a reader of the turns resumes from (`log.since`) |
+| `transaction` | `({ local, via, source, message, ops, changes, ts, eventId })` | One turn's ops durable and announced, after their `change` events: a local write (`ops` one), a `transact()` (its ops, `source` and `message`), a peer's page (`local` false, `via` the peer), a joined snapshot (`local` true, `via` the host) — `changes` every op's, tagged with its record's `sid`, `ts` the last op's stamp, `eventId` the log position of the turn's last op, where a reader of the turns resumes from (`log.since`) |
 | `apply` | `({ via, peer, ops, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations })` | A peer's batch is durable — `ops` are the accepted ones, skipped included; see [the apply result](#the-apply-result) |
-| `conflict` | `({ kind: 'unique', entity, fields, id, other, op })` or `({ kind: 'register', id, field, op, winner: { ts, origin, value }, loser: { ts, origin, value } })` | A peer's op left a unique key shared by two records (both kept: the application decides which yields); or a peer's register write (a `set`'s or `write`'s field) was stamped below the one this node holds — both made without seeing the other, the newer stamp won on every node, and the op is applied for its other fields all the same; `winner` is what the field reads as here, `loser` what the op carried. Only the apply path loses: a local write is stamped above everything the node holds |
+| `conflict` | `({ kind: 'unique', entity, fields, sid, other, op })` or `({ kind: 'register', sid, field, op, winner: { ts, origin, value }, loser: { ts, origin, value } })` | A peer's op left a unique key shared by two records (both kept: the application decides which yields); or a peer's register write (a `set`'s or `write`'s field) was stamped below the one this node holds — both made without seeing the other, the newer stamp won on every node, and the op is applied for its other fields all the same; `winner` is what the field reads as here, `loser` what the op carried. Only the apply path loses: a local write is stamped above everything the node holds |
 | `schema` | `({ kind: 'drift', peer, version, hash, local })` / `({ kind: 'ahead', op, held })` | A peer runs this node's schema version with another snapshot hash (reported after hello on both sides; the link stays up); an op, or a record a snapshot brought (`op.type` `'merge'`), carries data of a newer version — applied as it is (`held` false) or held (`held` true); a delete and a purge carry none |
-| `error` | `(error)` with `error.code`: `error.op`, and `error.rejected` (`[{ field, reason, detail?, count?, max? }]`) or `error.entity` + `error.issues`; `error.count` for a signature; `error.ids` for `ALX_ERR_UNPERSISTED` | A peer's op the engine refused (`ALX_ERR_OP_REFUSED`) — `reason` the kind holding the field when it outranks the op's, `bound` past a limit (`detail`: `pending`, `run`, `field`, `cuts`, `marks`, `moves`, `counter` or `paths`), `malformed` for a payload it does not admit; skipped as invalid under this node's schema (`ALX_ERR_OP_INVALID`) or because its record's file cannot be read (`ALX_ERR_OP_UNREADABLE`), stamped beyond `sync.maxSkew` (`ALX_ERR_SKEW`); a page's ops refused for their signature (`ALX_ERR_BAD_SIGNATURE`, `ALX_ERR_UNSIGNED`) or for forking a stream (`ALX_ERR_EQUIVOCATION`); logged ops whose record files could not be written (`ALX_ERR_UNPERSISTED`); the engine's lease gone to another instance (`ALX_ERR_LEASE_LOST`, `path`) or a follower's change stream ended (`ALX_ERR_FOLLOW_LOST`, `path`: subscribed again, every record read again); a pipeline's handler threw (`ALX_ERR_PIPELINE_FAILED`); a collection's bulk write whose `afterWrite` hook threw after the rows landed (`ALX_ERR_HOOK_FAILED`). The fields of each code: [`SyncomError`](./api#syncomerror) |
+| `error` | `(error)` with `error.code`: `error.op`, and `error.rejected` (`[{ field, reason, detail?, count?, max? }]`) or `error.entity` + `error.issues`; `error.count` for a signature; `error.sids` for `ALX_ERR_UNPERSISTED` | A peer's op the engine refused (`ALX_ERR_OP_REFUSED`) — `reason` the kind holding the field when it outranks the op's, `bound` past a limit (`detail`: `pending`, `run`, `field`, `cuts`, `marks`, `moves`, `counter` or `paths`), `malformed` for a payload it does not admit; skipped as invalid under this node's schema (`ALX_ERR_OP_INVALID`) or because its record's file cannot be read (`ALX_ERR_OP_UNREADABLE`), stamped beyond `sync.maxSkew` (`ALX_ERR_SKEW`); a page's ops refused for their signature (`ALX_ERR_BAD_SIGNATURE`, `ALX_ERR_UNSIGNED`) or for forking a stream (`ALX_ERR_EQUIVOCATION`); logged ops whose record files could not be written (`ALX_ERR_UNPERSISTED`); the engine's lease gone to another instance (`ALX_ERR_LEASE_LOST`, `path`) or a follower's change stream ended (`ALX_ERR_FOLLOW_LOST`, `path`: subscribed again, every record read again); a pipeline's handler threw (`ALX_ERR_PIPELINE_FAILED`); a collection's bulk write whose `afterWrite` hook threw after the rows landed (`ALX_ERR_HOOK_FAILED`). The fields of each code: [`SyncomError`](./api#syncomerror) |
 | `log` | `({ kind: 'roll', sealed, dropped, floor, segments })` | The op log sealed a segment, and compacted `dropped` of them; `floor` is where a resume is still possible ([the log](./wire#the-log)) |
 | `lease` | `({ state: 'renewed' \| 'late' \| 'lost', path, name })` | The lease on the database — the lock key's, or the engine's (MongoDB) — was renewed; a renewal failed and is being retried (`late`, once per run of failures); it went to another instance or was given up (`lost`, with the `error` event `ALX_ERR_LEASE_LOST`) |
 | `close` | — | After `close()` sealed the log |
@@ -194,7 +194,7 @@ while something listens. The presence `update`, `change` and `refused` events an
 ## Changes
 
 Every op announced carries what the reading shows of it — the third argument of `change` (`{ changes }`),
-`commit`'s `changes`, `transaction`'s `changes` (each tagged with its record `id`), what `observe()` hands a
+`commit`'s `changes`, `transaction`'s `changes` (each tagged with its record's `sid`), what `observe()` hands a
 listener — in the write API's terms and the reading's indices, one change per thing the op did:
 
 | `action` | Fields | From |
@@ -235,17 +235,17 @@ write, and the write resolves after its listeners ran.
 
 | Event | Payload | When |
 | --- | --- | --- |
-| `change` | `({ id, action })` | Any of the three below; `action` is `'insert'`, `'update'` or `'remove'` |
-| `insert` | `({ id })` | A record joined the collection: written, or revived by a whole-record write (an edit of a field on a deleted record tells nothing: delete wins) |
-| `update` | `({ id })` | A record of the collection changed and stayed in it |
-| `remove` | `({ id })` | A record left it: deleted, purged, encrypted, or of another collection now |
+| `change` | `({ sid, action })` | Any of the three below; `action` is `'insert'`, `'update'` or `'remove'` |
+| `insert` | `({ sid })` | A record joined the collection: written, or revived by a whole-record write (an edit of a field on a deleted record tells nothing: delete wins) |
+| `update` | `({ sid })` | A record of the collection changed and stayed in it |
+| `remove` | `({ sid })` | A record left it: deleted, purged, encrypted, or of another collection now |
 
 The catalog's subscription is taken at the first `on()` and let go of with the last listener (an `off()`,
 a `once()` that fired).
 
 ## Observers
 
-`db.observe(id, path?, listener)` calls `listener(changes, event)` after every turn that changed the
+`db.observe(sid, path?, listener)` calls `listener(changes, event)` after every turn that changed the
 record — with its changes of that turn and the `transaction` event they came in — and, under a `path`,
 with the changes of that field, of what hangs under it and of a prefix of it; it returns the function that
 stops it. A `Document` has `observe(path?, listener)` too. Observers are fed by one `transaction` listener
@@ -264,7 +264,7 @@ scale. A listener that throws is contained like an event listener.
 | `peer` | `({ url, connected, node?, reconnected?, schema? })` | Hello answered (with the host's `node` id and `schema`), the link closed, or it came back |
 | `sync` | `({ url, pushed })` / `({ url, received, applied, skipped, duplicates, gaps, malformed, unsigned, forged, outOfScope, equivocations })` | A push went out / a page came in |
 | `bootstrap` | `({ url, records })` | A host's whole state was joined |
-| `transfer` | `({ direction, url, digest, id, attachment, via, bytes, size, phase, error? })` | A blob's bytes on their way, from the start of a transfer to its end: `'upload'` to the peer `url`, or `'download'` from it (`sync.fetchBlob` into this node's store, `sync.fetchBytes` — an attachment read whole). `phase` is `'start'` (`bytes` 0), then `'progress'` once a mebibyte at most, then `'end'` (`bytes` the `size`) — or `'failed'` where it broke, with the `error` and how far it was. `via` is `'link'` where the bytes cross the link and `'direct'` where they go to or from a URL the peer signed (`sync.direct`); `url` is the peer's either way. `bytes` are an upload's as the link took them and a download's as the store did; `id` and `attachment` are null where the fetch named none. A transfer that failed and is made again — the next peer asked, the link after a URL that did not take the bytes — is another transfer, from its own `'start'`; `sync.transfers()` lists those under way. An upload that failed is the `error` event's too (`ALX_ERR_BLOB_UPLOAD_FAILED`); a download's failure is no `error` event — the peer is passed, said in the log as `sync.blob.fetch.failed`, and the fetch rejects only where no peer served the blob. A direct upload is told as its request takes the bytes; in a browser, where the body is a `Blob` and the page is told nothing of it on its way, at its start and when the store took it |
+| `transfer` | `({ direction, url, digest, sid, attachment, via, bytes, size, phase, error? })` | A blob's bytes on their way, from the start of a transfer to its end: `'upload'` to the peer `url`, or `'download'` from it (`sync.fetchBlob` into this node's store, `sync.fetchBytes` — an attachment read whole). `phase` is `'start'` (`bytes` 0), then `'progress'` once a mebibyte at most, then `'end'` (`bytes` the `size`) — or `'failed'` where it broke, with the `error` and how far it was. `via` is `'link'` where the bytes cross the link and `'direct'` where they go to or from a URL the peer signed (`sync.direct`); `url` is the peer's either way. `bytes` are an upload's as the link took them and a download's as the store did; `sid` and `attachment` are null where the fetch named none. A transfer that failed and is made again — the next peer asked, the link after a URL that did not take the bytes — is another transfer, from its own `'start'`; `sync.transfers()` lists those under way. An upload that failed is the `error` event's too (`ALX_ERR_BLOB_UPLOAD_FAILED`); a download's failure is no `error` event — the peer is passed, said in the log as `sync.blob.fetch.failed`, and the fetch rejects only where no peer served the blob. A direct upload is told as its request takes the bytes; in a browser, where the body is a `Blob` and the page is told nothing of it on its way, at its start and when the store took it |
 | `error` | `(error)` with `error.url` | A failure on the way to a peer — a refused link, a failed push, a hook that threw, a page that failed (`ALX_ERR_PAGE_FAILED` with `cursor` and `attempt`, `ALX_ERR_STUCK` the third in a row), five fresh hellos answered 428 (`ALX_ERR_HANDSHAKE_LOOP`), a host that holds more of this node's ops than its log (`ALX_ERR_REWOUND`) or lacks ones its log no longer holds (`ALX_ERR_UNDELIVERABLE`), scopes taken back (`ALX_ERR_REVOKED`); a refusal the host answered with comes as the link delivered it, a numeric `code`; a failure that is no `Error` (a `connect()` rejecting with a string) or takes no field (frozen) comes wrapped as `ALX_ERR_SYNC_FAILED`, the value its `cause` |
 | `hello` | `({ node, scopes, schema })` | Hosting side: a peer greeted this node and was authorized |
 | `refused` | `({ node, reason, count, via? })` | Hosting side: what a peer sent was refused — ops `'scope'` (outside the peer's scopes), `'forged'`, `'unsigned'`, `'equivocation'`, `'rule'` (`authorizeWrite` said no), `'ahead'` (a schema version past `schema.aheadMax`); a presence update `'PRESENCE_RATE'`, `'PRESENCE_MALFORMED'`, `'PRESENCE_SCOPE'`, `'PRESENCE_FORGED'`, `'PRESENCE_UNSIGNED'`, `'PRESENCE_UNPROVEN'`, or one before hello (`'HELLO'`, `node` null); `via: 'inbox'` where the ops came through a follower's forward over the shared log, judged by the writer |

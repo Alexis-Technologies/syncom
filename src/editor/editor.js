@@ -306,27 +306,27 @@ const checkStorage = (name, storage) => {
   }
 };
 
-/** A selection as cursor tokens that survive the edits around them: `{ id, field, anchor, head }`, or null for a field not there. */
-const selectionToTokens = async (storage, id, path, selection) => {
+/** A selection as cursor tokens that survive the edits around them: `{ sid, field, anchor, head }`, or null for a field not there. */
+const selectionToTokens = async (storage, sid, path, selection) => {
   checkStorage('selectionToTokens', storage);
   if (!selection || !Number.isInteger(selection.anchor)) {
     throw new ArgumentError('selectionToTokens() takes { anchor, head? }');
   }
   const { anchor, head = anchor } = selection;
-  const anchorToken = await storage.cursor(id, path, anchor);
+  const anchorToken = await storage.cursor(sid, path, anchor);
   if (anchorToken === null) return null;
-  const headToken = head === anchor ? anchorToken : await storage.cursor(id, path, head);
-  return headToken === null ? null : { id, field: path, anchor: anchorToken, head: headToken };
+  const headToken = head === anchor ? anchorToken : await storage.cursor(sid, path, head);
+  return headToken === null ? null : { sid, field: path, anchor: anchorToken, head: headToken };
 };
 
 /** The indices the tokens stand at now, or null once either place is gone. */
 const tokensToSelection = async (storage, tokens) => {
   checkStorage('tokensToSelection', storage);
   if (!tokens || typeof tokens.anchor !== 'string') {
-    throw new ArgumentError('tokensToSelection() takes { id, field, anchor, head }');
+    throw new ArgumentError('tokensToSelection() takes { sid, field, anchor, head }');
   }
   const head = tokens.head ?? tokens.anchor;
-  const places = await storage.positions(tokens.id, tokens.field, [tokens.anchor, head]);
+  const places = await storage.positions(tokens.sid, tokens.field, [tokens.anchor, head]);
   const anchorPlace = places[0];
   const headPlace = places[1];
   return anchorPlace === null || headPlace === null ? null : { anchor: anchorPlace.index, head: headPlace.index };
@@ -334,14 +334,14 @@ const tokensToSelection = async (storage, tokens) => {
 
 // Where `tokens` stand, asked for at once. A peer's state is the peer's word: a token this field cannot read fails them
 // all, and each pair is then asked for on its own — that peer's cursor left out, never every cursor of the room.
-const placesOf = async (storage, id, path, tokens) => {
+const placesOf = async (storage, sid, path, tokens) => {
   try {
-    return await storage.positions(id, path, tokens);
+    return await storage.positions(sid, path, tokens);
   } catch {
     const out = [];
     for (let i = 0; i < tokens.length; i += 2) {
       try {
-        const places = await storage.positions(id, path, [tokens[i], tokens[i + 1]]);
+        const places = await storage.positions(sid, path, [tokens[i], tokens[i + 1]]);
         out.push(places[0], places[1]);
       } catch {
         out.push(null, null);
@@ -351,21 +351,21 @@ const placesOf = async (storage, id, path, tokens) => {
   }
 };
 
-/** The cursors a presence room holds on `path` of `id` — each state's `key` (`cursor`) as tokens — resolved to indices now. */
-const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } = {}) => {
+/** The cursors a presence room holds on `path` of `sid` — each state's `key` (`cursor`) as tokens — resolved to indices now. */
+const presenceCursors = async (presence, storage, sid, path, { key = 'cursor' } = {}) => {
   if (!presence || typeof presence.states !== 'function') throw new ArgumentError('presenceCursors() takes a presence');
   const found = [];
   const tokens = [];
   for (const entry of presence.states()) {
     const cursor = entry[1]?.[key];
-    if (!cursor || cursor.id !== id || cursor.field !== path || typeof cursor.anchor !== 'string') continue;
+    if (!cursor || cursor.sid !== sid || cursor.field !== path || typeof cursor.anchor !== 'string') continue;
     if (cursor.head !== undefined && typeof cursor.head !== 'string') continue;
     found.push({ node: entry[0], state: entry[1] });
     tokens.push(cursor.anchor, cursor.head ?? cursor.anchor);
   }
   const out = [];
   if (found.length === 0) return out;
-  const places = await placesOf(storage, id, path, tokens);
+  const places = await placesOf(storage, sid, path, tokens);
   for (let i = 0; i < found.length; i++) {
     const anchor = places[2 * i];
     const head = places[2 * i + 1];
@@ -377,7 +377,7 @@ const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } =
 // The binding
 
 /**
- * Binds an editor, through `adapter`, to text field `path` of record `id`,
+ * Binds an editor, through `adapter`, to text field `path` of record `sid`,
  * over the text plugin's handle on it: the editor's edits are made at once
  * and logged a window later (`window`, the storage's `defer` by default) as
  * one transaction; every other writer's change reaches the editor as a
@@ -386,12 +386,12 @@ const presenceCursors = async (presence, storage, id, path, { key = 'cursor' } =
  * logged: what was not logged is dropped), `onError` a failure, `onStop`
  * the stop.
  */
-const createTextBinding = (storage, id, path, adapter, options = {}) => {
+const createTextBinding = (storage, sid, path, adapter, options = {}) => {
   if (!storage || typeof storage.openText !== 'function') {
     throw new ArgumentError('createTextBinding() takes a storage with the text plugin');
   }
-  if (typeof id !== 'string' || typeof path !== 'string') {
-    throw new ArgumentError('createTextBinding() takes an id and a field');
+  if (typeof sid !== 'string' || typeof path !== 'string') {
+    throw new ArgumentError('createTextBinding() takes a sid and a field');
   }
   if (
     !adapter ||
@@ -408,7 +408,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   let stopObserve = NOOP;
   const fail = (error) => {
     if (onError !== null) onError(error);
-    else storage.logger?.warn?.({ event: 'editor.binding', id, field: path, err: error });
+    else storage.logger?.warn?.({ event: 'editor.binding', sid, field: path, err: error });
   };
   // A failure in a row more: the editor read again from the handle, or the binding stopped.
   const broken = (error) => {
@@ -470,7 +470,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
     if (handle !== null) void handle.close().catch(NOOP);
     // The editor goes on taking what is typed in it, and nothing keeps it: said, where no one hears the stop.
     if (reason !== null && onStop === null) {
-      storage.logger?.warn?.({ event: 'editor.stopped', id, field: path, err: reason });
+      storage.logger?.warn?.({ event: 'editor.stopped', sid, field: path, err: reason });
     }
     if (onStop !== null) {
       try {
@@ -482,7 +482,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   };
   // A first load that fails stops the binding: nothing would ever be taken from the editor.
   const ready = (async () => {
-    const opened = await storage.openText(id, path, { source, window });
+    const opened = await storage.openText(sid, path, { source, window });
     if (isStopped) return void (await opened.close().catch(NOOP));
     handle = opened;
     stopObserve = handle.observe(heard);
@@ -505,7 +505,7 @@ const createTextBinding = (storage, id, path, adapter, options = {}) => {
   ready.catch(NOOP);
 
   return Object.freeze({
-    id,
+    sid,
     field: path,
     source,
     ready,
@@ -555,7 +555,7 @@ const isLoss = (unfit) => {
  * How an adapter says what its document leaves out of the field, which the editor's next edit sends to every peer:
  * `unfit` to `onUnfit` each time, or a warn `editor.unfit` once; `name` the adapter's.
  */
-const unfitReporter = (storage, id, path, name, onUnfit) => {
+const unfitReporter = (storage, sid, path, name, onUnfit) => {
   let hasWarned = false;
   return (unfit) => {
     if (!isLoss(unfit)) return;
@@ -567,7 +567,7 @@ const unfitReporter = (storage, id, path, name, onUnfit) => {
       }
     } else if (!hasWarned) {
       hasWarned = true;
-      storage.logger?.warn?.({ event: 'editor.unfit', id, field: path, ops: unfit.length });
+      storage.logger?.warn?.({ event: 'editor.unfit', sid, field: path, ops: unfit.length });
     }
   };
 };
@@ -600,12 +600,12 @@ const trailing = (run, report) => {
  * the room changes and on `show()`, and the editor's `selection()` — `{ anchor, head }` in the field's indices, or null
  * — published under `key` on `share()`, once every edit the binding (`binding()`, null before it is made) sent landed.
  */
-const followCursors = ({ presence, storage, id, path, key = 'cursor', binding, selection, draw, report }) => {
+const followCursors = ({ presence, storage, sid, path, key = 'cursor', binding, selection, draw, report }) => {
   let isStopped = false;
   let published = null;
   const show = trailing(async () => {
     if (isStopped) return;
-    const found = await presenceCursors(presence, storage, id, path, { key });
+    const found = await presenceCursors(presence, storage, sid, path, { key });
     if (isStopped) return;
     const others = [];
     for (const cursor of found) if (cursor.node !== presence.node) others.push(cursor);
@@ -617,7 +617,7 @@ const followCursors = ({ presence, storage, id, path, key = 'cursor', binding, s
     await text.flush();
     const range = isStopped ? null : selection();
     if (range === null) return;
-    const tokens = await selectionToTokens(storage, id, path, range);
+    const tokens = await selectionToTokens(storage, sid, path, range);
     const next = JSON.stringify(tokens);
     if (isStopped || tokens === null || next === published) return;
     await presence.set({ ...presence.local, [key]: tokens });
@@ -659,9 +659,9 @@ const undoSteps = (manager, binding, report) => {
 };
 
 /** How an adapter reports a failure of its own work (cursors, undo): to `onError`, or a warn `event` on the storage's logger. */
-const failureReporter = (storage, id, path) => (event, onError) => (error) => {
+const failureReporter = (storage, sid, path) => (event, onError) => (error) => {
   if (typeof onError === 'function') onError(error);
-  else storage.logger?.warn?.({ event, id, field: path, err: error });
+  else storage.logger?.warn?.({ event, sid, field: path, err: error });
 };
 
 class Fit {

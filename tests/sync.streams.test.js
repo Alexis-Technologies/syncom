@@ -414,7 +414,7 @@ describe('the word of a node that pushes', () => {
     await link.call('syncom/hello', { node: 'C', version: 1, scopes: ['blue'] });
     const blue = (seq) => {
       const data = { team: 'blue', n: seq };
-      return { origin: a.nodeId, seq, scope: 'blue', ts: Date.now() + seq, type: 'write', id: `b${seq}`, data };
+      return { origin: a.nodeId, seq, scope: 'blue', ts: Date.now() + seq, type: 'write', sid: `b${seq}`, data };
     };
     const answer = await link.call('syncom/push', { ops: packOps([blue(1), blue(2), blue(3)]) });
     assert.deepStrictEqual([answer.applied, answer.duplicates], [3, 0]);
@@ -522,7 +522,7 @@ describe('a joined state and a host that has it', () => {
     const red = ids.filter((id, i) => i % 2 === 0);
     const asA = red.map((id, i) => {
       const data = { n: i * 2, team: 'red' };
-      return { origin: get('A').nodeId, seq: i + 1, scope: 'red', ts: Date.now(), type: 'write', id, data };
+      return { origin: get('A').nodeId, seq: i + 1, scope: 'red', ts: Date.now(), type: 'write', sid: id, data };
     });
     assert.strictEqual((await get('X').applyRemote(asA)).applied, 3);
     await dial('B', 'X');
@@ -579,7 +579,7 @@ describe('the vector a peer is told', () => {
     const own = get('P').nodeId;
     assert.deepStrictEqual(Object.keys(heard.at(-1)).sort(), [`${own}@blue`, `${own}@red`], 'its own streams, whole');
     await get('P').applyRemote([
-      { origin: 'Z', seq: 1, ts: Date.now(), type: 'write', id: 'z1', scope: 'blue', data: { team: 'blue' } },
+      { origin: 'Z', seq: 1, ts: Date.now(), type: 'write', sid: 'z1', scope: 'blue', data: { team: 'blue' } },
     ]);
     await get('P').sync.enableNode('mem://A', false);
     await get('P').sync.enableNode('mem://A', true);
@@ -606,7 +606,7 @@ describe('a gap in a feed', () => {
     const engine = memoryEngine();
     const host = await createStorage(t2, 'H');
     const connect = () => new MemoryLink(host.sync.unit({ access: 'public' }));
-    const op = (seq) => ({ origin: 'Z', seq, ts: Date.now() + seq, type: 'write', id: `z${seq}`, data: { seq } });
+    const op = (seq) => ({ origin: 'Z', seq, ts: Date.now() + seq, type: 'write', sid: `z${seq}`, data: { seq } });
     const client = await createStorage(t2, 'C', { engine, sync: { connect } });
     client.sync.on('error', () => {});
     await client.sync.addNode({ url: 'mem://H' });
@@ -629,7 +629,7 @@ describe('a gap in a feed', () => {
     await get('H').insert({ n: 1 });
     await dial('C', 'H');
     // A host that lost part of its log, and says so in nothing it sends: ops of Z from the fifth on.
-    const op = (seq) => ({ origin: 'Z', seq, ts: Date.now() + seq, type: 'write', id: `z${seq}`, data: { seq } });
+    const op = (seq) => ({ origin: 'Z', seq, ts: Date.now() + seq, type: 'write', sid: `z${seq}`, data: { seq } });
     const feed = get('H').log;
     await feed.append([op(5)]);
     await get('H').insert({ n: 2 });
@@ -653,7 +653,7 @@ describe('a gap in a feed', () => {
     const errors = [];
     hub.sync.on('error', (error) => errors.push(error));
     const entry = (seq) => {
-      const op = { origin: 'Z', seq, ts: Date.now() + seq, type: 'write', id: `z${seq}`, data: { seq } };
+      const op = { origin: 'Z', seq, ts: Date.now() + seq, type: 'write', sid: `z${seq}`, data: { seq } };
       return JSON.stringify({ v: 1, node: 'other-hub', ops: packOps([op]) });
     };
     const topic = 'syncom';

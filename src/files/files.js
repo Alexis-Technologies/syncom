@@ -3,8 +3,8 @@
 // The files engine (`filesEngine(fsi)`, a root export): the engine contract of
 // src/engine.js over an fsi — "a directory and a file name" — which is what
 // every database was until the engines: a kv namespace is a directory under
-// the path and a key a file in it, a record is `data/<id>.json`, its pieces
-// `data/<id>~<n>.json`, a tag's copies `tags/<tag>/data/<id>.json` — every
+// the path and a key a file in it, a record is `data/<sid>.json`, its pieces
+// `data/<sid>~<n>.json`, a tag's copies `tags/<tag>/data/<sid>.json` — every
 // name laid down as a file of its own (`fileName` below: a capital marked); the op log keeps its journals and segments
 // under `log/` (src/files/journal.js). `createDatabase({ fsi })` opens through
 // this engine, so node:fs, OPFS, the IndexedDB file store, memory, `layered`
@@ -17,7 +17,7 @@ const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
 const { DIRS, tagDirs } = require('../layout.js');
 const { checkWriteSet } = require('../write-set.js');
-const { isRecordId } = require('../shape.js');
+const { isRecordSid } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { createJournalStore, isAbsent } = require('./journal.js');
 
@@ -38,7 +38,7 @@ const WRITES_AT_ONCE = 8;
 // seven as `^%` with two hex digits; where it held a capital, names a device or ends in a dot or a space, `^` follows
 // with the capitals' places as a bitmap in base 32 (digits and lowercase letters): `Abc` is `abc^1`, `con` is `con^`.
 // A plain name (lowercase, none of the above) is itself, so every file the core names reads as it always did, and
-// the bitmap keeps a record id's file within 155 characters (128 + 1 + 26) where a mark per capital would double it.
+// the bitmap keeps a record sid's file within 155 characters (128 + 1 + 26) where a mark per capital would double it.
 // Past ASCII a name is as given: a file system's folding of other scripts is its own.
 const BITMAP = '0123456789abcdefghijklmnopqrstuv';
 const ESCAPES = {
@@ -92,7 +92,7 @@ const nameOf = (file) => {
   return fileName(name) === file ? name : null;
 };
 
-// A piece (`<id>~<n>.json`, an id holds no `~`): its record's id laid down as a file name is, the rest as it is.
+// A piece (`<sid>~<n>.json`, a sid holds no `~`): its record's sid laid down as a file name is, the rest as it is.
 const pieceFile = (piece) => {
   const cut = piece.lastIndexOf('~');
   return cut === -1 ? fileName(piece) : `${fileName(piece.slice(0, cut))}${piece.slice(cut)}`;
@@ -104,7 +104,7 @@ const named = (value, what) => {
   return value;
 };
 
-const unreadable = (id, cause) => unreadableRecord(SyncomError, id, cause);
+const unreadable = (sid, cause) => unreadableRecord(SyncomError, sid, cause);
 
 // A directory under `path`, each name of the namespace laid down as a file name is: the path itself for the root.
 const dirOf = (path, ns) => {
@@ -167,7 +167,7 @@ const openDb = (fsi, path, capabilities, logger) => {
   // The op log's medium: the journals and segments under log/ (src/log.js owns the log).
   const log = createJournalStore(fsi, `${path}/log`, { logger });
   const copiesDir = (tag) => dirOf(path, `${TAGS}/${named(tag, 'tag')}/${DATA}`);
-  const recordFile = (id) => `${fileName(id)}${RECORD}`;
+  const recordFile = (sid) => `${fileName(sid)}${RECORD}`;
 
   // A namespace and a key become a directory and a file: checked first.
   const where = (ns, key) => {
@@ -196,61 +196,61 @@ const openDb = (fsi, path, capabilities, logger) => {
 
   const records = {
     /** The stored record — `{ data, meta, encrypted, timestamp, block, gen? }` — or null; a file that does not parse is ALX_ERR_INTEGRITY. */
-    async get(id) {
-      const text = await records.raw(id);
+    async get(sid) {
+      const text = await records.raw(sid);
       if (text === null) return null;
       let stored = null;
       try {
         stored = JSON.parse(text);
       } catch (cause) {
-        throw unreadable(id, cause);
+        throw unreadable(sid, cause);
       }
       // A file that parses to anything but an object is as unreadable as one that does not parse.
-      if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) throw unreadable(id, null);
+      if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) throw unreadable(sid, null);
       return stored;
     },
     /** The record's text as the medium holds it, or null. */
-    async raw(id) {
-      return readOrNull(fsi, data, recordFile(id));
+    async raw(sid) {
+      return readOrNull(fsi, data, recordFile(sid));
     },
-    has: (id) => fsi.exists(data, recordFile(id)),
-    async getMany(ids) {
+    has: (sid) => fsi.exists(data, recordFile(sid)),
+    async getMany(sids) {
       const found = new Map();
-      for (let i = 0; i < ids.length; i++) {
-        const stored = await records.get(ids[i]);
-        if (stored !== null) found.set(ids[i], stored);
+      for (let i = 0; i < sids.length; i++) {
+        const stored = await records.get(sids[i]);
+        if (stored !== null) found.set(sids[i], stored);
       }
       return found;
     },
-    /** Every record id the medium holds — tombstones included — in id order, after `after`, at most `limit`. */
-    async ids({ after = null, limit = Infinity } = {}) {
+    /** Every record sid the medium holds — tombstones included — in sid order, after `after`, at most `limit`. */
+    async sids({ after = null, limit = Infinity } = {}) {
       // The backend lists in its own order (a hash on ext4, `a-b.json` before
-      // `a.json` by name): every id first, sorted, then the page.
+      // `a.json` by name): every sid first, sorted, then the page.
       const names = await fsi.list(data);
       const all = [];
       for (let i = 0; i < names.length; i++) {
         const name = names[i];
         if (!name.endsWith(RECORD)) continue;
-        const id = nameOf(name.slice(0, -RECORD.length));
-        // A record's file, never one of its pieces (`<id>~<n>.json`).
-        if (id !== null && isRecordId(id)) all.push(id);
+        const sid = nameOf(name.slice(0, -RECORD.length));
+        // A record's file, never one of its pieces (`<sid>~<n>.json`).
+        if (sid !== null && isRecordSid(sid)) all.push(sid);
       }
       all.sort();
-      const ids = [];
-      for (let i = 0; i < all.length && ids.length < limit; i++) {
-        if (after === null || all[i] > after) ids.push(all[i]);
+      const sids = [];
+      for (let i = 0; i < all.length && sids.length < limit; i++) {
+        if (after === null || all[i] > after) sids.push(all[i]);
       }
-      return ids;
+      return sids;
     },
   };
 
   const pieces = {
-    /** A piece's text by the name the record's meta holds (`<id>~<n>.json`), or null. */
-    async get(id, name) {
+    /** A piece's text by the name the record's meta holds (`<sid>~<n>.json`), or null. */
+    async get(sid, name) {
       return readOrNull(fsi, data, pieceFile(named(name, 'piece')));
     },
     /** The pieces named, by name — the absent left out. */
-    async getMany(id, names) {
+    async getMany(sid, names) {
       const found = new Map();
       for (let i = 0; i < names.length; i++) {
         const text = await readOrNull(fsi, data, pieceFile(named(names[i], 'piece')));
@@ -259,7 +259,7 @@ const openDb = (fsi, path, capabilities, logger) => {
       return found;
     },
     /** A piece its record no longer names, removed — after the record's file (src/entries.js). */
-    remove: async (id, name) => fsi.remove(data, pieceFile(named(name, 'piece'))),
+    remove: async (sid, name) => fsi.remove(data, pieceFile(named(name, 'piece'))),
   };
 
   // Attachments' bytes by digest, as base64 text under blobs/: an fsi carries text. The digest is checked first —
@@ -285,23 +285,23 @@ const openDb = (fsi, path, capabilities, logger) => {
   };
 
   const copies = {
-    async get(tag, id) {
-      return readOrNull(fsi, copiesDir(tag), recordFile(id));
+    async get(tag, sid) {
+      return readOrNull(fsi, copiesDir(tag), recordFile(sid));
     },
-    has: async (tag, id) => fsi.exists(copiesDir(tag), recordFile(id)),
-    /** The ids a tag holds copies of, in id order. */
-    async ids(tag) {
+    has: async (tag, sid) => fsi.exists(copiesDir(tag), recordFile(sid)),
+    /** The sids a tag holds copies of, in sid order. */
+    async sids(tag) {
       const names = await fsi.list(copiesDir(tag));
-      const ids = [];
+      const sids = [];
       for (let i = 0; i < names.length; i++) {
-        const id = names[i].endsWith(RECORD) ? nameOf(names[i].slice(0, -RECORD.length)) : null;
-        if (id !== null) ids.push(id);
+        const sid = names[i].endsWith(RECORD) ? nameOf(names[i].slice(0, -RECORD.length)) : null;
+        if (sid !== null) sids.push(sid);
       }
-      ids.sort();
-      return ids;
+      sids.sort();
+      return sids;
     },
-    put: async (tag, id, text) => fsi.write(copiesDir(tag), recordFile(id), text),
-    remove: async (tag, id) => fsi.remove(copiesDir(tag), recordFile(id)),
+    put: async (tag, sid, text) => fsi.write(copiesDir(tag), recordFile(sid), text),
+    remove: async (tag, sid) => fsi.remove(copiesDir(tag), recordFile(sid)),
     /** Every copy of the tag removed. */
     drop: async (tag) => emptyDir(fsi, copiesDir(tag)),
   };
@@ -311,7 +311,7 @@ const openDb = (fsi, path, capabilities, logger) => {
   // record — the pieces it makes, its file, the pieces it drops — then the kv
   // removals. Not atomic: a file system has no transactions.
   const write = async (batch) => {
-    checkWriteSet(batch, isRecordId, 'filesEngine');
+    checkWriteSet(batch, isRecordSid, 'filesEngine');
     const puts = batch.kv?.put;
     if (puts !== undefined) {
       for (let i = 0; i < puts.length; i++) {
@@ -339,7 +339,11 @@ const openDb = (fsi, path, capabilities, logger) => {
         if (made !== undefined) {
           for (let k = 0; k < made.length; k++) await fsi.write(data, pieceFile(made[k][0]), made[k][1]);
         }
-        await fsi.write(data, recordFile(row.id), typeof row.text === 'string' ? row.text : JSON.stringify(row.stored));
+        await fsi.write(
+          data,
+          recordFile(row.sid),
+          typeof row.text === 'string' ? row.text : JSON.stringify(row.stored),
+        );
         const dropped = row.pieces?.remove;
         if (dropped !== undefined) {
           for (let k = 0; k < dropped.length; k++) await fsi.remove(data, pieceFile(dropped[k]));

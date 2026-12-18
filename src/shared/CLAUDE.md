@@ -40,7 +40,7 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   leader comes within `failover` ms, this instance's own where the election made it so meanwhile; past it,
   `ALX_ERR_LEADER_LOST` with the cause and `maybeApplied`. A follower's `transact(fn)` is RECORDED: `fn` runs here
   against a recorder (`TX_WRITERS` note the call and answer at once; `get`/`has` read this instance), the batch goes
-  as one `transact` call and runs in one transaction there — `insert` is refused on the recorder (its id would be the
+  as one `transact` call and runs in one transaction there — `insert` is refused on the recorder (its sid would be the
   leader's); an `update` carrying the core's CREATE (createState's first write — `Symbol.for('syncom.create')`, so
   nothing of the core is required) goes as `[name, args, { create: true }]`, the flag beside the args where a
   follower's own options never reach: a symbol crosses no wire, and losing it made a follower's first state write
@@ -48,10 +48,10 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   api. Three procedures stand beside the writers (`PROCEDURES` = `MUTATORS` + `transact` + them; `[CALL]` runs them
   here on the leader, forwards them else): `collection` (`[name, method, args]`, `method` one of `COLLECTION_WRITERS`
   — the list of src/collection.js, kept here so nothing of the core is bundled, the two held equal by
-  tests/shared.test.js; `insert`/`upsert`/`insertIfAbsent` answer the id, a bulk its verdicts with the errors
+  tests/shared.test.js; `insert`/`upsert`/`insertIfAbsent` answer the sid, a bulk its verdicts with the errors
   `describe`d), `local` (`[method, [key, value]]`, `set`/`delete` by the full key; `set(key, fn)` refused),
-  `fetchBlob` (`[digest, id, name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces, `{ length
-}` — the fetch's `size` — answered) and `attachment` (`[method, id, name, options]`, `method` one of
+  `fetchBlob` (`[digest, sid, name]` → `db.sync.fetchBlob`, the bytes landing in the shared store in pieces, `{ length
+}` — the fetch's `size` — answered) and `attachment` (`[method, sid, name, options]`, `method` one of
   `ATTACHMENT_CALLS` — `url`, `publish`, `unpublish` — → the leader's `db.attachments[method]`: a follower's database
   dials nobody, so a link is the leader's to get, and the mark of a public attachment is a write — and what is public
   is the LEADER's rule (`attachments({ isPublic })`): a rule of the call is a function, which crosses no channel, so

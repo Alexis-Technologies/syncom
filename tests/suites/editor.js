@@ -405,7 +405,7 @@ const runEditorTests = (assert, createStorage) => {
     const restyled = [{ retain: 2, attributes: { comment: null } }];
     const tell = E.unfitReporter(storage, 'r', 'body', 'quill');
     for (const unfit of [[], added, cut, restyled]) tell(unfit);
-    assert.deepStrictEqual(warned, [{ event: 'editor.unfit', id: 'r', field: 'body', ops: 2 }]);
+    assert.deepStrictEqual(warned, [{ event: 'editor.unfit', sid: 'r', field: 'body', ops: 2 }]);
     const heard = [];
     const told = E.unfitReporter(storage, 'r', 'body', 'quill', (unfit) => heard.push(unfit));
     for (const unfit of [[], added, cut, restyled]) told(unfit);
@@ -569,7 +569,7 @@ const runEditorTests = (assert, createStorage) => {
     await storage.updateText(id, 'body', 'hello world');
     const tokens = await E.selectionToTokens(storage, id, 'body', { anchor: 6, head: 11 });
     assert.deepStrictEqual(
-      [tokens.id, tokens.field, typeof tokens.anchor, typeof tokens.head],
+      [tokens.sid, tokens.field, typeof tokens.anchor, typeof tokens.head],
       [id, 'body', 'string', 'string'],
     );
     await storage.splice(id, 'body', 0, 0, 'well, ');
@@ -595,23 +595,23 @@ const runEditorTests = (assert, createStorage) => {
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['someone', 1, Date.now(), { cursor: { id, field: 'body', anchor: tokens.anchor } }]],
+      s: [['someone', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: tokens.anchor } }]],
     });
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['other', 1, Date.now(), { cursor: { id: 'x', field: 'body', anchor: tokens.anchor } }]],
+      s: [['other', 1, Date.now(), { cursor: { sid: 'x', field: 'body', anchor: tokens.anchor } }]],
     });
     // A peer whose token this field cannot read: its cursor alone is left out.
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['broken', 1, Date.now(), { cursor: { id, field: 'body', anchor: 'x' } }]],
+      s: [['broken', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: 'x' } }]],
     });
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['odd', 1, Date.now(), { cursor: { id, field: 'body', anchor: fresh.anchor, head: 7 } }]],
+      s: [['odd', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: fresh.anchor, head: 7 } }]],
     });
     const cursors = await E.presenceCursors(presence, storage, id, 'body');
     assert.deepStrictEqual(
@@ -620,7 +620,7 @@ const runEditorTests = (assert, createStorage) => {
       'this node’s caret; the other’s place is gone, the third is on another record, the broken tokens left out',
     );
     assert.strictEqual(cursors[0].state.name, 'ada');
-    await assert.rejects(() => E.tokensToSelection(storage, { id }), INVALID_ARGUMENT);
+    await assert.rejects(() => E.tokensToSelection(storage, { sid: id }), INVALID_ARGUMENT);
     await assert.rejects(() => E.selectionToTokens(storage, id, 'body', {}), INVALID_ARGUMENT);
     await assert.rejects(() => E.presenceCursors({}, storage, id, 'body'), INVALID_ARGUMENT);
   });
@@ -635,7 +635,7 @@ const runEditorTests = (assert, createStorage) => {
     for (let i = 0; i < 12; i++) at.push(await storage.cursor(id, 'body', i));
     const states = [];
     for (let i = 0; i < 50; i++) {
-      states.push([`peer${i}`, 1, Date.now(), { cursor: { id, field: 'body', anchor: at[i % 11] } }]);
+      states.push([`peer${i}`, 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: at[i % 11] } }]);
     }
     await presence.apply({ p: 1, scope: '*', s: states });
     let lookups = 0;
@@ -670,7 +670,7 @@ const runEditorTests = (assert, createStorage) => {
     const follow = E.followCursors({
       presence: slow,
       storage: counted,
-      id,
+      sid: id,
       path: 'body',
       binding: () => binding,
       selection: () => ({ anchor, head: anchor }),
@@ -689,7 +689,7 @@ const runEditorTests = (assert, createStorage) => {
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['bad', 1, Date.now(), { cursor: { id, field: 'body', anchor: 'x' } }]],
+      s: [['bad', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: 'x' } }]],
     });
     await waitUntil(() => drawn.length > 2);
     assert.strictEqual(drawn.at(-1), 50);
@@ -710,7 +710,7 @@ const runEditorTests = (assert, createStorage) => {
     await presence.apply({
       p: 1,
       scope: '*',
-      s: [['late', 1, Date.now(), { cursor: { id, field: 'body', anchor: at[1] } }]],
+      s: [['late', 1, Date.now(), { cursor: { sid: id, field: 'body', anchor: at[1] } }]],
     });
     await tick();
     assert.deepStrictEqual([drawn.length, presence.local.cursor.anchor], [before, at[4]]);
@@ -829,7 +829,7 @@ const runEditorTests = (assert, createStorage) => {
     report('editor.cursors')(new Error('two'));
     assert.deepStrictEqual(heard, ['one']);
     assert.deepStrictEqual(
-      warned.map(({ event, id, field, err }) => [event, id, field, err.message]),
+      warned.map(({ event, sid, field, err }) => [event, sid, field, err.message]),
       [['editor.cursors', 'r', 'body', 'two']],
     );
   });

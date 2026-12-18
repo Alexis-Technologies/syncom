@@ -686,9 +686,12 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
      * file whole (a journal a line per group it holds, never in place: the
      * copy goes under a new name, which a reopen reads first, and the old
      * journal is removed after it), and the evidence copies under corrupt/
-     * that name `id` removed whole — a purge outranks evidence.
+     * that name `sid` (or one of `sids`) removed whole — a purge outranks evidence.
      */
-    async scrub(seqs, { id, ids = id === null || id === undefined ? [] : [id], sealedTo: sealed, entriesBetween }) {
+    async scrub(
+      seqs,
+      { sid, sids = sid === null || sid === undefined ? [] : [sid], sealedTo: sealed, entriesBetween },
+    ) {
       const replacements = replacementsOf(seqs, entriesBetween);
       for (let i = 0; i < segments.length; i++) {
         const segment = segments[i];
@@ -698,7 +701,7 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
           // Handed the scrubbed entries alone: the segment's own, read back, with those swapped.
           const read = readSegment(await readOrNull(fsi, path, segment.name));
           if (read.entries === null) {
-            logger?.warn?.({ event: 'log.segment.unscrubbed', file: segment.name, id, reason: read.reason });
+            logger?.warn?.({ event: 'log.segment.unscrubbed', file: segment.name, sid, reason: read.reason });
             continue;
           }
           entries = [];
@@ -738,20 +741,20 @@ const createJournalStore = (fsi, path, { logger = null } = {}) => {
       } catch {
         kept = null;
       }
-      if (kept !== null && ids.length > 0) {
+      if (kept !== null && sids.length > 0) {
         const needles = [];
-        for (let i = 0; i < ids.length; i++) needles.push(`"${ids[i]}"`);
+        for (let i = 0; i < sids.length; i++) needles.push(`"${sids[i]}"`);
         for (let i = 0; i < kept.length; i++) {
           const name = kept[i];
           const text = await readOrNull(fsi, corruptPath, name);
           if (typeof text !== 'string') continue;
           let named = null;
           for (let k = 0; named === null && k < needles.length; k++) {
-            if (text.includes(needles[k])) named = ids[k];
+            if (text.includes(needles[k])) named = sids[k];
           }
           if (named === null) continue;
           await fsi.remove(corruptPath, name);
-          logger?.info?.({ event: 'log.corrupt.scrubbed', file: name, id: named });
+          logger?.info?.({ event: 'log.corrupt.scrubbed', file: name, sid: named });
         }
       }
     },

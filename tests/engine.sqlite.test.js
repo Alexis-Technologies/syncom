@@ -201,8 +201,8 @@ describe('SQLite engine', () => {
     const before = begun();
     await db.write({
       records: [
-        { id: 'a', stored: stored({ n: 1 }), pieces: { put: [['a~1.json', '{}']] } },
-        { id: 'b', stored: stored({ n: 2 }) },
+        { sid: 'a', stored: stored({ n: 1 }), pieces: { put: [['a~1.json', '{}']] } },
+        { sid: 'b', stored: stored({ n: 2 }) },
       ],
       kv: { put: [['blockchain', 'h.json', '{}', undefined]] },
       copies: { put: [['v1', 'a', '{}']] },
@@ -240,7 +240,7 @@ describe('SQLite engine', () => {
       () =>
         db.write({
           kv: { put: [['', 'new.json', '2', undefined]], remove: [['', 'kept.json']] },
-          records: [{ id: 'r', stored: stored({ n: 1 }), pieces: { put: [['r~1.json', '{}']] } }],
+          records: [{ sid: 'r', stored: stored({ n: 1 }), pieces: { put: [['r~1.json', '{}']] } }],
           copies: { put: [['v1', 'r', '{}']] },
         }),
       { message: /refused/ },
@@ -249,7 +249,7 @@ describe('SQLite engine', () => {
     assert.strictEqual(await db.pieces.get('r', 'r~1.json'), null, 'no piece');
     assert.strictEqual(await db.kv.get('', 'new.json'), null, 'no put');
     assert.strictEqual(await db.kv.get('', 'kept.json'), '1', 'no removal');
-    await db.write({ records: [{ id: 'r', stored: stored({ n: 2 }) }] });
+    await db.write({ records: [{ sid: 'r', stored: stored({ n: 2 }) }] });
     assert.deepStrictEqual((await db.records.get('r')).data, { n: 2 }, 'the next set lands');
     await engine.close();
   });
@@ -324,9 +324,9 @@ describe('SQLite engine', () => {
     };
     const engine = sqliteEngine({ driver });
     const db = await engine.open('/commit', { logger: null });
-    await assert.rejects(db.write({ records: [{ id: 'a', stored: stored({ a: 1 }) }] }), /SQLITE_FULL/);
+    await assert.rejects(db.write({ records: [{ sid: 'a', stored: stored({ a: 1 }) }] }), /SQLITE_FULL/);
     assert.strictEqual(await db.records.has('a'), false, 'rolled back whole');
-    await db.write({ records: [{ id: 'b', stored: stored({ b: 1 }) }] });
+    await db.write({ records: [{ sid: 'b', stored: stored({ b: 1 }) }] });
     assert.deepStrictEqual((await db.records.get('b')).data, { b: 1 }, 'the next set lands');
     assert.strictEqual(await db.records.has('a'), false);
     await db.close();
@@ -361,7 +361,7 @@ describe('SQLite engine', () => {
     const options = { path: 'cat', engine, logger: false, defer: 0, lock: false, chain: false, schema };
     const count = () => database.prepare("SELECT count(*) AS n FROM catalog WHERE p = 'cat'").get().n;
     const rowOf = (id) =>
-      JSON.parse(database.prepare("SELECT row FROM catalog WHERE p = 'cat' AND id = ?").get(id).row);
+      JSON.parse(database.prepare("SELECT row FROM catalog WHERE p = 'cat' AND sid = ?").get(id).row);
     const db = await createDatabase(options);
     const ids = [];
     for (let i = 0; i < 5; i++) ids.push(await db.insert({ $type: 'Note', kind: i % 2 ? 'a' : 'b' }));

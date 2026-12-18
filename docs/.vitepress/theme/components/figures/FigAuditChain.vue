@@ -2,9 +2,9 @@
 // The audit chain: every batch the node applies adds a block naming the previous block's hash and the hash
 // of each record's data, and each record file names its block. validate() walks the blocks back re-hashing
 // them; a record edited on disk no longer matches its block, so a read from the file throws INTEGRITY, and
-// repair(id) rebuilds it from the log.
+// repair(sid) rebuilds it from the log.
 // Depicts: src/chain/chain.js (a block `{ prev, timestamp, data }` filed under its hash, validate() walking
-// back to the genesis), src/database.js (#persistBatch: one block a batch; validate(id, data, block); #repair
+// back to the genesis), src/database.js (#persistBatch: one block a batch; validate(sid, data, block); #repair
 // from the first whole-record op), src/entries.js (a record file names its block and is checked on a cold
 // read, INTEGRITY), src/commit.js (a local write's block).
 import SyncFigure from './SyncFigure.vue';
@@ -15,7 +15,7 @@ const steps = [
   'validate() walks back from the tail: it re-hashes each block, checks it hashes to the name it is filed under, and follows prev down to the genesis.',
   'Someone edits task.json on disk: votes 3 becomes 9. No block changed, so validate() still answers true, but the record no longer matches its block.',
   'A read from the file hashes the task’s data and compares it with what block 7c41 recorded. They differ: the read rejects with INTEGRITY, not the edited data.',
-  'repair(id) replays the record from the log, from its first whole-record op, and writes it again with a block of its own.',
+  'repair(sid) replays the record from the log, from its first whole-record op, and writes it again with a block of its own.',
 ];
 
 const BLOCKS = [

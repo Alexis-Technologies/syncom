@@ -61,7 +61,7 @@ describe('Storage over an injected fsi', () => {
     await chain.addBlock({ n: 1 });
     assert.strictEqual(await chain.validate(), true);
     const log = await openLog('l', { fsi });
-    await log.append([{ origin: 'A', seq: 1, ts: 1, type: 'set', id: 'r', data: {} }]);
+    await log.append([{ origin: 'A', seq: 1, ts: 1, type: 'set', sid: 'r', data: {} }]);
     await log.close();
     assert.deepStrictEqual(await fsi.list('l/log/open'), [], 'a close seals the open files');
     assert.ok((await fsi.list('l/log')).some((name) => name.startsWith('seg-')));
@@ -198,7 +198,7 @@ describe('A backend that fails after the log append', () => {
     await storage.update(id, { n: 2 });
     assert.strictEqual(errors.length, 1);
     assert.strictEqual(errors[0].code, 'ALX_ERR_UNPERSISTED');
-    assert.deepStrictEqual(errors[0].ids, [id]);
+    assert.deepStrictEqual(errors[0].sids, [id]);
     assert.strictEqual(errors[0].cause.name, 'QuotaExceededError');
     // Held in the cache, past its size: reads see what the log says.
     control.failing = false;
@@ -223,11 +223,11 @@ describe('A backend that fails after the log append', () => {
     control.failing = true;
     const ops = [];
     for (let i = 1; i <= 50; i++) {
-      ops.push({ origin: 'peer', seq: i, ts: Date.now(), type: 'write', id: `r${i}`, data: { i } });
+      ops.push({ origin: 'peer', seq: i, ts: Date.now(), type: 'write', sid: `r${i}`, data: { i } });
     }
     await storage.applyRemote(ops);
     const [line] = lines.filter((entry) => entry.event === 'storage.unpersisted');
-    assert.deepStrictEqual([line.ids.length, line.count], [32, 50]);
+    assert.deepStrictEqual([line.sids.length, line.count], [32, 50]);
     control.failing = false;
     await storage.close();
   });
@@ -238,7 +238,7 @@ describe('A backend that fails after the log append', () => {
     const errors = [];
     storage.on('error', (error) => errors.push(error));
     control.failing = true;
-    const op = { origin: 'peer', seq: 1, ts: Date.now(), type: 'write', id: 'r1', data: { n: 1 } };
+    const op = { origin: 'peer', seq: 1, ts: Date.now(), type: 'write', sid: 'r1', data: { n: 1 } };
     const result = await storage.applyRemote([op]);
     assert.strictEqual(result.applied, 1);
     assert.strictEqual(errors[0].code, 'ALX_ERR_UNPERSISTED');
@@ -267,7 +267,7 @@ describe('A backend that fails after the log append', () => {
       (error) => {
         assert.ok(error instanceof syncom.SyncomError);
         assert.strictEqual(error.code, 'ALX_ERR_INTEGRITY');
-        assert.strictEqual(error.id, id);
+        assert.strictEqual(error.sid, id);
         assert.ok(error.cause instanceof SyntaxError);
         return true;
       },

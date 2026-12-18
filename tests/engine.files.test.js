@@ -43,7 +43,7 @@ describe('files engine over memory()', () => {
     await db.kv.put('', 'node.json', '{"id":"n"}');
     await db.kv.put('index', 'catalog.json', '{}');
     await db.write({
-      records: [{ id: 'r', text: '{"data":{}}', pieces: { put: [['r~1.json', '{}']] } }],
+      records: [{ sid: 'r', text: '{"data":{}}', pieces: { put: [['r~1.json', '{}']] } }],
       kv: { put: [['blockchain', 'h.json', '{}', undefined]] },
       copies: { put: [['v1', 'r', '{}']] },
     });
@@ -88,7 +88,7 @@ describe('files engine over layered([memory(), memory()])', () => {
 });
 
 // What the files engine alone must get right: a name is a file, so the order
-// is the ids' (not the backend's listing) and a name stays inside the directory.
+// is the sids' (not the backend's listing) and a name stays inside the directory.
 describe('files engine: names that become files', () => {
   const stored = (data) => ({
     data,
@@ -109,21 +109,21 @@ describe('files engine: names that become files', () => {
     const db = await filesEngine(fsi).open('/order', { logger: null });
     const ids = ['a', 'a-b', 'b', 'a.b', 'Z', 'z', 'a_1'];
     const rows = [];
-    for (const id of ids) rows.push({ id, stored: stored({ id }) });
+    for (const id of ids) rows.push({ sid: id, stored: stored({ id }) });
     await db.write({ records: rows });
     const sorted = ids.slice().sort();
-    assert.deepStrictEqual(await db.records.ids(), sorted);
+    assert.deepStrictEqual(await db.records.sids(), sorted);
     const paged = [];
     let after = null;
     for (;;) {
-      const page = await db.records.ids({ after, limit: 2 });
+      const page = await db.records.sids({ after, limit: 2 });
       if (page.length === 0) break;
       for (const id of page) paged.push(id);
       after = page[page.length - 1];
     }
-    assert.deepStrictEqual(paged, sorted, 'paging by the last id skips none');
+    assert.deepStrictEqual(paged, sorted, 'paging by the last sid skips none');
     for (const id of ids) await db.copies.put('v1', id, '{}');
-    assert.deepStrictEqual(await db.copies.ids('v1'), sorted);
+    assert.deepStrictEqual(await db.copies.sids('v1'), sorted);
     await db.close();
   });
 
@@ -154,7 +154,7 @@ describe('files engine: names that become files', () => {
     await assert.rejects(() => db.pieces.get('id', '../x'), INVALID_ARGUMENT);
     await assert.rejects(() => db.copies.get('../t', 'id'), INVALID_ARGUMENT);
     await assert.rejects(() => db.write({ kv: { put: [['', 'a/b', 'v', undefined]] } }), INVALID_ARGUMENT);
-    await assert.rejects(() => db.write({ records: [{ id: '../x', text: '{}' }] }), INVALID_ARGUMENT);
+    await assert.rejects(() => db.write({ records: [{ sid: '../x', text: '{}' }] }), INVALID_ARGUMENT);
     await assert.rejects(() => db.write({ copies: { put: [['..', 'r', '{}']] } }), INVALID_ARGUMENT);
     await db.kv.put('tags/v1/index', 'catalog.json', '{}');
     assert.strictEqual(await db.kv.get('tags/v1/index', 'catalog.json'), '{}', 'a namespace is a path of keys');
@@ -176,7 +176,7 @@ describe('files engine: a name is a file of its own on every file system', () =>
   const roundTrip = async (fsi, at) => {
     const db = await filesEngine(fsi).open(at, { logger: null });
     const rows = [];
-    for (const id of IDS) rows.push({ id, stored: stored({ id }) });
+    for (const id of IDS) rows.push({ sid: id, stored: stored({ id }) });
     await db.write({
       records: rows,
       kv: {
@@ -187,7 +187,7 @@ describe('files engine: a name is a file of its own on every file system', () =>
       },
     });
     for (const id of IDS) assert.deepStrictEqual((await db.records.get(id)).data, { id }, id);
-    assert.deepStrictEqual(await db.records.ids(), IDS.slice().sort());
+    assert.deepStrictEqual(await db.records.sids(), IDS.slice().sort());
     assert.strictEqual(await db.kv.get('tombstones', 'Abc'), 'upper');
     assert.strictEqual(await db.kv.get('tombstones', 'abc'), 'lower');
     await db.kv.put('local', 'Draft:One', '1');
@@ -204,7 +204,7 @@ describe('files engine: a name is a file of its own on every file system', () =>
     });
     assert.strictEqual(await db.copies.get('Tag1', 'Abc'), 'T');
     assert.strictEqual(await db.copies.get('tag1', 'Abc'), 't');
-    await db.write({ records: [{ id: 'Big', stored: stored({}), pieces: { put: [['Big~1.json', 'P']] } }] });
+    await db.write({ records: [{ sid: 'Big', stored: stored({}), pieces: { put: [['Big~1.json', 'P']] } }] });
     assert.strictEqual(await db.pieces.get('Big', 'Big~1.json'), 'P');
     assert.strictEqual(await db.pieces.get('big', 'big~1.json'), null);
     await db.close();
@@ -241,7 +241,7 @@ describe('files engine: a name is a file of its own on every file system', () =>
       await fsi.write('/plain/data', name, '{}');
     }
     await fsi.write('/plain/data', 'abc^1.json', '{}');
-    assert.deepStrictEqual(await db.records.ids(), ['Abc']);
+    assert.deepStrictEqual(await db.records.sids(), ['Abc']);
     await db.close();
   });
 });

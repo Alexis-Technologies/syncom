@@ -23,7 +23,7 @@
 // The served side trusts the port as it trusts the process, no further: a
 // call names a store and a method of the contract (src/engine.js) and
 // nothing else — not a `lock`, a files engine's `fsi`, an inherited
-// `valueOf` — every key, id, tag and path is checked before a store sees it
+// `valueOf` — every key, sid, tag and path is checked before a store sees it
 // (a key becomes a file name there, a value a filter), `remove(path)` takes
 // what this port opened or what `allow` lists, and an answer that does not
 // clone crosses as an error. A port that closes, a worker that exits, fails
@@ -35,7 +35,7 @@
 const { checkEngine, checkEngineDb, capabilitiesOf, isKvKey, isKvNamespace } = require('../engine.js');
 const { isDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { checkWriteSet } = require('../write-set.js');
-const { isRecordId } = require('../shape.js');
+const { isRecordSid } = require('../shape.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { packError, unpackError } = require('../wire-error.js');
 
@@ -60,8 +60,8 @@ const namespace = (value) => {
   if (!isKvNamespace(value)) throw refused(`${JSON.stringify(value)} is not a namespace`);
   return value;
 };
-const recordId = (value) => {
-  if (!isRecordId(value)) throw refused(`${JSON.stringify(value)} is not a record id`);
+const recordSid = (value) => {
+  if (!isRecordSid(value)) throw refused(`${JSON.stringify(value)} is not a record sid`);
   return value;
 };
 const integer = (value, what) => {
@@ -96,16 +96,16 @@ const kvValue = (ns, k, value) => {
   kvKey(ns, k);
   text(value, 'a value');
 };
-const oneId = (id) => {
-  recordId(id);
+const oneSid = (sid) => {
+  recordSid(sid);
 };
-const pieceName = (id, name) => {
-  recordId(id);
+const pieceName = (sid, name) => {
+  recordSid(sid);
   key(name, 'piece');
 };
-const copyKey = (tag, id) => {
+const copyKey = (tag, sid) => {
   key(tag, 'tag');
-  recordId(id);
+  recordSid(sid);
 };
 const tagName = (tag) => {
   key(tag, 'tag');
@@ -125,17 +125,17 @@ const CHECKS = Object.freeze({
     create: kvValue,
   }),
   records: Object.freeze({
-    get: oneId,
-    raw: oneId,
-    has: oneId,
-    getMany: (ids) => {
-      list(ids, 'ids');
-      for (let i = 0; i < ids.length; i++) recordId(ids[i]);
+    get: oneSid,
+    raw: oneSid,
+    has: oneSid,
+    getMany: (sids) => {
+      list(sids, 'sids');
+      for (let i = 0; i < sids.length; i++) recordSid(sids[i]);
     },
-    ids: (options) => {
+    sids: (options) => {
       if (options === undefined) return;
       plain(options, 'options');
-      if (options.after !== undefined && options.after !== null) recordId(options.after);
+      if (options.after !== undefined && options.after !== null) recordSid(options.after);
       if (options.limit !== undefined && !(typeof options.limit === 'number' && options.limit > 0)) {
         throw refused('limit is a positive number');
       }
@@ -143,8 +143,8 @@ const CHECKS = Object.freeze({
   }),
   pieces: Object.freeze({
     get: pieceName,
-    getMany: (id, names) => {
-      recordId(id);
+    getMany: (sid, names) => {
+      recordSid(sid);
       list(names, 'names');
       for (let i = 0; i < names.length; i++) key(names[i], 'piece');
     },
@@ -164,9 +164,9 @@ const CHECKS = Object.freeze({
   copies: Object.freeze({
     get: copyKey,
     has: copyKey,
-    ids: tagName,
-    put: (tag, id, copy) => {
-      copyKey(tag, id);
+    sids: tagName,
+    put: (tag, sid, copy) => {
+      copyKey(tag, sid);
       text(copy, 'a copy');
     },
     remove: copyKey,
@@ -405,7 +405,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
     const { store, method } = message;
     const args = list(message.args, 'args');
     if (args.length > ARGS_MAX) throw refused('too many arguments');
-    if (store === 'write') return void (await db.write(checkWriteSet(args[0], isRecordId, 'serveEngine()')));
+    if (store === 'write') return void (await db.write(checkWriteSet(args[0], isRecordSid, 'serveEngine()')));
     const checks = typeof store === 'string' && Object.hasOwn(CHECKS, store) ? CHECKS[store] : null;
     if (checks === null || typeof method !== 'string' || !Object.hasOwn(checks, method)) {
       throw refused(`no ${store}.${method}`);
@@ -608,19 +608,19 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       get: method('records', 'get'),
       raw: method('records', 'raw'),
       has: method('records', 'has'),
-      getMany: async (ids) => new Map(await value({ h: handle, store: 'records', method: 'getMany', args: [ids] })),
-      ids: method('records', 'ids'),
+      getMany: async (sids) => new Map(await value({ h: handle, store: 'records', method: 'getMany', args: [sids] })),
+      sids: method('records', 'sids'),
     };
     const pieces = {
       get: method('pieces', 'get'),
-      getMany: async (id, names) =>
-        new Map(await value({ h: handle, store: 'pieces', method: 'getMany', args: [id, names] })),
+      getMany: async (sid, names) =>
+        new Map(await value({ h: handle, store: 'pieces', method: 'getMany', args: [sid, names] })),
       remove: method('pieces', 'remove'),
     };
     const copies = {
       get: method('copies', 'get'),
       has: method('copies', 'has'),
-      ids: method('copies', 'ids'),
+      sids: method('copies', 'sids'),
       put: method('copies', 'put'),
       remove: method('copies', 'remove'),
       drop: method('copies', 'drop'),
@@ -679,13 +679,13 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       drop: (segment) => logCall('drop', [{ from: segment.from, to: segment.to }]),
       saveIndex: (index) => logCall('saveIndex', [index]),
       // The scrubbed entries as they are now, sent along: the served store swaps them into what it holds.
-      scrub(seqs, { id, ids, sealedTo, entriesBetween }) {
+      scrub(seqs, { sid, sids, sealedTo, entriesBetween }) {
         const entries = [];
         for (let i = 0; i < seqs.length; i++) {
           const held = entriesBetween(seqs[i], seqs[i]);
           if (held.length === 1) entries.push(held[0]);
         }
-        return logCall('scrub', [seqs, { id, ids, sealedTo }, entries]);
+        return logCall('scrub', [seqs, { sid, sids, sealedTo }, entries]);
       },
     };
     const db = {

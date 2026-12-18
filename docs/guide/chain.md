@@ -36,7 +36,7 @@ block that committed it:
 
 A record whose bytes no longer hash to what its block recorded rejects every read with `ALX_ERR_INTEGRITY`, and
 stays that way. Nothing repairs it behind your back, because a file that changed under the chain is evidence
-first. When you have looked, [`repair(id)`](./health#repair-a-record-that-fails-its-check) rebuilds the
+first. When you have looked, [`repair(sid)`](./health#repair-a-record-that-fails-its-check) rebuilds the
 record from the node's own log.
 
 The check costs one hash per record on a cold read; a record already in the cache is not checked again.

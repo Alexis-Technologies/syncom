@@ -5,8 +5,8 @@ description: A cookbook of Mango query operators on the task board, from equalit
 
 # Query examples
 
-Every query on this page runs against the same small board, and the comment after each one lists the ids
-it returns. A query without an `order()` returns its rows by id, which is the order shown. [Query](./query)
+Every query on this page runs against the same small board, and the comment after each one lists the sids
+it returns. A query without an `order()` returns its rows by sid, which is the order shown. [Query](./query)
 covers the cursor itself: sorting, paging and live queries.
 
 <<< @/examples/query-examples.mjs#data
@@ -24,8 +24,8 @@ text its string, a tree its array of nodes.
 
 ## Match one of several values
 
-`$in` matches any of the listed values and `$nin` none of them. The record id is a field like any other in
-a query, so `{ id: { $in: ids } }` selects records by id.
+`$in` matches any of the listed values and `$nin` none of them. The record's sid is a field like any other in
+a query, so `{ sid: { $in: sids } }` selects records by sid.
 
 <<< @/examples/query-examples.mjs#in
 
@@ -78,7 +78,7 @@ queries, in `order()` and in `projection()`.
 <<< @/examples/query-examples.mjs#dotted
 
 A dotted path in a query reads the record as it is shaped. A field written by path, such as
-`update(id, { 'assignee/name': 'ada' })`, reads as a nested object too, so the same `'assignee.name'` query
+`update(sid, { 'assignee/name': 'ada' })`, reads as a nested object too, so the same `'assignee.name'` query
 finds it ([Fields that merge](./fields#edit-part-of-an-object)).
 
 ## Combine conditions
@@ -109,6 +109,6 @@ exact rule is in the [API reference](../reference/api#the-query).
 
 The operators are the Mango ones you know, with the same names and meanings, and the selector is passed
 directly to `select()` instead of under `selector`. Comparisons between values of different kinds never
-match, a `RegExp` object is accepted under `$regex`, and a query can test the record id as `id`.
+match, a `RegExp` object is accepted under `$regex`, and a query can test the record's sid (RxDB's primary key) as `sid`.
 
 <FromRxdb page="rx-query-examples" :rows="['opComparison', 'opSet', 'opExistence', 'opArray', 'opRegex', 'opLogical', 'opMod', 'dottedPaths']" />

@@ -80,30 +80,30 @@ assert.equal(stranger.sync.peers()[0].lastError.code, 403);
 await stranger.close();
 
 const task = await server.Task.insert({ title: 'Review the release notes', done: false });
-await wait(async () => (await laptop.Task.get(task.id)) !== null);
-assert.equal((await laptop.Task.get(task.id)).title, 'Review the release notes');
+await wait(async () => (await laptop.Task.get(task.sid)) !== null);
+assert.equal((await laptop.Task.get(task.sid)).title, 'Review the release notes');
 
 // #region refused
 laptop.sync.on('error', (error) => {
-  if (error.code === 'ALX_ERR_WRITE_REFUSED') console.log(`${error.id}: the server kept it`);
+  if (error.code === 'ALX_ERR_WRITE_REFUSED') console.log(`${error.sid}: the server kept it`);
 });
-await laptop.Task.delete(task.id);
+await laptop.Task.delete(task.sid);
 // ...a moment later, once the server answered the push:
-// <id>: the server kept it
+// <sid>: the server kept it
 // #endregion refused
 const refused = await laptop.sync.toPromise('error');
 assert.equal(refused.code, 'ALX_ERR_WRITE_REFUSED');
-assert.equal(refused.id, task.id);
-await wait(async () => (await laptop.Task.get(task.id)) !== null);
-assert.equal((await laptop.Task.get(task.id)).title, 'Review the release notes');
-assert.equal((await server.Task.get(task.id)).title, 'Review the release notes');
+assert.equal(refused.sid, task.sid);
+await wait(async () => (await laptop.Task.get(task.sid)) !== null);
+assert.equal((await laptop.Task.get(task.sid)).title, 'Review the release notes');
+assert.equal((await server.Task.get(task.sid)).title, 'Review the release notes');
 assert.ok(refusals.some((event) => event.reason === 'rule' && event.node === laptop.nodeId));
 
 // An update passes the rule and lands on the server.
-await laptop.Task.update(task.id, { done: true });
+await laptop.Task.update(task.sid, { done: true });
 await laptop.sync.awaitInSync();
-await wait(async () => (await server.Task.get(task.id)).done === true);
-assert.equal((await server.Task.get(task.id)).done, true);
+await wait(async () => (await server.Task.get(task.sid)).done === true);
+assert.equal((await server.Task.get(task.sid)).done, true);
 
 await server.Task.insert({ title: 'Plan the sprint', done: false });
 

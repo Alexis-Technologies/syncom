@@ -61,7 +61,7 @@ describe('an engine encrypted at rest', () => {
     assert.ok(sealed(await plain.kv.get('index', 'catalog.json')), 'the catalog');
     assert.ok(sealed(await plain.records.raw(id)), 'the record');
     await assert.rejects(() => plain.records.get(id), { code: 'ALX_ERR_INTEGRITY' }, 'no record to the plain engine');
-    assert.deepStrictEqual(await plain.records.ids(), [id], 'the id in the clear');
+    assert.deepStrictEqual(await plain.records.sids(), [id], 'the sid in the clear');
     assert.ok(sealed(await plain.copies.get('v1', id)), 'the tag’s copy');
     const loaded = await plain.log.load();
     assert.ok(loaded.entries.length > 0);
@@ -146,10 +146,10 @@ describe('an engine encrypted at rest', () => {
     const b = await createDatabase({ ...base, path: 'tenant-b' });
     await b.insert({ owner: 'b' });
     await b.close();
-    // The record's ciphertext of tenant-a over the same id in tenant-b: bound to its database, it does not open there.
+    // The record's ciphertext of tenant-a over the same sid in tenant-b: bound to its database, it does not open there.
     const rawA = await inner.open('tenant-a');
     const rawB = await inner.open('tenant-b');
-    await rawB.write({ records: [{ id, text: await rawA.records.raw(id) }] });
+    await rawB.write({ records: [{ sid: id, text: await rawA.records.raw(id) }] });
     const wrappedB = await engine.open('tenant-b');
     await assert.rejects(wrappedB.records.get(id), { code: 'ALX_ERR_DECRYPT_FAILED' });
     const wrappedA = await engine.open('tenant-a');
@@ -200,7 +200,7 @@ describe('an engine encrypted at rest', () => {
     const inner = memoryEngine();
     const engine = atRest(inner, { key: KEY });
     const db = await engine.open('/p');
-    const stop = { records: [{ id: 'a', stored: stored({ n: 1 }) }], kv: { put: [['', 'x', 'y', undefined]] } };
+    const stop = { records: [{ sid: 'a', stored: stored({ n: 1 }) }], kv: { put: [['', 'x', 'y', undefined]] } };
     await db.write(stop);
     assert.deepStrictEqual((await db.records.get('a')).data, { n: 1 });
     assert.strictEqual(await db.kv.get('', 'x'), 'y');

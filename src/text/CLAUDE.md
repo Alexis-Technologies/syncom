@@ -70,13 +70,13 @@ attrs, isEmbed }` an entry of the block's `vals` (as a list element's
 - **While a handle is open, a run grows from one reading at a time.** A handle and the storage
   are writers of one origin, each over its own reading, and the engine takes an extension at an
   offset the run holds as a duplicate — dropped. So `resolveSplice` (src/text/kind.js `extendsRun`)
-  reserves a run's next offset in `core.editing.extents` — a map per field, under `extentKey(id,
+  reserves a run's next offset in `core.editing.extents` — a map per field, under `extentKey(sid,
 field)` — for every extension while a handle is open, and a writer whose reading is behind it
   anchors a run of its own after the run's last element (HANDLE-4); a field's map goes with the
   field's last handle, the last handle of all clears them, a rehearsal reserves nothing. A new
   local writer of a text resolves through `resolveSplice` with the storage's core, or loses
-  characters. A handle follows the record's turns through `core.editing.follow(id, listener)` —
-  ONE `transaction` listener of the storage's, by record id (src/database.js `#follow`) — never
+  characters. A handle follows the record's turns through `core.editing.follow(sid, listener)` —
+  ONE `transaction` listener of the storage's, by sid (src/database.js `#follow`) — never
   through `core.on`: a handle counts against no listener cap, and a turn reaches the handles of
   the records it touched alone (HANDLE-6).
 - **A piece is written again when one of its runs reads otherwise, and only then.** A block of

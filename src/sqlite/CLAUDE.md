@@ -6,8 +6,8 @@ The engine over SQLite, Node only. The engine contract and the rules of the core
 
 ```
 src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, database, driver, durable }): the engine over one SQLite database
-                          — kv (p, ns, key), records (p, id) as JSON text, pieces (p, id, name), copies (p, tag, id), log (p, seq) with
-                          the group's first seq, meta (p, key) for the log's index and segments and the catalog's head, catalog (p, id) a row
+                          — kv (p, ns, key), records (p, sid) as JSON text, pieces (p, sid, name), copies (p, tag, sid), log (p, seq) with
+                          the group's first seq, meta (p, key) for the log's index and segments and the catalog's head, catalog (p, sid) a row
                           per record, blobs (p, digest) a blob's head and blob_parts (p, id, n) its bytes; one transaction per write
                           set and per log group, a statement per listing, every statement through one lane — requires engine.js,
                           blobs/chunked.js, errors.js only
@@ -30,7 +30,7 @@ src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, databa
   the lane alone, no transaction (nothing of this connection runs between its statements). A log row that does not
   parse at open is counted `corrupt`, left out and said (`log.row.unreadable`, `health.lost`); a meta row that does
   not is none (`log.meta.unreadable`). The segments list in memory moves once the medium has it. `getMany` is one statement over
-  `json_each(ids)` (never a spread of the ids into parameters); `ids` a range over the primary key (`id > ?`, ids are
+  `json_each(sids)` (never a spread of the sids into parameters); `sids` a range over the primary key (`sid > ?`, sids are
   ASCII, so SQLite's byte order is JavaScript's); a listing of keys or copies is sorted here.
 - **The file is the engine's, the path a row's first key.** Every table starts with `p`, so one file serves many
   databases (a mesh in one process over `:memory:`) — on ONE lane: a hub with many databases on one connection

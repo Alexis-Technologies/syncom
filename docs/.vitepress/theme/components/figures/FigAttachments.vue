@@ -10,10 +10,10 @@
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [
-  'On the server, you put(id, ‘mockup.png’, bytes). The bytes go into the engine’s blobs store under their SHA-256: the same bytes are one blob, whoever names them.',
+  'On the server, you put(sid, ‘mockup.png’, bytes). The bytes go into the engine’s blobs store under their SHA-256: the same bytes are one blob, whoever names them.',
   'Then the record gets the register _attachments/mockup.png = { digest, type, length }: an ordinary field write, an op in the log.',
   'The op reaches the laptop and the phone. Both read the register, but neither holds the bytes: a phone syncing a thousand records downloads no photo.',
-  'You call get(id, ‘mockup.png’) on the phone. It lacks the bytes, so it asks the host it dials: syncom/blob with the digest, the record id and the name.',
+  'You call get(sid, ‘mockup.png’) on the phone. It lacks the bytes, so it asks the host it dials: syncom/blob with the digest, the record sid and the name.',
   'The server answers the bytes. The phone hashes them and keeps them only if the hash is the digest; a peer that answers other bytes is not believed.',
   'The laptop never read the attachment, so it holds no bytes. An attachment reaches a node when that node reads it, not before.',
 ];

@@ -25,6 +25,6 @@ expectType<unknown>(await query.execute({ query: { done: false }, order: ['-titl
 expectType<unknown>(await query.execute());
 checkArgs({ type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }, { id: 'a' });
 expectType<1000>(MAX_LIMIT);
-const changes: ToolChanges = { eventId: '1.5', changes: [{ id: 'a', deleted: false }], more: false };
+const changes: ToolChanges = { eventId: '1.5', changes: [{ sid: 'a', deleted: false }], more: false };
 expectType<string>(changes.eventId);
 expectType<boolean>(changes.more);

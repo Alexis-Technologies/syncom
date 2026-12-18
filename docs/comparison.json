@@ -414,7 +414,7 @@
         },
         "history": {
           "mark": "✅",
-          "text": "`history(id)` and `get(id, { at })` — by event id, stamp or version vector; exact within log retention, from the last reset",
+          "text": "`history(sid)` and `get(sid, { at })` — by event id, stamp or version vector; exact within log retention, from the last reset",
           "source": "src/versions/history.js; docs/guide/versions.md"
         },
         "hooks": {
@@ -454,12 +454,12 @@
         },
         "cursors": {
           "mark": "✅",
-          "text": "`cursor(id, key, index, { side })` / `index(id, key, cursor)` — an element and a side; survives edits",
+          "text": "`cursor(sid, key, index, { side })` / `index(sid, key, cursor)` — an element and a side; survives edits",
           "source": "src/text/sequence.js (cursorAt, indexOfCursor); docs/guide/lists.md#cursors"
         },
         "move": {
           "mark": "✅",
-          "text": "`move(id, key, from, to)`: a position register per element; a concurrent move lands once",
+          "text": "`move(sid, key, from, to)`: a position register per element; a concurrent move lands once",
           "source": "src/text/sequence.js (applyMove, pos registers); src/commit.js (resolveMove); docs/guide/lists.md#moving-and-assigning"
         },
         "trees": {

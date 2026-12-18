@@ -30,8 +30,8 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   served side is one engine for every port it answers.
 - **The served side trusts the port as it trusts the process, no further.** A call names a store and a method of the
   contract — the table in remote.js, `Object.hasOwn` — and nothing else: not a `lock`, a files engine's `fsi`, an
-  inherited `valueOf`. Every key, id, tag, piece's name and path is checked before a store sees it (`isKvKey`,
-  `isRecordId`, `checkWriteSet`: a key becomes a file name in the files engine, a value a filter in MongoDB), a path
+  inherited `valueOf`. Every key, sid, tag, piece's name and path is checked before a store sees it (`isKvKey`,
+  `isRecordSid`, `checkWriteSet`: a key becomes a file name in the files engine, a value a filter in MongoDB), a path
   may be opened only where `allow` lists it, and `remove(path)` takes what this port opened (or what `allow` lists).
   An answer that does not clone crosses as an error. A port that closes or a worker that exits fails every call
   waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), and the served side lets go of what

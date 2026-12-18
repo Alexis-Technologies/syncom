@@ -12,7 +12,7 @@
 const { Emitter, generateUUID, createLogger, taskScope, estimateStorage, persistStorage } = require('./utils.js');
 const { sha256, hashText } = require('./crypto/digest.js');
 const { OpLog, isAppliedHere } = require('./log.js');
-const { isWaiting, heldOver, heldIds, waitingOf } = require('./hold.js');
+const { isWaiting, heldOver, heldSids, waitingOf } = require('./hold.js');
 const { ProofStore } = require('./proofs.js');
 const { takenOf } = require('./word.js');
 const { EntryStore } = require('./entries.js');
@@ -27,7 +27,7 @@ const { snapshotPage, mergeBatch, adopt, readingOf } = require('./bootstrap.js')
 const { applyOp, isAlive, kindOf, kindsOf } = require('./ops.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
-const { project, namedId, idReason } = require('./schema/entity.js');
+const { project, namedSid, sidReason } = require('./schema/entity.js');
 const defaultFsi = require('./fsi.js');
 const { checkFsi } = require('./backend.js');
 const { checkEngine, checkEngineDb, kvNamespace } = require('./engine.js');
@@ -42,8 +42,8 @@ const { GLOBAL_SCOPE } = require('./scope.js');
 const { normalizeStorageOptions } = require('./options.js');
 const {
   isPlainObject,
-  isRecordId,
-  invalidId,
+  isRecordSid,
+  invalidSid,
   isStreamName,
   VALIDATED,
   MAX_ACTOR,
@@ -64,7 +64,7 @@ const { missing, HOME } = require('./plugin.js');
 const { SyncomError, isQuotaError, ArgumentError, DataError } = require('./errors.js');
 const { loadIdentity } = require('./identity.js');
 
-// The ids a `storage.unpersisted` line names; past them it says how many.
+// The sids a `storage.unpersisted` line names; past them it says how many.
 const UNPERSISTED_NAMED = 32;
 
 // What a storage without the schema plugin runs with: no entities, version 1.
@@ -142,7 +142,7 @@ class Database extends Emitter {
   #chain = null;
   #schemaHook = null;
   #cursor = null;
-  // A Mango query as a predicate over `{ id, ...record }` — the query plugin's (`ifMatch`).
+  // A Mango query as a predicate over `{ sid, ...record }` — the query plugin's (`ifMatch`).
   #matches = null;
   // The `[SOURCE]` seam, built once at the first access and frozen: its members read the database's state as it is.
   #source = null;
@@ -217,7 +217,7 @@ class Database extends Emitter {
   #proofs = null;
   #held = null;
   #actor;
-  #getId;
+  #getSid;
   #logger;
   #otel;
   #lockWaitMs = 0;
@@ -240,19 +240,19 @@ class Database extends Emitter {
   // Local writes whose record files wait (`createDatabase({ defer })`, src/defer.js).
   #defer = 0;
   #window = null;
-  // Local writes appended but not yet on disk: id → the entries the record's
+  // Local writes appended but not yet on disk: sid → the entries the record's
   // in-flight ops leave it as, oldest first, each with its log position —
   // what the write paths build on while the disk is waited for outside the
   // queue. The landings — the disk, the file, the hooks, the listeners —
   // run one after another, in log order.
   #inflight = new Map();
   #inflightCount = 0;
-  // The unique keys the records in flight hold — `entity\0fields\0key` → the ids, and per record its pairs — kept
+  // The unique keys the records in flight hold — `entity\0fields\0key` → the sids, and per record its pairs — kept
   // as a record takes off and settles, so `#conflicts` checks an op against them at once: a scan of every record in
   // flight per op was N² views while a batch of N landed behind another (two batches of 4 000 rows, 7 s).
   #inflightKeys = new Map();
   #inflightPairs = new Map();
-  // The ids in flight whose view the lens has not composed yet: checked by hand.
+  // The sids in flight whose view the lens has not composed yet: checked by hand.
   #inflightUnkeyed = new Set();
   #landings = Promise.resolve();
   // Landing steps queued and not yet done: while there is one, a write
@@ -261,7 +261,7 @@ class Database extends Emitter {
   // The editors' handles open on this storage (src/text/handle.js): flushed
   // before a flush(), a tag() and a close() — what they hold is not logged yet.
   #edits = new Set();
-  // What the handles follow the `transaction` event with, by record id, under
+  // What the handles follow the `transaction` event with, by record sid, under
   // ONE listener of the storage's (as src/observe.js does for observe()): a
   // handle never counts against maxListeners, and a turn reaches the handles
   // of the records it touched alone.
@@ -289,10 +289,10 @@ class Database extends Emitter {
   #queue = Promise.resolve();
   #isClosed = false;
 
-  // The default id generator, exposed so it stays reachable and stubbable.
+  // The default sid generator, exposed so it stays reachable and stubbable.
   // `generateUUID` never touches `this`, so the reference is safe to store
-  // unbound in `#getId`.
-  static generateId() {
+  // unbound in `#getSid`.
+  static generateSid() {
     return generateUUID();
   }
 
@@ -309,7 +309,7 @@ class Database extends Emitter {
     this.#cacheMax = settings.cacheMax;
     this.#verify = settings.verify;
     this.#flushEvery = settings.flushEvery;
-    this.#getId = settings.getId ?? Database.generateId;
+    this.#getSid = settings.getSid ?? Database.generateSid;
     this.#actor = settings.actor;
     this.#encrypted = settings.encrypted;
     this.#scopeOf = settings.scope ?? (() => GLOBAL_SCOPE);
@@ -322,7 +322,7 @@ class Database extends Emitter {
     this.#limits = { pendingMax: settings.pendingMax, plugins: settings.plugins };
     this.#defer = settings.defer;
     this.#window = new DeferredWindow(settings.defer, {
-      hold: (id, entry) => this.#entries.hold(id, entry),
+      hold: (sid, entry) => this.#entries.hold(sid, entry),
       landing: (task) => this.#landing(task),
       land: (touched, from, to) => this.#land(touched, from, to),
       applied: (position) => this.#log.applied(position),
@@ -334,9 +334,9 @@ class Database extends Emitter {
     // entry and follows the record; one it dropped is collected, and its
     // slot here with it.
     this.#records = new Map();
-    this.#reaper = new FinalizationRegistry((id) => {
-      const ref = this.#records.get(id);
-      if (ref !== undefined && ref.deref() === undefined) this.#records.delete(id);
+    this.#reaper = new FinalizationRegistry((sid) => {
+      const ref = this.#records.get(sid);
+      if (ref !== undefined && ref.deref() === undefined) this.#records.delete(sid);
     });
     this.#logger = withFields(createLogger(options.logger), this.#logFields);
     this.#otel = DISABLED;
@@ -431,7 +431,7 @@ class Database extends Emitter {
   }
 
   // The schema is the plugin's to read (`createDatabase({ schema, validator })` into
-  // the entity definitions the write path consults: validators, id fields,
+  // the entity definitions the write path consults: validators, sid fields,
   // indexes) and the core's to apply; without the plugin a schema or a
   // validator given is refused here, naming it, and records are untyped.
   #defineSchema(options, search) {
@@ -656,11 +656,11 @@ class Database extends Emitter {
       max: this.#cacheMax,
       logger: this.#logger,
       catalog: this.#catalog,
-      pinned: (id) => this.#live(id) !== undefined,
-      verify: this.#verify && this.#chain !== null ? (id, data, block) => this.validate(id, data, block) : null,
+      pinned: (sid) => this.#live(sid) !== undefined,
+      verify: this.#verify && this.#chain !== null ? (sid, data, block) => this.validate(sid, data, block) : null,
       decrypt: (data) => this.#unseal(data),
-      view: (id, entry) => this.#view(id, entry),
-      before: this.#tags === null ? null : (id, file) => this.#tags.copyBefore(id, file),
+      view: (sid, entry) => this.#view(sid, entry),
+      before: this.#tags === null ? null : (sid, file) => this.#tags.copyBefore(sid, file),
       plugins: this.#plugins,
       measure: (ms, ok) => this.#engineWrote(ms, ok),
     });
@@ -711,7 +711,7 @@ class Database extends Emitter {
       log: this.#log.length,
       inflight: this.#inflightCount,
       deferred: this.#window.size,
-      held: this.#entries.heldIds().size,
+      held: this.#entries.heldSids().size,
       waiting: waitingOf(this.#core)?.ops ?? 0,
     }));
   }
@@ -743,11 +743,11 @@ class Database extends Emitter {
       editing: Object.freeze({
         handles: this.#edits,
         // A handle's listener of the record's turns (the `transaction` event); answers what takes it off.
-        follow: (id, listener) => this.#follow(id, listener),
+        follow: (sid, listener) => this.#follow(sid, listener),
         // While a handle is open: the next offset of each run of this node's
         // a writer extended, reserved per field (src/text/kind.js extendsRun).
         extents: this.#extents,
-        makeOp: (type, id, payload, current, who) => prepareOp(this.#core, type, id, payload, current, who, null),
+        makeOp: (type, sid, payload, current, who) => prepareOp(this.#core, type, sid, payload, current, who, null),
         applyLocal: (op, current) => applyLocal(this.#core, op, current),
         applyTo: (entry, op) => applyOp(entry, op, this.#limits),
       }),
@@ -775,12 +775,12 @@ class Database extends Emitter {
       limits: this.#limits,
       plugins: this.#plugins,
       defer: this.#defer,
-      deferred: (id, entry, position) => this.#window.write(id, entry, position),
+      deferred: (sid, entry, position) => this.#window.write(sid, entry, position),
       // The record as the write paths see it: its newest in-flight entry,
       // else the cache or the file; an op issued, its landing settled.
-      current: (id) => this.#current(id),
-      inflight: (id, entry, position) => this.#takeOff(id, entry, position),
-      settled: (id, position) => this.#settle(id, position),
+      current: (sid) => this.#current(sid),
+      inflight: (sid, entry, position) => this.#takeOff(sid, entry, position),
+      settled: (sid, position) => this.#settle(sid, position),
       landing: (step) => this.#landing(step),
       drain: () => this.#drained(),
       // A stream's last seq in the log, the fingerprint the log holds at a
@@ -803,23 +803,23 @@ class Database extends Emitter {
       pipelined: () => this.#queued > 1,
       verify: this.#identity === null ? null : (op, mode) => this.#identity.verify(op, mode),
       hook: (name, ...args) => this.#hook(name, ...args),
-      view: (id, entry) => this.#view(id, entry),
-      scopeOf: (id, data) => this.#scope(id, data),
+      view: (sid, entry) => this.#view(sid, entry),
+      scopeOf: (sid, data) => this.#scope(sid, data),
       // Whether a scope function was given: without one every record is in
       // the global scope, and no write path composes a record to ask.
       scoped: this.#settings.scope !== null,
       actorOf: (given) => this.#actorOf(given),
-      observe: (stamp, id) => this.#observeHeld(stamp, id),
+      observe: (stamp, sid) => this.#observeHeld(stamp, sid),
       definitionOf: (data) => this.#definitionOf(data),
-      // The fields a record's composite id is derived from (its entity's `id.fields`), or null: immutable.
-      idFields: (data) => this.#definitionOf(data)?.id?.fields ?? null,
-      conflicts: (id, entry) => this.#conflicts(id, entry),
+      // The fields a record's composite sid is derived from (its entity's `sid.fields`), or null: immutable.
+      sidFields: (data) => this.#definitionOf(data)?.sid?.fields ?? null,
+      conflicts: (sid, entry) => this.#conflicts(sid, entry),
       invalid: (op, entry) => this.#invalid(op, entry),
       persist: (touched, from, to) => this.#landing(() => this.#land(touched, from, to)),
       unpersisted: (touched, error) => this.#unpersisted(touched, error),
       // The catalog saved off the queue (one save in flight at a time).
       saveCatalog: () => this.#flushCatalog(),
-      refresh: (id, data, delta, source, entry) => this.#emitUpdate(id, data, delta, source, entry),
+      refresh: (sid, data, delta, source, entry) => this.#emitUpdate(sid, data, delta, source, entry),
       // For the API modules (src/fields.js, src/versions/api.js), which stand
       // outside the queue: the hooks (their read hooks run outside it), the
       // tags, the entities, a task run in the queue, a local op committed
@@ -830,10 +830,10 @@ class Database extends Emitter {
       tags: this.#tags,
       entities: this.#entities,
       run: (task) => this.#run(task),
-      commit: (type, id, payload, options) => this[COMMIT](type, id, payload, options),
+      commit: (type, sid, payload, options) => this[COMMIT](type, sid, payload, options),
       // The same commit for a method that answers nothing: resolves once the
       // write is announced, to undefined.
-      write: (type, id, payload, options) => this.#write(type, id, payload, options),
+      write: (type, sid, payload, options) => this.#write(type, sid, payload, options),
       // A write made at once (src/commit.js commitAtOnce): the landings that
       // come after it wait for its group, which lands it.
       landed: (done) => {
@@ -841,17 +841,17 @@ class Database extends Emitter {
       },
       // The same write from INSIDE a task of the queue (`core.run`), where
       // `commit` would wait for itself; and whether an entry is live.
-      commitNow: (type, id, payload, options) => commit(this.#core, type, id, payload, options),
+      commitNow: (type, sid, payload, options) => commit(this.#core, type, sid, payload, options),
       cursor: (source, entity, query) => this[CURSOR](entity, query, { source }),
       alive: isAlive,
       // A field's kind in an entry, under this storage's registry (src/ops.js kindOf).
       kindOf: (entry, field) => kindOf(entry, field, this.#plugins),
-      forget: (id) => this.#records.delete(id),
+      forget: (sid) => this.#records.delete(sid),
       flushDeferred: () => this.#flushDeferred(),
-      // A purge reaches the log and the tags alike; the ids of a batch together, every file holding them rewritten once.
-      scrub: async (ids) => {
-        await this.#log.scrub(ids);
-        if (this.#tags !== null) await this.#tags.scrub(ids);
+      // A purge reaches the log and the tags alike; the sids of a batch together, every file holding them rewritten once.
+      scrub: async (sids) => {
+        await this.#log.scrub(sids);
+        if (this.#tags !== null) await this.#tags.scrub(sids);
       },
     });
   }
@@ -868,25 +868,25 @@ class Database extends Emitter {
       const reason = saved === null ? 'no catalog' : 'stamp not resumable';
       this.#logger.debug({ event: 'catalog.rebuild', reason });
       const rebuild = async () => {
-        // A page of ids and ONE read of the page's records, not a read a record.
+        // A page of sids and ONE read of the page's records, not a read a record.
         let count = 0;
         const page = 500;
         let after = null;
         for (;;) {
-          const ids = await this.#db.records.ids({ after, limit: page });
-          if (ids.length === 0) break;
-          const found = await this.#db.records.getMany(ids);
-          for (let i = 0; i < ids.length; i++) {
-            await this.#entries.index(ids[i], found.get(ids[i]) ?? null);
+          const sids = await this.#db.records.sids({ after, limit: page });
+          if (sids.length === 0) break;
+          const found = await this.#db.records.getMany(sids);
+          for (let i = 0; i < sids.length; i++) {
+            await this.#entries.index(sids[i], found.get(sids[i]) ?? null);
             count++;
           }
-          if (ids.length < page) break;
-          after = ids[ids.length - 1];
+          if (sids.length < page) break;
+          after = sids[sids.length - 1];
         }
-        // The folded tombstones — the ids the `tombstones` namespace listed at open — that no record file
-        // answered for: indexed from the namespace. An id with a file AND an entry (a fold torn between its two
+        // The folded tombstones — the sids the `tombstones` namespace listed at open — that no record file
+        // answered for: indexed from the namespace. A sid with a file AND an entry (a fold torn between its two
         // halves on files) keeps the file; the entry is taken away.
-        const folded = this.#entries.foldedIds();
+        const folded = this.#entries.foldedSids();
         const orphans = [];
         for (let i = 0; i < folded.length; i++) {
           if (this.#catalog.row(folded[i]) !== null) {
@@ -907,9 +907,9 @@ class Database extends Emitter {
     }
     const touched = new Set();
     for (const { op } of tail) {
-      if (typeof op.id === 'string') touched.add(op.id);
+      if (typeof op.sid === 'string') touched.add(op.sid);
     }
-    for (const id of touched) await this.#entries.index(id);
+    for (const sid of touched) await this.#entries.index(sid);
     if (touched.size > 0 && !this.#isReadOnly) await this.#catalog.save(this.#log.lastEventId);
   }
 
@@ -1013,37 +1013,37 @@ class Database extends Emitter {
     if (!this.#isHearing) return void this.#heardEarly.push(message);
     if (message.error !== undefined) return void this.#followLost(message.error);
     if (!Array.isArray(message.records)) return;
-    const ids = message.records;
-    this.#followStats.heard += ids.length;
-    this.#heard = this.#heard.then(() => this.#rereadHeard(ids));
+    const sids = message.records;
+    this.#followStats.heard += sids.length;
+    this.#heard = this.#heard.then(() => this.#rereadHeard(sids));
   }
 
   // The records heard, read in one call; one by one where the engine cannot (a record gone reads as null).
-  async #rereadHeard(ids) {
+  async #rereadHeard(sids) {
     let found = null;
     try {
-      found = await this.#db.records.getMany(ids);
+      found = await this.#db.records.getMany(sids);
     } catch (error) {
-      this.#logger.warn({ event: 'follow.failed', id: null, err: error });
+      this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
     }
-    for (let i = 0; i < ids.length; i++) {
+    for (let i = 0; i < sids.length; i++) {
       if (this.#isClosed) return;
-      await this.#reread(ids[i], found === null ? undefined : (found.get(ids[i]) ?? null));
+      await this.#reread(sids[i], found === null ? undefined : (found.get(sids[i]) ?? null));
     }
   }
 
   // One record as the engine holds it now: the cache dropped, the row made
   // again (a record gone loses it), a live Document refreshed.
-  async #reread(id, stored = undefined) {
+  async #reread(sid, stored = undefined) {
     try {
-      this.#entries.forget(id);
-      await this.#entries.index(id, stored);
-      const entry = this.#entries.peek(id) ?? null;
+      this.#entries.forget(sid);
+      await this.#entries.index(sid, stored);
+      const entry = this.#entries.peek(sid) ?? null;
       const isLiveRecord = entry !== null && isAlive(entry);
-      this.#emitUpdate(id, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
+      this.#emitUpdate(sid, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
     } catch (error) {
       this.#followStats.failed++;
-      this.#logger.warn({ event: 'follow.failed', id, err: error });
+      this.#logger.warn({ event: 'follow.failed', sid, err: error });
     }
   }
 
@@ -1072,7 +1072,7 @@ class Database extends Emitter {
     this.#heard = this.#heard.then(() => this.#catchUp());
   }
 
-  // Every record read again, a page of ids at a time — the loop a catalog
+  // Every record read again, a page of sids at a time — the loop a catalog
   // rebuild runs — and the row of every record gone meanwhile taken.
   async #catchUp() {
     const page = 500;
@@ -1080,22 +1080,22 @@ class Database extends Emitter {
     let after = null;
     for (;;) {
       if (this.#isClosed) return;
-      let ids = null;
+      let sids = null;
       let found = null;
       try {
-        ids = await this.#db.records.ids({ after, limit: page });
-        found = await this.#db.records.getMany(ids);
+        sids = await this.#db.records.sids({ after, limit: page });
+        found = await this.#db.records.getMany(sids);
       } catch (error) {
-        return void this.#logger.warn({ event: 'follow.failed', id: null, err: error });
+        return void this.#logger.warn({ event: 'follow.failed', sid: null, err: error });
       }
-      for (let i = 0; i < ids.length; i++) {
-        seen.add(ids[i]);
-        await this.#reread(ids[i], found.get(ids[i]) ?? null);
+      for (let i = 0; i < sids.length; i++) {
+        seen.add(sids[i]);
+        await this.#reread(sids[i], found.get(sids[i]) ?? null);
       }
-      if (ids.length < page) break;
-      after = ids[ids.length - 1];
+      if (sids.length < page) break;
+      after = sids[sids.length - 1];
     }
-    // The catalog's ids are shared: taken before any row goes.
+    // The catalog's sids are shared: taken before any row goes.
     const held = this.#catalog.all();
     const gone = [];
     for (let i = 0; i < held.length; i++) {
@@ -1105,12 +1105,12 @@ class Database extends Emitter {
     this.#followStats.caughtUp++;
   }
 
-  // The Record the application holds for `id`, if it still does.
-  #live(id) {
-    const ref = this.#records.get(id);
+  // The Record the application holds for `sid`, if it still does.
+  #live(sid) {
+    const ref = this.#records.get(sid);
     if (ref === undefined) return undefined;
     const record = ref.deref();
-    if (record === undefined) this.#records.delete(id);
+    if (record === undefined) this.#records.delete(sid);
     return record;
   }
 
@@ -1165,16 +1165,16 @@ class Database extends Emitter {
   // per cached entry. Replication (`snapshot`, `applyOp`) reads the raw data.
   // A value at once — a promise only where a lens runs (a record of an older
   // version): every caller awaits it or hands it on from an async function.
-  #view(id, entry) {
+  #view(sid, entry) {
     // The paths composed into nested objects, once per cached entry (the
     // data itself when it holds none); the lens over that.
     const composed = (entry.composed ??= compose(entry, this.#plugins));
     if (this.#lens === null || (entry.meta.v ?? 1) >= this.#version) return composed;
-    return entry.view ?? this.#lensed(id, entry, composed);
+    return entry.view ?? this.#lensed(sid, entry, composed);
   }
 
-  async #lensed(id, entry, composed) {
-    return (entry.view ??= await this.#lens(id, composed, entry.meta.v ?? 1));
+  async #lensed(sid, entry, composed) {
+    return (entry.view ??= await this.#lens(sid, composed, entry.meta.v ?? 1));
   }
 
   /** Rewrites every record of an older version as this one, through the lens — the schema plugin's (src/schema/api.js). */
@@ -1182,13 +1182,13 @@ class Database extends Emitter {
     return this.#api('migrate')(this.#core, options);
   }
 
-  // Which node this directory is (src/identity.js: the signing key, node.json, or getId).
+  // Which node this directory is (src/identity.js: the signing key, node.json, or getSid).
   async #loadIdentity() {
     this.#nodeId = await loadIdentity({
       store: kvNamespace(this.#db.kv, ''),
       keyId: this.#identity?.id ?? null,
       kinds: this.kinds,
-      getId: this.#getId,
+      getSid: this.#getSid,
       logger: this.#logger,
     });
   }
@@ -1237,7 +1237,7 @@ class Database extends Emitter {
   }
 
   // Log entries re-applied to the records they name, in order: the entries
-  // touched, keyed by id, each carrying the seq that last changed it. A
+  // touched, keyed by sid, each carrying the seq that last changed it. A
   // record that fails its integrity check is left as it is — the next read
   // reports it, which is where the caller expects to hear about it.
   async #fold(entries) {
@@ -1246,14 +1246,14 @@ class Database extends Emitter {
       this.#clock.observe(op.ts);
       let current = null;
       try {
-        current = touched.get(op.id) ?? (await this.#entries.load(op.id));
+        current = touched.get(op.sid) ?? (await this.#entries.load(op.sid));
       } catch (error) {
-        this.#logger.warn({ event: 'replay.skipped', id: op.id, err: error });
+        this.#logger.warn({ event: 'replay.skipped', sid: op.sid, err: error });
         continue;
       }
       if (current?.encrypted) continue;
       const { entry, changed } = applyOp(current, op, this.#limits);
-      if (changed) touched.set(op.id, { ...entry, seq });
+      if (changed) touched.set(op.sid, { ...entry, seq });
     }
     return touched;
   }
@@ -1332,9 +1332,9 @@ class Database extends Emitter {
       // The records of the type the catalog holds, indexed under the definition: pages of 500, each read in one
       // call of the engine, inside the queue behind the landings — a record in flight lands first, so no stale row
       // is laid over it; the queue is free between the pages.
-      const ids = this.#catalog.ids(def.name).slice();
-      for (let k = 0; k < ids.length; k += REINDEX_PAGE) {
-        const page = ids.slice(k, k + REINDEX_PAGE);
+      const sids = this.#catalog.sids(def.name).slice();
+      for (let k = 0; k < sids.length; k += REINDEX_PAGE) {
+        const page = sids.slice(k, k + REINDEX_PAGE);
         await this.#run(() => this.#landing(() => this.#entries.indexMany(page)));
       }
     }
@@ -1380,9 +1380,9 @@ class Database extends Emitter {
     return this.#db;
   }
 
-  // A Mango query as a predicate over `{ id, ...record }`: the query plugin's (`ifMatch`).
+  // A Mango query as a predicate over `{ sid, ...record }`: the query plugin's (`ifMatch`).
   #predicate(query) {
-    if (this.#matches === null) throw missing('update(id, delta, { ifMatch })', 'query');
+    if (this.#matches === null) throw missing('update(sid, delta, { ifMatch })', 'query');
     return this.#matches(query);
   }
 
@@ -1407,8 +1407,8 @@ class Database extends Emitter {
       // The telemetry writer (the disabled one without the plugin): what a block counts its work through.
       otel: this.#otel,
       candidates: (entity, query) => catalog.candidates(entity, query),
-      ids: (entity) => catalog.ids(entity),
-      row: (id) => catalog.row(id),
+      sids: (entity) => catalog.sids(entity),
+      row: (sid) => catalog.row(sid),
       indexed: (entity) => catalog.indexed(entity),
       indexes: (entity) => catalog.indexes(entity),
       scan: (entity, plan, after) => catalog.scan(entity, plan, after),
@@ -1451,48 +1451,48 @@ class Database extends Emitter {
       generation: (entity) => catalog.generationOf(entity),
       // What the definitions are as of: moves with addCollections()/removeCollection(); a plan made under another is made again.
       definitions: () => catalog.definitions,
-      // The entity definition of a collection (null for none): its id rule, its references, its methods.
+      // The entity definition of a collection (null for none): its sid rule, its references, its methods.
       definition: (entity) => this.#entities.get(entity) ?? null,
       // A transaction over this database's write API: what a cursor's write terminals run (a view at a
       // tag reads alone: its source has none).
       transact: (fn, options) => this.transact(fn, options),
       // Several records purged as one turn of the queue — one append, one landing — then scrubbed
       // from the log one by one: what a collection's `remove({ purge: true })` runs a page through.
-      purgeMany: (ids, options) => this.#purgeMany(ids, options),
-      // Every id the catalog holds a row for — live, encrypted, a tombstone — sorted (shared: read it).
+      purgeMany: (sids, options) => this.#purgeMany(sids, options),
+      // Every sid the catalog holds a row for — live, encrypted, a tombstone — sorted (shared: read it).
       all: () => catalog.all(),
       // Whether an entry — `{ meta }` is enough — reads as alive (the op model's `isAlive`; a dump's `deleted`).
       alive: (entry) => isAlive(entry),
-      // Whether `id` is a folded tombstone: its entry in the `tombstones` kv namespace, no record file.
-      folded: (id) => this.#entries.folded(id),
+      // Whether `sid` is a folded tombstone: its entry in the `tombstones` kv namespace, no record file.
+      folded: (sid) => this.#entries.folded(sid),
       // Tombstones folded into the `tombstones` kv namespace (@alexify/syncom/cleanup), one write set: inside the
       // queue, behind the landings, so nothing of the records is in flight meanwhile.
-      foldMany: (ids) => this.#run(() => this.#landing(() => this.#entries.foldMany(ids))),
+      foldMany: (sids) => this.#run(() => this.#landing(() => this.#entries.foldMany(sids))),
       // The log's retained entries of a record, and the registered nodes' acked vectors (the sync plugin's).
-      entriesOf: (id) => this.#log.entriesOf(id),
-      // Folded tombstones taken away with their rows (`cleanup({ drop: true })`): the catalog forgets the ids.
-      forgetMany: (ids) => this.#run(() => this.#landing(() => this.#entries.dropMany(ids))),
+      entriesOf: (sid) => this.#log.entriesOf(sid),
+      // Folded tombstones taken away with their rows (`cleanup({ drop: true })`): the catalog forgets the sids.
+      forgetMany: (sids) => this.#run(() => this.#landing(() => this.#entries.dropMany(sids))),
       nodes: () => (this.#sync === null ? [] : this.#sync.listNodes()),
       // A record as a reader of data sees it: the lensed view, or a sealed record's data as the key here opens
       // it (a copy: registers alone, no meta to compose) — a query over sealed records is answered from the
       // record at the key holder, never from the catalog.
-      load: async (id) => {
-        const entry = await this.#entries.load(id);
+      load: async (sid) => {
+        const entry = await this.#entries.load(sid);
         if (entry === null) return null;
         if (entry.encrypted) return entry.data === null ? null : asJson(entry.data);
-        return isAlive(entry) ? this.#view(id, entry) : null;
+        return isAlive(entry) ? this.#view(sid, entry) : null;
       },
       // Several records as `load` reads them, in ONE read of the engine for the ones not cached: a
-      // Map by id, null for one absent or gone (a cursor's `populate`, `findByIds`).
-      loadMany: async (ids) => {
-        const entries = await this.#entries.loadMany(ids);
+      // Map by sid, null for one absent or gone (a cursor's `populate`, `findBySids`).
+      loadMany: async (sids) => {
+        const entries = await this.#entries.loadMany(sids);
         const out = new Map();
         for (const pair of entries) {
-          const id = pair[0];
+          const sid = pair[0];
           const entry = pair[1];
-          if (entry === null) out.set(id, null);
-          else if (entry.encrypted) out.set(id, entry.data === null ? null : asJson(entry.data));
-          else out.set(id, isAlive(entry) ? await this.#view(id, entry) : null);
+          if (entry === null) out.set(sid, null);
+          else if (entry.encrypted) out.set(sid, entry.data === null ? null : asJson(entry.data));
+          else out.set(sid, isAlive(entry) ? await this.#view(sid, entry) : null);
         }
         return out;
       },
@@ -1502,15 +1502,15 @@ class Database extends Emitter {
       // The records something is held of for a newer schema version (src/hold.js), and one of them as a reader of that
       // version will read it — null where nothing is held of it, or where it is gone: whose attachments' bytes are
       // taken, served and kept before anything of it reads here.
-      heldIds: () => heldIds(this.#core),
-      loadHeld: async (id) => {
+      heldSids: () => heldSids(this.#core),
+      loadHeld: async (sid) => {
         if (this.#ahead !== 'hold') return null;
-        const current = await this.#current(id);
+        const current = await this.#current(sid);
         if (current?.encrypted) return null;
-        const entry = heldOver(this.#core, id, current);
-        return entry !== current && isAlive(entry) ? this.#view(id, entry) : null;
+        const entry = heldOver(this.#core, sid, current);
+        return entry !== current && isAlive(entry) ? this.#view(sid, entry) : null;
       },
-      // The sealed records of a collection, by id: what a query reads whole at the key holder.
+      // The sealed records of a collection, by sid: what a query reads whole at the key holder.
       sealed: (entity) => catalog.sealed(entity),
       // A page of a peer's ops checked as a push checks them — well-formed, signed as `sync.signatures` asks, under the
       // key that is the origin — without applying one: `{ verdicts }` by position (VERDICT.OK, UNSIGNED, FORGED). What
@@ -1529,25 +1529,25 @@ class Database extends Emitter {
       // holds them as (`options.kinds`: its fields that are no registers), through the kinds' patches: a counter
       // moves by an inc, a set by adds and removes, a text by its diff, and a field of another kind here is unset
       // and made again as the host's — nothing the host accepted since is touched; `target` null forgets the record.
-      revert: (id, target, fields, options) => this.#revert(id, target, fields, options),
+      revert: (sid, target, fields, options) => this.#revert(sid, target, fields, options),
       // SHA-256 of a text as base64url (src/crypto/digest.js hashText): what a connector names the backend's state
       // by in its checkpoint, so that it bundles no hasher of its own.
       digest: (text) => hashText(text),
       // The entry as it is — data and meta, a tombstone too — for the
       // inspector (@alexify/syncom/inspect); never for a reader of data.
-      entry: (id) => this.#entries.load(id),
+      entry: (sid) => this.#entries.load(sid),
     });
     return this.#source;
   }
 
   // The unique keys `entry` would collide on, as the catalog knows them.
-  async #conflicts(id, entry) {
+  async #conflicts(sid, entry) {
     // A record gone holds no key (a field op above its tombstone included).
     if (!isAlive(entry)) return [];
     const def = this.#definitionOf(entry.data);
     if (!def || def.unique.length === 0) return [];
-    const view = await this.#view(id, entry);
-    const conflicts = this.#catalog.uniqueConflicts(def.name, id, view);
+    const view = await this.#view(sid, entry);
+    const conflicts = this.#catalog.uniqueConflicts(def.name, sid, view);
     if (this.#inflight.size === 0) return conflicts;
     // Each (holder, key) once.
     const seen = new Set();
@@ -1566,15 +1566,15 @@ class Database extends Emitter {
       const text = this.#catalog.uniqueKey(view, key);
       mine.push(text);
       if (text === null) continue;
-      const ids = this.#inflightKeys.get(`${def.name}\0${key.join(',')}\0${text}`);
-      if (ids === undefined) continue;
-      for (const other of ids) {
-        if (other !== id) collide(other, key);
+      const sids = this.#inflightKeys.get(`${def.name}\0${key.join(',')}\0${text}`);
+      if (sids === undefined) continue;
+      for (const other of sids) {
+        if (other !== sid) collide(other, key);
       }
     }
     // The few a lens has not composed yet: by hand, as the catalog would.
     for (const other of this.#inflightUnkeyed) {
-      if (other === id) continue;
+      if (other === sid) continue;
       const held = this.#inflightTop(other);
       if (held === undefined || held.data.$type !== entry.data.$type) continue;
       const theirs = await this.#view(other, held);
@@ -1596,37 +1596,37 @@ class Database extends Emitter {
   }
 
   // The unique keys the entry a record is in flight as holds, standing for it until it settles or takes off again.
-  #keyInflight(id, entry) {
-    this.#unkeyInflight(id);
+  #keyInflight(sid, entry) {
+    this.#unkeyInflight(sid);
     if (!isAlive(entry)) return;
     const def = this.#definitionOf(entry.data);
     if (!def || def.unique.length === 0) return;
     const view = this.#viewNow(entry);
-    if (view === undefined) return void this.#inflightUnkeyed.add(id);
+    if (view === undefined) return void this.#inflightUnkeyed.add(sid);
     const pairs = [];
     for (let k = 0; k < def.unique.length; k++) {
       const key = def.unique[k];
       const text = this.#catalog.uniqueKey(view, key);
       if (text === null) continue;
       const pair = `${def.name}\0${key.join(',')}\0${text}`;
-      let ids = this.#inflightKeys.get(pair);
-      if (ids === undefined) this.#inflightKeys.set(pair, (ids = new Set()));
-      ids.add(id);
+      let sids = this.#inflightKeys.get(pair);
+      if (sids === undefined) this.#inflightKeys.set(pair, (sids = new Set()));
+      sids.add(sid);
       pairs.push(pair);
     }
-    if (pairs.length > 0) this.#inflightPairs.set(id, pairs);
+    if (pairs.length > 0) this.#inflightPairs.set(sid, pairs);
   }
 
-  #unkeyInflight(id) {
-    this.#inflightUnkeyed.delete(id);
-    const pairs = this.#inflightPairs.get(id);
+  #unkeyInflight(sid) {
+    this.#inflightUnkeyed.delete(sid);
+    const pairs = this.#inflightPairs.get(sid);
     if (pairs === undefined) return;
-    this.#inflightPairs.delete(id);
+    this.#inflightPairs.delete(sid);
     for (let i = 0; i < pairs.length; i++) {
-      const ids = this.#inflightKeys.get(pairs[i]);
-      if (ids === undefined) continue;
-      ids.delete(id);
-      if (ids.size === 0) this.#inflightKeys.delete(pairs[i]);
+      const sids = this.#inflightKeys.get(pairs[i]);
+      if (sids === undefined) continue;
+      sids.delete(sid);
+      if (sids.size === 0) this.#inflightKeys.delete(pairs[i]);
     }
   }
 
@@ -1648,7 +1648,7 @@ class Database extends Emitter {
     const def = this.#definitionOf(entry.data);
     if (!def?.validator || !VALIDATED.has(op.type)) return null;
     try {
-      await def.validator(project(def, op.id, await this.#view(op.id, entry)));
+      await def.validator(project(def, op.sid, await this.#view(op.sid, entry)));
       return null;
     } catch (error) {
       return { entity: def.name, issues: error.issues };
@@ -1657,7 +1657,7 @@ class Database extends Emitter {
 
   /**
    * Runs `data` through an entity's validator the way a write would —
-   * under its id field, without `$type` — and returns what the validator
+   * under its sid field, without `$type` — and returns what the validator
    * gives back (defaults filled, aliases resolved). Rejects with a
    * ValidationError; the storage is untouched either way.
    */
@@ -1766,8 +1766,8 @@ class Database extends Emitter {
   stats() {
     let pinned = 0;
     // #live deletes the slot it reads when its Record is gone: safe mid-walk.
-    for (const id of this.#records.keys()) {
-      if (this.#live(id) !== undefined) pinned++;
+    for (const sid of this.#records.keys()) {
+      if (this.#live(sid) !== undefined) pinned++;
     }
     const observers = this.#observers.count;
     const log = this.#log;
@@ -1782,7 +1782,7 @@ class Database extends Emitter {
       tags: this.#tags === null ? null : { count: this.#tags.size, corrupt: this.#tags.corrupt },
       // Records whose files lag the log: deferred by `createDatabase({ defer })`, or
       // held after a write that failed (replayed at the next open).
-      held: this.#entries.heldIds().size,
+      held: this.#entries.heldSids().size,
       deferred: this.#window.size,
       inflight: this.#inflightCount,
       // The local writes so far: made at once, through the queue, folded into the one before (LOG-9, LOG-11).
@@ -1858,19 +1858,19 @@ class Database extends Emitter {
   // oldest first. They land in log order, so a settle takes the head in O(1)
   // (the array compacted once the head passes half of it); N writes to one
   // record that cannot fold were N splices from the bottom, O(N²).
-  #current(id) {
-    return this.#inflightTop(id) ?? this.#entries.load(id);
+  #current(sid) {
+    return this.#inflightTop(sid) ?? this.#entries.load(sid);
   }
 
   // The same, where it is known at once: undefined when only the file knows
   // (an entry not cached, a record never written here).
-  #currentNow(id) {
-    return this.#inflightTop(id) ?? this.#entries.peek(id);
+  #currentNow(sid) {
+    return this.#inflightTop(sid) ?? this.#entries.peek(sid);
   }
 
   // The entry a record's newest op in flight leaves it as, or undefined.
-  #inflightTop(id) {
-    const stack = this.#inflight.get(id);
+  #inflightTop(sid) {
+    const stack = this.#inflight.get(sid);
     if (stack === undefined || stack.items.length === stack.head) return undefined;
     return stack.items[stack.items.length - 1].entry;
   }
@@ -1878,9 +1878,9 @@ class Database extends Emitter {
   // A record's entry in flight at `position`: on the stack, or — the newest
   // there at that position already — in its place (a write grown by the one
   // after it, src/commit.js coalesced).
-  #takeOff(id, entry, position) {
-    let stack = this.#inflight.get(id);
-    if (stack === undefined) this.#inflight.set(id, (stack = { items: [], head: 0 }));
+  #takeOff(sid, entry, position) {
+    let stack = this.#inflight.get(sid);
+    if (stack === undefined) this.#inflight.set(sid, (stack = { items: [], head: 0 }));
     const { items } = stack;
     const top = items.length > stack.head ? items[items.length - 1] : null;
     if (top !== null && top.position === position) top.entry = entry;
@@ -1888,12 +1888,12 @@ class Database extends Emitter {
       items.push({ entry, position });
       this.#inflightCount++;
     }
-    this.#keyInflight(id, entry);
+    this.#keyInflight(sid, entry);
   }
 
   // The op at `position` landed (or failed): its entry is no longer in flight.
-  #settle(id, position) {
-    const stack = this.#inflight.get(id);
+  #settle(sid, position) {
+    const stack = this.#inflight.get(sid);
     if (stack === undefined) return;
     const { items } = stack;
     let i = stack.head;
@@ -1908,8 +1908,8 @@ class Database extends Emitter {
     } else items.splice(i, 1);
     this.#inflightCount--;
     if (stack.items.length === stack.head) {
-      this.#inflight.delete(id);
-      this.#unkeyInflight(id);
+      this.#inflight.delete(sid);
+      this.#unkeyInflight(sid);
     }
   }
 
@@ -1917,7 +1917,7 @@ class Database extends Emitter {
   // built on seqs taken back, and goes before any ticket rejects.
   #takenBack(from) {
     for (const item of this.#inflight) {
-      const id = item[0];
+      const sid = item[0];
       const stack = item[1];
       const { items } = stack;
       let taken = 0;
@@ -1927,9 +1927,9 @@ class Database extends Emitter {
         taken++;
       }
       if (items.length === stack.head) {
-        this.#inflight.delete(id);
-        this.#unkeyInflight(id);
-      } else if (taken > 0) this.#keyInflight(id, items[items.length - 1].entry);
+        this.#inflight.delete(sid);
+        this.#unkeyInflight(sid);
+      } else if (taken > 0) this.#keyInflight(sid, items[items.length - 1].entry);
     }
   }
 
@@ -2008,8 +2008,8 @@ class Database extends Emitter {
   // hooks. Those run after the write, outside the mutation queue — a read
   // hook may write, and that write waits for the queue — in the order the
   // writes came; with neither, the Record is refreshed at once.
-  #emitUpdate(id, data, delta, source = null, entry = null) {
-    const record = this.#live(id);
+  #emitUpdate(sid, data, delta, source = null, entry = null) {
+    const record = this.#live(sid);
     if (!record) return;
     const isPlain = entry !== null && !entry.encrypted;
     const isLensed = data !== null && isPlain && this.#lens !== null && (entry.meta.v ?? 1) < this.#version;
@@ -2026,28 +2026,28 @@ class Database extends Emitter {
     this.#refreshing += 1;
     this.#refreshed = this.#refreshed.then(async () => {
       try {
-        let view = isLensed ? await this.#view(id, entry) : shown;
+        let view = isLensed ? await this.#view(sid, entry) : shown;
         if (view !== null && isHooked) {
-          await runHook(this.#hooks, 'beforeRead', { id });
-          const replaced = await runHook(this.#hooks, 'afterRead', { id }, view);
+          await runHook(this.#hooks, 'beforeRead', { sid });
+          const replaced = await runHook(this.#hooks, 'afterRead', { sid }, view);
           if (replaced !== undefined) view = replaced;
         }
         return void record[REFRESH](view, delta, source);
       } catch (error) {
         // A read hook that refuses leaves the Record as it was.
-        return void this.#logger.warn({ event: 'record.refresh', id, err: error });
+        return void this.#logger.warn({ event: 'record.refresh', sid, err: error });
       } finally {
         this.#refreshing -= 1;
       }
     });
   }
 
-  #scope(id, data) {
-    const scope = this.#scopeOf(id, composeData(data));
+  #scope(sid, data) {
+    const scope = this.#scopeOf(sid, composeData(data));
     if (typeof scope !== 'string' || scope.length === 0 || scope === GLOBAL_SCOPE) return GLOBAL_SCOPE;
     if (!isStreamName(scope)) {
       throw new ArgumentError(
-        `sync.scope(${id}) returned ${JSON.stringify(scope)}: a scope is a short name without '@'`,
+        `sync.scope(${sid}) returned ${JSON.stringify(scope)}: a scope is a short name without '@'`,
       );
     }
     return scope;
@@ -2061,13 +2061,13 @@ class Database extends Emitter {
   // clock at the next open). Left out, a write to that record stamps below
   // it and loses the fields it holds until the wall clock gets there. Told
   // once per record.
-  #observeHeld(stamp, id) {
+  #observeHeld(stamp, sid) {
     if (!stamp) return;
     const at = Date.now();
     if (stamp[0] <= at + this.#maxSkew) return void this.#clock.observe(stamp[0]);
-    if (this.#skewed.has(id)) return;
-    this.#skewed.add(id);
-    this.#logger.warn({ event: 'clock.skew.ignored', id, ts: stamp[0], ahead: stamp[0] - at });
+    if (this.#skewed.has(sid)) return;
+    this.#skewed.add(sid);
+    this.#logger.warn({ event: 'clock.skew.ignored', sid, ts: stamp[0], ahead: stamp[0] - at });
   }
 
   // The actor of one write: the call's own, else the storage's (asked when
@@ -2084,7 +2084,7 @@ class Database extends Emitter {
     return actorName(await this.#actor());
   }
 
-  // One chain block per applied batch: `records` maps every touched id to
+  // One chain block per applied batch: `records` maps every touched sid to
   // the hash of its data after the batch, `from`/`to` are the log positions.
   // A logged batch's records, written: true when they landed. The append
   // was the commit point — the ops are durable and replicate from the log —
@@ -2107,7 +2107,7 @@ class Database extends Emitter {
     // a later flush must not lay the older deferred entry over this file.
     // A slot made while this batch was landing (a later local write, its
     // position past the batch) is not covered and stays.
-    for (const id of touched.keys()) this.#window.settle(id, toSeq);
+    for (const sid of touched.keys()) this.#window.settle(sid, toSeq);
     return true;
   }
 
@@ -2118,16 +2118,16 @@ class Database extends Emitter {
 
   async #unpersisted(touched, error) {
     for (const item of touched) {
-      const id = item[0];
+      const sid = item[0];
       const entry = item[1];
-      await this.#entries.hold(id, entry);
+      await this.#entries.hold(sid, entry);
     }
-    const ids = [...touched.keys()];
-    // The ids by name up to a bound, and how many: a batch of thousands is one line, not a page.
-    const named = ids.length > UNPERSISTED_NAMED ? ids.slice(0, UNPERSISTED_NAMED) : ids;
-    this.#logger.error({ event: 'storage.unpersisted', ids: named, count: ids.length, err: error });
-    const message = `${ids.join(', ')}: logged, but not written; held until the next open`;
-    const fields = { ids, cause: error };
+    const sids = [...touched.keys()];
+    // The sids by name up to a bound, and how many: a batch of thousands is one line, not a page.
+    const named = sids.length > UNPERSISTED_NAMED ? sids.slice(0, UNPERSISTED_NAMED) : sids;
+    this.#logger.error({ event: 'storage.unpersisted', sids: named, count: sids.length, err: error });
+    const message = `${sids.join(', ')}: logged, but not written; held until the next open`;
+    const fields = { sids, cause: error };
     // A medium that is full: said on the error, so the application can ask for room (`quota()`, `persist()`).
     if (isQuotaError(error)) fields.quota = true;
     notify(this, this.#logger, 'error', new SyncomError(message, { code: 'ALX_ERR_UNPERSISTED', ...fields }));
@@ -2137,9 +2137,9 @@ class Database extends Emitter {
     if (this.#chain) {
       const records = {};
       for (const item of touched) {
-        const id = item[0];
+        const sid = item[0];
         const entry = item[1];
-        records[id] = await sha256(entry.data);
+        records[sid] = await sha256(entry.data);
       }
       const from = this.#log.formatId(fromSeq);
       const to = this.#log.formatId(toSeq);
@@ -2155,23 +2155,23 @@ class Database extends Emitter {
 
   // The one local write path — src/commit.js, inside the queue.
 
-  [COMMIT](type, id, payload, options = {}) {
-    if (!isRecordId(id)) return Promise.reject(invalidId(id));
-    return this.#fastCommit(type, id, payload, options, true) ?? this.#queuedCommit(type, id, payload, options);
+  [COMMIT](type, sid, payload, options = {}) {
+    if (!isRecordSid(sid)) return Promise.reject(invalidSid(sid));
+    return this.#fastCommit(type, sid, payload, options, true) ?? this.#queuedCommit(type, sid, payload, options);
   }
 
   // A write whose caller takes no answer (the methods that resolve to
   // nothing): the commit, resolving to undefined.
-  #write(type, id, payload, options = {}) {
-    if (!isRecordId(id)) return Promise.reject(invalidId(id));
+  #write(type, sid, payload, options = {}) {
+    if (!isRecordSid(sid)) return Promise.reject(invalidSid(sid));
     return (
-      this.#fastCommit(type, id, payload, options, false) ?? this.#queuedCommit(type, id, payload, options).then(NOOP)
+      this.#fastCommit(type, sid, payload, options, false) ?? this.#queuedCommit(type, sid, payload, options).then(NOOP)
     );
   }
 
-  async #queuedCommit(type, id, payload, options) {
+  async #queuedCommit(type, sid, payload, options) {
     this.#commits.queued++;
-    const { op, done } = await this.#run(() => commit(this.#core, type, id, payload, options));
+    const { op, done } = await this.#run(() => commit(this.#core, type, sid, payload, options));
     // The queue is free once the op is appended; the caller waits for the
     // landing — the disk, the file, the hooks, the listeners.
     if (done !== null) await done;
@@ -2184,13 +2184,13 @@ class Database extends Emitter {
   // appended before this returns); no landing step pending, so it never
   // lands ahead of one; the record live and held here, of an entity with no
   // validator and no unique key; nothing encrypted, nothing expected.
-  #fastCommit(type, id, payload, options, answer) {
+  #fastCommit(type, sid, payload, options, answer) {
     if (!this.#canIssueFast || this.#queued !== 0 || this.#inHook !== 0 || this.#slowSteps !== 0 || this.#isClosed) {
       return null;
     }
     if (this.#isReadOnly) return null;
     if (options.encrypted === true || (options.expect !== undefined && options.expect !== null)) return null;
-    const current = this.#currentNow(id);
+    const current = this.#currentNow(sid);
     if (current === undefined || current === null || current.encrypted || !isAlive(current)) return null;
     // The entity the record is of — and the one the write makes it (a `$type` a
     // set or a write adds; a schema sets the lens, so this is never reached
@@ -2204,7 +2204,7 @@ class Database extends Emitter {
     }
     this.#queued++;
     try {
-      return commitAtOnce(this.#core, type, id, payload, options, current, answer, this.#commits);
+      return commitAtOnce(this.#core, type, sid, payload, options, current, answer, this.#commits);
     } catch (error) {
       return Promise.reject(error);
     } finally {
@@ -2214,20 +2214,20 @@ class Database extends Emitter {
 
   // Public API
 
-  async saveData(id, data, options = {}) {
+  async saveData(sid, data, options = {}) {
     const { encrypted = this.#encrypted, actor, expect = null } = options;
-    await this[COMMIT]('write', id, { data }, { encrypted, actor, expect });
+    await this[COMMIT]('write', sid, { data }, { encrypted, actor, expect });
   }
 
-  async loadData(id) {
-    return this.get(id);
+  async loadData(sid) {
+    return this.get(sid);
   }
 
-  async validate(idOrOptions = {}, data, blockHash) {
-    // Two shapes share one method: `validate(id, data, blockHash)` checks a
+  async validate(sidOrOptions = {}, data, blockHash) {
+    // Two shapes share one method: `validate(sid, data, blockHash)` checks a
     // single record against its block, anything else walks the chain. A record
-    // id is always a string, so that is the discriminator.
-    const isChainValidation = typeof idOrOptions !== 'string' && !data && !blockHash;
+    // sid is always a string, so that is the discriminator.
+    const isChainValidation = typeof sidOrOptions !== 'string' && !data && !blockHash;
     if (this.#chain === null) {
       const why = this.#plugins.names.includes('chain')
         ? 'createDatabase({ chain: false })'
@@ -2235,17 +2235,17 @@ class Database extends Emitter {
       throw new DataError(`${why}: this storage keeps no chain to validate against`, { code: 'ALX_ERR_NO_CHAIN' });
     }
     if (isChainValidation) {
-      return await this.#chain.validate(idOrOptions);
+      return await this.#chain.validate(sidOrOptions);
     }
-    const id = idOrOptions;
+    const sid = sidOrOptions;
     try {
       const block = await this.#blockOf(blockHash);
       if (block === null) return false;
       const expectedHash = await sha256(data);
-      // A local write commits `{ id, hash }`; a replicated batch commits
-      // `{ records: { [id]: hash } }` for every record it touched.
-      if (block.data.records) return block.data.records[id] === expectedHash;
-      return block.data.hash === expectedHash && block.data.id === id;
+      // A local write commits `{ sid, hash }`; a replicated batch commits
+      // `{ records: { [sid]: hash } }` for every record it touched.
+      if (block.data.records) return block.data.records[sid] === expectedHash;
+      return block.data.hash === expectedHash && block.data.sid === sid;
     } catch {
       return false;
     }
@@ -2264,122 +2264,122 @@ class Database extends Emitter {
     return block;
   }
 
-  // The id a record's data names under its entity's definition — a composite
-  // id from the declared fields, the id field's value — with the data the
-  // record is written as (the id field leaves it); null when the data names
-  // none, and the id is minted. A derived id outside the id class, or a
-  // composite with a field missing, is ALX_ERR_INVALID_ID.
+  // The sid a record's data names under its entity's definition — a composite
+  // sid from the declared fields, the sid field's value — with the data the
+  // record is written as (the sid field leaves it); null when the data names
+  // none, and the sid is minted. A derived sid outside the sid class, or a
+  // composite with a field missing, is ALX_ERR_INVALID_SID.
   #named(data) {
     const def = this.#definitionOf(data);
     if (def === undefined) return null;
-    const named = namedId(def, data);
+    const named = namedSid(def, data);
     if (named === null) return null;
-    if (named.id === null) {
-      throw new DataError(`A ${def.name} ${idReason(named)}`, {
-        code: 'ALX_ERR_INVALID_ID',
+    if (named.sid === null) {
+      throw new DataError(`A ${def.name} ${sidReason(named)}`, {
+        code: 'ALX_ERR_INVALID_SID',
         details: {
           entity: def.name,
           field: named.field,
         },
       });
     }
-    if (!isRecordId(named.id)) throw invalidId(named.id);
+    if (!isRecordSid(named.sid)) throw invalidSid(named.sid);
     return named;
   }
 
-  // A minted id: `getId` may be sync or async — every call site awaits this.
+  // A minted sid: `getSid` may be sync or async — every call site awaits this.
   async #mint() {
-    const id = await this.#getId();
-    if (!isRecordId(id)) {
-      const error = invalidId(id);
-      error.message = `createDatabase({ getId }): ${error.message}`;
+    const sid = await this.#getSid();
+    if (!isRecordSid(sid)) {
+      const error = invalidSid(sid);
+      error.message = `createDatabase({ getSid }): ${error.message}`;
       throw error;
     }
-    return id;
+    return sid;
   }
 
   /**
-   * Writes a new record: under the id its data names — its entity's
-   * composite id, or the id field's value — when it names one (a live record
+   * Writes a new record: under the sid its data names — its entity's
+   * composite sid, or the sid field's value — when it names one (a live record
    * there already is `ALX_ERR_EXISTS`, decided inside the queue), else under a
-   * minted one. Resolves to the id.
+   * minted one. Resolves to the sid.
    */
   async insert(data, options = {}) {
     if (!isPlainObject(data)) throw new ArgumentError('insert() takes a plain object');
     const named = this.#named(data);
     if (named === null) {
-      const id = await this.#mint();
-      await this.saveData(id, data, options);
-      return id;
+      const sid = await this.#mint();
+      await this.saveData(sid, data, options);
+      return sid;
     }
-    const { id } = named;
+    const { sid } = named;
     // A live record there already is ALX_ERR_EXISTS, decided inside the queue (`expect: ABSENT`) — an encrypted write
     // too.
     try {
-      await this.saveData(id, named.data, { ...options, expect: ABSENT });
+      await this.saveData(sid, named.data, { ...options, expect: ABSENT });
     } catch (error) {
       if (error?.code === 'ALX_ERR_EXISTS' && this.#otel.enabled) this.#otel.recordInsertNamed('exists');
       throw error;
     }
     if (this.#otel.enabled) this.#otel.recordInsertNamed('ok');
-    return id;
+    return sid;
   }
 
-  async has(id) {
-    const entry = await this.#entries.load(id);
+  async has(sid) {
+    const entry = await this.#entries.load(sid);
     return entry !== null && (entry.encrypted || isAlive(entry));
   }
 
-  /** Whether `id` is a live record here — answered from the catalog, no I/O. */
-  hasRecord(id) {
-    // A string that is no id never is one: a live Record asks this of every
+  /** Whether `sid` is a live record here — answered from the catalog, no I/O. */
+  hasRecord(sid) {
+    // A string that is no sid never is one: a live Record asks this of every
     // string field it holds, and a long text hashed into two maps cost the
     // text on every keystroke.
-    return isRecordId(id) && (this.#catalog.has(id) || this.#live(id) !== undefined);
+    return isRecordSid(sid) && (this.#catalog.has(sid) || this.#live(sid) !== undefined);
   }
 
   // The raw read, as a copy: what `get` returns before its hooks, what
   // `swap` compares against (so a redacting afterRead cannot break its CAS).
   // `getCachedData()` and `snapshot()` are the raw objects, for callers that
   // know not to touch them.
-  async #read(id) {
-    return patchMethods.reading(this.#core, id, await this.#entries.load(id));
+  async #read(sid) {
+    return patchMethods.reading(this.#core, sid, await this.#entries.load(sid));
   }
 
-  async get(id, { at } = {}) {
-    if (at !== undefined) return this.#api('getAt', 'get(id, { at })', 'versions')(this.#core, id, at);
-    await runHook(this.#hooks, 'beforeRead', { id });
-    const data = await this.#read(id);
-    const replaced = await runHook(this.#hooks, 'afterRead', { id }, data);
+  async get(sid, { at } = {}) {
+    if (at !== undefined) return this.#api('getAt', 'get(sid, { at })', 'versions')(this.#core, sid, at);
+    await runHook(this.#hooks, 'beforeRead', { sid });
+    const data = await this.#read(sid);
+    const replaced = await runHook(this.#hooks, 'afterRead', { sid }, data);
     return replaced === undefined ? data : replaced;
   }
 
   // Versions, patches and tags — src/versions/api.js, one delegate each.
 
-  async diff(id, from, to) {
-    return this.#api('diff')(this.#core, id, from, to);
+  async diff(sid, from, to) {
+    return this.#api('diff')(this.#core, sid, from, to);
   }
 
   // A patch, a restore and a compaction write the record as it reads: what an
   // open handle on it holds is logged first, or it would be stamped below the
   // reset and dropped unsaid (src/text/handle.js). Without a handle on the
   // record the call takes its turn of the queue at once, as it always did.
-  async applyPatches(id, patches, options) {
-    const flushed = this.#flushEditsOf(id);
+  async applyPatches(sid, patches, options) {
+    const flushed = this.#flushEditsOf(sid);
     if (flushed !== null) await flushed;
-    return patchMethods.applyPatches(this.#core, id, patches, options);
+    return patchMethods.applyPatches(this.#core, sid, patches, options);
   }
 
-  async restore(id, at, options) {
-    const flushed = this.#flushEditsOf(id);
+  async restore(sid, at, options) {
+    const flushed = this.#flushEditsOf(sid);
     if (flushed !== null) await flushed;
-    return this.#api('restore')(this.#core, id, at, options);
+    return this.#api('restore')(this.#core, sid, at, options);
   }
 
-  async compact(id, options) {
-    const flushed = this.#flushEditsOf(id);
+  async compact(sid, options) {
+    const flushed = this.#flushEditsOf(sid);
     if (flushed !== null) await flushed;
-    return patchMethods.compact(this.#core, id, options);
+    return patchMethods.compact(this.#core, sid, options);
   }
 
   #handleStats() {
@@ -2392,13 +2392,13 @@ class Database extends Emitter {
     return { open: this.#edits.size, pending, extents };
   }
 
-  // The handles open on `id` flushed, or null where there is none.
-  #flushEditsOf(id) {
+  // The handles open on `sid` flushed, or null where there is none.
+  #flushEditsOf(sid) {
     let hasAny = false;
     for (const handle of this.#edits) {
-      if (handle.id === id) hasAny = true;
+      if (handle.sid === sid) hasAny = true;
     }
-    return hasAny ? this.#flushEdits(id) : null;
+    return hasAny ? this.#flushEdits(sid) : null;
   }
 
   async tag(name) {
@@ -2409,12 +2409,12 @@ class Database extends Emitter {
   // Every open handle's edits logged (src/text/handle.js), every handle tried
   // whatever another's flush did; one ALX_ERR_UNLOGGED for them all, naming how many
   // handles and edits were not logged, with the first cause.
-  async #flushEdits(id = null) {
+  async #flushEdits(sid = null) {
     let handles = 0;
     let edits = 0;
     let cause = null;
     for (const handle of this.#edits) {
-      if (id !== null && handle.id !== id) continue;
+      if (sid !== null && handle.sid !== sid) continue;
       try {
         await handle.flush();
       } catch (error) {
@@ -2428,22 +2428,22 @@ class Database extends Emitter {
     throw new SyncomError(message, { code: 'ALX_ERR_UNLOGGED', handles, edits, cause });
   }
 
-  // A handle's listener of the `transaction` event, kept by record id; the
+  // A handle's listener of the `transaction` event, kept by record sid; the
   // storage's one listener is attached with the first and taken off with the
   // last. A turn is handed to each listener of a record it touched, once.
-  #follow(id, listener) {
-    let listeners = this.#followers.get(id);
-    if (listeners === undefined) this.#followers.set(id, (listeners = new Set()));
+  #follow(sid, listener) {
+    let listeners = this.#followers.get(sid);
+    if (listeners === undefined) this.#followers.set(sid, (listeners = new Set()));
     listeners.add(listener);
     if (this.#following === null) {
       this.#following = (event) => this.#followed(event);
       this[LISTEN]('transaction', this.#following);
     }
     return () => {
-      const current = this.#followers.get(id);
+      const current = this.#followers.get(sid);
       if (current === undefined) return;
       current.delete(listener);
-      if (current.size === 0) this.#followers.delete(id);
+      if (current.size === 0) this.#followers.delete(sid);
       if (this.#followers.size === 0 && this.#following !== null) {
         this.off('transaction', this.#following);
         this.#following = null;
@@ -2468,7 +2468,7 @@ class Database extends Emitter {
     }
     let told = null;
     for (let i = 0; i < ops.length; i++) {
-      const listeners = this.#followers.get(ops[i].id);
+      const listeners = this.#followers.get(ops[i].sid);
       if (listeners === undefined) continue;
       for (const listener of listeners) {
         if (told !== null && told.has(listener)) continue;
@@ -2500,31 +2500,31 @@ class Database extends Emitter {
   }
 
   /** Who last wrote a field: `{ origin, ts }`, or null — see src/blame.js. */
-  lastEditorOf(id, field) {
-    return blame.lastEditorOf(this.#core, id, field);
+  lastEditorOf(sid, field) {
+    return blame.lastEditorOf(this.#core, sid, field);
   }
 
   /** Every node that wrote something the record still carries, sorted. */
-  editorsOf(id) {
-    return blame.editorsOf(this.#core, id);
+  editorsOf(sid) {
+    return blame.editorsOf(this.#core, sid);
   }
 
-  async editorOf(id, key, index) {
-    return this.#api('editorOf')(this.#core, id, key, index);
+  async editorOf(sid, key, index) {
+    return this.#api('editorOf')(this.#core, sid, key, index);
   }
 
-  async history(id, options) {
-    return this.#api('history')(this.#core, id, options);
+  async history(sid, options) {
+    return this.#api('history')(this.#core, sid, options);
   }
 
-  /** Every live record id, sorted — tombstones excluded, encrypted records included. From the catalog: no I/O. */
+  /** Every live record sid, sorted — tombstones excluded, encrypted records included. From the catalog: no I/O. */
   async list() {
-    return this.#catalog.ids();
+    return this.#catalog.sids();
   }
 
-  async set(id, data, options = {}) {
+  async set(sid, data, options = {}) {
     if (!isPlainObject(data)) throw new ArgumentError('set() takes a plain object');
-    await this.saveData(id, data, options);
+    await this.saveData(sid, data, options);
   }
 
   /**
@@ -2532,25 +2532,25 @@ class Database extends Emitter {
    * tombstone — read by whoever reads it (a `change` of `action: 'delete'`
    * with `data`, a peer's hook), never by `get()`, which answers null.
    */
-  async delete(id, { actor, data } = {}) {
-    await this[COMMIT]('delete', id, tombstone(data), { actor });
-    this.#records.delete(id);
+  async delete(sid, { actor, data } = {}) {
+    await this[COMMIT]('delete', sid, tombstone(data), { actor });
+    this.#records.delete(sid);
   }
 
-  // `purge()` over several ids: the ops as one transaction, the scrubs after.
-  async #purgeMany(ids, { actor } = {}) {
+  // `purge()` over several sids: the ops as one transaction, the scrubs after.
+  async #purgeMany(sids, { actor } = {}) {
     const run = () =>
       transact(
         this.#core,
         async (tx) => {
-          for (let i = 0; i < ids.length; i++) await tx.commit('purge', ids[i], {}, { actor });
+          for (let i = 0; i < sids.length; i++) await tx.commit('purge', sids[i], {}, { actor });
         },
         { actor },
       );
     const { done } = await this.#run(run);
     if (done !== null) await done;
-    await this.#core.scrub(ids);
-    for (let i = 0; i < ids.length; i++) this.#records.delete(ids[i]);
+    await this.#core.scrub(sids);
+    for (let i = 0; i < sids.length; i++) this.#records.delete(sids[i]);
   }
 
   /**
@@ -2583,32 +2583,32 @@ class Database extends Emitter {
    * `delete` would be an op the host refuses. A later op of the record from
    * a peer makes it again. Idempotent.
    */
-  async forget(id) {
-    if (!isRecordId(id)) {
-      throw new DataError(`forget(): ${String(id)} is not a record id`, { code: 'ALX_ERR_INVALID_ID' });
+  async forget(sid) {
+    if (!isRecordSid(sid)) {
+      throw new DataError(`forget(): ${String(sid)} is not a record sid`, { code: 'ALX_ERR_INVALID_SID' });
     }
     // One turn of the queue: the deferred slot goes with the record (a flush after would lay it back as a file),
-    // then the log's entries are scrubbed and flagged skipped — before the next turn can write the id again.
+    // then the log's entries are scrubbed and flagged skipped — before the next turn can write the sid again.
     await this.#run(async () => {
       await this.#landing(() => {
-        this.#window.settle(id, Infinity);
-        return this.#entries.remove(id);
+        this.#window.settle(sid, Infinity);
+        return this.#entries.remove(sid);
       });
-      await this.#log.scrub([id], { skip: true });
+      await this.#log.scrub([sid], { skip: true });
     });
-    this.#records.delete(id);
-    this.#emitUpdate(id, null, {}, null, null);
+    this.#records.delete(sid);
+    this.#emitUpdate(sid, null, {}, null, null);
   }
 
   /**
    * Forgets a record for good: a `purge` op (which no later write revives)
-   * and a scrub of every entry of the id from this node's log — peers do
+   * and a scrub of every entry of the sid from this node's log — peers do
    * the same when it reaches them. The chain holds hashes only. Idempotent.
    */
-  async purge(id, { actor } = {}) {
-    await this[COMMIT]('purge', id, {}, { actor });
-    await this.#core.scrub([id]);
-    this.#records.delete(id);
+  async purge(sid, { actor } = {}) {
+    await this[COMMIT]('purge', sid, {}, { actor });
+    await this.#core.scrub([sid]);
+    this.#records.delete(sid);
   }
 
   /**
@@ -2619,9 +2619,9 @@ class Database extends Emitter {
    * write is made only where the record matches it, inside the queue, and
    * resolves to whether it was.
    */
-  update(id, delta, options) {
+  update(sid, delta, options) {
     const ifMatch = options?.ifMatch ?? null;
-    if (isRecordId(id) && isPlainObject(delta)) {
+    if (isRecordSid(sid) && isPlainObject(delta)) {
       let hasOperators = false;
       try {
         hasOperators = isOperators(delta);
@@ -2630,19 +2630,19 @@ class Database extends Emitter {
       }
       // The operators and a condition are decided inside the queue, over the record as it is: a transaction.
       if (ifMatch !== null || hasOperators) {
-        return this.transact((tx) => tx.update(id, delta, options), { actor: options?.actor });
+        return this.transact((tx) => tx.update(sid, delta, options), { actor: options?.actor });
       }
       // A record held here and live is there: no file to ask.
-      const current = this.#currentNow(id);
+      const current = this.#currentNow(sid);
       if (current !== undefined && current !== null && (current.encrypted || isAlive(current))) {
-        return this.#write('set', id, { data: delta }, { actor: options?.actor });
+        return this.#write('set', sid, { data: delta }, { actor: options?.actor });
       }
     }
-    return this.#update(id, delta, options?.actor);
+    return this.#update(sid, delta, options?.actor);
   }
 
   /**
-   * Changes record `id` by a function: `fn(copy)` runs inside the mutation
+   * Changes record `sid` by a function: `fn(copy)` runs inside the mutation
    * queue over a copy of the record as it reads, and what it leaves — what
    * it returns, or the copy when it returns nothing — is written as the ops
    * that take the record there (a field changed, a field gone; `null`
@@ -2650,17 +2650,17 @@ class Database extends Emitter {
    * the one before it left. A write through the database from inside `fn`
    * is ALX_ERR_IN_TRANSACTION. Resolves to the record as it reads after, or null.
    */
-  modify(id, fn, options = {}) {
+  modify(sid, fn, options = {}) {
     if (typeof fn !== 'function') return Promise.reject(new ArgumentError('modify() takes a function'));
     const { actor, message, source } = options;
-    return this.transact((tx) => modifyIn(tx, id, fn, { actor }), { actor, message, source });
+    return this.transact((tx) => modifyIn(tx, sid, fn, { actor }), { actor, message, source });
   }
 
-  async #update(id, delta, actor) {
-    if (!isRecordId(id)) throw invalidId(id);
-    if (!(await this.has(id))) throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id });
+  async #update(sid, delta, actor) {
+    if (!isRecordSid(sid)) throw invalidSid(sid);
+    if (!(await this.has(sid))) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
     if (!isPlainObject(delta)) throw new ArgumentError('update() takes a plain object');
-    await this[COMMIT]('set', id, { data: delta }, { actor });
+    await this[COMMIT]('set', sid, { data: delta }, { actor });
   }
 
   // The field kinds beyond registers: counters and sets from src/fields.js,
@@ -2708,149 +2708,149 @@ class Database extends Emitter {
     }
   }
 
-  inc(id, key, value, options) {
-    return attempt(() => fieldMethods.inc(this.#core, id, key, value, options));
+  inc(sid, key, value, options) {
+    return attempt(() => fieldMethods.inc(this.#core, sid, key, value, options));
   }
 
-  add(id, key, elements, options) {
-    return attempt(() => fieldMethods.add(this.#core, id, key, elements, options));
+  add(sid, key, elements, options) {
+    return attempt(() => fieldMethods.add(this.#core, sid, key, elements, options));
   }
 
-  remove(id, key, elements, options) {
-    return attempt(() => fieldMethods.remove(this.#core, id, key, elements, options));
+  remove(sid, key, elements, options) {
+    return attempt(() => fieldMethods.remove(this.#core, sid, key, elements, options));
   }
 
   /** Removes fields of any kind from a record — one name or an array; a field it does not hold is no op. */
-  unset(id, fields, options) {
-    return attempt(() => fieldMethods.unset(this.#core, id, fields, options));
+  unset(sid, fields, options) {
+    return attempt(() => fieldMethods.unset(this.#core, sid, fields, options));
   }
 
   // The hot writes call their method at once, without an async frame of
   // their own: a refusal of the arguments — or ALX_ERR_PLUGIN_MISSING — is a
   // rejection all the same.
-  splice(id, key, index, count, content, options) {
-    return attempt(() => this.#api('splice')(this.#core, id, key, index, count, content, options));
+  splice(sid, key, index, count, content, options) {
+    return attempt(() => this.#api('splice')(this.#core, sid, key, index, count, content, options));
   }
 
-  push(id, key, content, options) {
-    return attempt(() => this.#api('push')(this.#core, id, key, content, options));
+  push(sid, key, content, options) {
+    return attempt(() => this.#api('push')(this.#core, sid, key, content, options));
   }
 
-  async updateText(id, key, text, options) {
-    return this.#api('updateText')(this.#core, id, key, text, options);
+  async updateText(sid, key, text, options) {
+    return this.#api('updateText')(this.#core, sid, key, text, options);
   }
 
-  async mark(id, key, start, end, name, value, options) {
-    return this.#api('mark')(this.#core, id, key, start, end, name, value, options);
+  async mark(sid, key, start, end, name, value, options) {
+    return this.#api('mark')(this.#core, sid, key, start, end, name, value, options);
   }
 
-  async unmark(id, key, start, end, name, options) {
-    return this.#api('unmark')(this.#core, id, key, start, end, name, options);
+  async unmark(sid, key, start, end, name, options) {
+    return this.#api('unmark')(this.#core, sid, key, start, end, name, options);
   }
 
-  async unmarkById(id, key, markId, options) {
-    return this.#api('unmarkById')(this.#core, id, key, markId, options);
+  async unmarkById(sid, key, markId, options) {
+    return this.#api('unmarkById')(this.#core, sid, key, markId, options);
   }
 
-  async spans(id, key) {
-    return this.#api('spans')(this.#core, id, key);
+  async spans(sid, key) {
+    return this.#api('spans')(this.#core, sid, key);
   }
 
-  async revision(id, key) {
-    return this.#api('revision')(this.#core, id, key);
+  async revision(sid, key) {
+    return this.#api('revision')(this.#core, sid, key);
   }
 
-  async cursor(id, key, index, options) {
-    return this.#api('cursor')(this.#core, id, key, index, options);
+  async cursor(sid, key, index, options) {
+    return this.#api('cursor')(this.#core, sid, key, index, options);
   }
 
-  async elementAt(id, key, index) {
-    return this.#api('elementAt')(this.#core, id, key, index);
+  async elementAt(sid, key, index) {
+    return this.#api('elementAt')(this.#core, sid, key, index);
   }
 
-  async elements(id, key) {
-    return this.#api('elements')(this.#core, id, key);
+  async elements(sid, key) {
+    return this.#api('elements')(this.#core, sid, key);
   }
 
-  async insertEmbed(id, key, index, embed, options) {
-    await this.#api('insertEmbed')(this.#core, id, key, index, embed, options);
+  async insertEmbed(sid, key, index, embed, options) {
+    await this.#api('insertEmbed')(this.#core, sid, key, index, embed, options);
   }
 
-  async splitBlock(id, key, index, block, options) {
-    await this.#api('splitBlock')(this.#core, id, key, index, block, options);
+  async splitBlock(sid, key, index, block, options) {
+    await this.#api('splitBlock')(this.#core, sid, key, index, block, options);
   }
 
-  async joinBlock(id, key, index, options) {
-    await this.#api('joinBlock')(this.#core, id, key, index, options);
+  async joinBlock(sid, key, index, options) {
+    await this.#api('joinBlock')(this.#core, sid, key, index, options);
   }
 
-  async updateBlock(id, key, index, block, options) {
-    await this.#api('updateBlock')(this.#core, id, key, index, block, options);
+  async updateBlock(sid, key, index, block, options) {
+    await this.#api('updateBlock')(this.#core, sid, key, index, block, options);
   }
 
-  async block(id, key, index) {
-    return this.#api('block')(this.#core, id, key, index);
+  async block(sid, key, index) {
+    return this.#api('block')(this.#core, sid, key, index);
   }
 
-  async position(id, key, cursor) {
-    return this.#api('position')(this.#core, id, key, cursor);
+  async position(sid, key, cursor) {
+    return this.#api('position')(this.#core, sid, key, cursor);
   }
 
-  async positions(id, key, cursors) {
-    return this.#api('positions')(this.#core, id, key, cursors);
+  async positions(sid, key, cursors) {
+    return this.#api('positions')(this.#core, sid, key, cursors);
   }
 
   toDelta(changes, field) {
     return this.#api('toDelta')(this.#core, changes, field);
   }
 
-  async applyDelta(id, key, delta, options) {
-    return this.#api('applyDelta')(this.#core, id, key, delta, options);
+  async applyDelta(sid, key, delta, options) {
+    return this.#api('applyDelta')(this.#core, sid, key, delta, options);
   }
 
-  async blocks(id, key) {
-    return this.#api('blocks')(this.#core, id, key);
+  async blocks(sid, key) {
+    return this.#api('blocks')(this.#core, sid, key);
   }
 
-  async index(id, key, cursor) {
-    return this.#api('index')(this.#core, id, key, cursor);
+  async index(sid, key, cursor) {
+    return this.#api('index')(this.#core, sid, key, cursor);
   }
 
-  setAt(id, key, index, value, options) {
-    return attempt(() => this.#api('setAt')(this.#core, id, key, index, value, options));
+  setAt(sid, key, index, value, options) {
+    return attempt(() => this.#api('setAt')(this.#core, sid, key, index, value, options));
   }
 
-  move(id, key, from, to, options) {
-    return attempt(() => this.#api('move')(this.#core, id, key, from, to, options));
+  move(sid, key, from, to, options) {
+    return attempt(() => this.#api('move')(this.#core, sid, key, from, to, options));
   }
 
-  async treeMove(id, key, node, parent, options) {
-    return this.#api('treeMove')(this.#core, id, key, node, parent, options);
+  async treeMove(sid, key, node, parent, options) {
+    return this.#api('treeMove')(this.#core, sid, key, node, parent, options);
   }
 
-  async treeRemove(id, key, node, options) {
-    return this.#api('treeRemove')(this.#core, id, key, node, options);
+  async treeRemove(sid, key, node, options) {
+    return this.#api('treeRemove')(this.#core, sid, key, node, options);
   }
 
   /**
-   * Rebuilds the record `id` from what this node's log holds of it — for a
+   * Rebuilds the record `sid` from what this node's log holds of it — for a
    * file that fails its integrity check (`ALX_ERR_INTEGRITY`) or is torn. The
    * retained entries are replayed from the first whole-record op among
    * them (a `write`, `merge`, `delete` or `purge`; a scrubbed one is a
    * no-op), the result written through the usual seam with a chain block of
    * its own. What comes out is what a peer replaying this log from that op
-   * would hold; an id with no such op retained — compacted away, never
+   * would hold; a sid with no such op retained — compacted away, never
    * written here, encrypted — rejects with `ALX_ERR_UNRECOVERABLE`. Returns how many
    * ops went in and whether the record is alive.
    */
-  repair(id) {
-    if (!isRecordId(id)) return Promise.reject(invalidId(id));
-    return this.#run(() => this.#repair(id));
+  repair(sid) {
+    if (!isRecordSid(sid)) return Promise.reject(invalidSid(sid));
+    return this.#run(() => this.#repair(sid));
   }
 
-  async #repair(id) {
+  async #repair(sid) {
     // The entries applied here, and the first whole-record op among them.
-    const retained = this.#log.entriesOf(id);
+    const retained = this.#log.entriesOf(sid);
     const entries = [];
     let start = -1;
     for (let i = 0; i < retained.length; i++) {
@@ -2861,26 +2861,26 @@ class Database extends Emitter {
       entries.push(held);
     }
     if (start === -1) {
-      const message = `Record ${id} cannot be rebuilt: the log holds no whole-record op for it`;
-      throw new SyncomError(message, { code: 'ALX_ERR_UNRECOVERABLE', id });
+      const message = `Record ${sid} cannot be rebuilt: the log holds no whole-record op for it`;
+      throw new SyncomError(message, { code: 'ALX_ERR_UNRECOVERABLE', sid });
     }
     let entry = null;
     for (let i = start; i < entries.length; i++) {
       this.#clock.observe(entries[i].op.ts);
       ({ entry } = applyOp(entry, entries[i].op, this.#limits));
     }
-    this.#entries.forget(id);
+    this.#entries.forget(sid);
     // Through the landing chain, like every file write: never beside a deferred flush of the same record.
     const from = entries[start].seq;
     const to = entries[entries.length - 1].seq;
-    await this.#landing(() => this.#persistBatch(new Map([[id, entry]]), from, to));
+    await this.#landing(() => this.#persistBatch(new Map([[sid, entry]]), from, to));
     this.#flushCatalog();
     const ops = entries.length - start;
     const isLiveRecord = isAlive(entry);
-    this.#logger.info({ event: 'record.repaired', id, ops, alive: isLiveRecord });
-    this.#emitUpdate(id, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
+    this.#logger.info({ event: 'record.repaired', sid, ops, alive: isLiveRecord });
+    this.#emitUpdate(sid, isLiveRecord ? entry.data : null, isLiveRecord ? { ...entry.data } : {}, null, entry);
     // The handles open on the record read it as it is now (src/text/handle.js).
-    if (this.#following !== null) this.#followed({ ops: [], repaired: id, entry });
+    if (this.#following !== null) this.#followed({ ops: [], repaired: sid, entry });
     return { ops, alive: isLiveRecord };
   }
 
@@ -2890,9 +2890,9 @@ class Database extends Emitter {
    * record as it reads (the lens applied, the read hooks not run), so two
    * concurrent swaps on one expectation cannot both pass.
    */
-  async swap(id, changes, prev, { actor } = {}) {
+  async swap(sid, changes, prev, { actor } = {}) {
     if (!isPlainObject(changes) || !isPlainObject(prev)) throw new ArgumentError('swap() takes two plain objects');
-    const op = await this[COMMIT]('set', id, { data: changes }, { actor, expect: prev });
+    const op = await this[COMMIT]('set', sid, { data: changes }, { actor, expect: prev });
     return op !== MISMATCH;
   }
 
@@ -2922,22 +2922,22 @@ class Database extends Emitter {
   }
 
   /**
-   * Watches record `id`: `listener(changes, event)` after every turn that
+   * Watches record `sid`: `listener(changes, event)` after every turn that
    * changed it — a local write, a transaction, a peer's page, a joined
    * snapshot — with the record's changes of that turn and the `transaction`
    * event they came in. With a `path`, the changes of that field, of what
    * hangs under it and of a prefix of it (a reset above it), and the whole
    * record's (a delete, a purge). Returns the function that stops watching.
    */
-  observe(id, path, listener) {
+  observe(sid, path, listener) {
     if (typeof path === 'function' && listener === undefined) {
       listener = path;
       path = null;
     }
-    if (!isRecordId(id)) throw invalidId(id);
+    if (!isRecordSid(sid)) throw invalidSid(sid);
     if (path !== null && path !== undefined) fieldName('observe', path);
     if (typeof listener !== 'function') throw new ArgumentError('observe() takes a listener');
-    return this.#observers.add(id, path ?? null, listener);
+    return this.#observers.add(sid, path ?? null, listener);
   }
 
   // The write API over a transaction's core (src/commit.js transact): the
@@ -2954,37 +2954,37 @@ class Database extends Emitter {
         return attempt(() => method(tx, ...args));
       };
     }
-    const current = async (id) => {
-      if (!isRecordId(id)) throw invalidId(id);
-      return tx.current(id);
+    const current = async (sid) => {
+      if (!isRecordSid(sid)) throw invalidSid(sid);
+      return tx.current(sid);
     };
-    api.get = async (id) => patchMethods.reading(tx, id, await current(id));
-    api.has = async (id) => {
-      const entry = await current(id);
+    api.get = async (sid) => patchMethods.reading(tx, sid, await current(sid));
+    api.has = async (sid) => {
+      const entry = await current(sid);
       return entry !== null && (entry.encrypted || isAlive(entry));
     };
     api.insert = async (data, options = {}) => {
       if (!isPlainObject(data)) throw new ArgumentError('insert() takes a plain object');
       const named = this.#named(data);
       if (named === null) {
-        const id = await this.#mint();
-        await tx.commit('write', id, { data }, { actor: options.actor });
-        return id;
+        const sid = await this.#mint();
+        await tx.commit('write', sid, { data }, { actor: options.actor });
+        return sid;
       }
       try {
-        await tx.commit('write', named.id, { data: named.data }, { actor: options.actor, expect: ABSENT });
+        await tx.commit('write', named.sid, { data: named.data }, { actor: options.actor, expect: ABSENT });
       } catch (error) {
         if (error?.code === 'ALX_ERR_EXISTS' && this.#otel.enabled) this.#otel.recordInsertNamed('exists');
         throw error;
       }
       if (this.#otel.enabled) this.#otel.recordInsertNamed('ok');
-      return named.id;
+      return named.sid;
     };
-    api.set = async (id, data, options = {}) => {
+    api.set = async (sid, data, options = {}) => {
       if (!isPlainObject(data)) throw new ArgumentError('set() takes a plain object');
-      await tx.commit('write', id, { data }, { actor: options.actor });
+      await tx.commit('write', sid, { data }, { actor: options.actor });
     };
-    api.update = async (id, delta, options = {}) => {
+    api.update = async (sid, delta, options = {}) => {
       if (!isPlainObject(delta)) throw new ArgumentError('update() takes a plain object');
       const hasOperators = isOperators(delta);
       const ifMatch = options.ifMatch ?? null;
@@ -2995,36 +2995,36 @@ class Database extends Emitter {
         // `[CREATE]` (createState's first write): a record absent here is made by this set, which keeps the fields
         // another node made it with; a deleted one takes a whole-record write, the one op that revives (delete wins).
         if (options[CREATE] === true) {
-          const entry = await current(id);
+          const entry = await current(sid);
           const isDead = entry !== null && !entry.encrypted && !isAlive(entry);
-          await tx.commit(isDead ? 'write' : 'set', id, { data: delta }, { actor: options.actor });
+          await tx.commit(isDead ? 'write' : 'set', sid, { data: delta }, { actor: options.actor });
           return undefined;
         }
-        if (!(await api.has(id))) throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id });
-        await tx.commit('set', id, { data: delta }, { actor: options.actor });
+        if (!(await api.has(sid))) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
+        await tx.commit('set', sid, { data: delta }, { actor: options.actor });
         return undefined;
       }
-      const view = await api.get(id);
-      if (view === null) throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id });
-      // The record's id laid last: a data field named `id` is not the record's.
-      if (test !== null && !test({ ...view, id })) return false;
+      const view = await api.get(sid);
+      if (view === null) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
+      // The record's sid laid last: a data field named `sid` is not the record's.
+      if (test !== null && !test({ ...view, sid })) return false;
       // The operators decided over the view read once here.
-      if (hasOperators) await operate(api, tx, id, delta, options, view);
-      else await tx.commit('set', id, { data: delta }, { actor: options.actor });
+      if (hasOperators) await operate(api, tx, sid, delta, options, view);
+      else await tx.commit('set', sid, { data: delta }, { actor: options.actor });
       return test === null ? undefined : true;
     };
-    api.swap = async (id, changes, prev, options = {}) => {
+    api.swap = async (sid, changes, prev, options = {}) => {
       if (!isPlainObject(changes) || !isPlainObject(prev)) throw new ArgumentError('swap() takes two plain objects');
-      const op = await tx.commit('set', id, { data: changes }, { actor: options.actor, expect: prev });
+      const op = await tx.commit('set', sid, { data: changes }, { actor: options.actor, expect: prev });
       return op !== MISMATCH;
     };
-    api.delete = async (id, options = {}) => {
-      await tx.commit('delete', id, tombstone(options.data), { actor: options.actor });
-      this.#records.delete(id);
+    api.delete = async (sid, options = {}) => {
+      await tx.commit('delete', sid, tombstone(options.data), { actor: options.actor });
+      this.#records.delete(sid);
     };
-    api.modify = (id, fn, options = {}) => {
+    api.modify = (sid, fn, options = {}) => {
       if (typeof fn !== 'function') throw new ArgumentError('modify() takes a function');
-      return modifyIn(api, id, fn, { actor: options.actor });
+      return modifyIn(api, sid, fn, { actor: options.actor });
     };
     api.purge = () => {
       throw new ArgumentError('purge() is not transactional: it scrubs the log; call it on the storage');
@@ -3032,19 +3032,19 @@ class Database extends Emitter {
     return Object.freeze(api);
   }
 
-  /** The live Document of `id`: one object per id while the application holds it. */
-  async document(id) {
-    let document = this.#live(id);
+  /** The live Document of `sid`: one object per sid while the application holds it. */
+  async document(sid) {
+    let document = this.#live(sid);
     if (document === undefined) {
-      document = await new Document(id, this);
-      this.#records.set(id, new WeakRef(document));
-      this.#reaper.register(document, id);
+      document = await new Document(sid, this);
+      this.#records.set(sid, new WeakRef(document));
+      this.#reaper.register(document, sid);
     }
     return document;
   }
 
-  getCachedData(id) {
-    const entry = this.#entries.cached(id);
+  getCachedData(sid) {
+    const entry = this.#entries.cached(sid);
     if (!entry) return null;
     if (entry.encrypted) return entry.data;
     return isAlive(entry) ? entry.data : null;
@@ -3067,8 +3067,8 @@ class Database extends Emitter {
 
   /**
    * One page of this node's state for a peer that cannot be resumed from
-   * the log: live records AND tombstones, with their metadata, in id order.
-   * `cursor` is the last id of the previous page; `null` back means done.
+   * the log: live records AND tombstones, with their metadata, in sid order.
+   * `cursor` is the last sid of the previous page; `null` back means done.
    */
   // The seam's `revert` (src/sync/manager.js): the patches from the record as it reads here — flat, every path a
   // field, as `compact` reads it — to the same with the fields named read as `target` has them (gone where it
@@ -3076,13 +3076,13 @@ class Database extends Emitter {
   // where they are no registers (the host's word, read by own keys): a reading alone does not tell a counter's
   // sum from a number, and a field left a counter here over the host's register — or a register here over its
   // set — takes none of what the host's kind makes next.
-  async #revert(id, target, fields, { actor = 'revert', kinds = {} } = {}) {
-    if (target === null || target === undefined) return this.forget(id);
-    const entry = await this.#entries.load(id);
+  async #revert(sid, target, fields, { actor = 'revert', kinds = {} } = {}) {
+    if (target === null || target === undefined) return this.forget(sid);
+    const entry = await this.#entries.load(sid);
     const plugins = this.#plugins;
     const isLiveRecord = entry !== null && !entry.encrypted && isAlive(entry);
     const fromKinds = isLiveRecord ? kindsOf(entry, plugins) : {};
-    const from = isLiveRecord ? decompose(await this.#view(id, entry), entry, plugins) : null;
+    const from = isLiveRecord ? decompose(await this.#view(sid, entry), entry, plugins) : null;
     // A field under a member that is not shown is unreachable (as `compact` reads it): not this revert's.
     if (from !== null) {
       for (const field of Object.keys(fromKinds)) {
@@ -3144,11 +3144,11 @@ class Database extends Emitter {
     const context = { from: { entry }, to: { entry } };
     const patches = diffViews(before, beforeKinds, to, toKinds, { plugins, context });
     if (patches.length === 0) return 0;
-    return patchMethods.applyPatches(this.#core, id, patches, { actor });
+    return patchMethods.applyPatches(this.#core, sid, patches, { actor });
   }
 
   snapshot(options = {}) {
-    return snapshotPage(this.#core, options, heldIds(this.#core));
+    return snapshotPage(this.#core, options, heldSids(this.#core));
   }
 
   /**

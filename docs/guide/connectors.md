@@ -39,7 +39,7 @@ belong in one. The backend stores whole documents of plain values: it cannot hol
 set's concurrent adds, so everything the connector pulls lands as plain fields, and `inc()`, `add()` or `remove()` on
 such a field rejects with `ALX_ERR_FIELD_KIND`. A field you make a counter or a set here goes out as a plain value, but the
 backend's next version of that record is refused with `ALX_ERR_FIELD_KIND` and never lands. Write such fields as plain
-values (`update(id, { votes: 4 })`), and keep [fields that merge](./fields) to collections that sync natively.
+values (`update(sid, { votes: 4 })`), and keep [fields that merge](./fields) to collections that sync natively.
 
 ## Connect a collection to a backend
 
@@ -62,8 +62,9 @@ the retry rather than rejecting.
 
 The pull handler receives the checkpoint the last pull returned (`null` the first time) and a `batchSize` (100 by
 default). It answers a page of documents changed since that position, oldest first, and the position after them.
-A document is `{ id, data }`, or `{ id, deleted: true }` for a deletion; `data` holds the fields alone, without the
-collection's `$type`, which the connector adds as the document lands.
+A document is `{ sid, data }`, or `{ sid, deleted: true }` for a deletion: `sid` is the record's sid, the string that
+names it in the collection, and `data` holds the fields alone, without the collection's `$type`, which the connector
+adds as the document lands.
 
 The checkpoint is whatever your backend can resume from: a sequence number, a timestamp with an id to break ties, an
 opaque cursor. The connector stores it and hands it back unchanged. It keeps asking until a page comes back shorter
@@ -94,7 +95,8 @@ The remedy is a lookback: each pull asks from a little before the checkpoint and
 adapters whose cursor is a timestamp ([Supabase](./replication-supabase), [MongoDB](./replication-mongodb),
 [Firestore](./replication-firestore) and [Appwrite](./replication-appwrite)) take it as an option, `lookback`, in
 milliseconds. In a handler of your own you write it yourself. Here `api.changedAfter(position, limit)` stands for a
-backend whose change feed is ordered by an `updatedAt` stamp and then by id, and `api.write()` for its own writers:
+backend whose change feed is ordered by an `updatedAt` stamp and then by its own id, and `api.write()` for its own
+writers. The backend names a row `id`; the handler hands it to syncom as the document's `sid`:
 
 <<< @/examples/connectors-lookback.mjs#lookback
 
@@ -119,16 +121,16 @@ Every change to a record of the collection, made here or arriving from a peer, b
 
 <<< @/examples/connectors.mjs#write
 
-A row is `{ id, data, deleted, assumed }`. `data` is the record as this node reads it (null with `deleted: true` for
+A row is `{ sid, data, deleted, assumed }`. `data` is the record as this node reads it (null with `deleted: true` for
 a deletion), and `assumed` is the backend's state as this node last saw it: what it pulled, what it pushed, or what
 a conflict reported, and `null` for a record the backend has never held. A backend that writes a row only when it
 still holds what the row assumed (a compare-and-set, the way an `If-Match` header compares an ETag) catches every
 change made behind the connector's back.
 
 The handler answers the rows the backend did not write. A row it refused because the backend holds something else is
-answered as the backend holds it, `{ id, data }` or `{ id, deleted: true }`: that is a conflict, and
+answered as the backend holds it, `{ sid, data }` or `{ sid, deleted: true }`: that is a conflict, and
 [Decide what wins](#decide-what-wins-when-both-sides-changed-a-record) shows what happens to it. A row it cannot
-write at all is answered `{ id, error }`. Every row not in the answer counts as written. One push is in flight at a
+write at all is answered `{ sid, error }`. Every row not in the answer counts as written. One push is in flight at a
 time, `batchSize` rows per call.
 
 ## Follow the backend's changes live
@@ -165,7 +167,7 @@ conflict, never a silent overwrite of the edit. When the push meets the change f
 backend refuses it, and the outcome is the same. Each conflict is a `conflict` event with the record as it was here
 (`local`), the backend's state (`remote`) and what the record became (`resolved`).
 
-To decide yourself, pass `resolve`. It receives `{ id, local, remote, deleted }` and returns the data to keep, `null`
+To decide yourself, pass `resolve`. It receives `{ sid, local, remote, deleted }` and returns the data to keep, `null`
 to delete the record, or anything else (such as `undefined`) to take the backend's state. The example goes offline
 once more, and both sides edit `t3`:
 
@@ -178,8 +180,8 @@ aside as `refused` until the record changes again or you call `reSync()`, each o
 
 ## Reshape documents between the two sides
 
-When the backend's documents do not look like your records, `modifier.pull(data, id)` reshapes a document before it
-lands and `modifier.push(data, id)` reshapes a record before it goes out. Here `legacy` is a second stand-in like
+When the backend's documents do not look like your records, `modifier.pull(data, sid)` reshapes a document before it
+lands and `modifier.push(data, sid)` reshapes a record before it goes out. Here `legacy` is a second stand-in like
 `api`, an older backend whose documents say `name` and `completed`; it is another backend, so it gets a connector of
 its own beside the first:
 
@@ -217,14 +219,14 @@ the pull's retry, or the other way around.
 
 ## Rows the backend refuses outright
 
-Some rows can never be written: an id the backend cannot store, a body over its size limit. Answer such a row with
-`{ id, error }` instead of a document, and the connector sets it aside:
+Some rows can never be written: a sid the backend cannot store, a body over its size limit. Answer such a row with
+`{ sid, error }` instead of a document, and the connector sets it aside:
 
 <<< @/examples/connectors.mjs#refused
 
 A parked row is reported once as `refused` with `direction: 'push'` and the error's `code` as the `reason`, and the
 rest of the batch goes on. The next change to that record tries it again, and so does `reSync()`, which pulls and
-pushes again from the checkpoint. `parked` lists the rows set aside as `{ id, reason }`, which is what you show a
+pushes again from the checkpoint. `parked` lists the rows set aside as `{ sid, reason }`, which is what you show a
 user whose change did not reach the backend.
 
 A restart does not retry a parked row by itself, and it does not forget it either. The parked rows are saved with the
@@ -274,7 +276,7 @@ Three rules keep an adapter correct. Answer a conflict as the backend holds the 
 deletion where it holds nothing. Answer a probe, a row whose `assumed` is `undefined`, the same way and write
 nothing; a backend that compares revisions rather than data cannot tell a probe from a write, so the adapter must.
 And throw only for a failure of the whole call (the network, a 5xx): a row the backend refuses by name is that row's
-`{ id, error }`, so the rest of the batch still lands.
+`{ sid, error }`, so the rest of the batch still lands.
 
 Where the backend needs a revision for its compare-and-set (CouchDB's `_rev`, an ETag), keep the last one you saw per
 document in the adapter's memory and send it with the write. A restarted adapter learns them again with its first
@@ -329,7 +331,7 @@ in the [connector reference](../reference/connectors).
 
 A connector is syncom's `replicateRxCollection()`: a pull handler with a checkpoint, a push handler whose rows carry
 what the client assumed, a stream that can say `RESYNC`, and the backend winning a conflict unless you decide. The
-shapes differ in small ways. A document is `{ id, data, deleted }` rather than the record with `_deleted` mixed in,
+shapes differ in small ways. A document is `{ sid, data, deleted }` rather than the record with `_deleted` mixed in,
 the stream is a callback that returns its stop function rather than an Observable, and conflicts are decided per
 connector with `resolve` rather than by the collection's conflict handler. syncom does not keep a copy of every
 document as the backend last held it; it keeps that state in memory and a digest on disk, and after a restart it asks

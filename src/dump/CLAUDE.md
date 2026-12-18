@@ -7,7 +7,7 @@ A database as JSON and back. The rules of the core are in [src/CLAUDE.md](../CLA
 ```
 src/dump/dump.js          @alexify/syncom/dump — exportPages/exportJSON (snapshot pages: tombstones with their meta, or the live
                           data alone), exportBlobs (the attachments' bytes the records name), importJSON (merge = mergeSnapshot, insert = plain
-                          writes of the readings under the same ids, `blobs` ahead of either; ALX_ERR_SCHEMA_MISMATCH),
+                          writes of the readings under the same sids, `blobs` ahead of either; ALX_ERR_SCHEMA_MISMATCH),
                           migrateStorage (copy = copyEngine, merge = export into another open database) — requires symbols.js,
                           shape.js, errors.js, the engines' copy.js, blobs/door.js, blobs/carry.js, blobs/register.js only
 ```

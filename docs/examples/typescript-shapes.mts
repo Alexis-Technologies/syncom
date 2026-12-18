@@ -31,14 +31,14 @@ assert.equal(member, null);
 
 // #region plugins
 // @ts-expect-error: splice() is the text plugin's, and this database was opened without it
-db.splice(task.id, 'notes', 0, 0, 'Start here').catch(() => {});
+db.splice(task.sid, 'notes', 0, 0, 'Start here').catch(() => {});
 
 import { text } from '@alexify/syncom/text';
 
 // Every plugin in the list adds its own: the schema's collections and the text plugin's splice() together.
 const notes = await createDatabase({ path: 'notes', plugins: [schema, text], schema: board });
-const { id } = await notes.Task.insert({ title: 'Write the docs', done: false });
-await notes.splice(id, 'notes', 0, 0, 'Start here'); // typed: the text plugin is in `plugins`
+const { sid } = await notes.Task.insert({ title: 'Write the docs', done: false });
+await notes.splice(sid, 'notes', 0, 0, 'Start here'); // typed: the text plugin is in `plugins`
 // #endregion plugins
 await db.close();
 await notes.close();

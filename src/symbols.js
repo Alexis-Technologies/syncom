@@ -22,12 +22,12 @@ const CURSOR = Symbol('syncom.cursor');
 const PLUGINS = Symbol('syncom.plugins');
 const SIGNER = Symbol('syncom.signer');
 const REWIND = Symbol('syncom.rewind');
-// On a `transaction` event, the entries the turn left its records as (a Map by id), for a text handle
+// On a `transaction` event, the entries the turn left its records as (a Map by sid), for a text handle
 // (src/text/handle.js) to take the storage's reading instead of applying every op again.
 const ENTRIES = Symbol('syncom.entries');
 // The engine's database (src/engine.js EngineDb) behind a Database: what the sync registry and a branch keep their files in.
 const DB = Symbol('syncom.db');
-// An option of a transaction's `update(id, delta, { [CREATE]: true })` (src/state/state.js): a record absent here is
+// An option of a transaction's `update(sid, delta, { [CREATE]: true })` (src/state/state.js): a record absent here is
 // made by the `set` — two nodes that make it keep each other's fields — and a deleted one is brought back by a
 // whole-record write, the one op that revives; never ALX_ERR_NOT_FOUND. The registry's symbol, so /shared — which
 // requires nothing of the core — carries it across a follower's recorded transaction by name.

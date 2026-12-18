@@ -57,6 +57,29 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **The record id is `sid`, everywhere.** The id of one record was `id` in a row, on a `Document`, in an op and in
+  every format that holds one, beside a node's id, a list element's, a mark's, a tree node's, a blob's and an event's;
+  it is `sid` now, the one name for it, and the others keep theirs. A row reads `{ ...data, sid }` — a cursor's,
+  `fetch()`'s, a live result's, `populate`'s, the MCP tools', a connector's, a dump's (`{ sid, data, meta }`) — and
+  `Document#sid`, `Reference#sid` and `TextHandle#sid` name it; a query says `sid` (`select({ sid: { $in: sids } })`,
+  `order('sid')`, a page token `{ keys, sid }`), and a `TextIndex` answers `{ sid, score }`.
+  `createDatabase({ getSid })` mints it (and still the node id of a fresh directory), `Database.generateSid()` is the
+  default, `findBySids(sids)` reads many, and an entity's `sidField` (`sid`, or the schema's `<entity>Id`) or a
+  composite `sid: { fields, separator }` derives it; `ALX_ERR_INVALID_SID` and `ALX_ERR_SID_IMMUTABLE` are the codes,
+  and an error that names a record carries `sid` (`sids` on `ALX_ERR_UNPERSISTED`), as the events and the hooks'
+  contexts do (`change { sid, action }`, a commit's changes, a conflict, a bulk's verdicts, a push's refusals). An op's
+  key is `sid`, in the header's slot and `packOps`' as before — both positional, so a fingerprint, a digest and a
+  signature are the bytes they were and `PROTOCOL` stays 1 — while a chain block's data is `{ sid, hash }`, its hash
+  with it. The engine contract has `records.sids()` and `copies.sids(tag)` and a write set's rows `{ sid, … }`:
+  MongoDB's field and SQLite's column are `sid` (their indexes and keys too), IndexedDB's key paths `['p', 'sid']`,
+  `['p', 'sid', 'name']` and `['p', 'tag', 'sid']`. `syncom/blob` and `syncom/blobPut` take `{ digest, sid, name }`,
+  an upload waiting on disk is `{ v, url, sid, name, at }`, a connector's checkpoint `{ at, sid }`,
+  `{ seconds, nanoseconds, sid }` or `{ updatedAt, sid }` (a backend's own `_id`, `$id` or `id` stays its own), the
+  span attribute `syncom.record.sid`, and every log line's field that named a record `sid` (`sids` for a list). A
+  development database of an earlier build is deleted, not migrated. The longer name costs bytes, the budgets raised
+  by measure: the main entry 88.1 (88.098 KB, 43 B of it, and 6 B the name's registry check left over the budget of
+  the commit before), `/all` 215.45 (215.429 KB, 58 B), `/query` 18.15 (18.108 KB, 8 B).
+
 - **The lock key is a lease that frees itself.** A `lock.json` was held for as long as its pid was alive, whatever
   its age: a worker thread that crashed or was `terminate()`d without `close()`, a container restarted under the same
   pid, or a pid another process took kept the database locked until the process restarted. `lock.json` now names its

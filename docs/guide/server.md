@@ -105,7 +105,7 @@ stays. The host tells the kind of each field with the record, so a field the ref
 another kind (a counter unset and written as a plain value) is that kind again on the client, and what
 the host's own kind does next still lands there. A field written whole over parts the host keeps apart (`profile`
 over `profile/city` and `profile/zip`, or `_attachments` over its entries) gets every part back, on the
-client and on the host, with any part the host accepted under it since. The error carries `id`, `current` (the record as the host holds it) and `touched` (the fields
+client and on the host, with any part the host accepted under it since. The error carries `sid`, `current` (the record as the host holds it) and `touched` (the fields
 put back, or `null` for the whole record). A revert that the host refuses again is reported and left
 alone.
 

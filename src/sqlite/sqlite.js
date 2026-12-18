@@ -17,12 +17,12 @@
 //
 //   table    primary key        holds
 //   kv       (p, ns, key)       value — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records  (p, id)            text — the record's JSON as the engine was handed it (an object stringified once)
-//   pieces   (p, id, name)      text — the runs of a large block, by the name the record's meta holds
-//   copies   (p, tag, id)       text — a tag's copies of records
+//   records  (p, sid)           text — the record's JSON as the engine was handed it (an object stringified once)
+//   pieces   (p, sid, name)     text — the runs of a large block, by the name the record's meta holds
+//   copies   (p, tag, sid)      text — a tag's copies of records
 //   log      (p, seq)           first, entry — an entry of the op log (JSON) and the first seq of its group
 //   meta     (p, key)           value — the log's index and sealed segments, the catalog's indexes and stamp
-//   catalog  (p, id)            row — the catalog's row of a record (JSON), a row at a time
+//   catalog  (p, sid)           row — the catalog's row of a record (JSON), a row at a time
 //   blobs    (p, digest)        id, size, count — a blob's head: the id of its parts, its bytes, how many parts
 //   blob_parts (p, id, n)       bytes — a part of a blob, a megabyte but the last (a table with rowids)
 
@@ -36,12 +36,12 @@ const TABLES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', '
 const BLOB_PART = 1024 * 1024;
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS kv (p TEXT NOT NULL, ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, ns, key)) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS records (p TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, id)) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS pieces (p TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, id, name)) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS copies (p TEXT NOT NULL, tag TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, tag, id)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS records (p TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, sid)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS pieces (p TEXT NOT NULL, sid TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, sid, name)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS copies (p TEXT NOT NULL, tag TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, tag, sid)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS log (p TEXT NOT NULL, seq INTEGER NOT NULL, first INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (p, seq)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS meta (p TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, key)) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS catalog (p TEXT NOT NULL, id TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (p, id)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS catalog (p TEXT NOT NULL, sid TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (p, sid)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS blobs (p TEXT NOT NULL, digest TEXT NOT NULL, id TEXT NOT NULL, size INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (p, digest)) WITHOUT ROWID',
   // A table with rowids, alone among these: a row is a megabyte, and a WITHOUT ROWID table keeps its rows in the
   // key's own tree — 64 MiB of parts read in 53 ms there against 12 here, and written a third slower (measured).
@@ -53,19 +53,19 @@ const SQL = {
   kvPut: 'INSERT OR REPLACE INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvInsert: 'INSERT INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvRemove: 'DELETE FROM kv WHERE p = ? AND ns = ? AND key = ?',
-  recordGet: 'SELECT text FROM records WHERE p = ? AND id = ?',
-  recordMany: 'SELECT id, text FROM records WHERE p = ? AND id IN (SELECT value FROM json_each(?))',
-  recordIds: 'SELECT id FROM records WHERE p = ? AND id > ? ORDER BY id LIMIT ?',
-  recordPut: 'INSERT OR REPLACE INTO records (p, id, text) VALUES (?, ?, ?)',
-  recordRemove: 'DELETE FROM records WHERE p = ? AND id = ?',
-  pieceGet: 'SELECT text FROM pieces WHERE p = ? AND id = ? AND name = ?',
-  pieceAll: 'SELECT name, text FROM pieces WHERE p = ? AND id = ?',
-  piecePut: 'INSERT OR REPLACE INTO pieces (p, id, name, text) VALUES (?, ?, ?, ?)',
-  pieceRemove: 'DELETE FROM pieces WHERE p = ? AND id = ? AND name = ?',
-  copyGet: 'SELECT text FROM copies WHERE p = ? AND tag = ? AND id = ?',
-  copyIds: 'SELECT id FROM copies WHERE p = ? AND tag = ?',
-  copyPut: 'INSERT OR REPLACE INTO copies (p, tag, id, text) VALUES (?, ?, ?, ?)',
-  copyRemove: 'DELETE FROM copies WHERE p = ? AND tag = ? AND id = ?',
+  recordGet: 'SELECT text FROM records WHERE p = ? AND sid = ?',
+  recordMany: 'SELECT sid, text FROM records WHERE p = ? AND sid IN (SELECT value FROM json_each(?))',
+  recordSids: 'SELECT sid FROM records WHERE p = ? AND sid > ? ORDER BY sid LIMIT ?',
+  recordPut: 'INSERT OR REPLACE INTO records (p, sid, text) VALUES (?, ?, ?)',
+  recordRemove: 'DELETE FROM records WHERE p = ? AND sid = ?',
+  pieceGet: 'SELECT text FROM pieces WHERE p = ? AND sid = ? AND name = ?',
+  pieceAll: 'SELECT name, text FROM pieces WHERE p = ? AND sid = ?',
+  piecePut: 'INSERT OR REPLACE INTO pieces (p, sid, name, text) VALUES (?, ?, ?, ?)',
+  pieceRemove: 'DELETE FROM pieces WHERE p = ? AND sid = ? AND name = ?',
+  copyGet: 'SELECT text FROM copies WHERE p = ? AND tag = ? AND sid = ?',
+  copySids: 'SELECT sid FROM copies WHERE p = ? AND tag = ?',
+  copyPut: 'INSERT OR REPLACE INTO copies (p, tag, sid, text) VALUES (?, ?, ?, ?)',
+  copyRemove: 'DELETE FROM copies WHERE p = ? AND tag = ? AND sid = ?',
   copyDrop: 'DELETE FROM copies WHERE p = ? AND tag = ?',
   blobHead: 'SELECT id, size, count FROM blobs WHERE p = ? AND digest = ?',
   blobHeads: 'SELECT digest, id FROM blobs WHERE p = ?',
@@ -82,9 +82,9 @@ const SQL = {
   logDrop: 'DELETE FROM log WHERE p = ? AND seq >= ? AND seq <= ?',
   metaGet: 'SELECT value FROM meta WHERE p = ? AND key = ?',
   metaPut: 'INSERT OR REPLACE INTO meta (p, key, value) VALUES (?, ?, ?)',
-  catalogAll: 'SELECT id, row FROM catalog WHERE p = ?',
-  catalogPut: 'INSERT OR REPLACE INTO catalog (p, id, row) VALUES (?, ?, ?)',
-  catalogRemove: 'DELETE FROM catalog WHERE p = ? AND id = ?',
+  catalogAll: 'SELECT sid, row FROM catalog WHERE p = ?',
+  catalogPut: 'INSERT OR REPLACE INTO catalog (p, sid, row) VALUES (?, ?, ?)',
+  catalogRemove: 'DELETE FROM catalog WHERE p = ? AND sid = ?',
   catalogDrop: 'DELETE FROM catalog WHERE p = ?',
 };
 const BEGIN = 'BEGIN IMMEDIATE';
@@ -92,17 +92,17 @@ const COMMIT = 'COMMIT';
 const ROLLBACK = 'ROLLBACK';
 
 const noop = () => {};
-const unreadable = (id, cause = null) => unreadableRecord(SyncomError, id, cause);
+const unreadable = (sid, cause = null) => unreadableRecord(SyncomError, sid, cause);
 
 // A record's text read back: the object it parses to, or ALX_ERR_INTEGRITY.
-const parsed = (id, text) => {
+const parsed = (sid, text) => {
   let value = null;
   try {
     value = JSON.parse(text);
   } catch (error) {
-    throw unreadable(id, error);
+    throw unreadable(sid, error);
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(id);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(sid);
   return value;
 };
 
@@ -254,43 +254,43 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     };
 
     const records = {
-      get: async (id) => {
-        const row = await get(SQL.recordGet, [path, id]);
-        return isMissingRow(row) ? null : parsed(id, row.text);
+      get: async (sid) => {
+        const row = await get(SQL.recordGet, [path, sid]);
+        return isMissingRow(row) ? null : parsed(sid, row.text);
       },
-      raw: async (id) => {
-        const row = await get(SQL.recordGet, [path, id]);
+      raw: async (sid) => {
+        const row = await get(SQL.recordGet, [path, sid]);
         return isMissingRow(row) ? null : row.text;
       },
-      has: async (id) => !isMissingRow(await get(SQL.recordGet, [path, id])),
-      // One statement over the ids (json_each), the result in the order asked.
-      getMany: async (ids) => {
-        const rows = await all(SQL.recordMany, [path, JSON.stringify(ids)]);
+      has: async (sid) => !isMissingRow(await get(SQL.recordGet, [path, sid])),
+      // One statement over the sids (json_each), the result in the order asked.
+      getMany: async (sids) => {
+        const rows = await all(SQL.recordMany, [path, JSON.stringify(sids)]);
         const texts = new Map();
-        for (let i = 0; i < rows.length; i++) texts.set(rows[i].id, rows[i].text);
+        for (let i = 0; i < rows.length; i++) texts.set(rows[i].sid, rows[i].text);
         const found = new Map();
-        for (let i = 0; i < ids.length; i++) {
-          const text = texts.get(ids[i]);
-          if (text !== undefined) found.set(ids[i], parsed(ids[i], text));
+        for (let i = 0; i < sids.length; i++) {
+          const text = texts.get(sids[i]);
+          if (text !== undefined) found.set(sids[i], parsed(sids[i], text));
         }
         return found;
       },
-      ids: async ({ after = null, limit = Infinity } = {}) => {
-        const rows = await all(SQL.recordIds, [path, after ?? '', limit === Infinity ? -1 : limit]);
-        const ids = [];
-        for (let i = 0; i < rows.length; i++) ids.push(rows[i].id);
-        return ids;
+      sids: async ({ after = null, limit = Infinity } = {}) => {
+        const rows = await all(SQL.recordSids, [path, after ?? '', limit === Infinity ? -1 : limit]);
+        const sids = [];
+        for (let i = 0; i < rows.length; i++) sids.push(rows[i].sid);
+        return sids;
       },
     };
 
     const pieces = {
-      get: async (id, name) => {
-        const row = await get(SQL.pieceGet, [path, id, name]);
+      get: async (sid, name) => {
+        const row = await get(SQL.pieceGet, [path, sid, name]);
         return isMissingRow(row) ? null : row.text;
       },
       // Every piece of the record in one statement over the key's prefix, the ones named kept.
-      getMany: async (id, names) => {
-        const rows = await all(SQL.pieceAll, [path, id]);
+      getMany: async (sid, names) => {
+        const rows = await all(SQL.pieceAll, [path, sid]);
         const wanted = new Set(names);
         const found = new Map();
         for (let i = 0; i < rows.length; i++) {
@@ -298,18 +298,18 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         }
         return found;
       },
-      remove: (id, name) => run(SQL.pieceRemove, [path, id, name]),
+      remove: (sid, name) => run(SQL.pieceRemove, [path, sid, name]),
     };
 
     const copies = {
-      get: async (tag, id) => {
-        const row = await get(SQL.copyGet, [path, tag, id]);
+      get: async (tag, sid) => {
+        const row = await get(SQL.copyGet, [path, tag, sid]);
         return isMissingRow(row) ? null : row.text;
       },
-      has: async (tag, id) => !isMissingRow(await get(SQL.copyGet, [path, tag, id])),
-      ids: async (tag) => sortedColumn(await all(SQL.copyIds, [path, tag]), 'id'),
-      put: (tag, id, text) => run(SQL.copyPut, [path, tag, id, text]),
-      remove: (tag, id) => run(SQL.copyRemove, [path, tag, id]),
+      has: async (tag, sid) => !isMissingRow(await get(SQL.copyGet, [path, tag, sid])),
+      sids: async (tag) => sortedColumn(await all(SQL.copySids, [path, tag]), 'sid'),
+      put: (tag, sid, text) => run(SQL.copyPut, [path, tag, sid, text]),
+      remove: (tag, sid) => run(SQL.copyRemove, [path, tag, sid]),
       drop: (tag) => run(SQL.copyDrop, [path, tag]),
     };
 
@@ -515,16 +515,16 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             const row = rows[i];
             const made = row.pieces?.put;
             if (made !== undefined) {
-              for (let k = 0; k < made.length; k++) await tx.run(SQL.piecePut, [path, row.id, made[k][0], made[k][1]]);
+              for (let k = 0; k < made.length; k++) await tx.run(SQL.piecePut, [path, row.sid, made[k][0], made[k][1]]);
             }
             await tx.run(SQL.recordPut, [
               path,
-              row.id,
+              row.sid,
               row.stored !== undefined ? JSON.stringify(row.stored) : row.text,
             ]);
             const dropped = row.pieces?.remove;
             if (dropped !== undefined) {
-              for (let k = 0; k < dropped.length; k++) await tx.run(SQL.pieceRemove, [path, row.id, dropped[k]]);
+              for (let k = 0; k < dropped.length; k++) await tx.run(SQL.pieceRemove, [path, row.sid, dropped[k]]);
             }
           }
         }
@@ -561,10 +561,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
               row = JSON.parse(rows[i].row);
             } catch (error) {
               // A row that does not read: no catalog — the core rebuilds it from the records, and this save replaces every row.
-              logger?.warn?.({ event: 'catalog.row.unreadable', id: rows[i].id, err: error });
+              logger?.warn?.({ event: 'catalog.row.unreadable', sid: rows[i].sid, err: error });
               return null;
             }
-            out.push([rows[i].id, row]);
+            out.push([rows[i].sid, row]);
           }
           return { indexes: head.indexes, stamp: head.stamp, rows: out };
         }),
@@ -578,10 +578,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             }
           } else {
             for (const entry of changed) {
-              const id = entry[0];
+              const sid = entry[0];
               const row = entry[1];
-              if (row === null) await tx.run(SQL.catalogRemove, [path, id]);
-              else await tx.run(SQL.catalogPut, [path, id, JSON.stringify(row)]);
+              if (row === null) await tx.run(SQL.catalogRemove, [path, sid]);
+              else await tx.run(SQL.catalogPut, [path, sid, JSON.stringify(row)]);
             }
           }
           await tx.run(SQL.metaPut, [path, 'catalog', JSON.stringify({ indexes, stamp })]);

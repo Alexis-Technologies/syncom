@@ -16,7 +16,7 @@ src/sync/blobs/transfers.js BlobTransfers — the dialing side, over the peers t
                           chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js, door.js, response.js, stream.js,
                           bounds.js and pipe.js only
 src/sync/blobs/uploads.js UploadQueue — the attachments each dialed node waits for the bytes of, on disk: a key an entry in the
-                          `uploads` kv namespace (`<digest>.<node>` → `{ v, url, id, name, at }`), written once and removed once,
+                          `uploads` kv namespace (`<digest>.<node>` → `{ v, url, sid, name, at }`), written once and removed once,
                           no bound — requires door.js and digest.js only
 src/sync/blobs/direct.js  a blob's bytes straight to and from a URL a host signed (`sync.direct`): dialerDirect (the dialer's
                           option), directGet and directPut over the platform's fetch — the URL held to https or a named origin,
@@ -103,11 +103,11 @@ true)`: now), and a hello, which clears the backoff with the link it was (`reche
   `check` at a report this session was signed a URL for (`verified`: the store's `presign.check`, the blob read back,
   the removal of bytes proven wrong). A store's error thrown as it came was an internal error of the transport — no
   log line on the host, no count, and at the dialer nothing to tell it from its own doing (`fetched/missing`). So it
-  is `sync.blob.failed` (`digest`, `id`, `node`, `operation`, `err`), `recordBlob(direction, 'failed', 0)` and 503
+  is `sync.blob.failed` (`digest`, `sid`, `node`, `operation`, `err`), `recordBlob(direction, 'failed', 0)` and 503
   `STORE_FAILED` through `coded` — the answer `keep`'s `store` outcome already had (`taken`, `sync.blobPut.failed`):
   no refusal, a fetch asks the next peer, an upload stays queued. A new ask of the store in these two procedures goes
   through it; what signs (`signedBlob`, `signedPut`, `linkedBlob`) keeps its own events, since a store that cannot
-  sign serves the bytes instead — each with the `node` and the `id`, like `sync.blobPut.failed`; a copy that cannot be
+  sign serves the bytes instead — each with the `node` and the `sid`, like `sync.blobPut.failed`; a copy that cannot be
   laid is said ONCE a run of failures (`publishFailed`, `host.isPublishing`).
 - **A unit may bound the transfers it carries at once; by default it bounds none.** A transfer is bytes passing
   through the host: an upload being kept, a download being read out, a report of a direct upload being checked — each
@@ -126,7 +126,7 @@ true)`: now), and a hello, which clears the backoff with the link it was (`reche
   outside every write set, no lock, no op — through the same door, which opens only once it HEARS the record (the
   engine's change stream), so a blob is written only where the writer holds the record naming it; a register it
   forwarded for the peer is 425 `NOT_YET` until then (`SharedHub.expect`/`expects`: the host's key
-  `<digest>/<id>/<name>` by the node that pushed it, `FORWARD_TTL` long, `MAX_EXPECTED` a node, in memory — to that
+  `<digest>/<sid>/<name>` by the node that pushed it, `FORWARD_TTL` long, `MAX_EXPECTED` a node, in memory — to that
   node and no other, every other miss the one 404; thrown through `coded`, never `refuseCall`: no refusal, neither
   logged nor counted), and what it kept it tells the writer through the inbox (`SharedHub.landed`, the `{ v, node,
 landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials relayed the register before the bytes were
@@ -186,7 +186,7 @@ landed }` entry → `manager.adoptBlob` → `blobLanded`: a writer that dials re
   `UPLOADS_AT_ONCE` and `peer.slots`, above; a host's is `admitted`.
 - **What waits is the node's, and on disk.** What waits is the NODE's, not the peer's, and on disk, EVERY entry of it
   (uploads.js: a key an entry in the `uploads` kv namespace — `<digest>.<node>`, the node 20 characters of the SHA-256
-  of its url, lower case; the value `{ v, url, id, name, at }`, `at` the order noted — written ONCE when the entry is
+  of its url, lower case; the value `{ v, url, sid, name, at }`, `at` the order noted — written ONCE when the entry is
   noted and removed ONCE when it goes: uploaded, refused for good, its node removed; on a chain of the queue's own,
   never awaited by a push, a failed write logged). NO BOUND, by the owner's decision of 2026-12-13: it was one file
   and 1024 a node, the oldest let go without a word — of 1500 attachments made offline 476 never reached the host,

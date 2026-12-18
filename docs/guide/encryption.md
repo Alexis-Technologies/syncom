@@ -88,7 +88,7 @@ The key is changed by copying the database, never in place:
 <<< @/examples/encryption.mjs#rotate
 
 `rotateAtRest()` copies everything the database holds into `into` (another path, another engine or backend, or
-both), sealed under the new key. The copy is the same node, with the same id, log and position in every stream, so
+both), sealed under the new key. The copy is the same node, with the same node id, log and position in every stream, so
 no peer has to bootstrap from it. Once the copy is complete, the old place is fenced: `createDatabase()` there
 rejects with `ALX_ERR_MOVED` and names where the database went, until `dropDatabase()` removes it. That keeps two copies of
 one node from writing at the same time. A copy cut short leaves the source as it was; the next rotation into the
@@ -113,11 +113,12 @@ queried or kept unique, and a counter cannot be encrypted at all, because its su
 
 ## Limitations
 
-- **A sealed record hides its data, not its existence.** Its id (the file name), its collection and its timestamps
-  stay readable, and the log, the catalog and the other records stay plain unless the backend is wrapped too.
+- **A sealed record hides its data, not its existence.** Its sid (the record's id, and its file name), its
+  collection and its timestamps stay readable, and the log, the catalog and the other records stay plain unless the
+  backend is wrapped too.
 - **Sealed records are not indexed.** A query reads every sealed record of the collection, and `$text` leaves them
   out.
-- **At rest hides contents, not shapes.** File names (record ids, tag names, the log's sequence numbers) and file
+- **At rest hides contents, not shapes.** File names (record sids, tag names, the log's sequence numbers) and file
   sizes stay visible, and an older copy of a file put back in its place opens: to the key it is a restored backup.
   The [chain](./chain) tells a record rolled back this way; nothing tells an older log file or catalog.
 - **The wrapper writes whole files.** The log under `atRest()` over a backend writes one file per group of ops

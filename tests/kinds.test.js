@@ -150,7 +150,7 @@ describe('kinds as plugins', () => {
       seq: 1,
       ts: 1,
       type: 'splice',
-      id: 'r',
+      sid: 'r',
       key: 'body',
       value: { at: '^', content: 'ab' },
     };
@@ -162,7 +162,7 @@ describe('kinds as plugins', () => {
     // The same through the limits: the registry rides on them.
     const registry = createPlugins([text]);
     assert.strictEqual(core.applyOp(null, splice, { plugins: registry }).entry.data.body, 'ab');
-    const merge = { origin: 'B', seq: 1, ts: 5, type: 'merge', id: 'r', data: full.entry.data, meta: full.entry.meta };
+    const merge = { origin: 'B', seq: 1, ts: 5, type: 'merge', sid: 'r', data: full.entry.data, meta: full.entry.meta };
     const joined = core.applyOp(null, merge);
     assert.deepStrictEqual(joined.rejected, [{ field: 'body', reason: 'kind', kind: 't' }]);
     assert.deepStrictEqual(joined.entry.data, {});
@@ -216,7 +216,7 @@ describe('kinds as plugins', () => {
     );
     // A snapshot of the hub lacks the field: a peer must not bootstrap the text from it.
     const page = await b.snapshot();
-    const record = page.records.find((r) => r.id === id);
+    const record = page.records.find((r) => r.sid === id);
     assert.strictEqual(record.meta.blocks.body, undefined);
   });
 

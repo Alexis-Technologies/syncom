@@ -170,7 +170,7 @@ describe('public attachments', () => {
     assert.strictEqual((await db.attachments.sweep({ isPublic })).unpublished, 1, 'the avatar’s, by that rule');
     assert.deepStrictEqual([...copies.keys()], [`${db.path}\n${named(plain)}`]);
     assert.deepStrictEqual(
-      seen.map((asked) => [asked.id, asked.name, asked.entry.digest, asked.data.title, asked.node]).sort(),
+      seen.map((asked) => [asked.sid, asked.name, asked.entry.digest, asked.data.title, asked.node]).sort(),
       [
         [id, 'avatar.png', entry.digest, 'a profile', null],
         [id, 'scan.png', plain.digest, 'a profile', null],
@@ -261,10 +261,10 @@ describe('public attachments', () => {
       public: true,
     });
     assert.deepStrictEqual(calls, [
-      ['syncom/blob', { digest: entry.digest, link: true, id, name: 'avatar.png', expires: 30 }],
+      ['syncom/blob', { digest: entry.digest, link: true, sid: id, name: 'avatar.png', expires: 30 }],
     ]);
     assert.deepStrictEqual(await read(open.url), { status: 200, type: 'image/png', digest: entry.digest });
-    const asked = await db.sync.blobLink(entry.digest, { id, name: 'avatar.png' });
+    const asked = await db.sync.blobLink(entry.digest, { sid: id, name: 'avatar.png' });
     assert.deepStrictEqual([asked.public, asked.expires, asked.size, asked.type], [true, null, 800, 'image/png']);
     // What is not marked gets a signed link, and no copy.
     const scan = await db.attachments.put(id, 'scan.png', pattern(600, 7), { type: 'image/png' });
@@ -284,7 +284,7 @@ describe('public attachments', () => {
     warned.length = 0;
     assert.strictEqual((await db.attachments.url(id, 'scan.png')).public, false);
     assert.deepStrictEqual(
-      warned.map((event) => [event.event, event.digest, event.id, typeof event.node]),
+      warned.map((event) => [event.event, event.digest, event.sid, typeof event.node]),
       [['sync.blob.publish.failed', scan.digest, id, 'string']],
     );
     // Said once a run of failures: the link asked next finds the bucket away still, and adds no line. Once a copy
@@ -318,9 +318,9 @@ describe('public attachments', () => {
     assert.strictEqual((await other.db.attachments.url(id, 'avatar.png')).public, false, 'marked, and refused');
     assert.strictEqual((await other.db.attachments.url(id, 'scan.png')).public, true);
     const [first] = seen;
-    assert.deepStrictEqual(Object.keys(first).sort(), ['data', 'entry', 'id', 'name', 'node']);
+    assert.deepStrictEqual(Object.keys(first).sort(), ['data', 'entry', 'name', 'node', 'sid']);
     assert.deepStrictEqual(
-      [first.id, first.name, first.entry.digest, first.data.title, first.node],
+      [first.sid, first.name, first.entry.digest, first.data.title, first.node],
       [id, 'avatar.png', entry.digest, 'a profile', other.db.nodeId],
     );
     // A rule that fails publishes nothing, and is said.
@@ -446,7 +446,7 @@ describe('public attachments', () => {
     await db.attachments.put(id, 'boom-2.png', pattern(400, 3), { type: 'image/png' });
     assert.deepStrictEqual([...copies.keys()], [`${db.path}\n${named(fine)}`]);
     assert.deepStrictEqual(
-      warned.map((event) => [event.event, event.id, event.name, event.err.message]),
+      warned.map((event) => [event.event, event.sid, event.name, event.err.message]),
       [
         ['attachments.public.failed', id, 'boom.png', 'a rule that fails'],
         ['attachments.public.failed', id, 'boom-2.png', 'a rule that fails'],
@@ -519,7 +519,7 @@ describe('public attachments', () => {
     await host.update(id, { [`_attachments/${late.name}`]: late.entry });
     const context = { client: { data: {} } };
     await unit.hello.handler(context, { node: 'reader', scopes: ['*'], protocol: 1 });
-    const link = await unit.blob.handler(context, { digest: late.entry.digest, id, name: late.name, link: true });
+    const link = await unit.blob.handler(context, { digest: late.entry.digest, sid: id, name: late.name, link: true });
     assert.deepStrictEqual([link.public, link.expires], [true, null]);
     gate.open();
     const swept = await sweeping;
@@ -591,17 +591,17 @@ describe('public attachments', () => {
     warned.length = 0;
     const NOT_FOUND = { code: 404, reason: 'BLOB_NOT_FOUND' };
     for (const name of ['evil.png', 'bare.png', 'loud.png', 'long.png']) {
-      await assert.rejects(unit.blob.handler(context, { digest, id, name, link: true }), NOT_FOUND, name);
-      await assert.rejects(unit.blob.handler(context, { digest, id, name }), NOT_FOUND, name);
+      await assert.rejects(unit.blob.handler(context, { digest, sid: id, name, link: true }), NOT_FOUND, name);
+      await assert.rejects(unit.blob.handler(context, { digest, sid: id, name }), NOT_FOUND, name);
       // Nor are bytes taken for it: nobody reads through a register that is none.
-      await assert.rejects(unit.blobPut.handler(context, { digest, id, name, size: 600 }), {
+      await assert.rejects(unit.blobPut.handler(context, { digest, sid: id, name, size: 600 }), {
         code: 404,
         reason: 'NOT_NAMED',
       });
     }
     assert.strictEqual(copies.size, 0, 'and nothing was published for them');
     // The register that is one is served as before, its copy saying its own words.
-    const link = await unit.blob.handler(context, { digest, id, name: 'a.png', link: true });
+    const link = await unit.blob.handler(context, { digest, sid: id, name: 'a.png', link: true });
     assert.deepStrictEqual([link.public, link.type], [true, 'image/png']);
     assert.deepStrictEqual([...copies.keys()], [`${host.path}\n${named(entry)}`]);
     assert.strictEqual(copies.get(`${host.path}\n${named(entry)}`).encoding, undefined);
@@ -660,7 +660,7 @@ describe('public attachments', () => {
       type: 'text/plain',
     });
     await waitUntil(async () => (await far.db.get(text))?._attachments?.['lines.txt'] !== undefined);
-    assert.strictEqual((await far.db.sync.blobLink(lines.digest, { id: text, name: 'lines.txt' })).size, 6000);
+    assert.strictEqual((await far.db.sync.blobLink(lines.digest, { sid: text, name: 'lines.txt' })).size, 6000);
     // A store that does neither is refused when the unit is made.
     const none = await syncom.createDatabase({
       engine: syncom.memoryEngine(),

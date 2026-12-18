@@ -2,7 +2,7 @@
 
 // The facade's write helpers (src/database.js lends them its api): an entity's `methods`/`statics` checked against
 // what a Document and a Collection answer to already (`checkOrm`), a delete's payload (`tombstone`), an operator
-// delta run as the calls it expands to over a transaction's api (`operate`), and `modify(id, fn)` as the difference
+// delta run as the calls it expands to over a transaction's api (`operate`), and `modify(sid, fn)` as the difference
 // `fn` left (`modifyIn`). Requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only.
 
 const { Document } = require('./document.js');
@@ -17,7 +17,7 @@ const { SyncomError, ArgumentError } = require('./errors.js');
 // definition is taken.
 const checkOrm = (def, label) => {
   for (const name of Object.keys(def.methods ?? {})) {
-    if (name in Document.prototype || name === 'id') {
+    if (name in Document.prototype || name === 'sid') {
       throw new ArgumentError(`${label}: entity ${def.name}: methods.${name} is a member of every Document already`);
     }
   }
@@ -41,37 +41,37 @@ const tombstone = (data) => {
 // write API; a plugin's method the database was not opened with is
 // ALX_ERR_PLUGIN_MISSING. `$set` and the rewrites go as one `set` op, never through
 // `update()` again (a field named like an operator is a field here).
-const operate = async (api, tx, id, delta, options, view) => {
-  const entry = await tx.current(id);
+const operate = async (api, tx, sid, delta, options, view) => {
+  const entry = await tx.current(sid);
   const calls = expand(delta, view, (field) => tx.kindOf(entry, field));
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
     const method = call[0];
-    if (method === 'update') await tx.commit('set', id, { data: call[1] }, { actor: options.actor });
-    else if (method === 'unset') await api.unset(id, call[1], options);
-    else if (method === 'inc') await api.inc(id, call[1], call[2], options);
-    else if (method === 'add' || method === 'remove') await api[method](id, call[1], call[2], options);
+    if (method === 'update') await tx.commit('set', sid, { data: call[1] }, { actor: options.actor });
+    else if (method === 'unset') await api.unset(sid, call[1], options);
+    else if (method === 'inc') await api.inc(sid, call[1], call[2], options);
+    else if (method === 'add' || method === 'remove') await api[method](sid, call[1], call[2], options);
     else if (typeof api[method] !== 'function') throw missing(`${method}()`);
-    else if (method === 'push') await api.push(id, call[1], call[2], options);
-    else await api.splice(id, call[1], call[2], call[3], undefined, options);
+    else if (method === 'push') await api.push(sid, call[1], call[2], options);
+    else await api.splice(sid, call[1], call[2], call[3], undefined, options);
   }
 };
 
-// `modify(id, fn)` inside a transaction: `fn` over a copy of the record as it
+// `modify(sid, fn)` inside a transaction: `fn` over a copy of the record as it
 // reads, inside the queue — nothing lands between the reading and the ops —
 // and what it leaves (what it returns, or the copy when it returns nothing)
 // written as the ops that take the record there: a field changed is a `set`
 // of a register (another kind refuses it, ALX_ERR_FIELD_KIND), a field gone an
 // `unset`, `null` a delete. Resolves to the record as it reads after, or
 // null; no record is ALX_ERR_NOT_FOUND.
-const modifyIn = async (tx, id, fn, options) => {
-  const before = await tx.get(id);
-  if (before === null) throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id });
+const modifyIn = async (tx, sid, fn, options) => {
+  const before = await tx.get(sid);
+  if (before === null) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
   const copy = asJson(before);
   let after = await fn(copy);
   if (after === undefined) after = copy;
   if (after === null) {
-    await tx.delete(id, options);
+    await tx.delete(sid, options);
     return null;
   }
   if (!isPlainObject(after)) throw new ArgumentError('modify() must return an object, null or undefined');
@@ -87,9 +87,9 @@ const modifyIn = async (tx, id, fn, options) => {
   for (const key of Object.keys(before)) {
     if (!Object.hasOwn(after, key) && key !== '$type') gone.push(key);
   }
-  if (gone.length > 0) await tx.unset(id, gone, options);
-  if (changed > 0) await tx.update(id, delta, options);
-  return changed > 0 || gone.length > 0 ? tx.get(id) : before;
+  if (gone.length > 0) await tx.unset(sid, gone, options);
+  if (changed > 0) await tx.update(sid, delta, options);
+  return changed > 0 || gone.length > 0 ? tx.get(sid) : before;
 };
 
 module.exports = { checkOrm, tombstone, operate, modifyIn };

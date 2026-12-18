@@ -17,13 +17,14 @@ Trees come with the `tree` plugin, which `@alexify/syncom/all` registers; with t
 
 <<< @/examples/trees.mjs#build
 
-`treeMove(id, key, node, parent, { after, before })` puts `node` under `parent` (`null` or left out for a
-root), after or before a sibling, or last. It creates the node, the field and the record when they are not
-there, and a move to where the node already is makes no op. The field reads as the roots and their children,
-nested, each node as `{ id, children }` in sibling order.
+`treeMove(sid, key, node, parent, { after, before })` puts `node` under `parent` (`null` or left out for a
+root) in field `key` of record `sid` (the record's sid, the string that names it), after or before a sibling,
+or last. It creates the node, the field and the record when they are not there, and a move to where the node
+already is makes no op. The field reads as the roots and their children, nested, each node as
+`{ id, children }` in sibling order (`id` is the node's name).
 
-A node is a name: any non-empty string of up to 128 characters without control characters. A record id is
-the usual choice, so a node's own data lives in its record and the tree holds only the shape. When the data
+A node is a name: any non-empty string of up to 128 characters without control characters. A record's sid
+is the usual choice, so a node's own data lives in its record and the tree holds only the shape. When the data
 is small, keep it on the node itself:
 
 <<< @/examples/trees.mjs#data
@@ -35,7 +36,7 @@ node's fields under `data`. A write under a node that is not there is refused wi
 
 <<< @/examples/trees.mjs#remove
 
-`treeRemove(id, key, node)` takes the node out with everything under it. A removal is a move under a hidden
+`treeRemove(sid, key, node)` takes the node out with everything under it. A removal is a move under a hidden
 trash node, so the subtree comes back whole when you move the node out again, and a node that another
 node moves into the removed subtree at the same time is hidden with it.
 
@@ -77,7 +78,7 @@ rejects with `ALX_ERR_FIELD_KIND`.
 - A tree keeps every move of every node until the record is reset, a few dozen bytes each, and keeps its fold
   with the field, so a move costs the same in a large tree as in a small one. A field holds 65 536 moves in
   all; past them `treeMove()` rejects with `ALX_ERR_FIELD_KIND` and `kind: 'bound'`.
-  [`compact(id)`](./health#rewrite-a-record-that-has-grown) rewrites the field as one move per node.
+  [`compact(sid)`](./health#rewrite-a-record-that-has-grown) rewrites the field as one move per node.
 - A tree reads 512 levels deep; a move that would reach deeper rejects with `ALX_ERR_OUT_OF_RANGE`.
 - A place among siblings is a fractional index of at most 1 024 characters. After tens of thousands of
   inserts at one spot the next move there rejects with `ALX_ERR_OUT_OF_RANGE`; move a sibling away or compact the

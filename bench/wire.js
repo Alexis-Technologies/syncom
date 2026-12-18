@@ -23,14 +23,14 @@ const bytes = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const main = async () => {
   console.log(`Wire benchmark — Node ${process.version}\n`);
   const keys = await generateSigningKeys();
-  const id = 'd2f0c6a8-3b1e-4f7a-9c2d-5e6f7a8b9c0d';
+  const sid = 'd2f0c6a8-3b1e-4f7a-9c2d-5e6f7a8b9c0d';
   // The common keystroke: one character extending the writer's own run.
   const keystroke = {
     origin: keys.id,
     seq: 1234,
     ts: Date.now(),
     type: 'splice',
-    id,
+    sid,
     key: 'body',
     value: { run: runKey(Date.now() - 5000, keys.id), from: 4321, content: 'z' },
   };

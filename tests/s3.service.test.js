@@ -329,8 +329,8 @@ describe('the blobs store over S3 (a real S3 API)', { skip: serviceSkip('S3_BUCK
     assert.deepStrictEqual(
       a.calls.filter(([procedure]) => procedure === 'syncom/blobPut'),
       [
-        ['syncom/blobPut', 'digest,direct,id,name,size'],
-        ['syncom/blobPut', 'digest,done,id,name,size'],
+        ['syncom/blobPut', 'digest,direct,name,sid,size'],
+        ['syncom/blobPut', 'digest,done,name,sid,size'],
       ],
       'a probe that asks for a URL, then the word that the bytes are there: never the bytes',
     );
@@ -348,7 +348,7 @@ describe('the blobs store over S3 (a real S3 API)', { skip: serviceSkip('S3_BUCK
     assert.strictEqual(hash.digest('hex'), entry.digest);
     assert.deepStrictEqual(
       b.calls.filter(([procedure]) => procedure === 'syncom/blob'),
-      [['syncom/blob', 'digest,direct,id,name']],
+      [['syncom/blob', 'digest,direct,name,sid']],
     );
     assert.deepStrictEqual(b.failed, []);
   });

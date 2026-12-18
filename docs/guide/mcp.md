@@ -18,19 +18,20 @@ replicate to other nodes like any other write.
 
 <<< @/examples/mcp.mjs#tools
 
-`createTools(db, options)` answers one set of tools per collection, named `<Collection>_<verb>`. Each tool is a
-frozen `{ name, description, inputSchema, annotations, execute }`:
+`createTools(db, options)` answers one set of tools per collection, named `<Collection>_<verb>`, and a tool names a
+record by its sid (the string that names it in the database). Each tool is a frozen
+`{ name, description, inputSchema, annotations, execute }`:
 
-| Tool                        | Arguments                                                                                                                                       | Answer                                                                          |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `<Collection>_query`        | `query` (a [Mango query](./query)), `order` (fields, `'-field'` for descending), `limit` (100 by default, at most the `limit` option), `offset` | `{ rows }`                                                                      |
-| `<Collection>_count`        | `query`                                                                                                                                         | `{ count }`                                                                     |
-| `<Collection>_get`          | `id`                                                                                                                                            | `{ record }`, `null` where there is none                                        |
-| `<Collection>_changes`      | `since` (optional), `limit`                                                                                                                     | `{ eventId, changes, more }`; see [Follow changes](#follow-what-changed)        |
-| `<Collection>_wait_changes` | `since`, `limit`, `timeout` (30 000 ms by default, 120 000 at most)                                                                             | what `_changes` answers, once something changed after `since` or at the timeout |
-| `<Collection>_insert`       | `data`                                                                                                                                          | `{ id }`                                                                        |
-| `<Collection>_upsert`       | `id` (optional), `data`                                                                                                                         | `{ id }`: the record written whole under `id`, or under the id its data names   |
-| `<Collection>_delete`       | `id`                                                                                                                                            | `{ id, deleted }`, `deleted: false` where there was nothing to delete           |
+| Tool                        | Arguments                                                                                                                                       | Answer                                                                           |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `<Collection>_query`        | `query` (a [Mango query](./query)), `order` (fields, `'-field'` for descending), `limit` (100 by default, at most the `limit` option), `offset` | `{ rows }`                                                                       |
+| `<Collection>_count`        | `query`                                                                                                                                         | `{ count }`                                                                      |
+| `<Collection>_get`          | `sid`                                                                                                                                           | `{ record }`, `null` where there is none                                         |
+| `<Collection>_changes`      | `since` (optional), `limit`                                                                                                                     | `{ eventId, changes, more }`; see [Follow changes](#follow-what-changed)         |
+| `<Collection>_wait_changes` | `since`, `limit`, `timeout` (30 000 ms by default, 120 000 at most)                                                                             | what `_changes` answers, once something changed after `since` or at the timeout  |
+| `<Collection>_insert`       | `data`                                                                                                                                          | `{ sid }`                                                                        |
+| `<Collection>_upsert`       | `sid` (optional), `data`                                                                                                                        | `{ sid }`: the record written whole under `sid`, or under the sid its data names |
+| `<Collection>_delete`       | `sid`                                                                                                                                           | `{ sid, deleted }`, `deleted: false` where there was nothing to delete           |
 
 ## Call a tool
 
@@ -85,7 +86,7 @@ The same check is exported for your own tools, or for arguments you want to vali
 
 An agent that keeps working on a collection does not need to query it again and again. `_changes` called without
 `since` answers the `eventId` to start from; called with one, it answers the records of the collection that changed
-since, each id once and with `deleted` as it stands now:
+since, each sid once and with `deleted` as it stands now:
 
 <<< @/examples/mcp.mjs#changes
 

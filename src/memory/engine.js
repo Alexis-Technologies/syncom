@@ -28,7 +28,7 @@ const CAPABILITIES = capabilitiesOf({
 
 // A record handed in as text that is no record: kept as the text, read as
 // ALX_ERR_INTEGRITY — what a torn file reads as under the files engine.
-const unreadable = (id) => unreadableRecord(SyncomError, id);
+const unreadable = (sid) => unreadableRecord(SyncomError, sid);
 
 const parsed = (text) => {
   try {
@@ -140,8 +140,8 @@ const logStore = () => {
 const openDb = (path) => {
   const spaces = new Map();
   const records = new Map();
-  // The record ids sorted, until a write set changes them.
-  let sortedIds = null;
+  // The record sids sorted, until a write set changes them.
+  let sortedSids = null;
   const pieces = new Map();
   const copies = new Map();
   let catalog = null;
@@ -204,32 +204,32 @@ const openDb = (path) => {
     },
   };
   const recordStore = {
-    async get(id) {
-      const stored = records.get(id);
+    async get(sid) {
+      const stored = records.get(sid);
       if (stored === undefined) return null;
-      if (stored instanceof Torn) throw unreadable(id);
+      if (stored instanceof Torn) throw unreadable(sid);
       return stored;
     },
-    async raw(id) {
-      const stored = records.get(id);
+    async raw(sid) {
+      const stored = records.get(sid);
       if (stored === undefined) return null;
       return stored instanceof Torn ? stored.text : JSON.stringify(stored);
     },
-    async has(id) {
-      return records.has(id);
+    async has(sid) {
+      return records.has(sid);
     },
-    async getMany(ids) {
+    async getMany(sids) {
       const found = new Map();
-      for (let i = 0; i < ids.length; i++) {
-        const stored = records.get(ids[i]);
-        if (stored instanceof Torn) throw unreadable(ids[i]);
-        if (stored !== undefined) found.set(ids[i], stored);
+      for (let i = 0; i < sids.length; i++) {
+        const stored = records.get(sids[i]);
+        if (stored instanceof Torn) throw unreadable(sids[i]);
+        if (stored !== undefined) found.set(sids[i], stored);
       }
       return found;
     },
-    // The ids sorted once per change, not per page: a copy pages a large database by the last id.
-    async ids({ after = null, limit = Infinity } = {}) {
-      const all = (sortedIds ??= sorted(records.keys()));
+    // The sids sorted once per change, not per page: a copy pages a large database by the last sid.
+    async sids({ after = null, limit = Infinity } = {}) {
+      const all = (sortedSids ??= sorted(records.keys()));
       let low = 0;
       if (after !== null) {
         let high = all.length;
@@ -245,11 +245,11 @@ const openDb = (path) => {
     },
   };
   const pieceStore = {
-    async get(id, name) {
-      return pieces.get(id)?.get(name) ?? null;
+    async get(sid, name) {
+      return pieces.get(sid)?.get(name) ?? null;
     },
-    async getMany(id, names) {
-      const held = pieces.get(id);
+    async getMany(sid, names) {
+      const held = pieces.get(sid);
       const found = new Map();
       if (held === undefined) return found;
       for (let i = 0; i < names.length; i++) {
@@ -257,11 +257,11 @@ const openDb = (path) => {
       }
       return found;
     },
-    async remove(id, name) {
-      const held = pieces.get(id);
+    async remove(sid, name) {
+      const held = pieces.get(sid);
       if (held === undefined) return;
       held.delete(name);
-      if (held.size === 0) pieces.delete(id);
+      if (held.size === 0) pieces.delete(sid);
     },
   };
   const tag = (name) => {
@@ -270,21 +270,21 @@ const openDb = (path) => {
     return held;
   };
   const copyStore = {
-    async get(name, id) {
-      return copies.get(name)?.get(id) ?? null;
+    async get(name, sid) {
+      return copies.get(name)?.get(sid) ?? null;
     },
-    async has(name, id) {
-      return copies.get(name)?.has(id) ?? false;
+    async has(name, sid) {
+      return copies.get(name)?.has(sid) ?? false;
     },
-    async ids(name) {
+    async sids(name) {
       const held = copies.get(name);
       return held === undefined ? [] : sorted(held.keys());
     },
-    async put(name, id, text) {
-      tag(name).set(id, text);
+    async put(name, sid, text) {
+      tag(name).set(sid, text);
     },
-    async remove(name, id) {
-      copies.get(name)?.delete(id);
+    async remove(name, sid) {
+      copies.get(name)?.delete(sid);
     },
     async drop(name) {
       copies.delete(name);
@@ -305,12 +305,12 @@ const openDb = (path) => {
   // microtask — the writer's landing never runs a listener. Every instance hears every write: the writer never
   // listens (a follower alone subscribes), so there is nothing of its own to leave out.
   const listeners = new Set();
-  const announce = (ids) => {
-    if (ids.length === 0 || listeners.size === 0) return;
+  const announce = (sids) => {
+    if (sids.length === 0 || listeners.size === 0) return;
     queueMicrotask(() => {
       for (const listener of listeners) {
         try {
-          listener({ records: ids });
+          listener({ records: sids });
         } catch {
           // A listener's failure is its own.
         }
@@ -324,8 +324,8 @@ const openDb = (path) => {
     },
   };
   const write = async (batch) => {
-    if (batch.records !== undefined || batch.remove !== undefined) sortedIds = null;
-    const ids = [];
+    if (batch.records !== undefined || batch.remove !== undefined) sortedSids = null;
+    const sids = [];
     const puts = batch.kv?.put;
     if (puts !== undefined) {
       for (let i = 0; i < puts.length; i++) space(puts[i][0]).set(puts[i][1], `${puts[i][2]}`);
@@ -336,15 +336,15 @@ const openDb = (path) => {
         const row = rows[i];
         const made = row.pieces?.put;
         if (made !== undefined) {
-          let held = pieces.get(row.id);
-          if (held === undefined) pieces.set(row.id, (held = new Map()));
+          let held = pieces.get(row.sid);
+          if (held === undefined) pieces.set(row.sid, (held = new Map()));
           for (let k = 0; k < made.length; k++) held.set(made[k][0], made[k][1]);
         }
-        records.set(row.id, row.stored !== undefined ? row.stored : parsed(row.text));
-        ids.push(row.id);
+        records.set(row.sid, row.stored !== undefined ? row.stored : parsed(row.text));
+        sids.push(row.sid);
         const dropped = row.pieces?.remove;
         if (dropped !== undefined) {
-          for (let k = 0; k < dropped.length; k++) pieces.get(row.id)?.delete(dropped[k]);
+          for (let k = 0; k < dropped.length; k++) pieces.get(row.sid)?.delete(dropped[k]);
         }
       }
     }
@@ -352,7 +352,7 @@ const openDb = (path) => {
     if (removed !== undefined) {
       for (let i = 0; i < removed.length; i++) {
         records.delete(removed[i]);
-        ids.push(removed[i]);
+        sids.push(removed[i]);
       }
     }
     const copied = batch.copies?.put;
@@ -363,7 +363,7 @@ const openDb = (path) => {
     if (removals !== undefined) {
       for (let i = 0; i < removals.length; i++) spaces.get(removals[i][0])?.delete(removals[i][1]);
     }
-    announce(ids);
+    announce(sids);
   };
   // What the database holds, as JSON would (the records are objects): an estimate, with nothing to say of a quota.
   const estimate = async () => {

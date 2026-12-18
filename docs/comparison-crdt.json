@@ -740,19 +740,19 @@
         },
         "apiStyle": {
           "mark": "",
-          "text": "async methods by record id; live `Document` objects stage edits and `save()`",
+          "text": "async methods by sid; live `Document` objects stage edits and `save()`",
           "note": "Every read and write returns a promise; a write resolves once its op is in the log.",
           "source": "index.d.ts:1521-1741; docs/guide/database.md:280-312"
         },
         "unit": {
           "mark": "",
-          "text": "a record: a JSON object with an id, many per storage",
+          "text": "a record: a JSON object with a sid, many per storage",
           "note": "Each top-level field of a record is one kind — register, counter, set, list, text or tree. A replica is a storage directory: records, the op log, the chain, the catalog.",
           "source": "src/ops.js:3-17; src/ops.js:45-53; docs/guide/replication.md:94-118"
         },
         "manyDocs": {
           "mark": "✅",
-          "text": "a storage holds records by id, in collections, with queries",
+          "text": "a storage holds records by sid, in collections, with queries",
           "source": "index.d.ts:1529-1541; index.d.ts:1862-1876; docs/guide/database.md:324-371"
         },
         "kinds": {
@@ -768,7 +768,7 @@
         "roots": {
           "mark": "",
           "text": "by field name: the first op decides the kind (`inc`, `add`, `splice`, `treeMove`)",
-          "note": "A record is created by `insert()` (a minted UUID) or `set(id)`. Two nodes that create one field with the same kind at once merge into one field — there are no container ids; two `set(id)` of one id are whole-record writes and the newer wins.",
+          "note": "A record is created by `insert()` (a minted UUID) or `set(sid)`. Two nodes that create one field with the same kind at once merge into one field — there are no container ids; two `set(sid)` of one sid are whole-record writes and the newer wins.",
           "source": "docs/guide/replication.md:135-137; src/ops.js:570-588; index.d.ts:1529"
         },
         "values": {
@@ -797,7 +797,7 @@
         },
         "replicaId": {
           "mark": "",
-          "text": "`nodeId`: with `/signing`, the Ed25519 public key (43 base64url characters); without it, what `getId` mints",
+          "text": "`nodeId`: with `/signing`, the Ed25519 public key (43 base64url characters); without it, what `getSid` mints",
           "source": "src/signing/signing.js; src/database.js (#loadIdentity); docs/guide/replication.md"
         },
         "idReuse": {
@@ -833,7 +833,7 @@
         "versionRepr": {
           "mark": "",
           "text": "a version vector `{ 'origin@scope': seq }` as JSON; event ids, stamps, tags",
-          "note": "`get(id, { at })` takes an event id (`'<epoch>.<seq>'`, a position in this node's log), a stamp, `{ vector }` or `{ tag }`.",
+          "note": "`get(sid, { at })` takes an event id (`'<epoch>.<seq>'`, a position in this node's log), a stamp, `{ vector }` or `{ tag }`.",
           "source": "index.d.ts:81-82; index.d.ts:887; src/versions/history.js; docs/guide/versions.md:28-44"
         },
         "versionCmp": {
@@ -858,12 +858,12 @@
         },
         "deleteKey": {
           "mark": "✅",
-          "text": "`unset(id, fields)`: an `unset` op, a tombstone an older concurrent `set` loses to",
+          "text": "`unset(sid, fields)`: an `unset` op, a tombstone an older concurrent `set` loses to",
           "source": "src/database.js:1489 (unset); src/ops.js (unset); docs/guide/database.md"
         },
         "clear": {
           "mark": "✅",
-          "text": "`set(id, {})` or `delete(id)`: a reset; newer concurrent ops survive",
+          "text": "`set(sid, {})` or `delete(sid)`: a reset; newer concurrent ops survive",
           "note": "The reset drops what is stamped below it in every kind: registers, counters, set tags, list and text runs, tree moves.",
           "source": "src/ops.js:337-416; src/ops.js:713-731; docs/guide/replication.md:147-153"
         },
@@ -875,7 +875,7 @@
         },
         "counter": {
           "mark": "✅",
-          "text": "`inc(id, key, value)`: one running sum per origin, added up",
+          "text": "`inc(sid, key, value)`: one running sum per origin, added up",
           "source": "src/ops.js:18-21; src/ops.js:753-767; index.d.ts:1581"
         },
         "counterNum": {
@@ -915,18 +915,18 @@
         },
         "listRange": {
           "mark": "✅",
-          "text": "`splice(id, key, index, count, items)`: one op for both",
+          "text": "`splice(sid, key, index, count, items)`: one op for both",
           "source": "src/fields.js:51-56; src/args.js:40-60"
         },
         "listSet": {
           "mark": "✅",
-          "text": "`setAt(id, key, index, value)`: a value register per element, newer stamp wins",
+          "text": "`setAt(sid, key, index, value)`: a value register per element, newer stamp wins",
           "note": "The value follows the element through a concurrent move.",
           "source": "src/fields.js:171-182; src/text/sequence.js; docs/guide/lists.md:93-114"
         },
         "listMove": {
           "mark": "✅",
-          "text": "`move(id, key, from, to)`; two concurrent moves leave the element once",
+          "text": "`move(sid, key, from, to)`; two concurrent moves leave the element once",
           "note": "At the newer move's place (tests and probe).",
           "source": "src/text/sequence.js; docs/guide/lists.md:104-108; INVARIANTS.md:27"
         },
@@ -969,23 +969,23 @@
         },
         "splice": {
           "mark": "✅",
-          "text": "`splice(id, key, index, count, text)`; past the end is `ALX_ERR_OUT_OF_RANGE`",
+          "text": "`splice(sid, key, index, count, text)`; past the end is `ALX_ERR_OUT_OF_RANGE`",
           "source": "src/fields.js:51-56; docs/guide/lists.md:27-39"
         },
         "updateText": {
           "mark": "✅",
-          "text": "`updateText(id, key, text)`: Myers over UTF-16, one splice per hunk",
+          "text": "`updateText(sid, key, text)`: Myers over UTF-16, one splice per hunk",
           "note": "Diffed inside the mutation queue after the common prefix and suffix; past 1 000 edit steps it is one splice replacing the middle.",
           "source": "src/fields.js:68-93; src/text/myers.js"
         },
         "delta": {
           "mark": "✅",
-          "text": "`toDelta(changes)` and `applyDelta(id, key, delta)`: Quill's form, embeds and marks included",
+          "text": "`toDelta(changes)` and `applyDelta(sid, key, delta)`: Quill's form, embeds and marks included",
           "source": "src/text/text.js:1104 (toDelta), :1150 (applyDelta); docs/guide/lists.md#binding-an-editor"
         },
         "embeds": {
           "mark": "✅",
-          "text": "`insertEmbed(id, key, index, { type, attrs })`: a slot (U+FFFC) whose marker is a register, marked like a character",
+          "text": "`insertEmbed(sid, key, index, { type, attrs })`: a slot (U+FFFC) whose marker is a register, marked like a character",
           "source": "src/text/text.js:832 (insertEmbed), :394 (markerOf); docs/guide/lists.md#embeds-and-blocks"
         },
         "longText": {
@@ -1038,7 +1038,7 @@
         },
         "cursor": {
           "mark": "✅",
-          "text": "`cursor(id, key, index)` → a string; `index(id, key, cursor)` reads it back",
+          "text": "`cursor(sid, key, index)` → a string; `index(sid, key, cursor)` reads it back",
           "source": "src/fields.js:153-169; src/text/sequence.js"
         },
         "cursorSide": {
@@ -1064,7 +1064,7 @@
         },
         "tree": {
           "mark": "✅",
-          "text": "tree field: `treeMove(id, key, node, parent, { after | before })`, `treeRemove`",
+          "text": "tree field: `treeMove(sid, key, node, parent, { after | before })`, `treeRemove`",
           "source": "src/fields.js:203-224; src/tree/moves.js; docs/guide/lists.md:173-190"
         },
         "treeCycle": {
@@ -1145,18 +1145,18 @@
         },
         "patches": {
           "mark": "✅",
-          "text": "`diff(id, from, to)` → JSON patches in the write API's terms",
+          "text": "`diff(sid, from, to)` → JSON patches in the write API's terms",
           "note": "One per field by kind (`put`, `inc`, `add`, `remove`, `splice`, `treeMove`…); a text's marks are not diffed.",
           "source": "src/patch.js:1-28; index.d.ts:918-930; docs/guide/versions.md:177-201"
         },
         "applyPatches": {
           "mark": "✅",
-          "text": "`applyPatches(id, patches)`: new ops, rehearsed, all or none on a refusal",
+          "text": "`applyPatches(sid, patches)`: new ops, rehearsed, all or none on a refusal",
           "source": "src/versions/api.js; docs/guide/versions.md:203-211"
         },
         "pathSub": {
           "mark": "✅",
-          "text": "`observe(id, path, listener)`: the changes of a field, of what hangs under it and of a prefix of it",
+          "text": "`observe(sid, path, listener)`: the changes of a field, of what hangs under it and of a prefix of it",
           "source": "src/database.js:1674 (observe); docs/guide/hooks.md; docs/guide/lists.md#binding-an-editor"
         },
         "eventTiming": {
@@ -1172,13 +1172,13 @@
         },
         "historyList": {
           "mark": "✅",
-          "text": "`history(id, { limit, before })`: versions with type, origin, actor, fields, data",
-          "note": "Per record, newest first, 50 by default; `log.entriesOf(id)` gives the raw entries.",
+          "text": "`history(sid, { limit, before })`: versions with type, origin, actor, fields, data",
+          "note": "Per record, newest first, 50 by default; `log.entriesOf(sid)` gives the raw entries.",
           "source": "src/versions/api.js; index.d.ts:890-916"
         },
         "timeTravel": {
           "mark": "✅",
-          "text": "`get(id, { at })` by event id, stamp, vector or tag; `at(tag)` views",
+          "text": "`get(sid, { at })` by event id, stamp, vector or tag; `at(tag)` views",
           "source": "src/versions/api.js; src/versions/history.js; docs/guide/versions.md:9-44"
         },
         "timeTravelNeeds": {
@@ -1189,13 +1189,13 @@
         },
         "versionDiff": {
           "mark": "✅",
-          "text": "`diff(id, from, to)` between any two versions, as patches",
+          "text": "`diff(sid, from, to)` between any two versions, as patches",
           "note": "Marks are not diffed, and a list's moves come back as splices.",
           "source": "src/versions/api.js; src/patch.js:20-28"
         },
         "revert": {
           "mark": "✅",
-          "text": "`restore(id, at)`: new ops that lead back, whole or not at all",
+          "text": "`restore(sid, at)`: new ops that lead back, whole or not at all",
           "note": "A text's marks are not restored, since they are not diffed.",
           "source": "src/versions/api.js; docs/guide/versions.md:177-211"
         },
@@ -1207,18 +1207,18 @@
         },
         "blame": {
           "mark": "✅",
-          "text": "`lastEditorOf(id, field)`, `editorsOf(id)`, and per element `editorOf(id, key, index)` → `{ origin, ts }`",
+          "text": "`lastEditorOf(sid, field)`, `editorsOf(sid)`, and per element `editorOf(sid, key, index)` → `{ origin, ts }`",
           "source": "src/blame.js:52, :65; src/text/text.js:607 (editorOf); docs/guide/versions.md#who-wrote-what"
         },
         "trim": {
           "mark": "✅",
-          "text": "log retention drops old segments; `compact(id)` rewrites a record's metadata",
+          "text": "log retention drops old segments; `compact(sid)` rewrites a record's metadata",
           "note": "Before what compaction dropped a version is `ALX_ERR_HISTORY_GONE`, and a peer behind the floor bootstraps from a snapshot. `compact()` lays a text's marks again; it names the elements anew, so old cursors read `null` and a stacking mark has a new id.",
           "source": "docs/guide/replication.md; src/versions/api.js (compact, marksOf, inRuns); docs/guide/versions.md#costs"
         },
         "purge": {
           "mark": "✅",
-          "text": "`purge(id)` scrubs the payload from the log here and on every peer it reaches",
+          "text": "`purge(sid)` scrubs the payload from the log here and on every peer it reaches",
           "note": "A purge wins at any stamp; signatures and digests stay so the headers still verify, and the tags drop their copies. Per record, not per field; a peer that never comes back keeps what it had.",
           "source": "src/log.js:556-620; src/apply.js:320-345; docs/guide/database.md:93-117; INVARIANTS.md:22"
         },
@@ -1316,8 +1316,8 @@
         },
         "fastLoad": {
           "mark": "⚠️",
-          "text": "records load by id into a bounded cache; each one parsed whole",
-          "note": "A catalog file indexes ids, and a sequence's index is cached per entry; no lazy or columnar encoding.",
+          "text": "records load by sid into a bounded cache; each one parsed whole",
+          "note": "A catalog file indexes sids, and a sequence's index is cached per entry; no lazy or columnar encoding.",
           "source": "src/entries.js:1-20; src/catalog.js:1-20; src/ops.js:141-162; index.d.ts:1114-1115"
         },
         "compat": {

@@ -25,7 +25,7 @@ export interface ErrorBlock {
   timestamp: number;
 }
 
-export type ContractExecuteArgs = { id: string } & Record<string, unknown>;
+export type ContractExecuteArgs = { sid: string } & Record<string, unknown>;
 
 export type ContractProcedure = (reader: DataReader, args: ContractExecuteArgs) => unknown | Promise<unknown>;
 
@@ -33,14 +33,14 @@ export type ContractProcedure = (reader: DataReader, args: ContractExecuteArgs) 
 export class DataReader {
   constructor(storage: Database);
   /** The record as it reads, `null` when absent; `R` types it. */
-  get<R = RecordData>(id: string): Promise<R | null>;
+  get<R = RecordData>(sid: string): Promise<R | null>;
 }
 
 export class SmartContract {
   constructor(name: string, proc: ContractProcedure, context: ContractContext);
   readonly name: string;
 
-  /** Runs the procedure, saves its result under `args.id`; a failure is recorded as a block and re-thrown. */
+  /** Runs the procedure, saves its result under `args.sid`; a failure is recorded as a block and re-thrown. */
   execute(args: ContractExecuteArgs): Promise<unknown>;
 
   /** Serialises the procedure's source into a block; resolves to its hash. */

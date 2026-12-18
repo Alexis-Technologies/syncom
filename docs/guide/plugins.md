@@ -91,7 +91,7 @@ writes join the transaction:
 
 <<< @/examples/plugins.mjs#own-methods
 
-`core.commit(type, id, payload)` makes a write the way the database's own methods do, through hooks, validation and
+`core.commit(type, sid, payload)` makes a write the way the database's own methods do, through hooks, validation and
 the log; `'set'` with `{ data }` is what `update()` makes. The `core` is the seam syncom's own plugins are written
 against. It is not yet a documented, stable API, so a plugin of yours should keep to `commit` and expect changes
 before the first release. A method named like a member of the database (`insert`, `sync`) or `then` is refused when
@@ -114,7 +114,7 @@ returns a database that has them. Declare your plugin's type next to it:
 ```ts
 import type { Plugin } from '@alexify/syncom';
 
-export declare const archive: Plugin<{ archive(id: string): Promise<void> }>;
+export declare const archive: Plugin<{ archive(sid: string): Promise<void> }>;
 ```
 
 ## Third-party plugins

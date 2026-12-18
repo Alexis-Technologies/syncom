@@ -1,11 +1,11 @@
 'use strict';
 
-// A backend for the connector tests: documents by id with a revision each, a
+// A backend for the connector tests: documents by sid with a revision each, a
 // change feed by sequence, compare-and-set on write (a row whose `assumed`
 // is not what the backend holds is a conflict; a row that assumes nothing
 // known — `assumed` undefined, a probe — is answered as the backend holds it
-// and nothing is written), a row refused by name (`refuse(id, error)` →
-// `{ id, error }`), and a stream of changes — what a CouchDB, a REST endpoint
+// and nothing is written), a row refused by name (`refuse(sid, error)` →
+// `{ sid, error }`), and a stream of changes — what a CouchDB, a REST endpoint
 // or a table with a `modified` column do, in memory. `handlers()` is the pair
 // `replicate()` takes.
 
@@ -29,33 +29,33 @@ const createFakeBackend = () => {
     fail(direction, count = 1) {
       failing[direction] = count;
     },
-    /** A row with this id is refused by name — answered `{ id, error }`, nothing written — until `refuse(id, null)`. */
-    refuse(id, error) {
+    /** A row with this sid is refused by name — answered `{ sid, error }`, nothing written — until `refuse(sid, null)`. */
+    refuse(sid, error) {
       if (error === null) {
-        refusing.delete(id);
+        refusing.delete(sid);
       } else {
-        refusing.set(id, error);
+        refusing.set(sid, error);
       }
     },
     /** A write made on the backend itself (another client's): told to the streams. */
-    write(id, data, { deleted = false } = {}) {
-      const doc = backend.set(id, data, { deleted });
+    write(sid, data, { deleted = false } = {}) {
+      const doc = backend.set(sid, data, { deleted });
       const seq = changes.length;
       for (const emit of listeners) {
-        emit({ documents: [clone({ id, data: doc.data, deleted })], checkpoint: seq });
+        emit({ documents: [clone({ sid, data: doc.data, deleted })], checkpoint: seq });
       }
       return doc;
     },
     /** A write made on the backend that no stream tells of (another client's, behind the connector's back). */
-    set(id, data, { deleted = false } = {}) {
-      const held = docs.get(id);
-      const doc = { id, data: deleted ? null : clone(data), deleted, rev: (held?.rev ?? 0) + 1 };
-      docs.set(id, doc);
+    set(sid, data, { deleted = false } = {}) {
+      const held = docs.get(sid);
+      const doc = { sid, data: deleted ? null : clone(data), deleted, rev: (held?.rev ?? 0) + 1 };
+      docs.set(sid, doc);
       changes.push(clone(doc));
       return doc;
     },
-    read(id) {
-      const doc = docs.get(id);
+    read(sid) {
+      const doc = docs.get(sid);
       return doc === undefined || doc.deleted ? null : clone(doc.data);
     },
     handlers() {
@@ -73,11 +73,11 @@ const createFakeBackend = () => {
             for (let i = 0; i < page.length; i++) {
               // One row per document, as a change feed answers: its newest state, where a later change is this
               // page's or a later one's the document comes there.
-              const current = docs.get(page[i].id) ?? page[i];
+              const current = docs.get(page[i].sid) ?? page[i];
               if (current !== page[i] && changes.indexOf(current) > from + i) {
                 continue;
               }
-              documents.push(clone({ id: current.id, data: current.data, deleted: current.deleted }));
+              documents.push(clone({ sid: current.sid, data: current.data, deleted: current.deleted }));
             }
             return { documents, checkpoint: from + page.length };
           },
@@ -95,26 +95,26 @@ const createFakeBackend = () => {
             }
             const conflicts = [];
             for (const row of rows) {
-              const held = docs.get(row.id);
+              const held = docs.get(row.sid);
               const heldData = held === undefined || held.deleted ? null : held.data;
-              const refusal = refusing.get(row.id);
+              const refusal = refusing.get(row.sid);
               if (refusal !== undefined) {
-                conflicts.push({ id: row.id, error: clone(refusal) });
+                conflicts.push({ sid: row.sid, error: clone(refusal) });
                 continue;
               }
               // A probe (`assumed` undefined): "tell me what you hold" — answered as a refusal, nothing written.
               // Compare-and-set otherwise: the row's `assumed` must be what the backend holds.
               if (row.assumed === undefined || !same(heldData, row.assumed)) {
-                conflicts.push(clone({ id: row.id, data: heldData, deleted: heldData === null }));
+                conflicts.push(clone({ sid: row.sid, data: heldData, deleted: heldData === null }));
                 continue;
               }
               const doc = {
-                id: row.id,
+                sid: row.sid,
                 data: row.deleted ? null : clone(row.data),
                 deleted: row.deleted,
                 rev: (held?.rev ?? 0) + 1,
               };
-              docs.set(row.id, doc);
+              docs.set(row.sid, doc);
               changes.push(clone(doc));
             }
             return conflicts;

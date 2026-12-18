@@ -28,9 +28,9 @@ is no conflict handler. One API in Node.js and the browser.
 
 ## Core Entities
 
-- [Database](https://syncomjs.vercel.app/guide/database): Open a syncom database, choose where it stores data, read and write records by id, make writes atomic, and close it safely.
-- [Schema](https://syncomjs.vercel.app/guide/schema): Define collections, validate every write with metaschema, zod or your own validator, index and constrain fields, and choose how records get their ids.
-- [Collection](https://syncomjs.vercel.app/guide/collection): Add collections to a database, insert, upsert and bulk-write records, read them by id, listen to changes, and add or remove collections at runtime.
+- [Database](https://syncomjs.vercel.app/guide/database): Open a syncom database, choose where it stores data, read and write records by sid, make writes atomic, and close it safely.
+- [Schema](https://syncomjs.vercel.app/guide/schema): Define collections, validate every write with metaschema, zod or your own validator, index and constrain fields, and choose how records get their sids.
+- [Collection](https://syncomjs.vercel.app/guide/collection): Add collections to a database, insert, upsert and bulk-write records, read them by sid, listen to changes, and add or remove collections at runtime.
 - [Document](https://syncomjs.vercel.app/guide/document): Work with a record as one live object, assign fields and save them, use counters and sets through it, and react when it changes here or on another node.
 - [Query](https://syncomjs.vercel.app/guide/query): Find records with Mango queries, sort and page the results, keep a live query up to date, and change or delete everything a query matches.
 - [Query examples](https://syncomjs.vercel.app/guide/query-examples): A cookbook of Mango query operators on the task board, from equality and ranges to arrays, regular expressions, nested fields and logical combinations.

@@ -25,8 +25,8 @@ const SCOPE_NAME = '@alexify/syncom';
 // Span attributes that identify a record, a peer or a tenant. They stay off
 // the span when `includeIdentity` is false — and so does the text of an
 // exception, which names records; they are never metric labels at any
-// setting — a record id or a peer url on a label is unbounded cardinality.
-const IDENTITY_KEYS = Object.freeze(['syncom.record.id', 'syncom.peer.url', 'syncom.peer.node', 'syncom.scope']);
+// setting — a record sid or a peer url on a label is unbounded cardinality.
+const IDENTITY_KEYS = Object.freeze(['syncom.record.sid', 'syncom.peer.url', 'syncom.peer.node', 'syncom.scope']);
 
 const hasMethod = (value, name) => typeof value?.[name] === 'function';
 const noop = () => {};

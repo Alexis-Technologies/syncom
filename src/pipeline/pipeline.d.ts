@@ -5,7 +5,7 @@ import type { Database, RecordChange, Transaction } from '../../index.js';
 
 /** What a handler gets of one turn: the records of the source that changed, their changes (null on a replay), the turn's log position. */
 export interface PipelineBatch {
-  ids: string[];
+  sids: string[];
   changes: RecordChange[] | null;
   /** Replayed from the log at a start, not heard live. */
   replay: boolean;

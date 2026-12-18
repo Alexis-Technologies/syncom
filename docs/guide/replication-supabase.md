@@ -16,8 +16,8 @@ Supabase bundled.
 
 ### Create the table
 
-Besides your fields, the table needs a primary key, a boolean that marks a deletion, and a text column that every
-write sets to a value that sorts in write order. Add the table to Realtime's publication for the live stream.
+Besides your fields, the table needs a primary key (it holds the record's sid), a boolean that marks a deletion,
+and a text column that every write sets to a value that sorts in write order. Add the table to Realtime's publication for the live stream.
 
 ```sql
 create table tasks (
@@ -67,7 +67,7 @@ seen is an `insert`, and a duplicate key is a conflict the same way.
 | --- | --- | --- |
 | `client` | (required) | The Supabase client, or anything with its `from()` builder |
 | `table` | (required) | The table |
-| `primaryKey` | `'id'` | The primary key column: the record's id |
+| `primaryKey` | `'id'` | The primary key column: the record's sid |
 | `modifiedColumn` | `'updated_at'` | The text column every write sets: the pull's order and the push's match |
 | `deletedColumn` | `'deleted'` | The boolean column of a deletion |
 | `schema` | `'public'` | The schema Realtime listens on |
@@ -76,8 +76,8 @@ seen is an `insert`, and a duplicate key is a conflict the same way.
 | `lookback` | `0` | How far before its checkpoint each pull starts, in ms: [rows that commit late](#pull-rows-that-commit-late) |
 | `now` | an ISO date | The value the adapter writes to the modified column |
 
-The adapter also answers `stampOf(id)`, the modified value it last saw for a row. The pull's checkpoint is
-`{ at, id }`: the rows modified after `at`, or at `at` with a greater key, so the rows of one transaction (which share
+The adapter also answers `stampOf(sid)`, the modified value it last saw for a record's row. The pull's checkpoint is
+`{ at, sid }`: the rows modified after `at`, or at `at` with a greater key, so the rows of one transaction (which share
 one `now()`) are never skipped at a page's edge. A checkpoint of any other shape is no checkpoint: the pull starts
 from the beginning. Every Realtime change is a `RESYNC`; the channel's `CHANNEL_ERROR`,
 `TIMED_OUT` or `CLOSED` is an `END`, and the connector subscribes again after a backoff.

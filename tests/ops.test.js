@@ -22,7 +22,7 @@ const { createPlugins } = require('../src/plugin.js');
 const { applyChanges } = require('./utils/changes.js');
 const SHIPPED = createPlugins(PLUGINS);
 
-const op = (type, ts, origin, extra = {}) => ({ type, ts, origin, seq: extra.seq ?? ts, id: 'r', ...extra });
+const op = (type, ts, origin, extra = {}) => ({ type, ts, origin, seq: extra.seq ?? ts, sid: 'r', ...extra });
 
 // Every permutation of a list — the commutativity check runs them all.
 const permutations = (items) => {
@@ -645,7 +645,7 @@ describe('ops module', () => {
         else if (roll < 0.85) made = { type: 'delete' };
         else if (roll < 0.93) made = { type: 'add', key: 'tags', value: [`t${i % 2}`] };
         else made = { type: 'splice', key: 'notes', value: { at: '^', content: `${origin}${i}` } };
-        ops.push({ ...made, ...versioned, ts, origin, id: 'r' });
+        ops.push({ ...made, ...versioned, ts, origin, sid: 'r' });
       }
       // A node stamps its ops in the order it makes them.
       for (const origin of ORIGINS) {
@@ -872,7 +872,7 @@ describe('ops module', () => {
         seq: 1,
         ts: 1,
         type: 'write',
-        id: 'r',
+        sid: 'r',
         scope: 's',
         data: { x: 1 },
         v: 2,
@@ -881,7 +881,7 @@ describe('ops module', () => {
         digest,
         nonce: 'n'.repeat(20),
       },
-      { origin: 'A', seq: 2, ts: 2, type: 'inc', id: 'r', key: 'n', value: 1 },
+      { origin: 'A', seq: 2, ts: 2, type: 'inc', sid: 'r', key: 'n', value: 1 },
       { origin: 'A', seq: 3, ts: 3, type: 'advance', vector: { B: 4 }, from: 'B', sig },
     ];
     const packed = packOps(ops);
@@ -904,7 +904,7 @@ describe('ops module', () => {
       seq: 4,
       ts: 9,
       type: 'version',
-      id: 'r',
+      sid: 'r',
       value: ['title'],
       data: { name: 'a' },
       v: 2,
@@ -926,14 +926,14 @@ describe('ops module', () => {
       [ops[0]].map(({ v, actor, sig: _sig, digest: _digest, nonce, ...row }) => row),
     );
     assert.deepStrictEqual(unpackOps([['A', 1, 1, 'w', 'r']]), [
-      { origin: 'A', seq: 1, ts: 1, type: 'write', id: 'r' },
+      { origin: 'A', seq: 1, ts: 1, type: 'write', sid: 'r' },
     ]);
     assert.deepStrictEqual(unpackOps([['A', 1, 1, 'w'], 'nope']), []);
     assert.deepStrictEqual(unpackOps('nope'), []);
     // The set ops: `+` and `-`, their payload in the key/value slots like inc.
     const sets = [
-      { origin: 'A', seq: 4, ts: 4, type: 'add', id: 'r', key: 't', value: ['x', { a: 1 }] },
-      { origin: 'A', seq: 5, ts: 5, type: 'remove', id: 'r', key: 't', value: [['x', { A: 4 }]] },
+      { origin: 'A', seq: 4, ts: 4, type: 'add', sid: 'r', key: 't', value: ['x', { a: 1 }] },
+      { origin: 'A', seq: 5, ts: 5, type: 'remove', sid: 'r', key: 't', value: [['x', { A: 4 }]] },
     ];
     const rows = packOps(sets);
     assert.strictEqual(rows[0][3], '+');
@@ -952,7 +952,7 @@ describe('ops: a peer-shaped meta', () => {
       deep.next = {};
       deep = deep.next;
     }
-    const write = { origin: 'peer', seq: 1, ts: 1, type: 'write', id: 'r', data: {} };
+    const write = { origin: 'peer', seq: 1, ts: 1, type: 'write', sid: 'r', data: {} };
     assert.strictEqual(isWellFormed({ ...write, actor: top }), false);
     assert.strictEqual(isWellFormed({ ...write, from: top }), false);
     assert.strictEqual(isWellFormed({ ...write, actor: { name: 'alice' } }), true);
@@ -1503,7 +1503,7 @@ describe('ops: a peer-shaped meta', () => {
   });
 
   it('should look type codes up as own keys in pack and unpack', () => {
-    const [row] = packOps([{ origin: 'A', seq: 1, ts: 1, type: 'constructor', id: 'r' }]);
+    const [row] = packOps([{ origin: 'A', seq: 1, ts: 1, type: 'constructor', sid: 'r' }]);
     assert.strictEqual(row[3], 'constructor');
     const [back] = unpackOps([['A', 1, 1, 'constructor', 'r']]);
     assert.strictEqual(back.type, 'constructor', 'an unknown code stays a string for the storage to refuse');
@@ -1611,12 +1611,12 @@ describe('ops: a peer’s sequence ops and blocks', () => {
         seq: 1,
         ts: Date.now(),
         type: 'splice',
-        id,
+        sid: id,
         v: 1,
         key: 'body',
         value: { cut: [null], content: '' },
       },
-      { origin: 'peer', seq: 2, ts: Date.now() + 1, type: 'set', id, v: 1, data: { title: 'after' } },
+      { origin: 'peer', seq: 2, ts: Date.now() + 1, type: 'set', sid: id, v: 1, data: { title: 'after' } },
     ];
     await storage.applyRemote(page);
     assert.deepStrictEqual(await storage.get(id), { title: 'after', body: 'hello' });
@@ -2044,7 +2044,7 @@ describe('ops: the rope a keystroke grows in place', () => {
     let entry = applyOp(null, splice(1, 'A', 1, { at: '^', content: 'hello' })).entry;
     // The field is unset at 5: the block is rebuilt under the new floor, once, and nothing of it is left.
     const start = S.stats();
-    entry = applyOp(entry, { origin: 'U', seq: 1, ts: 5, type: 'unset', id: 'r', value: ['body'] }).entry;
+    entry = applyOp(entry, { origin: 'U', seq: 1, ts: 5, type: 'unset', sid: 'r', value: ['body'] }).entry;
     assert.strictEqual(entry.data.body, undefined);
     assert.strictEqual(S.stats().rebuilds - start.rebuilds, 1, 'the reset rebuilds the block once');
     // B, who saw the text, types after its last letter at 10: a run anchored below the floor, a root.
@@ -2064,7 +2064,7 @@ describe('ops: the rope a keystroke grows in place', () => {
     assert.strictEqual(after.hydrations - before.hydrations, 0, 'nothing hydrated after the reset');
     // A reset above everything rebuilds once more, and the block read back from its JSON reads the same.
     const again = S.stats();
-    entry = applyOp(entry, { origin: 'U', seq: 2, ts: 30, type: 'unset', id: 'r', value: ['body'] }).entry;
+    entry = applyOp(entry, { origin: 'U', seq: 2, ts: 30, type: 'unset', sid: 'r', value: ['body'] }).entry;
     assert.strictEqual(S.stats().rebuilds - again.rebuilds, 1);
     assert.strictEqual(entry.data.body, undefined);
   });
@@ -2073,7 +2073,7 @@ describe('ops: the rope a keystroke grows in place', () => {
 describe('ops: unset, a field’s own reset', () => {
   const { applyOp: coreApplyOp, mergeEntry: coreMergeEntry, kindsOf } = require('../src/ops.js');
   const S = require('../src/text/sequence.js');
-  const at = (ts, origin, type, extra) => ({ origin, seq: ts, ts, type, id: 'r', ...extra });
+  const at = (ts, origin, type, extra) => ({ origin, seq: ts, ts, type, sid: 'r', ...extra });
   it('should let an older set lose to it and a newer one bring the field back; the tombstone persists', () => {
     let entry = coreApplyOp(null, at(1, 'A', 'write', { data: { a: 1, b: 2 } })).entry;
     const unset = coreApplyOp(entry, at(5, 'B', 'unset', { value: ['a', 'nope'] }));
@@ -2153,7 +2153,7 @@ describe('ops: unset, a field’s own reset', () => {
 
 describe('ops: a field as a path, a prefix holding what hangs under it', () => {
   const { applyOp: coreApplyOp, mergeEntry: coreMergeEntry, normalizeMeta, MAX_PATHS } = require('../src/ops.js');
-  const at = (ts, origin, type, extra) => ({ origin, seq: ts, ts, type, id: 'r', ...extra });
+  const at = (ts, origin, type, extra) => ({ origin, seq: ts, ts, type, sid: 'r', ...extra });
   const orders = (ops) => {
     const forward = ops.reduce((entry, item) => coreApplyOp(entry, item).entry, null);
     const backward = [...ops].reverse().reduce((entry, item) => coreApplyOp(entry, item).entry, null);
@@ -2243,7 +2243,7 @@ describe('ops: a field as a path, a prefix holding what hangs under it', () => {
 
 describe('ops: the fields of a list’s elements and a tree’s nodes', () => {
   const S = require('../src/text/sequence.js');
-  const at = (ts, origin, type, extra) => ({ origin, seq: ts, ts, type, id: 'r', ...extra });
+  const at = (ts, origin, type, extra) => ({ origin, seq: ts, ts, type, sid: 'r', ...extra });
   const orders = (ops) => {
     const forward = ops.reduce((entry, item) => applyOp(entry, item).entry, null);
     const backward = [...ops].reverse().reduce((entry, item) => applyOp(entry, item).entry, null);

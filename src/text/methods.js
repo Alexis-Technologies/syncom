@@ -7,7 +7,7 @@
 const sequence = require('./sequence.js');
 const { diff: myers } = require('./myers.js');
 const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
-const { isRecordId, invalidId } = require('../shape.js');
+const { isRecordSid, invalidSid } = require('../shape.js');
 const { floorOf } = require('../vector.js');
 const { blockOf, revisionOf, markerAt, markerArgs, wholeCharacters } = require('./kind.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -17,9 +17,9 @@ const { ArgumentError } = require('../argument-errors.js');
  * `{ origin, ts }` of its run — the node, and the stamp of the splice —
  * or `null` out of range, or when the field is not a list or a text.
  */
-const editorOf = async (core, id, key, index) => {
+const editorOf = async (core, sid, key, index) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('editorOf() takes a non-negative integer index');
-  const field = await held(core, 'editorOf', id, key);
+  const field = await held(core, 'editorOf', sid, key);
   if (field === null) return null;
   const elem = sequence.elemAt(sequence.indexOf(field.entry, key), index);
   if (elem === null) return null;
@@ -46,12 +46,12 @@ const RESOLVED = Promise.resolve();
  * anchors into it. Creates the field, and the record, when absent;
  * rejects with `ALX_ERR_OUT_OF_RANGE` past the field's length.
  */
-const splice = (core, id, key, index, count = 0, content, options) =>
-  core.write('splice', id, spliceArgs('splice', key, index, count, content), { actor: options?.actor });
+const splice = (core, sid, key, index, count = 0, content, options) =>
+  core.write('splice', sid, spliceArgs('splice', key, index, count, content), { actor: options?.actor });
 
 /** Appends `content` to list or text field `key` — a `splice` at the end. */
-const push = (core, id, key, content, options) =>
-  core.write('splice', id, spliceArgs('push', key, null, 0, content), { actor: options?.actor });
+const push = (core, sid, key, content, options) =>
+  core.write('splice', sid, spliceArgs('push', key, null, 0, content), { actor: options?.actor });
 
 /**
  * Makes text field `key` read as `text`: the field is diffed against it
@@ -61,12 +61,12 @@ const push = (core, id, key, content, options) =>
  * ops it took; a difference deeper than a thousand edit steps is one op
  * replacing the middle.
  */
-const updateText = async (core, id, key, text, { actor } = {}) => {
+const updateText = async (core, sid, key, text, { actor } = {}) => {
   fieldName('updateText', key);
   if (typeof text !== 'string') throw new ArgumentError('updateText() takes a string');
-  if (!isRecordId(id)) throw invalidId(id);
+  if (!isRecordSid(sid)) throw invalidSid(sid);
   return core.run(async () => {
-    const current = await core.current(id);
+    const current = await core.current(sid);
     const before = current && !current.encrypted && core.alive(current) ? current.data[key] : undefined;
     // Another kind under the field: the first splice is refused for it.
     const hunks = myers(typeof before === 'string' ? before : '', text);
@@ -88,7 +88,7 @@ const updateText = async (core, id, key, text, { actor } = {}) => {
         const content = entry[2];
         const payload = { key, index, count };
         if (content.length > 0) payload.content = content;
-        const { op, done } = await core.commitNow('splice', id, payload, { actor });
+        const { op, done } = await core.commitNow('splice', sid, payload, { actor });
         if (op === null) continue;
         ops++;
         landings.push(done);
@@ -110,12 +110,12 @@ const updateText = async (core, id, key, text, { actor } = {}) => {
  * `{ many: true }` makes a mark stack with every other of its name
  * (comments), removable only by id. Resolves to the mark's id.
  */
-const mark = async (core, id, key, start, end, name, value, { expand = 'after', many = false, actor } = {}) => {
+const mark = async (core, sid, key, start, end, name, value, { expand = 'after', many = false, actor } = {}) => {
   markArgs('mark', key, start, end, name, expand);
   jsonValue('mark', value);
   const payload = { key, start, end, name, value, expand };
   if (many === true) payload.many = true;
-  const op = await core.commit('mark', id, payload, { actor });
+  const op = await core.commit('mark', sid, payload, { actor });
   return op ? `${op.ts}:${op.origin}` : null;
 };
 
@@ -124,26 +124,26 @@ const mark = async (core, id, key, start, end, name, value, { expand = 'after', 
  * under the reversed expand rule, so the removal grows where the style
  * would not. A `many` mark goes by its id alone (`unmarkById`).
  */
-const unmark = async (core, id, key, start, end, name, { expand = 'after', actor } = {}) => {
+const unmark = async (core, sid, key, start, end, name, { expand = 'after', actor } = {}) => {
   markArgs('unmark', key, start, end, name, expand);
-  await core.commit('mark', id, { key, start, end, name, value: null, expand: sequence.REVERSED[expand] }, { actor });
+  await core.commit('mark', sid, { key, start, end, name, value: null, expand: sequence.REVERSED[expand] }, { actor });
 };
 
 /**
  * Switches one mark of text field `key` off by its id — what `mark()`
  * resolved to — the only way for a `many` mark.
  */
-const unmarkById = async (core, id, key, markId, { actor } = {}) => {
+const unmarkById = async (core, sid, key, markId, { actor } = {}) => {
   fieldName('unmarkById', key);
   if (!sequence.isRunKey(markId)) throw new ArgumentError('unmarkById() takes a mark id');
-  await core.commit('mark', id, { key, off: markId }, { actor });
+  await core.commit('mark', sid, { key, off: markId }, { actor });
 };
 
 // A sequence field as the record holds it — raw, no lens, no hooks — or null.
-const held = async (core, method, id, key) => {
-  if (!isRecordId(id)) throw invalidId(id);
+const held = async (core, method, sid, key) => {
+  if (!isRecordSid(sid)) throw invalidSid(sid);
   fieldName(method, key);
-  const entry = await core.entries.load(id);
+  const entry = await core.entries.load(sid);
   if (!entry || entry.encrypted || !core.alive(entry)) return null;
   const seq = blockOf(entry, key);
   return seq === undefined ? null : { entry, seq, base: floorOf(entry.meta, key) };
@@ -173,25 +173,25 @@ const typedSpans = (field, key) => {
 };
 
 /**
- * Text field `key` of record `id` as runs of equal style: `[{ type: 'text',
+ * Text field `key` of record `sid` as runs of equal style: `[{ type: 'text',
  * text, marks }]`, `marks` per name the winning value (a `many` name lists
  * `{ id, value }`); an embed slot as `{ type: 'embed', value, marks }` or,
  * for a block marker, `{ type: 'block', value }`. Raw: no lens, no read
  * hooks. `null` when the record or the field is not a text.
  */
-const spans = async (core, id, key) => {
-  const field = await held(core, 'spans', id, key);
+const spans = async (core, sid, key) => {
+  const field = await held(core, 'spans', sid, key);
   if (field === null || field.seq.k !== 't') return null;
   return typedSpans(field, key);
 };
 
 /**
- * What list or text field `key` of `id` reads as now, as a token (0 for no
+ * What list or text field `key` of `sid` reads as now, as a token (0 for no
  * such field): given to `applyDelta({ expect, revision })` with the text read
  * beside it, it spares comparing the text while the field is still there.
  */
-const revision = async (core, id, key) => {
-  const field = await held(core, 'revision', id, key);
+const revision = async (core, sid, key) => {
+  const field = await held(core, 'revision', sid, key);
   return field === null ? 0 : revisionOf(field.entry, key);
 };
 
@@ -200,9 +200,9 @@ const revision = async (core, id, key) => {
  * isEmbed }` — or `null` when the slot there is no block marker and no
  * embed, or the field is not a text.
  */
-const block = async (core, id, key, index) => {
+const block = async (core, sid, key, index) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('block() takes a non-negative integer index');
-  const field = await held(core, 'block', id, key);
+  const field = await held(core, 'block', sid, key);
   if (field === null || field.seq.k !== 't') return null;
   const indexed = sequence.indexOf(field.entry, key);
   return index < sequence.lengthOf(indexed) ? markerAt(indexed, index) : null;
@@ -214,8 +214,8 @@ const block = async (core, id, key, index) => {
  * before the first marker is a block of `type` null at index null. `null`
  * when the field is not a text.
  */
-const blocks = async (core, id, key) => {
-  const field = await held(core, 'blocks', id, key);
+const blocks = async (core, sid, key) => {
+  const field = await held(core, 'blocks', sid, key);
   if (field === null || field.seq.k !== 't') return null;
   const out = [];
   let current = null;
@@ -245,10 +245,10 @@ const blocks = async (core, id, key) => {
  * op carrying `vals`). The field reads the slot as the character; `spans()`
  * reads it as `{ type: 'embed', value, marks }`.
  */
-const insertEmbed = async (core, id, key, index, embed, { actor } = {}) => {
+const insertEmbed = async (core, sid, key, index, embed, { actor } = {}) => {
   const payload = spliceArgs('insertEmbed', key, index, 0, EMBED, { embeds: true });
   payload.vals = [[0, markerArgs('insertEmbed', embed, true)]];
-  await core.commit('splice', id, payload, { actor });
+  await core.commit('splice', sid, payload, { actor });
 };
 
 /**
@@ -257,10 +257,10 @@ const insertEmbed = async (core, id, key, index, embed, { actor } = {}) => {
  * its `parents` — in one slot (U+FFFC), the text after it up to the next
  * marker its content. A `splice` op carrying the marker in `vals`.
  */
-const splitBlock = async (core, id, key, index, marker, { actor } = {}) => {
+const splitBlock = async (core, sid, key, index, marker, { actor } = {}) => {
   const payload = spliceArgs('splitBlock', key, index, 0, EMBED, { embeds: true });
   payload.vals = [[0, markerArgs('splitBlock', marker, false)]];
-  await core.commit('splice', id, payload, { actor });
+  await core.commit('splice', sid, payload, { actor });
 };
 
 /**
@@ -268,11 +268,11 @@ const splitBlock = async (core, id, key, index, marker, { actor } = {}) => {
  * content to the block before (a `splice` cutting the slot); rejects with
  * `ALX_ERR_NOT_FOUND` when the slot there is no marker.
  */
-const joinBlock = async (core, id, key, index, { actor } = {}) => {
+const joinBlock = async (core, sid, key, index, { actor } = {}) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('joinBlock() takes a non-negative integer index');
   const payload = spliceArgs('joinBlock', key, index, 1);
   payload.marker = true;
-  await core.commit('splice', id, payload, { actor });
+  await core.commit('splice', sid, payload, { actor });
 };
 
 /**
@@ -280,12 +280,12 @@ const joinBlock = async (core, id, key, index, { actor } = {}) => {
  * attrs, isEmbed? }` (an `assign` op: last writer wins); rejects with
  * `ALX_ERR_NOT_FOUND` when the slot there is no marker.
  */
-const updateBlock = async (core, id, key, index, marker, { actor } = {}) => {
+const updateBlock = async (core, sid, key, index, marker, { actor } = {}) => {
   fieldName('updateBlock', key);
   if (!Number.isInteger(index) || index < 0) {
     throw new ArgumentError('updateBlock() takes a non-negative integer index');
   }
-  await core.commit('assign', id, { key, index, value: markerArgs('updateBlock', marker) }, { actor });
+  await core.commit('assign', sid, { key, index, value: markerArgs('updateBlock', marker) }, { actor });
 };
 
 /**
@@ -295,12 +295,12 @@ const updateBlock = async (core, id, key, index, marker, { actor } = {}) => {
  * send. `index()` says where it is now. `null` out of range or when the
  * field is not a list or a text.
  */
-const cursor = async (core, id, key, index, { side = 'before' } = {}) => {
+const cursor = async (core, sid, key, index, { side = 'before' } = {}) => {
   if (side !== 'before' && side !== 'after') throw new ArgumentError("cursor() takes side: 'before' or 'after'");
-  const field = await held(core, 'cursor', id, key);
+  const field = await held(core, 'cursor', sid, key);
   if (field === null) return null;
   const indexed = sequence.indexOf(field.entry, key);
-  wholeCharacters(id, key, indexed, index);
+  wholeCharacters(sid, key, indexed, index);
   return sequence.cursorAt(indexed, index, side);
 };
 
@@ -309,23 +309,23 @@ const cursor = async (core, id, key, index, { side = 'before' } = {}) => {
  * under it is spelled with (`items/<name>/body`); a list element keeps its
  * name across moves. `null` out of range or when the field is not a list.
  */
-const elementName = async (core, id, key, index) => {
+const elementName = async (core, sid, key, index) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('elementAt() takes a non-negative integer index');
-  const field = await held(core, 'elementAt', id, key);
+  const field = await held(core, 'elementAt', sid, key);
   if (field === null || field.seq.k !== 'l') return null;
   return sequence.elemAt(sequence.indexOf(field.entry, key), index);
 };
 
 /** The names of the elements of list field `key`, in order; `[]` when the field is not a list. */
-const elements = async (core, id, key) => {
-  const field = await held(core, 'elements', id, key);
+const elements = async (core, sid, key) => {
+  const field = await held(core, 'elements', sid, key);
   return field === null || field.seq.k !== 'l' ? [] : [...sequence.elems(sequence.indexOf(field.entry, key))];
 };
 
 /** Where `cursor` is now in list or text field `key`; `null` once its place is gone (a reset, a field no longer a sequence). */
-const index = async (core, id, key, token) => {
+const index = async (core, sid, key, token) => {
   if (typeof token !== 'string' || !sequence.isAnchor(token)) throw new ArgumentError('index() takes a cursor');
-  const field = await held(core, 'index', id, key);
+  const field = await held(core, 'index', sid, key);
   return field === null ? null : sequence.indexOfCursor(sequence.indexOf(field.entry, key), token);
 };
 
@@ -338,21 +338,21 @@ const sideOf = (token) => (token === sequence.HEAD || token.startsWith('>') ? 'a
  * a selection is restored from after edits around it — or `null` once its
  * place is gone.
  */
-const position = async (core, id, key, token) => {
+const position = async (core, sid, key, token) => {
   if (typeof token !== 'string' || !sequence.isAnchor(token)) throw new ArgumentError('position() takes a cursor');
-  const field = await held(core, 'position', id, key);
+  const field = await held(core, 'position', sid, key);
   if (field === null) return null;
   const at = sequence.indexOfCursor(sequence.indexOf(field.entry, key), token);
   return at === null ? null : { index: at, side: sideOf(token) };
 };
 
 /** `position()` of several cursors at once, in one read of the field: an array, `null` per cursor whose place is gone. */
-const positions = async (core, id, key, cursors) => {
+const positions = async (core, sid, key, cursors) => {
   if (!Array.isArray(cursors)) throw new ArgumentError('positions() takes an array of cursors');
   for (const token of cursors) {
     if (typeof token !== 'string' || !sequence.isAnchor(token)) throw new ArgumentError('positions() takes cursors');
   }
-  const field = await held(core, 'positions', id, key);
+  const field = await held(core, 'positions', sid, key);
   if (field === null) {
     const none = [];
     for (let i = 0; i < cursors.length; i++) none.push(null);
@@ -374,11 +374,11 @@ const positions = async (core, id, key, cursors) => {
  * the embed slot at `index` (`{ type, parents, attrs, isEmbed }`, or null);
  * rejects with `ALX_ERR_NOT_FOUND` for a slot that is no embed.
  */
-const setAt = (core, id, key, at, value, options) => {
+const setAt = (core, sid, key, at, value, options) => {
   fieldName('setAt', key);
   if (!Number.isInteger(at) || at < 0) throw new ArgumentError('setAt() takes a non-negative integer index');
   jsonValue('setAt', value);
-  return core.write('assign', id, { key, index: at, value }, { actor: options?.actor });
+  return core.write('assign', sid, { key, index: at, value }, { actor: options?.actor });
 };
 
 /**
@@ -387,13 +387,13 @@ const setAt = (core, id, key, at, value, options) => {
  * it once, at the newer move's place; a move concurrent with a removal of
  * the element brings it back.
  */
-const move = (core, id, key, from, to, options) => {
+const move = (core, sid, key, from, to, options) => {
   fieldName('move', key);
   if (!Number.isInteger(from) || from < 0 || !Number.isInteger(to) || to < 0) {
     throw new ArgumentError('move() takes non-negative integer indices');
   }
   if (from === to) return RESOLVED;
-  return core.write('move', id, { key, index: from, to }, { actor: options?.actor });
+  return core.write('move', sid, { key, index: from, to }, { actor: options?.actor });
 };
 
 module.exports = {

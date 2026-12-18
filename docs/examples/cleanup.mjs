@@ -8,7 +8,7 @@ import { createMesh, settle, memoryEngine } from '@alexify/syncom/testing';
 const DAY = 24 * 60 * 60 * 1000;
 const board = await createDatabase({ path: 'board', schema: { entities: { Task: {} } } });
 const task = await board.Task.insert({ title: 'Old task', done: true });
-await board.Task.delete(task.id);
+await board.Task.delete(task.sid);
 
 // #region run
 import { cleanup } from '@alexify/syncom/cleanup';
@@ -22,16 +22,16 @@ assert.deepEqual(await sweeper.run(), { folded: 0, dropped: 0, skipped: 1 });
 // A test can move the clock instead of waiting a month.
 const aMonthLater = cleanup(board, { now: () => Date.now() + 32 * DAY });
 console.log(await aMonthLater.run()); // { folded: 1, dropped: 0, skipped: 0 }
-console.log(await board.Task.get(task.id)); // null: still deleted
+console.log(await board.Task.get(task.sid)); // null: still deleted
 // #endregion later
 assert.deepEqual(await aMonthLater.run(), { folded: 0, dropped: 0, skipped: 0 }, 'folded once');
-assert.equal(await board.Task.get(task.id), null);
+assert.equal(await board.Task.get(task.sid), null);
 
 // #region revive
-await board.set(task.id, { $type: 'Task', title: 'Old task, back', done: false }); // a write above the delete
-console.log(await board.Task.get(task.id)); // { $type: 'Task', title: 'Old task, back', done: false }
+await board.set(task.sid, { $type: 'Task', title: 'Old task, back', done: false }); // a write above the delete
+console.log(await board.Task.get(task.sid)); // { $type: 'Task', title: 'Old task, back', done: false }
 // #endregion revive
-assert.equal((await board.Task.get(task.id)).title, 'Old task, back');
+assert.equal((await board.Task.get(task.sid)).title, 'Old task, back');
 
 // #region schedule
 sweeper.start(); // a sweep every runEach ms (five minutes by default) until stop() or close()

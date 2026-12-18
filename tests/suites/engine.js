@@ -102,8 +102,8 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       const a = stored({ title: 'a' }, { clock: {}, base: 0, deleted: 5 });
       await db.write({
         records: [
-          { id: 'b', stored: b },
-          { id: 'a', stored: a },
+          { sid: 'b', stored: b },
+          { sid: 'a', stored: a },
         ],
       });
       assert.deepStrictEqual(await db.records.get('a'), a);
@@ -112,17 +112,17 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       const many = await db.records.getMany(['b', 'missing', 'a']);
       assert.deepStrictEqual([...many.keys()], ['b', 'a']);
       assert.deepStrictEqual(many.get('b'), b);
-      assert.deepStrictEqual(await db.records.ids(), ['a', 'b'], 'id order, tombstones included');
-      assert.deepStrictEqual(await db.records.ids({ after: 'a' }), ['b']);
-      assert.deepStrictEqual(await db.records.ids({ limit: 1 }), ['a']);
-      assert.deepStrictEqual(await db.records.ids({ after: 'b' }), []);
+      assert.deepStrictEqual(await db.records.sids(), ['a', 'b'], 'sid order, tombstones included');
+      assert.deepStrictEqual(await db.records.sids({ after: 'a' }), ['b']);
+      assert.deepStrictEqual(await db.records.sids({ limit: 1 }), ['a']);
+      assert.deepStrictEqual(await db.records.sids({ after: 'b' }), []);
       // A record written again is replaced; a text given as `text` is stored as given.
-      await db.write({ records: [{ id: 'a', text: JSON.stringify(stored({ title: 'a2' })) }] });
+      await db.write({ records: [{ sid: 'a', text: JSON.stringify(stored({ title: 'a2' })) }] });
       assert.deepStrictEqual((await db.records.get('a')).data, { title: 'a2' });
       // A removal takes the record (a sealed record removed).
       await db.write({ remove: ['a'] });
       assert.strictEqual(await db.records.get('a'), null);
-      assert.deepStrictEqual(await db.records.ids(), ['b']);
+      assert.deepStrictEqual(await db.records.sids(), ['b']);
     } finally {
       await done();
     }
@@ -140,7 +140,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       await db.write({
         records: [
           {
-            id: 'r',
+            sid: 'r',
             stored: stored({}, meta, { gen: 2 }),
             pieces: {
               put: [
@@ -154,11 +154,11 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       assert.strictEqual(await db.pieces.get('r', 'r~1.json'), '{"x":1}');
       assert.strictEqual(await db.pieces.get('r', 'r~2.json'), '{"y":2}');
       assert.strictEqual(await db.pieces.get('r', 'r~3.json'), null);
-      assert.deepStrictEqual(await db.records.ids(), ['r'], 'a piece is no record');
+      assert.deepStrictEqual(await db.records.sids(), ['r'], 'a piece is no record');
       await db.write({
         records: [
           {
-            id: 'r',
+            sid: 'r',
             stored: stored({}, meta, { gen: 3 }),
             pieces: { put: [['r~3.json', '{"z":3}']], remove: ['r~1.json'] },
           },
@@ -176,7 +176,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
     try {
       const made = [];
       for (let i = 1; i <= 5; i++) made.push([`r~${i}.json`, `{"n":${i}}`]);
-      await db.write({ records: [{ id: 'r', stored: stored({ n: 1 }), pieces: { put: made } }] });
+      await db.write({ records: [{ sid: 'r', stored: stored({ n: 1 }), pieces: { put: made } }] });
       const found = await db.pieces.getMany('r', ['r~2.json', 'r~5.json', 'r~9.json']);
       assert.deepStrictEqual(
         [...found],
@@ -258,7 +258,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
     try {
       assert.strictEqual(await db.copies.get('v1', 'a'), null);
       assert.strictEqual(await db.copies.has('v1', 'a'), false);
-      assert.deepStrictEqual(await db.copies.ids('v1'), []);
+      assert.deepStrictEqual(await db.copies.sids('v1'), []);
       await db.copies.put('v1', 'b', '{"data":{"n":1}}');
       await db.copies.put('v1', 'a', '{"data":{"n":2}}');
       await db.write({
@@ -271,15 +271,15 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       });
       assert.strictEqual(await db.copies.get('v1', 'a'), '{"data":{"n":2}}');
       assert.strictEqual(await db.copies.has('v1', 'c'), true);
-      assert.deepStrictEqual(await db.copies.ids('v1'), ['a', 'b', 'c']);
-      assert.deepStrictEqual(await db.copies.ids('.pending'), ['a']);
+      assert.deepStrictEqual(await db.copies.sids('v1'), ['a', 'b', 'c']);
+      assert.deepStrictEqual(await db.copies.sids('.pending'), ['a']);
       assert.strictEqual(await db.copies.get('v2', 'a'), null, 'another tag');
       await db.copies.remove('v1', 'b');
       await db.copies.remove('v1', 'missing');
-      assert.deepStrictEqual(await db.copies.ids('v1'), ['a', 'c']);
+      assert.deepStrictEqual(await db.copies.sids('v1'), ['a', 'c']);
       await db.copies.drop('v1');
-      assert.deepStrictEqual(await db.copies.ids('v1'), []);
-      assert.deepStrictEqual(await db.copies.ids('.pending'), ['a'], 'another tag keeps its copies');
+      assert.deepStrictEqual(await db.copies.sids('v1'), []);
+      assert.deepStrictEqual(await db.copies.sids('.pending'), ['a'], 'another tag keeps its copies');
     } finally {
       await done();
     }
@@ -297,7 +297,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
           ],
           remove: [['', 'gone.json']],
         },
-        records: [{ id: 'x', stored: stored({ n: 1 }) }],
+        records: [{ sid: 'x', stored: stored({ n: 1 }) }],
       });
       assert.strictEqual(await db.kv.get('blockchain', 'h1.json'), '{"prev":"0"}');
       assert.strictEqual(await db.kv.get('blockchain', '.blockchain.json'), '{"tailHash":"h1"}');
@@ -316,10 +316,10 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
   it('should reject a record that does not parse with INTEGRITY, unreadable', async () => {
     const { db, done } = await open();
     try {
-      await db.write({ records: [{ id: 'torn', text: '{"data":' }] });
+      await db.write({ records: [{ sid: 'torn', text: '{"data":' }] });
       await assert.rejects(() => db.records.get('torn'), {
         code: 'ALX_ERR_INTEGRITY',
-        id: 'torn',
+        sid: 'torn',
         reason: 'unreadable',
       });
       assert.strictEqual(await db.records.raw('torn'), '{"data":');
@@ -339,15 +339,15 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       }
       for (let i = 0; i < ids.length; i += 300) {
         const rows = [];
-        for (let k = i; k < Math.min(i + 300, ids.length); k++) rows.push({ id: ids[k], stored: stored({ n: k }) });
+        for (let k = i; k < Math.min(i + 300, ids.length); k++) rows.push({ sid: ids[k], stored: stored({ n: k }) });
         await db.write({ records: rows });
       }
       const sorted = ids.slice().sort();
-      assert.deepStrictEqual(await db.records.ids(), sorted);
+      assert.deepStrictEqual(await db.records.sids(), sorted);
       const paged = [];
       let after = null;
       for (;;) {
-        const page = await db.records.ids({ after, limit: 250 });
+        const page = await db.records.sids({ after, limit: 250 });
         if (page.length === 0) break;
         for (const id of page) paged.push(id);
         after = page[page.length - 1];
@@ -366,11 +366,11 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
     const b = await engine.open(two, { logger: null });
     try {
       await a.write({
-        records: [{ id: 'r', stored: stored({ of: 'a' }) }],
+        records: [{ sid: 'r', stored: stored({ of: 'a' }) }],
         kv: { put: [['', 'node.json', '{"id":"a"}', undefined]] },
       });
       await b.write({
-        records: [{ id: 'r', stored: stored({ of: 'b' }) }],
+        records: [{ sid: 'r', stored: stored({ of: 'b' }) }],
         kv: { put: [['', 'node.json', '{"id":"b"}', undefined]] },
       });
       await a.copies.put('v1', 'r', '{}');
@@ -387,7 +387,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       assert.strictEqual(await again.kv.get('', 'branch.json'), null, 'branch.json goes last, but goes');
       assert.strictEqual(await again.copies.get('v1', 'r'), null, 'the tags’ copies go too');
       assert.deepStrictEqual(await again.kv.list('tags/v1/index'), []);
-      assert.deepStrictEqual(await again.records.ids(), []);
+      assert.deepStrictEqual(await again.records.sids(), []);
       await again.close();
       assert.deepStrictEqual((await b.records.get('r')).data, { of: 'b' }, 'the other database is whole');
     } finally {

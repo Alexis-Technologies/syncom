@@ -57,7 +57,7 @@ one process:
 
 The insert went to the worker and was written there; the tab's live query heard it through the store. A
 `collection()` of the shared database writes through the leader and reads the current instance's data, and
-`insert()` answers the id on either role, since a live document does not cross a port.
+`insert()` answers the sid on either role, since a live document does not cross a port.
 
 </div>
 
@@ -73,11 +73,11 @@ it lands in the store.
 A follower is a read-only database with its writes forwarded, which leaves a few things to the leader:
 
 - `observe()` is not offered on the shared database, because a follower raises no `transaction` event; use a
-  live query (`select().watch()`) or `shared.document(id)` instead.
-- A collection's `modify(id, fn)` and a write by query (`remove()`) reject with `ALX_ERR_NOT_LEADER`: a function does not
+  live query (`select().watch()`) or `shared.document(sid)` instead.
+- A collection's `modify(sid, fn)` and a write by query (`remove()`) reject with `ALX_ERR_NOT_LEADER`: a function does not
   cross a port.
 - `transact(fn)` on a follower is recorded: `fn` runs in the tab, its writes are noted and sent as one transaction,
-  so `fn` cannot read what it wrote, and `insert()` is refused inside it (use `set()` with an id of your own).
+  so `fn` cannot read what it wrote, and `insert()` is refused inside it (use `set()` with a sid of your own).
 - A write waits for a leader for up to `failover` milliseconds (10 000 by default), for example while a new worker
   takes over, and then rejects with `ALX_ERR_LEADER_LOST`; `maybeApplied: true` on that error means read the record before
   you write it again.

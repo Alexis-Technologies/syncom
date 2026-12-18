@@ -15,8 +15,9 @@ file. Imports come in two kinds: a **merge**, which brings records over with the
 <<< @/examples/import-export.mjs#export
 
 A dump holds every record a [snapshot](./sync-protocol) would hand a peer: live records and tombstones, each with
-the metadata that lets another node merge it exactly, in id order. Beside the records it names the node that made
-it, its schema version and hash, the field kinds it holds, and its position in the log (`eventId` and `vector`).
+the metadata that lets another node merge it exactly, in sid order (a record's sid is the string that names it).
+Beside the records it names the node that made it, its schema version and hash, the field kinds it holds, and its
+position in the log (`eventId` and `vector`).
 
 To export some collections, or plain data for a reader that is not syncom, narrow it down:
 
@@ -46,17 +47,17 @@ importing node, so the node's peers receive the records through sync. A merge ne
 
 <<< @/examples/import-export.mjs#insert
 
-`mode: 'insert'` writes each record, as it reads, under its id as an ordinary write of the importing node, with new
+`mode: 'insert'` writes each record, as it reads, under its sid as an ordinary write of the importing node, with new
 timestamps. A record that is deleted in the dump is deleted here. The record is written whole, so field
 kinds are not kept: a counter or a set in the dump becomes a plain value. Use it when the imported data should
 win over what the database holds, or when the dump has no metadata.
 
-The same mode imports records from anywhere. A dump is only `{ records: [{ id, data }] }` as far as an insert is
+The same mode imports records from anywhere. A dump is only `{ records: [{ sid, data }] }` as far as an insert is
 concerned, so data exported from another database imports once you shape it that way:
 
 <<< @/examples/import-export.mjs#foreign
 
-Put the collection in `data.$type`, and mark records to delete with `deleted: true`. Ids must be valid syncom ids
+Put the collection in `data.$type`, and mark records to delete with `deleted: true`. Each `sid` must be a valid one
 (letters, digits, `_`, `@`, `-` and `.`, up to 128 characters).
 
 ## Bring the attachments along

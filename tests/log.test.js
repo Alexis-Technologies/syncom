@@ -16,7 +16,7 @@ const op = (origin, seq, extra = {}) => ({
   origin,
   seq,
   ts: seq,
-  id: `r${seq}`,
+  sid: `r${seq}`,
   data: { v: seq },
   ...extra,
 });
@@ -234,11 +234,11 @@ describe('OpLog', () => {
         },
       };
       const log = await openLog(dir, { rollAfter: 2, fsi });
-      for (let seq = 1; seq <= 6; seq++) await log.append([op('A', seq, { id: seq % 2 === 0 ? 'x' : `r${seq}` })]);
+      for (let seq = 1; seq <= 6; seq++) await log.append([op('A', seq, { sid: seq % 2 === 0 ? 'x' : `r${seq}` })]);
       assert.strictEqual(await log.scrub('x'), 3);
       written.length = 0;
       // One more op of x, open still: the second scrub takes it alone.
-      await log.append([op('A', 7, { id: 'x' })]);
+      await log.append([op('A', 7, { sid: 'x' })]);
       written.length = 0;
       assert.strictEqual(await log.scrub('x'), 1);
       assert.ok(written.length > 0, 'the file of the new op is rewritten');
@@ -248,8 +248,8 @@ describe('OpLog', () => {
       written.length = 0;
       assert.strictEqual(await log.scrub('x'), 0);
       assert.deepStrictEqual(written, [], 'nothing fresh: nothing written');
-      // Several ids at once: the entries of each taken, counted together, the files rewritten once.
-      await log.append([op('A', 8, { id: 'x' }), op('A', 9, { id: 'r9' })]);
+      // Several sids at once: the entries of each taken, counted together, the files rewritten once.
+      await log.append([op('A', 8, { sid: 'x' }), op('A', 9, { sid: 'r9' })]);
       written.length = 0;
       assert.strictEqual(await log.scrub(['x', 'r9', 'nope']), 2);
       assert.strictEqual(new Set(written).size, written.length, 'each file once');
@@ -416,11 +416,11 @@ describe('OpLog', () => {
     const dir = await createTemp();
     try {
       const log = await openLog(dir, { rollAfter: 2 });
-      await log.append([op('A', 1, { id: 'secret', data: { ssn: 'SECRET-1' } }), op('A', 2)]);
-      await log.append([op('A', 3, { id: 'secret', type: 'add', key: 'tags', value: ['SECRET-3'] })]);
-      await log.append([op('A', 4, { id: 'other', data: { ssn: 'OTHER' } })]);
+      await log.append([op('A', 1, { sid: 'secret', data: { ssn: 'SECRET-1' } }), op('A', 2)]);
+      await log.append([op('A', 3, { sid: 'secret', type: 'add', key: 'tags', value: ['SECRET-3'] })]);
+      await log.append([op('A', 4, { sid: 'other', data: { ssn: 'OTHER' } })]);
       const signed = { sig: 'S'.repeat(86), digest: 'd'.repeat(64), nonce: 'SECRET-NONCE-0000' };
-      await log.append([op('A', 5, { id: 'secret', data: { ssn: 'SECRET-2' }, ...signed })]);
+      await log.append([op('A', 5, { sid: 'secret', data: { ssn: 'SECRET-2' }, ...signed })]);
       assert.strictEqual(await log.scrub('secret'), 3);
       assert.strictEqual(await log.scrub('secret'), 0, 'idempotent');
       assert.strictEqual(await log.scrub('nope'), 0);
@@ -637,7 +637,7 @@ it('should carry latestTs in the index: a reopen with everything sealed still kn
   try {
     const ahead = Date.now() + 3_600_000;
     const log = await openLog(dir, { rollAfter: 1 });
-    await log.append([{ origin: 'A', seq: 1, ts: ahead, type: 'write', id: 'r', data: {} }]);
+    await log.append([{ origin: 'A', seq: 1, ts: ahead, type: 'write', sid: 'r', data: {} }]);
     await log.close();
     const index = JSON.parse(await fs.readFile(path.join(dir, 'log', 'index.json'), 'utf8'));
     assert.strictEqual(index.latestTs, ahead);
@@ -861,14 +861,14 @@ describe('a journal: a line per group, a torn last line left out, a failed line 
       const log = await openLog(dir, { rollAfter: 100, sealApplied: true, fsi });
       await log.append([op('A', 1)]);
       lying = true;
-      await assert.rejects(log.append([op('A', 2, { id: 'stale' })]), /disk said no/);
+      await assert.rejects(log.append([op('A', 2, { sid: 'stale' })]), /disk said no/);
       lying = false;
-      const [{ seq }] = await log.append([op('B', 1, { id: 'fresh' })]);
+      const [{ seq }] = await log.append([op('B', 1, { sid: 'fresh' })]);
       assert.strictEqual(seq, 2, 'the seq was handed out again');
       assert.strictEqual((await lines(dir)).length, 2, 'into a journal of its own');
       const reopened = await openLog(dir, { rollAfter: 100, sealApplied: true });
       assert.deepStrictEqual(
-        reopened.since(undefined).map((entry) => [entry.seq, entry.op.origin, entry.op.id]),
+        reopened.since(undefined).map((entry) => [entry.seq, entry.op.origin, entry.op.sid]),
         [
           [1, 'A', 'r1'],
           [2, 'B', 'fresh'],
@@ -884,18 +884,18 @@ describe('a journal: a line per group, a torn last line left out, a failed line 
     const dir = await createTemp();
     try {
       const log = await openLog(dir, { rollAfter: 3, sealApplied: true });
-      await log.append([op('A', 1, { id: 'secret', data: { pin: 1234 } })]);
-      await log.append([op('A', 2, { id: 'other', data: { n: 1 } })]);
+      await log.append([op('A', 1, { sid: 'secret', data: { pin: 1234 } })]);
+      await log.append([op('A', 2, { sid: 'other', data: { n: 1 } })]);
       assert.strictEqual(await log.scrub('secret'), 1);
       const [journal] = await lines(dir);
       const text = await fs.readFile(journal, 'utf8');
       assert.ok(!text.includes('1234'), 'the payload left the journal');
       assert.strictEqual(text.split('\n').filter(Boolean).length, 2, 'a line per group still');
       log.applied(1, 2);
-      await log.append([op('A', 3, { id: 'other' })]);
+      await log.append([op('A', 3, { sid: 'other' })]);
       // The third group rolled: 1 and 2 sealed, 3 waits for its record.
       assert.strictEqual(log.segments, 1);
-      await log.append([op('A', 4, { id: 'other' })]);
+      await log.append([op('A', 4, { sid: 'other' })]);
       const names = await lines(dir);
       assert.strictEqual(names.length, 2, 'the journal of group 3, and a new one begun after the roll');
     } finally {
@@ -970,7 +970,7 @@ it('should lose no group and leave no payload when a scrub is cut short as it re
   };
   const log = await openLog('store', { fsi, rollAfter: 100 });
   for (let seq = 1; seq <= 6; seq++) {
-    await log.append([op('me', seq, seq === 2 ? { id: 'secret', data: { pin: 987654 } } : {})]);
+    await log.append([op('me', seq, seq === 2 ? { sid: 'secret', data: { pin: 987654 } } : {})]);
   }
   assert.deepStrictEqual(log.vector, { me: 6 });
   tearNext = true;
@@ -1012,14 +1012,14 @@ it('should read a journal line as a group whole or not at all: a failed group th
   failNext = true;
   await assert.rejects(log.append([op('me', 2), op('me', 3), op('me', 4)]), /layer down/);
   // The seqs go back: the next group is 2 alone.
-  const [entry] = await log.append([op('me', 2, { id: 'after' })]);
+  const [entry] = await log.append([op('me', 2, { sid: 'after' })]);
   assert.strictEqual(entry.seq, 2);
   const reopened = await openLog('store', { fsi, rollAfter: 100 });
   assert.deepStrictEqual(
     reopened.since(undefined).map((e) => e.seq),
     [1, 2],
   );
-  assert.strictEqual(reopened.since(undefined)[1].op.id, 'after');
+  assert.strictEqual(reopened.since(undefined)[1].op.sid, 'after');
   assert.strictEqual(reopened.next, 3, 'the failed group’s tail is not adopted');
   assert.deepStrictEqual(reopened.vector, { me: 2 });
 });
@@ -1150,7 +1150,7 @@ it('should seal a group scrubbed before its roll as the scrub left it: no segmen
   const { memory } = require('../src/memory/memory.js');
   const fsi = memory();
   const log = await openLog('/p', { fsi, rollAfter: 100, logger: false });
-  await log.append([op('A', 1, { id: 'gone', data: { secret: 'S3CRET' } })]);
+  await log.append([op('A', 1, { sid: 'gone', data: { secret: 'S3CRET' } })]);
   await log.append([op('A', 2)]);
   assert.strictEqual(await log.scrub('gone'), 1);
   await log.flush();
@@ -1216,7 +1216,7 @@ it('should scrub the evidence copies under corrupt/ on a purge too: a copy that 
   const { memory } = require('../src/memory/memory.js');
   const fsi = memory();
   const log = await openLog('/c', { fsi, rollAfter: 100, logger: false });
-  await log.append([op('A', 1, { id: 'gone', data: { secret: 'S3CRET' } })]);
+  await log.append([op('A', 1, { sid: 'gone', data: { secret: 'S3CRET' } })]);
   await fsi.write(
     '/c/log/corrupt',
     'old.json',

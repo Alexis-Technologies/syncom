@@ -5,7 +5,7 @@ import type { Database } from '../index.js';
 
 declare const db: Database;
 const state: State = createState(db, 'ui', { local: true });
-expectType<string>(state.id);
+expectType<string>(state.sid);
 expectType<Promise<unknown>>(state.get('theme'));
 expectType<Promise<{ theme: string }>>(state.get<{ theme: string }>());
 expectType<Promise<string>>(state.set('theme', 'dark'));

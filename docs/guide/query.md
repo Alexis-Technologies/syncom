@@ -22,7 +22,7 @@ lets `select({ done: false }).order('due')` read the open tasks already in due o
 
 ## Find records
 
-`fetch()` returns every match as a plain object with the record's `id`. `one()` returns the first match or
+`fetch()` returns every match as a plain object with the record's `sid`, the string that names it. `one()` returns the first match or
 `null`, and `count()` counts the matches without returning them:
 
 <<< @/examples/query.mjs#find
@@ -44,7 +44,7 @@ make them. `limit(n)` and `offset(n)` cut the result after the sort.
 <<< @/examples/query.mjs#sort
 
 Values sort with missing and `null` first, then booleans, numbers and strings; arrays and objects keep their
-place. Ties, and a cursor with no order at all, fall back to the record id, so a result always comes in the
+place. Ties, and a cursor with no order at all, fall back to the record's sid, so a result always comes in the
 same order. Each builder returns a new cursor and leaves the one you called it on as it was;
 [Query builder](./query-builder) shows how to reuse a base query.
 
@@ -57,13 +57,13 @@ room between two neighbors, so moving a task writes one field and never renumber
 <<< @/examples/query.mjs#position
 
 Two [nodes](./glossary#node) that drop a task into the same gap at once pick their own keys, and `jitter` adds
-random digits so they rarely pick the same one; if they do, the two tasks tie and sort by id until one moves. To
+random digits so they rarely pick the same one; if they do, the two tasks tie and sort by sid until one moves. To
 order the elements inside one record instead, use a [list](./lists) field, which merges by position on its own.
 
 ## Page through results
 
 `page()` returns up to `limit` rows and a `next` token; `after(next)` continues right after the last row of
-that page. The token holds the last row's sort keys and id, so a record added between two pages is placed
+that page. The token holds the last row's sort keys and sid, so a record added between two pages is placed
 where it sorts and no row is read twice. A page with fewer rows than the limit is the last one, and its
 `next` is `null`.
 

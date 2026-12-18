@@ -37,7 +37,7 @@ const dropDatabase = async (path, options = {}) => {
     // A database's directory holds its identity (node.json): a directory without one that holds anything else is
     // not ours to empty, and a path that holds nothing is nothing to do.
     if (!(await db.kv.has('', 'node.json'))) {
-      const hasStray = (await db.kv.list('')).length > 0 || (await db.records.ids({ limit: 1 })).length > 0;
+      const hasStray = (await db.kv.list('')).length > 0 || (await db.records.sids({ limit: 1 })).length > 0;
       if (hasStray) throw new ArgumentError(`dropDatabase(): no database at ${path}`);
       return;
     }

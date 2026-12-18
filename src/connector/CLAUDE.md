@@ -8,7 +8,7 @@ A collection kept in step with a backend of its own through two handlers. The ru
 src/connector/connector.js @alexify/syncom/connector — replicate(db, { name, collection, pull, push, live, retryTime, maxRetryTime,
                           batchSize, modifier, resolve }): pulled documents landed as one transaction a page (`source:
                           connector:<name>`), a document that cannot land refused by name, the collection's turns pushed as rows
-                          with what the backend was assumed to hold (the canonical text of the backend's shape per id), conflicts
+                          with what the backend was assumed to hold (the canonical text of the backend's shape per sid), conflicts
                           the backend wins, rows refused by name parked (kept with the checkpoint, listed by `parked`), a state
                           the database refused never learned, what a handler that looks back read again (`reread`) passed over
                           where it is known, the checkpoint `{ pull, pushed }` in the `connector` kv namespace —
@@ -27,23 +27,23 @@ src/connector/couchdb.js  @alexify/syncom/connector/couchdb — couchdb({ url, f
                           database through an injected fetch — _changes with the documents, a long poll from the checkpoint as the
                           stream (asked again after a pause doubled up to a minute, ±25 %; a 4xx that will not change ends it, END),
                           _bulk_docs with the revisions last seen, a conflict read back, a probe read back, another refusal the row's
-                          `{ id, error }`; credentials in the url moved to the Authorization header — requires argument-errors.js only
+                          `{ sid, error }`; credentials in the url moved to the Authorization header — requires argument-errors.js only
 src/connector/graphql.js  @alexify/syncom/connector/graphql — graphql({ url, fetch, headers, request, pull, push, stream }): the application's
                           queries posted and their answers read by its functions; one adapter for every schema — requires argument-errors.js only
 src/connector/mongodb.js  @alexify/syncom/connector/mongodb — mongodb({ collection, changes, lookback, now }): the handlers over one
                           collection of the injected driver — _rev, _deleted, _updated the adapter's fields, a change stream the signal
-                          (its error or close END), a server's code on a document the row's `{ id, error }` — requires lookback.js and argument-errors.js only
+                          (its error or close END), a server's code on a document the row's `{ sid, error }` — requires lookback.js and argument-errors.js only
 src/connector/supabase.js @alexify/syncom/connector/supabase — supabase({ client, table, primaryKey, modifiedColumn, deletedColumn, schema,
                           channel, stream, lookback, now }): the handlers over one table through the injected client — PostgREST with the
                           modified column as the compare-and-set, Realtime's postgres_changes the signal (the channel's error, timeout or
-                          close END), a code of the database's on a row the row's `{ id, error }` — requires lookback.js and argument-errors.js only
+                          close END), a code of the database's on a row the row's `{ sid, error }` — requires lookback.js and argument-errors.js only
 src/connector/firestore.js @alexify/syncom/connector/firestore — firestore({ sdk, database, collection, stampField, deletedField, stream,
                           lookback }): the handlers over one collection through the injected modular SDK — the server stamp and a
                           tombstone the adapter's fields, a cursor after the checkpoint, a transaction per 500 rows a push, onSnapshot the
-                          signal (its error END), an id or a body the SDK refuses the row's `{ id, error }` — requires same.js, lookback.js and argument-errors.js only
+                          signal (its error END), a sid or a body the SDK refuses the row's `{ sid, error }` — requires same.js, lookback.js and argument-errors.js only
 src/connector/appwrite.js @alexify/syncom/connector/appwrite — appwrite({ client, databases, Query, databaseId, collectionId, deletedField,
                           stream, lookback }): the handlers over one collection through the injected SDK — $updatedAt the position, a
-                          boolean attribute the tombstone, a read then a write the push, a 400 the row's `{ id, error }`, Realtime the
+                          boolean attribute the tombstone, a read then a write the push, a 400 the row's `{ sid, error }`, Realtime the
                           signal — requires same.js, lookback.js and argument-errors.js only
 src/connector/gdrive.js   @alexify/syncom/connector/gdrive — gdrive({ fetch, token, headers, name, fileId, folder, endpoint, poll }): one JSON
                           file of the collection in the user's Drive (the application data folder) through an injected fetch — the oldest
@@ -70,39 +70,39 @@ src/connector/onedrive.js @alexify/syncom/connector/onedrive — onedrive({ fetc
   event after it) — never a silent write over the edit; another text over a record with nothing pending lands
   unless the record reads so already (`isSame`). Comparing the document with the record instead (as the first
   version did) overwrote an unpushed edit with the backend's older state. `$type` never leaves (`plain`) and is
-  laid back on what comes in. A pulled document that is no document (`documentOf`: an id, an object or `deleted`) is
+  laid back on what comes in. A pulled document that is no document (`documentOf`: a sid, an object or `deleted`) is
   said (`connector.document.malformed`) and left out, never the page. A document is judged one by one, before
-  the transaction and inside it (`#judge`): another collection's record (`seam.row(id).type`, a tombstone's too —
+  the transaction and inside it (`#judge`): another collection's record (`seam.row(sid).type`, a tombstone's too —
   a backend's tombstone never deletes a record of another collection), a sealed one (`row.encrypted`: a connector
   never reads it through the decrypting `get`), a value with no JSON text (`textOf` throws: a BigInt — the known
   text is the canonical of the RAW value, `same.js`'s canonical reading an object through its `toJSON()` as JSON
   does, so a Date is its ISO text and never `{}`), a `modifier.pull` that throws, what it answers that is no JSON
   (`isJson` AFTER the modifier, `#shaped`: a Date or an SDK's class is never flattened, and a modifier is where an
   application converts it — the check once ran before it and refused what the modifier was written to convert), and
-  the engine's own refusal at `tx.set`/`tx.delete` (a validator's, a field's) are each `#refuse('pull', id, reason,
+  the engine's own refusal at `tx.set`/`tx.delete` (a validator's, a field's) are each `#refuse('pull', sid, reason,
 cause)` — the `refused` event, `connector.document.refused`,
   `stats.refused` — and the rest of the page lands, the checkpoint moving past it. Only a landing that fails WHOLE
   (the engine, the database closing) is the pull's failure (`#failed('pull')`): the checkpoint stays, the page is
   tried again. Never let a throw of one document stop a page, and never let a page's failure move the checkpoint.
   A state is learned (`#learn`) only AFTER it landed — the page's `learned` pairs once its transaction has, a
   resolution once `#landResolution` did — and a document refused for what it holds (every reason but `collection`
-  and `sealed`) is NOT learned: NOBODY WINS (the user's decision). Its id joins `#unlanded` (saved with the
+  and `sealed`) is NOT learned: NOBODY WINS (the user's decision). Its sid joins `#unlanded` (saved with the
   checkpoint as `refused`), so a later local edit goes with the state known assumed and meets the backend's version as
   a conflict `resolve` decides, and an edit of it counts as pending in `#judge` though nothing else remembers it
   (`#quiet`: the record against the state known — a parked row, a restart); `reSync()` asks first (`#reask`, on the
   pull queue): a record still as last landed is PROBED through the push handler and the answer judged by `#judge`, in the probe's own turn
-  (landed, or refused again), one edited since goes pending. `#learn` clears the id, and so does an echo. Learning
+  (landed, or refused again), one edited since goes pending. `#learn` clears the sid, and so does an echo. Learning
   before `tx.set` (as the first version did) made a refused state the backend's: never pulled again, and a local
   edit pushed over the backend with no conflict.
 - **A push follows the turns and assumes the backend's state.** Every `transaction` event but this connector's own
   pulls hands the records of the collection it changed (the row's type, a purge's `type`; never a sealed one) to
-  `#pending`, a Map of id → the log position BEFORE the turn (`#last`, the newest turn heard); one push is in flight
-  at a time, `batchSize` rows a call, a row `{ id, data, deleted, assumed }` — `assumed` the backend's state as this
-  node last knew it, for a compare-and-set backend. `#known` holds that state per id as the CANONICAL TEXT of the
+  `#pending`, a Map of sid → the log position BEFORE the turn (`#last`, the newest turn heard); one push is in flight
+  at a time, `batchSize` rows a call, a row `{ sid, data, deleted, assumed }` — `assumed` the backend's state as this
+  node last knew it, for a compare-and-set backend. `#known` holds that state per sid as the CANONICAL TEXT of the
   backend's shape (`modifier.push` applied; a pulled document before `modifier.pull`), null for nothing held: a row
   whose text equals it has nothing to say and leaves `#pending` without a call (`#rowsOf`) — that is how a resolution
   the backend won, or a turn that leaves the record as the backend holds it, makes no second write. The handler's
-  answer is judged row by row (`#answered`): a row not answered is the backend's now (`#learn`); `{ id, error }` is a
+  answer is judged row by row (`#answered`): a row not answered is the backend's now (`#learn`); `{ sid, error }` is a
   row refused by name — parked (`#park`: out of pending, `#parked`, the `refused` event with the error's code),
   tried again by a turn of the record or `reSync()`; a record `modifier.push` throws on (`#rowsOf`) is parked the same
   way, reason `modifier` — it once left pending with no word kept: neither pending nor parked, forgotten by a
@@ -115,27 +115,27 @@ cause)` — the `refused` event, `connector.document.refused`,
   try/catch per row (a resolution the engine refuses is `#refuse('push')`, the record stands, the backend's state NOT
   learned — `#unlanded`, nobody wins — and the row parked, so a turn of the record or `reSync()` meets the same
   conflict again; it once learned the refused state and pushed the record over the backend), the backend's state
-  learned and the `conflict` events told AFTER it landed, and the ids stay pending for the next round — equal to the
+  learned and the `conflict` events told AFTER it landed, and the sids stay pending for the next round — equal to the
   backend's state they say nothing, different they go with it assumed. A backend answering a conflict for a row that
   assumed exactly what it holds, twice in a row (`#contradicted`), has the row parked (`reason: 'conflict'`) — never
-  a loop at microtask speed (it starved the event loop once). A turn heard while its id is in flight is pending
+  a loop at microtask speed (it starved the event loop once). A turn heard while its sid is in flight is pending
   again after the push (`#redo`), from that turn's position. Everything after the handler answered — the reads, the
   landing — runs inside one try: a failure keeps every row pending, is `#failed('push')` and tried again; `#flush()`
   never rejects (`.catch(NOOP)` where it is not awaited). `pushed` is a FRONTIER (`#frontier`): before the oldest
   turn still pending, or the newest turn heard (`#last`, never `log.lastEventId` — a position reserved but not yet
-  announced would be claimed) where nothing is pending — a restart pushes `log.since(pushed)` (each id pending since
+  announced would be claimed) where nothing is pending — a restart pushes `log.since(pushed)` (each sid pending since
   before its first entry there, `formatId(seq - 1)`; a tombstone's row keeps its collection, a PURGE's names none —
-  `#purged`: such an id is this connector's where the checkpoint still holds the backend's state of it, a digest, and
+  `#purged`: such a sid is this connector's where the checkpoint still holds the backend's state of it, a digest, and
   goes as a deletion; skipped by its row alone, as it once was, a purge made while no connector ran never reached the
   backend) or every record of the collection once where the log cannot
   resume (`connector.rebuild`: each a probe, `#probing`; tombstones not among them). Durably, `#digests` names the
-  backend's state per id (DIGEST_LENGTH of the seam's `digest` of the text; `[SOURCE].digest` is `hashText` so the
+  backend's state per sid (DIGEST_LENGTH of the seam's `digest` of the text; `[SOURCE].digest` is `hashText` so the
   connector bundles no hasher), saved with the checkpoint as one kv text `{ pull, pushed, known, refused, parked }`
-  (`#write`; `refused` the ids of `#unlanded`, `parked` the next rule's), loaded into `#digests` alone: a pulled
+  (`#write`; `refused` the sids of `#unlanded`, `parked` the next rule's), loaded into `#digests` alone: a pulled
   document is judged by digest where the text is not in memory (`#assumedText`), and a push of such a record is a
   PROBE (`#assumedOf` → `assumed: undefined`): the handler answers what the backend
   holds without writing, and `#answered` learns it where the digest names it (or, knowing nothing durably, where the
-  backend holds nothing or the row itself) and keeps the id pending for the next round — the row then goes with that
+  backend holds nothing or the row itself) and keeps the sid pending for the next round — the row then goes with that
   state assumed or says nothing — or lands a conflict. `#known` is bounded (KNOWN_MAX, the oldest not pending
   forgotten, `#forget`): past it a push probes first. The save is coalesced (`#save`: `#isDirty`, one `#saveLoop` in
   flight, SAVE_GAP between writes, `#hurry`/`#flushSave` for at once — the end of a pull run, a push, a stream page,
@@ -147,19 +147,19 @@ cause)` — the `refused` event, `connector.document.refused`,
   (`errors`, the newest twenty) and tried again after a backoff (`#failed`: `retryTime · 2^n` up to `maxRetryTime`,
   ±25 % jitter, `#attempts` per direction reset by a success); nothing is skipped and no checkpoint moves past it. A
   pull whose checkpoint does not move while it answers full pages is asked `MAX_STALLS` times, then left to the stream.
-- **A parked row is kept with the checkpoint, and stays an edit waiting to go.** `#parked` is a Map of id → why
+- **A parked row is kept with the checkpoint, and stays an edit waiting to go.** `#parked` is a Map of sid → why
   (`reasonOf`: the `refused` event's reason as text, `REASON_MAX` characters) — every `#park`, and a resolution the
-  engine refused (`#resolveConflicts`) — saved in the checkpoint text as `parked: { id: reason }` and restored by
+  engine refused (`#resolveConflicts`) — saved in the checkpoint text as `parked: { sid: reason }` and restored by
   `#load`. The turn of a parked row is BEHIND `pushed`, so nothing the log holds remembers it: kept in memory alone
   (as it once was), a restart left the row neither pending nor parked — the edit never reached the backend,
-  `stats().parked` said 0 and `reSync()` had nothing to try. An id leaves `#parked` only where its edit is settled
+  `stats().parked` said 0 and `reSync()` had nothing to try. A sid leaves `#parked` only where its edit is settled
   or the log remembers it: the backend took the row (`#answered`), the row has nothing to say (`#rowsOf`), the
   backend's state landed over the record (`#judge`'s `settled`: a state the record reads as, or a conflict the
   backend won), a turn of the record made it pending (`#heard`, a redo, `#collectPending` — the log read at start,
-  a rebuild's records). `reSync()` (`#retryParked`) makes a parked id pending WITHOUT taking it out: the position
+  a rebuild's records). `reSync()` (`#retryParked`) makes a parked sid pending WITHOUT taking it out: the position
   it then waits since names no turn of its record, so a retry cut short by a failing push or a crash must find it
   parked at the next start — never `#parked.clear()` before the answer; `stats().parked` and the `parked` getter
-  count the ids not pending. `#judge` judges a parked row as an edit waiting to go (`waiting`): the state known is
+  count the sids not pending. `#judge` judges a parked row as an edit waiting to go (`waiting`): the state known is
   skipped over it and another state is a conflict — `echo && !pending && !reads` once landed "a landing that never
   happened" over a parked edit, and a restart's pull (or a re-read) made that a silent loss. `#parkable` says what
   is still a row, at `#load` and `#retryParked`: the collection's record, or what is left of one (a tombstone, a
@@ -183,9 +183,9 @@ cause)` — the `refused` event, `connector.document.refused`,
   `reread`, how many of the page's documents, the first ones, are at or behind the checkpoint (`#pullPages` holds it
   to a non-negative integer, a TypeError as a failed pull). `#judge(documents, reread)` passes over such a document
   where its state is known (`#reread`: `#assumedText`, the text then kept in `#known` so the next reading compares
-  texts, not digests; a deletion where nothing is known of the id — a record gone on both sides leaves no digest, and
+  texts, not digests; a deletion where nothing is known of the sid — a record gone on both sides leaves no digest, and
   an old tombstone read again must never delete, nor conflict with, a record made here since) or where it is refused
-  as it was told (`#told`: id → the digest of the document refused, or the reason where it has no text; recorded for a
+  as it was told (`#told`: sid → the digest of the document refused, or the reason where it has no text; recorded for a
   handler that says `reread` alone, dropped by `#learn`, cleared by `reSync()`, which judges the window anew): BEFORE
   `#shaped` and the transaction — no modifier call, no read of the record, no "landing that never happened" over a
   record that reads otherwise — and out of `pulled`, `received` and `refused`. Everything else of the window (a late
@@ -244,8 +244,8 @@ since)` leaves out a stream document whose record a turn learned of after `since
   both ways, a restart resumed.
 - **An adapter reads the one checkpoint shape it writes.** A position is a stored format (it sits in the connector's
   checkpoint text), and nothing is published: `parse` in supabase.js, mongodb.js, firestore.js and appwrite.js takes
-  exactly what the adapter answers — `{ at, id }` (a string stamp, a number), `{ seconds, nanoseconds, id }`,
-  `{ updatedAt, id }` — and anything else is NO checkpoint (null: the pull starts from the beginning, the connector
+  exactly what the adapter answers — `{ at, sid }` (a string stamp, a number), `{ seconds, nanoseconds, sid }`,
+  `{ updatedAt, sid }` — and anything else is NO checkpoint (null: the pull starts from the beginning, the connector
   passing over what it knows by its digests). No reader, upgrade or fallback for a shape an earlier build wrote: the
   stamp alone that Supabase and MongoDB once read on, and Firestore's `{ at, id }` in milliseconds, are gone.
   `tests/package/formats.test.js` hands each adapter the others' shapes and the old ones and holds it to that; CouchDB

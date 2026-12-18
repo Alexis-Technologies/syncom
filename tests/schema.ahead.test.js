@@ -32,13 +32,13 @@ const greeted = async (host, node) => {
   await link.call('syncom/hello', { node, version: 1 });
   return link;
 };
-const writeOf = (origin, seq, v, id = `${origin}-${seq}`) => {
-  return { origin, seq, ts: Date.now() + seq, type: 'write', id, v, data: { $type: 'Task', n: seq } };
+const writeOf = (origin, seq, v, sid = `${origin}-${seq}`) => {
+  return { origin, seq, ts: Date.now() + seq, type: 'write', sid, v, data: { $type: 'Task', n: seq } };
 };
 const mergeOf = (origin, seq, v) => {
   const ts = Date.now() + seq;
   const meta = { base: [ts, origin], clock: {}, v, vs: [ts, origin] };
-  return { origin, seq, ts, type: 'merge', id: `${origin}-${seq}`, from: 'Z', data: { $type: 'Task', n: seq }, meta };
+  return { origin, seq, ts, type: 'merge', sid: `${origin}-${seq}`, from: 'Z', data: { $type: 'Task', n: seq }, meta };
 };
 
 describe('schema.aheadMax', () => {
@@ -87,7 +87,7 @@ describe('schema.aheadMax', () => {
     const ahead = await createStorage(t2, 'P', { schema: schemaOf(5), sync: { connect } });
     const errors = [];
     ahead.sync.on('error', (error) => errors.push(error));
-    const { id } = await ahead.Task.insert({ n: 1 });
+    const { sid: id } = await ahead.Task.insert({ n: 1 });
     await ahead.sync.addNode({ url: 'mem://H' });
     await waitUntil(() => errors.length > 0);
     assert.deepStrictEqual([errors[0].code, errors[0].reason, errors[0].own], ['ALX_ERR_WRITE_REFUSED', 'ahead', true]);
@@ -99,12 +99,12 @@ describe('schema.aheadMax', () => {
   it('should not bound what the host this node reads sends, nor a snapshot of it', async (t2) => {
     const host = await createStorage(t2, 'H', { schema: schemaOf(50) });
     const connect = () => new MemoryLink(host.sync.unit({ access: 'public' }));
-    const { id } = await host.Task.insert({ n: 1 });
+    const { sid: id } = await host.Task.insert({ n: 1 });
     const node = await createStorage(t2, 'P', { schema: schemaOf(1, { aheadMax: 1 }), sync: { connect } });
     await node.sync.addNode({ url: 'mem://H' });
     await waitUntil(() => node.schemaInfo.waiting !== null);
     assert.deepStrictEqual(node.schemaInfo.waiting.versions, { 50: 1 });
-    await node.mergeSnapshot([{ ...(await host.snapshot()).records[0], id: 'other' }]);
+    await node.mergeSnapshot([{ ...(await host.snapshot()).records[0], sid: 'other' }]);
     assert.strictEqual(node.schemaInfo.waiting.records, 2);
     assert.ok(id);
   });

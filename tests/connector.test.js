@@ -224,10 +224,10 @@ describe('Connectors', () => {
     await waitUntil(() => backend.read(id) !== null, { timeout: 5000 });
     assert.deepStrictEqual(backend.read(id), { title: 'kept pending' }, 'pushed once the backend answered');
     await replication.awaitInSync();
-    // A document that is no document (no id, no data) is left out, the rest of the page lands.
-    backend.changes.push({ id: 'bad id!', data: {}, deleted: false });
+    // A document that is no document (no sid, no data) is left out, the rest of the page lands.
+    backend.changes.push({ sid: 'bad id!', data: {}, deleted: false });
     backend.set('ok', { title: 'fine' });
-    backend.changes.push({ id: 'nodata' });
+    backend.changes.push({ sid: 'nodata' });
     await replication.reSync();
     assert.deepStrictEqual((await a.get('ok'))?.title, 'fine');
     assert.strictEqual(await a.get('nodata'), null);
@@ -316,7 +316,7 @@ describe('Connectors', () => {
       },
     };
     const a = await open(t2, 'A', { schema: { entities: { Task: { schema: validated }, Note: {} } } });
-    const note = (await a.Note.insert({ text: 'mine' })).id;
+    const note = (await a.Note.insert({ text: 'mine' })).sid;
     const sealed = await a.insert({ $type: 'Task', title: 'secret' }, { encrypted: true });
     backend.write('t1', { title: 'fine' });
     backend.write(note, { title: 'adopt me' });
@@ -342,7 +342,7 @@ describe('Connectors', () => {
     assert.deepStrictEqual((await a.get(sealed)).title, 'secret', 'the sealed record, kept');
     assert.strictEqual(replication.checkpoint.pull, backend.changes.length, 'the checkpoint moved past the page');
     const seen = [];
-    for (const event of refused) seen.push([event.direction, event.id, event.reason]);
+    for (const event of refused) seen.push([event.direction, event.sid, event.reason]);
     seen.sort(byId);
     const expected = [
       ['pull', note, 'collection'],
@@ -363,8 +363,8 @@ describe('Connectors', () => {
       pull: {
         handler: async () => ({
           documents: [
-            { id: 'd1', data: { when: new Date(0) } },
-            { id: 'd2', data: { n: 1 } },
+            { sid: 'd1', data: { when: new Date(0) } },
+            { sid: 'd2', data: { n: 1 } },
           ],
           checkpoint: 1,
         }),
@@ -377,8 +377,8 @@ describe('Connectors', () => {
     assert.strictEqual(await a.get('d1'), null);
     assert.deepStrictEqual((await a.get('d2')).n, 1);
     assert.deepStrictEqual(
-      typedRefusals.map(({ direction, id, reason }) => ({ direction, id, reason })),
-      [{ direction: 'pull', id: 'd1', reason: 'value' }],
+      typedRefusals.map(({ direction, sid, reason }) => ({ direction, sid, reason })),
+      [{ direction: 'pull', sid: 'd1', reason: 'value' }],
     );
   });
 
@@ -457,7 +457,7 @@ describe('Connectors', () => {
     await replication.awaitInSync();
     await waitUntil(() => refused.length === 1);
     assert.strictEqual(refused[0].direction, 'push');
-    assert.strictEqual(refused[0].id, id);
+    assert.strictEqual(refused[0].sid, id);
     assert.strictEqual(refused[0].reason, 'ALX_ERR_VALIDATION_FAILED');
     assert.strictEqual(conflicts.length, 2);
     assert.strictEqual(replication.stats().parked, 1);
@@ -526,7 +526,7 @@ describe('Connectors', () => {
     failing = false;
     assert.deepStrictEqual(backend.read(id), { title: 'backend v2', n: 2 }, 'nothing deleted at the backend');
     assert.deepStrictEqual(await a.get(id), { title: 'A v2', n: 1, $type: 'Task' }, 'nor here');
-    assert.ok(refused.some((event) => event.id === id && event.direction === 'push'));
+    assert.ok(refused.some((event) => event.sid === id && event.direction === 'push'));
   });
 
   it('should not learn a pulled document the database refuses — nobody wins: a local edit of it is a conflict resolve decides, never a silent overwrite of the backend; reSync() asks the backend for it again, across a restart', async (t2) => {
@@ -547,7 +547,7 @@ describe('Connectors', () => {
     const handlers = backend.handlers();
     const push = handlers.push.handler;
     handlers.push.handler = async (batch) => {
-      for (const row of batch) rows.push([row.id, row.assumed]);
+      for (const row of batch) rows.push([row.sid, row.assumed]);
       return push(batch);
     };
     const options = {
@@ -563,7 +563,7 @@ describe('Connectors', () => {
     const start = () => {
       const replication = replicate(a, options);
       t2.after(() => replication.cancel().catch(() => {}));
-      replication.on('refused', (event) => refused.push([event.direction, event.id, event.reason]));
+      replication.on('refused', (event) => refused.push([event.direction, event.sid, event.reason]));
       replication.on('conflict', (event) => conflicts.push(event));
       return replication;
     };
@@ -676,7 +676,7 @@ describe('Connectors', () => {
     replication = start();
     await replication.awaitInitialReplication();
     assert.strictEqual(replication.stats().parked, 1);
-    assert.deepStrictEqual(replication.parked, [{ id, reason: 'ALX_ERR_VALIDATION_FAILED' }]);
+    assert.deepStrictEqual(replication.parked, [{ sid: id, reason: 'ALX_ERR_VALIDATION_FAILED' }]);
     const pushes = refused.length;
     await replication.reSync();
     await replication.awaitInSync();
@@ -717,8 +717,8 @@ describe('Connectors', () => {
     assert.deepStrictEqual(backend.read('fine'), { title: 'fine' }, 'the rest of the batch landed');
     assert.strictEqual(backend.read('_bad'), null);
     assert.deepStrictEqual(
-      refused.map(({ direction, id, reason }) => ({ direction, id, reason })),
-      [{ direction: 'push', id: '_bad', reason: 'bad_id' }],
+      refused.map(({ direction, sid, reason }) => ({ direction, sid, reason })),
+      [{ direction: 'push', sid: '_bad', reason: 'bad_id' }],
     );
     assert.deepStrictEqual(refused[0].cause, { code: 'bad_id', message: 'an id may not start with _' });
     assert.deepStrictEqual(errors, [], 'no failure: the backend answered');
@@ -751,8 +751,8 @@ describe('Connectors', () => {
       const answers = [];
       const rest = [];
       for (const row of batch) {
-        pushed.push(row.id);
-        if (contradicting.has(row.id) && row.assumed) answers.push({ id: row.id, data: row.assumed });
+        pushed.push(row.sid);
+        if (contradicting.has(row.sid) && row.assumed) answers.push({ sid: row.sid, data: row.assumed });
         else rest.push(row);
       }
       return answers.concat(await push(rest));
@@ -781,7 +781,7 @@ describe('Connectors', () => {
         resolve: ({ local }) => local ?? undefined,
       });
       t2.after(() => replication.cancel().catch(() => {}));
-      replication.on('refused', (event) => refused.push([event.id, event.reason]));
+      replication.on('refused', (event) => refused.push([event.sid, event.reason]));
       return replication;
     };
     const saved = async () => JSON.parse(await kvNamespace(a[DB].kv, 'connector').get('main')).parked;
@@ -799,8 +799,8 @@ describe('Connectors', () => {
     });
     await replication.awaitInSync();
     const both = [
-      { id: '_bad', reason: 'bad_id' },
-      { id: 'twice', reason: 'conflict' },
+      { sid: '_bad', reason: 'bad_id' },
+      { sid: 'twice', reason: 'conflict' },
     ];
     assert.deepStrictEqual(replication.parked, both);
     assert.deepStrictEqual(refused, [
@@ -845,8 +845,8 @@ describe('Connectors', () => {
     await replication.awaitInSync();
     assert.deepStrictEqual(pushed, ['_bad']);
     assert.deepStrictEqual(replication.parked, [
-      { id: 'twice', reason: 'conflict' },
-      { id: '_bad', reason: 'bad_id' },
+      { sid: 'twice', reason: 'conflict' },
+      { sid: '_bad', reason: 'bad_id' },
     ]);
     // A change made while no connector ran is a turn the log holds: the restart itself pushes that row.
     await replication.cancel();
@@ -858,8 +858,8 @@ describe('Connectors', () => {
     await replication.awaitInSync();
     assert.deepStrictEqual(pushed, ['_bad']);
     assert.deepStrictEqual(replication.parked, [
-      { id: 'twice', reason: 'conflict' },
-      { id: '_bad', reason: 'still_bad' },
+      { sid: 'twice', reason: 'conflict' },
+      { sid: '_bad', reason: 'still_bad' },
     ]);
     // The backend takes them: no longer parked, gone from the checkpoint.
     backend.refuse('_bad', null);
@@ -883,7 +883,7 @@ describe('Connectors', () => {
       const push = handlers.push.handler;
       handlers.push.handler = async (batch) => {
         const answer = await push(batch);
-        for (const row of batch) rows.push([row.id, row.deleted, row.assumed === undefined ? 'probe' : 'row']);
+        for (const row of batch) rows.push([row.sid, row.deleted, row.assumed === undefined ? 'probe' : 'row']);
         return answer;
       };
       const replication = replicate(a, {
@@ -974,7 +974,7 @@ describe('Connectors', () => {
         retryTime: 50,
       });
       t2.after(() => replication.cancel().catch(() => {}));
-      replication.on('refused', (event) => refused.push([event.direction, event.id, event.reason, event.cause]));
+      replication.on('refused', (event) => refused.push([event.direction, event.sid, event.reason, event.cause]));
       return replication;
     };
     let replication = start();
@@ -993,7 +993,7 @@ describe('Connectors', () => {
     assert.strictEqual(refused.length, 1);
     assert.deepStrictEqual(refused[0].slice(0, 3), ['push', 'bad', 'modifier']);
     assert.strictEqual(refused[0][3].message, 'cannot shape this one');
-    assert.deepStrictEqual(replication.parked, [{ id: 'bad', reason: 'modifier' }]);
+    assert.deepStrictEqual(replication.parked, [{ sid: 'bad', reason: 'modifier' }]);
     assert.deepStrictEqual([replication.stats().parked, replication.stats().pending], [1, 0]);
     assert.deepStrictEqual(backend.read('ok'), { title: 'v2' }, 'the rest of the batch went');
     assert.deepStrictEqual(backend.read('bad'), { title: 'fine' });
@@ -1005,7 +1005,7 @@ describe('Connectors', () => {
     assert.deepStrictEqual(await a.get('bad'), { title: 'boom', $type: 'Task' }, 'the edit stands');
     assert.deepStrictEqual(pushed, [], 'no row of it could be made');
     assert.strictEqual(refused.length, 2);
-    assert.deepStrictEqual(replication.parked, [{ id: 'bad', reason: 'modifier' }]);
+    assert.deepStrictEqual(replication.parked, [{ sid: 'bad', reason: 'modifier' }]);
     // Kept with the checkpoint: a connector started anew holds it parked, and says nothing of it by itself.
     await replication.cancel();
     const text = JSON.parse(await kvNamespace(a[DB].kv, 'connector').get('main'));
@@ -1013,7 +1013,7 @@ describe('Connectors', () => {
     replication = start();
     await replication.awaitInitialReplication();
     await replication.awaitInSync();
-    assert.deepStrictEqual(replication.parked, [{ id: 'bad', reason: 'modifier' }]);
+    assert.deepStrictEqual(replication.parked, [{ sid: 'bad', reason: 'modifier' }]);
     assert.strictEqual(refused.length, 2);
     // A change to the record tries it again; with the modifier mended, it goes and is parked no more.
     await a.Task.update('bad', { n: 1 });
@@ -1046,7 +1046,7 @@ describe('Connectors', () => {
         ...options,
       });
       t2.after(() => replication.cancel().catch(() => {}));
-      replication.on('conflict', (event) => conflicts.push([event.id, event.local, event.resolved]));
+      replication.on('conflict', (event) => conflicts.push([event.sid, event.local, event.resolved]));
       return replication;
     };
     const saved = async () => JSON.parse(await kvNamespace(a[DB].kv, 'connector').get('main')).parked;
@@ -1088,9 +1088,9 @@ describe('Connectors', () => {
     assert.deepStrictEqual(conflicts, [['theirs', { title: 'theirs' }, { title: 'the backend’s' }]]);
     assert.deepStrictEqual(await a.get('theirs'), { title: 'the backend’s', $type: 'Task' });
     assert.deepStrictEqual(replication.parked, [
-      { id: 'cut', reason: 'no' },
-      { id: 'purged', reason: 'no' },
-      { id: 'gone', reason: 'no' },
+      { sid: 'cut', reason: 'no' },
+      { sid: 'purged', reason: 'no' },
+      { sid: 'gone', reason: 'no' },
     ]);
     // reSync(): each goes again — the two that are gone here as deletions — and the backend takes them now.
     for (const id of ['cut', 'gone', 'purged']) backend.refuse(id, null);
@@ -1100,7 +1100,7 @@ describe('Connectors', () => {
     const handlers = recording(backend, pushed);
     const push = handlers.push.handler;
     handlers.push.handler = async (batch) => {
-      for (const row of batch) rows.push([row.id, row.deleted]);
+      for (const row of batch) rows.push([row.sid, row.deleted]);
       return push(batch);
     };
     replication = start({ ...handlers, pull: undefined });
@@ -1124,7 +1124,7 @@ describe('Connectors', () => {
     await a.Task.delete('late');
     await waitUntil(() => pushed.filter((id) => id === 'late').length === 2);
     await replication.awaitInSync();
-    assert.deepStrictEqual(replication.parked, [{ id: 'late', reason: 'no' }], 'the deletion, refused too');
+    assert.deepStrictEqual(replication.parked, [{ sid: 'late', reason: 'no' }], 'the deletion, refused too');
     await a.set('late', { $type: 'Note', title: 'a note now' });
     pushed.length = 0;
     await replication.reSync();
@@ -1142,7 +1142,7 @@ describe('Connectors', () => {
     await store.put('main', JSON.stringify(text));
     replication = start({ pull: undefined });
     await replication.awaitInitialReplication();
-    assert.deepStrictEqual(replication.parked, [{ id: 'cut', reason: 'x'.repeat(64) }]);
+    assert.deepStrictEqual(replication.parked, [{ sid: 'cut', reason: 'x'.repeat(64) }]);
     pushed.length = 0;
     await replication.reSync();
     await replication.awaitInSync();
@@ -1165,7 +1165,7 @@ describe('Connectors', () => {
       debug() {},
       info() {},
       error() {},
-      warn: (entry) => entry.event === 'connector.document.malformed' && malformed.push(entry.id),
+      warn: (entry) => entry.event === 'connector.document.malformed' && malformed.push(entry.sid),
     };
     const a = await open(t2, 'A', { schema: { entities: { Task: { schema: validated }, Note: {} } }, logger });
     await a.set('n1', { $type: 'Note', title: 'a note of this node’s' });
@@ -1182,7 +1182,7 @@ describe('Connectors', () => {
         .sort((x, y) => x.at - y.at)
         .slice(0, batchSize);
       return answer({
-        documents: list.map(({ id, data }) => (data === null ? { id, deleted: true } : { id, data })),
+        documents: list.map(({ id, data }) => (data === null ? { sid: id, deleted: true } : { sid: id, data })),
         checkpoint: Math.max(mark, list.at(-1)?.at ?? 0),
         reread: list.filter((row) => row.at <= mark).length,
       });
@@ -1204,7 +1204,7 @@ describe('Connectors', () => {
     const refused = [];
     const received = [];
     const errors = [];
-    replication.on('refused', (event) => refused.push([event.id, event.reason]));
+    replication.on('refused', (event) => refused.push([event.sid, event.reason]));
     replication.on('received', (event) => received.push(event));
     replication.on('error', (error) => errors.push(error));
     await replication.awaitInitialReplication();
@@ -1277,7 +1277,7 @@ describe('Connectors', () => {
     t2.after(() => live.cancel().catch(() => {}));
     const told = [];
     const events = [];
-    live.on('refused', (event) => told.push([event.id, event.reason]));
+    live.on('refused', (event) => told.push([event.sid, event.reason]));
     live.on('received', (event) => events.push(event));
     await live.awaitInitialReplication();
     assert.deepStrictEqual(await a.get('t5'), { title: 'not yet', $type: 'Task' });
@@ -1411,7 +1411,7 @@ describe('Connectors', () => {
     backend.write(id, { title: 'backend v3' });
     await waitUntil(() => conflicts.length === 1);
     assert.deepStrictEqual(conflicts[0], {
-      id,
+      sid: id,
       local: { title: 'v3-local' },
       remote: { title: 'backend v3' },
       deleted: false,
@@ -1527,13 +1527,13 @@ describe('Connectors', () => {
     const a = await open(t2, 'A');
     const pages = [
       [
-        { id: 'd1', data: { title: 'date', due: new Date(0) } },
-        { id: 'd2', data: { title: 'bigint', size: 10n } },
-        { id: 'd3', data: { title: 'class', at: new Stamp(5) } },
-        { id: 'd4', data: { title: 'left a date' } },
+        { sid: 'd1', data: { title: 'date', due: new Date(0) } },
+        { sid: 'd2', data: { title: 'bigint', size: 10n } },
+        { sid: 'd3', data: { title: 'class', at: new Stamp(5) } },
+        { sid: 'd4', data: { title: 'left a date' } },
       ],
       // The same document with another date: another state, not an echo (every Date once read as `{}`).
-      [{ id: 'd1', data: { title: 'date', due: new Date(1000) } }],
+      [{ sid: 'd1', data: { title: 'date', due: new Date(1000) } }],
     ];
     let page = 0;
     const typed = replicate(a, {
@@ -1551,7 +1551,7 @@ describe('Connectors', () => {
     });
     t2.after(() => typed.cancel().catch(() => {}));
     const refused = [];
-    typed.on('refused', (event) => refused.push([event.direction, event.id, event.reason]));
+    typed.on('refused', (event) => refused.push([event.direction, event.sid, event.reason]));
     page = 1;
     await typed.awaitInitialReplication();
     assert.deepStrictEqual(await a.get('d1'), { title: 'date', due: '1970-01-01T00:00:00.000Z', $type: 'Task' });
@@ -1576,7 +1576,7 @@ describe('Connectors', () => {
     const parked = [];
     replication.on('conflict', (event) => conflicts.push(event));
     replication.on('error', (error) => errors.push(error));
-    replication.on('refused', (event) => parked.push([event.direction, event.id, event.reason]));
+    replication.on('refused', (event) => parked.push([event.direction, event.sid, event.reason]));
     await replication.awaitInitialReplication();
     const id = await a.insert({ $type: 'Task', title: 'v1', n: 10 });
     await replication.awaitInSync();
@@ -1608,7 +1608,7 @@ describe('Connectors', () => {
           handler: async (rows) => {
             if (answered) return [];
             answered = true;
-            return [{ id: rows[0].id, data: { title: 'remote', when: new Date(0) } }];
+            return [{ sid: rows[0].sid, data: { title: 'remote', when: new Date(0) } }];
           },
         },
       });
@@ -1616,7 +1616,7 @@ describe('Connectors', () => {
       const told = [];
       dated.on('refused', (event) => told.push([event.direction, event.reason]));
       await dated.awaitInitialReplication();
-      const { id: local } = await db.Task.insert({ title: 'local' });
+      const { sid: local } = await db.Task.insert({ title: 'local' });
       await dated.awaitInSync();
       if (converted) {
         assert.deepStrictEqual(told, []);
@@ -1740,8 +1740,8 @@ describe('Connectors', () => {
     await both.awaitInitialReplication();
     await both.awaitInSync();
     assert.deepStrictEqual(
-      conflicts.map(({ id, local, remote }) => ({ id, local, remote })),
-      [{ id: 'd1', local: { title: 'local' }, remote: { title: 'backend' } }],
+      conflicts.map(({ sid, local, remote }) => ({ sid, local, remote })),
+      [{ sid: 'd1', local: { title: 'local' }, remote: { title: 'backend' } }],
     );
     assert.deepStrictEqual(await a.get('d1'), { title: 'backend', $type: 'Task' });
     assert.deepStrictEqual(backend.read('n1'), { title: 'new' });
@@ -1761,7 +1761,7 @@ describe('Connectors', () => {
     pushOnly.on('conflict', (event) => judged.push(event));
     await pushOnly.awaitInitialReplication();
     await pushOnly.awaitInSync();
-    const ids = judged.map(({ id }) => id).sort();
+    const ids = judged.map(({ sid }) => sid).sort();
     assert.deepStrictEqual(ids, ['d2'], 'the differing record alone');
     assert.deepStrictEqual(await a.get('d2'), { title: 'backend', $type: 'Task' });
     assert.deepStrictEqual(backend.read('n2'), { title: 'new' });
@@ -1943,7 +1943,7 @@ describe('Connectors', () => {
     const second = hold.after;
     emit('RESYNC');
     await second.reached;
-    emit({ documents: [{ id, data: { title: 'v3' } }] });
+    emit({ documents: [{ sid: id, data: { title: 'v3' } }] });
     await a.Task.update(id, { title: 'v4' });
     second.release();
     await waitUntil(() => backend.read(id)?.title === 'v4');
@@ -1961,7 +1961,7 @@ describe('Connectors', () => {
     emit('RESYNC');
     await third.reached;
     backend.set(id, { title: 'theirs 1' });
-    emit({ documents: [{ id, data: { title: 'theirs 1' } }] });
+    emit({ documents: [{ sid: id, data: { title: 'theirs 1' } }] });
     backend.set(id, { title: 'theirs 2' });
     third.release();
     await waitUntil(async () => (await a.get(id))?.title === 'theirs 2');
@@ -1971,7 +1971,7 @@ describe('Connectors', () => {
     assert.deepStrictEqual(conflicts, []);
     // A page of the stream nothing overtook lands as it always did.
     backend.set(id, { title: 'theirs 3' });
-    emit({ documents: [{ id, data: { title: 'theirs 3' } }] });
+    emit({ documents: [{ sid: id, data: { title: 'theirs 3' } }] });
     await waitUntil(async () => (await a.get(id))?.title === 'theirs 3');
     assert.deepStrictEqual(errors, ['push']);
   });

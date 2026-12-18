@@ -1,7 +1,7 @@
 'use strict';
 
 // The identity as a block: without `@alexify/syncom/signing` the node id is
-// what `getId` mints and nothing is signed or checked; with it the id is the
+// what `getSid` mints and nothing is signed or checked; with it the id is the
 // key and every op is signed, as it was. What the core refuses without the
 // plugin, and how a directory moves between the two.
 
@@ -17,7 +17,7 @@ const { memory } = require('../src/memory/memory.js');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const KEY = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
-const unsignedOp = (seq, id, data) => ({ origin: null, seq, ts: Date.now() + seq, type: 'write', id, data });
+const unsignedOp = (seq, id, data) => ({ origin: null, seq, ts: Date.now() + seq, type: 'write', sid: id, data });
 const collect = () => {
   const warnings = [];
   const logger = { debug() {}, info() {}, warn: (entry) => warnings.push(entry), error() {} };
@@ -43,17 +43,17 @@ describe('signing as a plugin', () => {
     const again = await core.createDatabase({ path: 'plain', fsi, logger: false });
     t2.after(() => again.close().catch(() => {}));
     assert.strictEqual(again.nodeId, storage.nodeId, 'node.json keeps it');
-    // The id generator is the application's: cuid, ulid, a name — the same
-    // one that mints record ids.
+    // The sid generator is the application's: cuid, ulid, a name — the same
+    // one that mints record sids.
     let n = 0;
-    const named = await core.createDatabase({ path: 'named', fsi, logger: false, getId: () => `node-${++n}` });
+    const named = await core.createDatabase({ path: 'named', fsi, logger: false, getSid: () => `node-${++n}` });
     t2.after(() => named.close().catch(() => {}));
     assert.strictEqual(named.nodeId, 'node-1');
     assert.strictEqual(await named.insert({}), 'node-2');
-    // A record id is not always a node id: no '@' in a stream name.
-    await assert.rejects(() => core.createDatabase({ path: 'at', fsi, logger: false, getId: () => 'a@b' }), {
+    // A record sid is not always a node id: no '@' in a stream name.
+    await assert.rejects(() => core.createDatabase({ path: 'at', fsi, logger: false, getSid: () => 'a@b' }), {
       name: 'ArgumentError',
-      message: /createDatabase\(\{ getId \}\): "a@b" cannot be a node id/,
+      message: /createDatabase\(\{ getSid \}\): "a@b" cannot be a node id/,
     });
   });
 

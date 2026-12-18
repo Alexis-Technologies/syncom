@@ -9,7 +9,7 @@
 import SyncFigure from './SyncFigure.vue';
 
 const steps = [
-  'You update a task on the laptop and get one op: origin and seq name it, ts stamps it, type, id and data carry the change, and prev ties it to the op before it.',
+  'You update a task on the laptop and get one op: origin and seq name it, ts stamps it, type, sid and data carry the change, and prev ties it to the op before it.',
   "The laptop's ops form its stream, laptop:1, 2, 3, numbered without a hole; this op is laptop:3. The phone's ops form a stream of their own.",
   'Each log holds its own stream and what it received: the laptop has phone:1, the phone has laptop:1 and 2. Inside a log, each stream keeps its order.',
   'A version vector is the highest seq a node holds of each stream: laptop 3, phone 1 on the laptop; laptop 2, phone 2 on the phone.',
@@ -23,7 +23,7 @@ const FIELDS: Field[] = [
   { name: 'seq', value: '3', y: 86, group: 'name' },
   { name: 'ts', value: '1793087684846', y: 118, group: 'time' },
   { name: 'type', value: 'set', y: 150, group: 'change' },
-  { name: 'id', value: 't1', y: 170, group: 'change' },
+  { name: 'sid', value: 't1', y: 170, group: 'change' },
   { name: 'data', value: '{ done: true }', y: 190, group: 'change' },
   { name: 'prev', value: 'SmNV…', y: 222, group: 'chain' },
 ];

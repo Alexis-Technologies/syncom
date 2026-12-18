@@ -26,7 +26,7 @@ export interface ServeEngineOptions {
 /**
  * Answers the engine contract over `port` for `engine`; `close()` stops and closes every database opened through it.
  * The served side trusts the port as it trusts the process: every call names a store and a method of the contract,
- * every key, id, tag and path is checked before a store sees it, and `remove(path)` takes what the port opened.
+ * every key, sid, tag and path is checked before a store sees it, and `remove(path)` takes what the port opened.
  */
 export function serveEngine(engine: Engine, port: EnginePort, options?: ServeEngineOptions): { close(): Promise<void> };
 

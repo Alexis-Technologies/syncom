@@ -365,7 +365,7 @@ describe('ProseMirror', { skip }, () => {
     // Another node's cursor, over a range: a caret and a highlight.
     // Index 0 is the paragraph's marker: `hello` is indices 1 to 6, positions 1 to 6.
     const tokens = {
-      id,
+      sid: id,
       field: 'body',
       anchor: await storage.cursor(id, 'body', 1),
       head: await storage.cursor(id, 'body', 6),

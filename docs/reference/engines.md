@@ -75,7 +75,7 @@ What the shipped engines declare:
 | --- | --- | --- |
 | `path`, `capabilities` | yes | The path it was opened at, the engine's capabilities |
 | `kv` | yes | Small named texts by namespace and key |
-| `records` | yes | The records by id |
+| `records` | yes | The records by sid |
 | `pieces` | yes | The runs of a large list or text beside its record |
 | `copies` | yes | A tag's copies of records |
 | `log` | yes | The op log's medium |
@@ -110,17 +110,17 @@ engine refuse anything else with a `TypeError` before a store sees it. The names
 | `remote` | `<url, URI-encoded>.json` per registered node |
 | `local` | `<key>` per local document |
 | `pipeline` | `<name>` per pipeline checkpoint |
-| `tombstones` | `<id>` per folded tombstone |
+| `tombstones` | `<sid>` per folded tombstone |
 | `shared` | `cursor.json`, a hub's cursor in a shared log |
 | `connector` | `<name>` per connector checkpoint |
-| `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, id, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
+| `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, sid, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
 | `tags/<tag>/index` | `catalog.json`, a tag's catalog |
 
 What the root namespace's keys hold:
 
 | Key | Content |
 | --- | --- |
-| `node.json` | `{ id, plugins }`: this node's identity — its signing key, or what `getId` minted without the `signing` plugin — and the kind plugins the directory ran with (a reopen without one of them is `ALX_ERR_PLUGIN_MISSING`) |
+| `node.json` | `{ id, plugins }`: this node's identity — its signing key, or what `getSid` minted without the `signing` plugin — and the kind plugins the directory ran with (a reopen without one of them is `ALX_ERR_PLUGIN_MISSING`) |
 | `schema.json` | `{ version, migrated, hash }`: the schema version and snapshot hash this directory last ran, and when that version first ran here (see [Versions and the lens](./api#versions-and-the-lens)) |
 | `tags.json` | `{ format: 1, tags: [{ name, eventId, seq, ts, vector, createdAt }] }`, oldest first; `tags.corrupt.json` once it could not be read (see [Tags](./versions#tags)) |
 | `branch.json` | `{ format: 1, parent, forkedAt, createdAt }`, in a branch only (see [Branches](./versions#branches)) |
@@ -137,23 +137,23 @@ its file as a tombstone until a cleanup folds an old one into the `tombstones` n
 
 ### records
 
-`get(id)` → the stored record (`{ data, meta, encrypted, timestamp, block, gen?, type? }`, `type` the
+`get(sid)` → the stored record (`{ data, meta, encrypted, timestamp, block, gen?, type? }`, `type` the
 collection of a tombstone whose data is empty) or `null`; a record the medium holds that is no record rejects
-with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`, the parse error as `cause`). `raw(id)` → its text as the medium holds
-it (a native engine stringifies on demand). `has(id)`. `getMany(ids)` → a `Map` of the ids found, in the
-order asked. `ids({ after, limit })` → every id the medium holds, tombstones included, in id order, after
+with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`, the parse error as `cause`). `raw(sid)` → its text as the medium holds
+it (a native engine stringifies on demand). `has(sid)`. `getMany(sids)` → a `Map` of the sids found, in the
+order asked. `sids({ after, limit })` → every sid the medium holds, tombstones included, in sid order, after
 `after`, at most `limit`. Records are written only through `write(batch)`.
 
 ### pieces
 
 A list or a text of 1 024 runs or more keeps its runs in pieces of 512 beside its record, by the names the
-record's meta holds: `get(id, name)` → text or `null`, `getMany(id, names)` → a `Map`, the absent left out,
-`remove(id, name)`. Pieces are made and dropped by the write set that carries their record.
+record's meta holds: `get(sid, name)` → text or `null`, `getMany(sid, names)` → a `Map`, the absent left out,
+`remove(sid, name)`. Pieces are made and dropped by the write set that carries their record.
 
 ### copies
 
-A tag's copies of records as they were before their first change after the tag: `get(tag, id)`, `has`,
-`ids(tag)` (in id order), `put(tag, id, text)`, `remove(tag, id)`, `drop(tag)` (every copy of the tag).
+A tag's copies of records as they were before their first change after the tag: `get(tag, sid)`, `has`,
+`sids(tag)` (in sid order), `put(tag, sid, text)`, `remove(tag, sid)`, `drop(tag)` (every copy of the tag).
 
 ### blobs
 
@@ -230,10 +230,10 @@ the same way, the list filtered to digests; `atRest(store)` does not. A read-onl
 ### catalog, changes, lock, estimate
 
 `catalog.load()` → `{ indexes, stamp, rows }` or `null`; `catalog.save(indexes, stamp, { all, changed, whole })`
-writes what changed (`changed`: the ids put since the last save, `null` for a row removed; `whole` when the
+writes what changed (`changed`: the sids put since the last save, `null` for a row removed; `whole` when the
 store holds none of this catalog's rows and `all()` is every row).
 
-`changes.subscribe(listener)` → the unsubscribe. The listener hears `{ p, records: ids }` per write set of
+`changes.subscribe(listener)` → the unsubscribe. The listener hears `{ p, records: sids }` per write set of
 another instance (IndexedDB also `{ p, log: [first, last] }` per log group), never this instance's own, and
 `{ error }` once when the stream ends; the subscription is then over. A follower subscribes before it loads,
 subscribes again after an end and reads every record again (`ALX_ERR_FOLLOW_LOST`).
@@ -258,7 +258,7 @@ engine's is the journal store of `src/files/journal.js`; the memory engine's `lo
 | `sealed(to)` | The open groups up to `to` let go once their segment holds them |
 | `drop(segment)` | The oldest segment removed (compaction) |
 | `saveIndex(index)` | The log's index (epoch, floor, next, vector, heads, stamps) |
-| `scrub(seqs, { entriesBetween })` | The entries at `seqs` written again as the log holds them now (a purge) |
+| `scrub(seqs, { sid, sids, sealedTo, entriesBetween })` | The entries at `seqs` written again as the log holds them now (a purge of the records `sids`, `sid` the one where it is one alone) |
 | `journaled`, `segments`, `sealedTo`, `open`, `corrupt`, `health` | What the medium holds: whether it appends lines, the sealed segments, the last sealed seq, the open groups, the files that failed their checksum, a summary |
 
 ## The write set
@@ -268,15 +268,15 @@ chain's block and tail ride in it as kv puts.
 
 ```ts
 {
-  records?: { id, stored?, text?, pieces?: { put?: [name, text][], remove?: name[] } }[],
-  remove?: id[],                               // records removed (a tombstone folded, a record forgotten)
+  records?: { sid, stored?, text?, pieces?: { put?: [name, text][], remove?: name[] } }[],
+  remove?: sid[],                              // records removed (a tombstone folded, a record forgotten)
   kv?: { put?: [ns, key, value, options?][], remove?: [ns, key][] },
-  copies?: { put?: [tag, id, text][], remove?: [tag, id][] },
+  copies?: { put?: [tag, sid, text][], remove?: [tag, sid][] },
 }
 ```
 
 A record row carries `stored` (the object) or `text` (its JSON as given), exactly one. Every namespace, key,
-tag and piece's name is a kv key, every id a record id, every value a text; anything else is a `TypeError`
+tag and piece's name is a kv key, every sid a record sid, every value a text; anything else is a `TypeError`
 naming the member (`checkWriteSet` in `src/write-set.js`).
 
 Where `capabilities.atomicBatch` the set lands whole or not at all. Elsewhere it lands in the order a crash is
@@ -293,21 +293,21 @@ A kv namespace is a directory under the path and a key a file in it:
 | Store | Where |
 | --- | --- |
 | `kv` | `<path>/<ns>/<key>` (`<path>/<key>` for the root) |
-| `records` | `<path>/data/<id>.json` |
-| `pieces` | `<path>/data/<id>~<n>.json` |
-| `copies` | `<path>/tags/<tag>/data/<id>.json` |
+| `records` | `<path>/data/<sid>.json` |
+| `pieces` | `<path>/data/<sid>~<n>.json` |
+| `copies` | `<path>/tags/<tag>/data/<sid>.json` |
 | `blobs` | `<path>/blobs/<digest>`, the bytes as base64 text |
 | `log` | `<path>/log/`: `index.json`, `seg-<from>.json` per sealed segment, `open/<first>-<session><n>.jsonl` journals where the fsi appends (`open/<first>.json` per group where it does not), `corrupt/` for files that failed their checksum |
 
 The [guide](../guide/storage-filesystem#see-what-is-on-disk) lists what each file holds. A name reaches the
 backend only as `isKvKey` admits it, and as a file of its own on every file system: macOS and Windows fold case by
-default, so `Abc` and `abc` would be one file there. A key, an id, a tag or a namespace's part is laid down lowercase,
+default, so `Abc` and `abc` would be one file there. A key, a sid, a tag or a namespace's part is laid down lowercase,
 `^` doubled and `<>:"|?*` as `^%` with two hex digits; where it holds a capital, names a Windows device (`con`, `nul`,
 `com1`… with any extension) or ends in a dot or a space, `^` follows with the capitals' places as a bitmap in base 32
 (`0`–`9`, `a`–`v`): `Abc` is `abc^1.json`, `con` is `con^.json`, a key `a:b` is `a^%3ab`. A plain name, lowercase and
-none of the above, is itself, so `catalog.json` and `index.json` are where they always were. A record id's file stays
+none of the above, is itself, so `catalog.json` and `index.json` are where they always were. A record sid's file stays
 within 155 characters; a kv key long enough to pass the file system's 255 once marked fails as that file system
-fails. Past ASCII a name is as given. The backend lists in its own order, so `records.ids` and `copies.ids`
+fails. Past ASCII a name is as given. The backend lists in its own order, so `records.sids` and `copies.sids`
 collect every name, sort, and page after. A write set is never atomic: the log append stays the commit point
 and a landing that fails is `ALX_ERR_UNPERSISTED`. `remove(path)` empties every directory of the layout (`DIRS` in
 `src/layout.js`, the tags' two each) and `branch.json` last, so a removal cut short leaves a directory
@@ -371,8 +371,8 @@ survives the process.
 | `channel` | `globalThis.BroadcastChannel` | The constructor another instance's writes are heard through; `null` for none (`changeStream` false) |
 
 Eight object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
-`records` `[p, id]` (the structured clone of the object handed in; a text that is no record kept as
-`{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, id, name]`, `copies` `[p, tag, id]`, `log` `[p, seq]` (the entry
+`records` `[p, sid]` (the structured clone of the object handed in; a text that is no record kept as
+`{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, sid, name]`, `copies` `[p, tag, sid]`, `log` `[p, seq]` (the entry
 and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's rows), `blobs`
 `[p, digest]` (a blob's head: the id of its parts, its size, how many parts) and `blobParts` `[p, id, n]` (its
 bytes, a mebibyte a row). The blobs store has the [stream members](#the-stream-members): a blob passes the engine
@@ -403,9 +403,9 @@ driver of a few lines over it ([Expo](../guide/storage-expo)). `node:fs/promises
 required inside `estimate()` and `destroy()`, so a bundler that resolves every `require` ahead of time must
 leave them out.
 
-Nine tables, every primary key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, id)`
-(the record's JSON), `pieces (p, id, name)`, `copies (p, tag, id)`, `log (p, seq)` (the entry and its group's
-first seq), `meta (p, key)` (the log's index and segments, the catalog's indexes and stamp), `catalog (p, id)`
+Nine tables, every primary key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, sid)`
+(the record's JSON), `pieces (p, sid, name)`, `copies (p, tag, sid)`, `log (p, seq)` (the entry and its group's
+first seq), `meta (p, key)` (the log's index and segments, the catalog's indexes and stamp), `catalog (p, sid)`
 (a row per record), `blobs (p, digest)` (a blob's head: the id of its parts, its size, how many parts) and
 `blob_parts (p, id, n)` (its bytes, a mebibyte a row; the one table with rowids). The blobs store has the
 [stream members](#the-stream-members): a blob passes the engine a part at a time, a statement each. A write set and a log group are one `BEGIN IMMEDIATE`
@@ -458,11 +458,11 @@ its chain block are landed after it, in log order, up to `defer` ms later (16 by
 write at once; `flush()`, `tag()` and `close()` land them first). A crash before the landing is replayed at the
 next open: the log keeps the batch unapplied until its records land. A torn open group file, or a journal's
 torn last line, is dropped before anyone was told of it; a record file torn the same way reads as `ALX_ERR_INTEGRITY`
-until `repair(id)` rebuilds it.
+until `repair(sid)` rebuilds it.
 
 A landing that fails after the append (a full disk, a browser's `QuotaExceededError`) does not undo the write:
 it resolves, the op replicates, the record is held in memory so reads see it, and the database's `error` event
-carries `code: 'ALX_ERR_UNPERSISTED'` with the `ids` (and `quota: true` when the medium is full). The next open replays
+carries `code: 'ALX_ERR_UNPERSISTED'` with the `sids` (and `quota: true` when the medium is full). The next open replays
 it; `tag()` rejects with `ALX_ERR_UNPERSISTED` while such a record is held.
 
 `createDatabase({ durable: true })` asks the medium to wait for the disk:
@@ -571,7 +571,7 @@ Over an fsi every file is sealed (records, log, catalog, tags, `node.json`, the 
 file name: a file copied over another does not decrypt. `exists`, `remove`, `list`, `sync` and `create` pass
 through; there is no `append` (a file is one ciphertext), so the log writes a file per group. Over an engine
 (memory, IndexedDB, SQLite, MongoDB) every value is sealed (a record as one text, its pieces, a tag's copies,
-the kv texts, each log entry and the log's index) and the keys stay in the clear (ids, seqs, tag names, kv
+the kv texts, each log entry and the log's index) and the keys stay in the clear (sids, seqs, tag names, kv
 keys, the index's `floor`); each value is bound to its place and to the database's path, so a ciphertext
 moved to another path of the engine does not open. A blob is sealed as bytes, in segments ([below](#a-blob-at-rest)),
 its digest a name. The wrapped engine keeps no index of its own (`indexes` false). The files engine is wrapped at its
@@ -602,7 +602,7 @@ that shape it as a web port; [Electron](../guide/electron) shows them.
 An error crosses with its code and fields (`EEXIST`, `ALX_ERR_INTEGRITY`, `ALX_ERR_LOCKED`…), never a file system's `path`,
 `syscall` or `errno`; a change stream, a lease's life and its loss are pushed back; a group the served store
 cannot write fails the append on the calling side. The served side trusts the port as it trusts the process,
-no further: a call names a store and a method of the contract and nothing else, every key, id, tag, piece's
+no further: a call names a store and a method of the contract and nothing else, every key, sid, tag, piece's
 name and path is checked before a store sees it, and `remove(path)` takes only what that port opened, or the
 paths `allow` lists, which also limits what the port may open. A port that closes or a worker that exits fails
 every call waiting and every call after with `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), a worker's uncaught

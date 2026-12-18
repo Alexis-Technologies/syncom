@@ -1,6 +1,6 @@
 # src/CLAUDE.md — The core
 
-Every top-level module of `src/` and the rules that span the core: plugins and the seam of the api plugins, ids, a peer's op, own keys, the op model and its kinds, paths, the three write paths, the log, stamps, the hash chain, purge, the catalog, locks, fsi, hooks and events. A folder below with a CLAUDE.md of its own holds the rules of its modules; what holds for the whole repository is in [CLAUDE.md](../CLAUDE.md).
+Every top-level module of `src/` and the rules that span the core: plugins and the seam of the api plugins, sids, a peer's op, own keys, the op model and its kinds, paths, the three write paths, the log, stamps, the hash chain, purge, the catalog, locks, fsi, hooks and events. A folder below with a CLAUDE.md of its own holds the rules of its modules; what holds for the whole repository is in [CLAUDE.md](../CLAUDE.md).
 
 ## Layout
 
@@ -29,7 +29,7 @@ src/inspect/inspect.js    the @alexify/syncom/inspect subpath — a record's ana
 src/backend.js            the fsi contract (isFsi/checkFsi; sync, create and append optional), withSync — requires argument-errors.js only
 src/engine.js             the engine contract (isEngine/checkEngine/checkEngineDb, capabilitiesOf, kvNamespace/fsiNamespace) — requires argument-errors.js only
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
-src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every id admitted — requires engine.js and argument-errors.js only
+src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted — requires engine.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
 src/readonly.js           readOnlyDb — an engine's database that refuses every write: what `createDatabase({ readOnly })` opens over;
                           leasedDb — one whose every write asks the lock key's lease first; one shape, gatedDb — no requires
@@ -55,7 +55,7 @@ src/crc32.js              CRC-32 of a string's UTF-8, 8 hex digits — the check
 src/header.js             what names an op, the core's: the header (v1, `prev` last), payloadOf, the salted digest every node mints
                           (`digest`), the fingerprint (SHA-256 of the header) — requires digest.js and shape.js only (the signing subpath
                           ships it); `link` in src/commit.js sets an op's `prev` from the op before it in its stream
-src/shape.js              isPlainObject, own, asJson, isRecordId, isStreamName, isWellFormed — what enters is checked here
+src/shape.js              isPlainObject, own, asJson, isRecordSid, isStreamName, isWellFormed — what enters is checked here
 src/paths.js              field paths: isPath, ancestorsOf, isUnder, valueAt, MAX_PATHS — no requires
 src/compose.js            compose (the paths nested for a reader), decompose (a reading back to the fields) — requires paths.js
 src/args.js               spliceArgs, treeArgs, markArgs, setElements, jsonValue, isNodeId — the write API’s argument checks, shared by Database and realize() in patch.js — requires paths.js and argument-errors.js only
@@ -68,23 +68,23 @@ src/registry.js           openAt, hold, forget — the writers of this process b
                           backend) and path: a duplicate met before its engine opens, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
                           (pid, host, start) or by its beat; isLockKey — requires errors.js, engine.js, random.js, runtime.js only
-src/catalog.js            the record catalog: live ids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
-src/sorted.js             SortedIndex — a sorted (keys, id) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
+src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
+src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
-src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(id, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
+src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
 src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock; a directory holding no database refused — requires engine.js, files/files.js, backend.js, fsi.js, lock.js and argument-errors.js only
 src/defer.js              DeferredWindow — `createDatabase({ defer })`'s slots, timer and landing step — no requires
-src/identity.js           loadIdentity — which node a directory is (the signing key, node.json, getId); a rotated source's moved.json refused (ALX_ERR_MOVED) — requires errors.js, shape.js only
+src/identity.js           loadIdentity — which node a directory is (the signing key, node.json, getSid); a rotated source's moved.json refused (ALX_ERR_MOVED) — requires errors.js, shape.js only
 src/observe.js            Observers — `observe()`'s registry over the `transaction` event — requires paths.js only
 src/operators.js          the update operators ($set/$unset/$inc/$addToSet/$pull/$push/$pop/$min/$max/$rename) as a pure expansion onto the write API by the kind of each field (isOperators, expand; Database runs it inside the queue, `operate`) — requires args.js, shape.js, paths.js and argument-errors.js only
 src/fields.js             the API of the core's kinds beyond registers — inc/add/remove — over the lent core; a plugin's methods come with it; Database keeps a delegate per method
 src/patches.js           reading, applyPatches, compact — the present and its patches, the core's (the undo subpath stands on applyPatches); isAppliedHere lives in log.js
-src/entries.js            EntryStore — record files under data/ (a large block's runs in pieces beside them: `<id>~<n>.json`), the bounded cache, the catalog row each change leaves, the folded tombstones in the tombstones kv namespace
+src/entries.js            EntryStore — record files under data/ (a large block's runs in pieces beside them: `<sid>~<n>.json`), the bounded cache, the catalog row each change leaves, the folded tombstones in the tombstones kv namespace
 src/document.js           Reference, Document — what the application holds of one record; public API + the symbols only
 src/collection.js         Collection — an entity's records, `db.<Entity>`; public API + SOURCE/CURSOR only
 src/commit.js             the one local write path: prepare → validate → issue (in the queue) → land → announce (outside it, in log order) (`storage[COMMIT]`); `commitAtOnce`, the same write made at once on an idle queue (LOG-9), and `transact`
 src/apply.js              a peer's batch: admit → apply one by one → persist → announce (`storage.applyRemote`)
-src/hold.js               what is of a newer schema version and held (`ahead: 'hold'`, the rule in src/schema/CLAUDE.md): versionOf an op, isNewer, isHeld, isWaiting, heldOver (a record as it will be), heldIds — requires ops.js, log.js and shape.js only
+src/hold.js               what is of a newer schema version and held (`ahead: 'hold'`, the rule in src/schema/CLAUDE.md): versionOf an op, isNewer, isHeld, isWaiting, heldOver (a record as it will be), heldSids — requires ops.js, log.js and shape.js only
 src/bootstrap.js          snapshot pages out, merge pages in, adoptVector — the bootstrap write path; readingOf, a dump's record as it would read here
 src/errors.js             SyncomError (`(message, { code, cause, ...fields })`: a field never its own name, code or stack, never `__proto__`), ValidationError and describeIssues (its message), isQuotaError, the TypeError family re-exported — requires argument-errors.js only
 src/argument-errors.js    ArgumentError, ArgumentRangeError (ALX_ERR_INVALID_ARGUMENT), DataError (`(message, { code, details })`, a DataErrorCode): what a module that throws nothing else requires — no requires
@@ -129,7 +129,7 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   sync plugin: `storage.sync` is ALX_ERR_PLUGIN_MISSING without it). The core reads them as
   `core.sign`/`core.verify`, `core.seal`, `core.chain`, and `core.hash` is
   `sha256` from `src/crypto/digest.js` (async on both platforms; its one crypto half is the hash —
-  signing and sealing are the plugins'). Without a hook: the node id is what `getId` mints (checked by `isStreamName`), ops are
+  signing and sealing are the plugins'). Without a hook: the node id is what `getSid` mints (checked by `isStreamName`), ops are
   neither signed nor verified (`checkPage` answers OK for every op), `block: null`, and an
   encrypted write is `ALX_ERR_PLUGIN_MISSING`. What the options ask for and no plugin provides is
   refused in `#open` with `missing()` — `signatures: 'require'`, `chain: true`, `encrypted` —
@@ -146,14 +146,14 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   it through `tests/utils/browser-env.js` — requiring `src/index.browser.js`
   alone does NOT redirect the nested requires; a browser twin calls its `prime()` right after requiring it and before its
   suite (a suite's mesh loads `src/utils.js`), and the priming throws if a shared module was loaded before it.
-- **A record id is checked where it enters, nowhere else.** `isRecordId` in `src/shape.js`
-  (`[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}`) guards `[COMMIT]` (every local writer), `insert` (what `getId` minted),
+- **A sid is checked where it enters, nowhere else.** `isRecordSid` in `src/shape.js`
+  (`[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}`) guards `[COMMIT]` (every local writer), `insert` (what `getSid` minted),
   `admit` in `src/apply.js` (the malformed check) and `mergeOne` in `src/bootstrap.js`; `EntryStore.load` answers
-  `null` for anything else. An id is a file name on three platforms — do not widen the class, and do not add a writer
+  `null` for anything else. A sid is a file name on three platforms — do not widen the class, and do not add a writer
   that reaches `EntryStore.write` without passing one of those.
 - **A peer's op is `isWellFormed` or it is nothing.** `admit` (`src/apply.js`) checks
   `origin`/`scope` (no `@`, no control characters), `seq`/`ts` (positive safe
-  integers), `type`, `v` and the id before reading anything else (`actor`
+  integers), `type`, `v` and the sid before reading anything else (`actor`
   and `from` are claims, carried as they are), and how deep every field
   nests (`MAX_WIRE_DEPTH`, `nestsWithin` — iterative: the readers after it
   recurse; `checkPage` runs after `isWellFormed` and never throws, a throwing
@@ -173,11 +173,11 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
 - **The chain is optional, the log is not.** Without the `chain` plugin, or under `createDatabase({ chain: false })`
   with it, `core.chain` is null: `land`/`seal` in `src/commit.js` and `#persistBatch` write `block: null`,
   `verify` is forced off, `validate()` throws `ALX_ERR_NO_CHAIN` (the message says which of the two). A new place that reads
-  the chain must take null. A cold read is verified against its block (`validate(id, data, block)` through
+  the chain must take null. A cold read is verified against its block (`validate(sid, data, block)` through
   `EntryStore`'s `verify`): the block read, parsed and hashed once and kept (`#blockOf`, `VERIFIED_BLOCKS`), so the N
   records of a batch cost one hash each, never N parses of a block N long.
 - **Live Records are weak.** `#records` holds `WeakRef`s (a
-  `FinalizationRegistry` clears the slot); go through `#live(id)`, never
+  `FinalizationRegistry` clears the slot); go through `#live(sid)`, never
   `#records.get`. A Record the application still holds pins its cache entry;
   one it dropped is collected with its pin. A write path hands `core.refresh`
   the entry: with a lens or a read hook in play the Record is refreshed as
@@ -185,13 +185,13 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   order) — never await a read hook inside the queue.
 - **A purge is a scrub, not a delete.** `purge` wins at any stamp and a
   purged entry takes nothing but another purge or a merge (`applyOp`
-  returns early). The payload leaves the log through `OpLog.scrub(ids)` — one id or the ids of a batch together —
-  which rewrites the files holding what it takes, each once (every file of an id only after a failed
-  rewrite); `persist` in `src/apply.js` and `mergeBatch` in `src/bootstrap.js` scrub every id
+  returns early). The payload leaves the log through `OpLog.scrub(sids)` — one sid or the sids of a batch together —
+  which rewrites the files holding what it takes, each once (every file of a sid only after a failed
+  rewrite); `persist` in `src/apply.js` and `mergeBatch` in `src/bootstrap.js` scrub every sid
   of the batch whose entry the batch purged, after the batch is durable and before the relay,
   and an op that lands on a record purged BEFORE it is stripped (`scrubOp`, src/header.js) and
   appended `scrubbed` — never logged or relayed with its payload. Never log a payload for a
-  purged id through another path.
+  purged sid through another path.
 - **`packOps` is 21 positional slots, both halves together.** `v` (13), `actor` (14), `sig`, `digest` and `nonce`
   (15–17), `msg` (18, a transaction's message, ≤ `MAX_MESSAGE` in `src/shape.js`, in the signed header), `prev` (19,
   the fingerprint of the op before it in its stream, in the signed header), `scrubbed` (20: `1` on an op whose
@@ -290,8 +290,8 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   move under a parent deeper than it is moot, like a cycle — on the op path
   and in `normalizeMeta` alike — a snapshot buys nothing an op could not. The
   fuzz in `tests/suites/sync-engine.js` compares the blocks and the move logs
-  across nodes, not only what they read as. `compact(id)` (`src/patches.js`)
-  = `applyPatches(id, diffViews(null, {}, reading, kinds))` laid in runs of
+  across nodes, not only what they read as. `compact(sid)` (`src/patches.js`)
+  = `applyPatches(sid, diffViews(null, {}, reading, kinds))` laid in runs of
   `MAX_RUN`, then a text's marks as `mark` patches (`marksIn` in
   src/text/sequence.js): a reset plus one op per field, one move per node —
   convergent through the reset rule.
@@ -316,9 +316,9 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   relay's watermark is kept by it, src/sync/shared.js), `commit.changes`
   and `commit.txn`, and ONE `transaction` event per turn (a commit, a
   transaction, a peer's page, a joined snapshot) with the changes tagged by
-  id — built only while something listens.
+  sid — built only while something listens.
 - **`observe` is a registry over the `transaction` event, not listeners.**
-  `Observers` (src/observe.js; per id, `{ path, listener }`) is fed by ONE
+  `Observers` (src/observe.js; per sid, `{ path, listener }`) is fed by ONE
   `transaction` listener attached at the first `observe()` (the event is
   built only with a listener, so observers cost nothing before); `touches`
   decides a path's share (the field, under it, a prefix of it, the whole
@@ -352,11 +352,11 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
   and the vector back (`#fail`, `onFail(error, from)` to the storage) and
   rejects its tickets and the group behind it. `src/commit.js` splits at the
   append: `issue` (in the queue: sign — on the thread pool when `core.pipelined()`,
-  the group's file waiting for `ready` — append, `core.inflight(id, entry,
+  the group's file waiting for `ready` — append, `core.inflight(sid, entry,
 position)`) and `land` (outside the queue, through `core.landing`, in log
   order: `await ticket`, then the block and the file or the deferred slot,
   `core.settled`, then `announce`). The write paths read a record through
-  `core.current(id)` — the newest in-flight entry, else the cache — never
+  `core.current(sid)` — the newest in-flight entry, else the cache — never
   `entries.load` directly; a read (`get`, a cursor) sees a write once it is
   durable (`EntryStore.hold`/`write` at the landing). `core.persist` (a page,
   a merge) goes through the same `#landing` chain, so files are written in
@@ -399,7 +399,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   slots taken when the step runs, after every landing before it, so the
   cache never goes back to an older entry and `#persistBatch` never runs
   twice at once) that lands every slot through `#land` (one block, the files)
-  and marks the positions applied — `settle(id, toSeq)` settles a
+  and marks the positions applied — `settle(sid, toSeq)` settles a
   slot only when the landing covered its positions. While a deferred landing
   is queued or running a write arms no timer — the landing arms
   the next window when it is done, `max(defer, cost)` long — or the
@@ -505,8 +505,8 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   scratch record (`rehearse` in `src/commit.js`) before the first append: a
   restore lands whole or not at all. `copyPayload` copies `data`, `value`,
   `content` AND `removals` — nothing of a caller's is kept by reference.
-- **`repair(id)` replays the log, it does not guess.** `Database.#repair`
-  starts at the first whole-record op the log retains for the id (`WHOLE`:
+- **`repair(sid)` replays the log, it does not guess.** `Database.#repair`
+  starts at the first whole-record op the log retains for the sid (`WHOLE`:
   `write`/`merge`/`delete`, or a `purge` even scrubbed), folds the rest with
   `applyOp`, and writes through `#persistBatch` like a replay — one chain
   block, the catalog put by `EntryStore.write`. No such op is
@@ -527,12 +527,12 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   from both). A new way of changing a
   record's file must put too, or the catalog lies until the next rebuild.
 - **A collection is a definition over the one write path, never a path of its own.** `Collection` (src/collection.js)
-  derives the id its data names through `namedId` (src/schema/entity.js: the composite id's fields or the id field,
-  a value with the separator or not a string/number/boolean ALX_ERR_INVALID_ID with `entity`/`field`) and writes through the
+  derives the sid its data names through `namedSid` (src/schema/entity.js: the composite sid's fields or the sid field,
+  a value with the separator or not a string/number/boolean ALX_ERR_INVALID_SID with `entity`/`field`) and writes through the
   core — `insert` as a `write` with `expect: ABSENT` (ALX_ERR_EXISTS decided inside the queue, an encrypted write too),
   `upsert`/`set` as a `write`, the operators expanded in the queue (`operate`), `modify` as the difference, a bulk as
   ONE `transact` with a verdict per row (`ROW_CODES`: a row's own refusal is its verdict, anything else fails the
-  batch) — MAX_BATCH (10 000) rows a transaction; the fields of a composite id and `$type` are immutable
+  batch) — MAX_BATCH (10 000) rows a transaction; the fields of a composite sid and `$type` are immutable
   (`immutables` in src/commit.js). `addCollections`/`removeCollection` are `Catalog.define` (the postings, unique keys
   and sorted indexes of the type dropped and built once; the records re-indexed in pages inside the queue behind the
   landings) — nothing persisted, a reopen rebuilds. A write from inside a hook or a transaction's `fn` through the

@@ -11,11 +11,11 @@
 
 const { kindOf, isAlive, streamOrigin } = require('./ops.js');
 const { fieldName } = require('./args.js');
-const { isRecordId, invalidId, own } = require('./shape.js');
+const { isRecordSid, invalidSid, own } = require('./shape.js');
 
-const loaded = async (core, id) => {
-  if (!isRecordId(id)) throw invalidId(id);
-  const entry = await core.entries.load(id);
+const loaded = async (core, sid) => {
+  if (!isRecordSid(sid)) throw invalidSid(sid);
+  const entry = await core.entries.load(sid);
   return entry === null || entry.encrypted || !isAlive(entry) ? null : entry;
 };
 
@@ -42,15 +42,15 @@ const lastOf = (core, entry, field) => {
 };
 
 /**
- * Who last wrote field `field` of record `id`: `{ origin, ts }` — the node
+ * Who last wrote field `field` of record `sid`: `{ origin, ts }` — the node
  * and the stamp of its value (a register), its newest increment (a
  * counter), its newest run, mark or move (a list, a text, a tree); `null`
  * for a set (its slots carry counts, no stamps), for a field the record
  * has not, for a record that is not there.
  */
-const lastEditorOf = async (core, id, field) => {
+const lastEditorOf = async (core, sid, field) => {
   fieldName('lastEditorOf', field);
-  const entry = await loaded(core, id);
+  const entry = await loaded(core, sid);
   return entry === null ? null : lastOf(core, entry, field);
 };
 
@@ -61,8 +61,8 @@ const lastEditorOf = async (core, id, field) => {
  * lists and texts, the movers of its trees — sorted; `[]` for a record
  * that is not there.
  */
-const editorsOf = async (core, id) => {
-  const entry = await loaded(core, id);
+const editorsOf = async (core, sid) => {
+  const entry = await loaded(core, sid);
   if (entry === null) return [];
   const { meta } = entry;
   const origins = new Set();

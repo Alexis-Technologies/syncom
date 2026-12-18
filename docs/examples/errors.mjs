@@ -9,15 +9,15 @@ import { createDatabase, SyncomError } from '@alexify/syncom/all';
 
 const board = await createDatabase({ path: 'board', schema: { entities: { Task: { unique: ['key'] } } } });
 
-const markDone = async (id) => {
+const markDone = async (sid) => {
   try {
-    await board.Task.update(id, { done: true });
+    await board.Task.update(sid, { done: true });
     return 'done';
   } catch (error) {
     if (!(error instanceof SyncomError)) throw error;
     switch (error.code) {
       case 'ALX_ERR_NOT_FOUND':
-        return `task ${error.id} is gone`; // deleted here, or by another node
+        return `task ${error.sid} is gone`; // deleted here, or by another node
       case 'ALX_ERR_CLOSED':
         return 'the database is closed';
       default:
@@ -39,16 +39,16 @@ try {
 await assert.rejects(createDatabase({ path: 'board' }), { name: 'SyncomError', code: 'ALX_ERR_LOCKED', path: 'board' });
 
 // #region exists
-await board.Task.insert({ id: 'write-docs', key: 'T-1', title: 'Write the docs' });
+await board.Task.insert({ sid: 'write-docs', key: 'T-1', title: 'Write the docs' });
 try {
-  await board.Task.insert({ id: 'write-docs', key: 'T-2', title: 'Write them again' });
+  await board.Task.insert({ sid: 'write-docs', key: 'T-2', title: 'Write them again' });
 } catch (error) {
-  console.log(error.code, error.id, error.entity); // ALX_ERR_EXISTS write-docs Task
+  console.log(error.code, error.sid, error.entity); // ALX_ERR_EXISTS write-docs Task
 }
 // #endregion exists
-await assert.rejects(board.Task.insert({ id: 'write-docs', key: 'T-2', title: 'again' }), {
+await assert.rejects(board.Task.insert({ sid: 'write-docs', key: 'T-2', title: 'again' }), {
   code: 'ALX_ERR_EXISTS',
-  id: 'write-docs',
+  sid: 'write-docs',
   entity: 'Task',
 });
 
@@ -61,17 +61,17 @@ try {
   console.log(error instanceof ArgumentError, error.code); // true ALX_ERR_INVALID_ARGUMENT: fix the call
 }
 
-const fromUser = 'my task #1'; // an id typed by a user: spaces and # are not allowed
+const fromUser = 'my task #1'; // a sid typed by a user: spaces and # are not allowed
 try {
   await board.set(fromUser, { title: 'From a form' });
 } catch (error) {
-  console.log(error instanceof DataError, error.code); // true ALX_ERR_INVALID_ID: tell the user
+  console.log(error instanceof DataError, error.code); // true ALX_ERR_INVALID_SID: tell the user
 }
 // #endregion type-error
 await assert.rejects(board.Task.insert('Write the docs'), (error) => {
   return error instanceof ArgumentError && error instanceof TypeError && error.code === 'ALX_ERR_INVALID_ARGUMENT';
 });
-await assert.rejects(board.set(fromUser, { title: 'x' }), { name: 'DataError', code: 'ALX_ERR_INVALID_ID' });
+await assert.rejects(board.set(fromUser, { title: 'x' }), { name: 'DataError', code: 'ALX_ERR_INVALID_SID' });
 
 // #region plugin-missing
 // The core alone, without the text plugin

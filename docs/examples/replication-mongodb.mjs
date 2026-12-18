@@ -129,10 +129,10 @@ assert.equal(tasks.streams, 1, 'the change stream is open');
 // #region use
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
 await replication.awaitInSync();
-console.log(await tasks.findOne({ _id: task.id }));
+console.log(await tasks.findOne({ _id: task.sid }));
 // { _id: '…', _rev: 1, _updated: 1794700000000, title: 'Write the docs', done: false }
 // #endregion use
-const stored = await tasks.findOne({ _id: task.id });
+const stored = await tasks.findOne({ _id: task.sid });
 assert.equal(stored._rev, 1);
 assert.equal(typeof stored._updated, 'number');
 assert.deepEqual({ title: stored.title, done: stored.done }, { title: 'Write the docs', done: false });
@@ -151,9 +151,9 @@ await waitUntil(async () => (await board.Task.get('t2')) !== null && (await boar
 assert.deepEqual(await board.Task.get('t2'), { title: 'Review the PR', done: false, $type: 'Task' });
 
 // A local deletion is a `_deleted` document too.
-await board.Task.delete(task.id);
+await board.Task.delete(task.sid);
 await replication.awaitInSync();
-assert.equal((await tasks.findOne({ _id: task.id }))._deleted, true);
+assert.equal((await tasks.findOne({ _id: task.sid }))._deleted, true);
 await replication.cancel();
 assert.equal(tasks.streams, 0, 'cancel() closes the change stream');
 

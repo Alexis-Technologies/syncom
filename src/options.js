@@ -129,8 +129,8 @@ const normalizeStorageOptions = (options) => {
     every === undefined
       ? DEFAULT_FLUSH_EVERY
       : positiveInteger(every, 'createDatabase({ catalog }): catalog.flushEvery must be a positive integer');
-  if (options.getId !== undefined && typeof options.getId !== 'function') {
-    throw new ArgumentError('createDatabase({ getId }): getId must be a function');
+  if (options.getSid !== undefined && typeof options.getSid !== 'function') {
+    throw new ArgumentError('createDatabase({ getSid }): getSid must be a function');
   }
   // Who writes: a string, or a function asked per write (the signed-in
   // user). It rides on the op as a claim — see Storage#actorOf.
@@ -202,7 +202,7 @@ const normalizeStorageOptions = (options) => {
     chained: isChained,
     verify: isChained && integrity === 'verify',
     flushEvery,
-    getId: options.getId ?? null,
+    getSid: options.getSid ?? null,
     actor: options.actor ?? null,
     search: options.search ?? null,
     // Encrypt every record at rest by default; a per-call `{ encrypted }`

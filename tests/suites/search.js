@@ -59,14 +59,14 @@ const runSearchTests = (assert, createStorage) => {
     const post = await storage.Post.insert({ orgId: 'o1', title: 'Quick brown fox', body: 'jumps' });
     assert.deepStrictEqual(await find('fox'), ['Quick brown fox']);
     assert.deepStrictEqual(await find('jumps'), ['Quick brown fox'], 'every search field is searched');
-    await storage.update(post.id, { title: 'Lazy dog' });
+    await storage.update(post.sid, { title: 'Lazy dog' });
     assert.deepStrictEqual(await find('fox'), []);
     assert.deepStrictEqual(await find('dog'), ['Lazy dog']);
-    await storage.delete(post.id);
+    await storage.delete(post.sid);
     assert.deepStrictEqual(await find('dog'), [], 'a tombstone never matches');
-    await storage.set(post.id, { $type: 'Post', title: 'Back again' });
+    await storage.set(post.sid, { $type: 'Post', title: 'Back again' });
     assert.deepStrictEqual(await find('again'), ['Back again'], 'a revival is found again');
-    await storage.purge(post.id);
+    await storage.purge(post.sid);
     assert.deepStrictEqual(await find('again'), []);
     await storage.applyRemote([
       {
@@ -74,7 +74,7 @@ const runSearchTests = (assert, createStorage) => {
         seq: 1,
         ts: Date.now() + 10_000,
         type: 'write',
-        id: 'p1',
+        sid: 'p1',
         data: { $type: 'Post', orgId: 'o2', title: 'From a peer' },
       },
     ]);
@@ -85,12 +85,12 @@ const runSearchTests = (assert, createStorage) => {
     const storage = await createStorage(t2, 'T', { schema, search });
     const find = async (text) => titles(await storage.Post.select({ $text: text }).fetch());
     const post = await storage.Post.insert({ orgId: 'o1', title: 'Typed' });
-    await storage.updateText(post.id, 'body', 'jumps over the lazy dog');
+    await storage.updateText(post.sid, 'body', 'jumps over the lazy dog');
     assert.deepStrictEqual(await find('lazy'), ['Typed']);
-    await storage.updateText(post.id, 'body', 'jumps over the sleepy dog');
+    await storage.updateText(post.sid, 'body', 'jumps over the sleepy dog');
     assert.deepStrictEqual(await find('lazy'), []);
     assert.deepStrictEqual(await find('sleepy'), ['Typed']);
-    await storage.splice(post.id, 'body', 0, 5, 'leaps');
+    await storage.splice(post.sid, 'body', 0, 5, 'leaps');
     assert.deepStrictEqual(await find('leaps'), ['Typed']);
     assert.deepStrictEqual(await find('jumps'), []);
   });
@@ -106,7 +106,7 @@ const runSearchTests = (assert, createStorage) => {
     await storage.Post.insert({ orgId: 'o1', title: 'quick fox', n: 100 });
     await storage.Post.insert({ orgId: 'o1', title: 'quick fox jumps over the lazy dog, again and again', n: 101 });
     await storage.Post.insert({ orgId: 'o2', title: 'quick fox', n: 102 });
-    // Best first: the short exact title, ties by id; the long one after.
+    // Best first: the short exact title, ties by sid; the long one after.
     const ranked = await storage.Post.select({ $text: 'quick fox', orgId: 'o1' }).fetch();
     assert.deepStrictEqual(
       ranked.map((row) => row.n),
@@ -215,29 +215,29 @@ const runSearchTests = (assert, createStorage) => {
     const flaky = (entity) => {
       const index = search(entity);
       return {
-        put: (id, text) => {
+        put: (sid, text) => {
           if (fail) {
             fail = false;
             throw new Error('index full');
           }
-          index.put(id, text);
+          index.put(sid, text);
         },
-        remove: (id) => index.remove(id),
+        remove: (sid) => index.remove(sid),
         query: (text) => index.query(text),
       };
     };
     const storage = await createStorage(t2, 'A', { schema, search: flaky, logger });
     const lost = await storage.Post.insert({ title: 'not indexed' });
     const kept = await storage.Post.insert({ title: 'indexed' });
-    assert.ok((await storage.list()).includes(lost.id), 'the write landed');
+    assert.ok((await storage.list()).includes(lost.sid), 'the write landed');
     // The index follows when a $text query asks: that is when it throws.
     assert.deepStrictEqual(
-      (await storage.Post.select({ $text: 'indexed' }).fetch()).map((row) => row.id),
-      [kept.id],
+      (await storage.Post.select({ $text: 'indexed' }).fetch()).map((row) => row.sid),
+      [kept.sid],
     );
     assert.deepStrictEqual(
-      warnings.filter((entry) => entry.event === 'catalog.search').map((entry) => [entry.id, entry.err.message]),
-      [[lost.id, 'index full']],
+      warnings.filter((entry) => entry.event === 'catalog.search').map((entry) => [entry.sid, entry.err.message]),
+      [[lost.sid, 'index full']],
     );
   });
 };

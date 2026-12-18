@@ -236,7 +236,7 @@ describe('The per-stream hash chain', () => {
       seq,
       ts: Date.now(),
       type: 'write',
-      id: 'r',
+      sid: 'r',
       data: { seq },
       ...extra,
     });
@@ -309,7 +309,7 @@ describe('The per-stream hash chain', () => {
   });
 
   it('should carry prev in slot 19 of packOps, a row of 18 slots reading it as absent', () => {
-    const op = { origin: 'n1', seq: 2, ts: 5, type: 'write', id: 'r', data: { a: 1 }, prev: STRANGER };
+    const op = { origin: 'n1', seq: 2, ts: 5, type: 'write', sid: 'r', data: { a: 1 }, prev: STRANGER };
     const [row] = packOps([op]);
     // Twenty-one slots: prev is the 19th, whether the op was scrubbed the 20th (null for an op whole), a word's proofs
     // the 21st.
@@ -322,7 +322,7 @@ describe('The per-stream hash chain', () => {
     assert.deepStrictEqual(unpackOps([row.slice(0, 18)]), [older]);
     assert.strictEqual(packOps([older])[0][18], null);
     // A scrubbed op travels as its header, marked: a row of 19 slots reads it as whole.
-    const scrubbed = { origin: 'n1', seq: 3, ts: 6, type: 'write', id: 'r', prev: STRANGER, scrubbed: true };
+    const scrubbed = { origin: 'n1', seq: 3, ts: 6, type: 'write', sid: 'r', prev: STRANGER, scrubbed: true };
     const [bare] = packOps([scrubbed]);
     assert.strictEqual(bare[19], 1);
     assert.deepStrictEqual(unpackOps([bare]), [scrubbed]);

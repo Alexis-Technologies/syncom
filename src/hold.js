@@ -42,27 +42,27 @@ const isTooNew = (core, op) => isHeld(core, op) && versionOf(op) - core.version 
 /** Whether a log entry waits for its version still — and its payload with it: a scrubbed one has nothing to land. */
 const isWaiting = (core, entry) => entry.held !== undefined && entry.scrubbed !== true && !isAppliedHere(entry, core);
 
-/** The record `id` as it will be once what is held of it lands: `entry` — as it is here, or null — and the held ops over it. */
-const heldOver = (core, id, entry) => {
+/** The record `sid` as it will be once what is held of it lands: `entry` — as it is here, or null — and the held ops over it. */
+const heldOver = (core, sid, entry) => {
   let state = entry;
-  const entries = core.log.entriesOf(id);
+  const entries = core.log.entriesOf(sid);
   for (let i = 0; i < entries.length; i++) {
     if (isWaiting(core, entries[i])) state = applyOp(state, entries[i].op, core.limits).entry;
   }
   return state;
 };
 
-/** The ids of the records something is held of, sorted. */
-const heldIds = (core) => {
+/** The sids of the records something is held of, sorted. */
+const heldSids = (core) => {
   if (core.ahead !== 'hold') return [];
   const seen = new Set();
   const held = core.log.held();
   for (let i = 0; i < held.length; i++) {
-    if (isWaiting(core, held[i])) seen.add(held[i].op.id);
+    if (isWaiting(core, held[i])) seen.add(held[i].op.sid);
   }
-  const ids = [...seen];
-  ids.sort();
-  return ids;
+  const sids = [...seen];
+  sids.sort();
+  return sids;
 };
 
 /**
@@ -71,7 +71,7 @@ const heldIds = (core) => {
  */
 const waitingOf = (core) => {
   if (core.ahead !== 'hold') return null;
-  const ids = new Set();
+  const sids = new Set();
   const waiting = { ops: 0, records: 0, versions: {}, since: 0 };
   const held = core.log.held();
   for (let i = 0; i < held.length; i++) {
@@ -80,10 +80,10 @@ const waitingOf = (core) => {
     if (waiting.ops === 0) waiting.since = op.ts;
     waiting.ops++;
     waiting.versions[version] = (waiting.versions[version] ?? 0) + 1;
-    ids.add(op.id);
+    sids.add(op.sid);
   }
-  waiting.records = ids.size;
+  waiting.records = sids.size;
   return waiting.ops === 0 ? null : waiting;
 };
 
-module.exports = { versionOf, isNewer, isHeld, isTooNew, isWaiting, heldOver, heldIds, waitingOf };
+module.exports = { versionOf, isNewer, isHeld, isTooNew, isWaiting, heldOver, heldSids, waitingOf };

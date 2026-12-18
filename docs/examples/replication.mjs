@@ -41,50 +41,50 @@ const stop = phone.Task.select({ done: false }).watch((rows) => {
 // phone sees 0 open tasks
 
 const task = await laptop.Task.insert({ title: 'Write the docs', done: false });
-await laptop.sync.awaitDocumentPushed(task.id); // the server holds it now
+await laptop.sync.awaitDocumentPushed(task.sid); // the server holds it now
 // phone sees 1 open tasks   (the server's feed brought it)
 // #endregion write
 await settle([server, laptop, phone]);
-assert.deepEqual(await phone.Task.get(task.id), { title: 'Write the docs', done: false, $type: 'Task' });
+assert.deepEqual(await phone.Task.get(task.sid), { title: 'Write the docs', done: false, $type: 'Task' });
 stop();
 
 // #region offline
 links.phone.disconnect(); // the phone loses its signal
 
-await phone.Task.update(task.id, { done: true }); // Bob ticks the task off on the train
-await phone.inc(task.id, 'votes', 1);
-await laptop.Task.update(task.id, { title: 'Write the sync docs' }); // Ada renames it meanwhile
-await laptop.inc(task.id, 'votes', 1);
-await laptop.sync.awaitDocumentPushed(task.id); // the laptop is online: the server has Ada's edits
+await phone.Task.update(task.sid, { done: true }); // Bob ticks the task off on the train
+await phone.inc(task.sid, 'votes', 1);
+await laptop.Task.update(task.sid, { title: 'Write the sync docs' }); // Ada renames it meanwhile
+await laptop.inc(task.sid, 'votes', 1);
+await laptop.sync.awaitDocumentPushed(task.sid); // the laptop is online: the server has Ada's edits
 
 await links.phone.reconnect(); // the signal is back
 await phone.sync.awaitInSync();
-console.log(await phone.Task.get(task.id));
+console.log(await phone.Task.get(task.sid));
 // { title: 'Write the sync docs', done: true, $type: 'Task', votes: 2 }
 // #endregion offline
-assert.deepEqual(await phone.Task.get(task.id), {
+assert.deepEqual(await phone.Task.get(task.sid), {
   title: 'Write the sync docs',
   done: true,
   $type: 'Task',
   votes: 2,
 });
 await settle([server, laptop, phone]);
-assert.deepEqual(await laptop.Task.get(task.id), await phone.Task.get(task.id));
-assert.deepEqual(await server.Task.get(task.id), await phone.Task.get(task.id));
+assert.deepEqual(await laptop.Task.get(task.sid), await phone.Task.get(task.sid));
+assert.deepEqual(await server.Task.get(task.sid), await phone.Task.get(task.sid));
 
 // #region same-field
 links.phone.disconnect();
-await phone.Task.update(task.id, { title: 'Docs: sync' });
+await phone.Task.update(task.sid, { title: 'Docs: sync' });
 await new Promise((resolve) => setTimeout(resolve, 5)); // the laptop writes a moment later
-await laptop.Task.update(task.id, { title: 'Docs: replication' });
-await laptop.sync.awaitDocumentPushed(task.id);
+await laptop.Task.update(task.sid, { title: 'Docs: replication' });
+await laptop.sync.awaitDocumentPushed(task.sid);
 await links.phone.reconnect();
 await phone.sync.awaitInSync();
-console.log((await phone.Task.get(task.id)).title); // 'Docs: replication': the later write wins on every node
+console.log((await phone.Task.get(task.sid)).title); // 'Docs: replication': the later write wins on every node
 // #endregion same-field
-assert.equal((await phone.Task.get(task.id)).title, 'Docs: replication');
+assert.equal((await phone.Task.get(task.sid)).title, 'Docs: replication');
 await settle([server, laptop, phone]);
-assert.equal((await laptop.Task.get(task.id)).title, 'Docs: replication');
+assert.equal((await laptop.Task.get(task.sid)).title, 'Docs: replication');
 
 // #region events
 laptop.sync.on('peer', ({ url, connected, reconnected }) => {

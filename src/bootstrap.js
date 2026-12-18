@@ -2,7 +2,7 @@
 
 // Bootstrap: how a node that cannot be resumed from a peer's log gets the
 // peer's state. The host serves `snapshot()` pages — live records AND
-// tombstones, with their metadata, in id order — and the dialer joins each
+// tombstones, with their metadata, in sid order — and the dialer joins each
 // page through `mergeSnapshot()` as `merge` ops of its own (so the joined
 // state also reaches the peers that resume from ITS log: bootstrap is
 // transitive), then records through `adoptVector()` which ops the joined
@@ -18,7 +18,7 @@ const { fingerprintOf } = require('./header.js');
 const { link } = require('./commit.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE, isInScope } = require('./scope.js');
-const { isPlainObject, asJson, isRecordId, isStreamName, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
+const { isPlainObject, asJson, isRecordSid, isStreamName, nestsWithin, MAX_WIRE_DEPTH } = require('./shape.js');
 const { isUnder } = require('./paths.js');
 const { isNewer, heldOver } = require('./hold.js');
 const { ArgumentError } = require('./argument-errors.js');
@@ -38,38 +38,38 @@ const upperBound = (sorted, value) => {
 };
 
 // One page, over the catalog, which knows every entry with a file — live
-// records, tombstones, sealed ones — in id order: no directory listing per
+// records, tombstones, sealed ones — in sid order: no directory listing per
 // page, no load of what the row already says is sealed. `cursor` is the
-// last id of the previous page; `null` back means done. `held` is the ids
+// last sid of the previous page; `null` back means done. `held` is the sids
 // something is held of for a newer schema version (src/hold.js), sorted: such
 // a record goes out as it will be, whether or not anything of it reads here
 // — the vector beside the page says this node has those ops.
 const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = null } = {}, held = []) => {
   const { catalog, log } = core;
-  const ids = catalog.all();
+  const sids = catalog.all();
   const records = [];
   let last = cursor;
-  let index = cursor === null ? 0 : upperBound(ids, cursor);
+  let index = cursor === null ? 0 : upperBound(sids, cursor);
   let at = cursor === null ? 0 : upperBound(held, cursor);
-  while (index < ids.length || at < held.length) {
-    // The two lists as one, in id order.
-    const isWaiting = at < held.length && (index >= ids.length || held[at] <= ids[index]);
-    const id = isWaiting ? held[at] : ids[index];
+  while (index < sids.length || at < held.length) {
+    // The two lists as one, in sid order.
+    const isWaiting = at < held.length && (index >= sids.length || held[at] <= sids[index]);
+    const sid = isWaiting ? held[at] : sids[index];
     if (isWaiting) at++;
-    if (ids[index] === id) index++;
-    last = id;
-    if (catalog.row(id)?.encrypted) continue;
+    if (sids[index] === sid) index++;
+    last = sid;
+    if (catalog.row(sid)?.encrypted) continue;
     let entry = null;
     try {
-      entry = await core.entries.load(id);
+      entry = await core.entries.load(sid);
     } catch (error) {
       // A record this node cannot read is this node's problem to report
       // (it does, on the read); the page goes out without it.
-      core.logger.warn({ event: 'snapshot.skipped', id, err: error });
+      core.logger.warn({ event: 'snapshot.skipped', sid, err: error });
       continue;
     }
     if (entry?.encrypted) continue;
-    if (isWaiting) entry = heldOver(core, id, entry);
+    if (isWaiting) entry = heldOver(core, sid, entry);
     if (!entry) continue;
     // A page for every scope reads no record's scope; one for some does, and a
     // scope function that throws on a record leaves that record out — never
@@ -78,14 +78,14 @@ const pageOf = async (core, { cursor = null, limit = DEFAULT_LIMIT, scopes = nul
     if (scopes !== null) {
       let scope = '';
       try {
-        scope = core.scopeOf(id, entry.data);
+        scope = core.scopeOf(sid, entry.data);
       } catch (error) {
-        core.logger.warn({ event: 'snapshot.skipped', id, reason: 'scope', err: error });
+        core.logger.warn({ event: 'snapshot.skipped', sid, reason: 'scope', err: error });
         continue;
       }
       if (!isInScope(scope, scopes)) continue;
     }
-    records.push({ id, data: entry.data, meta: entry.meta });
+    records.push({ sid, data: entry.data, meta: entry.meta });
     if (records.length >= limit) return { records, cursor: last, eventId: log.lastEventId, vector: log.vector };
   }
   return { records, cursor: null, eventId: log.lastEventId, vector: log.vector };
@@ -118,16 +118,16 @@ const mergeOne = async (batch, record) => {
   // malformed at every peer: a gap in this node's own stream for good.
   const shaped =
     isPlainObject(record) &&
-    isRecordId(record.id) &&
+    isRecordSid(record.sid) &&
     nestsWithin(record.data, MAX_WIRE_DEPTH) &&
     nestsWithin(record.meta, MAX_WIRE_DEPTH);
   if (!shaped) {
     return void core.logger.warn({
       event: 'sync.record.malformed',
-      id: isPlainObject(record) ? record.id : typeof record,
+      sid: isPlainObject(record) ? record.sid : typeof record,
     });
   }
-  const { id } = record;
+  const { sid } = record;
   // A stamp beyond the skew allowed is refused here as an op's is in
   // applyRemote: a snapshot is the other way a clock reaches this node.
   const startedMs = otel.enabled ? now() : 0;
@@ -135,29 +135,29 @@ const mergeOne = async (batch, record) => {
   const meta = settleMeta(asJson(record.meta));
   const latest = latestClock(meta, false, core.limits);
   if (latest !== null && latest[0] > batch.horizon) {
-    return void core.logger.warn({ event: 'sync.record.skew', id, ts: latest[0], ahead: latest[0] - batch.horizon });
+    return void core.logger.warn({ event: 'sync.record.skew', sid, ts: latest[0], ahead: latest[0] - batch.horizon });
   }
-  const current = batch.touched.get(id) ?? (await core.current(id));
+  const current = batch.touched.get(sid) ?? (await core.current(sid));
   if (current?.encrypted) {
     // Sealed here for this node alone: a peer's state of it is not taken.
-    return void core.logger.warn({ event: 'sync.record.encrypted', id });
+    return void core.logger.warn({ event: 'sync.record.encrypted', sid });
   }
   const isAhead = isNewer(core, { type: 'merge', meta });
   const isHeld = isAhead && core.ahead === 'hold';
-  const base = isHeld ? (batch.states.get(id) ?? heldOver(core, id, current)) : current;
+  const base = isHeld ? (batch.states.get(sid) ?? heldOver(core, sid, current)) : current;
   const visible = current && isAlive(current) ? current.data : null;
-  const context = { type: 'merge', id, data, meta, current: visible, encrypted: false, source: null, via, from };
+  const context = { type: 'merge', sid, data, meta, current: visible, encrypted: false, source: null, via, from };
   context.v = core.version;
   context.actor = null;
   if (!isHeld && (await core.hook('beforeWrite', context)) !== undefined) {
     throw new ArgumentError('beforeWrite may only replace data for write and set');
   }
-  const scope = core.scopeOf(id, data ?? current?.data ?? {});
-  core.observe(latestHeld(current?.meta), id);
+  const scope = core.scopeOf(sid, data ?? current?.data ?? {});
+  core.observe(latestHeld(current?.meta), sid);
   // The meta normalized for the skew check above is the one asked here and
   // joined below (src/ops.js normalizeMeta keeps it per object): one walk.
-  core.observe(latestClock(meta, false, core.limits), id);
-  const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'merge', id };
+  core.observe(latestClock(meta, false, core.limits), sid);
+  const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type: 'merge', sid };
   if (scope !== GLOBAL_SCOPE) op.scope = scope;
   if (from) op.from = from;
   if (data !== undefined) op.data = data;
@@ -167,7 +167,7 @@ const mergeOne = async (batch, record) => {
   // holds: told once per record, since the field is gone for its peers too.
   for (const refusal of rejected) {
     if (refusal.reason === 'kind') {
-      core.logger.warn({ event: 'sync.record.kind', id, field: refusal.field, kind: refusal.kind });
+      core.logger.warn({ event: 'sync.record.kind', sid, field: refusal.field, kind: refusal.kind });
     }
   }
   if (!changed) {
@@ -180,18 +180,18 @@ const mergeOne = async (batch, record) => {
   batch.seqs.set(key, op.seq);
   batch.ops.push(op);
   if (isHeld) {
-    batch.states.set(id, entry);
+    batch.states.set(sid, entry);
     batch.held.set(op, meta.v);
     batch.pending.push({ ctx: null, op, startedMs, changes: [], isAhead });
     return;
   }
-  batch.touched.set(id, entry);
+  batch.touched.set(sid, entry);
   // A record the snapshot carries as purged: what this node held of it —
   // a peer's ops taken before the purge — is scrubbed once the batch is durable.
-  if (entry.meta.purged) (batch.purged ??= new Set()).add(id);
+  if (entry.meta.purged) (batch.purged ??= new Set()).add(sid);
   // The batch's own object, joined in place (a path is never `__proto__`).
-  let joined = batch.deltas.get(id);
-  if (joined === undefined) batch.deltas.set(id, (joined = {}));
+  let joined = batch.deltas.get(sid);
+  if (joined === undefined) batch.deltas.set(sid, (joined = {}));
   assignData(joined, delta);
   batch.pending.push({ ctx: context, op, startedMs, changes, isAhead });
 };
@@ -242,9 +242,9 @@ const mergeBatch = async (core, records, via, from) => {
   const last = entries[entries.length - 1].seq;
   if (batch.touched.size === 0 || (await core.persist(batch.touched, first, last))) core.log.applied(first, last);
   if (batch.purged) {
-    // The purged ids together: every log file holding one of them rewritten once.
+    // The purged sids together: every log file holding one of them rewritten once.
     const purged = [];
-    for (const id of batch.purged) purged.push(id);
+    for (const sid of batch.purged) purged.push(sid);
     await core.scrub(purged);
   }
   core.saveCatalog();
@@ -266,11 +266,11 @@ const mergeBatch = async (core, records, via, from) => {
     } catch (error) {
       failed ??= error;
     } finally {
-      const entry = batch.touched.get(op.id);
-      core.refresh(op.id, isAlive(entry) ? entry.data : null, batch.deltas.get(op.id), null, entry);
+      const entry = batch.touched.get(op.sid);
+      core.refresh(op.sid, isAlive(entry) ? entry.data : null, batch.deltas.get(op.sid), null, entry);
       // One entry per op, in order (`mergeOne` pushes both): the position the announce names.
       core.emit('change', op, via, { changes: own, seq: entries[i].seq });
-      for (const change of own) changes.push({ id: op.id, ...change });
+      for (const change of own) changes.push({ sid: op.sid, ...change });
       if (core.otel.enabled) core.otel.recordCommit('merge', 'applied', now() - startedMs, 'queue');
     }
   }
@@ -373,9 +373,9 @@ const adopt = async (core, vector, options = {}) => {
  * data as somebody read it, of `version`. A field of a kind no plugin here knows reads as the value the record was rendered
  * with — what hangs under it names members nobody here can place, and is left out. The record is the caller's still.
  */
-const readingOf = (core, { id, data, meta }, version) => {
+const readingOf = (core, { sid, data, meta }, version) => {
   const own = asJson(data);
-  if (meta === null) return core.view(id, { data: own, meta: { v: version } });
+  if (meta === null) return core.view(sid, { data: own, meta: { v: version } });
   const dropped = [];
   const entry = mergeEntry(null, { data: own, meta: normalizeMeta(meta, core.limits, dropped) }, core.limits);
   for (let i = 0; i < dropped.length; i++) {
@@ -386,7 +386,7 @@ const readingOf = (core, { id, data, meta }, version) => {
     }
     entry.data[field] = own[field];
   }
-  return core.view(id, entry);
+  return core.view(sid, entry);
 };
 
 module.exports = { snapshotPage, mergeBatch, adopt, readingOf };

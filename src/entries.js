@@ -1,7 +1,7 @@
 'use strict';
 
 // A storage's entries: the records in the engine's `records` store (the files
-// engine: `data/<id>.json`), the bounded cache in
+// engine: `data/<sid>.json`), the bounded cache in
 // front of them, and the catalog row each change leaves behind. An entry is
 // `{ data, meta, encrypted, block }` — `meta` is the replication bookkeeping
 // (see ops.js); an encrypted entry has none, it is stored as ciphertext for
@@ -12,7 +12,7 @@
 // the catalog follows here, and nowhere else.
 //
 // A record file holding a large block holds its runs in PIECES: files
-// `<id>~<n>.json` beside it, `n` counting up per record (`gen` in the
+// `<sid>~<n>.json` beside it, `n` counting up per record (`gen` in the
 // record file), named in the block (`parts`, a slot a piece, null where
 // none). A write makes the file of a piece whose object is new (the kind
 // plugin's `pieces`: the newest one a keystroke), then the record file, then
@@ -22,17 +22,17 @@
 // ones, left on disk and never read. A read assembles the block whole;
 // `file()` hands it whole too, so a copy of it (a tag's) stands alone.
 
-const { isRecordId, isPlainObject } = require('./shape.js');
+const { isRecordSid, isPlainObject } = require('./shape.js');
 const { kvNamespace } = require('./engine.js');
 const { isAlive } = require('./ops.js');
 const { SyncomError } = require('./errors.js');
 const { now } = require('./telemetry/writer.js');
 
-// The kv namespace a folded tombstone's whole entry lives in (`foldMany`); its key is the record's id.
+// The kv namespace a folded tombstone's whole entry lives in (`foldMany`); its key is the record's sid.
 const TOMBSTONES = 'tombstones';
 
-const unreadableTombstone = (id, cause) =>
-  new SyncomError(`Tombstone ${id} is unreadable`, { code: 'ALX_ERR_INTEGRITY', id, cause, reason: 'unreadable' });
+const unreadableTombstone = (sid, cause) =>
+  new SyncomError(`Tombstone ${sid} is unreadable`, { code: 'ALX_ERR_INTEGRITY', sid, cause, reason: 'unreadable' });
 
 // A write set's kv part with the tombstones' removals added — the chain's puts never edited in place.
 const withRemovals = (kv, removals) => {
@@ -75,14 +75,14 @@ class EntryStore {
   // A block assembled from pieces at a read → the names it came from: one
   // written again unchanged keeps them.
   #plain = new WeakMap();
-  // The folded tombstones: the ids whose entry lives in the `tombstones` kv namespace (derived: listed at open).
+  // The folded tombstones: the sids whose entry lives in the `tombstones` kv namespace (derived: listed at open).
   #tombstones;
   #folded = new Set();
 
-  // `pinned(id)` says whether the application holds a live Record of `id`
-  // (its entry stays cached); `verify(id, data, block)` checks a cold read
-  // against its chain block, or is null; `view(id, entry)` is the lensed
-  // read the catalog indexes; `before(id, file)` runs ahead of every change
+  // `pinned(sid)` says whether the application holds a live Record of `sid`
+  // (its entry stays cached); `verify(sid, data, block)` checks a cold read
+  // against its chain block, or is null; `view(sid, entry)` is the lensed
+  // read the catalog indexes; `before(sid, file)` runs ahead of every change
   // of a record's file with `file()` the file as it is (the tags' copy).
   constructor({
     db,
@@ -125,8 +125,8 @@ class EntryStore {
   }
 
   /** The record's file as it is — its text — or null when there is none. */
-  async file(id) {
-    const text = await this.#db.records.raw(id);
+  async file(sid) {
+    const text = await this.#db.records.raw(sid);
     if (text === null) return null;
     // A record in pieces is handed whole: a copy of it stands alone.
     if (!text.includes('"parts":')) return text;
@@ -137,27 +137,27 @@ class EntryStore {
       return text;
     }
     if (!isPlainObject(stored) || stored.encrypted) return text;
-    const whole = { ...stored, meta: await this.#assemble(id, stored.meta, undefined, false) };
+    const whole = { ...stored, meta: await this.#assemble(sid, stored.meta, undefined, false) };
     delete whole.gen;
     return JSON.stringify(whole);
   }
 
-  /** Whether `id` is held: logged, in the cache, its file behind. */
-  held(id) {
-    return this.#held.has(id);
+  /** Whether `sid` is held: logged, in the cache, its file behind. */
+  held(sid) {
+    return this.#held.has(sid);
   }
 
-  /** The held ids. */
-  heldIds() {
+  /** The held sids. */
+  heldSids() {
     return new Set(this.#held);
   }
 
   // What the newest tag keeps of the record before its file changes —
-  // `{ copy: [tag, id, text], done }` or null: the copy rides in the write
+  // `{ copy: [tag, sid, text], done }` or null: the copy rides in the write
   // set, ahead of the record, and `done()` marks it once the set is down.
-  #changing(id) {
+  #changing(sid) {
     if (this.#before === null) return null;
-    return this.#before(id, () => this.file(id));
+    return this.#before(sid, () => this.file(sid));
   }
 
   get size() {
@@ -169,22 +169,22 @@ class EntryStore {
   }
 
   /** The cached entry as it is, or undefined — raw, for callers that know not to touch it. */
-  cached(id) {
-    return this.#cache.get(id);
+  cached(sid) {
+    return this.#cache.get(sid);
   }
 
-  forget(id) {
-    this.#cache.delete(id);
+  forget(sid) {
+    this.#cache.delete(sid);
   }
 
   // The newest entries stay; a live Record pins its own, a held one stays
-  // until it lands. Absent ids are never cached — the catalog knows what
+  // until it lands. Absent sids are never cached — the catalog knows what
   // exists. The oldest are looked at a few at a time: what cannot go is
   // passed over, so a cache over its bound by what it must keep stays over
   // it, and a write never walks the whole cache.
-  remember(id, entry) {
-    this.#cache.delete(id);
-    this.#cache.set(id, entry);
+  remember(sid, entry) {
+    this.#cache.delete(sid);
+    this.#cache.set(sid, entry);
     if (this.#cache.size <= this.#max) return;
     let looked = 0;
     for (const key of this.#cache.keys()) {
@@ -196,23 +196,23 @@ class EntryStore {
 
   // A cached entry, known at once (touched as a load touches it); undefined
   // when only the file can tell.
-  peek(id) {
-    const cached = this.#cache.get(id);
-    if (cached !== undefined) this.remember(id, cached);
+  peek(sid) {
+    const cached = this.#cache.get(sid);
+    if (cached !== undefined) this.remember(sid, cached);
     return cached;
   }
 
-  /** Lists the `tombstones` namespace once — the ids whose entry lives there. Run at open, before the catalog loads. */
+  /** Lists the `tombstones` namespace once — the sids whose entry lives there. Run at open, before the catalog loads. */
   async open() {
-    const ids = await this.#tombstones.list();
-    for (let i = 0; i < ids.length; i++) {
-      if (isRecordId(ids[i])) this.#folded.add(ids[i]);
+    const sids = await this.#tombstones.list();
+    for (let i = 0; i < sids.length; i++) {
+      if (isRecordSid(sids[i])) this.#folded.add(sids[i]);
     }
   }
 
-  /** Whether `id` is a folded tombstone: its entry in the `tombstones` kv namespace, no record file. */
-  folded(id) {
-    return this.#folded.has(id);
+  /** Whether `sid` is a folded tombstone: its entry in the `tombstones` kv namespace, no record file. */
+  folded(sid) {
+    return this.#folded.has(sid);
   }
 
   /** How many tombstones are folded into the namespace. */
@@ -220,28 +220,28 @@ class EntryStore {
     return this.#folded.size;
   }
 
-  /** The folded ids, sorted — a copy. */
-  foldedIds() {
-    const ids = [];
-    for (const id of this.#folded) ids.push(id);
-    ids.sort();
-    return ids;
+  /** The folded sids, sorted — a copy. */
+  foldedSids() {
+    const sids = [];
+    for (const sid of this.#folded) sids.push(sid);
+    sids.sort();
+    return sids;
   }
 
-  async load(id, stored = undefined) {
-    if (!isRecordId(id)) return null;
+  async load(sid, stored = undefined) {
+    if (!isRecordSid(sid)) return null;
     // `stored` given — read by a page's `getMany` — is taken as the record; the cache is asked otherwise.
     if (stored === undefined) {
-      const cached = this.#cache.get(id);
+      const cached = this.#cache.get(sid);
       if (cached !== undefined) {
-        this.remember(id, cached);
+        this.remember(sid, cached);
         return cached;
       }
-      stored = await this.#db.records.get(id);
+      stored = await this.#db.records.get(sid);
     }
-    if (stored === null) return this.#fromTombstone(id);
-    const entry = await this.#fromStored(id, stored);
-    this.remember(id, entry);
+    if (stored === null) return this.#fromTombstone(sid);
+    const entry = await this.#fromStored(sid, stored);
+    this.remember(sid, entry);
     return entry;
   }
 
@@ -250,22 +250,22 @@ class EntryStore {
   // op below its stamps is moot against — or null where there is none. The
   // row gates the read for a follower, whose set is as of its open: a gone
   // row with no record file is asked of the namespace.
-  async #fromTombstone(id) {
-    if (!this.#folded.has(id) && this.#catalog.row(id)?.gone !== true) return null;
-    const text = await this.#tombstones.get(id);
+  async #fromTombstone(sid) {
+    if (!this.#folded.has(sid) && this.#catalog.row(sid)?.gone !== true) return null;
+    const text = await this.#tombstones.get(sid);
     if (text === null) return null;
     let parsed = null;
     try {
       parsed = JSON.parse(text);
     } catch (error) {
-      throw unreadableTombstone(id, error);
+      throw unreadableTombstone(sid, error);
     }
-    if (!isPlainObject(parsed) || !isPlainObject(parsed.meta)) throw unreadableTombstone(id, null);
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.meta)) throw unreadableTombstone(sid, null);
     const data = isPlainObject(parsed.data) ? parsed.data : {};
     const entry = { data, meta: parsed.meta, encrypted: false, block: null };
     if (typeof parsed.type === 'string') entry.type = parsed.type;
-    this.#folded.add(id);
-    this.remember(id, entry);
+    this.#folded.add(sid);
+    this.remember(sid, entry);
     return entry;
   }
 
@@ -277,33 +277,33 @@ class EntryStore {
    * the tombstone whole whichever side a crash left. The catalog row does
    * not change: the catalog is derived from the records and the tombstones
    * alike. A live, encrypted or folded record is left as it is; a gone row
-   * with nothing behind it is taken off. Answers the ids folded.
+   * with nothing behind it is taken off. Answers the sids folded.
    */
-  async foldMany(ids) {
+  async foldMany(sids) {
     const puts = [];
     const removals = [];
     const copies = [];
     const marks = [];
     const folded = [];
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
-      if (this.#folded.has(id)) continue;
-      const entry = await this.load(id);
+    for (let i = 0; i < sids.length; i++) {
+      const sid = sids[i];
+      if (this.#folded.has(sid)) continue;
+      const entry = await this.load(sid);
       if (entry === null) {
         // A gone row and no record behind it: nothing to fold, nothing to keep.
-        this.#catalog.put(id, null);
+        this.#catalog.put(sid, null);
         continue;
       }
       if (entry.encrypted || isAlive(entry) || !Array.isArray(entry.meta.deleted)) continue;
-      const keeping = await this.#changing(id);
+      const keeping = await this.#changing(sid);
       if (keeping !== null) {
         copies.push(keeping.copy);
         marks.push(keeping.done);
       }
-      const type = typeof entry.data.$type === 'string' ? entry.data.$type : (this.#catalog.row(id)?.type ?? null);
-      puts.push([TOMBSTONES, id, JSON.stringify({ type, data: entry.data, meta: entry.meta })]);
-      removals.push(id);
-      folded.push([id, entry]);
+      const type = typeof entry.data.$type === 'string' ? entry.data.$type : (this.#catalog.row(sid)?.type ?? null);
+      puts.push([TOMBSTONES, sid, JSON.stringify({ type, data: entry.data, meta: entry.meta })]);
+      removals.push(sid);
+      folded.push([sid, entry]);
     }
     if (removals.length === 0) return [];
     const batch = { kv: { put: puts }, remove: removals };
@@ -312,11 +312,11 @@ class EntryStore {
     for (let i = 0; i < marks.length; i++) marks[i]();
     for (let i = 0; i < folded.length; i++) {
       const pair = folded[i];
-      const id = pair[0];
+      const sid = pair[0];
       const entry = pair[1];
-      await this.#drop(id, new Set(), 0);
-      this.#folded.add(id);
-      this.remember(id, entry);
+      await this.#drop(sid, new Set(), 0);
+      this.#folded.add(sid);
+      this.remember(sid, entry);
     }
     return removals;
   }
@@ -324,48 +324,48 @@ class EntryStore {
   /**
    * Takes folded tombstones away for good (`cleanup({ drop: true })`): the kv
    * entries removed in one write set, the catalog rows with them — a late op
-   * then makes a new record. An id that is not folded is left alone. With
+   * then makes a new record. A sid that is not folded is left alone. With
    * `keepRows` the rows stay (an entry beside a file: the file is the record). Answers how many.
    */
-  async dropMany(ids, { keepRows = false } = {}) {
+  async dropMany(sids, { keepRows = false } = {}) {
     const removals = [];
-    for (let i = 0; i < ids.length; i++) {
-      if (this.#folded.has(ids[i])) removals.push([TOMBSTONES, ids[i]]);
+    for (let i = 0; i < sids.length; i++) {
+      if (this.#folded.has(sids[i])) removals.push([TOMBSTONES, sids[i]]);
     }
     if (removals.length === 0) return 0;
     await this.#write({ kv: { remove: removals } });
     for (let i = 0; i < removals.length; i++) {
-      const id = removals[i][1];
-      this.#folded.delete(id);
-      this.#cache.delete(id);
-      if (!keepRows) this.#catalog.put(id, null);
+      const sid = removals[i][1];
+      this.#folded.delete(sid);
+      this.#cache.delete(sid);
+      if (!keepRows) this.#catalog.put(sid, null);
     }
     return removals.length;
   }
 
   /**
-   * Several records as `load` gives them, a Map by id (null for one that is
+   * Several records as `load` gives them, a Map by sid (null for one that is
    * not there): the cached ones at once, the rest in ONE read of the engine
-   * (`records.getMany`). An id that is no id reads as absent; one that
+   * (`records.getMany`). A sid that is no sid reads as absent; one that
    * fails to parse throws, as a load does.
    */
-  async loadMany(ids) {
+  async loadMany(sids) {
     const out = new Map();
     const wanted = [];
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i];
-      if (out.has(id)) continue;
-      if (!isRecordId(id)) {
-        out.set(id, null);
+    for (let i = 0; i < sids.length; i++) {
+      const sid = sids[i];
+      if (out.has(sid)) continue;
+      if (!isRecordSid(sid)) {
+        out.set(sid, null);
         continue;
       }
-      const cached = this.#cache.get(id);
+      const cached = this.#cache.get(sid);
       if (cached !== undefined) {
-        this.remember(id, cached);
-        out.set(id, cached);
+        this.remember(sid, cached);
+        out.set(sid, cached);
       } else {
-        out.set(id, null);
-        wanted.push(id);
+        out.set(sid, null);
+        wanted.push(sid);
       }
     }
     if (wanted.length === 0) return out;
@@ -387,10 +387,10 @@ class EntryStore {
   /**
    * A record file's text as an entry: checked against its chain block,
    * decrypted when sealed. A file torn by a crash, or not ours, is evidence,
-   * like a failed check — never a bare SyntaxError. `repair(id)` rebuilds
+   * like a failed check — never a bare SyntaxError. `repair(sid)` rebuilds
    * the record's own file from the log.
    */
-  async parse(id, raw) {
+  async parse(sid, raw) {
     let stored = null;
     let cause = undefined;
     try {
@@ -399,21 +399,21 @@ class EntryStore {
       cause = error;
     }
     if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) {
-      throw new SyncomError(`Record ${id} is unreadable`, { code: 'ALX_ERR_INTEGRITY', id, cause });
+      throw new SyncomError(`Record ${sid} is unreadable`, { code: 'ALX_ERR_INTEGRITY', sid, cause });
     }
-    return this.#fromStored(id, stored);
+    return this.#fromStored(sid, stored);
   }
 
   // A stored record (the engine's, parsed) as an entry: checked against its
   // chain block, decrypted when sealed, its pieces made whole.
-  async #fromStored(id, stored) {
+  async #fromStored(sid, stored) {
     const { data, meta, encrypted, block } = stored;
     if (this.#verify !== null) {
-      const isValid = await this.#verify(id, data, block);
-      if (!isValid) throw new SyncomError(`Record ${id} is invalid`, { code: 'ALX_ERR_INTEGRITY', id });
+      const isValid = await this.#verify(sid, data, block);
+      if (!isValid) throw new SyncomError(`Record ${sid} is invalid`, { code: 'ALX_ERR_INTEGRITY', sid });
     }
     if (encrypted) return { data: await this.#decrypt(data), meta: null, encrypted: true, block };
-    const entry = { data, meta: await this.#assemble(id, meta, stored.gen, true), encrypted: false, block };
+    const entry = { data, meta: await this.#assemble(sid, meta, stored.gen, true), encrypted: false, block };
     // A tombstone's collection rides on its stored record (`type`): its data is empty.
     if (typeof stored.type === 'string') entry.type = stored.type;
     return entry;
@@ -424,7 +424,7 @@ class EntryStore {
   // out the object it holds — so the meta is copied at its first block in
   // pieces, never changed in place. With `track`, the record's pieces are
   // what its file names now.
-  async #assemble(id, stored, gen, track) {
+  async #assemble(sid, stored, gen, track) {
     const blocks = stored?.blocks;
     if (!isPlainObject(blocks)) return stored;
     let meta = stored;
@@ -437,13 +437,13 @@ class EntryStore {
       for (let i = 0; i < held.parts.length; i++) {
         const name = held.parts[i];
         if (name === null) continue;
-        if (typeof name !== 'string' || !name.startsWith(`${id}~`) || !name.endsWith('.json')) {
-          throw new SyncomError(`Record ${id} names a piece not its own`, { code: 'ALX_ERR_INTEGRITY', id });
+        if (typeof name !== 'string' || !name.startsWith(`${sid}~`) || !name.endsWith('.json')) {
+          throw new SyncomError(`Record ${sid} names a piece not its own`, { code: 'ALX_ERR_INTEGRITY', sid });
         }
         wanted.push(name);
       }
     }
-    const texts = wanted.length > 0 ? await this.#db.pieces.getMany(id, wanted) : new Map();
+    const texts = wanted.length > 0 ? await this.#db.pieces.getMany(sid, wanted) : new Map();
     for (const field of Object.keys(blocks)) {
       const held = blocks[field];
       if (!isPlainObject(held) || !Array.isArray(held.parts)) continue;
@@ -454,17 +454,17 @@ class EntryStore {
         let piece = null;
         try {
           const text = texts.get(name) ?? null;
-          if (text === null) throw new SyncomError(`piece ${name} is missing`, { code: 'ALX_ERR_INTEGRITY', id });
+          if (text === null) throw new SyncomError(`piece ${name} is missing`, { code: 'ALX_ERR_INTEGRITY', sid });
           piece = JSON.parse(text);
         } catch (cause) {
-          throw new SyncomError(`Record ${id} is unreadable: its piece ${name}`, {
+          throw new SyncomError(`Record ${sid} is unreadable: its piece ${name}`, {
             code: 'ALX_ERR_INTEGRITY',
-            id,
+            sid,
             cause,
           });
         }
         if (!isPlainObject(piece)) {
-          throw new SyncomError(`Record ${id}: piece ${name}`, { code: 'ALX_ERR_INTEGRITY', id });
+          throw new SyncomError(`Record ${sid}: piece ${name}`, { code: 'ALX_ERR_INTEGRITY', sid });
         }
         const keys = Object.keys(piece);
         for (let k = 0; k < keys.length; k++) {
@@ -483,15 +483,15 @@ class EntryStore {
       this.#plain.set(plain, held.parts);
     }
     if (track && (names !== null || Number.isSafeInteger(gen))) {
-      this.#parts.set(id, { gen: Number.isSafeInteger(gen) ? gen : 0, names: names ?? new Set() });
+      this.#parts.set(sid, { gen: Number.isSafeInteger(gen) ? gen : 0, names: names ?? new Set() });
     }
     return meta;
   }
 
   // The meta as the record file holds it: every large block in pieces, the
   // files of the new ones to write first, the names it keeps, the counter.
-  #split(id, meta) {
-    const known = this.#parts.get(id);
+  #split(sid, meta) {
+    const known = this.#parts.get(sid);
     let gen = known === undefined ? 0 : known.gen;
     const kept = new Set();
     const writes = [];
@@ -531,7 +531,7 @@ class EntryStore {
           }
           let name = this.#written.get(slot.key);
           if (name === undefined || known === undefined || !known.names.has(name)) {
-            name = `${id}~${++gen}.json`;
+            name = `${sid}~${++gen}.json`;
             writes.push([name, slot.text()]);
             this.#written.set(slot.key, name);
           }
@@ -553,33 +553,33 @@ class EntryStore {
   }
 
   // The pieces a record holds now, remembered — none, forgotten.
-  #parted(id, kept, gen) {
-    if (gen > 0) this.#parts.set(id, { gen, names: kept });
-    else this.#parts.delete(id);
+  #parted(sid, kept, gen) {
+    if (gen > 0) this.#parts.set(sid, { gen, names: kept });
+    else this.#parts.delete(sid);
   }
 
-  // The pieces of `id` its file no longer names, removed — after the file;
+  // The pieces of `sid` its file no longer names, removed — after the file;
   // a sealed or a removed record's (a write set carries a record's own).
-  async #drop(id, kept, gen) {
-    const known = this.#parts.get(id);
+  async #drop(sid, kept, gen) {
+    const known = this.#parts.get(sid);
     if (known !== undefined) {
       for (const name of known.names) {
         if (kept.has(name)) continue;
         try {
-          await this.#db.pieces.remove(id, name);
+          await this.#db.pieces.remove(sid, name);
         } catch (error) {
-          this.#logger.warn({ event: 'storage.piece.unremoved', id, name, err: error });
+          this.#logger.warn({ event: 'storage.piece.unremoved', sid, name, err: error });
         }
       }
     }
-    this.#parted(id, kept, gen);
+    this.#parted(sid, kept, gen);
   }
 
   // The catalog's view of an entry: what `put` takes — at once, a promise
   // only where a lens runs. Derived state never fails a write: a lens that
   // throws (a migration returning no object) indexes the raw data here and
   // throws on the read, where it is reported.
-  row(id, entry) {
+  row(sid, entry) {
     if (entry === null) return null;
     if (entry.encrypted) return { type: entry.data?.$type, v: null, encrypted: true };
     if (!isAlive(entry)) {
@@ -596,69 +596,69 @@ class EntryStore {
     }
     let data = null;
     try {
-      data = this.#view(id, entry);
+      data = this.#view(sid, entry);
     } catch (error) {
-      return this.#unlensed(id, entry, error);
+      return this.#unlensed(sid, entry, error);
     }
     if (isThenable(data)) {
       return data.then(
         (view) => ({ type: entry.data.$type, v: entry.meta.v ?? null, data: view }),
-        (error) => this.#unlensed(id, entry, error),
+        (error) => this.#unlensed(sid, entry, error),
       );
     }
     return { type: entry.data.$type, v: entry.meta.v ?? null, data };
   }
 
-  #unlensed(id, entry, error) {
-    this.#logger.warn({ event: 'catalog.lens', id, err: error });
+  #unlensed(sid, entry, error) {
+    this.#logger.warn({ event: 'catalog.lens', sid, err: error });
     return { type: entry.data.$type, v: entry.meta.v ?? null, data: entry.data };
   }
 
-  // Puts what the record `id` is now; a record that fails its integrity
+  // Puts what the record `sid` is now; a record that fails its integrity
   // check is left out, like a replay leaves it alone.
-  async index(id, stored = undefined) {
+  async index(sid, stored = undefined) {
     let entry = null;
     try {
-      entry = await this.load(id, stored);
+      entry = await this.load(sid, stored);
     } catch (error) {
-      return void this.#logger.warn({ event: 'catalog.skipped', id, err: error });
+      return void this.#logger.warn({ event: 'catalog.skipped', sid, err: error });
     }
-    this.#catalog.put(id, await this.row(id, entry));
+    this.#catalog.put(sid, await this.row(sid, entry));
   }
 
   /**
-   * Puts what the records `ids` are now, read in ONE call of the engine
+   * Puts what the records `sids` are now, read in ONE call of the engine
    * (`loadMany`) — a collection defined after the open indexes its records
    * a page at a time; a page that does not read whole falls back to a record
    * at a time, which logs what it skips.
    */
-  async indexMany(ids) {
+  async indexMany(sids) {
     let found = null;
     try {
-      found = await this.loadMany(ids);
+      found = await this.loadMany(sids);
     } catch {
-      for (let i = 0; i < ids.length; i++) await this.index(ids[i]);
+      for (let i = 0; i < sids.length; i++) await this.index(sids[i]);
       return;
     }
     for (const pair of found) {
-      const id = pair[0];
+      const sid = pair[0];
       const entry = pair[1];
       if (entry === null) continue;
-      this.#catalog.put(id, await this.row(id, entry));
+      this.#catalog.put(sid, await this.row(sid, entry));
     }
   }
 
   // A replicated entry: the file, the cache, the catalog row — unless the
   // row is right already (the entry held by `hold` landing on its file: the
   // catalog read it then, and a watcher must not hear of it twice).
-  async write(id, entry, blockHash, kv = null) {
-    await this.writeMany(new Map([[id, entry]]), blockHash, kv);
+  async write(sid, entry, blockHash, kv = null) {
+    await this.writeMany(new Map([[sid, entry]]), blockHash, kv);
   }
 
   /**
    * A batch of replicated entries landed as ONE write set of the engine
    * (atomic where the engine has transactions): each record's new pieces and
-   * its stored form, in id order as given; then, per record, the pieces its
+   * its stored form, in sid order as given; then, per record, the pieces its
    * file no longer names dropped, the cache and the catalog row — unless the
    * row is right already (the entry held by `hold` landing on its file: the
    * catalog read it then, and a watcher must not hear of it twice).
@@ -669,38 +669,38 @@ class EntryStore {
     const copies = [];
     const marks = [];
     for (const pair of touched) {
-      const id = pair[0];
+      const sid = pair[0];
       const entry = pair[1];
-      const keeping = await this.#changing(id);
+      const keeping = await this.#changing(sid);
       if (keeping !== null) {
         copies.push(keeping.copy);
         marks.push(keeping.done);
       }
-      const { meta, writes, dropped, kept, gen } = this.#split(id, entry.meta);
+      const { meta, writes, dropped, kept, gen } = this.#split(sid, entry.meta);
       const stored = { data: entry.data, meta, encrypted: false, timestamp: Date.now(), block: blockHash };
       if (gen > 0) stored.gen = gen;
       if (!isAlive(entry) && !entry.meta.purged) {
         // A tombstone's data is empty: its collection rides on the stored record, so a rebuild keeps it (a purge erases it).
-        const type = typeof entry.data?.$type === 'string' ? entry.data.$type : (this.#catalog.row(id)?.type ?? null);
+        const type = typeof entry.data?.$type === 'string' ? entry.data.$type : (this.#catalog.row(sid)?.type ?? null);
         if (type !== null) stored.type = type;
       }
-      const row = { id, stored };
+      const row = { sid, stored };
       if (writes.length > 0 || dropped.length > 0) {
         row.pieces = {};
         if (writes.length > 0) row.pieces.put = writes;
         if (dropped.length > 0) row.pieces.remove = dropped;
       }
       rows.push(row);
-      after.push([id, entry, kept, gen]);
+      after.push([sid, entry, kept, gen]);
     }
     // ONE write set: the kv puts — a chain block and its tail — the tags' copies of the records as they were,
     // the records with the pieces they make and drop. Atomic where the engine has transactions.
-    // A folded id written again — a revival above its stamps, a purge, a repair: its tombstone leaves the
+    // A folded sid written again — a revival above its stamps, a purge, a repair: its tombstone leaves the
     // namespace in the same set.
     const unfolding = [];
     for (const pair of touched) {
-      const id = pair[0];
-      if (this.#folded.has(id)) unfolding.push([TOMBSTONES, id]);
+      const sid = pair[0];
+      if (this.#folded.has(sid)) unfolding.push([TOMBSTONES, sid]);
     }
     const batch = { records: rows };
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
@@ -710,14 +710,14 @@ class EntryStore {
     for (let i = 0; i < marks.length; i++) marks[i]();
     for (let i = 0; i < after.length; i++) {
       const landed = after[i];
-      const id = landed[0];
+      const sid = landed[0];
       const entry = landed[1];
       const kept = landed[2];
       const gen = landed[3];
-      this.#parted(id, kept, gen);
-      const held = this.#held.has(id) ? this.#cache.get(id) : undefined;
+      this.#parted(sid, kept, gen);
+      const held = this.#held.has(sid) ? this.#cache.get(sid) : undefined;
       const isIndexed = held !== undefined && held.data === entry.data && held.meta === entry.meta;
-      this.#held.delete(id);
+      this.#held.delete(sid);
       // The composed view rides along: it reads data and meta alone, and both are the same objects here.
       const cached = {
         data: entry.data,
@@ -726,8 +726,8 @@ class EntryStore {
         block: blockHash,
         composed: entry.composed,
       };
-      this.remember(id, cached);
-      if (!isIndexed) this.#catalog.put(id, await this.row(id, cached));
+      this.remember(sid, cached);
+      if (!isIndexed) this.#catalog.put(sid, await this.row(sid, cached));
     }
   }
 
@@ -736,45 +736,45 @@ class EntryStore {
   // the write; the file catches up when a later write of it lands, or when
   // the next open replays the log.
   // At once — a promise only where the row waits for a lens.
-  hold(id, entry) {
+  hold(sid, entry) {
     const cached = { data: entry.data, meta: entry.meta, encrypted: false, block: null, composed: entry.composed };
-    this.#held.add(id);
-    this.remember(id, cached);
-    const row = this.row(id, cached);
-    if (isThenable(row)) return row.then((value) => void this.#catalog.put(id, value));
-    this.#catalog.put(id, row);
+    this.#held.add(sid);
+    this.remember(sid, cached);
+    const row = this.row(sid, cached);
+    if (isThenable(row)) return row.then((value) => void this.#catalog.put(sid, value));
+    this.#catalog.put(sid, row);
     return undefined;
   }
 
   // An entry sealed for this node's key: `record` is the ciphertext the
   // file holds, `data` what the cache (and so a read) holds.
-  async writeSealed(id, record, data, blockHash, kv = null) {
-    const keeping = await this.#changing(id);
+  async writeSealed(sid, record, data, blockHash, kv = null) {
+    const keeping = await this.#changing(sid);
     const stored = { data: record, meta: null, encrypted: true, timestamp: Date.now(), block: blockHash };
-    const batch = { records: [{ id, stored }] };
-    const unfolding = this.#folded.has(id) ? [[TOMBSTONES, id]] : [];
+    const batch = { records: [{ sid, stored }] };
+    const unfolding = this.#folded.has(sid) ? [[TOMBSTONES, sid]] : [];
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
     if (keeping !== null) batch.copies = { put: [keeping.copy] };
     await this.#write(batch);
-    this.#folded.delete(id);
+    this.#folded.delete(sid);
     keeping?.done();
-    await this.#drop(id, new Set(), 0);
-    this.remember(id, { data, meta: null, encrypted: true, block: blockHash });
-    this.#catalog.put(id, { type: data?.$type, v: null, encrypted: true });
+    await this.#drop(sid, new Set(), 0);
+    this.remember(sid, { data, meta: null, encrypted: true, block: blockHash });
+    this.#catalog.put(sid, { type: data?.$type, v: null, encrypted: true });
   }
 
   // A sealed entry removed: an encrypted record has no op, so no tombstone.
-  async remove(id) {
-    const keeping = await this.#changing(id);
-    const batch = { remove: [id] };
-    if (this.#folded.has(id)) batch.kv = { remove: [[TOMBSTONES, id]] };
+  async remove(sid) {
+    const keeping = await this.#changing(sid);
+    const batch = { remove: [sid] };
+    if (this.#folded.has(sid)) batch.kv = { remove: [[TOMBSTONES, sid]] };
     if (keeping !== null) batch.copies = { put: [keeping.copy] };
     await this.#write(batch);
-    this.#folded.delete(id);
+    this.#folded.delete(sid);
     keeping?.done();
-    await this.#drop(id, new Set(), 0);
-    this.#cache.delete(id);
-    this.#catalog.put(id, null);
+    await this.#drop(sid, new Set(), 0);
+    this.#cache.delete(sid);
+    this.#catalog.put(sid, null);
   }
 }
 

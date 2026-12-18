@@ -82,7 +82,7 @@ expectType<syncom.ApplyResult>(
     seq: 1,
     ts: 1,
     type: 'splice',
-    id: 'r',
+    sid: 'r',
     key: 'body',
     value: { at: '^', content: 'x' },
   }),

@@ -270,7 +270,10 @@ const ENTRIES = [
   // 88.05 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
   // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
   // (2026-12-18) (88.036 KB measured, 772 B of it). 88.05, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 88.05 },
+  // 88.1 with the record id named sid everywhere — the op's key, rows, the contract, the seam (2026-12-18) (88.098 KB
+  // measured, 43 B of it — 6 B more were the registry's check of a holder that lost its lease, in the commit before,
+  // which raised the budget short). 88.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 88.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -860,7 +863,9 @@ const ENTRIES = [
   // 215.4 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
   // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
   // (2026-12-18) (215.353 KB measured, 960 B of it). 215.4, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 215.4 },
+  // 215.45 with the record id named sid everywhere — the op's key, rows, the contract, the seam (2026-12-18) (215.429
+  // KB measured, 58 B of it). 215.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 215.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1331,7 +1336,9 @@ const ENTRIES = [
   // raised by measure.
   // 18.1 with the modules in order: the functions above the classes, the exports in the order of the file (the
   // alexiskills review, E12; 2026-11-28) (18.058 KB measured). 18.1, raised by measure.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.1 },
+  // 18.15 with the record id named sid everywhere — the op's key, rows, the contract, the seam (2026-12-18) (18.108 KB
+  // measured, 8 B of it). 18.15, raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.15 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.

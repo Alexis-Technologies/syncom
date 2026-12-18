@@ -102,13 +102,13 @@ const piecesOf = (stored) => {
 
 // A record of a page as a row of the target's write set: the object the page read, or its text where the page did
 // not read whole; null where it is gone.
-const rowOf = async (source, id, found) => {
+const rowOf = async (source, sid, found) => {
   if (found !== null) {
-    const stored = found.get(id) ?? null;
-    return stored === null ? null : { id, stored };
+    const stored = found.get(sid) ?? null;
+    return stored === null ? null : { sid, stored };
   }
-  const text = await source.records.raw(id);
-  return text === null ? null : { id, text };
+  const text = await source.records.raw(sid);
+  return text === null ? null : { sid, text };
 };
 
 // What a row's record holds, for the pieces it names: its object, or its text parsed (null where it does not parse).
@@ -122,8 +122,8 @@ const storedOf = (row) => {
 };
 
 // The pieces named that the source holds, as a write set's puts: `[name, text]`.
-const piecesMade = async (source, id, names) => {
-  const pieces = await source.pieces.getMany(id, names);
+const piecesMade = async (source, sid, names) => {
+  const pieces = await source.pieces.getMany(sid, names);
   const made = [];
   for (let k = 0; k < names.length; k++) {
     const piece = pieces.get(names[k]);
@@ -270,7 +270,7 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
       lock = await hold(target, targetPath, onLost);
     }
     held.push(lock);
-    if ((await target.kv.has('', NODE_FILE)) || (await target.records.ids({ limit: 1 })).length > 0) {
+    if ((await target.kv.has('', NODE_FILE)) || (await target.records.sids({ limit: 1 })).length > 0) {
       throw empty(targetPath);
     }
     // A target that cannot keep the attachments' bytes the source holds: refused before anything is written —
@@ -303,26 +303,26 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
         if (await copyBlob(source.blobs, target.blobs, digests[i], check, hasher)) counts.blobs++;
       }
     }
-    // The records with their pieces, `batch` per write set, in id order.
+    // The records with their pieces, `batch` per write set, in sid order.
     let after = null;
     for (;;) {
-      const ids = await source.records.ids({ after, limit: batch });
-      if (ids.length === 0) break;
+      const sids = await source.records.sids({ after, limit: batch });
+      if (sids.length === 0) break;
       // The page's records in one read; a record the medium holds that is no record (ALX_ERR_INTEGRITY) goes as its
       // text, as it is — a copy carries what it finds — read one by one then.
       let found = null;
       try {
-        found = await source.records.getMany(ids);
+        found = await source.records.getMany(sids);
       } catch (error) {
         if (error?.code !== 'ALX_ERR_INTEGRITY') throw error;
       }
       const rows = [];
-      for (let i = 0; i < ids.length; i++) {
-        const row = await rowOf(source, ids[i], found);
+      for (let i = 0; i < sids.length; i++) {
+        const row = await rowOf(source, sids[i], found);
         if (row === null) continue;
         const names = piecesOf(storedOf(row));
         if (names.length > 0) {
-          const made = await piecesMade(source, ids[i], names);
+          const made = await piecesMade(source, sids[i], names);
           row.pieces = { put: made };
           counts.pieces += made.length;
         }
@@ -330,17 +330,17 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
       }
       await write({ records: rows });
       counts.records += rows.length;
-      after = ids[ids.length - 1];
+      after = sids[sids.length - 1];
     }
     // A tag's copies, and the pending ones.
     const tagged = tags.slice();
     tagged.push(PENDING);
     for (let i = 0; i < tagged.length; i++) {
-      const ids = await source.copies.ids(tagged[i]);
+      const sids = await source.copies.sids(tagged[i]);
       const copied = [];
-      for (let k = 0; k < ids.length; k++) {
-        const text = await source.copies.get(tagged[i], ids[k]);
-        if (text !== null) copied.push([tagged[i], ids[k], text]);
+      for (let k = 0; k < sids.length; k++) {
+        const text = await source.copies.get(tagged[i], sids[k]);
+        if (text !== null) copied.push([tagged[i], sids[k], text]);
       }
       if (copied.length > 0) await write({ copies: { put: copied } });
       counts.copies += copied.length;

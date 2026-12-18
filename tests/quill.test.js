@@ -526,7 +526,7 @@ describe('Quill', { skip }, () => {
     assert.strictEqual(presence.local.cursor.field, 'notes');
     // Another node's selection over `hello`: its cursor in the module, at Quill's indices.
     const tokens = {
-      id,
+      sid: id,
       field: 'notes',
       anchor: await storage.cursor(id, 'notes', 1),
       head: await storage.cursor(id, 'notes', 6),
@@ -972,7 +972,7 @@ describe('Quill', { skip }, () => {
     await storage.splice(id, 'notes', 4, 0, 'a ');
     await tick();
     assert.deepStrictEqual(
-      warned.map(({ event, id: record, field }) => [event, record, field]),
+      warned.map(({ event, sid: record, field }) => [event, record, field]),
       [['editor.unfit', id, 'notes']],
       'once for a binding',
     );

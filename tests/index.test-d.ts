@@ -74,13 +74,13 @@ syncom.createDatabase({ path: 'data', schema: { entities: { Post: {}, Author: {}
   expectType<Promise<string>>(typed.insert({ a: 1 }));
 });
 expectAssignable<StorageOptions>({ path: 'data', schema: {} as Schema });
-// Entity definitions: a validator of any of the three shapes, the id key, the indexes.
+// Entity definitions: a validator of any of the three shapes, the sid key, the indexes.
 expectAssignable<StorageOptions>({
   schema: {
     version: 2,
     entities: {
-      Project: { schema: {}, idField: 'projectId', index: ['orgId'], unique: ['slug', ['orgId', 'name']] },
-      Fn: { schema: (data: unknown) => data !== null, idField: false },
+      Project: { schema: {}, sidField: 'projectId', index: ['orgId'], unique: ['slug', ['orgId', 'name']] },
+      Fn: { schema: (data: unknown) => data !== null, sidField: false },
       Thin: { schema: { fields: {} }, validate: false, fields: { title: 'string' } },
     },
   },
@@ -126,7 +126,8 @@ storage.on('schema', (event) => {
 });
 expectError(syncom.createDatabase({ schema: { version: '2' } }));
 expectError(syncom.createDatabase({ schema: { lenses: {} } }));
-expectError(syncom.createDatabase({ schema: { entities: { P: { idField: 1 } } } }));
+expectError(syncom.createDatabase({ schema: { entities: { P: { sidField: 1 } } } }));
+expectError(syncom.createDatabase({ schema: { entities: { P: { idField: 'key' } } } }));
 expectError(syncom.createDatabase({ schema: { entities: { P: { validate: true } } } }));
 expectError(syncom.createDatabase({ schema: { entities: { P: { index: 'orgId' } } } }));
 expectError(syncom.createDatabase({ schema: { entities: { P: { uniqe: ['slug'] } } } }));
@@ -158,7 +159,7 @@ expectAssignable<syncom.SyncOp>({
   seq: 3,
   ts: 3,
   type: 'splice',
-  id: 'r',
+  sid: 'r',
   key: 'body',
   value: { at: '^', content: 'hi' },
 });
@@ -171,7 +172,7 @@ expectAssignable<syncom.SyncOp>({
   seq: 5,
   ts: 5,
   type: 'mark',
-  id: 'r',
+  sid: 'r',
   key: 'body',
   value: { start: '^', end: '$', key: 'bold', value: true },
 });
@@ -183,7 +184,7 @@ expectAssignable<syncom.SyncOp>({
   seq: 4,
   ts: 4,
   type: 'assign',
-  id: 'r',
+  sid: 'r',
   key: 'items',
   value: { elem: '1:0:a', value: 1 },
 });
@@ -208,7 +209,7 @@ expectAssignable<syncom.SyncOp>({
   seq: 6,
   ts: 6,
   type: 'tree',
-  id: 'r',
+  sid: 'r',
   key: 'outline',
   value: { node: 'n1', parent: null, fi: 'V' },
 });
@@ -223,17 +224,25 @@ expectType<Promise<void>>(storage.purge('id', { actor: 'u2' }));
 expectType<Promise<number>>(log.scrub('id'));
 expectType<Promise<number>>(log.scrub(['id', 'other']));
 expectType<true | undefined>(log.held()[0].scrubbed);
-expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'purge', id: 'r' });
-expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 2, ts: 2, type: 'purge', id: 'r', scrubbed: true, withheld: true });
-expectError<syncom.SyncOp>({ origin: 'a', seq: 2, ts: 2, type: 'purge', id: 'r', withheld: false });
+expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'purge', sid: 'r' });
+expectAssignable<syncom.SyncOp>({
+  origin: 'a',
+  seq: 2,
+  ts: 2,
+  type: 'purge',
+  sid: 'r',
+  scrubbed: true,
+  withheld: true,
+});
+expectError<syncom.SyncOp>({ origin: 'a', seq: 2, ts: 2, type: 'purge', sid: 'r', withheld: false });
 expectType<syncom.ClockStamp | null | undefined>(entry.meta.purged);
-expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'add', id: 'r', key: 't', value: ['x', 1] });
+expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'add', sid: 'r', key: 't', value: ['x', 1] });
 expectAssignable<syncom.SyncOp>({
   origin: 'a',
   seq: 2,
   ts: 2,
   type: 'remove',
-  id: 'r',
+  sid: 'r',
   key: 't',
   value: [['x', { a: 1 }]],
 });
@@ -257,7 +266,7 @@ expectError(syncom.createDatabase({ schema: { entities: { P: { search: 'title' }
 expectError(syncom.createDatabase({ search: 'yes' }));
 declare const textIndex: syncom.TextIndex;
 expectType<void>(textIndex.put('id', 'text'));
-expectType<ReadonlyArray<{ id: string; score: number }>>(textIndex.query('text'));
+expectType<ReadonlyArray<{ sid: string; score: number }>>(textIndex.query('text'));
 expectAssignable<StorageOptions>({ search: () => textIndex });
 expectAssignable<syncom.MangoQuery>({ $text: 'quick fox', orgId: 'o1' });
 expectError<syncom.MangoQuery>({ $text: 1 });
@@ -271,11 +280,14 @@ expectType<Promise<void>>(record.splice('body', 0, 1, 'x'));
 expectType<Promise<void>>(record.push('items', [1]));
 expectType<Promise<void>>(record.setAt('items', 0, 'x'));
 expectType<Promise<void>>(record.move('items', 0, 1));
-expectAssignable<StorageOptions>({ getId: () => 'id' });
-expectAssignable<StorageOptions>({ getId: async () => 'id' });
-expectType<string>(syncom.Database.generateId());
+expectAssignable<StorageOptions>({ getSid: () => 'id' });
+expectAssignable<StorageOptions>({ getSid: async () => 'id' });
+expectType<string>(syncom.Database.generateSid());
 expectError(syncom.createDatabase({ path: 1 }));
-expectError(syncom.createDatabase({ getId: 'nope' }));
+expectError(syncom.createDatabase({ getSid: 'nope' }));
+// The record's id is its `sid`: the names it had before are gone.
+expectError(syncom.createDatabase({ getId: () => 'id' }));
+expectError(syncom.Database.generateId());
 expectType<Promise<string>>(storage.insert({ a: 1 }));
 expectType<Promise<string>>(storage.insert({ a: 1 }, { encrypted: true }));
 expectType<Promise<void>>(storage.set('id', { a: 1 }, { encrypted: false }));
@@ -289,7 +301,7 @@ expectType<boolean>(storage.hasRecord('id'));
 // The record/collection pair reached through the Database namespace.
 expectAssignable<syncom.SyncomCollectionConstructor>(syncom.Database.Collection);
 declare const record: SyncomDocument;
-expectType<string>(record.id);
+expectType<string>(record.sid);
 expectType<Promise<RecordData | null>>(record.data());
 expectType<Partial<RecordData>>(record.delta());
 record.on('update', (data, delta) => {
@@ -300,7 +312,7 @@ record.off('update');
 expectType<unknown>(record.title);
 declare const reference: Reference;
 expectType<Promise<SyncomDocument | null>>(reference.document());
-expectType<unknown>(syncom.apply({}, [{ type: 'delete', id: 'r1' }]));
+expectType<unknown>(syncom.apply({}, [{ type: 'delete', sid: 'r1' }]));
 expectType<unknown>(syncom.apply({}, [{ type: 'delete', key: 'a' }]));
 
 // replication model
@@ -320,7 +332,7 @@ storage.on('change', (op, via) => {
   expectType<string | undefined>(op.actor);
 });
 declare const entry: syncom.Entry;
-const applied = syncom.applyOp(null, { origin: 'a', seq: 1, ts: 1, type: 'set', id: 'r', data: { x: 1 }, v: 2 });
+const applied = syncom.applyOp(null, { origin: 'a', seq: 1, ts: 1, type: 'set', sid: 'r', data: { x: 1 }, v: 2 });
 expectType<number | undefined>(applied.entry.meta.v);
 // The version is a register of its own: the stamp of the `write` or `version` op that decided it rides beside it.
 expectType<syncom.ClockStamp | undefined>(applied.entry.meta.vs);
@@ -329,12 +341,12 @@ expectAssignable<syncom.SyncOp>({
   seq: 2,
   ts: 2,
   type: 'version',
-  id: 'r',
+  sid: 'r',
   v: 2,
   value: ['title'],
   data: { name: 'x' },
 });
-expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 3, ts: 3, type: 'version', id: 'r', v: 2 });
+expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 3, ts: 3, type: 'version', sid: 'r', v: 2 });
 expectAssignable<syncom.SyncOpType>('version');
 expectError<syncom.SyncOpType>('migrate');
 expectType<syncom.Entry>(applied.entry);
@@ -345,12 +357,12 @@ expectType<syncom.Plugins>(syncom.createPlugins([]));
 expectType<syncom.ApplyResult>(
   syncom.applyOp(
     null,
-    { origin: 'a', seq: 1, ts: 1, type: 'set', id: 'r', data: {} },
+    { origin: 'a', seq: 1, ts: 1, type: 'set', sid: 'r', data: {} },
     { pendingMax: 10, plugins: syncom.createPlugins([]) },
   ),
 );
 expectType<boolean>(syncom.isAlive(entry));
-expectError(syncom.applyOp(null, { origin: 'a', seq: 1, ts: 1, type: 'nope', id: 'r' }));
+expectError(syncom.applyOp(null, { origin: 'a', seq: 1, ts: 1, type: 'nope', sid: 'r' }));
 expectType<Promise<syncom.OpLog>>(new syncom.OpLog('base', { rollAfter: 8, retention: { ops: 100 } }));
 declare const log: syncom.OpLog;
 expectType<syncom.LogEntry[] | null>(log.since(undefined, { scopes: ['*'], limit: 10 }));
@@ -396,7 +408,7 @@ expectAssignable<SyncomError>(validationError);
 const coded = new syncom.SyncomError('Record x not found', {
   code: 'ALX_ERR_NOT_FOUND',
   cause: new Error('y'),
-  id: 'x',
+  sid: 'x',
 });
 expectType<SyncomErrorCode>(coded.code);
 expectAssignable<Error>(coded);
@@ -417,17 +429,20 @@ expectType<'ArgumentError'>(wrong.name);
 const outOfRange = new syncom.ArgumentRangeError('between(): the bounds are not in order');
 expectAssignable<RangeError>(outOfRange);
 expectType<'ALX_ERR_INVALID_ARGUMENT'>(outOfRange.code);
-const badId = new syncom.DataError('Invalid record id', {
-  code: 'ALX_ERR_INVALID_ID',
+const badSid = new syncom.DataError('Invalid record sid', {
+  code: 'ALX_ERR_INVALID_SID',
   details: { entity: 'Task', field: 'key' },
 });
-expectAssignable<TypeError>(badId);
-expectType<syncom.DataErrorCode>(badId.code);
-expectType<syncom.DataErrorDetails | null>(badId.details);
+expectAssignable<TypeError>(badSid);
+expectType<syncom.DataErrorCode>(badSid.code);
+expectType<syncom.DataErrorDetails | null>(badSid.details);
 expectError(new syncom.DataError('not a data code', { code: 'ALX_ERR_NOT_FOUND' }));
 expectAssignable<syncom.DataErrorOptions>({ code: 'ALX_ERR_NO_CHAIN' });
 expectAssignable<syncom.ErrorCode>('ALX_ERR_INVALID_ARGUMENT');
-expectAssignable<syncom.ErrorCode>('ALX_ERR_INVALID_ID');
+expectAssignable<syncom.ErrorCode>('ALX_ERR_INVALID_SID');
+expectAssignable<syncom.DataErrorCode>('ALX_ERR_SID_IMMUTABLE');
+expectNotAssignable<syncom.ErrorCode>('ALX_ERR_INVALID_ID');
+expectNotAssignable<syncom.ErrorCode>('ALX_ERR_ID_IMMUTABLE');
 expectAssignable<syncom.ErrorCode>('ALX_ERR_NOT_FOUND');
 expectNotAssignable<syncom.ErrorCode>('NOT_FOUND');
 expectAssignable<StorageOptions>({ sync: { signatures: 'require' } });
@@ -442,7 +457,7 @@ expectAssignable<syncom.SyncOp>({
   seq: 1,
   ts: 1,
   type: 'delete',
-  id: 'r',
+  sid: 'r',
   sig: 's',
   digest: 'd',
   nonce: 'n',
@@ -452,7 +467,7 @@ expectAssignable<Error>(hookError);
 expectAssignable<StorageOptions>({
   hooks: {
     beforeWrite: async (ctx) => {
-      expectType<string>(ctx.id);
+      expectType<string>(ctx.sid);
       expectType<Record<string, unknown> | null>(ctx.current);
       expectType<boolean>(ctx.encrypted);
       expectType<number | null>(ctx.v);
@@ -463,8 +478,8 @@ expectAssignable<StorageOptions>({
       expectType<syncom.SyncOp | null>(op);
       expectType<SyncomDocument | null>(ctx.source);
     },
-    beforeRead: ({ id }) => {
-      expectType<string>(id);
+    beforeRead: ({ sid }) => {
+      expectType<string>(sid);
     },
     afterRead: (_ctx, data) => (data === null ? null : { ...(data as object), redacted: true }),
     beforeApply: ({ op, peer }) => {
@@ -543,7 +558,7 @@ storage.once('apply', (batch) => {
   expectType<syncom.SyncOp[]>(batch.ops);
 });
 storage.on('error', (error) => {
-  if (error.code === 'ALX_ERR_UNPERSISTED') return void expectType<string[]>(error.ids);
+  if (error.code === 'ALX_ERR_UNPERSISTED') return void expectType<string[]>(error.sids);
   if (error.code === 'ALX_ERR_LEASE_LOST' || error.code === 'ALX_ERR_FOLLOW_LOST')
     return void expectType<string>(error.path);
   if (error.code === 'ALX_ERR_EQUIVOCATION') {
@@ -573,7 +588,7 @@ syncom.createDatabase({ schema: { entities: { Post: {} } } }).then((typed) => {
   expectType<Promise<syncom.QueryRow | null>>(cursor.one());
   expectType<() => void>(
     cursor
-      .filter((row) => row.id !== 'x')
+      .filter((row) => row.sid !== 'x')
       .projection(['name'])
       .watch((rows) => rows.length),
   );
@@ -627,7 +642,7 @@ storage.on('change', (_op, via) => {
   expectType<true | undefined>(via!.inbox);
 });
 
-// ids, skew, scopes and codes
+// sids, skew, scopes and codes
 expectAssignable<StorageOptions>({ sync: { maxSkew: 60_000 } });
 expectAssignable<StorageOptions>({ sync: { maxSkew: Infinity } });
 expectError(syncom.createDatabase({ sync: { maxSkew: '1h' } }));
@@ -772,8 +787,8 @@ expectType<Promise<syncom.HistoryResult>>(storage.history('id', { limit: 10 }));
 declare const posts: SyncomCollection;
 expectType<Promise<RecordData | null>>(posts.get('id', { at: 'epoch.5' }));
 expectType<Promise<RecordData | null>>(posts.get('id', { at: { tag: 'v1' } }));
-expectAssignable<syncom.ReadContext>({ id: 'x', at: 'epoch.1' });
-expectAssignable<syncom.ReadContext>({ id: 'x', history: true });
+expectAssignable<syncom.ReadContext>({ sid: 'x', at: 'epoch.1' });
+expectAssignable<syncom.ReadContext>({ sid: 'x', history: true });
 expectAssignable<syncom.SyncomErrorCode>('ALX_ERR_HISTORY_GONE');
 expectAssignable<syncom.DataErrorCode>('ALX_ERR_INVALID_VERSION');
 expectNotAssignable<syncom.SyncomErrorCode>('ALX_ERR_INVALID_VERSION');
@@ -856,7 +871,7 @@ if (!('name' in view)) {
   expectType<Promise<string[]>>(view.list());
 }
 expectAssignable<syncom.TransactOptions>({ message: 'm' });
-expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'set', id: 'r', msg: 'm' });
+expectAssignable<syncom.SyncOp>({ origin: 'a', seq: 1, ts: 1, type: 'set', sid: 'r', msg: 'm' });
 expectType<string | null>(({} as syncom.HistoryVersion).message);
 expectAssignable<syncom.Patch>({
   action: 'splice',
@@ -923,7 +938,7 @@ expectType<number>(typedLog.pins);
 expectType<syncom.ApplyResult>(syncom.applyOp(null, {} as syncom.SyncOp, { pendingMax: 10 }));
 declare const typedStorage: syncom.Database;
 typedStorage.on('error', (error) => {
-  if (error.code === 'ALX_ERR_UNPERSISTED') expectType<string[]>(error.ids);
+  if (error.code === 'ALX_ERR_UNPERSISTED') expectType<string[]>(error.sids);
   else if (error.code === 'ALX_ERR_LEASE_LOST' || error.code === 'ALX_ERR_FOLLOW_LOST') expectType<string>(error.path);
   else expectType<syncom.SyncOp>(error.op);
 });
@@ -993,7 +1008,7 @@ syncom
         likes: { $gt: 1 },
         tags: 'a',
         'meta.views': 2,
-        id: 'p1',
+        sid: 'p1',
         $or: [{ likes: 1 }],
       }).fetch(),
     );
@@ -1005,7 +1020,7 @@ syncom
     expectError(typed.Post.select({ nope: 1 }));
     expectError(typed.Post.select({ title: 5 }));
     typed.Post.select().filter((row) => {
-      expectType<string>(row.id);
+      expectType<string>(row.sid);
       expectType<number>(row.likes);
       return true;
     });
@@ -1015,6 +1030,7 @@ syncom
       expectType<Promise<Post | null>>(record.data());
       expectType<Partial<Post>>(record.delta());
       expectError(record.nope);
+      expectError(record.id);
     });
     expectType<Promise<Post | null>>(typed.at('v1').collection<Post>('Post').get('id'));
   });
@@ -1073,23 +1089,24 @@ storage.document<Post>('id').then((record) => {
   expectError((db.collections.Tag = db.collections.Post));
 }
 
-// Named ids, upserts and the bulk writes.
+// Named sids, upserts and the bulk writes.
 {
   const db = await syncom.createDatabase({
-    schema: { entities: { Post: { id: { fields: ['orgId', 'n'], separator: '-' } }, Tag: {} } },
+    schema: { entities: { Post: { sid: { fields: ['orgId', 'n'], separator: '-' } }, Tag: {} } },
   });
   expectType<Promise<syncom.SyncomDocument<RecordData>>>(db.Post.upsert({ orgId: 'o', n: 1 }));
   expectType<Promise<syncom.SyncomDocument<RecordData>>>(db.Post.insertIfAbsent({ orgId: 'o', n: 1 }));
   const bulk = await db.Post.bulkInsert([{ orgId: 'o', n: 1 }], { message: 'import' });
   expectType<string[]>(bulk.success);
   expectType<number>(bulk.error[0].index);
-  expectType<string | null>(bulk.error[0].id);
+  expectType<string | null>(bulk.error[0].sid);
   expectType<Error>(bulk.error[0].error);
-  expectType<Promise<syncom.BulkResult<RecordData>>>(db.Tag.bulkUpsert([{ id: 't1' }]));
+  expectType<Promise<syncom.BulkResult<RecordData>>>(db.Tag.bulkUpsert([{ sid: 't1' }]));
   expectType<Promise<syncom.BulkResult<string>>>(db.Tag.bulkRemove(['t1']));
   expectError(db.Tag.bulkRemove([1]));
-  expectAssignable<syncom.EntityDefinition>({ id: { fields: ['a'] } });
-  expectError<syncom.EntityDefinition>({ id: { fields: 'a' } });
+  expectAssignable<syncom.EntityDefinition>({ sid: { fields: ['a'] } });
+  expectError<syncom.EntityDefinition>({ sid: { fields: 'a' } });
+  expectError<syncom.EntityDefinition>({ id: { fields: ['a'] } });
   expectType<Promise<RecordData | null>>(db.Tag.modify('t1', (doc) => doc));
   expectType<Promise<RecordData | null>>(db.modify('t1', () => null));
   expectType<Promise<RecordData | null>>(db.modify('t1', async () => undefined, { message: 'm' }));
@@ -1132,12 +1149,12 @@ storage.document<Post>('id').then((record) => {
   });
   expectError<syncom.EntityDefinition>({ methods: { x: 1 } });
   db.Tag.on('change', (event) => {
-    expectType<string>(event.id);
+    expectType<string>(event.sid);
     expectType<'insert' | 'update' | 'remove'>(event.action);
   });
-  db.Tag.once('remove', (event) => expectType<string>(event.id));
+  db.Tag.once('remove', (event) => expectType<string>(event.sid));
   expectError(db.Tag.on('nope', () => {}));
-  expectType<Promise<{ id: string }>>(db.Tag.toPromise('insert'));
+  expectType<Promise<{ sid: string }>>(db.Tag.toPromise('insert'));
   expectType<Promise<{ removed: number }>>(db.Tag.remove({ purge: true, actor: 'me' }));
   expectType<Promise<void>>(db.drop());
   expectType<Promise<void>>(syncom.dropDatabase('data'));
@@ -1166,7 +1183,8 @@ storage.document<Post>('id').then((record) => {
   expectType<string[]>(made.uses.equalities);
   expectType<number | null>(made.estimate);
   expectType<{ field: string; values: unknown[] }[]>(made.narrow);
-  expectType<Promise<Map<string, RecordData>>>(db.Tag.findByIds(['a', 'b']));
+  expectType<Promise<Map<string, RecordData>>>(db.Tag.findBySids(['a', 'b']));
+  expectError(db.Tag.findByIds(['a', 'b']));
   expectAssignable<syncom.EntityDefinition>({ index: ['a', ['a', 'b']] });
   expectError<syncom.EntityDefinition>({ index: [['a', 1]] });
   expectType<Promise<{ value: unknown; count: number }[]>>(db.Tag.select().countBy('n'));
@@ -1181,7 +1199,8 @@ storage.document<Post>('id').then((record) => {
   });
   expectNotAssignable<syncom.MangoOperators>({ $type: 'date' });
   const reference = null as unknown as Reference;
-  expectType<string>(reference.id);
+  expectType<string>(reference.sid);
+  expectError(reference.id);
   expectType<Promise<syncom.SyncomDocument<RecordData> | null>>(reference.document());
   const code: syncom.SyncomErrorCode = 'ALX_ERR_EXISTS';
   const inTx: syncom.SyncomErrorCode = 'ALX_ERR_IN_TRANSACTION';
@@ -1198,8 +1217,9 @@ storage.document<Post>('id').then((record) => {
   const db: syncom.EngineDb = await engine.open('app');
   expectType<Promise<string | null>>(db.kv.get('', 'node.json'));
   expectType<Promise<syncom.StoredRecord | null>>(db.records.get('id'));
-  expectType<Promise<string[]>>(db.records.ids({ after: 'a', limit: 10 }));
-  expectAssignable<syncom.EngineWriteSet>({ records: [{ id: 'a', text: '{}' }], kv: { put: [['', 'k', 'v']] } });
+  expectType<Promise<string[]>>(db.records.sids({ after: 'a', limit: 10 }));
+  expectError(db.records.ids({ after: 'a', limit: 10 }));
+  expectAssignable<syncom.EngineWriteSet>({ records: [{ sid: 'a', text: '{}' }], kv: { put: [['', 'k', 'v']] } });
   expectError(engine.open(42));
   const viaEngine = await syncom.createDatabase({ engine });
   expectType<syncom.Engine>(viaEngine.engine);

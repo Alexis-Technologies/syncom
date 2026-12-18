@@ -57,14 +57,14 @@ const runQueryTests = (assert, createStorage) => {
         createdAt: 1000 + ((i * 13) % 50),
         stars: i % 4 === 0 ? [i] : [],
       };
-      const { id } = await storage.Project.insert(data);
-      all.push({ id, ...data, $type: 'Project' });
+      const { sid } = await storage.Project.insert(data);
+      all.push({ sid, ...data, $type: 'Project' });
     }
     await storage.Tag.insert({ orgId: 'o1', name: 'not a project' });
     const reference = all
       .filter((row) => row.orgId === 'o1')
-      // The one order a result has: the keys, then the id.
-      .sort((a, b) => compare(a.kind, b.kind) || b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1))
+      // The one order a result has: the keys, then the sid.
+      .sort((a, b) => compare(a.kind, b.kind) || b.createdAt - a.createdAt || (a.sid < b.sid ? -1 : 1))
       .slice(5, 15);
     const rows = await storage.Project.select({ orgId: 'o1' })
       .order('kind')
@@ -83,7 +83,7 @@ const runQueryTests = (assert, createStorage) => {
       .projection(['orgId', 'kind'])
       .fetch();
     assert.strictEqual(covered.length, 8);
-    assert.deepStrictEqual(Object.keys(covered[0]), ['id', 'orgId', 'kind']);
+    assert.deepStrictEqual(Object.keys(covered[0]), ['sid', 'orgId', 'kind']);
     assert.strictEqual(await storage.Project.select({ orgId: { $in: ['o1', 'o2'] } }).count(), 48);
     assert.strictEqual(fsi.dataReads(), 0, 'answered from the catalog');
     // Not covered: exactly the candidates are read (the cache holds 50).
@@ -95,12 +95,12 @@ const runQueryTests = (assert, createStorage) => {
     // Ordered with a limit: only the best offset + limit rows are kept while
     // the candidates are read (in parallel, in candidate order); the page is
     // what a stable sort of every match would give — equal keys in candidate
-    // order, which is id order — for any limit and offset, either way.
+    // order, which is sid order — for any limit and offset, either way.
     const byKind = (desc) => (a, b) => {
       const order = compare(a.kind, b.kind);
-      return (desc ? -order : order) || (a.id < b.id ? -1 : 1);
+      return (desc ? -order : order) || (a.sid < b.sid ? -1 : 1);
     };
-    const byId = [...all].sort((a, b) => (a.id < b.id ? -1 : 1));
+    const byId = [...all].sort((a, b) => (a.sid < b.sid ? -1 : 1));
     for (const [limit, offset, desc] of [
       [0, 0, false],
       [1, 0, false],
@@ -114,10 +114,10 @@ const runQueryTests = (assert, createStorage) => {
       const expected = [...byId]
         .sort(byKind(desc))
         .slice(offset, offset + limit)
-        .map((row) => row.id);
+        .map((row) => row.sid);
       const cursor = storage.Project.select({});
       const sorted = desc ? cursor.desc('kind') : cursor.order('kind');
-      const got = (await sorted.limit(limit).offset(offset).fetch()).map((row) => row.id);
+      const got = (await sorted.limit(limit).offset(offset).fetch()).map((row) => row.sid);
       assert.deepStrictEqual(got, expected, `limit ${limit} offset ${offset} ${desc ? 'desc' : 'asc'}`);
     }
     // $and narrows to the posting lists of every branch: the candidates
@@ -145,7 +145,7 @@ const runQueryTests = (assert, createStorage) => {
       .fetch();
     assert.ok(filtered.length > 0 && filtered.every((row) => row.createdAt % 2 === 0));
     const one = await storage.Project.select({ slug: 's7' }).one();
-    assert.strictEqual(one.id, all[7].id);
+    assert.strictEqual(one.sid, all[7].sid);
     assert.strictEqual(await storage.Project.select({ slug: 'nope' }).one(), null);
     const iterated = [];
     for await (const row of storage.Project.select({ orgId: 'o4' }).order('name').limit(3)) iterated.push(row.name);
@@ -153,7 +153,7 @@ const runQueryTests = (assert, createStorage) => {
     assert.throws(() => storage.Project.select({ orgId: { $nope: 1 } }), { name: 'ArgumentError' });
     // Deleted records are out, and records outside the collection; a sealed record is read whole at the key
     // holder and counted like the rest, the plain rows answered from the index as before.
-    await storage.delete(all[0].id);
+    await storage.delete(all[0].sid);
     await storage.insert({ orgId: 'o0', $type: 'Project', sealed: true }, { encrypted: true });
     assert.strictEqual(await storage.Project.count({ orgId: 'o0' }), 24, 'the sealed record counts at the key holder');
     assert.strictEqual(await storage.Project.count({ orgId: 'o1' }), 24, 'and only where it matches');
@@ -165,7 +165,7 @@ const runQueryTests = (assert, createStorage) => {
     const storage = await createStorage(t2, 'A', { fsi, schema: { entities: { Issue: { index: ['tags'] } } } });
     const ids = [];
     for (let i = 0; i < 30; i++) {
-      const { id } = await storage.Issue.insert({ n: i });
+      const { sid: id } = await storage.Issue.insert({ n: i });
       ids.push(id);
       if (i % 3 === 0) await storage.add(id, 'tags', ['bug', `t${i}`]);
       else if (i % 3 === 1) await storage.update(id, { tags: ['ui'] });
@@ -206,23 +206,23 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(error.name, 'ValidationError');
     assert.strictEqual(error.entity, 'Project');
     assert.deepStrictEqual(error.issues, [
-      { path: ['slug'], message: `is not unique (held by ${first.id})`, code: 'unique', conflict: first.id },
+      { path: ['slug'], message: `is not unique (held by ${first.sid})`, code: 'unique', conflict: first.sid },
     ]);
     const composite = await a.Project.insert({ orgId: 'o', name: 'n', slug: 'other' }).catch((e) => e);
     assert.deepStrictEqual(composite.issues[0].path, ['orgId', 'name']);
-    assert.strictEqual(composite.issues[0].conflict, first.id);
+    assert.strictEqual(composite.issues[0].conflict, first.sid);
     const second = await a.Project.insert({ orgId: 'o', name: 'm', slug: 't' });
-    await assert.rejects(() => a.Project.update(second.id, { slug: 's' }), {
+    await assert.rejects(() => a.Project.update(second.sid, { slug: 's' }), {
       name: 'ValidationError',
       code: 'ALX_ERR_VALIDATION_FAILED',
     });
-    await a.Project.update(first.id, { slug: 's' });
+    await a.Project.update(first.sid, { slug: 's' });
     assert.strictEqual(a.log.length, 3, 'the same key on the same record is fine');
-    await a.delete(first.id);
-    await a.Project.update(second.id, { slug: 's' });
+    await a.delete(first.sid);
+    await a.Project.update(second.sid, { slug: 's' });
     assert.deepStrictEqual(
-      (await a.Project.select({ slug: 's' }).fetch()).map((r) => r.id),
-      [second.id],
+      (await a.Project.select({ slug: 's' }).fetch()).map((r) => r.sid),
+      [second.sid],
     );
     await settle([a, b]);
     // Two nodes, one key, concurrently: both records exist on both nodes,
@@ -236,23 +236,23 @@ const runQueryTests = (assert, createStorage) => {
     await a.sync.enableNode('mem://B', true);
     await settle([a, b]);
     for (const storage of [a, b]) {
-      const held = (await storage.Project.select({ slug: 'u' }).fetch()).map((r) => r.id).sort();
-      assert.deepStrictEqual(held, [fromA.id, fromB.id].sort(), 'both kept');
+      const held = (await storage.Project.select({ slug: 'u' }).fetch()).map((r) => r.sid).sort();
+      assert.deepStrictEqual(held, [fromA.sid, fromB.sid].sort(), 'both kept');
     }
     assert.deepStrictEqual(
-      conflicts.A.map((e) => [e.kind, e.entity, e.fields, e.id, e.other, e.op.origin]).sort(),
+      conflicts.A.map((e) => [e.kind, e.entity, e.fields, e.sid, e.other, e.op.origin]).sort(),
       [
-        ['unique', 'Project', ['orgId', 'name'], fromB.id, fromA.id, b.nodeId],
-        ['unique', 'Project', ['slug'], fromB.id, fromA.id, b.nodeId],
+        ['unique', 'Project', ['orgId', 'name'], fromB.sid, fromA.sid, b.nodeId],
+        ['unique', 'Project', ['slug'], fromB.sid, fromA.sid, b.nodeId],
       ].sort(),
     );
     assert.strictEqual(conflicts.B.length, 2);
     // The application resolves it; the catalog follows.
-    await b.delete(fromB.id);
+    await b.delete(fromB.sid);
     await settle([a, b]);
     assert.deepStrictEqual(
-      (await a.Project.select({ slug: 'u' }).fetch()).map((r) => r.id),
-      [fromA.id],
+      (await a.Project.select({ slug: 'u' }).fetch()).map((r) => r.sid),
+      [fromA.sid],
     );
     assert.deepStrictEqual(a.sync.peers().length, 1);
     // A reopen restores the keys from the persisted catalog.
@@ -276,7 +276,7 @@ const runQueryTests = (assert, createStorage) => {
       .watch((rows) => calls.push(rows));
     await tick();
     assert.strictEqual(calls.length, 1);
-    await storage.Project.update(made[1].id, { name: 'changed' });
+    await storage.Project.update(made[1].sid, { name: 'changed' });
     await tick();
     assert.strictEqual(calls.length, 2);
     const [before, after] = calls;
@@ -284,12 +284,12 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(after[0], before[0], 'a row that stayed: the very object');
     assert.strictEqual(after[2], before[2]);
     assert.notStrictEqual(after[1], before[1], 'the row that changed: a new copy');
-    assert.deepStrictEqual(after[1], { id: made[1].id, name: 'changed', n: 1 });
+    assert.deepStrictEqual(after[1], { sid: made[1].sid, name: 'changed', n: 1 });
     // A write that leaves a projected row as it was: no emit; one that moves a row: the same copies, placed again.
-    await storage.Project.update(made[0].id, { note: 'dropped by the projection' });
+    await storage.Project.update(made[0].sid, { note: 'dropped by the projection' });
     await tick();
     assert.strictEqual(calls.length, 2);
-    await storage.Project.update(made[2].id, { n: -1 });
+    await storage.Project.update(made[2].sid, { n: -1 });
     await tick();
     const moved = calls[2];
     assert.deepStrictEqual(
@@ -353,7 +353,7 @@ const runQueryTests = (assert, createStorage) => {
     const second = await storage.Project.insert({ orgId: 'o', name: 'b', slug: 'b' });
     await tick();
     assert.deepStrictEqual(calls.at(-1), ['a', 'b']);
-    await storage.Project.update(first.id, { name: 'c' });
+    await storage.Project.update(first.sid, { name: 'c' });
     await tick();
     assert.deepStrictEqual(calls.at(-1), ['b', 'c']);
     await storage.Tag.insert({ name: 'tag' });
@@ -368,7 +368,7 @@ const runQueryTests = (assert, createStorage) => {
         seq: 1,
         ts: Date.now() + 10_000,
         type: 'write',
-        id: 'p1',
+        sid: 'p1',
         data: { orgId: 'o', name: 'd', slug: 'd', $type: 'Project' },
       },
       {
@@ -376,14 +376,14 @@ const runQueryTests = (assert, createStorage) => {
         seq: 2,
         ts: Date.now() + 10_001,
         type: 'write',
-        id: 'p2',
+        sid: 'p2',
         data: { orgId: 'o', name: 'e', slug: 'e', $type: 'Project' },
       },
     ]);
     await tick();
     assert.deepStrictEqual(calls.at(-1), ['b', 'c', 'd', 'e']);
     assert.ok(calls.length - before <= 2, 'coalesced');
-    await storage.delete(second.id);
+    await storage.delete(second.sid);
     await tick();
     assert.deepStrictEqual(calls.at(-1), ['c', 'd', 'e']);
     stop();
@@ -424,7 +424,7 @@ const runQueryTests = (assert, createStorage) => {
     const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
     const ids = [];
     for (let i = 0; i < 30; i++) {
-      const { id } = await storage.Project.insert({
+      const { sid: id } = await storage.Project.insert({
         orgId: `o${i % 3}`,
         name: `n${i}`,
         slug: `s${i}`,
@@ -471,7 +471,7 @@ const runQueryTests = (assert, createStorage) => {
             $type: 'Project',
           });
         } else {
-          const { id: made } = await storage.Project.insert({
+          const { sid: made } = await storage.Project.insert({
             orgId: `o${step % 3}`,
             name: `m${step}`,
             slug: `m${step}`,
@@ -513,7 +513,7 @@ const runQueryTests = (assert, createStorage) => {
     const storage = await createStorage(t2, 'C', { fsi, schema, cache: { max: 1000 } });
     const ids = [];
     for (let i = 0; i < 12; i++) {
-      ids.push((await storage.Project.insert({ orgId: i % 2 ? 'a' : 'b', name: `n${i}`, slug: `s${i}`, n: i })).id);
+      ids.push((await storage.Project.insert({ orgId: i % 2 ? 'a' : 'b', name: `n${i}`, slug: `s${i}`, n: i })).sid);
     }
     const counts = [];
     const covered = [];
@@ -606,7 +606,7 @@ const runQueryTests = (assert, createStorage) => {
       [3, 4, 5, 6],
     );
     assert.strictEqual(fsi.dataReads(), 0, 'from the live run');
-    await storage.Project.update(rows[0].id, { n: 30 });
+    await storage.Project.update(rows[0].sid, { n: 30 });
     await waitUntil(() => a.length >= 2 && b.length >= 2);
     assert.deepStrictEqual(
       [a, b],
@@ -617,7 +617,7 @@ const runQueryTests = (assert, createStorage) => {
       'both heard it, once',
     );
     stopA();
-    await storage.Project.update(rows[1].id, { n: 31 });
+    await storage.Project.update(rows[1].sid, { n: 31 });
     // One run tells every subscriber in one go: once the one left heard it, the one gone would have.
     await waitUntil(() => b.length >= 3);
     assert.deepStrictEqual([a.length, b.length], [2, 3], 'the run goes on for the one left');
@@ -633,7 +633,7 @@ const runQueryTests = (assert, createStorage) => {
       [5, 6, 7, 8],
     );
     assert.strictEqual(fsi.dataReads(), 0, 'kept after the run stopped');
-    await storage.Project.update(again[0].id, { note: 'moved' });
+    await storage.Project.update(again[0].sid, { note: 'moved' });
     fsi.reset();
     const moved = await storage.Project.select({ orgId: 'o', n: { $gte: 3 } })
       .order('n')
@@ -660,7 +660,7 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(first.length, 6);
     // Another collection moved: the result is as current as it was.
     await storage.insert({ label: 't1', $type: 'Tag' });
-    await storage.Tag.update((await storage.Tag.select().one()).id, { label: 't2' });
+    await storage.Tag.update((await storage.Tag.select().one()).sid, { label: 't2' });
     fsi.reset();
     const again = await cursor.fetch();
     assert.deepStrictEqual(
@@ -669,7 +669,7 @@ const runQueryTests = (assert, createStorage) => {
     );
     assert.strictEqual(fsi.dataReads(), 0, 'another collection moved: the result stands');
     // Its own moved — in a field no index holds, so the row stayed as it was: read again all the same.
-    await storage.Project.update(first[0].id, { note: 'x' });
+    await storage.Project.update(first[0].sid, { note: 'x' });
     fsi.reset();
     const moved = await cursor.fetch();
     assert.strictEqual(moved[0].note, 'x');
@@ -688,15 +688,15 @@ const runQueryTests = (assert, createStorage) => {
     const storage = await createStorage(t2, 'P', { schema });
     const ids = [];
     for (let i = 0; i < 23; i++) {
-      ids.push((await storage.Project.insert({ orgId: 'o', name: `n${i}`, slug: `s${i}`, n: i % 5, k: i })).id);
+      ids.push((await storage.Project.insert({ orgId: 'o', name: `n${i}`, slug: `s${i}`, n: i % 5, k: i })).sid);
     }
-    // Ties on n are broken by the id: every row once, in one order.
+    // Ties on n are broken by the sid: every row once, in one order.
     const cursor = storage.Project.select({ orgId: 'o' }).order('n').limit(4);
     const seen = [];
     let page = await cursor.page();
     let pages = 1;
     while (page.next !== null) {
-      seen.push(...page.rows.map((row) => row.id));
+      seen.push(...page.rows.map((row) => row.sid));
       // A row that sorts before the edge is not seen; one after it is, once.
       if (pages === 2) {
         await storage.Project.insert({ orgId: 'o', name: 'before', slug: 'before', n: 0, k: 100 });
@@ -706,23 +706,25 @@ const runQueryTests = (assert, createStorage) => {
       page = await cursor.after(page.next).page();
       pages++;
     }
-    seen.push(...page.rows.map((row) => row.id));
+    seen.push(...page.rows.map((row) => row.sid));
     assert.strictEqual(new Set(seen).size, seen.length, 'no row twice');
     assert.strictEqual(seen.length, 24, 'every row that was there, and the one that came after the edge');
     assert.ok(pages >= 6);
     const late = await storage.Project.select({ slug: 'late' }).one();
-    assert.ok(seen.includes(late.id));
+    assert.ok(seen.includes(late.sid));
     // `stream()` walks the result in pages, the window honoured; `for await` is a stream.
     const walked = [];
-    for await (const row of storage.Project.select({ orgId: 'o' }).order('n').stream({ batch: 4 })) walked.push(row.id);
-    const whole = (await storage.Project.select({ orgId: 'o' }).order('n').fetch()).map((row) => row.id);
+    for await (const row of storage.Project.select({ orgId: 'o' }).order('n').stream({ batch: 4 })) {
+      walked.push(row.sid);
+    }
+    const whole = (await storage.Project.select({ orgId: 'o' }).order('n').fetch()).map((row) => row.sid);
     assert.deepStrictEqual(walked, whole);
     const four = [];
-    for await (const row of cursor) four.push(row.id);
+    for await (const row of cursor) four.push(row.sid);
     assert.deepStrictEqual(four, whole.slice(0, 4), 'the limit holds');
     const windowed = [];
     for await (const row of storage.Project.select({ orgId: 'o' }).order('n').offset(3).limit(7).stream({ batch: 2 })) {
-      windowed.push(row.id);
+      windowed.push(row.sid);
     }
     assert.deepStrictEqual(windowed, whole.slice(3, 10));
     await assert.rejects(async () => {
@@ -734,7 +736,7 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(only.rows.length, 25);
     const offset = await storage.Project.select({ orgId: 'o' }).order('n').limit(3).offset(2).page();
     assert.deepStrictEqual(
-      offset.rows.map((row) => row.id),
+      offset.rows.map((row) => row.sid),
       whole.slice(2, 5),
     );
     const following = await storage.Project.select({ orgId: 'o' })
@@ -744,23 +746,23 @@ const runQueryTests = (assert, createStorage) => {
       .after(offset.next)
       .page();
     assert.deepStrictEqual(
-      following.rows.map((row) => row.id),
+      following.rows.map((row) => row.sid),
       whole.slice(5, 8),
       'offset does not apply after an edge',
     );
-    // Unordered: by id.
+    // Unordered: by sid.
     const byId = await storage.Project.select({ orgId: 'o' }).limit(10).page();
     assert.deepStrictEqual(
-      byId.rows.map((row) => row.id),
+      byId.rows.map((row) => row.sid),
       [...whole].sort().slice(0, 10),
     );
     const rest = await storage.Project.select({ orgId: 'o' }).limit(100).after(byId.next).page();
     assert.deepStrictEqual(
-      rest.rows.map((row) => row.id),
+      rest.rows.map((row) => row.sid),
       [...whole].sort().slice(10),
     );
     assert.strictEqual(rest.next, null);
-    assert.throws(() => cursor.after({ keys: [], id: 'x' }), INVALID_ARGUMENT);
+    assert.throws(() => cursor.after({ keys: [], sid: 'x' }), INVALID_ARGUMENT);
     assert.throws(() => cursor.after('x'), INVALID_ARGUMENT);
   });
 
@@ -826,7 +828,7 @@ const runQueryTests = (assert, createStorage) => {
     );
     assert.deepStrictEqual(await storage.Project.select().nearest('v', [1, 2, 3], 2), [], 'no vector of that length');
     assert.deepStrictEqual((await storage.Project.select().projection(['name']).nearest('v', [0, 12], 1))[0].row, {
-      id: (await storage.Project.select({ name: 'n0' }).one()).id,
+      sid: (await storage.Project.select({ name: 'n0' }).one()).sid,
       name: 'n0',
     });
     await assert.rejects(storage.Project.select().nearest('v', [1, 'x'], 1), INVALID_ARGUMENT);
@@ -841,10 +843,10 @@ const runQueryTests = (assert, createStorage) => {
     const all = [];
     for (let i = 0; i < 60; i++) {
       const data = { boardId: `b${i % 3}`, rank: (i * 7) % 60, done: i % 4 === 0, title: `t${i}` };
-      const id = await storage.insert({ ...data, $type: 'Task' });
-      all.push({ id, ...data, $type: 'Task' });
+      const sid = await storage.insert({ ...data, $type: 'Task' });
+      all.push({ sid, ...data, $type: 'Task' });
     }
-    const byRank = (a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1);
+    const byRank = (a, b) => a.rank - b.rank || (a.sid < b.sid ? -1 : 1);
     const reference = all.filter((row) => row.boardId === 'b1' && row.rank >= 10).sort(byRank);
     const cursor = storage.Task.select({ boardId: 'b1', rank: { $gte: 10 } })
       .order('rank')
@@ -919,7 +921,7 @@ const runQueryTests = (assert, createStorage) => {
     const seen = [];
     const stop = cursor.watch((page) => seen.push(page));
     await waitUntil(() => seen.length === 1);
-    await storage.Task.update(reference[4].id, { rank: 11 });
+    await storage.Task.update(reference[4].sid, { rank: 11 });
     await waitUntil(() => seen.length >= 2);
     assert.strictEqual(seen.length, 2, 'once');
     assert.deepStrictEqual(seen.at(-1), await cursor.fetch());
@@ -935,14 +937,14 @@ const runQueryTests = (assert, createStorage) => {
     const storage = await createStorage(t2, 'W', { fsi: memory(), schema: compound });
     for (let i = 0; i < 40; i++) await storage.insert({ boardId: `b${i % 2}`, rank: (i * 7) % 40, $type: 'Task' });
     const cursor = storage.Task.select({ boardId: 'b1', rank: { $gte: 10 } });
-    assert.strictEqual(cursor.explain().sortedByIndex, false, 'a range: not a whole key, so not in id order');
+    assert.strictEqual(cursor.explain().sortedByIndex, false, 'a range: not a whole key, so not in sid order');
     const every = await cursor.fetch();
-    const ids = every.map((row) => row.id);
-    assert.deepStrictEqual(ids, ids.slice().sort(), 'the result without keys: by id');
+    const ids = every.map((row) => row.sid);
+    assert.deepStrictEqual(ids, ids.slice().sort(), 'the result without keys: by sid');
     assert.deepStrictEqual(await cursor.limit(3).fetch(), every.slice(0, 3));
     assert.deepStrictEqual(await cursor.offset(2).limit(3).fetch(), every.slice(2, 5));
     assert.deepStrictEqual(await cursor.one(), every[0]);
-    // A whole-key match comes in id order already.
+    // A whole-key match comes in sid order already.
     assert.strictEqual(storage.Task.select({ boardId: 'b0', rank: 7 }).explain().sortedByIndex, true);
   });
 
@@ -953,9 +955,9 @@ const runQueryTests = (assert, createStorage) => {
     const all = [];
     for (let i = 0; i < 60; i++) {
       const data = { boardId: 'b', rank: (i * 7) % 20, title: `t${String(i).padStart(2, '0')}`, $type: 'Task' };
-      all.push({ ...data, id: await storage.insert(data) });
+      all.push({ ...data, sid: await storage.insert(data) });
     }
-    const byRank = (a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1);
+    const byRank = (a, b) => a.rank - b.rank || (a.sid < b.sid ? -1 : 1);
     // Forward: each page reads its rows, no more — the whole stream reads every row once.
     fsi.reset();
     const walked = [];
@@ -968,7 +970,7 @@ const runQueryTests = (assert, createStorage) => {
     fsi.reset();
     const back = [];
     for await (const row of storage.Task.select({ boardId: 'b' }).desc('rank').stream({ batch: 4 })) back.push(row);
-    const descending = all.slice().sort((a, b) => b.rank - a.rank || (a.id < b.id ? -1 : 1));
+    const descending = all.slice().sort((a, b) => b.rank - a.rank || (a.sid < b.sid ? -1 : 1));
     assert.deepStrictEqual(back, descending);
     assert.ok(once(fsi.dataReads(), 60), `backwards too (${fsi.dataReads()})`);
     // One page after an edge: `limit` records read, not the rows before the edge.
@@ -977,8 +979,8 @@ const runQueryTests = (assert, createStorage) => {
     const second = await storage.Task.select({ boardId: 'b' }).order('rank').limit(5).after(first.next).page();
     assert.deepStrictEqual(second.rows, all.slice().sort(byRank).slice(5, 10));
     assert.ok(once(fsi.dataReads(), 5), `the page's rows, not the rows before the edge (${fsi.dataReads()})`);
-    // Unordered: by id, sought the same way over the index's ids.
-    const byId = all.map((row) => row.id).sort();
+    // Unordered: by sid, sought the same way over the index's sids.
+    const byId = all.map((row) => row.sid).sort();
     const page = await storage.Task.select({ boardId: 'b', rank: { $gte: 5 } })
       .limit(10)
       .page();
@@ -987,21 +989,21 @@ const runQueryTests = (assert, createStorage) => {
       .limit(10)
       .after(page.next)
       .page();
-    const matching = byId.filter((id) => all.find((row) => row.id === id).rank >= 5);
+    const matching = byId.filter((id) => all.find((row) => row.sid === id).rank >= 5);
     assert.deepStrictEqual(
-      rest.rows.map((row) => row.id),
+      rest.rows.map((row) => row.sid),
       matching.slice(10, 20),
     );
-    assert.ok(once(fsi.dataReads(), 10), `sought by id (${fsi.dataReads()})`);
+    assert.ok(once(fsi.dataReads(), 10), `sought by sid (${fsi.dataReads()})`);
     // An order no index sorts: one run, handed out in batches — every row read once, not once a page.
     fsi.reset();
     const titles = [];
     for await (const row of storage.Task.select({ boardId: 'b' }).order('rank').order('title').stream({ batch: 5 })) {
-      titles.push(row.id);
+      titles.push(row.sid);
     }
     assert.deepStrictEqual(
       titles,
-      (await storage.Task.select({ boardId: 'b' }).order('rank').order('title').fetch()).map((row) => row.id),
+      (await storage.Task.select({ boardId: 'b' }).order('rank').order('title').fetch()).map((row) => row.sid),
     );
     // One run for the stream; the fetch of the same key comes from the query cache.
     assert.ok(once(fsi.dataReads(), 60), `one run for the stream (${fsi.dataReads()})`);
@@ -1075,7 +1077,7 @@ const runQueryTests = (assert, createStorage) => {
     const all = [];
     for (let i = 0; i < 30; i++) {
       const data = { boardId: 'b', done: i % 3 === 0, rank: (i * 7) % 30, $type: 'Task' };
-      all.push({ ...data, id: await storage.insert(data) });
+      all.push({ ...data, sid: await storage.insert(data) });
     }
     const cursor = storage.Task.select({ boardId: 'b' }).order('done');
     const made = cursor.explain();
@@ -1083,11 +1085,11 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(
       made.sortedByIndex,
       false,
-      'rank lies beyond the order: equal done would come by rank, not by id',
+      'rank lies beyond the order: equal done would come by rank, not by sid',
     );
     const byDone = (a, b) => {
       if (a.done !== b.done) return a.done ? 1 : -1;
-      return a.id < b.id ? -1 : 1;
+      return a.sid < b.sid ? -1 : 1;
     };
     assert.deepStrictEqual(await cursor.fetch(), all.slice().sort(byDone));
     // With the next key in the order too, the index serves the sort whole.
@@ -1095,7 +1097,7 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(full.explain().sortedByIndex, true);
     const byBoth = (a, b) => {
       if (a.done !== b.done) return a.done ? 1 : -1;
-      return a.rank - b.rank || (a.id < b.id ? -1 : 1);
+      return a.rank - b.rank || (a.sid < b.sid ? -1 : 1);
     };
     assert.deepStrictEqual(await full.fetch(), all.slice().sort(byBoth));
   });
@@ -1107,7 +1109,7 @@ const runQueryTests = (assert, createStorage) => {
     const all = [];
     for (let i = 0; i < 300; i++) {
       const data = { status: i < 280 ? 'open' : 'done', owner: `u${i % 30}`, n: i, $type: 'Task' };
-      all.push({ ...data, id: await storage.insert(data) });
+      all.push({ ...data, sid: await storage.insert(data) });
     }
     // Two indexes serve the two equalities: the one expected to read fewer records wins — owner (10) over status
     // (280) — and the other narrows through its posting list before any record is read.
@@ -1119,7 +1121,7 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(made.residual, false, 'both equalities decided: the index and the narrowing');
     fsi.reset();
     const rows = await cursor.fetch();
-    // Unordered: by id — compared as a set of n.
+    // Unordered: by sid — compared as a set of n.
     const byN = (a, b) => a - b;
     assert.deepStrictEqual(
       rows.map((row) => row.n).sort(byN),
@@ -1148,21 +1150,21 @@ const runQueryTests = (assert, createStorage) => {
     const all = [];
     for (let i = 0; i < 60; i++) {
       const data = { board: 'b', rank: (i * 7) % 30, $type: 'Task' };
-      all.push({ ...data, id: await storage.insert(data) });
+      all.push({ ...data, sid: await storage.insert(data) });
     }
-    const byRank = (a, b) => a.rank - b.rank || (a.id < b.id ? -1 : 1);
+    const byRank = (a, b) => a.rank - b.rank || (a.sid < b.sid ? -1 : 1);
     const wanted = all.filter((row) => [3, 11, 7].includes(row.rank));
     const cursor = storage.Task.select({ board: 'b', rank: { $in: [3, 11, 7] } });
     const made = cursor.explain();
     assert.deepStrictEqual([made.scan, made.index, made.prefix], ['index', ['board', 'rank'], ['b']]);
     assert.deepStrictEqual(made.in, { field: 'rank', values: [3, 11, 7] });
     assert.strictEqual(made.residual, false);
-    assert.strictEqual(made.sortedByIndex, false, 'no order: value by value is not id order');
+    assert.strictEqual(made.sortedByIndex, false, 'no order: value by value is not sid order');
     assert.strictEqual(made.estimate, wanted.length);
-    // Unordered: by id; ordered by the `$in` field: the index's, value by value, a window read as far as it.
+    // Unordered: by sid; ordered by the `$in` field: the index's, value by value, a window read as far as it.
     assert.deepStrictEqual(
       await cursor.fetch(),
-      wanted.slice().sort((a, b) => (a.id < b.id ? -1 : 1)),
+      wanted.slice().sort((a, b) => (a.sid < b.sid ? -1 : 1)),
     );
     const ordered = cursor.order('rank');
     assert.strictEqual(ordered.explain().sortedByIndex, true);
@@ -1214,8 +1216,8 @@ const runQueryTests = (assert, createStorage) => {
       [4, 3],
     );
     assert.deepStrictEqual(await projected.fetch(), [
-      { id: (await limited.fetch())[0].id, n: 4 },
-      { id: (await limited.fetch())[1].id, n: 3 },
+      { sid: (await limited.fetch())[0].sid, n: 4 },
+      { sid: (await limited.fetch())[1].sid, n: 3 },
     ]);
     assert.deepStrictEqual(
       (await limited.fetch()).map((row) => Object.keys(row).length),
@@ -1256,8 +1258,8 @@ const runQueryTests = (assert, createStorage) => {
           { k: i + 1, s: 'y' },
         ],
       };
-      const { id } = await storage.Project.insert(data);
-      all.push({ id, ...data, $type: 'Project' });
+      const { sid } = await storage.Project.insert(data);
+      all.push({ sid, ...data, $type: 'Project' });
     }
     const typeOf = (value) => {
       if (value === null) return 'null';
@@ -1286,10 +1288,10 @@ const runQueryTests = (assert, createStorage) => {
     for (const [query, reference] of cases) {
       const expected = all
         .filter(reference)
-        .map((row) => row.id)
+        .map((row) => row.sid)
         .sort();
       const rows = await storage.Project.select(query).fetch();
-      assert.deepStrictEqual(rows.map((row) => row.id).sort(), expected, JSON.stringify(query));
+      assert.deepStrictEqual(rows.map((row) => row.sid).sort(), expected, JSON.stringify(query));
       assert.strictEqual(await storage.Project.count(query), expected.length, JSON.stringify(query));
       const predicate = storage.Project.select(query);
       for (const row of all) {

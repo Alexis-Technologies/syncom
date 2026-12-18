@@ -1,14 +1,14 @@
 ---
 title: Schema
-description: Define collections, validate every write with metaschema, zod or your own validator, index and constrain fields, and choose how records get their ids.
+description: Define collections, validate every write with metaschema, zod or your own validator, index and constrain fields, and choose how records get their sids.
 ---
 
 # Schema
 
 A schema names your collections and, for each one, how its records are checked, indexed and identified.
 It is optional: a collection without a validator takes any data, and a database without a schema works by
-id alone. syncom has no schema language of its own; it validates through a contract, so a
-[metaschema](https://metaschema.vercel.app) model, a [Standard Schema](https://standardschema.dev) such as
+sid (the string that names each record) alone. syncom has no schema language of its own; it validates
+through a contract, so a [metaschema](https://metaschema.vercel.app) model, a [Standard Schema](https://standardschema.dev) such as
 zod, or a plain function all work, and none of them is installed with syncom.
 
 The schema is the `schema` plugin, which `@alexify/syncom/all` registers. The smallest schema is a list of
@@ -20,8 +20,8 @@ collection names:
 
 metaschema is the first-class fit: one model describes your data for the browser, the server and every
 tool between them, and syncom reads everything it needs off each entity. The validator runs on every
-write, the `unique` field and the `index` become the catalog's keys, and the id is handed to the validator
-under the name the entity expects.
+write, the `unique` field and the `index` become the catalog's keys, and the record's sid is handed to the
+validator under the name the entity expects.
 
 <<< @/examples/schema.mjs#model
 
@@ -76,8 +76,8 @@ function lowercases a label:
 <<< @/examples/schema.mjs#validators
 
 Whatever the validator returns is stored as JSON, so a `Date` a decoder produced is stored as the string it
-serializes to. A zod or valibot object schema hands syncom its fields too, so the id is passed under `id` if
-the schema declares that field; a schema of your own that wants no id gets `idField: false`.
+serializes to. A zod or valibot object schema hands syncom its fields too, so the sid is passed under `sid` if
+the schema declares that field; a schema of your own that wants no sid gets `sidField: false`.
 
 ## Index fields for queries
 
@@ -95,7 +95,7 @@ A compound key serves queries that match its first fields exactly and range or s
 `unique` lists the fields, or combinations of fields, that no two records of the collection may share. A
 metaschema field with `unique: true` declares one; otherwise, name it on the entity
 (`unique: ['key', ['board', 'title']]`). A local write that would take a value another record holds is
-refused with a `ValidationError` whose issue has `code: 'unique'` and the id of the record that holds it:
+refused with a `ValidationError` whose issue has `code: 'unique'` and the sid of the record that holds it:
 
 <<< @/examples/schema.mjs#unique
 
@@ -105,19 +105,19 @@ event naming both. Your app decides which one yields, and deleting it converges 
 
 ## Choose how records are identified
 
-By default a record's id is minted when you insert it. A collection can take it from the record instead:
-`idField` names one field whose value is the id (the field is then left out of the data), and `id` builds
-the id from several fields joined by a separator (the fields stay).
+By default a record's sid is minted when you insert it. A collection can take it from the record instead:
+`sidField` names one field whose value is the sid (the field is then left out of the data), and `sid` builds
+the sid from several fields joined by a separator (the fields stay).
 
 <<< @/examples/schema.mjs#ids
 
-An id taken from the data can already be in use. `insert()` then rejects with `ALX_ERR_EXISTS`, decided inside the
+A sid taken from the data can already be in use. `insert()` then rejects with `ALX_ERR_EXISTS`, decided inside the
 database's write queue so that two inserts cannot both pass, while `insertIfAbsent()` returns the record
 that is there and `upsert()` overwrites it:
 
 <<< @/examples/schema.mjs#exists
 
-The fields that make a composite id, and a record's collection (`$type`), cannot change once written.
+The fields that make a composite sid, and a record's collection (`$type`), cannot change once written.
 
 ## Know what a peer's write goes through
 
@@ -151,7 +151,7 @@ you are ready. [Schema migration](./migration-schema) covers all three.
 
 A collection does not need a JSON schema, a primary key definition or a storage wrapper for validation.
 When you do validate, the validator's output is what gets written (defaults, aliases, stripped keys), and
-a `unique` key holds for fields other than the id, which RxDB does not offer.
+a `unique` key holds for fields other than the sid (RxDB's primary key), which RxDB does not offer.
 
 ::: code-group
 

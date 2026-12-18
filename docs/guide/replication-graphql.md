@@ -22,7 +22,7 @@ the ones it did not write. A subscription is optional; it only has to say that s
 scalar JSON
 
 type TaskDocument {
-  id: ID!
+  sid: ID!
   data: JSON
   deleted: Boolean!
 }
@@ -31,7 +31,7 @@ type TaskPage {
   checkpoint: Int!
 }
 input TaskRow {
-  id: ID!
+  sid: ID!
   data: JSON
   deleted: Boolean!
   assumed: JSON
@@ -51,10 +51,12 @@ type Subscription {
 }
 ```
 
-The resolvers do what the [HTTP](./replication-http) page's endpoints do. `pullTasks` answers the tasks written after
-the change number `since`, oldest first. `pushTasks` writes a row only when the server still holds what the row's
-`assumed` says, and answers every other row as the server holds it. A row that arrives without `assumed` (absent, not
-`null`) is a probe the client sends after a restart: answer it and write nothing.
+A document and a row name their record by `sid`, the string that names it in syncom, so the answers reach the
+connector as they come. The resolvers do what the [HTTP](./replication-http) page's endpoints do. `pullTasks`
+answers the tasks written after the change number `since`, oldest first. `pushTasks` writes a row only when the
+server still holds what the row's `assumed` says, and answers every other row as the server holds it. A row that
+arrives without `assumed` (absent, not `null`) is a probe the client sends after a restart: answer it and write
+nothing.
 
 ### Connect the collection
 
@@ -85,7 +87,7 @@ instead of `url`. It answers the `data` of the operation.
 | `url`, `fetch`, `headers` | Where `{ query, variables }` is posted as JSON, with which `fetch` (the global one by default) and which headers |
 | `request(query, variables)` | Your own client instead of `url`: answers the operation's `data` |
 | `pull.query`, `pull.variables(checkpoint, batchSize)`, `pull.read(data)` | The pull: `read` answers `{ documents, checkpoint }` |
-| `push.query`, `push.variables(rows)`, `push.read(data)` | The push: `read` answers the conflicts, and `{ id, error }` for rows refused by name; nothing for none |
+| `push.query`, `push.variables(rows)`, `push.read(data)` | The push: `read` answers the conflicts, and `{ sid, error }` for rows refused by name; nothing for none |
 | `stream(emit, { checkpoint })` | Your subscription, as `replicate()` takes a stream |
 
 Either side may be left out for a pull-only or push-only connector. The connector's own options (`batchSize`,
@@ -97,8 +99,8 @@ Either side may be left out for a pull-only or push-only connector. The connecto
   check a revision rather than the data, return the revision with every document and keep it in your readers.
 - **An answer with `errors` fails the whole call.** The connector retries it after a backoff and reports it as the
   `cause` of a `ALX_ERR_REPLICATION_FAILED` error, with the server's `errors` on it (an HTTP failure carries its `status`).
-  A row the server cannot write at all (an id it refuses, a body too large) belongs in the push answer as
-  `{ id, error: { code, message } }`, which needs a field for it in your schema, so the rest of the batch still lands.
+  A row the server cannot write at all (a sid it refuses, a body too large) belongs in the push answer as
+  `{ sid, error: { code, message } }`, which needs a field for it in your schema, so the rest of the batch still lands.
 - **Tell an absent `assumed` from `null`.** `null` means "you held nothing" and the row should be written; absent
   means a probe. GraphQL keeps the two apart, but a resolver that fills defaults may not.
 - **The cursor is your schema's.** If it is a timestamp, a document that becomes visible late is missed: rewind the
@@ -111,7 +113,7 @@ Either side may be left out for a pull-only or push-only connector. The connecto
 
 RxDB's GraphQL plugin builds the queries through query builder functions, can generate a schema from an `RxSchema`,
 and opens the subscription over `graphql-ws` itself. Here you pass the query text and two small functions per side, and
-the subscription stays in your client, so any transport works. Documents and rows have the connector's shape (`{ id,
+the subscription stays in your client, so any transport works. Documents and rows have the connector's shape (`{ sid,
 data, deleted }` and `assumed`), not RxDB's `_deleted` and `assumedMasterState`.
 
 <FromRxdb page="replication-graphql" :rows="['graphql', 'foreignBackend']" />

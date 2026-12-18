@@ -22,7 +22,7 @@ const fsi = require('../src/fsi.js');
 // The log over the files engine's journal store at `dir/log`, as the database opens it.
 const openLog = (dir, options) => new OpLog(dir, { ...options, store: createJournalStore(fsi, `${dir}/log`) });
 
-const op = (seq) => ({ origin: 'bench', seq, ts: seq, type: 'set', id: `r${seq % 100}`, data: { v: seq } });
+const op = (seq) => ({ origin: 'bench', seq, ts: seq, type: 'set', sid: `r${seq % 100}`, data: { v: seq } });
 
 const main = async () => {
   console.log(`OpLog benchmark — Node ${process.version}\n`);

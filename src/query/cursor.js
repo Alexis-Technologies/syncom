@@ -17,7 +17,7 @@ const { ArgumentError } = require('../argument-errors.js');
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const MAX_REGEX = 1000;
 const EMPTY = Object.freeze([]);
-// The candidates, then the sealed ids not among them: one array, every id once.
+// The candidates, then the sealed sids not among them: one array, every sid once.
 const withSealed = (found, sealed) => {
   const out = [];
   const seen = new Set();
@@ -37,16 +37,16 @@ const MAX_QUERY_DEPTH = 32;
 const CONCURRENCY = 16;
 // On a row, the object it was built from — the record as it reads, or its catalog row's fields —
 // held until the record changes: what a live result tells a change of the row by. A symbol: a copy
-// of the row (JSON) leaves it behind. The row's `id` is the record's, laid LAST: a data field named
-// `id` never stands for another record in a query, a write by query or an `ifMatch`.
+// of the row (JSON) leaves it behind. The row's `sid` is the record's, laid LAST: a data field named
+// `sid` never stands for another record in a query, a write by query or an `ifMatch`.
 const VIEW = Symbol('syncom.view');
-const rowOf = (id, view) => {
-  const row = { ...view, id };
+const rowOf = (sid, view) => {
+  const row = { ...view, sid };
   row[VIEW] = view;
   return row;
 };
 
-// A pull over a list or a set of ids, from `start`: an id, or null past the last.
+// A pull over a list or a set of sids, from `start`: a sid, or null past the last.
 const pullOf = (found, start) => {
   if (Array.isArray(found)) {
     let i = start;
@@ -59,20 +59,20 @@ const pullOf = (found, start) => {
   };
 };
 
-// Every id a pull has left, as an array.
+// Every sid a pull has left, as an array.
 const drained = (next) => {
   const out = [];
   for (let id = next(); id !== null; id = next()) out.push(id);
   return out;
 };
 
-// The first index of a sorted id list whose id lies above `id`: a binary search.
-const aboveId = (sorted, id) => {
+// The first index of a sorted sid list whose sid lies above `sid`: a binary search.
+const aboveSid = (sorted, sid) => {
   let low = 0;
   let high = sorted.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (sorted[mid] <= id) low = mid + 1;
+    if (sorted[mid] <= sid) low = mid + 1;
     else high = mid;
   }
   return low;
@@ -254,7 +254,7 @@ const checkText = (value) => {
 };
 
 /**
- * A query as a predicate over `{ id, ...data }`: `{ field: value }` is
+ * A query as a predicate over `{ sid, ...data }`: `{ field: value }` is
  * equality (dotted paths reach into the record), `{ field: { $op } }` the
  * operators, `$and` / `$or` / `$nor` take arrays of queries, `$not` one,
  * `$text` (at the top level only) a full-text search the catalog answers.
@@ -313,15 +313,15 @@ const compareRows = (keys) => (a, b) => {
   return 0;
 };
 
-// The one order a result has: the keys, then the id — so two rows never tie, a page has an edge
+// The one order a result has: the keys, then the sid — so two rows never tie, a page has an edge
 // and a live result places a row where a run would.
 const compareFully = (keys) => {
   const byKeys = compareRows(keys);
   return (a, b) => {
     const order = byKeys(a, b);
     if (order !== 0) return order;
-    if (a.id < b.id) return -1;
-    return a.id > b.id ? 1 : 0;
+    if (a.sid < b.sid) return -1;
+    return a.sid > b.sid ? 1 : 0;
   };
 };
 
@@ -436,7 +436,7 @@ class Cursor {
   #filter = null;
   #projection = null;
   #populate = null;
-  // Keyset paging: the row the page starts after — its order keys and its id — or null.
+  // Keyset paging: the row the page starts after — its order keys and its sid — or null.
   #after = null;
   // The fields the query reads (`fieldsOf`), once per cursor: what `#covered` asks of every run.
   #fields = null;
@@ -481,34 +481,34 @@ class Cursor {
 
   // The row a page starts after, as a row the order compares: its keys under the order's fields.
   #edge() {
-    const { keys, id } = this.#after;
-    const row = { id };
+    const { keys, sid } = this.#after;
+    const row = { sid };
     for (let i = 0; i < this.#order.length; i++) row[this.#order[i].field] = keys[i];
     return row;
   }
 
-  // The token of the page that comes after `row`: the row's order keys and its id.
+  // The token of the page that comes after `row`: the row's order keys and its sid.
   #next(row) {
     const keys = [];
     for (let i = 0; i < this.#order.length; i++) keys.push(valueOf(row, this.#order[i].field));
-    return { keys, id: row.id };
+    return { keys, sid: row.sid };
   }
 
   /**
    * The cursor from after the row `next` names — what `page()` handed back
    * as `next`: keyset paging, in the result's one order (the keys, then the
-   * id), so a page is never read twice and a row that came or went
+   * sid), so a page is never read twice and a row that came or went
    * meanwhile is taken where it sorts. A `$text` query without an order has
    * no edge to page by. `offset` does not apply from here.
    */
   after(next) {
-    const isValid = isObject(next) && Array.isArray(next.keys) && typeof next.id === 'string';
+    const isValid = isObject(next) && Array.isArray(next.keys) && typeof next.sid === 'string';
     if (!isValid || next.keys.length !== this.#order.length) {
       throw new ArgumentError('after() takes the next of a page()');
     }
     if (this.#ranked()) throw new ArgumentError('after(): a $text query without an order has no edge to page by');
     const copy = this.#clone();
-    copy.#after = { keys: next.keys.slice(), id: next.id };
+    copy.#after = { keys: next.keys.slice(), sid: next.sid };
     copy.#offset = 0;
     return copy;
   }
@@ -630,7 +630,7 @@ class Cursor {
     return copy;
   }
 
-  /** The fields each row carries (plus `id`); a dotted field comes back under its dotted name. */
+  /** The fields each row carries (plus `sid`); a dotted field comes back under its dotted name. */
   projection(fields) {
     if (!Array.isArray(fields)) throw new ArgumentError('projection() takes an array of field names');
     // The fields kept dense: a hole of the caller's list is skipped, as the `every` this check replaced skipped it.
@@ -647,7 +647,7 @@ class Cursor {
     return copy;
   }
 
-  /** Whether `doc` — a record's data, with or without `id` — matches the cursor's query (the filter aside). */
+  /** Whether `doc` — a record's data, with or without `sid` — matches the cursor's query (the filter aside). */
   matches(doc) {
     if (!isObject(doc)) throw new ArgumentError('matches() takes an object');
     return this.#predicate(doc);
@@ -655,7 +655,7 @@ class Cursor {
 
   /**
    * The declared references (`refs`) of `fields` resolved on every row: the
-   * record the field names, as `{ id, ...data }` (null when it is not there),
+   * record the field names, as `{ sid, ...data }` (null when it is not there),
    * or an array of them where the reference is to many — one read of the
    * targets per field per page. A field that is no declared reference is a TypeError.
    */
@@ -674,19 +674,19 @@ class Cursor {
     return copy;
   }
 
-  // The rows' references laid in: the ids every populated field names on the
+  // The rows' references laid in: the sids every populated field names on the
   // page, read once per field, each replaced by the record (or null).
   async #populated(rows) {
     const refs = this.#source.definition(this.#entity).refs;
     for (let fieldIndex = 0; fieldIndex < this.#populate.length; fieldIndex++) {
       const field = this.#populate[fieldIndex];
       const { many, entity } = refs[field];
-      const ids = [];
+      const sids = [];
       const seen = new Set();
       const want = (value) => {
         if (typeof value !== 'string' || seen.has(value)) return;
         seen.add(value);
-        ids.push(value);
+        sids.push(value);
       };
       for (let i = 0; i < rows.length; i++) {
         const value = rows[i][field];
@@ -694,13 +694,13 @@ class Cursor {
           for (let k = 0; k < value.length; k++) want(value[k]);
         } else want(value);
       }
-      const found = await this.#source.loadMany(ids);
-      // The record the id names — of the declared collection; another collection's record is not it, nor a sealed
+      const found = await this.#source.loadMany(sids);
+      // The record the sid names — of the declared collection; another collection's record is not it, nor a sealed
       // one where the cursor leaves them out.
       const record = (value) => {
         if (typeof value !== 'string' || this.#hides(value)) return null;
         const data = found.get(value) ?? null;
-        return data === null || data.$type !== entity ? null : { ...data, id: value };
+        return data === null || data.$type !== entity ? null : { ...data, sid: value };
       };
       for (let i = 0; i < rows.length; i++) {
         const value = rows[i][field];
@@ -806,9 +806,9 @@ class Cursor {
     return sealed.length === 0 ? null : new Set(sealed);
   }
 
-  // Whether `id` is a sealed record this cursor leaves out (the seam's default): the catalog's row says.
-  #hides(id) {
-    return !this.#withSealed && this.#source.row(id)?.encrypted === true;
+  // Whether `sid` is a sealed record this cursor leaves out (the seam's default): the catalog's row says.
+  #hides(sid) {
+    return !this.#withSealed && this.#source.row(sid)?.encrypted === true;
   }
 
   // Covered: everything the cursor reads — the query's fields, the order's,
@@ -837,8 +837,8 @@ class Cursor {
   // match, not the table; with one, only the best `offset + limit` are kept
   // (`sorted` says so). The candidates are pulled one at a time: a scan's
   // lazy source (entered after a page's edge where the rows come in the
-  // index's order), a posting set, or the collection's list — in id order,
-  // from after the edge by id, where an unordered cursor stops at a window.
+  // index's order), a posting set, or the collection's list — in sid order,
+  // from after the edge by sid, where an unordered cursor stops at a window.
   // The records are read CONCURRENCY at a time, in candidate order, so the
   // rows come in that order whatever the backend — and for `$text` the
   // candidate order is the index's ranking, which an unordered cursor hands
@@ -846,7 +846,7 @@ class Cursor {
   async #matching(needsRows, limit = this.#limit, into = null) {
     // A source that reads its catalog at first use (a tag's) hands `ready`.
     if (this.#source.ready !== undefined) await this.#source.ready();
-    const { candidates, ids, row, load, scan } = this.#source;
+    const { candidates, sids, row, load, scan } = this.#source;
     const made = this.#plan();
     const isOrdered = needsRows && this.#order.length > 0;
     const wanted = this.#offset + limit;
@@ -866,23 +866,23 @@ class Cursor {
     const enough = needsRows && (!isOrdered || isByIndex) ? wanted : Infinity;
     const isWindowed = enough !== Infinity && !isByIndex && !this.#ranked();
     let next = null;
-    let isById = false;
+    let isBySid = false;
     if (scanned !== null && !isWindowed && (!hasSealed || merged)) next = scanned.next;
     else {
       let found =
-        scanned !== null ? drained(scanned.next) : (candidates(this.#entity, this.#query) ?? ids(this.#entity));
+        scanned !== null ? drained(scanned.next) : (candidates(this.#entity, this.#query) ?? sids(this.#entity));
       if (hasSealed) found = withSealed(found, sealed);
-      // An unordered cursor that stops at enough rows reads its candidates in id order — the result's
+      // An unordered cursor that stops at enough rows reads its candidates in sid order — the result's
       // order without keys — so what it stops at is the window a run of every candidate would give: a
-      // scan's ids come in key order and a posting set in none, both are sorted by id first; the
-      // collection's list is in id order already.
+      // scan's sids come in key order and a posting set in none, both are sorted by sid first; the
+      // collection's list is in sid order already.
       if (isWindowed && (scanned !== null || !Array.isArray(found) || hasSealed)) {
         found = [...found];
         found.sort();
       }
-      isById = isWindowed && !isOrdered;
-      // After a page's edge, by id: the first id above it.
-      const start = isById && this.#after !== null ? aboveId(found, this.#after.id) : 0;
+      isBySid = isWindowed && !isOrdered;
+      // After a page's edge, by sid: the first sid above it.
+      const start = isBySid && this.#after !== null ? aboveSid(found, this.#after.sid) : 0;
       next = pullOf(found, start);
     }
     // The indexed equalities the index did not decide: their posting lists, tested before a record is read.
@@ -913,7 +913,7 @@ class Cursor {
     const sink =
       into ??
       (isOrdered && !isByIndex && wanted !== Infinity ? new TopK(compareFully(this.#order), wanted) : new Every());
-    // From after the edge of the page before, where there is one (the scan or the id seek took it already where
+    // From after the edge of the page before, where there is one (the scan or the sid seek took it already where
     // the rows come in the result's order; the check stays for a TopK).
     const edge = this.#after === null ? null : this.#edge();
     const byOrder = edge === null && !merged ? null : compareFully(this.#order);
@@ -947,7 +947,7 @@ class Cursor {
       }
       sink.push(candidate);
     };
-    const isInOrder = sink instanceof TopK || isByIndex || isById;
+    const isInOrder = sink instanceof TopK || isByIndex || isBySid;
     // What a run answers: the sink's rows, the sealed rows not laid yet after them while the window has room.
     const answer = () => {
       if (sealedRows !== null) {
@@ -995,13 +995,13 @@ class Cursor {
 
   #project(row) {
     if (this.#projection === null) return row;
-    const projected = { id: row.id };
+    const projected = { sid: row.sid };
     for (const field of this.#projection) projected[field] = valueOf(row, field);
     return projected;
   }
 
   // The rows from the top of the result, in its one order — the keys then
-  // the id; a `$text` query without keys in the index's ranking — as many
+  // the sid; a `$text` query without keys in the index's ranking — as many
   // as the window asks (`offset + limit`), raw: what a run of the cursor is.
   async #top(limit = this.#limit) {
     const { rows, sorted } = await this.#matching(true, limit);
@@ -1068,49 +1068,49 @@ class Cursor {
     return matched;
   }
 
-  // The ids the cursor matches now, in its order and window — what a write
+  // The sids the cursor matches now, in its order and window — what a write
   // by query runs over: the rows read once, offset and limit applied.
-  async #ids() {
-    // The ids alone: each record is read again inside the transaction, so where the query and the order are the
+  async #sids() {
+    // The sids alone: each record is read again inside the transaction, so where the query and the order are the
     // catalog's the run is covered and reads no record.
     const bare = this.#clone();
     bare.#projection = [];
     bare.#populate = null;
     const top = await bare.#top();
-    const ids = [];
-    for (let i = this.#offset; i < top.length; i++) ids.push(top[i].id);
-    return ids;
+    const sids = [];
+    for (let i = this.#offset; i < top.length; i++) sids.push(top[i].sid);
+    return sids;
   }
 
   // A write over every record the cursor matches, as ONE transaction: the
   // matches are taken when it starts, and each is matched AGAIN inside the
   // queue, over the record as it reads there, before it is written as
-  // `write(tx, id)` says — a record gone or no longer a match meanwhile is
+  // `write(tx, sid)` says — a record gone or no longer a match meanwhile is
   // skipped (`written` counts the rest). A view at a tag reads alone.
   async #write(method, options, write) {
     const { transact } = this.#source;
     if (typeof transact !== 'function') throw new ArgumentError(`${method}(): a cursor at a tag is read-only`);
-    const ids = await this.#ids();
-    if (ids.length > MAX_BATCH) {
+    const sids = await this.#sids();
+    if (sids.length > MAX_BATCH) {
       throw new ArgumentError(
-        `${method}(): ${ids.length} matches, at most ${MAX_BATCH} in one transaction — narrow the query or limit() the cursor`,
+        `${method}(): ${sids.length} matches, at most ${MAX_BATCH} in one transaction — narrow the query or limit() the cursor`,
       );
     }
     let written = 0;
     await transact(
       async (tx) => {
-        for (let i = 0; i < ids.length; i++) {
-          const view = await tx.get(ids[i]);
+        for (let i = 0; i < sids.length; i++) {
+          const view = await tx.get(sids[i]);
           if (view === null) continue;
-          const candidate = rowOf(ids[i], view);
+          const candidate = rowOf(sids[i], view);
           if (!this.#predicate(candidate) || (this.#filter !== null && !this.#filter(candidate))) continue;
-          await write(tx, ids[i]);
+          await write(tx, sids[i]);
           written++;
         }
       },
       { actor: options.actor, message: options.message, source: options.source },
     );
-    return { matched: ids.length, written };
+    return { matched: sids.length, written };
   }
 
   /** Every match updated — fields, or the operators — as one transaction: `{ matched, written }`. */
@@ -1205,7 +1205,7 @@ class Cursor {
    * Calls `listener(rows)` now and whenever the rows change — kept as the
    * collection changes, without running the cursor again: the record that
    * changed is read once, matched and placed (a full window that lost a row
-   * runs the cursor again, as does a `$text` query); emits only when an id
+   * runs the cursor again, as does a `$text` query); emits only when a sid
    * came, went or moved, or a row reads as another. Every `watch()` of one
    * query (the same entity, query, order, window, projection) shares one
    * run. Returns the stop function. A failure goes to `onError`, or to the logger.
@@ -1216,7 +1216,7 @@ class Cursor {
 
   /**
    * Calls `listener(count)` now and whenever the number of matches moves —
-   * the matching ids kept, one in or out per change, never counted again.
+   * the matching sids kept, one in or out per change, never counted again.
    * Returns the stop function.
    */
   watchCount(listener, { onError = null } = {}) {
@@ -1226,7 +1226,7 @@ class Cursor {
   /**
    * The rows `fetch()` would give — the window applied — read lazily, `batch`
    * at a time by keyset (each page after the last row of the one before,
-   * sought in the index or by id), so a result of any size is walked in
+   * sought in the index or by sid), so a result of any size is walked in
    * bounded memory where the order is the index's or there is none; an order
    * no index sorts, or a `$text` query without one, is one run handed out in
    * batches. `for await (const row of cursor)` is this.
@@ -1235,7 +1235,7 @@ class Cursor {
     const size = count('stream', batch);
     if (size === 0) throw new ArgumentError('stream() takes a batch of one or more');
     // A `$text` query without an order has no edge; an order no index sorts would cost a run of the result a page:
-    // one run, handed out `batch` at a time (an unordered cursor pages by id; `indexAdvisor` names the key).
+    // one run, handed out `batch` at a time (an unordered cursor pages by sid; `indexAdvisor` names the key).
     if (this.#ranked() || (this.#order.length > 0 && !this.#plan().sortedByIndex)) {
       const rows = await this.fetch();
       for (let i = 0; i < rows.length; i++) yield rows[i];

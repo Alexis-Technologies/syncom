@@ -108,17 +108,17 @@ const checkModules = (cm) => {
 };
 
 /**
- * Binds a CodeMirror editor to text field `path` of record `id`.
+ * Binds a CodeMirror editor to text field `path` of record `sid`.
  * `extension` goes into the editor's state; `attach(view)` starts the
  * binding over the view (an EditorView, or anything with `state` and a
  * `dispatch` that applies at once).
  */
-const createCodeMirror = (storage, id, path, cm, options = {}) => {
+const createCodeMirror = (storage, sid, path, cm, options = {}) => {
   checkModules(cm);
   const { StateField, StateEffect, Annotation, Transaction } = cm.state;
   const remote = Annotation.define();
   const source = options.source ?? Symbol('codemirror');
-  const failed = failureReporter(storage, id, path);
+  const failed = failureReporter(storage, sid, path);
   let view = null;
   let report = null;
   let text = null;
@@ -196,7 +196,7 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
       throw new ArgumentError('attach(): the view’s state has not the extension');
     }
     view = target;
-    text = createTextBinding(storage, id, path, adapter, { ...options, source });
+    text = createTextBinding(storage, sid, path, adapter, { ...options, source });
     for (const start of started) start();
     return text;
   };
@@ -249,7 +249,7 @@ const createCodeMirror = (storage, id, path, cm, options = {}) => {
       follow = followCursors({
         presence,
         storage,
-        id,
+        sid,
         path,
         key: field,
         binding: () => text,

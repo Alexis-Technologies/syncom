@@ -25,8 +25,9 @@ Hand the adapter the driver's collection. Change streams need a replica set (a s
 
 ### See what the adapter stores
 
-Each document is the record's fields plus three of the adapter's: `_rev` counts its writes and is what a push matches
-on, `_updated` is the time of its last write in milliseconds and orders the pull, and `_deleted` marks a deletion.
+Each document is the record's fields under the record's sid as its `_id`, plus three fields of the adapter's: `_rev`
+counts its writes and is what a push matches on, `_updated` is the time of its last write in milliseconds and orders
+the pull, and `_deleted` marks a deletion.
 
 <<< @/examples/replication-mongodb.mjs#use
 
@@ -57,8 +58,8 @@ document back and the connector sets the record to the collection's version, unl
 | `lookback` | `0` | How far before its checkpoint each pull starts, in ms: [writes stamped late](#pull-writes-stamped-late) |
 | `now` | `Date.now` | The clock that stamps `_updated` on this node's pushes |
 
-The adapter also answers `revisionOf(id)`, the `_rev` it last saw for a document. The pull's checkpoint is
-`{ at, id }`: the documents stamped after `at`, or stamped at `at` with a greater `_id`, so a batch written within one
+The adapter also answers `revisionOf(sid)`, the `_rev` it last saw for a record's document. The pull's checkpoint is
+`{ at, sid }`: the documents stamped after `at`, or stamped at `at` with a greater `_id`, so a batch written within one
 millisecond is never skipped at a page's edge. A checkpoint of any other shape is no checkpoint: the pull starts from
 the beginning. Every change of the stream is a `RESYNC`, and the stream erring or
 closing is an `END`: the connector opens it again after a backoff.
@@ -78,7 +79,7 @@ to the largest drift you expect between writers plus a margin;
 
 ## Limitations
 
-- **`_updated` comes from the writers' clocks.** The pull reads past a checkpoint `{ at, id }`, so a write that lands
+- **`_updated` comes from the writers' clocks.** The pull reads past a checkpoint `{ at, sid }`, so a write that lands
   after a client pulled with a stamp below `at`, or at `at` with a smaller `_id`, is not pulled by that client unless
   [`lookback`](#pull-writes-stamped-late) covers how far behind it was. A writer whose clock runs behind does that,
   and so do two writers stamping the same millisecond. Keep the writers' clocks in sync and stamp as late as you

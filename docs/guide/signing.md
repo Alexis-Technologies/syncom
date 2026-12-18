@@ -20,7 +20,7 @@ Signing is the `signing` plugin, which `@alexify/syncom/all` registers; with the
 
 With the plugin, the node id is the raw public key in base64url, 43 characters. The key pair is made at the
 first open and kept next to the data (`keys/sign-public.pem` and `keys/sign-private.pem`). Without the
-plugin the node id is a UUID (or what your `getId` option mints), its ops go out unsigned, and it checks
+plugin the node id is a UUID (or what your `getSid` option mints), its ops go out unsigned, and it checks
 nothing it receives. A directory that was first opened without the plugin is rekeyed once when the plugin
 arrives, with an `identity.rekeyed` warning.
 
@@ -37,7 +37,7 @@ the page, `syncom.ops.rejected` in [telemetry](./telemetry)) and reported once p
 with `code: 'ALX_ERR_BAD_SIGNATURE'`. A host also emits `refused` on its sync manager, naming the peer that pushed
 it.
 
-The signature covers the op's header (its origin, sequence number, stamp, type, record id, scope, actor and
+The signature covers the op's header (its origin, sequence number, stamp, type, the record's sid, scope, actor and
 the fingerprint of the op before it) and a digest of its payload salted with a random nonce. Keeping the
 payload apart from the header is what lets a [purge](./purge) erase the payload and the nonce from every log
 while the header still verifies.

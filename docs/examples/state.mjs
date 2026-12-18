@@ -39,10 +39,10 @@ stopAgain();
 assert.deepEqual(themes, ['dark']);
 
 // #region record
-console.log(settings.id); // 'state.settings': a record like any other
+console.log(settings.sid); // 'state.settings': a record like any other
 console.log(await board.get('state.settings')); // { theme: 'dark', opened: 1 }
 // #endregion record
-assert.equal(settings.id, 'state.settings');
+assert.equal(settings.sid, 'state.settings');
 assert.equal((await board.get('state.settings')).theme, 'dark');
 
 // #region local

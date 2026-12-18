@@ -16,16 +16,16 @@ running example; the members and the events are in the [API reference](./api#con
 | --- | --- | --- |
 | `name` | (required) | The checkpoint's key in the `connector` key-value namespace: letters, digits, `_`, `.`, `-` (up to 101 characters, not starting with `.`) |
 | `collection` | (required) | The collection replicated |
-| `pull.handler(checkpoint, batchSize)` | | Answers `{ documents: [{ id, data, deleted }], checkpoint }`, with `reread` where it [looks back](#looking-back) |
+| `pull.handler(checkpoint, batchSize)` | | Answers `{ documents: [{ sid, data, deleted }], checkpoint }`, with `reread` where it [looks back](#looking-back) |
 | `pull.stream(emit, { checkpoint })` | | Calls `emit({ documents })`, `emit('RESYNC')` or `emit('END')`; returns what stops it |
-| `push.handler(rows)` | | Takes `[{ id, data, deleted, assumed }]`; answers conflicts `[{ id, data, deleted }]` and rows refused by name `[{ id, error }]` |
+| `push.handler(rows)` | | Takes `[{ sid, data, deleted, assumed }]`; answers conflicts `[{ sid, data, deleted }]` and rows refused by name `[{ sid, error }]` |
 | `live` | `true` | Follow the backend after the first pull: its stream, or a pull every `retryTime` |
 | `retryTime` | `5000` | The first wait after a failure (doubled per failure in a row), and the pull interval without a stream, in ms |
 | `maxRetryTime` | `60000` | The longest wait between retries, in ms; at least `retryTime` |
 | `safetyTime` | `60000` | With a stream, a pull from the checkpoint this often anyway, in ms; `0` for none |
 | `batchSize` | `100` | Documents per pull, rows per push |
-| `modifier` | | `{ pull(data, id), push(data, id) }` |
-| `resolve` | | `({ id, local, remote, deleted })` → the data to keep, `null` to delete, anything else for the backend's state |
+| `modifier` | | `{ pull(data, sid), push(data, sid) }` |
+| `resolve` | | `({ sid, local, remote, deleted })` → the data to keep, `null` to delete, anything else for the backend's state |
 | `autoStart` | `true` | Start at once |
 
 At least one of `pull` and `push` is required; a connector with one side only replicates in that direction. Every
@@ -46,10 +46,10 @@ conflict), not with the record alone:
 - **Another state over a record with nothing pending** is the backend's newer state and lands, unless the record
   already reads that way.
 
-A document that is no document (no valid record id, no object as `data` without `deleted: true`) is logged as
+A document that is no document (no valid record sid, no object as `data` without `deleted: true`) is logged as
 `connector.document.malformed` and skipped. A document that cannot land is a `refused` event
-`{ direction: 'pull', id, reason, cause }` and the rest of the page lands, the checkpoint moving past it. The reasons:
-`collection` (the id belongs to a record of another collection, a tombstone included), `sealed` (an encrypted
+`{ direction: 'pull', sid, reason, cause }` and the rest of the page lands, the checkpoint moving past it. The reasons:
+`collection` (the sid belongs to a record of another collection, a tombstone included), `sealed` (an encrypted
 record), `value` (what `modifier.pull` returned is not JSON, or the document itself without a modifier; a `BigInt`,
 which has no JSON text to remember the backend's state by, even with one), `modifier` (`modifier.pull` threw or
 returned no object), or the code of the write the engine refused (a validator's `ALX_ERR_VALIDATION_FAILED`, a field's
@@ -57,14 +57,14 @@ returned no object), or the code of the write the engine refused (a validator's 
 `ALX_ERR_REPLICATION_FAILED`, the checkpoint unmoved, tried again.
 
 A document refused for what it holds (every reason but `collection` and `sealed`) is not learned: the backend's
-state as known stays what this node last landed, and its id is kept (`refused` in the checkpoint). A later edit of
+state as known stays what this node last landed, and its sid is kept (`refused` in the checkpoint). A later edit of
 the record is pushed with that state assumed and meets the backend's version as a conflict. When a document of such
 a record is pulled, an edit of it counts as one not yet pushed even where nothing else remembers it (a parked row, a
 restart): another state over it is a conflict, never a silent landing. `reSync()` first asks the backend about every
-such id through the push handler: a record still as last landed is probed (`assumed: undefined`, nothing written) and
+such sid through the push handler: a record still as last landed is probed (`assumed: undefined`, nothing written) and
 the answer is judged as a pulled document, landed or refused again; a record edited since is pushed with the state
 known assumed. A connector without a push handler cannot ask, and lands the document when a pull brings it again. A
-state learned later (a landing, a push the backend took, its echo) clears the id.
+state learned later (a landing, a push the backend took, its echo) clears the sid.
 
 Pulled writes carry `source: 'connector:<name>'` on their `transaction` event and `actor: 'connector:<name>'` on their
 ops; a resolution's ops carry `actor: 'connector:<name>:resolve'`, and a resolution landed after a push carries
@@ -83,7 +83,7 @@ A re-read document is passed over, before `modifier.pull` runs and without readi
 
 - **it holds the state known** (by the text in memory or the checkpoint's digest; the text is then kept in memory,
   so the next reading compares texts). Nothing lands, even over a record that reads otherwise.
-- **it is a deletion and nothing is known of its id.** A record gone on both sides leaves no digest, and an old
+- **it is a deletion and nothing is known of its sid.** A record gone on both sides leaves no digest, and an old
   tombstone read again says nothing about a record made here since: it never deletes that record and is never a
   conflict with it.
 - **it is refused as it was reported before**: the same document, or, where it was refused before it had a text
@@ -114,7 +114,7 @@ from the beginning, where the connector passes over what it already knows. The a
 `lookback` is a number of milliseconds, `0` (none) by default; anything but a non-negative number is a `TypeError`.
 With it a pull run starts at the checkpoint's stamp minus `lookback`. The checkpoint stays the newest position
 pulled through: a document at or behind it moves nothing. A full page answers the checkpoint with `from`, the
-position the next page reads on after (`{ at, id, from: { at, id } }` for Supabase and MongoDB, the same fields as
+position the next page reads on after (`{ at, sid, from: { at, sid } }` for Supabase and MongoDB, the same fields as
 the position for the others), so every full page moves the checkpoint and a window wider than a page is read
 through; a run cut short goes on from `from`; the page that comes short carries none, and the next run looks back
 again. The adapter remembers nothing of what it handed over: every run reads the window, and a run after a restart
@@ -131,13 +131,13 @@ record never goes. A change that arrives while its row is in flight is pushed ag
 The handler's answer is read row by row:
 
 - **Not in the answer**: written. Its state is what the next push assumes.
-- **`{ id, error }`**: refused by name. The row is [parked](#parked-rows) (`refused` with `direction: 'push'` and
+- **`{ sid, error }`**: refused by name. The row is [parked](#parked-rows) (`refused` with `direction: 'push'` and
   `reason` the error's `code`, or `backend` without one) until a change to the record or `reSync()`.
-- **`{ id, data }` or `{ id, deleted: true }`**: a conflict. The record is set to the backend's state, or to what
-  `resolve` returns, in one transaction; the `conflict` events follow once it has landed. The id stays pending: equal
+- **`{ sid, data }` or `{ sid, deleted: true }`**: a conflict. The record is set to the backend's state, or to what
+  `resolve` returns, in one transaction; the `conflict` events follow once it has landed. The sid stays pending: equal
   to the backend's state it says nothing more, different it goes again with that state assumed. A resolution the
   engine refuses is a `refused` event with `direction: 'push'`; the record stands, the backend's state is not
-  learned (its id kept as a refused pull's is) and the row is parked: a change to the record or `reSync()` pushes it
+  learned (its sid kept as a refused pull's is) and the row is parked: a change to the record or `reSync()` pushes it
   again with the state known assumed, which meets the same conflict.
 - **Neither a document nor an error**: parked with the reason `answer`.
 
@@ -159,7 +159,7 @@ A parked row is an edit the backend did not take and the connector no longer pus
 a row answered with neither a document nor an error (`answer`), a record `modifier.push` throws on (`modifier`), a
 conflict whose `remote` cannot be read (`value`, `modifier`), a backend contradicting itself (`conflict`), or a
 conflict whose resolution the engine refused (the engine's code). It is reported once, as its `refused` event. `stats().parked` counts the rows set aside, and `parked`
-lists them as `{ id, reason }`, the reason being the event's (its first 64 characters).
+lists them as `{ sid, reason }`, the reason being the event's (its first 64 characters).
 
 The parked rows are kept with the [checkpoint](#the-checkpoint), because nothing else remembers one: its change is
 behind `pushed` in the log. A connector started again under the same `name` restores them still parked: it pushes
@@ -175,7 +175,7 @@ none of them by itself, counts and lists them, and tries each again as before th
 A parked row whose record was deleted or purged meanwhile goes as a deletion. A deletion made while no connector
 ran is in the log and the restart pushes it; so is a purge, where the backend is known to hold a state of the record,
 and a purge of a record the backend never took anything of waits for `reSync()`. A
-parked id that has since become an encrypted record or a record of another collection is forgotten. Where the log
+parked sid that has since become an encrypted record or a record of another collection is forgotten. Where the log
 cannot resume from `pushed`, every live record of the collection is checked against the backend once, a parked one
 with the rest. Because `pushed` never passes a change still waiting to go, a restart can push a parked row once more
 where an older change, or another row of the same transaction, was still pending when the checkpoint was saved (at
@@ -203,7 +203,7 @@ needs:
 through; it never passes a change still waiting to go, so a restart pushes every pending change again (at least once,
 never lost). `known` names the backend's state per record: 22 characters of the SHA-256 (base64url) of the canonical
 JSON of the backend's shape, `null` where the backend holds nothing, no entry for a record gone on both sides. That is
-about 50 bytes a record. `refused` lists the ids whose backend state the database refused to land, which `reSync()`
+about 50 bytes a record. `refused` lists the sids whose backend state the database refused to land, which `reSync()`
 asks about again. `parked` names the [parked rows](#parked-rows), each with its reason (at most 64 characters). The
 text is saved coalesced (one write in flight, the next 200 ms later while pages keep
 landing) and at once at the end of a pull run, after a push, after a page of the stream and on `cancel()`. A crash

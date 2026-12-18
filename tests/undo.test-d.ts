@@ -4,7 +4,7 @@ import { createUndo, UndoManager } from '../src/undo/undo.js';
 import type { UndoStep } from '../src/undo/undo.js';
 
 declare const storage: Database;
-const undo = createUndo(storage, { mergeInterval: 300, limit: 50, exclude: (op) => op.id === 'x', actor: 'ada' });
+const undo = createUndo(storage, { mergeInterval: 300, limit: 50, exclude: (op) => op.sid === 'x', actor: 'ada' });
 expectType<UndoManager>(undo);
 expectType<boolean>(undo.canUndo);
 expectType<{ undo: number; redo: number }>(undo.size);
@@ -19,7 +19,7 @@ undo.on('pop', ({ direction, applied, step }) => {
 });
 const scoped = createUndo(storage, {
   trackedSources: ['editor'],
-  records: (id) => id.startsWith('doc'),
+  records: (sid) => sid.startsWith('doc'),
   paths: ['body'],
   onPush: ({ step }) => {
     step.meta.selection = [0, 1];

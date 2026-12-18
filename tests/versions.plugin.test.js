@@ -1,7 +1,7 @@
 'use strict';
 
 // Versions as a block: without `@alexify/syncom/versions` the storage has
-// no past to read — get(id, { at }), history(), diff(), restore() and the
+// no past to read — get(sid, { at }), history(), diff(), restore() and the
 // tags throw ALX_ERR_PLUGIN_MISSING, stats().tags is null, a directory that holds
 // tags is refused — while applyPatches() and compact(), the present's, are
 // the core's; with it the lean core reads the past as /all does.
@@ -24,7 +24,7 @@ describe('versions as a plugin', () => {
       assert.ok(error.message.startsWith(`${what} needs the versions plugin`), error.message);
       return true;
     };
-    await assert.rejects(() => storage.get(id, { at: 1 }), refused('get(id, { at })'));
+    await assert.rejects(() => storage.get(id, { at: 1 }), refused('get(sid, { at })'));
     await assert.rejects(() => storage.history(id), refused('history()'));
     await assert.rejects(() => storage.diff(id, 1), refused('diff()'));
     await assert.rejects(() => storage.restore(id, 1), refused('restore()'));

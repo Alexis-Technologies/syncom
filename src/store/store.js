@@ -100,7 +100,7 @@ const isLocal = (source) => source?.local === true && typeof source.observe === 
 const isState = (source) => source?.state === true && typeof source.observe === 'function';
 const isPresence = (source) => typeof source?.states === 'function' && typeof source.encode === 'function';
 const isRecord = (source) =>
-  typeof source?.id === 'string' && typeof source.data === 'function' && typeof source.on === 'function';
+  typeof source?.sid === 'string' && typeof source.data === 'function' && typeof source.on === 'function';
 const isStorage = (source) => typeof source?.observe === 'function' && typeof source.get === 'function';
 
 const fromCursor = (cursor, options) =>
@@ -140,18 +140,18 @@ const fromRecord = (record, options) =>
 
 // A record as `get()` reads it — the lens and the read hooks applied — read
 // again after every turn that changed it; the newest read wins.
-const fromGet = (storage, id, { path = null, ...options } = {}) => {
+const fromGet = (storage, sid, { path = null, ...options } = {}) => {
   if (path !== null && typeof path !== 'string') throw new ArgumentError('toStore() takes a path as a string');
   return createStore((set, fail) => {
     let reads = 0;
     const read = () => {
       const mine = ++reads;
-      storage.get(id).then((data) => {
+      storage.get(sid).then((data) => {
         if (mine !== reads) return;
         return void set(at(data, path));
       }, fail);
     };
-    const stop = storage.observe(id, path, read);
+    const stop = storage.observe(sid, path, read);
     read();
     return stop;
   }, options);
@@ -159,7 +159,7 @@ const fromGet = (storage, id, { path = null, ...options } = {}) => {
 
 /**
  * A store over `source`: a cursor (its rows), a live Record (its data), a
- * presence (its states), or a storage and a record id (the record as
+ * presence (its states), or a storage and a record sid (the record as
  * `get()` reads it, or the field at `options.path`).
  */
 const toStore = (source, ...args) => {
@@ -170,7 +170,7 @@ const toStore = (source, ...args) => {
   if (isRecord(source)) return fromRecord(source, args[0]);
   if (isStorage(source) && typeof args[0] === 'string') return fromGet(source, args[0], args[1]);
   throw new ArgumentError(
-    'toStore() takes a cursor, a Record, a presence, a local store and a key, a state, or a storage and a record id',
+    'toStore() takes a cursor, a Record, a presence, a local store and a key, a state, or a storage and a record sid',
   );
 };
 

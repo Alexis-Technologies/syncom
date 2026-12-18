@@ -48,13 +48,13 @@ await assert.rejects(
 );
 
 // #region pipeline
-const { id } = await db.Task.insert({ title: 'Count the votes', done: false });
+const { sid } = await db.Task.insert({ title: 'Count the votes', done: false });
 const pending = [];
-for (let i = 0; i < 100; i++) pending.push(db.inc(id, 'votes', 1)); // not awaited one by one
+for (let i = 0; i < 100; i++) pending.push(db.inc(sid, 'votes', 1)); // not awaited one by one
 await Promise.all(pending); // every write has landed, in the order it was made
-console.log((await db.Task.get(id)).votes); // 100
+console.log((await db.Task.get(sid)).votes); // 100
 // #endregion pipeline
-assert.equal((await db.Task.get(id)).votes, 100);
+assert.equal((await db.Task.get(sid)).votes, 100);
 
 // #region defer
 const notes = await createDatabase({ path: 'notes', defer: 100 }); // 16 ms by default
@@ -158,7 +158,7 @@ await server.close();
 
 // #region measure
 const before = db.stats();
-await db.Task.update(id, { done: true });
+await db.Task.update(sid, { done: true });
 await db.flush();
 const after = db.stats();
 console.log(after.commits); // { fast, queued, coalesced }: how local writes were made

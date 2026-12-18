@@ -241,10 +241,10 @@ export interface SyncUnit {
   changes: SyncProcedure;
   /** The challenge hello handed a peer, signed under its key. */
   prove: SyncProcedure;
-  /** An attachment's bytes by digest (`syncom/blob { digest, id, name }`), as `allow.blob` serves them. */
+  /** An attachment's bytes by digest (`syncom/blob { digest, sid, name }`), as `allow.blob` serves them. */
   blob: SyncProcedure;
   /**
-   * The bytes of an attachment whose register the peer pushed — `{ digest, id, name }` with `stream` and `size` (a
+   * The bytes of an attachment whose register the peer pushed — `{ digest, sid, name }` with `stream` and `size` (a
    * stream of the transport's the peer announced, read in pieces) or `base64` (where the link carries no stream) —
    * taken where a live record in its scopes names the digest under that name; without bytes a probe answering
    * `{ digest, have, stream }`: whether the host holds them, and whether this connection carries a stream.
@@ -405,7 +405,7 @@ export interface SyncManager {
   /** Resolves once every enabled node has been in sync at least once since it was dialed — what a client waits for before it reads. */
   awaitInitialReplication(options?: { signal?: AbortSignal | null }): Promise<void>;
   /** Resolves once the newest op this node made for the record is acknowledged by every enabled node it goes to; at once when it made none. */
-  awaitDocumentPushed(id: string, options?: { signal?: AbortSignal | null }): Promise<void>;
+  awaitDocumentPushed(sid: string, options?: { signal?: AbortSignal | null }): Promise<void>;
   /**
    * Hosting side: takes `scopes` back from the peer `node` on every unit of this manager — its live feeds end, it
    * is told at once (`syncom/revoke`), its grant is narrower from here on and its next hello says so (`revoked`).
@@ -421,7 +421,7 @@ export interface SyncManager {
    * now: `busy` on the error counts the peers that said to wait (429, 503) — `ALX_ERR_BLOB_TOO_LARGE` past what the
    * store takes, `ALX_ERR_BLOBS_UNSUPPORTED` on a node whose engine keeps no blobs.
    */
-  fetchBlob(digest: string, named?: { id: string; name: string }): Promise<{ size: number; via: string }>;
+  fetchBlob(digest: string, named?: { sid: string; name: string }): Promise<{ size: number; via: string }>;
   /**
    * A URL to a blob for a reader, asked of the connected peers (`syncom/blob` with `link: true`): the first host
    * that answers URLs (`unit({ direct })`) signs one, good for `expires` seconds — its own default where none is
@@ -432,7 +432,7 @@ export interface SyncManager {
    */
   blobLink(
     digest: string,
-    options?: { id?: string; name?: string; expires?: number },
+    options?: { sid?: string; name?: string; expires?: number },
   ): Promise<{ url: string; expires: number | null; public: boolean; size: number; type: string; via: string }>;
   /**
    * The transfers of a blob's bytes under way, to and from the peers this node dials: each as the `transfer` event
@@ -443,7 +443,7 @@ export interface SyncManager {
    * The bytes of a blob asked of the connected peers by digest, whole (64 MiB at most), checked and kept in this
    * node's blobs store where it has one; `ALX_ERR_BLOB_NOT_FOUND` where none holds them.
    */
-  fetchBytes(digest: string, named?: { id: string; name: string }): Promise<Uint8Array>;
+  fetchBytes(digest: string, named?: { sid: string; name: string }): Promise<Uint8Array>;
   /** The shared log as this hub stands to it (`sync.sharedLog`), or null without one. */
   shared(): SharedStats | null;
   /**
@@ -463,7 +463,7 @@ export interface BlobTransfer {
   url: string;
   digest: string;
   /** The record and the attachment the transfer was named by, or null where a fetch named none. */
-  id: string | null;
+  sid: string | null;
   attachment: string | null;
   /** How the bytes go: over the link, or straight to or from a URL the host signed (`sync.direct`). */
   via: 'link' | 'direct';

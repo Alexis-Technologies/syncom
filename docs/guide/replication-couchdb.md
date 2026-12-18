@@ -59,7 +59,7 @@ adapter reads the document back and the connector sets the record to CouchDB's v
 | `headers` | `{}` | Sent with every request |
 | `longpoll` | `60000` | How long one long poll waits for a change, in ms; a poll the server never answers is given up 10 s after that |
 
-The adapter also answers `revisionOf(id)`, the `_rev` it last saw for a document. The connector's own options
+The adapter also answers `revisionOf(sid)`, the `_rev` it last saw for a record's document. The connector's own options
 (`batchSize`, `retryTime`, `resolve`, `modifier`, `live`) work as on the [Connectors](./connectors) page; with
 `live: false` the long poll is not started.
 
@@ -70,8 +70,9 @@ The adapter also answers `revisionOf(id)`, the `_rev` it last saw for a document
   losers stay in CouchDB.
 - **No attachments.** CouchDB attachments are not replicated, and a document's `_attachments` stubs would arrive as an
   ordinary field. Keep attachments out of a replicated database, or drop the field in `modifier.pull`.
-- **Ids starting with `_` are CouchDB's.** A record whose id starts with an underscore is refused by CouchDB; the
-  connector parks that row and reports it as `refused` with the reason `bad_request`, and the rest goes on.
+- **Sids starting with `_` are CouchDB's.** A record's sid is its document's `_id`, so one that starts with an
+  underscore is refused by CouchDB; the connector parks that row and reports it as `refused` with the reason
+  `bad_request`, and the rest goes on.
 - **Revisions are remembered in memory.** After a restart the adapter learns them again with its first pull; a push
   before that is a probe or a create, and CouchDB answers a create over an existing document as a conflict.
 - **This is not CouchDB's replication protocol.** A CouchDB or PouchDB peer cannot replicate with a syncom node

@@ -21,7 +21,7 @@ same way.
 
 The collection has two record types. What a write takes is the schema's input, so `done`, which has a
 default, is optional in `insert()`. What a read returns is the schema's output, where `done` is always a
-boolean. A query row is the record with its `id`.
+boolean. A query row is the record with its `sid`.
 
 Mistakes in field names and value types are compile errors. A dotted path is a string the types cannot
 follow, so it is let through:
@@ -49,12 +49,12 @@ Schema tells them apart.
 
 | Member | Type |
 | --- | --- |
-| `get(id)` | `Promise<R \| null>` |
+| `get(sid)` | `Promise<R \| null>` |
 | `insert(data)`, `upsert(data)`, `insertIfAbsent(data)` | `data: I`; resolves to `SyncomDocument<R>` |
-| `set(id, data)` | `data: I` |
-| `update(id, delta)` | `delta: Partial<I>`, any field by path (`'profile/city'`), or the update operators |
-| `select(query)`, `count(query)` | `MangoQuery<R>`: the record's fields, `id`, or any dotted path; rows are `QueryRow<R>` (`R & { id }`) |
-| `document(id)` | `SyncomDocument<R>`: the document's methods plus one property per field of `R` |
+| `set(sid, data)` | `data: I` |
+| `update(sid, delta)` | `delta: Partial<I>`, any field by path (`'profile/city'`), or the update operators |
+| `select(query)`, `count(query)` | `MangoQuery<R>`: the record's fields, `sid`, or any dotted path; rows are `QueryRow<R>` (`R & { sid }`) |
+| `document(sid)` | `SyncomDocument<R>`: the document's methods plus one property per field of `R` |
 | `bulkInsert(rows)` | `rows: I[]`; resolves to `{ success, error }` |
 
 A cursor's `projection()` keeps the row type: a projected row holds only the fields you named, whatever

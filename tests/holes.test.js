@@ -73,7 +73,7 @@ describe('a sparse array from the caller', () => {
     const db = await open(t, { schema: { entities: { Task: {} } } });
     await db.Task.insert({ f: 'a', g: 1 });
     const rows = await db.Task.select({}).projection(sparse('f', HOLE)).fetch();
-    assert.deepEqual(Object.keys(rows[0]).sort(), ['f', 'id']);
+    assert.deepEqual(Object.keys(rows[0]).sort(), ['f', 'sid']);
   });
 
   it('should key a hole of a query apart from an undefined it was handed', () => {

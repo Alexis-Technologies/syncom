@@ -16,10 +16,10 @@ const { ArgumentError } = require('./argument-errors.js');
 // delegate hands back as a rejection.
 
 /** Adds `value` to counter field `key` — the commutative alternative to update(). */
-const inc = (core, id, key, value = 1, options) => {
+const inc = (core, sid, key, value = 1, options) => {
   fieldName('inc', key);
   if (!Number.isFinite(value)) throw new ArgumentError('inc() takes a finite number');
-  return core.write('inc', id, { key, value }, { actor: options?.actor });
+  return core.write('inc', sid, { key, value }, { actor: options?.actor });
 };
 
 /**
@@ -29,19 +29,19 @@ const inc = (core, id, key, value = 1, options) => {
  * deleted record is ALX_ERR_NOT_FOUND, as for every field op (delete wins: only a
  * whole-record write brings one back — src/commit.js prepareOp).
  */
-const add = (core, id, key, elements, options) =>
-  core.write('add', id, { key, value: setElements('add', key, elements) }, { actor: options?.actor });
+const add = (core, sid, key, elements, options) =>
+  core.write('add', sid, { key, value: setElements('add', key, elements) }, { actor: options?.actor });
 
 /** Removes from set field `key` the `elements` this node has seen added; one it never saw is left alone. */
-const remove = (core, id, key, elements, options) =>
-  core.write('remove', id, { key, value: setElements('remove', key, elements) }, { actor: options?.actor });
+const remove = (core, sid, key, elements, options) =>
+  core.write('remove', sid, { key, value: setElements('remove', key, elements) }, { actor: options?.actor });
 
 /**
- * Removes fields of record `id` — one name or an array of them — of any
+ * Removes fields of record `sid` — one name or an array of them — of any
  * kind: a register's tombstone that an older concurrent `set` loses to and
  * a newer one brings back. Fields the record does not hold are no op.
  */
-const unset = (core, id, fields, options) =>
-  core.write('unset', id, { value: fieldNames('unset', fields) }, { actor: options?.actor });
+const unset = (core, sid, fields, options) =>
+  core.write('unset', sid, { value: fieldNames('unset', fields) }, { actor: options?.actor });
 
 module.exports = { inc, add, remove, unset };

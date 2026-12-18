@@ -30,8 +30,8 @@ Listen for the nodes that arrive, change and leave:
 
 <<< @/examples/presence.mjs#listen
 
-Then set this node's state. It is any JSON object: here a name, a color, the task Ada has open and her
-caret in its notes:
+Then set this node's state. It is any JSON object: here a name, a color, the sid of the task Ada has open
+(the string that names the record) and her caret in its notes:
 
 <<< @/examples/presence.mjs#set
 
@@ -40,13 +40,13 @@ The phone hears of it and reads it by node id:
 <<< @/examples/presence.mjs#read
 
 `get(node)` reads one state, `states()` all of them as a `Map` (this node's included), and `nodes()` the
-ids that have one.
+node ids that have one.
 
 ## Keep a caret on the right character
 
 A caret stored as a number goes wrong as soon as someone types before it. Store a
-[cursor](./text) instead: `db.cursor(id, field, index)` returns a token that stays attached to the same
-place in a text or a list, and `db.position(id, field, token)` reads where that place is now:
+[cursor](./text) instead: `db.cursor(sid, field, index)` returns a token that stays attached to the same
+place in a text or a list, and `db.position(sid, field, token)` reads where that place is now:
 
 <<< @/examples/presence.mjs#caret-moves
 

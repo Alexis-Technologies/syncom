@@ -21,7 +21,7 @@ const nothing = {
   outOfScope: 0,
   equivocations: 0,
 };
-const unsignedOp = (origin, seq, id, data) => ({ origin, seq, ts: Date.now() + seq, type: 'write', id, data });
+const unsignedOp = (origin, seq, sid, data) => ({ origin, seq, ts: Date.now() + seq, type: 'write', sid, data });
 const SIGNATURE = /^[A-Za-z0-9_-]{86}$/;
 
 const runSignatureTests = (assert, createStorage) => {
@@ -62,7 +62,7 @@ const runSignatureTests = (assert, createStorage) => {
     // One error event per page: the first refused op and the count.
     assert.strictEqual(errors.length, 1);
     assert.deepStrictEqual(
-      [errors[0].code, errors[0].count, errors[0].op.id, errors[0].op.data.tampered],
+      [errors[0].code, errors[0].count, errors[0].op.sid, errors[0].op.data.tampered],
       ['ALX_ERR_BAD_SIGNATURE', 3, 'r2', true],
     );
     assert.match(errors[0].message, /does not verify against its origin \(3 in this page\)/);

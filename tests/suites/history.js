@@ -1,7 +1,7 @@
 'use strict';
 
 // The past out of the log, against whichever half the caller builds:
-// history() lists what the node applied, get(id, { at }) folds it back by
+// history() lists what the node applied, get(sid, { at }) folds it back by
 // event id, stamp or vector, and both say when the log cannot vouch for it.
 
 const { it } = require('node:test');
@@ -113,7 +113,7 @@ const runHistoryTests = (assert, createStorage) => {
     await assert.rejects(() => storage.get(id, { at: `other.${versions[0].seq}` }), {
       name: 'SyncomError',
       code: 'ALX_ERR_HISTORY_GONE',
-      id,
+      sid: id,
       reason: 'epoch',
     });
     // Through a collection, with the lens.
@@ -125,9 +125,9 @@ const runHistoryTests = (assert, createStorage) => {
       },
     });
     const post = await typed.Post.insert({ name: 'x' });
-    await typed.Post.update(post.id, { name: 'y' });
-    const first = (await typed.history(post.id)).versions.at(-1);
-    assert.deepStrictEqual(await typed.Post.get(post.id, { at: first.eventId }), { name: 'x', $type: 'Post' });
+    await typed.Post.update(post.sid, { name: 'y' });
+    const first = (await typed.history(post.sid)).versions.at(-1);
+    assert.deepStrictEqual(await typed.Post.get(post.sid, { at: first.eventId }), { name: 'x', $type: 'Post' });
     assert.strictEqual(await typed.Post.get('nope', { at: first.eventId }), null);
   });
 
@@ -180,7 +180,7 @@ const runHistoryTests = (assert, createStorage) => {
   it('should make no version of a skipped op, and one of a held op once the node runs its version', async (t2) => {
     // Skipped by a hook: logged, relayed, never a version here.
     const skipping = await createMesh(t2, ['C', 'D'], [['D', 'C']], createStorage, {
-      nodes: { D: { hooks: { beforeApply: ({ op }) => op.id !== 'skip-me' } } },
+      nodes: { D: { hooks: { beforeApply: ({ op }) => op.sid !== 'skip-me' } } },
     });
     const c = skipping.get('C');
     const d = skipping.get('D');
@@ -203,11 +203,15 @@ const runHistoryTests = (assert, createStorage) => {
     const b = mesh.get('B');
     await waitUntil(() => b.sync.peers()[0]?.subscribed);
     const post = await a.Post.insert({ n: 1 });
-    await a.Post.update(post.id, { n: 2 });
+    await a.Post.update(post.sid, { n: 2 });
     await settle([a, b]);
-    assert.strictEqual(await b.get(post.id), null, 'held, not applied');
-    assert.deepStrictEqual(await b.history(post.id), { versions: [], complete: true, exact: true }, 'held: no version');
-    assert.strictEqual(await b.get(post.id, { at: b.log.lastEventId }), null);
+    assert.strictEqual(await b.get(post.sid), null, 'held, not applied');
+    assert.deepStrictEqual(
+      await b.history(post.sid),
+      { versions: [], complete: true, exact: true },
+      'held: no version',
+    );
+    assert.strictEqual(await b.get(post.sid, { at: b.log.lastEventId }), null);
     assert.strictEqual(b.vector[a.nodeId], 2, 'the vector moved past both');
     const heldIds = b.log.held().map((entry) => b.log.formatId(entry.seq));
     // B upgrades: the held ops are applied and become versions at their
@@ -215,7 +219,7 @@ const runHistoryTests = (assert, createStorage) => {
     await b.close();
     const upgraded = await createStorage(t2, 'B', { schema: v2 });
     assert.deepStrictEqual(upgraded.schemaInfo.held, { replayed: 1 }, 'one record, replayed from both held ops');
-    const { versions, exact } = await upgraded.history(post.id);
+    const { versions, exact } = await upgraded.history(post.sid);
     assert.strictEqual(exact, true);
     assert.deepStrictEqual(
       versions.map((v) => [v.eventId, v.type, v.data]),
@@ -224,7 +228,7 @@ const runHistoryTests = (assert, createStorage) => {
         [heldIds[0], 'write', { n: 1, $type: 'Post' }],
       ],
     );
-    assert.deepStrictEqual(await upgraded.get(post.id, { at: heldIds[0] }), { n: 1, $type: 'Post' });
+    assert.deepStrictEqual(await upgraded.get(post.sid, { at: heldIds[0] }), { n: 1, $type: 'Post' });
   });
 
   it('should keep the past exact after compaction from a reset above what was dropped, gone before it', async (t2) => {
@@ -241,7 +245,7 @@ const runHistoryTests = (assert, createStorage) => {
     await assert.rejects(() => storage.get(id, { at: first }), {
       name: 'SyncomError',
       code: 'ALX_ERR_HISTORY_GONE',
-      id,
+      sid: id,
       reason: 'compacted',
     });
     await assert.rejects(() => storage.get(id, { at: storage.log.lastEventId }), { code: 'ALX_ERR_HISTORY_GONE' });
@@ -293,7 +297,9 @@ const runHistoryTests = (assert, createStorage) => {
     // A peer's whole-record write stamped below the newest increment lands
     // after both: it resets the record but keeps the counter slot, whose sum
     // the first increment went into.
-    await storage.applyRemote([{ origin: 'peer', seq: 1, ts: newest - 1, type: 'write', id, data: { n: 'peer' } }]);
+    await storage.applyRemote([
+      { origin: 'peer', seq: 1, ts: newest - 1, type: 'write', sid: id, data: { n: 'peer' } },
+    ]);
     await storage.update(id, { n: 1 });
     await storage.update(id, { n: 2 });
     assert.strictEqual(storage.log.floor, 3, 'the first increment is compacted away, the second retained');
@@ -335,7 +341,7 @@ const runHistoryTests = (assert, createStorage) => {
     assert.strictEqual(exact, true, 'nothing dropped on B');
     assert.deepStrictEqual(versions[0].data, { n: 0, hits: 8 });
     // By stamp, B cannot tell what of the joined state was written before: refused.
-    await assert.rejects(() => b.get(id, { at: before }), { code: 'ALX_ERR_HISTORY_GONE', id, reason: 'merge' });
+    await assert.rejects(() => b.get(id, { at: before }), { code: 'ALX_ERR_HISTORY_GONE', sid: id, reason: 'merge' });
     // By event id or vector, the merge is one op like any other.
     assert.deepStrictEqual(await b.get(id, { at: versions[0].eventId }), { n: 0, hits: 8 });
     assert.deepStrictEqual(await b.get(id, { at: { vector: b.vector } }), { n: 0, hits: 8 });
@@ -365,14 +371,14 @@ const runHistoryTests = (assert, createStorage) => {
         ['set', null, [], true],
         ['write', null, [], true],
       ],
-      'every entry of the id is scrubbed, the purge itself included',
+      'every entry of the sid is scrubbed, the purge itself included',
     );
     assert.ok(!JSON.stringify(versions).includes('SSN'), 'no payload survives');
     assert.strictEqual(await storage.get(id, { at: purgeId }), null);
     assert.strictEqual(await storage.get(id, { at: { vector: storage.vector } }), null);
     await assert.rejects(() => storage.get(id, { at: first }), {
       code: 'ALX_ERR_HISTORY_GONE',
-      id,
+      sid: id,
       reason: 'scrubbed',
     });
     await assert.rejects(() => storage.get(id, { at: second }), { code: 'ALX_ERR_HISTORY_GONE', reason: 'scrubbed' });
@@ -402,9 +408,9 @@ const runHistoryTests = (assert, createStorage) => {
     assert.deepStrictEqual(await storage.get(id, { at: versions[1].eventId }), { secret: '***', n: 1 });
     assert.deepStrictEqual(await storage.get(id, { at: { vector: storage.vector } }), { secret: '***', n: 2 });
     assert.deepStrictEqual(seen, [
-      { id, history: true },
-      { id, at: versions[1].eventId },
-      { id, at: { vector: storage.vector } },
+      { sid: id, history: true },
+      { sid: id, at: versions[1].eventId },
+      { sid: id, at: { vector: storage.vector } },
     ]);
   });
 

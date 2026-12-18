@@ -105,7 +105,7 @@ export interface SharedEvents {
 
 /** A Document that follows the instance: re-read once after a failover (`update` with the data, delta null). */
 export interface SharedDocument<R = RecordData> {
-  readonly id: string;
+  readonly sid: string;
   /** The record as the current instance reads it; rejects with what the bind threw where it failed. */
   data(): Promise<R | null>;
   /** The current instance's Document behind this one (null until the first is read). */
@@ -134,29 +134,29 @@ export interface ServedProcedure {
 
 /** A recorded transaction's api on a follower — and what the leader's transaction has too: the writers, no `insert`. */
 export interface SharedTransaction {
-  get<R = RecordData>(id: string): Promise<R | null>;
-  has(id: string): Promise<boolean>;
-  set(id: string, data: RecordData, options?: Record<string, unknown>): Promise<void>;
-  update(id: string, delta: RecordData, options?: Record<string, unknown>): Promise<void>;
-  swap(id: string, data: RecordData, options?: Record<string, unknown>): Promise<void>;
-  unset(id: string, fields: string[], options?: Record<string, unknown>): Promise<void>;
-  delete(id: string, options?: Record<string, unknown>): Promise<void>;
-  purge(id: string, options?: Record<string, unknown>): Promise<void>;
-  inc(id: string, field: string, by?: number, options?: Record<string, unknown>): Promise<void>;
-  add(id: string, field: string, elements: unknown, options?: Record<string, unknown>): Promise<void>;
-  remove(id: string, field: string, elements: unknown, options?: Record<string, unknown>): Promise<void>;
+  get<R = RecordData>(sid: string): Promise<R | null>;
+  has(sid: string): Promise<boolean>;
+  set(sid: string, data: RecordData, options?: Record<string, unknown>): Promise<void>;
+  update(sid: string, delta: RecordData, options?: Record<string, unknown>): Promise<void>;
+  swap(sid: string, data: RecordData, options?: Record<string, unknown>): Promise<void>;
+  unset(sid: string, fields: string[], options?: Record<string, unknown>): Promise<void>;
+  delete(sid: string, options?: Record<string, unknown>): Promise<void>;
+  purge(sid: string, options?: Record<string, unknown>): Promise<void>;
+  inc(sid: string, field: string, by?: number, options?: Record<string, unknown>): Promise<void>;
+  add(sid: string, field: string, elements: unknown, options?: Record<string, unknown>): Promise<void>;
+  remove(sid: string, field: string, elements: unknown, options?: Record<string, unknown>): Promise<void>;
   [writer: string]: (...args: any[]) => Promise<unknown>;
 }
 
-/** A bulk write's verdicts as a SharedCollection answers them on either role: the ids written, the rows refused with their errors made again. */
+/** A bulk write's verdicts as a SharedCollection answers them on either role: the sids written, the rows refused with their errors made again. */
 export interface SharedBulkResult<T = unknown> {
   success: string[];
-  error: Array<{ index: number; id: string | null; data: T; error: Error & { code?: string } }>;
+  error: Array<{ index: number; sid: string | null; data: T; error: Error & { code?: string } }>;
 }
 
 /**
  * A collection of the shared database: the readers the current instance's collection's, the writers the leader's —
- * `insert`, `upsert` and `insertIfAbsent` answer the id on either role, a bulk its verdicts; `modify()` and
+ * `insert`, `upsert` and `insertIfAbsent` answer the sid on either role, a bulk its verdicts; `modify()` and
  * `remove()` are `ALX_ERR_NOT_LEADER` on a follower.
  */
 export interface SharedCollection<R = RecordData, I = R> {
@@ -166,20 +166,20 @@ export interface SharedCollection<R = RecordData, I = R> {
   get: Collection<R, I>['get'];
   select: Collection<R, I>['select'];
   count: Collection<R, I>['count'];
-  findByIds: Collection<R, I>['findByIds'];
+  findBySids: Collection<R, I>['findBySids'];
   distinct: Collection<R, I>['distinct'];
   countBy: Collection<R, I>['countBy'];
   document: Collection<R, I>['document'];
   insert(data: I, options?: Record<string, unknown>): Promise<string>;
   upsert(data: I, options?: Record<string, unknown>): Promise<string>;
   insertIfAbsent(data: I, options?: Record<string, unknown>): Promise<string>;
-  set(id: string, data: I, options?: Record<string, unknown>): Promise<void>;
-  update(id: string, delta: Partial<R> | Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
-  unset(id: string, fields: string[], options?: Record<string, unknown>): Promise<void>;
-  delete(id: string, options?: Record<string, unknown>): Promise<void>;
+  set(sid: string, data: I, options?: Record<string, unknown>): Promise<void>;
+  update(sid: string, delta: Partial<R> | Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
+  unset(sid: string, fields: string[], options?: Record<string, unknown>): Promise<void>;
+  delete(sid: string, options?: Record<string, unknown>): Promise<void>;
   bulkInsert(rows: I[], options?: Record<string, unknown>): Promise<SharedBulkResult<I>>;
   bulkUpsert(rows: I[], options?: Record<string, unknown>): Promise<SharedBulkResult<I>>;
-  bulkRemove(ids: string[], options?: Record<string, unknown>): Promise<SharedBulkResult<string>>;
+  bulkRemove(sids: string[], options?: Record<string, unknown>): Promise<SharedBulkResult<string>>;
   modify: Collection<R, I>['modify'];
   remove: Collection<R, I>['remove'];
 }
@@ -190,10 +190,14 @@ export interface SharedCollection<R = RecordData, I = R> {
  * the leader, `url` the leader's.
  */
 export interface SharedAttachments {
-  put(id: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
-  get(id: string, name: string, options?: { fetch?: boolean; signal?: AbortSignal | null }): Promise<Attachment | null>;
+  put(sid: string, name: string, bytes: AttachmentSource, options?: AttachmentPutOptions): Promise<AttachmentEntry>;
+  get(
+    sid: string,
+    name: string,
+    options?: { fetch?: boolean; signal?: AbortSignal | null },
+  ): Promise<Attachment | null>;
   stream(
-    id: string,
+    sid: string,
     name: string,
     options?: { fetch?: boolean; start?: number; end?: number; signal?: AbortSignal | null },
   ): Promise<AttachmentReading | null>;
@@ -204,20 +208,20 @@ export interface SharedAttachments {
    * follower it is `ALX_ERR_INVALID_ARGUMENT`, never dropped on the way.
    */
   url(
-    id: string,
+    sid: string,
     name: string,
     options?: { expires?: number; isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
   ): Promise<AttachmentLink | null>;
-  has(id: string, name: string): Promise<boolean>;
-  list(id: string): Promise<Array<AttachmentEntry & { name: string }>>;
+  has(sid: string, name: string): Promise<boolean>;
+  list(sid: string): Promise<Array<AttachmentEntry & { name: string }>>;
   /** The mark that makes an attachment public, and its taking back: writes, the leader's. `isPublic` as for `url`. */
   publish(
-    id: string,
+    sid: string,
     name: string,
     options?: { isPublic?: ((query: AttachmentPublicQuery) => boolean) | null },
   ): Promise<AttachmentEntry | null>;
-  unpublish(id: string, name: string): Promise<AttachmentEntry | null>;
-  remove(id: string, name: string): Promise<void>;
+  unpublish(sid: string, name: string): Promise<AttachmentEntry | null>;
+  remove(sid: string, name: string): Promise<void>;
   /** The leader's sweep over the shared store, with the plugin's options (`isPublic` among them); `ALX_ERR_READ_ONLY` on a follower. */
   sweep: AttachmentStore['sweep'];
 }
@@ -252,8 +256,8 @@ export interface Shared {
   onLeader(listener: SharedEvents['leader']): () => void;
   /** A live thing over the current instance, made again over the next; answers what stops it for good. */
   live(make: (db: Database) => (() => void) | void | Promise<(() => void) | void>): () => void;
-  document<R = RecordData>(id: string): SharedDocument<R>;
-  /** The collection named: readers the current instance's, writers the leader's (an id answered, a bulk's verdicts). */
+  document<R = RecordData>(sid: string): SharedDocument<R>;
+  /** The collection named: readers the current instance's, writers the leader's (a sid answered, a bulk's verdicts). */
   collection<R = RecordData, I = R>(name: string): SharedCollection<R, I>;
   /** The attachments (`ALX_ERR_PLUGIN_MISSING` without the plugin): `put` from either role, `get` fetching through the leader. */
   readonly attachments: SharedAttachments;

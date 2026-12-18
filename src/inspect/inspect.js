@@ -2,18 +2,18 @@
 
 // Devtools — the `@alexify/syncom/inspect` subpath: what a record is made
 // of, and a copy of anything with the names and words taken out.
-// `inspect(storage, id)` reads the record raw — the data in the op model's
+// `inspect(storage, sid)` reads the record raw — the data in the op model's
 // terms, every field with its kind, what its metadata holds for it (a
 // register's stamp, a counter's sums per stream, a set's slots, a block's
 // runs and marks by count), whether it is reachable in the composed
 // reading — and the log's entries of it, by seq. `anonymize(value)` hands
-// back the same shape with every string replaced by a stable hash — ids,
+// back the same shape with every string replaced by a stable hash — sids,
 // origins, actors, text — so a dump, a page or an op can leave the machine
 // for a bug report without its words. No requires beyond the shapes, the
 // composition, the symbols and the hash: nothing of the engine.
 
 const { compose, decompose } = require('../compose.js');
-const { asJson, isRecordId, invalidId, isPlainObject, own } = require('../shape.js');
+const { asJson, isRecordSid, invalidSid, isPlainObject, own } = require('../shape.js');
 const { SOURCE, PLUGINS } = require('../symbols.js');
 const { sha256Now } = require('../crypto/sha256.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -73,7 +73,7 @@ const isStorage = (value) =>
   Boolean(value) && typeof value.nodeId === 'string' && value.log !== undefined && value[SOURCE] !== undefined;
 
 /**
- * What record `id` is made of, raw: `present`, `encrypted`, `alive`, the
+ * What record `sid` is made of, raw: `present`, `encrypted`, `alive`, the
  * `data` in the op model's terms (every path a field) and the composed
  * `reading`, the reset stamps (`base`, `deleted`, `purged`), the schema
  * version `v`, every field with its `kind`, what the metadata holds for it
@@ -81,11 +81,11 @@ const isStorage = (value) =>
  * the record this node retains, by seq. Reads nothing through the lens or
  * the hooks; nothing is written.
  */
-const inspect = async (storage, id) => {
+const inspect = async (storage, sid) => {
   if (!isStorage(storage)) throw new ArgumentError('inspect() takes a storage');
-  if (!isRecordId(id)) throw invalidId(id);
+  if (!isRecordSid(sid)) throw invalidSid(sid);
   const { log } = storage;
-  const logged = log.entriesOf(id);
+  const logged = log.entriesOf(sid);
   const entries = [];
   for (let i = 0; i < logged.length; i++) {
     const entry = logged[i];
@@ -106,9 +106,9 @@ const inspect = async (storage, id) => {
       scrubbed: entry.scrubbed === true,
     });
   }
-  const entry = await storage[SOURCE].entry(id);
+  const entry = await storage[SOURCE].entry(sid);
   const out = {
-    id,
+    sid,
     present: entry !== null,
     encrypted: false,
     alive: false,
@@ -147,7 +147,7 @@ const inspect = async (storage, id) => {
   return out;
 };
 
-// A string's stand-in: stable for one salt, so the same id or word reads
+// A string's stand-in: stable for one salt, so the same sid or word reads
 // the same everywhere in the copy — the first 64 bits of the SHA-256 of the
 // salt and the text, so the stand-ins of a large dump do not collide. A short
 // word is found again by whoever holds the salt and guesses it, and by no one

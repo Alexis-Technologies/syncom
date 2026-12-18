@@ -42,8 +42,8 @@ src/mcp/mcp.js            @alexify/syncom/mcp — createTools(db, { collections,
   plain rows by default (SEC-7).
 - **Changes are the log's, filtered by the catalog, a page at a time.** `changes` without `since` answers the
   `eventId` to start from (`db.log.lastEventId`); with one, the records of the collection the log touched since —
-  read `LOG_PAGE` entries at a time through `db.log.read` (never `since()` whole: 5 001 ids in one answer once), an id
-  once, `deleted` from the catalog's row (the `[SOURCE]` seam's `row(id).type`, as the pipeline decides membership) —
+  read `LOG_PAGE` entries at a time through `db.log.read` (never `since()` whole: 5 001 sids in one answer once), a sid
+  once, `deleted` from the catalog's row (the `[SOURCE]` seam's `row(sid).type`, as the pipeline decides membership) —
   at most `limit` of them, with the `eventId` to continue from (the position of the last entry answered while `more`,
   the log's end otherwise); `changes: null` where the log cannot resume there (another epoch, a position compacted
   away): the agent lists the collection again. `wait_changes` listens to the collection's `change` event BEFORE

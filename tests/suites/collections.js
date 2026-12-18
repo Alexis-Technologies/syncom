@@ -83,15 +83,15 @@ const runCollectionTests = (assert, createStorage) => {
     // Inside one transaction a key follows the record's newest op: taken by
     // the first row, refused to the second, free again once the first moved on.
     await db.transact(async (tx) => {
-      await tx.insert({ $type: 'Post', id: 'b1', slug: 'fresh' });
-      const refused = await tx.insert({ $type: 'Post', id: 'b2', slug: 'fresh' }).then(
+      await tx.insert({ $type: 'Post', sid: 'b1', slug: 'fresh' });
+      const refused = await tx.insert({ $type: 'Post', sid: 'b2', slug: 'fresh' }).then(
         () => null,
         (error) => error,
       );
       assert.strictEqual(refused.code, 'ALX_ERR_VALIDATION_FAILED');
       assert.strictEqual(refused.issues[0].conflict, 'b1');
       await tx.update('b1', { slug: 'moved' });
-      await tx.insert({ $type: 'Post', id: 'b3', slug: 'fresh' });
+      await tx.insert({ $type: 'Post', sid: 'b3', slug: 'fresh' });
     });
     assert.strictEqual((await db.Post.get('b1')).slug, 'moved');
     assert.strictEqual((await db.Post.get('b3')).slug, 'fresh');
@@ -103,13 +103,13 @@ const runCollectionTests = (assert, createStorage) => {
     const db = await createStorage(t2, 'A', { fsi, schema });
     const turns = [];
     db.on('transaction', (event) => turns.push(event));
-    await db.Post.insert({ id: 'p1', slug: 'a' });
-    const rows = [{ slug: 'c' }, { slug: 'a' }, { id: 'p1', slug: 'z' }, 5, { slug: 7 }, { id: 'p2', slug: 'd' }];
+    await db.Post.insert({ sid: 'p1', slug: 'a' });
+    const rows = [{ slug: 'c' }, { slug: 'a' }, { sid: 'p1', slug: 'z' }, 5, { slug: 7 }, { sid: 'p2', slug: 'd' }];
     const inserted = await db.Post.bulkInsert(rows);
     assert.strictEqual(inserted.success.length, 2);
     assert.strictEqual(inserted.success[1], 'p2');
     assert.deepStrictEqual(
-      inserted.error.map(({ index, id, error }) => [index, id, error.code ?? error.name]),
+      inserted.error.map(({ index, sid, error }) => [index, sid, error.code ?? error.name]),
       [
         [1, null, 'ALX_ERR_VALIDATION_FAILED'],
         [2, 'p1', 'ALX_ERR_EXISTS'],
@@ -123,9 +123,9 @@ const runCollectionTests = (assert, createStorage) => {
     assert.strictEqual(turns[1].ops.length, 2);
     assert.deepStrictEqual(await db.Post.get('p1'), { slug: 'a', $type: 'Post' });
     assert.strictEqual(await db.Post.count(), 3);
-    const upserted = await db.Post.bulkUpsert([{ id: 'p2', slug: 'dd', n: 1 }, { slug: 'nope' }]);
+    const upserted = await db.Post.bulkUpsert([{ sid: 'p2', slug: 'dd', n: 1 }, { slug: 'nope' }]);
     assert.deepStrictEqual(upserted.success, ['p2']);
-    assert.strictEqual(upserted.error[0].error.code, 'ALX_ERR_INVALID_ID');
+    assert.strictEqual(upserted.error[0].error.code, 'ALX_ERR_INVALID_SID');
     assert.deepStrictEqual(await db.Post.get('p2'), { slug: 'dd', n: 1, $type: 'Post' });
     const other = await db.insert({ $type: 'Other' });
     const removed = await db.Post.bulkRemove(['p2', 'nope', other, 'p1']);
@@ -157,57 +157,57 @@ const runCollectionTests = (assert, createStorage) => {
   it('should name a record by its data: insert() takes the id field as the id, EXISTS for a live one, upsert() and insertIfAbsent() write by it', async (t2) => {
     const db = await createStorage(t2, 'A', {
       fsi: memory(),
-      schema: { entities: { Post: {}, Note: { idField: 'noteId' } } },
+      schema: { entities: { Post: {}, Note: { sidField: 'noteId' } } },
     });
-    const post = await db.Post.insert({ id: 'p1', title: 'a' });
-    assert.strictEqual(post.id, 'p1');
-    assert.deepStrictEqual(await db.get('p1'), { title: 'a', $type: 'Post' }, 'the id field leaves the data');
-    assert.strictEqual(await code(db.Post.insert({ id: 'p1', title: 'b' })), 'ALX_ERR_EXISTS');
-    assert.strictEqual(await code(db.insert({ $type: 'Post', id: 'p1' })), 'ALX_ERR_EXISTS');
-    assert.strictEqual(await code(db.transact((tx) => tx.insert({ $type: 'Post', id: 'p1' }))), 'ALX_ERR_EXISTS');
-    assert.strictEqual(await code(db.Post.insert({ id: 'bad id' })), 'ALX_ERR_INVALID_ID');
-    // Under the entity's own id field; a bare `id` is a field then.
-    const note = await db.Note.insert({ noteId: 'n1', id: 'kept' });
-    assert.strictEqual(note.id, 'n1');
-    assert.deepStrictEqual(await db.Note.get('n1'), { id: 'kept', $type: 'Note' });
+    const post = await db.Post.insert({ sid: 'p1', title: 'a' });
+    assert.strictEqual(post.sid, 'p1');
+    assert.deepStrictEqual(await db.get('p1'), { title: 'a', $type: 'Post' }, 'the sid field leaves the data');
+    assert.strictEqual(await code(db.Post.insert({ sid: 'p1', title: 'b' })), 'ALX_ERR_EXISTS');
+    assert.strictEqual(await code(db.insert({ $type: 'Post', sid: 'p1' })), 'ALX_ERR_EXISTS');
+    assert.strictEqual(await code(db.transact((tx) => tx.insert({ $type: 'Post', sid: 'p1' }))), 'ALX_ERR_EXISTS');
+    assert.strictEqual(await code(db.Post.insert({ sid: 'bad id' })), 'ALX_ERR_INVALID_SID');
+    // Under the entity's own sid field; a bare `sid` is a field then.
+    const note = await db.Note.insert({ noteId: 'n1', sid: 'kept' });
+    assert.strictEqual(note.sid, 'n1');
+    assert.deepStrictEqual(await db.Note.get('n1'), { sid: 'kept', $type: 'Note' });
     // Without one: minted, as before.
     const minted = await db.Post.insert({ title: 'c' });
-    assert.notStrictEqual(minted.id, 'p1');
-    // upsert() writes whole by the named id, new or not; insertIfAbsent() leaves a live one as it is.
-    const up = await db.Post.upsert({ id: 'p1', title: 'b', n: 1 });
+    assert.notStrictEqual(minted.sid, 'p1');
+    // upsert() writes whole by the named sid, new or not; insertIfAbsent() leaves a live one as it is.
+    const up = await db.Post.upsert({ sid: 'p1', title: 'b', n: 1 });
     assert.strictEqual(up.title, 'b');
     assert.deepStrictEqual(await db.Post.get('p1'), { title: 'b', n: 1, $type: 'Post' });
-    await db.Post.upsert({ id: 'p9', title: 'new' });
+    await db.Post.upsert({ sid: 'p9', title: 'new' });
     assert.deepStrictEqual(await db.Post.get('p9'), { title: 'new', $type: 'Post' });
-    assert.strictEqual(await code(db.Post.upsert({ title: 'no id' })), 'ALX_ERR_INVALID_ID');
-    const kept = await db.Post.insertIfAbsent({ id: 'p1', title: 'z' });
+    assert.strictEqual(await code(db.Post.upsert({ title: 'no sid' })), 'ALX_ERR_INVALID_SID');
+    const kept = await db.Post.insertIfAbsent({ sid: 'p1', title: 'z' });
     assert.strictEqual(kept.title, 'b');
-    const made = await db.Post.insertIfAbsent({ id: 'p10', title: 'z' });
+    const made = await db.Post.insertIfAbsent({ sid: 'p10', title: 'z' });
     assert.strictEqual(made.title, 'z');
     // A deleted record is not there: insert() and insertIfAbsent() write it again.
     await db.Post.delete('p9');
-    await db.Post.insert({ id: 'p9', title: 'again' });
+    await db.Post.insert({ sid: 'p9', title: 'again' });
     assert.deepStrictEqual(await db.Post.get('p9'), { title: 'again', $type: 'Post' });
     assert.strictEqual(await code(db.Note.insertIfAbsent({ noteId: 'n1' })), null);
   });
 
   it('should derive a composite id from the declared fields once, and refuse a value outside the id class as INVALID_ID', async (t2) => {
     const schema = {
-      entities: { Line: { id: { fields: ['orgId', 'n'], separator: '-' } }, Cell: { id: { fields: ['x', 'y'] } } },
+      entities: { Line: { sid: { fields: ['orgId', 'n'], separator: '-' } }, Cell: { sid: { fields: ['x', 'y'] } } },
     };
     const db = await createStorage(t2, 'A', { fsi: memory(), schema });
     const line = await db.Line.insert({ orgId: 'o1', n: 3, text: 'x' });
-    assert.strictEqual(line.id, 'o1-3');
+    assert.strictEqual(line.sid, 'o1-3');
     assert.deepStrictEqual(
       await db.Line.get('o1-3'),
       { orgId: 'o1', n: 3, text: 'x', $type: 'Line' },
       'the fields stay',
     );
-    assert.strictEqual((await db.Cell.insert({ x: 1, y: 2 })).id, '1.2', "'.' unless given");
+    assert.strictEqual((await db.Cell.insert({ x: 1, y: 2 })).sid, '1.2', "'.' unless given");
     assert.strictEqual(await code(db.Line.insert({ orgId: 'o1', n: 3 })), 'ALX_ERR_EXISTS');
-    assert.strictEqual(await code(db.Line.insert({ orgId: 'o1' })), 'ALX_ERR_INVALID_ID', 'a field missing');
-    assert.strictEqual(await code(db.Line.insert({ orgId: 'o 1', n: 1 })), 'ALX_ERR_INVALID_ID', 'outside the class');
-    assert.strictEqual(await code(db.insert({ $type: 'Line', orgId: 'o/1', n: 1 })), 'ALX_ERR_INVALID_ID');
+    assert.strictEqual(await code(db.Line.insert({ orgId: 'o1' })), 'ALX_ERR_INVALID_SID', 'a field missing');
+    assert.strictEqual(await code(db.Line.insert({ orgId: 'o 1', n: 1 })), 'ALX_ERR_INVALID_SID', 'outside the class');
+    assert.strictEqual(await code(db.insert({ $type: 'Line', orgId: 'o/1', n: 1 })), 'ALX_ERR_INVALID_SID');
     // upsert, insertIfAbsent and the bulk writes derive it the same way.
     await db.Line.upsert({ orgId: 'o1', n: 3, text: 'y' });
     assert.strictEqual((await db.Line.get('o1-3')).text, 'y');
@@ -216,16 +216,16 @@ const runCollectionTests = (assert, createStorage) => {
     assert.deepStrictEqual(bulk.success, ['o2-1']);
     assert.deepStrictEqual(
       bulk.error.map(({ error }) => error.code),
-      ['ALX_ERR_INVALID_ID', 'ALX_ERR_EXISTS'],
+      ['ALX_ERR_INVALID_SID', 'ALX_ERR_EXISTS'],
     );
     // The definition is checked: a separator outside the class, no fields.
-    await assert.rejects(db.addCollections({ Bad: { id: { fields: ['a'], separator: '|' } } }), INVALID_ARGUMENT);
-    await assert.rejects(db.addCollections({ Bad: { id: { fields: [] } } }), INVALID_ARGUMENT);
+    await assert.rejects(db.addCollections({ Bad: { sid: { fields: ['a'], separator: '|' } } }), INVALID_ARGUMENT);
+    await assert.rejects(db.addCollections({ Bad: { sid: { fields: [] } } }), INVALID_ARGUMENT);
   });
 
   it('should run fn over the record inside the queue in modify(fn) and write the difference: two in parallel compose, a counter field is FIELD_KIND, null deletes', async (t2) => {
     const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: {} } } });
-    const id = (await db.Post.insert({ n: 1, tags: ['a'], old: true, nested: { a: 1 } })).id;
+    const id = (await db.Post.insert({ n: 1, tags: ['a'], old: true, nested: { a: 1 } })).sid;
     await db.inc(id, 'hits', 1);
     const changes = [];
     db.on('change', (op) => changes.push(op.type));
@@ -272,7 +272,7 @@ const runCollectionTests = (assert, createStorage) => {
 
   it('should apply an update operator by the kind of its field and refuse the rest, as one transaction; ifMatch writes only where the record matches', async (t2) => {
     const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: {} } } });
-    const id = (await db.Post.insert({ n: 1, tags: ['a'], arr: [1, 2], title: 't' })).id;
+    const id = (await db.Post.insert({ n: 1, tags: ['a'], arr: [1, 2], title: 't' })).sid;
     await db.add(id, 'set', ['x']);
     await db.push(id, 'list', [1, 2, 3]);
     await db.push(id, 'body', 'ab');
@@ -352,7 +352,7 @@ const runCollectionTests = (assert, createStorage) => {
   it("should run a cursor's update(), modify() and delete() as one transaction over the matches, each matched again inside the queue", async (t2) => {
     const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: { index: ['org'] } } } });
     const ids = [];
-    for (let i = 0; i < 10; i++) ids.push((await db.Post.insert({ org: i % 2 ? 'a' : 'b', n: i })).id);
+    for (let i = 0; i < 10; i++) ids.push((await db.Post.insert({ org: i % 2 ? 'a' : 'b', n: i })).sid);
     const turns = [];
     db.on('transaction', (event) => turns.push(event.ops.length));
     const updated = await db.Post.select({ org: 'a' }).update({ $inc: { hits: 1 }, $set: { seen: true } });
@@ -387,7 +387,7 @@ const runCollectionTests = (assert, createStorage) => {
     const hook = db.on('transaction', () => {});
     void hook;
     await db.transact(async (tx) => {
-      await tx.delete(first.id);
+      await tx.delete(first.sid);
     });
     skipped = await cursor.update({ late: true });
     assert.deepStrictEqual(skipped, { matched: 4, written: 4 });
@@ -395,7 +395,7 @@ const runCollectionTests = (assert, createStorage) => {
     // moved it — is skipped too: the predicate runs again inside the queue, over the record as it reads there.
     const [second] = await db.Post.select({ org: 'a' }).order('n').limit(1).fetch();
     const held = db.transact(async (tx) => {
-      await tx.update(second.id, { org: 'moved' });
+      await tx.update(second.sid, { org: 'moved' });
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     const rechecked = await db.Post.select({ org: 'a' }).update({ late: 2 });
@@ -412,37 +412,37 @@ const runCollectionTests = (assert, createStorage) => {
   });
 
   it('should refuse a composite id value that holds the separator or is of another kind, and keep its fields immutable', async (t2) => {
-    const schema = { entities: { Cell: { id: { fields: ['x', 'y'] } } } };
+    const schema = { entities: { Cell: { sid: { fields: ['x', 'y'] } } } };
     const db = await createStorage(t2, 'A', { fsi: memory(), schema });
     const codeOf = (promise) =>
       promise.then(
         () => null,
         (error) => error.code,
       );
-    // `a.b` + `c` and `a` + `b.c` would be one id: a value that holds the separator is refused.
-    assert.strictEqual(await codeOf(db.Cell.insert({ x: 'a.b', y: 'c' })), 'ALX_ERR_INVALID_ID');
-    assert.strictEqual(await codeOf(db.Cell.insert({ x: 'a', y: 'b.c' })), 'ALX_ERR_INVALID_ID');
-    assert.strictEqual(await codeOf(db.Cell.upsert({ x: 'a.b', y: 'c' })), 'ALX_ERR_INVALID_ID');
-    assert.strictEqual(await codeOf(db.insert({ $type: 'Cell', x: 'a', y: 'b.c' })), 'ALX_ERR_INVALID_ID');
-    assert.strictEqual(await codeOf(db.Cell.insert({ x: { nested: 1 }, y: 'c' })), 'ALX_ERR_INVALID_ID', 'an object');
+    // `a.b` + `c` and `a` + `b.c` would be one sid: a value that holds the separator is refused.
+    assert.strictEqual(await codeOf(db.Cell.insert({ x: 'a.b', y: 'c' })), 'ALX_ERR_INVALID_SID');
+    assert.strictEqual(await codeOf(db.Cell.insert({ x: 'a', y: 'b.c' })), 'ALX_ERR_INVALID_SID');
+    assert.strictEqual(await codeOf(db.Cell.upsert({ x: 'a.b', y: 'c' })), 'ALX_ERR_INVALID_SID');
+    assert.strictEqual(await codeOf(db.insert({ $type: 'Cell', x: 'a', y: 'b.c' })), 'ALX_ERR_INVALID_SID');
+    assert.strictEqual(await codeOf(db.Cell.insert({ x: { nested: 1 }, y: 'c' })), 'ALX_ERR_INVALID_SID', 'an object');
     assert.strictEqual(await codeOf(db.Cell.insert({ x: true, y: 'c' })), null, 'a boolean reads as text');
     const cell = await db.Cell.insert({ x: 'a', y: 1, v: 0 });
-    assert.strictEqual(cell.id, 'a.1');
-    // The fields the id is derived from never change: not by a set, an operator, a function or an unset.
-    assert.strictEqual(await codeOf(db.Cell.update(cell.id, { x: 'b' })), 'ALX_ERR_ID_IMMUTABLE');
-    assert.strictEqual(await codeOf(db.Cell.update(cell.id, { $set: { y: 2 } })), 'ALX_ERR_ID_IMMUTABLE');
-    assert.strictEqual(await codeOf(db.Cell.update(cell.id, { $rename: { x: 'z' } })), 'ALX_ERR_ID_IMMUTABLE');
-    assert.strictEqual(await codeOf(db.Cell.modify(cell.id, (doc) => void (doc.y = 3))), 'ALX_ERR_ID_IMMUTABLE');
-    assert.strictEqual(await codeOf(db.unset(cell.id, ['x'])), 'ALX_ERR_ID_IMMUTABLE');
-    assert.strictEqual(await codeOf(db.transact((tx) => tx.update(cell.id, { x: 'q' }))), 'ALX_ERR_ID_IMMUTABLE');
+    assert.strictEqual(cell.sid, 'a.1');
+    // The fields the sid is derived from never change: not by a set, an operator, a function or an unset.
+    assert.strictEqual(await codeOf(db.Cell.update(cell.sid, { x: 'b' })), 'ALX_ERR_SID_IMMUTABLE');
+    assert.strictEqual(await codeOf(db.Cell.update(cell.sid, { $set: { y: 2 } })), 'ALX_ERR_SID_IMMUTABLE');
+    assert.strictEqual(await codeOf(db.Cell.update(cell.sid, { $rename: { x: 'z' } })), 'ALX_ERR_SID_IMMUTABLE');
+    assert.strictEqual(await codeOf(db.Cell.modify(cell.sid, (doc) => void (doc.y = 3))), 'ALX_ERR_SID_IMMUTABLE');
+    assert.strictEqual(await codeOf(db.unset(cell.sid, ['x'])), 'ALX_ERR_SID_IMMUTABLE');
+    assert.strictEqual(await codeOf(db.transact((tx) => tx.update(cell.sid, { x: 'q' }))), 'ALX_ERR_SID_IMMUTABLE');
     // The same values, as text, pass; the other fields change freely.
-    await db.Cell.update(cell.id, { x: 'a', y: '1', v: 1 });
-    await db.Cell.update(cell.id, { $set: { v: 2 } });
-    assert.deepStrictEqual(await db.get(cell.id), { x: 'a', y: '1', v: 2, $type: 'Cell' });
-    // A live record under the named id is ALX_ERR_EXISTS whichever way it is written — an encrypted write too.
+    await db.Cell.update(cell.sid, { x: 'a', y: '1', v: 1 });
+    await db.Cell.update(cell.sid, { $set: { v: 2 } });
+    assert.deepStrictEqual(await db.get(cell.sid), { x: 'a', y: '1', v: 2, $type: 'Cell' });
+    // A live record under the named sid is ALX_ERR_EXISTS whichever way it is written — an encrypted write too.
     assert.strictEqual(await codeOf(db.Cell.insert({ x: 'a', y: 1 })), 'ALX_ERR_EXISTS');
     assert.strictEqual(await codeOf(db.Cell.insert({ x: 'a', y: 1 }, { encrypted: true })), 'ALX_ERR_EXISTS');
-    assert.deepStrictEqual(await db.get(cell.id), { x: 'a', y: '1', v: 2, $type: 'Cell' }, 'untouched');
+    assert.deepStrictEqual(await db.get(cell.sid), { x: 'a', y: '1', v: 2, $type: 'Cell' }, 'untouched');
   });
 
   it('should keep $type immutable through unset, $unset, $rename and modify', async (t2) => {
@@ -452,7 +452,7 @@ const runCollectionTests = (assert, createStorage) => {
         () => null,
         (error) => error.code,
       );
-    const id = (await db.Post.insert({ title: 'x' })).id;
+    const id = (await db.Post.insert({ title: 'x' })).sid;
     assert.strictEqual(await codeOf(db.unset(id, ['$type'])), 'ALX_ERR_TYPE_IMMUTABLE');
     assert.strictEqual(await codeOf(db.update(id, { $unset: ['$type'] })), 'ALX_ERR_TYPE_IMMUTABLE');
     assert.strictEqual(await codeOf(db.update(id, { $rename: { $type: 'kind' } })), 'ALX_ERR_TYPE_IMMUTABLE');
@@ -467,14 +467,14 @@ const runCollectionTests = (assert, createStorage) => {
 
   it('should never name another record by a data field named id: writes by query and ifMatch go by the record’s id', async (t2) => {
     const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: {} } } });
-    const p1 = (await db.Post.insert({ t: 'one' })).id;
-    const p2 = (await db.Post.insert({ t: 'two' })).id;
-    // A data field named `id` — a peer could set one on any record.
-    await db.update(p1, { id: p2 });
-    assert.deepStrictEqual(await db.get(p1), { t: 'one', id: p2, $type: 'Post' });
-    // In a row the record's id wins; the data field is under it.
-    assert.deepStrictEqual(await db.Post.select({ t: 'one' }).fetch(), [{ t: 'one', id: p1, $type: 'Post' }]);
-    assert.deepStrictEqual(await db.Post.select({ id: p2 }).fetch(), [{ t: 'two', id: p2, $type: 'Post' }]);
+    const p1 = (await db.Post.insert({ t: 'one' })).sid;
+    const p2 = (await db.Post.insert({ t: 'two' })).sid;
+    // A data field named `sid` — a peer could set one on any record.
+    await db.update(p1, { sid: p2 });
+    assert.deepStrictEqual(await db.get(p1), { t: 'one', sid: p2, $type: 'Post' });
+    // In a row the record's sid wins; the data field is under it.
+    assert.deepStrictEqual(await db.Post.select({ t: 'one' }).fetch(), [{ t: 'one', sid: p1, $type: 'Post' }]);
+    assert.deepStrictEqual(await db.Post.select({ sid: p2 }).fetch(), [{ t: 'two', sid: p2, $type: 'Post' }]);
     // A write by query goes to the record matched, never to the one its data names.
     assert.deepStrictEqual(await db.Post.select({ t: 'one' }).update({ seen: true }), { matched: 1, written: 1 });
     assert.deepStrictEqual(await db.get(p2), { t: 'two', $type: 'Post' }, 'p2 untouched');
@@ -482,10 +482,10 @@ const runCollectionTests = (assert, createStorage) => {
     assert.deepStrictEqual(await db.Post.select({ t: 'one' }).delete(), { matched: 1, written: 1 });
     assert.strictEqual(await db.get(p1), null);
     assert.deepStrictEqual(await db.get(p2), { t: 'two', $type: 'Post' });
-    // `ifMatch` reads the record's id too.
-    await db.update(p2, { id: 'other' });
-    assert.strictEqual(await db.update(p2, { t: 'three' }, { ifMatch: { id: p2 } }), true);
-    assert.strictEqual(await db.update(p2, { t: 'four' }, { ifMatch: { id: 'other' } }), false);
+    // `ifMatch` reads the record's sid too.
+    await db.update(p2, { sid: 'other' });
+    assert.strictEqual(await db.update(p2, { t: 'three' }, { ifMatch: { sid: p2 } }), true);
+    assert.strictEqual(await db.update(p2, { t: 'four' }, { ifMatch: { sid: 'other' } }), false);
     assert.strictEqual((await db.get(p2)).t, 'three');
   });
 
@@ -493,18 +493,18 @@ const runCollectionTests = (assert, createStorage) => {
     const schema = { entities: { Author: {}, Tag: {}, Post: { refs: { author: 'Author', tags: ['Tag'] } } } };
     const db = await createStorage(t2, 'A', { fsi: memory(), schema });
     const tag = await db.Tag.insert({ n: 't' });
-    // A Tag's id where an Author is declared: not an Author — null, from a Document and from a cursor.
-    const post = await db.Post.insert({ title: 'q', author: tag.id, tags: [tag.id] });
+    // A Tag's sid where an Author is declared: not an Author — null, from a Document and from a cursor.
+    const post = await db.Post.insert({ title: 'q', author: tag.sid, tags: [tag.sid] });
     assert.strictEqual(await post.populate('author'), null);
     assert.strictEqual(await post.author.document(), null);
     assert.strictEqual((await post.populate('tags'))[0].n, 't');
     const [row] = await db.Post.select({ title: 'q' }).populate(['author', 'tags']).fetch();
     assert.strictEqual(row.author, null);
-    assert.deepStrictEqual(row.tags, [{ n: 't', $type: 'Tag', id: tag.id }]);
-    // A reference field holding an object (no id yet): the Document holds a copy, never the record's own.
+    assert.deepStrictEqual(row.tags, [{ n: 't', $type: 'Tag', sid: tag.sid }]);
+    // A reference field holding an object (no sid yet): the Document holds a copy, never the record's own.
     const odd = await db.Post.insert({ title: 'r', author: { pending: true } });
     odd.author.pending = false;
-    assert.deepStrictEqual((await db.get(odd.id)).author, { pending: true }, 'the record is as written');
+    assert.deepStrictEqual((await db.get(odd.sid)).author, { pending: true }, 'the record is as written');
     assert.deepStrictEqual((await db.Post.select({ title: 'r' }).fetch())[0].author, { pending: true });
   });
 
@@ -528,7 +528,7 @@ const runCollectionTests = (assert, createStorage) => {
     assert.deepStrictEqual(changes.at(-1), { action: 'delete', data: { by: 'admin', why: 'spam' } });
     // The tombstone carries it, on both — and a snapshot page hands it on.
     const page = await b.snapshot({ limit: 10 });
-    const row = page.records.find((record) => record.id === id);
+    const row = page.records.find((record) => record.sid === id);
     assert.deepStrictEqual(row.data, { by: 'admin', why: 'spam' });
     assert.ok(row.meta.deleted !== null);
     // Delete wins: a field op on the deleted record is ALX_ERR_NOT_FOUND here, as update() is; a whole-record write
@@ -566,20 +566,20 @@ const runCollectionTests = (assert, createStorage) => {
     const t2tag = await db.Tag.insert({ n: 't2' });
     const post = await db.Post.insert({
       title: 'p',
-      author: author.id,
-      tags: [t1.id, t2tag.id, 'nope'],
-      plain: author.id,
+      author: author.sid,
+      tags: [t1.sid, t2tag.sid, 'nope'],
+      plain: author.sid,
     });
-    // Declared: a Reference, whatever it names; not declared: the string, a known id or not.
-    assert.strictEqual(post.author.id, author.id);
+    // Declared: a Reference, whatever it names; not declared: the string, a known sid or not.
+    assert.strictEqual(post.author.sid, author.sid);
     assert.strictEqual(typeof post.author.document, 'function');
     assert.strictEqual(post.tags.length, 3);
-    assert.strictEqual(post.tags[2].id, 'nope');
+    assert.strictEqual(post.tags[2].sid, 'nope');
     assert.strictEqual(typeof post.plain, 'string');
     assert.deepStrictEqual(
       JSON.parse(JSON.stringify(await post.data())).author,
-      author.id,
-      'a Reference is its id as JSON',
+      author.sid,
+      'a Reference is its sid as JSON',
     );
     assert.strictEqual((await post.populate('author')).name, 'ada');
     assert.deepStrictEqual(
@@ -590,35 +590,35 @@ const runCollectionTests = (assert, createStorage) => {
     assert.strictEqual(await post.tags[2].document(), null, 'never there');
     // A write through the Document keeps the field a Reference.
     const t3 = await db.Tag.insert({ n: 't3' });
-    await db.Post.update(post.id, { tags: [t3.id] });
-    assert.strictEqual(post.tags[0].id, t3.id);
+    await db.Post.update(post.sid, { tags: [t3.sid] });
+    assert.strictEqual(post.tags[0].sid, t3.sid);
     post.author = 'someone';
     assert.strictEqual(post.author, 'someone', 'staged as given');
     await post.save();
-    assert.strictEqual(post.author.id, 'someone');
+    assert.strictEqual(post.author.sid, 'someone');
     // The target gone: null, from the Reference and from populate().
-    await db.Author.delete(author.id);
-    const again = await db.Post.insert({ title: 'q', author: author.id, tags: [] });
+    await db.Author.delete(author.sid);
+    const again = await db.Post.insert({ title: 'q', author: author.sid, tags: [] });
     assert.strictEqual(await again.author.document(), null);
     assert.strictEqual(await again.populate('author'), null);
-    // A cursor populates a page in one read per field: the record under its id, null where gone.
+    // A cursor populates a page in one read per field: the record under its sid, null where gone.
     const rows = await db.Post.select({ title: 'p' }).populate(['tags', 'author']).fetch();
-    assert.deepStrictEqual(rows[0].tags, [{ id: t3.id, n: 't3', $type: 'Tag' }]);
+    assert.deepStrictEqual(rows[0].tags, [{ sid: t3.sid, n: 't3', $type: 'Tag' }]);
     assert.strictEqual(rows[0].author, null);
-    assert.strictEqual(rows[0].plain, author.id);
+    assert.strictEqual(rows[0].plain, author.sid);
     assert.throws(() => db.Post.select().populate(['plain']), INVALID_ARGUMENT);
     assert.throws(() => db.Post.select().populate([]), INVALID_ARGUMENT);
     // Derived from the schema's relations.
-    const memo = await db.Memo.insert({ author: t1.id, tags: [t1.id], title: 'm' });
-    assert.strictEqual(memo.author.id, t1.id);
-    assert.strictEqual(memo.tags[0].id, t1.id);
+    const memo = await db.Memo.insert({ author: t1.sid, tags: [t1.sid], title: 'm' });
+    assert.strictEqual(memo.author.sid, t1.sid);
+    assert.strictEqual(memo.tags[0].sid, t1.sid);
     assert.strictEqual(typeof memo.title, 'string');
     assert.deepStrictEqual((await db.Memo.select().populate(['tags']).one()).tags, [
-      { id: t1.id, n: 't1', $type: 'Tag' },
+      { sid: t1.sid, n: 't1', $type: 'Tag' },
     ]);
     // Defined after the open, the relation names a collection that is there.
     await db.addCollections({ Note: { schema: { fields: { post: 'Post' } }, validate: false } });
-    const note = await db.Note.insert({ post: post.id });
+    const note = await db.Note.insert({ post: post.sid });
     assert.strictEqual((await note.populate('post')).title, 'p');
   });
 
@@ -655,13 +655,13 @@ const runCollectionTests = (assert, createStorage) => {
     assert.strictEqual((await db.Post.latest()).title, 'yo');
     assert.strictEqual(Object.keys(db.Post).length, 0, 'a static is no field');
     // The same Document after a refresh keeps its methods; one of another collection has none.
-    await db.Post.update(post.id, { title: 'again' });
+    await db.Post.update(post.sid, { title: 'again' });
     assert.strictEqual(post.shout(), 'AGAIN');
     const other = await db.document(await db.insert({ title: 'x' }));
     assert.strictEqual(other.shout, undefined);
     // A name a Document or a Collection answers to already is refused where the definition is taken.
     await assert.rejects(db.addCollections({ Bad: { methods: { save() {} } } }), INVALID_ARGUMENT);
-    await assert.rejects(db.addCollections({ Bad: { methods: { id() {} } } }), INVALID_ARGUMENT);
+    await assert.rejects(db.addCollections({ Bad: { methods: { sid() {} } } }), INVALID_ARGUMENT);
     await assert.rejects(db.addCollections({ Bad: { statics: { on() {} } } }), INVALID_ARGUMENT);
     await assert.rejects(db.addCollections({ Bad: { methods: { x: 1 } } }), INVALID_ARGUMENT);
     await assert.rejects(
@@ -673,13 +673,13 @@ const runCollectionTests = (assert, createStorage) => {
   it('should let a collection hear each change of a record of its own once per landing, with the action the catalog decided', async (t2) => {
     const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: {}, Tag: {} } } });
     const seen = [];
-    db.Post.on('change', (event) => seen.push(['change', event.id, event.action]));
-    db.Post.on('insert', (event) => seen.push(['insert', event.id]));
-    db.Post.on('update', (event) => seen.push(['update', event.id]));
-    db.Post.on('remove', (event) => seen.push(['remove', event.id]));
+    db.Post.on('change', (event) => seen.push(['change', event.sid, event.action]));
+    db.Post.on('insert', (event) => seen.push(['insert', event.sid]));
+    db.Post.on('update', (event) => seen.push(['update', event.sid]));
+    db.Post.on('remove', (event) => seen.push(['remove', event.sid]));
     const tags = [];
     db.Tag.on('change', (event) => tags.push(event.action));
-    const id = (await db.Post.insert({ n: 1 })).id;
+    const id = (await db.Post.insert({ n: 1 })).sid;
     await db.Post.update(id, { n: 2 });
     await db.inc(id, 'hits', 1);
     // Several ops on one record in one turn: one landing, one change.
@@ -690,7 +690,7 @@ const runCollectionTests = (assert, createStorage) => {
     await db.Post.delete(id);
     const again = await db.insert({ $type: 'Post', x: 1 });
     await db.purge(again);
-    const tag = (await db.Tag.insert({})).id;
+    const tag = (await db.Tag.insert({})).sid;
     assert.deepStrictEqual(seen, [
       ['change', id, 'insert'],
       ['insert', id],
@@ -709,7 +709,7 @@ const runCollectionTests = (assert, createStorage) => {
     ]);
     assert.deepStrictEqual(tags, ['insert']);
     // A peer's field op stamped above the tombstone leaves the record dead (delete wins): no event.
-    const late = { origin: 'peer', seq: 1, ts: Date.now() + 1000, type: 'set', id, data: { late: true } };
+    const late = { origin: 'peer', seq: 1, ts: Date.now() + 1000, type: 'set', sid: id, data: { late: true } };
     await db.applyRemote([late]);
     assert.strictEqual(seen.length, 14);
     assert.strictEqual(await db.Post.get(id), null);
@@ -736,12 +736,12 @@ const runCollectionTests = (assert, createStorage) => {
   it('should fire collection events outside the write, after the row is in the catalog, and let the subscription go on once() and off()', async (t2) => {
     const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: {} } } });
     const seen = [];
-    db.Post.once('insert', (event) => seen.push(['once', event.id, db.hasRecord(event.id)]));
-    const a = (await db.Post.insert({ n: 1 })).id;
+    db.Post.once('insert', (event) => seen.push(['once', event.sid, db.hasRecord(event.sid)]));
+    const a = (await db.Post.insert({ n: 1 })).sid;
     assert.deepStrictEqual(seen, [['once', a, true]], 'the row is in the catalog when the listener hears');
     await db.Post.insert({ n: 2 });
     assert.strictEqual(seen.length, 1, 'a once() fired is gone');
-    const heard = (event) => seen.push(['on', event.id]);
+    const heard = (event) => seen.push(['on', event.sid]);
     db.Post.on('update', heard);
     await db.Post.update(a, { n: 3 });
     assert.deepStrictEqual(seen.at(-1), ['on', a]);
@@ -769,13 +769,13 @@ const runCollectionTests = (assert, createStorage) => {
       schema: { entities: { Post: {} } },
       hooks: {
         afterWrite: (ctx) => {
-          if (ctx.id === 'b2') throw new Error('after');
+          if (ctx.sid === 'b2') throw new Error('after');
         },
       },
     });
     const errors = [];
     db.on('error', (error) => errors.push([error.code, error.hook, error.cause.message]));
-    const out = await db.Post.bulkInsert([{ id: 'b1' }, { id: 'b2' }, { id: 'b3' }]);
+    const out = await db.Post.bulkInsert([{ sid: 'b1' }, { sid: 'b2' }, { sid: 'b3' }]);
     assert.deepStrictEqual(out, { success: ['b1', 'b2', 'b3'], error: [] });
     assert.strictEqual(await db.Post.count(), 3, 'every row landed');
     assert.deepStrictEqual(errors, [['ALX_ERR_HOOK_FAILED', 'afterWrite', 'after']]);
@@ -790,9 +790,9 @@ const runCollectionTests = (assert, createStorage) => {
     const a = mesh.get('A');
     const b = mesh.get('B');
     const posts = [];
-    for (let i = 0; i < 1203; i++) posts.push((await a.Post.insert({ i })).id);
+    for (let i = 0; i < 1203; i++) posts.push((await a.Post.insert({ i })).sid);
     const sealed = await a.insert({ $type: 'Post', secret: true }, { encrypted: true });
-    const tags = [(await a.Tag.insert({})).id, (await a.Tag.insert({})).id];
+    const tags = [(await a.Tag.insert({})).sid, (await a.Tag.insert({})).sid];
     await settle([a, b]);
     assert.strictEqual(await b.Post.count(), 1203);
     const turns = [];
@@ -823,7 +823,7 @@ const runCollectionTests = (assert, createStorage) => {
       );
       assert.strictEqual(await b.get(id), null);
     }
-    // A record written after the purge of its id stays purged everywhere.
+    // A record written after the purge of its sid stays purged everywhere.
     await b.set(tags[0], { back: true, $type: 'Tag' });
     await settle([a, b]);
     assert.strictEqual(await a.get(tags[0]), null);
@@ -858,7 +858,7 @@ const runCollectionTests = (assert, createStorage) => {
     assert.strictEqual(await db.Post.count(), 600, 'nothing removed by a refused call');
     logWrites.length = 0;
     assert.deepStrictEqual(await db.Post.remove({ purge: true }), { removed: 600 });
-    // Two pages: each a purge transaction appended and the files holding its ids rewritten once — not once per id.
+    // Two pages: each a purge transaction appended and the files holding its sids rewritten once — not once per sid.
     assert.ok(logWrites.length < 40, `${logWrites.length} log writes for 600 purged records`);
     assert.strictEqual(await db.Post.count(), 0);
     for (let i = 0; i < inserted.success.length; i += 97) {
@@ -947,15 +947,15 @@ const runCollectionTests = (assert, createStorage) => {
     });
     const ids = [];
     for (let i = 0; i < 6; i++) ids.push(await db.insert({ $type: 'Post', i }));
-    const tag = (await db.Tag.insert({})).id;
+    const tag = (await db.Tag.insert({})).sid;
     await db.Post.delete(ids[1]);
     reads = 0;
-    const found = await db.Post.findByIds([ids[0], ids[1], 'nope', tag, ids[2], ids[0], ids[3]]);
+    const found = await db.Post.findBySids([ids[0], ids[1], 'nope', tag, ids[2], ids[0], ids[3]]);
     assert.deepStrictEqual([...found.keys()], [ids[0], ids[2], ids[3]]);
     assert.deepStrictEqual(found.get(ids[2]), { i: 2, $type: 'Post' });
     assert.ok(reads <= 4, `one read of the engine for the ones not cached (${reads})`);
-    assert.deepStrictEqual(await db.Post.findByIds([]), new Map());
-    await assert.rejects(db.Post.findByIds('x'), INVALID_ARGUMENT);
+    assert.deepStrictEqual(await db.Post.findBySids([]), new Map());
+    await assert.rejects(db.Post.findBySids('x'), INVALID_ARGUMENT);
     // A copy: editing it changes nothing.
     found.get(ids[0]).i = 99;
     assert.deepStrictEqual(await db.Post.get(ids[0]), { i: 0, $type: 'Post' });
@@ -969,7 +969,7 @@ const runCollectionTests = (assert, createStorage) => {
     { skip: noContext },
     async (t2) => {
       const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: {} } } });
-      const id = (await db.Post.insert({ n: 1 })).id;
+      const id = (await db.Post.insert({ n: 1 })).sid;
       const seen = await db.transact(async (tx) => {
         await tx.update(id, { n: 2 });
         return [
@@ -1075,7 +1075,7 @@ const runCollectionTests = (assert, createStorage) => {
   it('should forget the definition and keep the records on removeCollection()', async (t2) => {
     const fsi = memory();
     const db = await createStorage(t2, 'A', { fsi, schema: { entities: { Post: { index: ['kind'] } } } });
-    const id = (await db.Post.insert({ kind: 'k', title: 'x' })).id;
+    const id = (await db.Post.insert({ kind: 'k', title: 'x' })).sid;
     const before = db.collections;
     db.removeCollection('Post');
     assert.strictEqual(db.Post, undefined);
@@ -1094,7 +1094,7 @@ const runCollectionTests = (assert, createStorage) => {
     let db = await createStorage(t2, 'A', { fsi, schema: { entities: { Post: {} } } });
     await db.addCollections({ Tag: { index: ['n'] } });
     const ids = [];
-    for (let i = 0; i < 20; i++) ids.push((await db.Tag.insert({ n: i % 3 })).id);
+    for (let i = 0; i < 20; i++) ids.push((await db.Tag.insert({ n: i % 3 })).sid);
     await db.close();
     db = await createStorage(t2, 'A', { fsi, schema: { entities: { Post: {} } } });
     assert.strictEqual(db.Tag, undefined);
@@ -1102,8 +1102,8 @@ const runCollectionTests = (assert, createStorage) => {
     await db.addCollections({ Tag: { index: ['n'] } });
     assert.strictEqual(await db.Tag.count({ n: 1 }), 7);
     assert.strictEqual(await db.Tag.count(), 20);
-    const row = await db.Tag.select({ n: 2 }).order('id').one();
-    assert.ok(ids.includes(row.id));
+    const row = await db.Tag.select({ n: 2 }).order('sid').one();
+    assert.ok(ids.includes(row.sid));
   });
 };
 

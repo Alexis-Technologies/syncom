@@ -122,7 +122,7 @@ whole log. When the host cannot resume a feed, it tells the dialer to bootstrap 
 
 <<< @/examples/sync-protocol.mjs#bootstrap
 
-The dialer pages through the host's `snapshot` procedure: every record of the granted scopes in id
+The dialer pages through the host's `snapshot` procedure: every record of the granted scopes in sid
 order, tombstones included, each with the metadata that makes it merge. On a transport that carries
 binary streams a page comes as NDJSON with backpressure. The dialer joins each page as one batch,
 where every record becomes a `merge` op of its own, adopts the host's vector as of the first page, and

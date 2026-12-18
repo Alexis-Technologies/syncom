@@ -20,7 +20,7 @@ expectAssignable<TextIndex>(index);
 expectType<number>(index.size);
 expectType<void>(index.put('id', 'text'));
 expectType<void>(index.remove('id'));
-expectType<ReadonlyArray<{ id: string; score: number }>>(index.query('quick fox'));
+expectType<ReadonlyArray<{ sid: string; score: number }>>(index.query('quick fox'));
 expectType<string>(normalize('Crème'));
 expectType<string[]>(trigrams('quick'));
 expectAssignable<StorageOptions['search']>(createSearch({ minOverlap: 0.5 }));

@@ -7,10 +7,10 @@ import { memory } from '../src/memory/memory.js';
 expectType<CrdtDelta>(browser.diff({ a: 1 }, { a: 2 }));
 expectType<unknown>(browser.merge({ a: 1 }, { a: 2 }));
 expectType<Promise<Database>>(browser.createDatabase({ path: 'data' }));
-expectType<Promise<Database>>(browser.createDatabase({ path: 'data', getId: () => 'id' }));
+expectType<Promise<Database>>(browser.createDatabase({ path: 'data', getSid: () => 'id' }));
 expectType<Promise<Database>>(browser.createDatabase({ path: 'data', telemetry: { api: {} } }));
-// The id generator is not part of the async asymmetry: sync in both halves.
-expectType<string>(browser.Database.generateId());
+// The sid generator is not part of the async asymmetry: sync in both halves.
+expectType<string>(browser.Database.generateSid());
 expectType<Promise<Database>>(browser.createDatabase({ fsi: memory(), durable: true }));
 expectType<boolean>(browser.isFsi(memory()));
 expectType<'ALX_ERR_VALIDATION_FAILED'>(

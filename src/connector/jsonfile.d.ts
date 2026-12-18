@@ -18,5 +18,5 @@ export interface JsonFileHandlers<T = RecordData> {
   pull: PullHandlers<T, number>;
   push: PushHandlers<T>;
   /** The position of a document's newest write as the file was last read, or undefined. */
-  positionOf(id: string): number | undefined;
+  positionOf(sid: string): number | undefined;
 }

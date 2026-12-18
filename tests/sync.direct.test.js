@@ -430,24 +430,24 @@ describe('a direct transfer', () => {
 
   it('should fetch a blob by the URL its host signed, the bytes passing through no host: over a link that carries no stream, hashed as they are kept, told as a transfer', async (t) => {
     const { host, unit, origin, requests, inner, hazard, warned, tickets } = await hosting(t);
-    const id = await host.insert({ title: 'a film' });
+    const sid = await host.insert({ title: 'a film' });
     const film = pattern(6 * MIB + 5, 3);
-    const entry = await host.attachments.put(id, 'film.bin', [film], { type: 'video/mp4' });
+    const entry = await host.attachments.put(sid, 'film.bin', [film], { type: 'video/mp4' });
     // What the host's store is asked to read, from here on.
     const space = await inner.open(host[DB].path);
     assert.strictEqual(await space.size(entry.digest), film.length);
     const { db, calls } = await dialing(t, unit, { direct: { origins: [origin] } });
-    await waitUntil(() => db.hasRecord(id));
+    await waitUntil(() => db.hasRecord(sid));
     const told = [];
     db.sync.on('transfer', (event) => told.push(event));
     requests.length = 0;
     calls.length = 0;
     // A link with no stream answers 4 MiB inline at most: six mebibytes come by the URL or not at all.
-    const reading = await db.attachments.stream(id, 'film.bin');
+    const reading = await db.attachments.stream(sid, 'film.bin');
     assert.strictEqual(sha(await whole(reading.bytes)), entry.digest);
     assert.deepStrictEqual(
       calls.filter(([name]) => name === 'syncom/blob'),
-      [['syncom/blob', { digest: entry.digest, id, name: 'film.bin', direct: true }]],
+      [['syncom/blob', { digest: entry.digest, sid, name: 'film.bin', direct: true }]],
     );
     assert.deepStrictEqual(
       requests.map((request) => [request.method, request.status, request.bytes]),
@@ -469,7 +469,7 @@ describe('a direct transfer', () => {
         direction: 'download',
         url: 'mem://host',
         digest: entry.digest,
-        id,
+        sid,
         attachment: 'film.bin',
         via: 'direct',
         bytes: film.length,
@@ -482,7 +482,7 @@ describe('a direct transfer', () => {
     // A whole read does the same.
     await db[DB].blobs.remove(entry.digest);
     requests.length = 0;
-    assert.strictEqual(sha((await db.attachments.get(id, 'film.bin')).bytes), entry.digest);
+    assert.strictEqual(sha((await db.attachments.get(sid, 'film.bin')).bytes), entry.digest);
     assert.strictEqual(requests.length, 1);
     assert.deepStrictEqual(
       [told[0].phase, told.at(-1).phase, told.at(-1).bytes, told.at(-1).via],
@@ -491,20 +491,20 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual(db.sync.transfers(), [], 'none in flight once it ended');
     // A blob the store does not hold is not signed for: the one answer of a host that lacks it.
     await host.transact((tx) =>
-      tx.update(id, { '_attachments/gone.bin': { digest: 'a'.repeat(64), type: 'x', length: 1 } }),
+      tx.update(sid, { '_attachments/gone.bin': { digest: 'a'.repeat(64), type: 'x', length: 1 } }),
     );
-    await waitUntil(async () => (await db.get(id))?._attachments?.['gone.bin'] !== undefined);
-    await assert.rejects(db.attachments.stream(id, 'gone.bin'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
+    await waitUntil(async () => (await db.get(sid))?._attachments?.['gone.bin'] !== undefined);
+    await assert.rejects(db.attachments.stream(sid, 'gone.bin'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
     const signFailures = () => warned.filter((event) => event.event === 'sync.blob.sign.failed');
     assert.deepStrictEqual(signFailures(), [], 'the one answer of a host that lacks a blob: no failure of its store');
     // A store that cannot sign now serves the bytes the usual way, and says so: here a blob within what a link
     // without a stream carries.
     const small = pattern(1000, 9);
-    const kept = await host.attachments.put(id, 'small.bin', small);
-    await waitUntil(async () => (await db.get(id))?._attachments?.['small.bin'] !== undefined);
+    const kept = await host.attachments.put(sid, 'small.bin', small);
+    await waitUntil(async () => (await db.get(sid))?._attachments?.['small.bin'] !== undefined);
     hazard.sign = new Error('no credentials');
     requests.length = 0;
-    assert.strictEqual(sha((await db.attachments.get(id, 'small.bin')).bytes), kept.digest);
+    assert.strictEqual(sha((await db.attachments.get(sid, 'small.bin')).bytes), kept.digest);
     assert.deepStrictEqual(requests, []);
     assert.deepStrictEqual(
       signFailures().map((event) => [event.digest, event.err]),
@@ -514,13 +514,13 @@ describe('a direct transfer', () => {
 
   it('should ask for no URL without sync.direct, take none it did not ask for, and be answered the bytes by a host that signs none', async (t) => {
     const { host, unit, origin, requests } = await hosting(t);
-    const id = await host.insert({ title: 'small' });
+    const sid = await host.insert({ title: 'small' });
     const bytes = pattern(100_000, 4);
-    const entry = await host.attachments.put(id, 'a.bin', bytes);
+    const entry = await host.attachments.put(sid, 'a.bin', bytes);
     // A dialer that does not ask: the bytes over the link, the server never asked.
     const plain = await dialing(t, unit, {});
-    await waitUntil(() => plain.db.hasRecord(id));
-    assert.strictEqual(sha((await plain.db.attachments.get(id, 'a.bin')).bytes), entry.digest);
+    await waitUntil(() => plain.db.hasRecord(sid));
+    assert.strictEqual(sha((await plain.db.attachments.get(sid, 'a.bin')).bytes), entry.digest);
     assert.deepStrictEqual(
       plain.calls.filter(([name]) => name === 'syncom/blob').map(([, args]) => args.direct),
       [undefined],
@@ -528,8 +528,8 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual(requests, []);
     // A dialer that asks for downloads alone asks; one that asks for uploads alone does not.
     const upOnly = await dialing(t, unit, { direct: { get: false, origins: [origin] } });
-    await waitUntil(() => upOnly.db.hasRecord(id));
-    await upOnly.db.attachments.get(id, 'a.bin');
+    await waitUntil(() => upOnly.db.hasRecord(sid));
+    await upOnly.db.attachments.get(sid, 'a.bin');
     assert.deepStrictEqual(
       upOnly.calls.filter(([name]) => name === 'syncom/blob').map(([, args]) => args.direct),
       [undefined],
@@ -554,8 +554,8 @@ describe('a direct transfer', () => {
     });
     const lying = { ...unit, blob: { ...unit.blob, handler: unasked } };
     const wary = await dialing(t, lying, { direct: { get: false, origins: [origin] } });
-    await waitUntil(() => wary.db.hasRecord(id));
-    await assert.rejects(wary.db.attachments.get(id, 'a.bin'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
+    await waitUntil(() => wary.db.hasRecord(sid));
+    await assert.rejects(wary.db.attachments.get(sid, 'a.bin'), { code: 'ALX_ERR_BLOB_NOT_FOUND' });
     assert.deepStrictEqual(requests, []);
   });
 
@@ -575,17 +575,17 @@ describe('a direct transfer', () => {
     const { db, calls } = await dialing(t, unit, { direct: { origins: [origin] } });
     const told = [];
     db.sync.on('transfer', (event) => told.push(event));
-    const id = await db.insert({ title: 'a film' });
+    const sid = await db.insert({ title: 'a film' });
     const film = pattern(6 * MIB + 9, 8);
     // Over a link that carries no stream, where six mebibytes go up by the URL or as one base64 call.
-    const entry = await db.attachments.put(id, 'film.bin', [film], { type: 'video/mp4' });
+    const entry = await db.attachments.put(sid, 'film.bin', [film], { type: 'video/mp4' });
     // (In the store the moment the PUT ended; in sync once the host was told and answered.)
     await db.sync.awaitInSync();
-    assert.strictEqual(await host.attachments.has(id, 'film.bin'), true);
+    assert.strictEqual(await host.attachments.has(sid, 'film.bin'), true);
     const puts = calls.filter(([name]) => name === 'syncom/blobPut').map(([, args]) => args);
     assert.deepStrictEqual(puts, [
-      { digest: entry.digest, id, name: 'film.bin', size: film.length, direct: true },
-      { digest: entry.digest, id, name: 'film.bin', size: film.length, done: true },
+      { digest: entry.digest, sid, name: 'film.bin', size: film.length, direct: true },
+      { digest: entry.digest, sid, name: 'film.bin', size: film.length, done: true },
     ]);
     assert.deepStrictEqual(
       requests.map((request) => [request.method, request.status, request.bytes]),
@@ -603,7 +603,7 @@ describe('a direct transfer', () => {
         direction: 'upload',
         url: 'mem://host',
         digest: entry.digest,
-        id,
+        sid,
         attachment: 'film.bin',
         via: 'direct',
         bytes: film.length,
@@ -615,8 +615,8 @@ describe('a direct transfer', () => {
     assert.ok(told.every((event) => event.via === 'direct'));
     assert.strictEqual(db.sync.peers()[0].pending, 0);
     // Told that the bytes are in its store, the hub sends them on to the host it dials.
-    await waitUntil(() => upstream.attachments.has(id, 'film.bin'));
-    assert.strictEqual(sha((await upstream.attachments.get(id, 'film.bin', { fetch: false })).bytes), entry.digest);
+    await waitUntil(() => upstream.attachments.has(sid, 'film.bin'));
+    assert.strictEqual(sha((await upstream.attachments.get(sid, 'film.bin', { fetch: false })).bytes), entry.digest);
     // Bytes the host holds already cross by no road.
     const again = await db.insert({ title: 'the same film' });
     requests.length = 0;
@@ -641,15 +641,15 @@ describe('a direct transfer', () => {
   it('should sign an upload only for a peer that asked, through the door of every upload, and never believe that the bytes went: what the store holds says', async (t) => {
     const { host, unit, store, hazard, warned } = await hosting(t);
     const { db } = await dialing(t, unit, {});
-    const id = await db.insert({ title: 'named' });
+    const sid = await db.insert({ title: 'named' });
     const bytes = pattern(50_000, 9);
     const digest = sha(bytes);
     // The register lands on the host without its bytes: the dialer's own store holds none to send.
-    await db.update(id, { '_attachments/a.bin': { digest, type: 'x', length: bytes.length } });
-    await waitUntil(async () => (await host.get(id))?._attachments?.['a.bin'] !== undefined);
+    await db.update(sid, { '_attachments/a.bin': { digest, type: 'x', length: bytes.length } });
+    await waitUntil(async () => (await host.get(sid))?._attachments?.['a.bin'] !== undefined);
     const context = { client: { data: {} } };
     await unit.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
-    const call = (args) => unit.blobPut.handler(context, { digest, id, name: 'a.bin', size: bytes.length, ...args });
+    const call = (args) => unit.blobPut.handler(context, { digest, sid, name: 'a.bin', size: bytes.length, ...args });
     // The host's keyspace, as its store hands it out: what lies there is laid there by hand below.
     const space = await store.open(host[DB].path);
     // A probe that asks for no URL is answered none; one that asks is answered a PUT of exactly these bytes.
@@ -664,7 +664,7 @@ describe('a direct transfer', () => {
     const capped = host.sync.unit({ access: 'public', direct: true, limits: { bytesPerBlob: 10 } });
     await capped.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
     await assert.rejects(
-      capped.blobPut.handler(context, { digest, id, name: 'a.bin', size: bytes.length, direct: true }),
+      capped.blobPut.handler(context, { digest, sid, name: 'a.bin', size: bytes.length, direct: true }),
       {
         code: 413,
       },
@@ -695,28 +695,28 @@ describe('a direct transfer', () => {
     // blob too: a line with a code and a reason alone could be traced to nothing.
     const linesOf = (name) => warned.filter((event) => event.event === name);
     assert.deepStrictEqual(
-      linesOf('sync.blobPut.removed').map((event) => [event.digest, event.id, event.name, event.node, event.size]),
+      linesOf('sync.blobPut.removed').map((event) => [event.digest, event.sid, event.name, event.node, event.size]),
       [
-        [digest, id, 'a.bin', 'probe', 100],
-        [digest, id, 'a.bin', 'probe', bytes.length],
+        [digest, sid, 'a.bin', 'probe', 100],
+        [digest, sid, 'a.bin', 'probe', bytes.length],
       ],
     );
     assert.deepStrictEqual(
       linesOf('sync.blobPut.refused')
         .filter((event) => event.reason === 'BLOB_MISMATCH')
-        .map((event) => [event.digest, event.id, event.name, event.size]),
+        .map((event) => [event.digest, event.sid, event.name, event.size]),
       [
-        [digest, id, 'a.bin', bytes.length],
-        [digest, id, 'a.bin', bytes.length],
+        [digest, sid, 'a.bin', bytes.length],
+        [digest, sid, 'a.bin', bytes.length],
       ],
     );
     // The digest's bytes, laid there with no checksum of the store's to tell: read back and hashed, then taken.
-    assert.strictEqual(await host.attachments.has(id, 'a.bin'), false);
+    assert.strictEqual(await host.attachments.has(sid, 'a.bin'), false);
     await signed();
     await space.put(digest, bytes);
     assert.deepStrictEqual(await space.presign.check(digest), { size: bytes.length, sha256: null });
     assert.deepStrictEqual(await call({ done: true }), { digest, have: true });
-    assert.strictEqual(sha((await host.attachments.get(id, 'a.bin', { fetch: false })).bytes), digest);
+    assert.strictEqual(sha((await host.attachments.get(sid, 'a.bin', { fetch: false })).bytes), digest);
     // A blob is one for every record that names it: a peer's wrong word of its size takes nobody's away.
     assert.deepStrictEqual(await call({ done: true, size: 7 }), { digest, have: true });
     assert.strictEqual(await space.has(digest), true);
@@ -726,7 +726,7 @@ describe('a direct transfer', () => {
     const quiet = host.sync.unit({ access: 'public', direct: { put: false } });
     await quiet.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
     const quietly = (args) =>
-      quiet.blobPut.handler(context, { digest, id, name: 'a.bin', size: bytes.length, ...args });
+      quiet.blobPut.handler(context, { digest, sid, name: 'a.bin', size: bytes.length, ...args });
     assert.strictEqual((await quietly({ direct: true })).put, undefined);
     await assert.rejects(quietly({ done: true }), { code: 409, reason: 'NOT_UPLOADED' });
     await space.put(digest, bytes);
@@ -739,8 +739,8 @@ describe('a direct transfer', () => {
     assert.deepStrictEqual(
       warned
         .filter((event) => event.event === 'sync.blobPut.sign.failed')
-        .map((event) => [event.digest, event.id, event.node, event.err]),
-      [[digest, id, 'probe', hazard.sign]],
+        .map((event) => [event.digest, event.sid, event.node, event.err]),
+      [[digest, sid, 'probe', hazard.sign]],
     );
   });
 
@@ -791,13 +791,13 @@ describe('a direct transfer', () => {
     };
     const host = await open(t, blobsEngine(syncom.memoryEngine(), counting), { telemetry });
     const unit = host.sync.unit({ access: 'public', direct: true, limits: { bytesPerBlob: Infinity } });
-    const id = await host.insert({ title: 'a film' });
+    const sid = await host.insert({ title: 'a film' });
     // A blob that came over the link, or by a local put: the store keeps no SHA-256 of the whole of it.
-    const entry = await host.attachments.put(id, 'film.bin', pattern(2 * MIB, 3));
+    const entry = await host.attachments.put(sid, 'film.bin', pattern(2 * MIB, 3));
     const session = async (node) => {
       const context = { client: { data: {} } };
       await unit.hello.handler(context, { node, scopes: ['*'], protocol: 1 });
-      return (args) => unit.blobPut.handler(context, { digest: entry.digest, id, name: 'film.bin', ...args });
+      return (args) => unit.blobPut.handler(context, { digest: entry.digest, sid, name: 'film.bin', ...args });
     };
     const call = await session('reporter');
     // No URL was ever signed for it: twenty reports that it went are twenty probes' answers, and nothing is read.
@@ -808,7 +808,7 @@ describe('a direct transfer', () => {
     // A blob the host lacks, a URL signed, the bytes laid: the report is checked — read back, here — and once.
     const bytes = pattern(MIB, 5);
     const digest = sha(bytes);
-    await host.update(id, { '_attachments/new.bin': { digest, type: 'x', length: bytes.length } });
+    await host.update(sid, { '_attachments/new.bin': { digest, type: 'x', length: bytes.length } });
     const space = await signing.store.open(host[DB].path);
     const fresh = (args) => call({ digest, name: 'new.bin', size: bytes.length, ...args });
     assert.strictEqual(typeof (await fresh({ direct: true })).put.url, 'string');
@@ -820,7 +820,7 @@ describe('a direct transfer', () => {
     // Two sessions signed a URL for one digest and both report at once: one check, one read, for both.
     const again = pattern(MIB, 6);
     const shared = sha(again);
-    await host.update(id, { '_attachments/shared.bin': { digest: shared, type: 'x', length: again.length } });
+    await host.update(sid, { '_attachments/shared.bin': { digest: shared, type: 'x', length: again.length } });
     const second = await session('another');
     const both = [call, second].map(
       (each) => (args) => each({ digest: shared, name: 'shared.bin', size: again.length, ...args }),
@@ -838,7 +838,7 @@ describe('a direct transfer', () => {
     // 409, no refusal, and counted: a peer whose uploads keep landing nowhere has a bucket or a CORS rule that is wrong.
     const nowhere = pattern(500, 8);
     const missing = sha(nowhere);
-    await host.update(id, { '_attachments/gone.bin': { digest: missing, type: 'x', length: nowhere.length } });
+    await host.update(sid, { '_attachments/gone.bin': { digest: missing, type: 'x', length: nowhere.length } });
     const lost = (args) => call({ digest: missing, name: 'gone.bin', size: nowhere.length, ...args });
     received.length = 0;
     assert.strictEqual(typeof (await lost({ direct: true })).put.url, 'string');
@@ -884,16 +884,16 @@ describe('a direct transfer', () => {
     };
     const host = await open(t, blobsEngine(syncom.memoryEngine(), failing), { logger, telemetry });
     const unit = host.sync.unit({ access: 'public', direct: true, limits: { bytesPerBlob: Infinity } });
-    const id = await host.insert({ title: 'a film' });
-    const entry = await host.attachments.put(id, 'film.bin', pattern(3000, 3));
+    const sid = await host.insert({ title: 'a film' });
+    const entry = await host.attachments.put(sid, 'film.bin', pattern(3000, 3));
     // A register whose bytes this host lacks: what a peer uploads.
     const bytes = pattern(2000, 4);
     const lacked = sha(bytes);
-    await host.update(id, { '_attachments/late.bin': { digest: lacked, type: 'x', length: bytes.length } });
+    await host.update(sid, { '_attachments/late.bin': { digest: lacked, type: 'x', length: bytes.length } });
     const context = { client: { data: {} } };
     await unit.hello.handler(context, { node: 'peer', scopes: ['*'], protocol: 1 });
-    const held = { digest: entry.digest, id, name: 'film.bin' };
-    const late = { digest: lacked, id, name: 'late.bin' };
+    const held = { digest: entry.digest, sid, name: 'film.bin' };
+    const late = { digest: lacked, sid, name: 'late.bin' };
     const failedAt = async (name, call) => {
       hazard[name] = true;
       try {
@@ -902,9 +902,9 @@ describe('a direct transfer', () => {
         hazard[name] = false;
       }
       const said = warned.at(-1);
-      return [said.event, said.operation, said.digest, said.id, said.node, said.err.code];
+      return [said.event, said.operation, said.digest, said.sid, said.node, said.err.code];
     };
-    const told = (operation, digest) => ['sync.blob.failed', operation, digest, id, 'peer', 'EIO'];
+    const told = (operation, digest) => ['sync.blob.failed', operation, digest, sid, 'peer', 'EIO'];
     // A download over a connection without a stream: the size is asked first, then the reading.
     assert.deepStrictEqual(await failedAt('size', () => unit.blob.handler(context, held)), told('size', entry.digest));
     assert.deepStrictEqual(await failedAt('read', () => unit.blob.handler(context, held)), told('read', entry.digest));
@@ -964,8 +964,8 @@ describe('a direct transfer', () => {
     await device.sync.addNode({ url: 'mem://hub' });
     await device.sync.start();
     await device.sync.awaitInitialReplication();
-    const id = await device.insert({ title: 'a film' });
-    const entry = await device.attachments.put(id, 'film.bin', pattern(50_000, 3));
+    const sid = await device.insert({ title: 'a film' });
+    const entry = await device.attachments.put(sid, 'film.bin', pattern(50_000, 3));
     await waitUntil(() => lost === 1 && hub[DB].blobs.has(entry.digest));
     assert.strictEqual(await upstream[DB].blobs.has(entry.digest), false, 'the hub was told nothing yet');
     // The device's next try takes up what the failed pass left: a probe, answered `have`.
@@ -975,12 +975,12 @@ describe('a direct transfer', () => {
     // And a hub that lacked the bytes when it first looked asks its store again once it greets its host anew.
     const later = pattern(20_000, 4);
     const second = sha(later);
-    await hub.update(id, { '_attachments/late.bin': { digest: second, type: 'x', length: later.length } });
-    await waitUntil(async () => (await upstream.get(id))?._attachments?.['late.bin'] !== undefined);
+    await hub.update(sid, { '_attachments/late.bin': { digest: second, type: 'x', length: later.length } });
+    await waitUntil(async () => (await upstream.get(sid))?._attachments?.['late.bin'] !== undefined);
     await hub.sync.awaitInSync();
     // The bytes arrive in the hub's store with no word to anybody.
     await (await signing.store.open(hub[DB].path)).put(second, later);
-    await hub.update(id, { title: 'another push, and nothing told' });
+    await hub.update(sid, { title: 'another push, and nothing told' });
     await hub.sync.awaitInSync();
     assert.strictEqual(await upstream[DB].blobs.has(second), false);
     await hub.sync.stop();
@@ -1000,13 +1000,13 @@ describe('a direct transfer', () => {
     const puts = () =>
       calls.filter(([name]) => name === 'syncom/blobPut').map(([, args]) => Object.keys(args).sort().join());
     // The store refuses the PUT: the same pass sends the bytes as a stream of the link's, read from the store anew.
-    const id = await db.insert({ title: 'a film' });
+    const sid = await db.insert({ title: 'a film' });
     const film = pattern(2 * MIB + 3, 10);
     hazard.status = 503;
-    const entry = await db.attachments.put(id, 'film.bin', [film]);
+    const entry = await db.attachments.put(sid, 'film.bin', [film]);
     await db.sync.awaitInSync();
-    assert.strictEqual(sha((await host.attachments.get(id, 'film.bin', { fetch: false })).bytes), entry.digest);
-    assert.deepStrictEqual(puts(), ['digest,direct,id,name,size', 'digest,id,name,size,stream']);
+    assert.strictEqual(sha((await host.attachments.get(sid, 'film.bin', { fetch: false })).bytes), entry.digest);
+    assert.deepStrictEqual(puts(), ['digest,direct,name,sid,size', 'digest,name,sid,size,stream']);
     assert.deepStrictEqual(
       requests.map((request) => [request.method, request.status]),
       [['PUT', 503]],
@@ -1025,7 +1025,7 @@ describe('a direct transfer', () => {
     await db.attachments.put(second, 'b.bin', other);
     await db.sync.awaitInSync();
     assert.strictEqual(await host.attachments.has(second, 'b.bin'), true);
-    assert.deepStrictEqual(puts(), ['digest,id,name,size', 'digest,id,name,size,stream']);
+    assert.deepStrictEqual(puts(), ['digest,name,sid,size', 'digest,name,sid,size,stream']);
     assert.deepStrictEqual(requests, []);
     // A store that answers a PUT and keeps nothing of it: the host does not find the bytes this node says it sent
     // (409), and they go over the link — no upload failed.
@@ -1042,9 +1042,9 @@ describe('a direct transfer', () => {
     await db.sync.awaitInSync();
     assert.strictEqual(sha((await host.attachments.get(third, 'c.bin', { fetch: false })).bytes), kept.digest);
     assert.deepStrictEqual(puts(), [
-      'digest,direct,id,name,size',
-      'digest,done,id,name,size',
-      'digest,id,name,size,stream',
+      'digest,direct,name,sid,size',
+      'digest,done,name,sid,size',
+      'digest,name,sid,size,stream',
     ]);
     assert.deepStrictEqual(
       requests.map((request) => [request.method, request.status]),
@@ -1062,13 +1062,13 @@ describe('a direct transfer', () => {
 
   it('should give up a request to a URL the moment the node stops: it goes over no link, so closing the links ended none', async (t) => {
     const { host, unit, origin, hazard } = await hosting(t);
-    const id = await host.insert({ title: 'a film' });
-    const entry = await host.attachments.put(id, 'film.bin', [pattern(2 * MIB + 5, 3)]);
+    const sid = await host.insert({ title: 'a film' });
+    const entry = await host.attachments.put(sid, 'film.bin', [pattern(2 * MIB + 5, 3)]);
     // A link with no stream, so the bytes come by the URL or not at all — and the store behind the URL never answers.
     const { db } = await dialing(t, unit, { direct: { origins: [origin], timeout: 60_000 } });
-    await waitUntil(() => db.hasRecord(id));
+    await waitUntil(() => db.hasRecord(sid));
     hazard.hang = true;
-    const fetching = db.sync.fetchBlob(entry.digest, { id, name: 'film.bin' });
+    const fetching = db.sync.fetchBlob(entry.digest, { sid, name: 'film.bin' });
     fetching.catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, 50));
     const started = Date.now();
@@ -1080,13 +1080,13 @@ describe('a direct transfer', () => {
     // Another run is another: started again, the node fetches.
     await db.sync.start();
     await db.sync.awaitInitialReplication();
-    assert.strictEqual((await db.sync.fetchBlob(entry.digest, { id, name: 'film.bin' })).size, 2 * MIB + 5);
+    assert.strictEqual((await db.sync.fetchBlob(entry.digest, { sid, name: 'film.bin' })).size, 2 * MIB + 5);
   });
 
   it('should say a URL that failed by its reason, its direction and the name of what the fetch threw — never the URL — and list the peer as asked for none meanwhile', async (t) => {
     const { host, unit, origin, tickets } = await hosting(t);
-    const id = await host.insert({ title: 'a film' });
-    const entry = await host.attachments.put(id, 'film.bin', [pattern(2 * MIB + 5, 3)], { type: 'video/mp4' });
+    const sid = await host.insert({ title: 'a film' });
+    const entry = await host.attachments.put(sid, 'film.bin', [pattern(2 * MIB + 5, 3)], { type: 'video/mp4' });
     const records = [];
     const keep = (level) => (event) => records.push({ level, ...event });
     const logger = { info: keep('info'), debug: keep('debug'), error: keep('error'), warn: keep('warn') };
@@ -1100,10 +1100,10 @@ describe('a direct transfer', () => {
       streams: true,
       logger,
     });
-    await waitUntil(() => db.hasRecord(id));
+    await waitUntil(() => db.hasRecord(sid));
     assert.strictEqual(db.sync.peers()[0].direct, true);
     records.length = 0;
-    const reading = await db.attachments.stream(id, 'film.bin');
+    const reading = await db.attachments.stream(sid, 'film.bin');
     assert.strictEqual(sha(await whole(reading.bytes)), entry.digest, 'over the link');
     assert.deepStrictEqual(
       records.filter((event) => event.event === 'sync.direct.failed'),
@@ -1142,19 +1142,19 @@ describe('a direct transfer', () => {
 
   it('should take the bytes over the link where a URL does not give them, and ask that host for no URL until it is greeted again', async (t) => {
     const { host, unit, origin, requests, hazard } = await hosting(t);
-    const id = await host.insert({ title: 'a film' });
+    const sid = await host.insert({ title: 'a film' });
     const bytes = pattern(300_000, 6);
-    const entry = await host.attachments.put(id, 'a.bin', bytes);
+    const entry = await host.attachments.put(sid, 'a.bin', bytes);
     const other = pattern(300_000, 7);
-    const second = await host.attachments.put(id, 'b.bin', other);
+    const second = await host.attachments.put(sid, 'b.bin', other);
     const warnings = [];
     const logger = { info: () => {}, debug: () => {}, error: () => {}, warn: (event) => warnings.push(event) };
     const { db, calls, links } = await dialing(t, unit, { direct: { origins: [origin], timeout: 300 }, logger });
-    await waitUntil(() => db.hasRecord(id));
+    await waitUntil(() => db.hasRecord(sid));
     const asked = () => calls.filter(([name]) => name === 'syncom/blob').map(([, args]) => args.direct);
     // The store answers 503 to the URL: the same host is asked for the bytes, and gives them.
     hazard.status = 503;
-    assert.strictEqual(sha((await db.attachments.get(id, 'a.bin')).bytes), entry.digest);
+    assert.strictEqual(sha((await db.attachments.get(sid, 'a.bin')).bytes), entry.digest);
     assert.deepStrictEqual(asked(), [true, undefined], 'a URL, then the bytes');
     assert.deepStrictEqual(
       requests.map((request) => request.status),
@@ -1168,7 +1168,7 @@ describe('a direct transfer', () => {
     // No URL is asked of it again while the link stands.
     calls.length = 0;
     requests.length = 0;
-    assert.strictEqual(sha((await db.attachments.get(id, 'b.bin')).bytes), second.digest);
+    assert.strictEqual(sha((await db.attachments.get(sid, 'b.bin')).bytes), second.digest);
     assert.deepStrictEqual(asked(), [undefined]);
     assert.deepStrictEqual(requests, []);
     // Greeted again — the link reconnected, the same peer — it is asked again.
@@ -1178,7 +1178,7 @@ describe('a direct transfer', () => {
     await db.sync.awaitInSync();
     await db[DB].blobs.remove(second.digest);
     calls.length = 0;
-    assert.strictEqual(sha((await db.attachments.get(id, 'b.bin')).bytes), second.digest);
+    assert.strictEqual(sha((await db.attachments.get(sid, 'b.bin')).bytes), second.digest);
     assert.deepStrictEqual(asked(), [true]);
     assert.deepStrictEqual(
       requests.map((request) => request.status),
@@ -1191,7 +1191,7 @@ describe('a direct transfer', () => {
     hazard.other = true;
     calls.length = 0;
     warnings.length = 0;
-    assert.strictEqual(sha((await db.attachments.get(id, 'a.bin')).bytes), entry.digest);
+    assert.strictEqual(sha((await db.attachments.get(sid, 'a.bin')).bytes), entry.digest);
     assert.deepStrictEqual(asked(), [true, undefined]);
     assert.deepStrictEqual(
       warnings.map((event) => [event.event, event.reason]),
@@ -1210,7 +1210,7 @@ describe('a direct transfer', () => {
     // A body cut on its way is a URL that did not give the bytes: the link takes over.
     hazard.cut = true;
     calls.length = 0;
-    const reading = await db.attachments.stream(id, 'a.bin');
+    const reading = await db.attachments.stream(sid, 'a.bin');
     assert.strictEqual(sha(await whole(reading.bytes)), entry.digest);
     assert.deepStrictEqual(asked(), [true, undefined]);
   });
@@ -1218,10 +1218,10 @@ describe('a direct transfer', () => {
     const { host, unit: unused, origin, requests, hazard, warned, engine, path } = await hosting(t);
     assert.ok(unused);
     const unit = host.sync.unit({ access: 'public', direct: { expires: 60, maxExpires: 600 } });
-    const id = await host.insert({ title: 'with a photo' });
+    const sid = await host.insert({ title: 'with a photo' });
     const photo = pattern(5000, 3);
-    const entry = await host.attachments.put(id, 'photo.png', photo, { type: 'image/png' });
-    await host.attachments.put(id, 'page.html', '<script>alert(1)</script>', { type: 'text/html' });
+    const entry = await host.attachments.put(sid, 'photo.png', photo, { type: 'image/png' });
+    await host.attachments.put(sid, 'page.html', '<script>alert(1)</script>', { type: 'text/html' });
     const near = (time, seconds) => Math.abs(time - (Date.now() + seconds * 1000)) < 5000;
     const read = async (url) => {
       const response = await fetch(url);
@@ -1234,7 +1234,7 @@ describe('a direct transfer', () => {
       };
     };
     // On the node whose store signs: a minute where nothing is said, the response the register's type.
-    const local = await host.attachments.url(id, 'photo.png');
+    const local = await host.attachments.url(sid, 'photo.png');
     assert.deepStrictEqual([typeof local.url, local.public, near(local.expires, 60)], ['string', false, true]);
     assert.deepStrictEqual(await read(local.url), {
       status: 200,
@@ -1242,20 +1242,20 @@ describe('a direct transfer', () => {
       disposition: null,
       digest: entry.digest,
     });
-    assert.ok(near((await host.attachments.url(id, 'photo.png', { expires: 5 })).expires, 5));
+    assert.ok(near((await host.attachments.url(sid, 'photo.png', { expires: 5 })).expires, 5));
     // What a browser may not show is a download, whatever its register says it is.
-    const page = await read((await host.attachments.url(id, 'page.html')).url);
+    const page = await read((await host.attachments.url(sid, 'page.html')).url);
     assert.deepStrictEqual([page.status, page.type, page.disposition], [200, 'text/html', 'attachment']);
-    assert.strictEqual(await host.attachments.url(id, 'no-such.png'), null);
-    assert.ok(near((await host.attachments.url(id, 'photo.png', { expires: 604_800 })).expires, 604_800), 'a week');
+    assert.strictEqual(await host.attachments.url(sid, 'no-such.png'), null);
+    assert.ok(near((await host.attachments.url(sid, 'photo.png', { expires: 604_800 })).expires, 604_800), 'a week');
     // A week is what a signature may last: this node's bound, since this node signs. A time that is none is refused
     // whoever signs.
-    await assert.rejects(host.attachments.url(id, 'photo.png', { expires: 604_801 }), {
+    await assert.rejects(host.attachments.url(sid, 'photo.png', { expires: 604_801 }), {
       ...INVALID_ARGUMENT,
       message: /a URL this node signs is good for 604800 seconds/,
     });
     for (const expires of [0, 1.5, -1, '60', Infinity]) {
-      await assert.rejects(host.attachments.url(id, 'photo.png', { expires }), INVALID_ARGUMENT);
+      await assert.rejects(host.attachments.url(sid, 'photo.png', { expires }), INVALID_ARGUMENT);
     }
     // The rule itself: shown is what cannot run in the page; a type that is no media type is not said at all.
     const download = (type) => ({ type, disposition: 'attachment' });
@@ -1289,33 +1289,33 @@ describe('a direct transfer', () => {
       ['gzip', 'audio/mpeg', text],
     );
     for (const expires of [0, -1, 1.5, '60', 604_801]) {
-      await assert.rejects(host.attachments.url(id, 'photo.png', { expires }), INVALID_ARGUMENT);
+      await assert.rejects(host.attachments.url(sid, 'photo.png', { expires }), INVALID_ARGUMENT);
     }
     // On a node that dials it: the host signs, for a peer whose record names the blob.
     const { db, calls } = await dialing(t, unit, { direct: { origins: [origin] } });
-    await waitUntil(async () => (await db.get(id))?._attachments?.['page.html'] !== undefined);
-    assert.strictEqual(await db.attachments.has(id, 'photo.png'), false, 'a link needs none of the bytes here');
+    await waitUntil(async () => (await db.get(sid))?._attachments?.['page.html'] !== undefined);
+    assert.strictEqual(await db.attachments.has(sid, 'photo.png'), false, 'a link needs none of the bytes here');
     requests.length = 0;
-    const link = await db.attachments.url(id, 'photo.png');
+    const link = await db.attachments.url(sid, 'photo.png');
     assert.deepStrictEqual(Object.keys(link).sort(), ['expires', 'public', 'url']);
     assert.deepStrictEqual([link.public, near(link.expires, 60)], [false, true]);
     assert.deepStrictEqual(
       calls.filter(([name]) => name === 'syncom/blob'),
-      [['syncom/blob', { digest: entry.digest, link: true, id, name: 'photo.png' }]],
+      [['syncom/blob', { digest: entry.digest, link: true, sid, name: 'photo.png' }]],
     );
     assert.deepStrictEqual(requests, [], 'signed, not fetched');
     assert.strictEqual((await read(link.url)).digest, entry.digest);
-    assert.strictEqual(await db.attachments.has(id, 'photo.png'), false);
-    assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 30 })).expires, 30));
-    assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 6000 })).expires, 600), 'the host’s most');
+    assert.strictEqual(await db.attachments.has(sid, 'photo.png'), false);
+    assert.ok(near((await db.attachments.url(sid, 'photo.png', { expires: 30 })).expires, 30));
+    assert.ok(near((await db.attachments.url(sid, 'photo.png', { expires: 6000 })).expires, 600), 'the host’s most');
     // One check of a link's time, and one bound where nobody here signs: the host's. More than a week asked of a
     // node that signs nothing was refused by `url()` and passed by `blobLink` — the same number.
-    assert.ok(near((await db.attachments.url(id, 'photo.png', { expires: 700_000 })).expires, 600));
-    assert.ok(near((await db.sync.blobLink(entry.digest, { id, name: 'photo.png', expires: 700_000 })).expires, 600));
-    await assert.rejects(db.attachments.url(id, 'photo.png', { expires: 0 }), INVALID_ARGUMENT);
-    assert.strictEqual((await read((await db.attachments.url(id, 'page.html')).url)).disposition, 'attachment');
+    assert.ok(near((await db.attachments.url(sid, 'photo.png', { expires: 700_000 })).expires, 600));
+    assert.ok(near((await db.sync.blobLink(entry.digest, { sid, name: 'photo.png', expires: 700_000 })).expires, 600));
+    await assert.rejects(db.attachments.url(sid, 'photo.png', { expires: 0 }), INVALID_ARGUMENT);
+    assert.strictEqual((await read((await db.attachments.url(sid, 'page.html')).url)).disposition, 'attachment');
     // The sync manager's own: what the host said of the blob beside the URL.
-    const asked = await db.sync.blobLink(entry.digest, { id, name: 'photo.png', expires: 10 });
+    const asked = await db.sync.blobLink(entry.digest, { sid, name: 'photo.png', expires: 10 });
     assert.deepStrictEqual(
       [asked.size, asked.type, asked.via, asked.public, near(asked.expires, 10)],
       [5000, 'image/png', 'mem://host', false, true],
@@ -1324,7 +1324,7 @@ describe('a direct transfer', () => {
     await assert.rejects(db.sync.blobLink(entry.digest, { expires: 0 }), INVALID_ARGUMENT);
     // Through the door of the bytes: a blob no record names, one the store lacks, a time that is none.
     const none = { code: 'ALX_ERR_BLOB_URL_UNAVAILABLE', digest: entry.digest, asked: 1 };
-    await assert.rejects(db.sync.blobLink(entry.digest, { id, name: 'other.png' }), (error) => {
+    await assert.rejects(db.sync.blobLink(entry.digest, { sid, name: 'other.png' }), (error) => {
       assert.deepStrictEqual([error.code, error.asked, error.cause.code], [none.code, 1, 404]);
       return true;
     });
@@ -1332,7 +1332,7 @@ describe('a direct transfer', () => {
     const context = { client: { data: {} } };
     await unit.hello.handler(context, { node: 'probe', scopes: ['*'], protocol: 1 }).catch(() => {});
     const ask = (args) =>
-      unit.blob.handler(context, { digest: entry.digest, id, name: 'photo.png', link: true, ...args });
+      unit.blob.handler(context, { digest: entry.digest, sid, name: 'photo.png', link: true, ...args });
     for (const expires of [0, 1.5, '60', -5]) {
       await assert.rejects(ask({ expires }), { code: 400, reason: 'BAD_EXPIRES' });
     }
@@ -1353,8 +1353,8 @@ describe('a direct transfer', () => {
       plugins: [attachments()],
     });
     t.after(() => reader.close().catch(() => {}));
-    await waitUntil(() => reader.hasRecord(id));
-    assert.strictEqual((await read((await reader.attachments.url(id, 'photo.png')).url)).digest, entry.digest);
+    await waitUntil(() => reader.hasRecord(sid));
+    assert.strictEqual((await read((await reader.attachments.url(sid, 'photo.png')).url)).digest, entry.digest);
     // By digest alone, where the host serves so: no register says what it is, so it is a download of bytes.
     const any = host.sync.unit({ access: 'public', direct: true, allow: { blob: 'any' } });
     const loose = await dialing(t, any, { direct: { origins: [origin] } });
@@ -1371,17 +1371,17 @@ describe('a direct transfer', () => {
       direct: { origins: [origin] },
       engine: blobsEngine(syncom.memoryEngine(), signer.store),
     });
-    await waitUntil(() => hub.db.hasRecord(id));
-    const far = await hub.db.attachments.url(id, 'photo.png');
+    await waitUntil(() => hub.db.hasRecord(sid));
+    const far = await hub.db.attachments.url(sid, 'photo.png');
     assert.strictEqual(new URL(far.url).origin, origin, 'the host’s store, not this node’s');
-    await hub.db.attachments.get(id, 'photo.png');
-    const own = await hub.db.attachments.url(id, 'photo.png');
+    await hub.db.attachments.get(sid, 'photo.png');
+    const own = await hub.db.attachments.url(sid, 'photo.png');
     assert.strictEqual(new URL(own.url).origin, signer.origin, 'its own, once it holds them');
     await host.transact((tx) =>
-      tx.update(id, { '_attachments/gone.bin': { digest: 'a'.repeat(64), type: 'x', length: 1 } }),
+      tx.update(sid, { '_attachments/gone.bin': { digest: 'a'.repeat(64), type: 'x', length: 1 } }),
     );
-    await waitUntil(async () => (await db.get(id))?._attachments?.['gone.bin'] !== undefined);
-    await assert.rejects(db.attachments.url(id, 'gone.bin'), (error) => {
+    await waitUntil(async () => (await db.get(sid))?._attachments?.['gone.bin'] !== undefined);
+    await assert.rejects(db.attachments.url(sid, 'gone.bin'), (error) => {
       assert.deepStrictEqual([error.code, error.cause.code], ['ALX_ERR_BLOB_URL_UNAVAILABLE', 404]);
       return true;
     });
@@ -1389,15 +1389,15 @@ describe('a direct transfer', () => {
 
   it('should hand out no URL where nobody signs one, nor one a host answered that is no URL to hand on', async (t) => {
     const { host, origin } = await hosting(t);
-    const id = await host.insert({ title: 'with a photo' });
-    const entry = await host.attachments.put(id, 'photo.png', pattern(100, 1), { type: 'image/png' });
+    const sid = await host.insert({ title: 'with a photo' });
+    const entry = await host.attachments.put(sid, 'photo.png', pattern(100, 1), { type: 'image/png' });
     const unavailable = { name: 'SyncomError', code: 'ALX_ERR_BLOB_URL_UNAVAILABLE' };
     // A host that answers no URLs, and one that answers uploads alone: asked, and refused.
     for (const direct of [false, { get: false }]) {
       const quiet = host.sync.unit({ access: 'public', direct });
       const { db } = await dialing(t, quiet, { direct: { origins: [origin] } });
-      await waitUntil(() => db.hasRecord(id));
-      await assert.rejects(db.attachments.url(id, 'photo.png'), (error) => {
+      await waitUntil(() => db.hasRecord(sid));
+      await assert.rejects(db.attachments.url(sid, 'photo.png'), (error) => {
         assert.deepStrictEqual(
           [error.code, error.digest, error.asked, error.cause.code],
           [unavailable.code, entry.digest, 1, 403],
@@ -1421,15 +1421,15 @@ describe('a direct transfer', () => {
     await lean.attachments.put(leanId, 'a.bin', pattern(10));
     await assert.rejects(lean.attachments.url(leanId, 'a.bin'), {
       ...unavailable,
-      id: leanId,
+      sid: leanId,
       attachment: 'a.bin',
       asked: 0,
     });
     // A URL that is none this node hands on: not https, of no origin named — a host's word is not a reader's link.
     const unit = host.sync.unit({ access: 'public', direct: true });
     const wary = await dialing(t, unit, {});
-    await waitUntil(() => wary.db.hasRecord(id));
-    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), (error) => {
+    await waitUntil(() => wary.db.hasRecord(sid));
+    await assert.rejects(wary.db.attachments.url(sid, 'photo.png'), (error) => {
       assert.deepStrictEqual(
         [error.code, error.cause.code, error.cause.reason],
         [unavailable.code, 'ALX_ERR_DIRECT_FAILED', 'url'],
@@ -1441,27 +1441,27 @@ describe('a direct transfer', () => {
     const { call } = link;
     let answer = { digest: entry.digest, size: 100, type: 'image/png', url: 'https://cdn.example/photo', public: true };
     link.call = (name, args) => (name === 'syncom/blob' ? Promise.resolve(answer) : call.call(link, name, args));
-    assert.deepStrictEqual(await wary.db.attachments.url(id, 'photo.png'), {
+    assert.deepStrictEqual(await wary.db.attachments.url(sid, 'photo.png'), {
       url: 'https://cdn.example/photo',
       expires: null,
       public: true,
     });
     answer = { ...answer, expires: 'soon', public: 'yes' };
-    assert.deepStrictEqual(await wary.db.attachments.url(id, 'photo.png'), {
+    assert.deepStrictEqual(await wary.db.attachments.url(sid, 'photo.png'), {
       url: 'https://cdn.example/photo',
       expires: null,
       public: false,
     });
     answer = { ...answer, url: 'https://user:secret@cdn.example/photo' };
-    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), unavailable);
+    await assert.rejects(wary.db.attachments.url(sid, 'photo.png'), unavailable);
     answer = null;
-    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), unavailable);
+    await assert.rejects(wary.db.attachments.url(sid, 'photo.png'), unavailable);
     // A peer that is not connected is not asked.
     await wary.db.sync.stop();
-    await assert.rejects(wary.db.attachments.url(id, 'photo.png'), { ...unavailable, asked: 0, cause: null });
+    await assert.rejects(wary.db.attachments.url(sid, 'photo.png'), { ...unavailable, asked: 0, cause: null });
     const trusting = await dialing(t, unit, { direct: { get: false, put: false, origins: [origin] } });
-    await waitUntil(() => trusting.db.hasRecord(id));
-    await assert.rejects(trusting.db.attachments.url(id, 'photo.png'), unavailable, 'no origins without sync.direct');
+    await waitUntil(() => trusting.db.hasRecord(sid));
+    await assert.rejects(trusting.db.attachments.url(sid, 'photo.png'), unavailable, 'no origins without sync.direct');
   });
 });
 

@@ -5,7 +5,7 @@
 // transaction that committed late, a replica that lagged, a writer whose clock runs behind. Under `lookback` ms a
 // pull run starts that far BEFORE its checkpoint instead, and reads on from there:
 //
-//   - The checkpoint is the adapter's position — the newest stamp pulled through, with its id — and never moves
+//   - The checkpoint is the adapter's position — the newest stamp pulled through, with its sid — and never moves
 //     back. While a run is under way it carries `from`, the position the next page reads on after: a page inside
 //     the window moves the checkpoint (so the connector's "full pages at one position" guard is never met), a run
 //     cut short goes on from there, and the page that comes short carries none — the next run rewinds again.

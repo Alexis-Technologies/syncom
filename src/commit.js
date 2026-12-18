@@ -21,7 +21,7 @@ const { fieldName } = require('./args.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
 const { ENTRIES } = require('./symbols.js');
-const { isPlainObject, asJson, VALIDATED, MAX_MESSAGE, isRecordId, invalidId } = require('./shape.js');
+const { isPlainObject, asJson, VALIDATED, MAX_MESSAGE, isRecordSid, invalidSid } = require('./shape.js');
 const { nestsWithin, MAX_JSON_DEPTH, MAX_WIRE_DEPTH } = require('./shape.js');
 const { ancestorsOf } = require('./paths.js');
 const { compose } = require('./compose.js');
@@ -46,12 +46,12 @@ const commitResult = (op) => {
 // whole-record write that does not name it keeps it, and neither a write nor
 // a set may name another. A peer's op is applied as it is — it is already in
 // the peer's log, and the collection membership it carries is theirs to keep.
-const sameType = (type, id, data, current) => {
+const sameType = (type, sid, data, current) => {
   const before = current?.$type;
   if (before === undefined) return data;
   if (data.$type === undefined) return type === 'write' ? { ...data, $type: before } : data;
   if (data.$type !== before) {
-    throw new DataError(`Record ${id} is a ${before}; $type is immutable`, { code: 'ALX_ERR_TYPE_IMMUTABLE' });
+    throw new DataError(`Record ${sid} is a ${before}; $type is immutable`, { code: 'ALX_ERR_TYPE_IMMUTABLE' });
   }
   return data;
 };
@@ -68,41 +68,41 @@ const HINTS = {
 // `malformed` is a payload the engine does not admit after the arguments
 // were checked — a bug in the caller or here, never a peer's doing on this
 // path — so it is a TypeError, not a coded failure.
-const refuse = (core, id, rejected) => {
+const refuse = (core, sid, rejected) => {
   if (rejected.length === 0) return;
   const { field, reason, detail, count, max } = rejected[0];
   if (reason === 'malformed') {
-    throw new ArgumentError(`Field ${field} of record ${id}: the engine does not admit this payload`);
+    throw new ArgumentError(`Field ${field} of record ${sid}: the engine does not admit this payload`);
   }
   if (reason === 'member') {
     const { prefix, member } = rejected[0];
-    const message = `Field ${field} of record ${id}: ${prefix} has no element or node ${member}`;
-    throw new SyncomError(message, { code: 'ALX_ERR_NOT_FOUND', id, field: prefix, elem: member });
+    const message = `Field ${field} of record ${sid}: ${prefix} has no element or node ${member}`;
+    throw new SyncomError(message, { code: 'ALX_ERR_NOT_FOUND', sid, field: prefix, elem: member });
   }
   const fields = { field, kind: reason };
   if (detail !== undefined) Object.assign(fields, { detail, count, max });
   if (rejected[0].prefix !== undefined) fields.prefix = rejected[0].prefix;
   const hint = HINTS[reason] ?? core.plugins.hints[reason] ?? `held by another kind (${reason})`;
   const where = fields.prefix === undefined ? `Field ${field}` : `Field ${field} lies under ${fields.prefix}, which`;
-  throw new SyncomError(`${where} of record ${id} is ${hint}`, { code: 'ALX_ERR_FIELD_KIND', ...fields });
+  throw new SyncomError(`${where} of record ${sid} is ${hint}`, { code: 'ALX_ERR_FIELD_KIND', ...fields });
 };
 
-// `$type` and the fields a composite id is derived from are the record's for
-// good: an unset of them, or a set of an id field to another value (as text —
-// the id was derived as text), is refused before anything is stamped;
+// `$type` and the fields a composite sid is derived from are the record's for
+// good: an unset of them, or a set of a sid field to another value (as text —
+// the sid was derived as text), is refused before anything is stamped;
 // `sameType` holds `$type` on a write and a set.
-const immutables = (core, type, id, payload, data) => {
-  const fields = core.idFields(data);
+const immutables = (core, type, sid, payload, data) => {
+  const fields = core.sidFields(data);
   if (type === 'unset') {
     const named = fields === null ? null : new Set(fields);
     const names = payload.value;
     for (let i = 0; i < names.length; i++) {
       if (names[i] === '$type' && typeof data.$type === 'string') {
-        throw new DataError(`Record ${id} is a ${data.$type}; $type is immutable`, { code: 'ALX_ERR_TYPE_IMMUTABLE' });
+        throw new DataError(`Record ${sid} is a ${data.$type}; $type is immutable`, { code: 'ALX_ERR_TYPE_IMMUTABLE' });
       }
       if (named !== null && named.has(names[i])) {
-        throw new DataError(`Record ${id}: ${names[i]} is part of its id and cannot be unset`, {
-          code: 'ALX_ERR_ID_IMMUTABLE',
+        throw new DataError(`Record ${sid}: ${names[i]} is part of its sid and cannot be unset`, {
+          code: 'ALX_ERR_SID_IMMUTABLE',
         });
       }
     }
@@ -113,8 +113,8 @@ const immutables = (core, type, id, payload, data) => {
     const field = fields[i];
     if (!Object.hasOwn(payload.data, field)) continue;
     if (String(payload.data[field]) !== String(data[field])) {
-      throw new DataError(`Record ${id}: ${field} is part of its id and cannot change`, {
-        code: 'ALX_ERR_ID_IMMUTABLE',
+      throw new DataError(`Record ${sid}: ${field} is part of its sid and cannot change`, {
+        code: 'ALX_ERR_SID_IMMUTABLE',
       });
     }
   }
@@ -122,11 +122,11 @@ const immutables = (core, type, id, payload, data) => {
 
 // A swap's expectation, checked inside the queue against the record as it
 // reads: a live one, or an encrypted one's data.
-const expectation = async (core, id, current, expect) => {
+const expectation = async (core, sid, current, expect) => {
   let seen = null;
   if (current?.encrypted) seen = current.data;
-  else if (current && isAlive(current)) seen = await core.view(id, current);
-  if (!seen) throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id });
+  else if (current && isAlive(current)) seen = await core.view(sid, current);
+  if (!seen) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
   for (const key of Object.keys(expect)) {
     if (seen[key] !== expect[key]) return false;
   }
@@ -147,39 +147,39 @@ const replaced = async (core, type, payload, context) => {
 
 // Encrypted at rest for THIS node's key: written directly, outside the op
 // log, because no peer could read it.
-const seal = async (core, id, data) => {
+const seal = async (core, sid, data) => {
   if (core.seal === null) throw missing('an encrypted record', 'encryption');
   const record = await core.seal.encrypt(data);
   if (core.chain) {
-    const block = await core.chain.block({ id, hash: await core.hash(record) });
-    await core.entries.writeSealed(id, record, data, block.hash, { put: block.puts });
+    const block = await core.chain.block({ sid, hash: await core.hash(record) });
+    await core.entries.writeSealed(sid, record, data, block.hash, { put: block.puts });
     core.chain.committed(block.hash);
-  } else await core.entries.writeSealed(id, record, data, null);
+  } else await core.entries.writeSealed(sid, record, data, null);
   core.saveCatalog();
 };
 
-const unseal = async (core, id) => {
-  await core.entries.remove(id);
+const unseal = async (core, sid) => {
+  await core.entries.remove(sid);
   core.saveCatalog();
 };
 
 // A write to a sealed record: set and write map onto the encrypted save, a
 // delete or purge removes it; a counter or a set needs ops.
-const sealedData = (type, id, payload, current) => {
+const sealedData = (type, sid, payload, current) => {
   if (type === 'write') return payload.data;
   if (type === 'set') return { ...current?.data, ...payload.data };
   if (type === 'delete' || type === 'purge') return null;
-  throw new SyncomError(`Record ${id} is encrypted; ${type} needs a replicated record`, { code: 'ALX_ERR_ENCRYPTED' });
+  throw new SyncomError(`Record ${sid} is encrypted; ${type} needs a replicated record`, { code: 'ALX_ERR_ENCRYPTED' });
 };
 
-const commitSealed = async (core, type, id, payload, current, context, source) => {
-  const data = sealedData(type, id, payload, current);
-  if (data === null) await unseal(core, id);
-  else await seal(core, id, data);
+const commitSealed = async (core, type, sid, payload, current, context, source) => {
+  const data = sealedData(type, sid, payload, current);
+  if (data === null) await unseal(core, sid);
+  else await seal(core, sid, data);
   try {
     if (core.hooks.afterWrite !== null) await core.hook('afterWrite', context, null);
   } finally {
-    core.refresh(id, data, data === null ? {} : { ...data }, source);
+    core.refresh(sid, data, data === null ? {} : { ...data }, source);
   }
   return undefined;
 };
@@ -206,7 +206,7 @@ const scopeData = (type, payload, current) => {
 // see vector.js opKey). The record (`dataOf()`) is read for it only where a
 // scope function was given (`core.scoped`); `scopeOf` composes it.
 const assignScope = (core, op, dataOf) => {
-  const scope = core.scoped ? core.scopeOf(op.id, dataOf()) : GLOBAL_SCOPE;
+  const scope = core.scoped ? core.scopeOf(op.sid, dataOf()) : GLOBAL_SCOPE;
   if (scope === GLOBAL_SCOPE) delete op.scope;
   else op.scope = scope;
   op.seq = core.seqOf(opKey(op)) + 1;
@@ -300,15 +300,15 @@ const isStale = (core, type, current) =>
   isAlive(current) &&
   (current.meta.v ?? 1) < core.version;
 
-const prepareOp = (core, type, id, payload, current, who, from) => {
+const prepareOp = (core, type, sid, payload, current, who, from) => {
   // Delete wins: a field op on a deleted (or purged) record would lie in its meta unseen — refused here as
   // update() refuses it; a whole-record write is what brings a deleted record back. An absent one it makes.
   if (current && !current.encrypted && !WHOLE.has(type) && !isAlive(current)) {
-    throw new SyncomError(`Record ${id} not found`, { code: 'ALX_ERR_NOT_FOUND', id });
+    throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
   }
-  refuse(core, id, kindClash(type, payload, current, core.plugins));
-  core.observe(latestHeld(current?.meta), id);
-  const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type, id };
+  refuse(core, sid, kindClash(type, payload, current, core.plugins));
+  core.observe(latestHeld(current?.meta), sid);
+  const op = { origin: core.nodeId, seq: 0, ts: core.clock.now(), type, sid };
   if (from) op.from = from;
   // The writer's schema version rides on the op: what a reader on another
   // version lenses the record through.
@@ -347,7 +347,7 @@ const prepareOp = (core, type, id, payload, current, who, from) => {
   // A plugin's op: what travels is resolved inside the queue, against the
   // record as it is — an index into an anchor, a sibling into a place.
   const mod = core.plugins.byType[type];
-  if (mod !== undefined) op.value = mod.resolve(core, id, type, payload, current);
+  if (mod !== undefined) op.value = mod.resolve(core, sid, type, payload, current);
   else if (!Object.hasOwn(TAKES, type) && !CORE.has(type)) throw missing(`a ${type} op`);
   return op;
 };
@@ -358,8 +358,8 @@ const CORE = new Set(['write', 'set', 'unset', 'version', 'inc', 'add', 'remove'
 // A unique key another record holds: refused here, where one writer can be
 // told. Two concurrent writers on two nodes cannot be — see the `conflict`
 // event on the apply path.
-const assertUnique = async (core, id, entry) => {
-  const conflicts = await core.conflicts(id, entry);
+const assertUnique = async (core, sid, entry) => {
+  const conflicts = await core.conflicts(sid, entry);
   if (conflicts.length === 0) return;
   const issues = [];
   for (let i = 0; i < conflicts.length; i++) {
@@ -377,7 +377,7 @@ const assertUnique = async (core, id, entry) => {
 // carries no data to fold. Returns `{ entry, delta }`, or null for an op that
 // changes nothing.
 const validateLocal = async (core, op, current, visible, context, unchecked = false) => {
-  const { id, type } = op;
+  const { sid, type } = op;
   const applied = applyLocal(core, op, current);
   if (applied === null) return null;
   // A migration's op (`UNCHECKED`): the write after it is checked, over the record as both leave it.
@@ -387,12 +387,12 @@ const validateLocal = async (core, op, current, visible, context, unchecked = fa
   if (def?.validator && VALIDATED.has(type)) {
     // Through the lens: a record of an older version is validated as it
     // reads, and a set is folded against how it read before the write.
-    const output = await def.validator(project(def, id, await core.view(id, entry)));
+    const output = await def.validator(project(def, sid, await core.view(sid, entry)));
     // A `version` op's registers are folded as a set's: a set that made the record (`opOf`), migrate()'s.
     if (type === 'write' || type === 'set' || (type === 'version' && op.data !== undefined)) {
       const validated = unproject(def, output, entry.data.$type);
       if (type === 'write') op.data = validated;
-      else op.data = foldSet(op.data, validated, visible ? project(def, id, await core.view(id, current)) : {});
+      else op.data = foldSet(op.data, validated, visible ? project(def, sid, await core.view(sid, current)) : {});
       if (context !== null) context.data = op.data;
       const again = applyLocal(core, op, current);
       if (again === null) return null;
@@ -400,7 +400,7 @@ const validateLocal = async (core, op, current, visible, context, unchecked = fa
     }
   }
   // Unique keys are the entity's: a record of none has none to check.
-  if (VALIDATED.has(type) && def?.unique?.length > 0) await assertUnique(core, id, entry);
+  if (VALIDATED.has(type) && def?.unique?.length > 0) await assertUnique(core, sid, entry);
   return { entry, delta, changes };
 };
 
@@ -420,7 +420,7 @@ const validates = (core, entry, type) => {
 // for an op that changes nothing; a refusal throws.
 const applyLocal = (core, op, current) => {
   const { entry, changed, delta, rejected, changes } = applyOp(current, op, core.limits);
-  refuse(core, op.id, rejected);
+  refuse(core, op.sid, rejected);
   return changed ? { entry, delta, changes } : null;
 };
 
@@ -475,7 +475,7 @@ const issue = async (core, op, entry) => {
   }
   const ticket = core.log.enqueue([op], { ready, fps, headers });
   const position = ticket.entries[0].seq;
-  core.inflight(op.id, entry, position);
+  core.inflight(op.sid, entry, position);
   return { ticket, position };
 };
 
@@ -485,14 +485,14 @@ const issue = async (core, op, entry) => {
 // did not reach the disk rejects the ticket — the storage has dropped the
 // in-flight entry already — and the write fails with it.
 const land = async (core, op, entry, { ticket, position }) => {
-  const { id } = op;
+  const { sid } = op;
   await ticket.done;
   // Logged: the write is durable from here and replicates from the log.
   // Under `createDatabase({ defer })` the file and the block wait for the flush
   // (the DeferredWindow (src/defer.js)): held in memory, the batch unapplied until then.
   if (core.defer > 0) {
-    await core.deferred(id, entry, position);
-    core.settled(id, position);
+    await core.deferred(sid, entry, position);
+    core.settled(sid, position);
     core.saveCatalog();
     return position;
   }
@@ -503,15 +503,15 @@ const land = async (core, op, entry, { ticket, position }) => {
     if (core.chain) {
       const hash = await core.hash(entry.data);
       // The block, its tail and the record in one write set (one transaction where the engine has them).
-      const block = await core.chain.block({ id, hash, from: core.log.formatId(position) });
-      await core.entries.write(id, entry, block.hash, { put: block.puts });
+      const block = await core.chain.block({ sid, hash, from: core.log.formatId(position) });
+      await core.entries.write(sid, entry, block.hash, { put: block.puts });
       core.chain.committed(block.hash);
-    } else await core.entries.write(id, entry, null);
+    } else await core.entries.write(sid, entry, null);
     core.log.applied(position);
   } catch (error) {
-    await core.unpersisted(new Map([[id, entry]]), error);
+    await core.unpersisted(new Map([[sid, entry]]), error);
   }
-  core.settled(id, position);
+  core.settled(sid, position);
   core.saveCatalog();
   return position;
 };
@@ -542,7 +542,7 @@ const afterWritten = async (core, op, entry, delta, context, source, via, commit
 };
 
 const announced = (core, op, entry, delta, source, via, committed, changes, refresh) => {
-  if (refresh) core.refresh(op.id, isAlive(entry) ? entry.data : null, delta, source, entry);
+  if (refresh) core.refresh(op.sid, isAlive(entry) ? entry.data : null, delta, source, entry);
   // What an undo manager keeps of a local commit: the record before and
   // after, as copies, and every field's kind — built only for a listener.
   if (committed !== null && entry !== null && core.listening('commit')) {
@@ -620,7 +620,7 @@ const transacted = (core, { local, via, source, message, ops, changes, entries, 
 // The changes of an op tagged with its record, for a transaction event:
 // pushed onto `into`.
 const tagged = (op, changes, into = []) => {
-  for (let i = 0; i < changes.length; i++) into.push({ id: op.id, ...changes[i] });
+  for (let i = 0; i < changes.length; i++) into.push({ sid: op.sid, ...changes[i] });
   return into;
 };
 
@@ -675,8 +675,8 @@ const copyPayload = (payload) => {
 // before it appends anything, so an index out of range, a kind clash, a
 // cycle or a type change refuses the batch whole. Hooks and validators are
 // not run here; they run on the real commits, which may still refuse.
-const rehearse = async (core, id, ops) => {
-  let current = await core.current(id);
+const rehearse = async (core, sid, ops) => {
+  let current = await core.current(sid);
   if (current?.encrypted) return;
   const scratch = { ...core, editing: null };
   for (const pair of ops) {
@@ -684,14 +684,14 @@ const rehearse = async (core, id, ops) => {
     const given = pair[1];
     const payload = copyPayload(given);
     const visible = current && isAlive(current) ? compose(current, core.plugins) : null;
-    if (type === 'write' || type === 'set') payload.data = sameType(type, id, payload.data, visible);
+    if (type === 'write' || type === 'set') payload.data = sameType(type, sid, payload.data, visible);
     // A rehearsal reserves nothing a writer would (`editing`: src/text/kind.js extendsRun).
-    const op = prepareOp(scratch, type, id, payload, current, null, null);
+    const op = prepareOp(scratch, type, sid, payload, current, null, null);
     // A plugin's op that resolved to nothing (a tree move to where the node is): nothing to write.
     if (op.value === null) continue;
     if (type === 'unset' && op.value.length === 0) continue;
     const { entry, changed, rejected } = applyOp(current, op, core.limits);
-    refuse(core, id, rejected);
+    refuse(core, sid, rejected);
     if (changed) current = entry;
   }
 };
@@ -723,23 +723,23 @@ const messageArg = (message) => {
 const visibleOf = (core, current, when) =>
   when && current && (current.encrypted || isAlive(current)) ? compose(current, core.plugins) : null;
 
-const prepare = async (core, type, id, payload, options) => {
+const prepare = async (core, type, sid, payload, options) => {
   const { source = null, via = null, from = null, encrypted = false, actor, expect = null, message } = options;
   const opMessage = messageArg(message);
-  const current = await core.current(id);
+  const current = await core.current(sid);
   if (expect === ABSENT && current && (current.encrypted || isAlive(current))) {
-    throw new SyncomError(`Record ${id} exists already`, {
+    throw new SyncomError(`Record ${sid} exists already`, {
       code: 'ALX_ERR_EXISTS',
-      id,
+      sid,
       entity: current.data?.$type ?? null,
     });
   }
   if (encrypted && current && !current.encrypted) {
-    throw new SyncomError(`Record ${id} is replicated and cannot become encrypted`, { code: 'ALX_ERR_ENCRYPTED' });
+    throw new SyncomError(`Record ${sid} is replicated and cannot become encrypted`, { code: 'ALX_ERR_ENCRYPTED' });
   }
-  if (expect !== null && expect !== ABSENT && !(await expectation(core, id, current, expect))) return { op: MISMATCH };
+  if (expect !== null && expect !== ABSENT && !(await expectation(core, sid, current, expect))) return { op: MISMATCH };
   if ((type === 'set' || type === 'unset') && current && !current.encrypted && isAlive(current)) {
-    immutables(core, type, id, payload, current.data);
+    immutables(core, type, sid, payload, current.data);
   }
   payload = copyPayload(payload);
   // Sealed: this write is encrypted, or the record already is. An
@@ -758,11 +758,11 @@ const prepare = async (core, type, id, payload, options) => {
   let who = core.actorOf(actor);
   if (who !== null && typeof who === 'object') who = await who;
   const context = isHooked
-    ? { type, id, ...payload, current: visible, encrypted: sealed, source, via, from, v: core.version, actor: who }
+    ? { type, sid, ...payload, current: visible, encrypted: sealed, source, via, from, v: core.version, actor: who }
     : null;
   if (beforeWrite !== null) payload = await replaced(core, type, payload, context);
-  if (sealed) return { op: await commitSealed(core, type, id, payload, current, context, source), sealed: true };
-  const op = opOf(core, type, id, payload, current, visible, who, from, opMessage, context);
+  if (sealed) return { op: await commitSealed(core, type, sid, payload, current, context, source), sealed: true };
+  const op = opOf(core, type, sid, payload, current, visible, who, from, opMessage, context);
   if (op === null) return { op: null };
   const applied = await validateLocal(core, op, current, visible, context, options[UNCHECKED] === true);
   if (applied === null) return { op: null };
@@ -772,12 +772,12 @@ const prepare = async (core, type, id, payload, options) => {
 // The op a local write makes, before it is applied: a write's or a set's
 // keys checked and its `$type` kept, the op stamped, scoped and resolved —
 // null when it writes nothing.
-const opOf = (core, type, id, payload, current, visible, who, from, opMessage, context) => {
+const opOf = (core, type, sid, payload, current, visible, who, from, opMessage, context) => {
   if (type === 'write' || type === 'set') {
     // Every key a field name or a path of them: a key that is neither would
     // be left out of the op without a word.
     for (const key of Object.keys(payload.data ?? {})) fieldName(type === 'write' ? 'set' : 'update', key);
-    const data = sameType(type, id, payload.data, visible);
+    const data = sameType(type, sid, payload.data, visible);
     if (context !== null) context.data = data;
     payload = { ...payload, data };
     // A set that makes a record says what version the record is of, as the `version` op carrying its fields: a
@@ -796,11 +796,11 @@ const opOf = (core, type, id, payload, current, visible, who, from, opMessage, c
     // A tombstone that carries data keeps the record's collection: the tombstone stays the
     // collection's (a collection's export, its events), as a reset does.
     for (const key of Object.keys(payload.data)) fieldName('delete', key);
-    const data = sameType('write', id, payload.data, visibleOf(core, current, true));
+    const data = sameType('write', sid, payload.data, visibleOf(core, current, true));
     if (context !== null) context.data = data;
     payload = { ...payload, data };
   }
-  const op = prepareOp(core, type, id, payload, current, who, from);
+  const op = prepareOp(core, type, sid, payload, current, who, from);
   if (opMessage !== undefined) op.msg = opMessage;
   // A plugin's op that resolved to nothing — a tree move to where the node
   // already is — writes nothing.
@@ -815,7 +815,7 @@ const prepared = (core, op, applied, current, context, source, via) => {
   // The data a beforeWrite hook or a validator handed back, as the op
   // carries it: never deeper than a peer takes.
   if (op.data !== undefined && !nestsWithin(op.data, MAX_WIRE_DEPTH)) {
-    throw new ArgumentError(`Record ${op.id}: its data nests deeper than ${MAX_WIRE_DEPTH} levels`);
+    throw new ArgumentError(`Record ${op.sid}: its data nests deeper than ${MAX_WIRE_DEPTH} levels`);
   }
   // The validator may have filled the field the scope reads (a default):
   // the stream is the one of the record as it is written.
@@ -855,12 +855,12 @@ const signAll = async (core, ops, count) => {
  * — to the op with `answer`, else to nothing; a throw is a rejection with
  * nothing appended.
  */
-const commitAtOnce = (core, type, id, payload, options, current, answer, tally) => {
+const commitAtOnce = (core, type, sid, payload, options, current, answer, tally) => {
   const { source = null, via = null, from = null, actor, message } = options;
   const opMessage = messageArg(message);
   payload = copyPayload(payload);
   const visible = visibleOf(core, current, type === 'write' || type === 'set');
-  const op = opOf(core, type, id, payload, current, visible, core.actorOf(actor), from, opMessage, null);
+  const op = opOf(core, type, sid, payload, current, visible, core.actorOf(actor), from, opMessage, null);
   if (op === null) return Promise.resolve(answer ? null : undefined);
   const applied = applyLocal(core, op, current);
   if (applied === null) return Promise.resolve(answer ? null : undefined);
@@ -889,7 +889,7 @@ const commitAtOnce = (core, type, id, payload, options, current, answer, tally) 
   const onDurable = () => landNow(core, made, position);
   const ticket = core.log.enqueue([op], { fps: [hashText(header)], headers: [header], onDurable });
   position = ticket.entries[0].seq;
-  core.inflight(id, made.entry, position);
+  core.inflight(sid, made.entry, position);
   core.landed(ticket.done);
   made.position = position;
   made.done = ticket.done;
@@ -924,7 +924,7 @@ const coalesced = (core, op, made, current) => {
   if (core.log.lastGathered() !== a || a.sig !== undefined || a.digest !== undefined) return null;
   if (!grown(before, op, made, coalesce)) return null;
   before.delta = assignData(before.delta ?? {}, made.delta);
-  core.inflight(op.id, made.entry, before.position);
+  core.inflight(op.sid, made.entry, before.position);
   return before;
 };
 
@@ -947,7 +947,7 @@ const grown = (before, op, made, coalesce) => {
 // `op` is the next op of `a`'s stream on `a`'s record and field, made by
 // the same actor under the same version and message: what may be one op.
 const isContinuation = (a, op) =>
-  a.id === op.id &&
+  a.sid === op.sid &&
   a.key === op.key &&
   a.seq === op.seq - 1 &&
   opKey(a) === opKey(op) &&
@@ -966,10 +966,10 @@ const landNow = (core, made, position) => {
   const last = lastOf(core);
   if (last.made === made) last.made = null;
   try {
-    core.deferred(op.id, entry, position);
+    core.deferred(op.sid, entry, position);
   } finally {
     // In flight no more whatever the slot did: the next write builds on the cache, never on a phantom.
-    core.settled(op.id, position);
+    core.settled(op.sid, position);
   }
   core.saveCatalog();
   if (core.otel.enabled) core.otel.recordCommit(op.type, 'applied', now() - made.started, 'fast');
@@ -978,7 +978,7 @@ const landNow = (core, made, position) => {
   } finally {
     // Durable whatever a refresh did: the turn is announced (src/log.js says a throw here out loud).
     if (core.listening('transaction')) {
-      const entries = new Map([[op.id, entry]]);
+      const entries = new Map([[op.sid, entry]]);
       const message = op.msg ?? null;
       const eventId = core.log.formatId(position);
       transacted(core, {
@@ -995,8 +995,8 @@ const landNow = (core, made, position) => {
   }
 };
 
-const commitLocal = async (core, type, id, payload, options) => {
-  const made = await prepare(core, type, id, payload, options);
+const commitLocal = async (core, type, sid, payload, options) => {
+  const made = await prepare(core, type, sid, payload, options);
   const { op } = made;
   if (op === null || op === undefined || op === MISMATCH || made.sealed === true) return outcome(op);
   const { entry, delta, changes, ctx: context, source, via, before, previous } = made;
@@ -1010,7 +1010,7 @@ const commitLocal = async (core, type, id, payload, options) => {
       // only while something listens (`transacted` says nothing otherwise).
       if (core.listening('transaction')) {
         const message = op.msg ?? null;
-        const entries = new Map([[op.id, entry]]);
+        const entries = new Map([[op.sid, entry]]);
         const eventId = core.log.formatId(seq);
         transacted(core, {
           local: true,
@@ -1032,11 +1032,11 @@ const commitLocal = async (core, type, id, payload, options) => {
 // touched are not in the catalog nor in flight yet, so they are checked
 // against the keys the transaction holds for them (`uniques`), after the
 // storage's own check.
-const conflictsIn = async (core, uniques, id, entry) => {
-  const found = await core.conflicts(id, entry);
+const conflictsIn = async (core, uniques, sid, entry) => {
+  const found = await core.conflicts(sid, entry);
   const def = core.definitionOf(entry.data);
   if (!def || def.unique.length === 0 || uniques.size === 0) return found;
-  const view = await core.view(id, entry);
+  const view = await core.view(sid, entry);
   // Each (holder, key) once: the storage's own finds first.
   const seen = new Set();
   for (let i = 0; i < found.length; i++) seen.add(`${found[i].other}\0${found[i].fields.join(',')}`);
@@ -1045,7 +1045,7 @@ const conflictsIn = async (core, uniques, id, entry) => {
     const text = core.catalog.uniqueKey(view, key);
     if (text === null) continue;
     const other = uniques.get(`${def.name}\0${key.join(',')}\0${text}`);
-    if (other === undefined || other === id) continue;
+    if (other === undefined || other === sid) continue;
     const pair = `${other}\0${key.join(',')}`;
     if (seen.has(pair)) continue;
     seen.add(pair);
@@ -1068,17 +1068,17 @@ const conflictsIn = async (core, uniques, id, entry) => {
 // An op made inside a transaction is a `syncom.commit` span of its own —
 // the op built, applied, validated — and a commit metric; the append and
 // the landing are the transaction's.
-const tracedPrepare = async (core, type, id, payload, options) => {
+const tracedPrepare = async (core, type, sid, payload, options) => {
   const { otel } = core;
-  if (!otel.enabled) return prepare(core, type, id, payload, options);
+  if (!otel.enabled) return prepare(core, type, sid, payload, options);
   const startedMs = now();
   try {
-    const attributes = { 'syncom.op.type': type, 'syncom.record.id': id };
+    const attributes = { 'syncom.op.type': type, 'syncom.record.sid': sid };
     const made = await traced(
       otel,
       'syncom.commit',
       attributes,
-      () => prepare(core, type, id, payload, options),
+      () => prepare(core, type, sid, payload, options),
       ({ op }) => ({
         'syncom.result': commitResult(op),
         'syncom.scope': op && op !== MISMATCH ? (op.scope ?? GLOBAL_SCOPE) : undefined,
@@ -1098,7 +1098,7 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
   const touched = new Map();
   const reserved = new Map();
   // The unique keys the records touched here hold — `entity\0fields\0key` →
-  // id, and per record the pairs it holds — kept as each op joins, so an op
+  // sid, and per record the pairs it holds — kept as each op joins, so an op
   // is checked against them at once (`conflictsIn`): a scan of every touched
   // record's view per op was N² views, 4 000 rows in 1.8 s.
   const uniques = new Map();
@@ -1126,37 +1126,37 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
   };
   // A record as its newest op here left it: what `current` reads, its unique
   // keys standing for it in `uniques` (none once it is dead).
-  const hold = async (id, entry) => {
-    touched.set(id, entry);
-    const held = uniquesOf.get(id);
+  const hold = async (sid, entry) => {
+    touched.set(sid, entry);
+    const held = uniquesOf.get(sid);
     if (held !== undefined) {
       for (let i = 0; i < held.length; i++) {
-        if (uniques.get(held[i]) === id) uniques.delete(held[i]);
+        if (uniques.get(held[i]) === sid) uniques.delete(held[i]);
       }
-      uniquesOf.delete(id);
+      uniquesOf.delete(sid);
     }
     if (!isAlive(entry)) return;
     const def = core.definitionOf(entry.data);
     if (!def || def.unique.length === 0) return;
-    const view = await core.view(id, entry);
+    const view = await core.view(sid, entry);
     const pairs = [];
     for (let k = 0; k < def.unique.length; k++) {
       const key = def.unique[k];
       const text = core.catalog.uniqueKey(view, key);
       if (text === null) continue;
       const pair = `${def.name}\0${key.join(',')}\0${text}`;
-      uniques.set(pair, id);
+      uniques.set(pair, sid);
       pairs.push(pair);
     }
-    if (pairs.length > 0) uniquesOf.set(id, pairs);
+    if (pairs.length > 0) uniquesOf.set(sid, pairs);
   };
   const tx = {
     ...core,
-    current: (id) => (touched.has(id) ? touched.get(id) : core.current(id)),
+    current: (sid) => (touched.has(sid) ? touched.get(sid) : core.current(sid)),
     // A stream's seq counts the ops made here and not yet appended.
     seqOf: (key) => Math.max(core.seqOf(key), reserved.get(key) ?? 0),
     run: (task) => task(),
-    conflicts: (id, entry) => conflictsIn(core, uniques, id, entry),
+    conflicts: (sid, entry) => conflictsIn(core, uniques, sid, entry),
   };
   // An op made here that continues the one made just before it — of its
   // record, the record's newest, its stream, field, actor and message — is
@@ -1169,35 +1169,35 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     const i = items.length - 1;
     const { op } = made;
     const coalesce = core.plugins.byType[op.type]?.coalesce;
-    if (i < 0 || coalesce === undefined || core.hooks.afterWrite !== null || newestOf.get(op.id) !== i) return null;
+    if (i < 0 || coalesce === undefined || core.hooks.afterWrite !== null || newestOf.get(op.sid) !== i) return null;
     const before = items[i];
     if (!grown(before, op, made, coalesce)) return null;
-    deltas.set(op.id, assignData(deltas.get(op.id) ?? {}, made.delta));
+    deltas.set(op.sid, assignData(deltas.get(op.sid) ?? {}, made.delta));
     return before.op;
   };
   // An op made here joins the transaction: grown into the one before it, or an item of its own.
   const join = async (made) => {
     const folded = grows(made);
     const { op } = made;
-    const { id } = op;
+    const { sid } = op;
     if (folded !== null) {
-      await hold(id, made.entry);
+      await hold(sid, made.entry);
       return folded;
     }
-    const was = newestOf.get(id);
+    const was = newestOf.get(sid);
     if (was !== undefined) release(items[was]);
-    newestOf.set(id, items.length);
-    deltas.set(id, assignData(deltas.get(id) ?? {}, made.delta));
+    newestOf.set(sid, items.length);
+    deltas.set(sid, assignData(deltas.get(sid) ?? {}, made.delta));
     items.push(made);
-    await hold(id, made.entry);
+    await hold(sid, made.entry);
     reserved.set(opKey(op), op.seq);
     return op;
   };
-  const commitIn = async (type, id, payload, options = {}) => {
-    if (!isRecordId(id)) throw invalidId(id);
-    const current = await tx.current(id);
+  const commitIn = async (type, sid, payload, options = {}) => {
+    if (!isRecordSid(sid)) throw invalidSid(sid);
+    const current = await tx.current(sid);
     if (options.encrypted === true || current?.encrypted === true) {
-      throw new SyncomError(`Record ${id} is encrypted: an encrypted write stays outside a transaction`, {
+      throw new SyncomError(`Record ${sid} is encrypted: an encrypted write stays outside a transaction`, {
         code: 'ALX_ERR_ENCRYPTED',
       });
     }
@@ -1207,11 +1207,11 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     // plugin's): a `version` op at this version carrying what the lens changed, the fields of another kind it
     // rewrote laid after it — unchecked, the op after them is what the validator sees — then this op over it.
     // The ops after it in the transaction find it of this version.
-    if (type === 'version') versioned.add(id);
-    else if (!versioned.has(id) && isStale(core, type, current)) {
-      await core.upgrade(tx, id, current, { actor: given.actor, [UNCHECKED]: true });
+    if (type === 'version') versioned.add(sid);
+    else if (!versioned.has(sid) && isStale(core, type, current)) {
+      await core.upgrade(tx, sid, current, { actor: given.actor, [UNCHECKED]: true });
     }
-    const made = await tracedPrepare(tx, type, id, payload, given);
+    const made = await tracedPrepare(tx, type, sid, payload, given);
     const { op } = made;
     if (op === null || op === undefined || op === MISMATCH) return op;
     return join(made);
@@ -1225,10 +1225,10 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
   // the transaction reads the record as that very `from` and nothing
   // validates the record, it is what applying the op again would make.
   tx.commitResolved = async (op, made) => {
-    const { id, type } = op;
-    const current = await tx.current(id);
+    const { sid, type } = op;
+    const current = await tx.current(sid);
     if (current?.encrypted === true) {
-      throw new SyncomError(`Record ${id} is encrypted: an encrypted write stays outside a transaction`, {
+      throw new SyncomError(`Record ${sid} is encrypted: an encrypted write stays outside a transaction`, {
         code: 'ALX_ERR_ENCRYPTED',
       });
     }
@@ -1243,7 +1243,7 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
       const visible = current !== null && isAlive(current) ? compose(current, core.plugins) : null;
       context = {
         type,
-        id,
+        sid,
         key: op.key,
         value: op.value,
         resolved: true,
@@ -1267,8 +1267,8 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     return join(prepared(tx, op, applied, current, context, source, null));
   };
   tx.commit = commitIn;
-  tx.write = (type, id, payload, options) => commitIn(type, id, payload, options).then(NOOP);
-  tx.commitNow = async (type, id, payload, options) => outcome(await commitIn(type, id, payload, options));
+  tx.write = (type, sid, payload, options) => commitIn(type, sid, payload, options).then(NOOP);
+  tx.commitNow = async (type, sid, payload, options) => outcome(await commitIn(type, sid, payload, options));
   // A plugin method that transacts (`applyDelta`), called inside a
   // transaction, runs within it: one append, the outer's actor, source and
   // message. (The storage's `transact` would queue a second turn — behind
@@ -1293,9 +1293,9 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
   for (let i = 0; i < count; i++) positions.push(ticket.entries[i].seq);
   // A record in flight is its newest entry, at its newest position.
   for (const item of newestOf) {
-    const id = item[0];
+    const sid = item[0];
     const last = item[1];
-    core.inflight(id, touched.get(id), positions[last]);
+    core.inflight(sid, touched.get(sid), positions[last]);
   }
   const done = core.landing(async () => {
     await ticket.done;
@@ -1304,23 +1304,23 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     if (core.defer > 0) {
       const held = new Map();
       for (let i = 0; i < count; i++) {
-        const list = held.get(ops[i].id);
-        if (list === undefined) held.set(ops[i].id, [positions[i]]);
+        const list = held.get(ops[i].sid);
+        if (list === undefined) held.set(ops[i].sid, [positions[i]]);
         else list.push(positions[i]);
       }
       for (const pair of held) {
-        const id = pair[0];
+        const sid = pair[0];
         const list = pair[1];
-        await core.deferred(id, touched.get(id), list);
+        await core.deferred(sid, touched.get(sid), list);
       }
     } else if (await core.land(touched, from, to)) {
       // One append: the positions run from `from` to `to` without a gap.
       core.log.applied(from, to);
     }
     for (const pair of newestOf) {
-      const id = pair[0];
+      const sid = pair[0];
       const last = pair[1];
-      core.settled(id, positions[last]);
+      core.settled(sid, positions[last]);
     }
     core.saveCatalog();
     // The transaction event's changes, built only while something listens.
@@ -1332,9 +1332,9 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     let failed = null;
     for (let i = 0; i < count; i++) {
       const { op, entry, ctx: context, before, previous } = items[i];
-      const isLast = newestOf.get(op.id) === i;
+      const isLast = newestOf.get(op.sid) === i;
       const committed = { seq: positions[i], before, previous, txn: positions[0] };
-      const delta = isLast ? deltas.get(op.id) : null;
+      const delta = isLast ? deltas.get(op.sid) : null;
       try {
         await announce(core, op, entry, delta, context, source, null, committed, items[i].changes, isLast);
       } catch (error) {
@@ -1364,13 +1364,13 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
 // the duration recorded covers the landing too, up to the `change`
 // listeners, because that is what the caller awaits. (A bootstrap's merges
 // are counted, never spanned.)
-const tracedCommit = async (core, type, id, payload, options) => {
+const tracedCommit = async (core, type, sid, payload, options) => {
   const { otel } = core;
   const startedMs = now();
   let out = null;
   try {
-    const task = () => commitLocal(core, type, id, payload, options);
-    const attributes = { 'syncom.op.type': type, 'syncom.record.id': id };
+    const task = () => commitLocal(core, type, sid, payload, options);
+    const attributes = { 'syncom.op.type': type, 'syncom.record.sid': sid };
     out = await traced(otel, 'syncom.commit', attributes, task, ({ op }) => ({
       'syncom.result': commitResult(op),
       'syncom.scope': op ? (op.scope ?? GLOBAL_SCOPE) : undefined,
@@ -1401,31 +1401,31 @@ const tracedCommit = async (core, type, id, payload, options) => {
  * to await for it to be durable, written and announced (null when there
  * is none).
  */
-const commit = (core, type, id, payload, options = {}) => {
+const commit = (core, type, sid, payload, options = {}) => {
   if (core.upgrade !== null && !WHOLE.has(type) && options.encrypted !== true) {
-    return upgrading(core, type, id, payload, options);
+    return upgrading(core, type, sid, payload, options);
   }
-  return commitOne(core, type, id, payload, options);
+  return commitOne(core, type, sid, payload, options);
 };
 
-const commitOne = (core, type, id, payload, options) => {
-  if (!core.otel.enabled) return commitLocal(core, type, id, payload, options);
-  return tracedCommit(core, type, id, payload, options);
+const commitOne = (core, type, sid, payload, options) => {
+  if (!core.otel.enabled) return commitLocal(core, type, sid, payload, options);
+  return tracedCommit(core, type, sid, payload, options);
 };
 
 // A local field op on a record of an older schema version: one transaction of the migration and the op
 // (`commitIn` migrates first), so nothing reads the half state; one that makes nothing — a swap whose
 // expectation no longer holds, an unset of nothing — throws the transaction away, the migration with it. (Inside
 // a transaction of the caller's, an op that makes nothing leaves the migration in it: a record of this version.)
-const upgrading = async (core, type, id, payload, options) => {
-  if (!isStale(core, type, await core.current(id))) return commitOne(core, type, id, payload, options);
+const upgrading = async (core, type, sid, payload, options) => {
+  if (!isStale(core, type, await core.current(sid))) return commitOne(core, type, sid, payload, options);
   const { actor, source = null, message } = options;
   let made = null;
   try {
     const { result, done } = await transact(
       core,
       async (tx) => {
-        made = await tx.commit(type, id, payload, options);
+        made = await tx.commit(type, sid, payload, options);
         if (made === null || made === undefined || made === MISMATCH) throw NOTHING;
         return made;
       },

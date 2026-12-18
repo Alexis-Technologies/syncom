@@ -87,9 +87,9 @@ const runTagTests = (assert, createStorage) => {
       },
     });
     await upgraded.tag('before');
-    await upgraded.Post.update(post.id, { name: 'y' });
-    assert.deepStrictEqual(await upgraded.at('before').get(post.id), { name: 'x', $type: 'Post' });
-    assert.deepStrictEqual(await upgraded.Post.get(post.id, { at: { tag: 'before' } }), { name: 'x', $type: 'Post' });
+    await upgraded.Post.update(post.sid, { name: 'y' });
+    assert.deepStrictEqual(await upgraded.at('before').get(post.sid), { name: 'x', $type: 'Post' });
+    assert.deepStrictEqual(await upgraded.Post.get(post.sid, { at: { tag: 'before' } }), { name: 'x', $type: 'Post' });
     // Names and codes.
     await assert.rejects(() => storage.tag('v1'), { name: 'SyncomError', code: 'ALX_ERR_TAG_EXISTS', tag: 'v1' });
     await assert.rejects(() => storage.tag('bad name!'), INVALID_ARGUMENT);
@@ -310,22 +310,22 @@ const runTagTests = (assert, createStorage) => {
     fsi.write = (dir, file, text) =>
       dir.includes('/tags/') ? Promise.reject(new Error('disk full')) : write.call(fsi, dir, file, text);
     try {
-      await storage.update(person.id, { note: 'y' });
+      await storage.update(person.sid, { note: 'y' });
     } finally {
       fsi.write = write;
     }
     assert.strictEqual(errors.at(-1)?.code, 'ALX_ERR_UNPERSISTED');
     assert.deepStrictEqual(await copies(storage, 'v1'), [], 'no copy');
-    assert.deepStrictEqual((await storage.get(person.id)).note, 'y', 'the write stands: the log has it');
+    assert.deepStrictEqual((await storage.get(person.sid)).note, 'y', 'the write stands: the log has it');
     assert.deepStrictEqual(
-      await storage.at('v1').get(person.id),
+      await storage.at('v1').get(person.sid),
       { ssn: SECRET, note: 'x', $type: 'Person' },
       'held since the tag: the file is the tag’s state',
     );
-    await storage.update(person.id, { note: 'z' });
-    assert.deepStrictEqual(await copies(storage, 'v1'), [`${person.id}.json`]);
-    assert.deepStrictEqual(await storage.at('v1').get(person.id), { ssn: SECRET, note: 'x', $type: 'Person' });
-    assert.deepStrictEqual((await storage.get(person.id)).note, 'z');
+    await storage.update(person.sid, { note: 'z' });
+    assert.deepStrictEqual(await copies(storage, 'v1'), [`${person.sid}.json`]);
+    assert.deepStrictEqual(await storage.at('v1').get(person.sid), { ssn: SECRET, note: 'x', $type: 'Person' });
+    assert.deepStrictEqual((await storage.get(person.sid)).note, 'z');
     // A record held when a tag is asked for: no file to copy from, so the
     // tag waits for it to land.
     const held = await storage.insert({ h: 1 });
@@ -339,25 +339,25 @@ const runTagTests = (assert, createStorage) => {
       fsi.write = write;
     }
     assert.strictEqual(errors.at(-1)?.code, 'ALX_ERR_UNPERSISTED');
-    await assert.rejects(() => storage.tag('v2'), { name: 'SyncomError', code: 'ALX_ERR_UNPERSISTED', ids: [held] });
+    await assert.rejects(() => storage.tag('v2'), { name: 'SyncomError', code: 'ALX_ERR_UNPERSISTED', sids: [held] });
     await storage.update(held, { h: 3 });
     await storage.tag('v2');
     assert.deepStrictEqual(await storage.at('v2').get(held), { h: 3 });
     await storage.untag('v2');
     // A tampered copy fails its chain check at the tag, not the present.
     const dir = `${storage.path}/tags/v1/data`;
-    const raw = JSON.parse(await fsi.read(dir, `${person.id}.json`));
+    const raw = JSON.parse(await fsi.read(dir, `${person.sid}.json`));
     raw.data.note = 'forged';
-    await fsi.write(dir, `${person.id}.json`, JSON.stringify(raw));
-    await assert.rejects(() => storage.at('v1').get(person.id), { code: 'ALX_ERR_INTEGRITY' });
-    await fsi.write(dir, `${person.id}.json`, '{ torn');
-    await assert.rejects(() => storage.at('v1').get(person.id), { code: 'ALX_ERR_INTEGRITY' });
-    assert.deepStrictEqual((await storage.get(person.id)).note, 'z');
+    await fsi.write(dir, `${person.sid}.json`, JSON.stringify(raw));
+    await assert.rejects(() => storage.at('v1').get(person.sid), { code: 'ALX_ERR_INTEGRITY' });
+    await fsi.write(dir, `${person.sid}.json`, '{ torn');
+    await assert.rejects(() => storage.at('v1').get(person.sid), { code: 'ALX_ERR_INTEGRITY' });
+    assert.deepStrictEqual((await storage.get(person.sid)).note, 'z');
     // A purge: the copies go, the tag's catalog forgets the row (its
     // indexed values and search text with it), nothing of the secret stays.
-    await storage.purge(person.id);
-    assert.strictEqual(await storage.at('v1').has(person.id), false);
-    assert.strictEqual(await storage.at('v1').get(person.id), null);
+    await storage.purge(person.sid);
+    assert.strictEqual(await storage.at('v1').has(person.sid), false);
+    assert.strictEqual(await storage.at('v1').get(person.sid), null);
     assert.deepStrictEqual(await copies(storage, 'v1'), []);
     const texts = await Promise.all([dump(storage, dir), dump(storage, `${storage.path}/tags/v1/index`)]);
     assert.ok(!texts.some((text) => text.includes(SECRET)), 'nothing of the secret under tags/');
@@ -368,7 +368,7 @@ const runTagTests = (assert, createStorage) => {
       schema: { entities: { Post: { index: ['n'] }, Note: {} } },
     });
     const ids = [];
-    for (let n = 1; n <= 4; n++) ids.push((await storage.Post.insert({ n })).id);
+    for (let n = 1; n <= 4; n++) ids.push((await storage.Post.insert({ n })).sid);
     const note = await storage.Note.insert({ text: 'x' });
     const sealed = await storage.insert({ pin: '1' }, { encrypted: true });
     const before = await storage.Post.select({ n: { $gte: 2 } })
@@ -379,7 +379,7 @@ const runTagTests = (assert, createStorage) => {
     await storage.Post.update(ids[1], { n: 20 });
     await storage.Post.delete(ids[2]);
     await storage.Post.insert({ n: 5 });
-    await storage.Note.update(note.id, { text: 'y' });
+    await storage.Note.update(note.sid, { text: 'y' });
     const view = storage.at('v1');
     const posts = view.collection('Post');
     assert.strictEqual(posts.name, 'Post');
@@ -404,9 +404,9 @@ const runTagTests = (assert, createStorage) => {
     assert.strictEqual(await posts.count(), 4);
     assert.deepStrictEqual(await view.list(), all);
     assert.deepStrictEqual(await posts.get(ids[2]), { n: 3, $type: 'Post' }, 'deleted since');
-    assert.strictEqual(await posts.get(note.id), null, 'another collection');
+    assert.strictEqual(await posts.get(note.sid), null, 'another collection');
     assert.strictEqual(await posts.get('nope'), null);
-    assert.deepStrictEqual(await view.collection('Note').get(note.id), { text: 'x', $type: 'Note' });
+    assert.deepStrictEqual(await view.collection('Note').get(note.sid), { text: 'x', $type: 'Note' });
     assert.throws(() => view.collection('Nope'), INVALID_ARGUMENT);
     assert.throws(() => posts.select().watch(() => {}), /does not change/);
     assert.throws(() => posts.select({ $text: 'x' }), {
@@ -423,11 +423,11 @@ const runTagTests = (assert, createStorage) => {
     assert.strictEqual(rest.cursor, null);
     const records = [...page.records, ...rest.records];
     assert.deepStrictEqual(
-      records.map((record) => record.id).sort(),
+      records.map((record) => record.sid).sort(),
       all.filter((id) => id !== sealed).sort(),
       'every record live at the tag, the sealed one left out',
     );
-    assert.deepStrictEqual(records.find((record) => record.id === ids[1]).data, { n: 2, $type: 'Post' });
+    assert.deepStrictEqual(records.find((record) => record.sid === ids[1]).data, { n: 2, $type: 'Post' });
     const other = await createStorage(t2, 'B', { schema: { entities: { Post: { index: ['n'] }, Note: {} } } });
     await other.mergeSnapshot(JSON.parse(JSON.stringify(records)));
     assert.deepStrictEqual(
@@ -440,7 +440,7 @@ const runTagTests = (assert, createStorage) => {
       await other.list(),
       all.filter((id) => id !== sealed),
     );
-    assert.deepStrictEqual(await other.get(note.id), { text: 'x', $type: 'Note' });
+    assert.deepStrictEqual(await other.get(note.sid), { text: 'x', $type: 'Note' });
     await other.adoptVector(tag.vector);
     for (const key of Object.keys(tag.vector)) assert.strictEqual(other.vector[key], tag.vector[key], key);
   });
@@ -457,7 +457,7 @@ const runTagTests = (assert, createStorage) => {
     await storage.tag('v1');
     await storage.update(id, { n: 2 });
     assert.deepStrictEqual(await storage.at('v1').get(id), { secret: '***', n: 1 });
-    assert.deepStrictEqual(seen, [{ id, at: { tag: 'v1' } }]);
+    assert.deepStrictEqual(seen, [{ sid: id, at: { tag: 'v1' } }]);
   });
 
   it('should drop at open a tags.json line whose name is not a record id, never read it as a path', async (t2) => {

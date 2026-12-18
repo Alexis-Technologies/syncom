@@ -37,9 +37,9 @@ there.on('change', ({ added, updated, removed }) => {
 
 // #region set
 const task = await laptop.Task.insert({ title: 'Write the docs', done: false });
-await laptop.splice(task.id, 'notes', 0, 0, 'Add screenshots of the board');
+await laptop.splice(task.sid, 'notes', 0, 0, 'Add screenshots of the board');
 
-await here.set({ name: 'Ada', color: '#7c3aed', task: task.id, caret: await laptop.cursor(task.id, 'notes', 4) });
+await here.set({ name: 'Ada', color: '#7c3aed', task: task.sid, caret: await laptop.cursor(task.sid, 'notes', 4) });
 // #endregion set
 await settle(mesh.storages);
 
@@ -47,18 +47,18 @@ await waitUntil(() => there.get(laptop.nodeId) !== undefined);
 
 // #region read
 const ada = there.get(laptop.nodeId);
-console.log(ada.name, 'is on', ada.task); // Ada is on <the task's id>
+console.log(ada.name, 'is on', ada.task); // Ada is on <the task's sid>
 console.log(await phone.position(ada.task, 'notes', ada.caret)); // { index: 4, side: 'before' }
 // #endregion read
 assert.equal(ada.name, 'Ada');
 assert.equal((await phone.position(ada.task, 'notes', ada.caret)).index, 4);
 
 // #region caret-moves
-await phone.splice(task.id, 'notes', 0, 0, 'TODO: '); // Bob types before Ada's caret
+await phone.splice(task.sid, 'notes', 0, 0, 'TODO: '); // Bob types before Ada's caret
 await settle(mesh.storages);
-console.log((await laptop.position(task.id, 'notes', ada.caret)).index); // 10: the caret moved with the text
+console.log((await laptop.position(task.sid, 'notes', ada.caret)).index); // 10: the caret moved with the text
 // #endregion caret-moves
-assert.equal((await laptop.position(task.id, 'notes', ada.caret)).index, 10);
+assert.equal((await laptop.position(task.sid, 'notes', ada.caret)).index, 10);
 
 // #region leave
 await here.delete(); // Ada closes the task: everyone sees her state go

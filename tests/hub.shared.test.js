@@ -429,7 +429,7 @@ describe('Hubs over a shared log', () => {
     await waitUntil(() => h.sync.shared().behind === false, { timeout: 5000 });
     const page = await link.call('syncom/snapshot', { cursor: null });
     assert.match(page.eventId, /^[a-z0-9]+\.\d+$/);
-    assert.ok(page.records.some((record) => record.id === a));
+    assert.ok(page.records.some((record) => record.sid === a));
     const entries = shared.entries(TOPIC);
     const marker = entries.findIndex((entry) => JSON.parse(entry.value).mark === true);
     assert.ok(
@@ -627,7 +627,7 @@ describe('Hubs over a shared log', () => {
       seq: 1,
       ts: Date.now(),
       type: 'write',
-      id: 'own-1',
+      sid: 'own-1',
       scope: 'A',
       data: { $type: 'A' },
     };
@@ -646,7 +646,7 @@ describe('Hubs over a shared log', () => {
     await waitUntil(() => received[received.length - 1].value.idle === true);
     const quiet = received.length;
     const before = received[quiet - 1].eventId;
-    await link.call('syncom/push', { ops: packOps([{ ...own, seq: 2, id: 'own-2' }]) });
+    await link.call('syncom/push', { ops: packOps([{ ...own, seq: 2, sid: 'own-2' }]) });
     await waitUntil(() => received.length > quiet);
     await sleep(80);
     assert.strictEqual(received.length, quiet + 1, 'one page: none for the echo itself');

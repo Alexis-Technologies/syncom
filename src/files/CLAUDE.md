@@ -7,8 +7,8 @@ The engine every fsi becomes: today's layout, byte for byte. The engine contract
 ```
 src/files/files.js        filesEngine(fsi), a root export of @alexify/syncom — open(path, { durable }) wraps the fsi with withSync (or says
                           durable.noop): a kv namespace is a directory under the path and a key a file in it,
-                          a record data/<id>.json, its pieces data/<id>~<n>.json, a folded tombstone tombstones/<id> (a kv key: no suffix),
-                          a tag's copies tags/<tag>/data/<id>.json; write(batch)
+                          a record data/<sid>.json, its pieces data/<sid>~<n>.json, a folded tombstone tombstones/<sid> (a kv key: no suffix),
+                          a tag's copies tags/<tag>/data/<sid>.json; write(batch)
                           lands the kv puts, then the copies, then each record (its new pieces, its file, the pieces it drops), then the kv
                           removals — not atomic; remove(path) is the sweep a branch drops with; db.log is the journal store below —
                           an attachment's bytes blobs/<digest> as base64 text (an fsi carries text; the digest checked at the door,
@@ -26,11 +26,11 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   `tests/storage.pieces.test.js`, `tests/suites/tags.js`) are the proof. A new store or key of the contract maps onto a
   directory and a file here, never onto a new format.
 - **A name is a file of its own on every file system.** macOS and Windows fold case by default: `Abc` and `abc` were one file,
-  and one record's write was the other's. `fileName`/`nameOf` (files.js) lay every key, id, piece's id, tag and namespace part
+  and one record's write was the other's. `fileName`/`nameOf` (files.js) lay every key, sid, piece's name, tag and namespace part
   down lowercase with `^` and a bitmap of its capitals after it (`abc^1`), mark a Windows device name and a trailing dot or
   space the same way, double `^` and write `<>:"|?*` as `^%xx` — a plain lowercase name is itself, so every file the core
   names stays where it was. A listing reads back only a canonical spelling (`nameOf` re-encodes and compares). A bitmap, never
-  a mark per capital: a peer's 128-character id of capitals stays a 155-character name, under every file system's 255.
+  a mark per capital: a peer's 128-character sid of capitals stays a 155-character name, under every file system's 255.
 - **The order of a write set is the crash order.** The kv puts first (a chain block before the records it names), then the
   tags' copies (a record as it was, before its file changes: a crash between leaves a copy, never a changed record
   without one), then per record the pieces it makes, its file, the pieces it drops (src/entries.js says why), then the kv
@@ -39,8 +39,8 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
 - **A name is a file: checked first, sorted after.** A namespace, a key, a tag, a piece's name reach the backend only as
   `isKvKey` admits them (src/engine.js: no separator, no `..`, no control character) — `kv.*`, `pieces.*`, `copies.*` and
   `write` refuse the rest with a `TypeError` (a rejection, never a throw) before a path is made of it. The backend lists
-  in its own order (a hash on ext4; `a-b.json` before `a.json` by name), so `records.ids` and `copies.ids` collect every
-  name, sort, and page after: an id order a listing by file name would not give.
+  in its own order (a hash on ext4; `a-b.json` before `a.json` by name), so `records.sids` and `copies.sids` collect every
+  name, sort, and page after: a sid order a listing by file name would not give.
 - **The journal rebuilds nothing from less than it held.** `scrub` and the rewrite after a failed append take the entries
   of a file from the log where it answers the whole range, else from the file's own text — a segment read back, a group's
   line parsed — with the entries at the scrubbed seqs swapped for what the log hands back (`entriesBetween(seq, seq)` is

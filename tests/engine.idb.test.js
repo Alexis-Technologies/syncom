@@ -132,8 +132,8 @@ describe('IndexedDB engine', () => {
     const count = await transactions(() =>
       db.write({
         records: [
-          { id: 'a', stored: stored({ n: 1 }), pieces: { put: [['a~1.json', '{}']] } },
-          { id: 'b', stored: stored({ n: 2 }) },
+          { sid: 'a', stored: stored({ n: 1 }), pieces: { put: [['a~1.json', '{}']] } },
+          { sid: 'b', stored: stored({ n: 2 }) },
         ],
         kv: { put: [['blockchain', 'h.json', '{}', undefined]] },
         copies: { put: [['v1', 'a', '{}']] },
@@ -149,7 +149,7 @@ describe('IndexedDB engine', () => {
       chain: false,
     });
     const perWrite = await transactions(() => database.insert({ title: 'x' }));
-    assert.strictEqual(perWrite, 2, 'the log group and the landing (an insert reads once besides: is the id free)');
+    assert.strictEqual(perWrite, 2, 'the log group and the landing (an insert reads once besides: is the sid free)');
     const perTransaction = await transactions(() =>
       database.transact(async (tx) => {
         for (let i = 0; i < 50; i++) await tx.insert({ n: i });
@@ -209,9 +209,9 @@ describe('IndexedDB engine', () => {
     const dbOther = await other.open('/p');
     const stop = dbB.changes.subscribe((message) => heard.push(message));
     const stopOwn = dbA.changes.subscribe((message) => own.push(message));
-    await dbA.write({ records: [{ id: 'r', stored: stored({}) }] });
-    await dbA.log.append([{ seq: 1, op: { type: 'write', id: 'r' } }], null, { first: 1, last: 1, onFail() {} });
-    await dbOther.write({ records: [{ id: 'elsewhere', stored: stored({}) }] });
+    await dbA.write({ records: [{ sid: 'r', stored: stored({}) }] });
+    await dbA.log.append([{ seq: 1, op: { type: 'write', sid: 'r' } }], null, { first: 1, last: 1, onFail() {} });
+    await dbOther.write({ records: [{ sid: 'elsewhere', stored: stored({}) }] });
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.deepStrictEqual(
       heard.map((m) => ({ p: m.p, records: m.records, log: m.log })),
@@ -272,15 +272,15 @@ describe('IndexedDB engine: a write set that throws', () => {
       db.write({
         kv: { put: [['', 'k', 'v', undefined]] },
         records: [
-          { id: 'a', stored: stored({ a: 1 }) },
-          { id: 'b', stored: odd },
+          { sid: 'a', stored: stored({ a: 1 }) },
+          { sid: 'b', stored: odd },
         ],
       }),
       /clone/i,
     );
     assert.strictEqual(await db.records.has('a'), false, 'the record before the throw went with the transaction');
     assert.strictEqual(await db.kv.get('', 'k'), null, 'the kv put too');
-    await db.write({ records: [{ id: 'c', stored: stored({ c: 1 }) }] });
+    await db.write({ records: [{ sid: 'c', stored: stored({ c: 1 }) }] });
     assert.strictEqual(await db.records.has('c'), true, 'the next set lands');
     await db.close();
     await engine.close();

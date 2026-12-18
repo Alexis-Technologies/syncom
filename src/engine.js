@@ -14,13 +14,13 @@
 //            tags.json, the keys, the lock, the registry, the chain's blocks —
 //            `get/has/list/put/remove` by namespace and key; `create` where the
 //            medium can make a key exclusively (the lock needs it)
-//   records  the records by id: `get(id)` the stored record as the engine
+//   records  the records by sid: `get(sid)` the stored record as the engine
 //            holds it (`{ data, meta, encrypted, timestamp, block, gen?, type? }` — `type` the
 //            collection of a tombstone, whose data is empty),
-//            `raw(id)` its text, `getMany`, `has`, `ids({ after, limit })` in id
+//            `raw(sid)` its text, `getMany`, `has`, `sids({ after, limit })` in sid
 //            order
-//   pieces   the runs of a large block beside its record, `(id, n)` → text; `getMany(id, names)` → Map, one call
-//   copies   a tag's copies of records, `(tag, id)` → text
+//   pieces   the runs of a large block beside its record, `(sid, n)` → text; `getMany(sid, names)` → Map, one call
+//   copies   a tag's copies of records, `(tag, sid)` → text
 //   log      the op log's medium (src/log.js owns the log itself)
 //   write    one write set — records (each with the pieces it makes and drops),
 //            kv puts and removals, copies — landed whole where the medium has
@@ -188,8 +188,8 @@ const checkKvKey = (ns, key, label) => {
 // record (ALX_ERR_INTEGRITY, `reason: 'unreadable'`, the parse error as `cause` where
 // there is one), and a key `create` found held (EEXIST, as an fsi says it).
 // No requires here: the error class is the caller's (src/errors.js).
-const unreadableRecord = (SyncomError, id, cause = null) =>
-  new SyncomError(`Record ${id} is unreadable`, { code: 'ALX_ERR_INTEGRITY', id, cause, reason: 'unreadable' });
+const unreadableRecord = (SyncomError, sid, cause = null) =>
+  new SyncomError(`Record ${sid} is unreadable`, { code: 'ALX_ERR_INTEGRITY', sid, cause, reason: 'unreadable' });
 const eexist = (key) => Object.assign(new Error(`EEXIST: key already exists, ${key}`), { code: 'EEXIST' });
 
 module.exports = {

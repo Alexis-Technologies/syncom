@@ -14,8 +14,8 @@ const openBoard = (path) =>
 it('should close a task', async () => {
   const board = await openBoard('close-a-task');
   const task = await board.Task.insert({ title: 'Write the docs', done: false });
-  await board.Task.update(task.id, { done: true });
-  assert.equal((await board.Task.get(task.id)).done, true);
+  await board.Task.update(task.sid, { done: true });
+  assert.equal((await board.Task.get(task.sid)).done, true);
   await board.close();
 });
 // #endregion memory
@@ -51,7 +51,7 @@ it('should carry a task written on the phone to the laptop through the server', 
   );
   const task = await mesh.get('phone').Task.insert({ title: 'Buy milk', done: false });
   await settle(mesh.storages);
-  assert.equal((await mesh.get('laptop').Task.get(task.id)).title, 'Buy milk');
+  assert.equal((await mesh.get('laptop').Task.get(task.sid)).title, 'Buy milk');
   await mesh.close();
 });
 // #endregion mesh

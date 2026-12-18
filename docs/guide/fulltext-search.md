@@ -42,8 +42,8 @@ the query's distinct pieces, 0.3 by default. A typo touches only a few pieces of
 the padding means a whole word outranks the same letters inside a longer one.
 
 Ranking is TF-IDF over the shared pieces, divided by the square root of the record's length: a rare word weighs
-more than a common one, and a short record holding the words outranks a long one. Ties go to the smaller id, so
-every node ranks the same records the same way.
+more than a common one, and a short record holding the words outranks a long one. Ties go to the smaller sid (the
+record's id), so every node ranks the same records the same way.
 
 ### Make matching stricter or looser
 
@@ -96,8 +96,8 @@ never fails a write.
 ## Use an index of your own
 
 `createSearch()` is one implementation of a small contract. The `search` option takes a function that receives an
-entity name and returns an object with `put(id, text)`, `remove(id)` and `query(text)`, where `query` returns every
-match as `{ id, score }`, best first. Any object with those three methods works, from a few lines of exact-word
+entity name and returns an object with `put(sid, text)`, `remove(sid)` and `query(text)`, where `query` returns every
+match as `{ sid, score }`, best first. Any object with those three methods works, from a few lines of exact-word
 matching to a wrapper around a search library:
 
 <<< @/examples/fulltext-search.mjs#own-index

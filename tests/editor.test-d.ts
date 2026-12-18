@@ -50,6 +50,7 @@ const binding = createTextBinding(storage, 'id', 'body', adapter, {
 });
 expectType<TextBinding>(binding);
 expectType<boolean>(binding.stopped);
+expectType<string>(binding.sid);
 expectType<Promise<void>>(binding.ready);
 expectType<string>(binding.shadow);
 expectType<boolean>(binding.pending);
@@ -69,6 +70,7 @@ expectType<DeltaOp[]>(diffBlocks(blocks, blocks));
 expectType<Promise<SelectionTokens | null>>(selectionToTokens(storage, 'id', 'body', { anchor: 1, head: 3 }));
 selectionToTokens(storage, 'id', 'body', { anchor: 1 }).then((tokens) => {
   if (tokens !== null) expectType<Promise<{ anchor: number; head: number } | null>>(tokensToSelection(storage, tokens));
+  if (tokens !== null) expectType<string>(tokens.sid);
 });
 expectType<Promise<PresenceCursor[]>>(
   presenceCursors(createPresence(storage), storage, 'id', 'body', { key: 'caret' }),
@@ -111,7 +113,7 @@ expectError(
 const follow = followCursors({
   presence: createPresence(storage),
   storage,
-  id: 'id',
+  sid: 'id',
   path: 'body',
   binding: () => null,
   selection: () => ({ anchor: 0, head: 1 }),

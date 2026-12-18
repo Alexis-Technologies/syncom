@@ -170,12 +170,12 @@ const fenceHolds = async (client, name, path, transactions) => {
   const lease = await old.lock({ staleAfter: 60, onLost: (error) => lost.push(error) });
   assert.strictEqual(lease.gen, 1);
   const set = (value) => ({
-    records: [{ id: 'r', stored: stored({ n: value }), pieces: { put: [['r~1.json', `{"n":${value}}`]] } }],
+    records: [{ sid: 'r', stored: stored({ n: value }), pieces: { put: [['r~1.json', `{"n":${value}}`]] } }],
     kv: { put: [['', 'node.json', `{"n":${value}}`, undefined]] },
     copies: { put: [['v1', 'r', `{"n":${value}}`]] },
   });
   await old.write(set(1));
-  await old.log.append([{ seq: 1, op: { type: 'write', id: 'r', n: 1 } }], null, { first: 1, last: 1, onFail() {} });
+  await old.log.append([{ seq: 1, op: { type: 'write', sid: 'r', n: 1 } }], null, { first: 1, last: 1, onFail() {} });
   await old.log.saveIndex({ floor: 1, n: 1 });
   await old.log.seal([{ seq: 1 }], 1, 1);
   for (const [collection, docs] of await dump(database, path)) {
@@ -186,7 +186,7 @@ const fenceHolds = async (client, name, path, transactions) => {
   // A handle opened now writes as the generation the lease document holds — the new holder's.
   const next = await engine.open(path);
   await next.write(set(2));
-  await next.log.append([{ seq: 1, op: { type: 'write', id: 'r', n: 2 } }], null, { first: 1, last: 1, onFail() {} });
+  await next.log.append([{ seq: 1, op: { type: 'write', sid: 'r', n: 2 } }], null, { first: 1, last: 1, onFail() {} });
   await next.log.saveIndex({ floor: 1, n: 2 });
   await next.log.seal([{ seq: 1 }], 1, 1);
   const snapshot = await dump(database, path);
@@ -199,7 +199,7 @@ const fenceHolds = async (client, name, path, transactions) => {
   await assert.rejects(() => old.kv.put('', 'node.json', '{"n":"stale"}'), refused);
   await assert.rejects(() => old.copies.put('v1', 'r', '{"n":"stale"}'), refused);
   const failures = [];
-  const appended = await old.log.append([{ seq: 1, op: { type: 'write', id: 'r', n: 'stale' } }], null, {
+  const appended = await old.log.append([{ seq: 1, op: { type: 'write', sid: 'r', n: 'stale' } }], null, {
     first: 1,
     last: 1,
     onFail: (error) => failures.push(error),
@@ -211,12 +211,12 @@ const fenceHolds = async (client, name, path, transactions) => {
     // The lease is checked first, inside the transaction: nothing of an old generation lands, a removal or a document nobody newer wrote included.
     await assert.rejects(() => old.write({ remove: ['r'], kv: { remove: [['', 'node.json']] } }), refused);
     await assert.rejects(() => old.copies.drop('v1'), refused);
-    await assert.rejects(() => old.write({ records: [{ id: 'fresh', stored: stored({}) }] }), refused);
+    await assert.rejects(() => old.write({ records: [{ sid: 'fresh', stored: stored({}) }] }), refused);
   } else {
     // The fence is per document: a removal of a newer document is nothing, and where nothing newer sits the old generation lands.
     await old.write({ remove: ['r'], kv: { remove: [['', 'node.json']] } });
     await old.copies.drop('v1');
-    await old.write({ records: [{ id: 'fresh', stored: stored({}) }] });
+    await old.write({ records: [{ sid: 'fresh', stored: stored({}) }] });
     const freshId = JSON.stringify([path, 'fresh']);
     assert.strictEqual((await database.collection('records').findOne({ _id: freshId })).gen, 1);
     await database.collection('records').deleteOne({ _id: freshId });
@@ -265,7 +265,7 @@ const lostLeaseWritesNothing = async (client, name, path) => {
   await a.close();
   assert.strictEqual(errors.length, 2);
   assert.strictEqual(errors[1].code, 'ALX_ERR_UNPERSISTED');
-  assert.deepStrictEqual(errors[1].ids, [x]);
+  assert.deepStrictEqual(errors[1].sids, [x]);
   assert.deepStrictEqual(await dump(database, path), snapshot, 'the old holder’s close wrote nothing');
 };
 
@@ -435,8 +435,8 @@ describe('MongoDB engine (the driver in memory)', () => {
     const count = await bulkWrites(() =>
       db.write({
         records: [
-          { id: 'a', stored: stored({ n: 1 }), pieces: { put: [['a~1.json', '{}']] } },
-          { id: 'b', stored: stored({ n: 2 }) },
+          { sid: 'a', stored: stored({ n: 1 }), pieces: { put: [['a~1.json', '{}']] } },
+          { sid: 'b', stored: stored({ n: 2 }) },
         ],
         kv: { put: [['blockchain', 'h.json', '{}', undefined]] },
         copies: { put: [['v1', 'a', '{}']] },
@@ -465,7 +465,7 @@ describe('MongoDB engine (the driver in memory)', () => {
   it('should land a set that fails midway in order without transactions and not at all with them', async () => {
     const set = {
       kv: { put: [['', 'new.json', '2', undefined]], remove: [['', 'kept.json']] },
-      records: [{ id: 'r', stored: stored({ n: 1 }), pieces: { put: [['r~1.json', '{}']] } }],
+      records: [{ sid: 'r', stored: stored({ n: 1 }), pieces: { put: [['r~1.json', '{}']] } }],
       copies: { put: [['v1', 'r', '{}']] },
     };
     const ordered = await fresh().open('/p');
@@ -522,10 +522,10 @@ describe('MongoDB engine (the driver in memory)', () => {
     const elsewhere = await a.open('/q');
     const stop = dbB.changes.subscribe((message) => heard.push(message));
     const stopOwn = dbA.changes.subscribe((message) => own.push(message));
-    await dbA.write({ records: [{ id: 'r', stored: stored({}) }] });
-    await dbA.log.append([{ seq: 1, op: { type: 'write', id: 'r' } }], null, { first: 1, last: 1, onFail() {} });
-    await dbOther.write({ records: [{ id: 'elsewhere', stored: stored({}) }] });
-    await elsewhere.write({ records: [{ id: 'q', stored: stored({}) }] });
+    await dbA.write({ records: [{ sid: 'r', stored: stored({}) }] });
+    await dbA.log.append([{ seq: 1, op: { type: 'write', sid: 'r' } }], null, { first: 1, last: 1, onFail() {} });
+    await dbOther.write({ records: [{ sid: 'elsewhere', stored: stored({}) }] });
+    await elsewhere.write({ records: [{ sid: 'q', stored: stored({}) }] });
     await dbA.write({ remove: ['r'] });
     await settle();
     assert.deepStrictEqual(heard, [
@@ -535,7 +535,7 @@ describe('MongoDB engine (the driver in memory)', () => {
     assert.deepStrictEqual(own, [], 'an instance never hears itself, its removals included');
     stop();
     stopOwn();
-    await dbB.write({ records: [{ id: 's', stored: stored({}) }] });
+    await dbB.write({ records: [{ sid: 's', stored: stored({}) }] });
     await settle();
     assert.strictEqual(heard.length, 2, 'unsubscribed');
     // The stream watches `records` of this path alone, without the record's text; an update is looked up.
@@ -545,11 +545,11 @@ describe('MongoDB engine (the driver in memory)', () => {
       fullDocument: 'updateLookup',
     });
     stream.on('change', (event) => raw.push(event));
-    await dbA.write({ records: [{ id: 'u', stored: stored({ n: 1 }) }] });
-    await dbA.write({ records: [{ id: 'u', stored: stored({ n: 2 }) }] });
+    await dbA.write({ records: [{ sid: 'u', stored: stored({ n: 1 }) }] });
+    await dbA.write({ records: [{ sid: 'u', stored: stored({ n: 2 }) }] });
     await settle();
     assert.deepStrictEqual(
-      raw.map((event) => [event.operationType, event.fullDocument.id, 't' in event.fullDocument]),
+      raw.map((event) => [event.operationType, event.fullDocument.sid, 't' in event.fullDocument]),
       [
         ['insert', 'u', false],
         ['update', 'u', false],
@@ -561,7 +561,7 @@ describe('MongoDB engine (the driver in memory)', () => {
     dbB.changes.subscribe((message) => ended.push(message));
     records.breakStreams(new Error('the resume token is gone'));
     await settle();
-    await dbA.write({ records: [{ id: 'after', stored: stored({}) }] });
+    await dbA.write({ records: [{ sid: 'after', stored: stored({}) }] });
     await settle();
     assert.strictEqual(ended.length, 1);
     assert.strictEqual(ended[0].p, '/p');
@@ -649,12 +649,12 @@ describe('MongoDB engine (the driver in memory): the catalog and what does not r
     await again.close();
     const saved = await rows();
     assert.strictEqual(
-      JSON.parse(saved.find((doc) => doc.id === ids[1]).row).fields.kind,
+      JSON.parse(saved.find((doc) => doc.sid === ids[1]).row).fields.kind,
       'b',
       'the row that changed was written',
     );
     assert.strictEqual(
-      JSON.parse(saved.find((doc) => doc.id === ids[0]).row).gone,
+      JSON.parse(saved.find((doc) => doc.sid === ids[0]).row).gone,
       true,
       'a tombstone is a row flagged gone',
     );

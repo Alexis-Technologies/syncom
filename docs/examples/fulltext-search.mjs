@@ -89,25 +89,25 @@ await assert.rejects(
 const words = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
 
 const exactWords = () => {
-  const held = new Map(); // id → the record's words
+  const held = new Map(); // sid → the record's words
   return {
-    put(id, text) {
-      held.set(id, new Set(words(text)));
+    put(sid, text) {
+      held.set(sid, new Set(words(text)));
     },
-    remove(id) {
-      held.delete(id);
+    remove(sid) {
+      held.delete(sid);
     },
     query(text) {
       const found = [];
-      for (const [id, has] of held) {
+      for (const [sid, has] of held) {
         let score = 0;
         for (const word of words(text)) {
           if (has.has(word)) score++;
         }
-        if (score > 0) found.push({ id, score });
+        if (score > 0) found.push({ sid, score });
       }
-      // Every match, best first, ties by id.
-      return found.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1));
+      // Every match, best first, ties by sid.
+      return found.sort((a, b) => b.score - a.score || (a.sid < b.sid ? -1 : 1));
     },
   };
 };

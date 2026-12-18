@@ -1,6 +1,6 @@
 'use strict';
 
-// The update operators (`update(id, { $set, $unset, $inc, $addToSet, $pull,
+// The update operators (`update(sid, { $set, $unset, $inc, $addToSet, $pull,
 // $push, $pop, $min, $max, $rename })`), each laid onto the write API by the
 // kind of the field it names — the op model has a method per kind, and an
 // operator is only ever a name for one of them: `$inc` is `inc()` on a
@@ -83,7 +83,7 @@ const better = (op, current, value) => {
 
 /**
  * The calls an operator delta means over a record: `[method, ...args]` each,
- * for the write API less the id — `['update', fields]`, `['unset', names]`,
+ * for the write API less the sid — `['update', fields]`, `['unset', names]`,
  * `['inc', field, n]`, `['add' | 'remove', field, elements]`, `['push',
  * field, content]`, `['splice', field, index, count]` — in the order the
  * operators were given, `$set` and the rewrites folded into one `update`

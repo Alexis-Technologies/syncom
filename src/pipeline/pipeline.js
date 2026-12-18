@@ -8,16 +8,16 @@
 // ONE transaction (the derived writes land whole, or not at all), and the
 // turn's log position is then kept as the checkpoint, in the kv namespace
 // `pipeline` under `name`, so a reopen resumes where it left: the turns the
-// log holds since the checkpoint are replayed first (their ids, no changes
+// log holds since the checkpoint are replayed first (their sids, no changes
 // — a replay reads the records), and where the log cannot resume from it
 // (compacted past, another epoch, no checkpoint), every record of the
-// source is handed over once (`rebuilt`) — a replay or a rebuild PAGE ids
+// source is handed over once (`rebuilt`) — a replay or a rebuild PAGE sids
 // per batch, one transaction each, the checkpoint written after the last
 // page. A handler that throws stops the pipeline BEFORE the turn: the
 // checkpoint stays, the database's `error` event carries ALX_ERR_PIPELINE_FAILED,
 // and `start()` hands the turn over again — a turn is never skipped. A turn
-// that comes while another is handled joins the one waiting (the ids each
-// once, the changes in order, the newer position), up to PAGE ids: the
+// that comes while another is handled joins the one waiting (the sids each
+// once, the changes in order, the newer position), up to PAGE sids: the
 // queue holds one live batch, however slow the handler. A handler's write
 // to the source is another turn and is handed over again: derive into
 // another collection. Reads of the target are never held up. `leader` —
@@ -35,7 +35,8 @@ const { notify } = require('../hooks.js');
 const NAMESPACE = 'pipeline';
 // How many of the handler's errors are kept (the newest).
 const MAX_ERRORS = 20;
-// How many records a replay or a rebuild hands over per batch, and past how many ids a waiting batch takes no more turns.
+// How many records a replay or a rebuild hands over per batch, and past how many sids a waiting batch takes no more
+// turns.
 const PAGE = 500;
 
 const isDatabase = (value) =>
@@ -57,7 +58,7 @@ const bind = (db) => {
 
 /**
  * A pipeline over `db`: `{ name, source, start(), stop(), idle(), awaitIdle(),
- * checkpoint, rebuilt, stopped, errors }`. `handler(batch, tx)` gets `{ ids, changes,
+ * checkpoint, rebuilt, stopped, errors }`. `handler(batch, tx)` gets `{ sids, changes,
  * replay, rebuilt, eventId }` — the records of the source collection the
  * turn changed, their changes (null on a replay), and `tx`, the
  * transaction the handler writes through. With `leader` (what `openShared()`
@@ -160,16 +161,16 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     settle();
   };
 
-  // A batch queued; a live turn joins the live batch waiting ahead of it while that one holds under a page of ids.
+  // A batch queued; a live turn joins the live batch waiting ahead of it while that one holds under a page of sids.
   const push = (binding, batch, final = true) => {
     const tail = queue.length > 0 ? queue[queue.length - 1] : null;
     const last = tail !== null && tail.binding === binding ? tail.batch : null;
-    if (last !== null && !batch.replay && !last.replay && last.ids.length < PAGE) {
-      const seen = new Set(last.ids);
-      for (let i = 0; i < batch.ids.length; i++) {
-        if (seen.has(batch.ids[i])) continue;
-        seen.add(batch.ids[i]);
-        last.ids.push(batch.ids[i]);
+    if (last !== null && !batch.replay && !last.replay && last.sids.length < PAGE) {
+      const seen = new Set(last.sids);
+      for (let i = 0; i < batch.sids.length; i++) {
+        if (seen.has(batch.sids[i])) continue;
+        seen.add(batch.sids[i]);
+        last.sids.push(batch.sids[i]);
       }
       for (let i = 0; i < batch.changes.length; i++) last.changes.push(batch.changes[i]);
       last.eventId = batch.eventId;
@@ -180,55 +181,55 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     if (running === null) running = drain();
   };
 
-  // The ids of a replay or a rebuild, PAGE per batch, the checkpoint after the last.
-  const paged = (binding, ids, isRebuild, eventId) => {
-    for (let at = 0; at < ids.length; at += PAGE) {
-      const page = ids.slice(at, at + PAGE);
-      const batch = { ids: page, changes: null, replay: true, rebuilt: isRebuild, eventId };
-      push(binding, batch, at + PAGE >= ids.length);
+  // The sids of a replay or a rebuild, PAGE per batch, the checkpoint after the last.
+  const paged = (binding, sids, isRebuild, eventId) => {
+    for (let at = 0; at < sids.length; at += PAGE) {
+      const page = sids.slice(at, at + PAGE);
+      const batch = { sids: page, changes: null, replay: true, rebuilt: isRebuild, eventId };
+      push(binding, batch, at + PAGE >= sids.length);
     }
   };
 
   // Of a turn, the records of the source that changed, each once.
   const ofSource = ({ seam }, changes) => {
-    const ids = [];
+    const sids = [];
     const seen = new Set();
     const sourceChanges = [];
     for (let i = 0; i < changes.length; i++) {
-      const { id } = changes[i];
+      const { sid } = changes[i];
       // The collection: the row's — a tombstone's row keeps it — or, of a purge (its row is gone), the change's.
-      const type = seam.row(id)?.type ?? changes[i].type ?? null;
+      const type = seam.row(sid)?.type ?? changes[i].type ?? null;
       if (type !== source) continue;
       sourceChanges.push(changes[i]);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      ids.push(id);
+      if (seen.has(sid)) continue;
+      seen.add(sid);
+      sids.push(sid);
     }
-    return { ids, changes: sourceChanges };
+    return { sids, changes: sourceChanges };
   };
 
-  // The turns since the checkpoint, from the log: the ids of the source's records they touched. Where the log cannot
+  // The turns since the checkpoint, from the log: the sids of the source's records they touched. Where the log cannot
   // resume from the checkpoint: every record of the source, once, a page at a time.
   const replay = (binding) => {
     const { log } = binding.db;
     const entries = checkpoint === null ? null : log.since(checkpoint);
     if (entries === null) {
       isRebuilt = true;
-      const ids = binding.seam.ids(source);
-      binding.logger.info({ event: 'pipeline.rebuild', name, records: ids.length });
-      return paged(binding, ids, true, log.lastEventId);
+      const sids = binding.seam.sids(source);
+      binding.logger.info({ event: 'pipeline.rebuild', name, records: sids.length });
+      return paged(binding, sids, true, log.lastEventId);
     }
-    const ids = [];
+    const sids = [];
     const seen = new Set();
     let last = checkpoint;
     for (let i = 0; i < entries.length; i++) {
       const { op, seq } = entries[i];
       last = log.formatId(seq);
-      if (typeof op.id !== 'string' || seen.has(op.id) || binding.seam.row(op.id)?.type !== source) continue;
-      seen.add(op.id);
-      ids.push(op.id);
+      if (typeof op.sid !== 'string' || seen.has(op.sid) || binding.seam.row(op.sid)?.type !== source) continue;
+      seen.add(op.sid);
+      sids.push(op.sid);
     }
-    if (ids.length > 0) paged(binding, ids, false, last);
+    if (sids.length > 0) paged(binding, sids, false, last);
     else if (last !== checkpoint) checkpoint = last;
   };
 
@@ -250,7 +251,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     }
     binding.listener = (event) => {
       const batch = ofSource(binding, event.changes);
-      if (batch.ids.length === 0) return;
+      if (batch.sids.length === 0) return;
       push(binding, { ...batch, replay: false, rebuilt: false, eventId: event.eventId, ts: event.ts ?? null });
     };
     binding.db[LISTEN]('transaction', binding.listener);

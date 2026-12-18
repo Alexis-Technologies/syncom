@@ -21,16 +21,16 @@ guarantees and the bounds.
 Every write is one op, a plain JSON object:
 
 ```
-{ origin, seq, ts, type, id?, scope?, data?, meta?, key?, value?, vector?, from?, v?, actor?, sig?, digest?, nonce?, msg?, prev? }
+{ origin, seq, ts, type, sid?, scope?, data?, meta?, key?, value?, vector?, from?, v?, actor?, sig?, digest?, nonce?, msg?, prev? }
 ```
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `origin` | string | The node that made it — its Ed25519 public key (43 base64url characters, canonical last character; a point of small order or a y past the prime is no key — no one holds its private half — and an op signed under one is forged) when the node signs, else its `getId()` id; a stream name: 1 to 128 characters, no `@`, no control character |
+| `origin` | string | The node that made it — its Ed25519 public key (43 base64url characters, canonical last character; a point of small order or a y past the prime is no key — no one holds its private half — and an op signed under one is forged) when the node signs, else what its `getSid()` mints; a stream name: 1 to 128 characters, no `@`, no control character |
 | `seq` | integer ≥ 1 | Its sequence number on that origin, per scope: the vector key is `origin@scope` (`origin` alone for the global scope `*`), and the ops born of a joined state (`merge`, `advance`) run in streams of their own, one per source and scope: `origin@~@from`, `origin@~@from@scope` (`origin@~` and `origin@~@@scope` where no source is named) |
 | `ts` | integer ≥ 1 | `Date.now()` when made, never below a stamp the node had seen |
 | `type` | string | One of the sixteen below |
-| `id` | string | The record, `[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}` — a file name on three platforms; every type but `advance` has one |
+| `sid` | string | The record, `[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}` — a file name on three platforms; every type but `advance` has one |
 | `scope` | string | The record's scope as the writer read it; absent in the global scope |
 | `data` | object | A `write`'s or `set`'s fields; the registers a `version` writes; a `merge`'s record data |
 | `meta` | object | A `merge`'s metadata (the shape under [The record file](#the-record-file)) |
@@ -47,7 +47,7 @@ Every write is one op, a plain JSON object:
 | `prev` | string | 43 base64url characters: the [fingerprint](#the-per-stream-chain) of the op before it in its stream, signed; absent on a stream's first op, and where the writer holds no op before it |
 | `proofs` | array | An `advance`'s alone: for each stream its `vector` names, `[header, sig]` of an op of that stream at the seq named or past it — the [header](#what-a-signature-covers) as an array, and its signature. Outside the op's own digest and signature: each proof is signed by its own origin. Taken off as the op is logged by anybody but its writer |
 
-`origin`, `seq`, `ts`, `type`, `scope`, `v`, `id` (or an `advance`'s
+`origin`, `seq`, `ts`, `type`, `scope`, `v`, `sid` (or an `advance`'s
 `vector`), `sig`, `digest`, `nonce`, `msg` and `prev` are checked by shape, and every
 field by how deep it nests (80 levels, `MAX_WIRE_DEPTH`), before a peer's op
 is read at all — its signature included (`isWellFormed` in `src/shape.js`); one
@@ -75,7 +75,7 @@ engine does not admit changes nothing, is reported as `ALX_ERR_OP_REFUSED` with
 | `mark` | `*` | `key`, `value` | `{ start, end, key, value, many? }` or `{ off }` |
 | `tree` | `~` | `key`, `value` | `{ node, parent, fi }` — `parent` `null` at the root, `$trash` removed; `fi` a fractional index |
 | `delete` | `d` | `data?` | A tombstone. Delete wins: an op of a field stamped above it lands in the meta and keeps nothing alive; only a newer `write` revives the record. `data`, when given, is a plain object whose fields lie on the tombstone at its stamp, the record as dead as without them; a reader of the tombstone (a `change`, a snapshot page) reads them |
-| `purge` | `p` | — | Wins at any stamp; every entry of the id is scrubbed |
+| `purge` | `p` | — | Wins at any stamp; every entry of the sid is scrubbed |
 | `merge` | `m` | `data`, `meta`, `from` | A snapshot record joined |
 | `advance` | `a` | `vector`, `from` | Which ops the joined state covers |
 
@@ -104,22 +104,22 @@ positional, see [The log](#the-log). The `write` and the `purge` of `p2` are
 scrubbed: the payload and the nonce gone, the header and its signature kept.
 
 ```json
-{"seq":1,"op":{"origin":"VLH7Ywu…","seq":1,"ts":1793087684840,"type":"write","id":"p1","v":1,"data":{"$type":"Post","title":"Draft","note":"tmp"},"nonce":"55b902dd-…","digest":"pNpYxfs6…","sig":"YE3frhE…"},"fp":"SmNVKTkH…"}
-{"seq":2,"op":{"origin":"VLH7Ywu…","seq":2,"ts":1793087684846,"type":"set","id":"p1","v":1,"data":{"title":"Final"},"prev":"SmNVKTkH…","nonce":"1258f80d-…","digest":"CY61ahM3…","sig":"hEvgr7g…"},"fp":"3GmlODml…"}
-{"seq":3,"op":{"origin":"VLH7Ywu…","seq":3,"ts":1793087684849,"type":"unset","id":"p1","v":1,"value":["note"],"prev":"3GmlODml…","nonce":"5813af09-…","digest":"aW5z0E8A…","sig":"1wiJRzm…"},"fp":"UuNQx9vT…"}
-{"seq":4,"op":{"origin":"VLH7Ywu…","seq":4,"ts":1793087684852,"type":"inc","id":"p1","v":1,"key":"views","value":1,"prev":"UuNQx9vT…","nonce":"00a3ef68-…","digest":"4nQUrOQo…","sig":"se88RPf…"},"fp":"VY9jdnUE…"}
-{"seq":5,"op":{"origin":"VLH7Ywu…","seq":5,"ts":1793087684855,"type":"add","id":"p1","v":1,"key":"tags","value":["bug"],"prev":"VY9jdnUE…","nonce":"3887133a-…","digest":"vDdi0F3k…","sig":"us6GHE9…"},"fp":"q49yF0IJ…"}
-{"seq":6,"op":{"origin":"VLH7Ywu…","seq":6,"ts":1793087684858,"type":"remove","id":"p1","v":1,"key":"tags","value":[["bug",{"VLH7Ywu…":1793087684855}]],"prev":"q49yF0IJ…","nonce":"6556dcfe-…","digest":"SjDF-Rzq…","sig":"WXfaw6w…"},"fp":"9z2V-22e…"}
-{"seq":7,"op":{"origin":"VLH7Ywu…","seq":7,"ts":1793087684861,"type":"splice","id":"p1","v":1,"key":"body","value":{"content":"hello","at":"^"},"prev":"9z2V-22e…","nonce":"0438623a-…","digest":"e8xPy71S…","sig":"fldcPee…"},"fp":"HEbXDRV7…"}
-{"seq":8,"op":{"origin":"VLH7Ywu…","seq":8,"ts":1793087684866,"type":"splice","id":"p1","v":1,"key":"items","value":{"content":[1,2],"at":"^"},"prev":"HEbXDRV7…","nonce":"be90dd02-…","digest":"rRDJp_Dt…","sig":"IUE0qCZ…"},"fp":"guFO1EOS…"}
-{"seq":9,"op":{"origin":"VLH7Ywu…","seq":9,"ts":1793087684869,"type":"assign","id":"p1","v":1,"key":"items","value":{"elem":"1793087684866:0","value":9},"prev":"guFO1EOS…","nonce":"94a8f651-…","digest":"lpwSpgyW…","sig":"LUGj4mI…"},"fp":"chF-Ks1c…"}
-{"seq":10,"op":{"origin":"VLH7Ywu…","seq":10,"ts":1793087684872,"type":"move","id":"p1","v":1,"key":"items","value":{"elem":"1793087684866:0","cut":[1793087684866,0,1],"at":">1793087684866:1","value":9},"prev":"chF-Ks1c…","nonce":"a7e7a486-…","digest":"pn6qODgP…","sig":"3n9P52d…"},"fp":"MqBO8DgA…"}
-{"seq":11,"op":{"origin":"VLH7Ywu…","seq":11,"ts":1793087684876,"type":"mark","id":"p1","v":1,"key":"body","value":{"start":"<1793087684861:0","end":"$","key":"bold","value":true},"prev":"MqBO8DgA…","nonce":"13602c95-…","digest":"aU9shwrn…","sig":"Njs14Zx…"},"fp":"HhhOhsgk…"}
-{"seq":12,"op":{"origin":"VLH7Ywu…","seq":12,"ts":1793087684879,"type":"tree","id":"p1","v":1,"key":"outline","value":{"node":"n1","parent":null,"fi":"V"},"prev":"HhhOhsgk…","nonce":"a70b7608-…","digest":"jII5zyZ1…","sig":"DqM2boN…"},"fp":"7vowLgJ6…"}
-{"seq":13,"op":{"origin":"VLH7Ywu…","seq":13,"ts":1793087684884,"type":"set","id":"p1","v":1,"actor":"ada","data":{"n":1},"msg":"one more","prev":"7vowLgJ6…","nonce":"7b4cf045-…","digest":"Y-MlFI9f…","sig":"YG0eHAr…"},"fp":"PjeIYmkg…"}
-{"seq":14,"op":{"origin":"VLH7Ywu…","seq":14,"ts":1793087684887,"type":"delete","id":"p1","v":1,"prev":"PjeIYmkg…","sig":"yUCV5eu…"},"fp":"ATQP-EcP…"}
-{"seq":15,"op":{"origin":"VLH7Ywu…","seq":15,"ts":1793087684890,"type":"write","id":"p2","v":1,"prev":"ATQP-EcP…","digest":"4mS7e6Hf…","sig":"-JJKGYi…"},"fp":"DtsVxUAd…","scrubbed":true}
-{"seq":16,"op":{"origin":"VLH7Ywu…","seq":16,"ts":1793087684892,"type":"purge","id":"p2","v":1,"prev":"DtsVxUAd…","sig":"UkSuqji…"},"fp":"vP8rexFG…","scrubbed":true}
+{"seq":1,"op":{"origin":"VLH7Ywu…","seq":1,"ts":1793087684840,"type":"write","sid":"p1","v":1,"data":{"$type":"Post","title":"Draft","note":"tmp"},"nonce":"55b902dd-…","digest":"pNpYxfs6…","sig":"YE3frhE…"},"fp":"SmNVKTkH…"}
+{"seq":2,"op":{"origin":"VLH7Ywu…","seq":2,"ts":1793087684846,"type":"set","sid":"p1","v":1,"data":{"title":"Final"},"prev":"SmNVKTkH…","nonce":"1258f80d-…","digest":"CY61ahM3…","sig":"hEvgr7g…"},"fp":"3GmlODml…"}
+{"seq":3,"op":{"origin":"VLH7Ywu…","seq":3,"ts":1793087684849,"type":"unset","sid":"p1","v":1,"value":["note"],"prev":"3GmlODml…","nonce":"5813af09-…","digest":"aW5z0E8A…","sig":"1wiJRzm…"},"fp":"UuNQx9vT…"}
+{"seq":4,"op":{"origin":"VLH7Ywu…","seq":4,"ts":1793087684852,"type":"inc","sid":"p1","v":1,"key":"views","value":1,"prev":"UuNQx9vT…","nonce":"00a3ef68-…","digest":"4nQUrOQo…","sig":"se88RPf…"},"fp":"VY9jdnUE…"}
+{"seq":5,"op":{"origin":"VLH7Ywu…","seq":5,"ts":1793087684855,"type":"add","sid":"p1","v":1,"key":"tags","value":["bug"],"prev":"VY9jdnUE…","nonce":"3887133a-…","digest":"vDdi0F3k…","sig":"us6GHE9…"},"fp":"q49yF0IJ…"}
+{"seq":6,"op":{"origin":"VLH7Ywu…","seq":6,"ts":1793087684858,"type":"remove","sid":"p1","v":1,"key":"tags","value":[["bug",{"VLH7Ywu…":1793087684855}]],"prev":"q49yF0IJ…","nonce":"6556dcfe-…","digest":"SjDF-Rzq…","sig":"WXfaw6w…"},"fp":"9z2V-22e…"}
+{"seq":7,"op":{"origin":"VLH7Ywu…","seq":7,"ts":1793087684861,"type":"splice","sid":"p1","v":1,"key":"body","value":{"content":"hello","at":"^"},"prev":"9z2V-22e…","nonce":"0438623a-…","digest":"e8xPy71S…","sig":"fldcPee…"},"fp":"HEbXDRV7…"}
+{"seq":8,"op":{"origin":"VLH7Ywu…","seq":8,"ts":1793087684866,"type":"splice","sid":"p1","v":1,"key":"items","value":{"content":[1,2],"at":"^"},"prev":"HEbXDRV7…","nonce":"be90dd02-…","digest":"rRDJp_Dt…","sig":"IUE0qCZ…"},"fp":"guFO1EOS…"}
+{"seq":9,"op":{"origin":"VLH7Ywu…","seq":9,"ts":1793087684869,"type":"assign","sid":"p1","v":1,"key":"items","value":{"elem":"1793087684866:0","value":9},"prev":"guFO1EOS…","nonce":"94a8f651-…","digest":"lpwSpgyW…","sig":"LUGj4mI…"},"fp":"chF-Ks1c…"}
+{"seq":10,"op":{"origin":"VLH7Ywu…","seq":10,"ts":1793087684872,"type":"move","sid":"p1","v":1,"key":"items","value":{"elem":"1793087684866:0","cut":[1793087684866,0,1],"at":">1793087684866:1","value":9},"prev":"chF-Ks1c…","nonce":"a7e7a486-…","digest":"pn6qODgP…","sig":"3n9P52d…"},"fp":"MqBO8DgA…"}
+{"seq":11,"op":{"origin":"VLH7Ywu…","seq":11,"ts":1793087684876,"type":"mark","sid":"p1","v":1,"key":"body","value":{"start":"<1793087684861:0","end":"$","key":"bold","value":true},"prev":"MqBO8DgA…","nonce":"13602c95-…","digest":"aU9shwrn…","sig":"Njs14Zx…"},"fp":"HhhOhsgk…"}
+{"seq":12,"op":{"origin":"VLH7Ywu…","seq":12,"ts":1793087684879,"type":"tree","sid":"p1","v":1,"key":"outline","value":{"node":"n1","parent":null,"fi":"V"},"prev":"HhhOhsgk…","nonce":"a70b7608-…","digest":"jII5zyZ1…","sig":"DqM2boN…"},"fp":"7vowLgJ6…"}
+{"seq":13,"op":{"origin":"VLH7Ywu…","seq":13,"ts":1793087684884,"type":"set","sid":"p1","v":1,"actor":"ada","data":{"n":1},"msg":"one more","prev":"7vowLgJ6…","nonce":"7b4cf045-…","digest":"Y-MlFI9f…","sig":"YG0eHAr…"},"fp":"PjeIYmkg…"}
+{"seq":14,"op":{"origin":"VLH7Ywu…","seq":14,"ts":1793087684887,"type":"delete","sid":"p1","v":1,"prev":"PjeIYmkg…","sig":"yUCV5eu…"},"fp":"ATQP-EcP…"}
+{"seq":15,"op":{"origin":"VLH7Ywu…","seq":15,"ts":1793087684890,"type":"write","sid":"p2","v":1,"prev":"ATQP-EcP…","digest":"4mS7e6Hf…","sig":"-JJKGYi…"},"fp":"DtsVxUAd…","scrubbed":true}
+{"seq":16,"op":{"origin":"VLH7Ywu…","seq":16,"ts":1793087684892,"type":"purge","sid":"p2","v":1,"prev":"DtsVxUAd…","sig":"UkSuqji…"},"fp":"vP8rexFG…","scrubbed":true}
 ```
 
 Each op names the fingerprint of the one before it (`prev`), and the log
@@ -150,7 +150,7 @@ for an absent field, no key names repeated per op:
 | 2 | `seq` | 8 | `meta` | 14 | `actor` |
 | 3 | `ts` | 9 | `key` | 15 | `sig` |
 | 4 | `type` (code) | 10 | `value` | 16 | `digest` |
-| 5 | `id` | 11 | `vector` | 17 | `nonce` |
+| 5 | `sid` | 11 | `vector` | 17 | `nonce` |
 | 6 | `scope` | 12 | `from` | 18 | `msg` |
 | | | | | 19 | `prev` |
 | | | | | 20 | `scrubbed` (`1`, or `2` withheld) |
@@ -173,12 +173,12 @@ fourteenth, the signature's three the fifteenth to seventeenth, `msg` the
 eighteenth, `prev` the nineteenth, `scrubbed` the twentieth, an `advance`'s
 `proofs` the twenty-first — and are never reordered: a reader of fewer slots ignores the rest, a reader of more takes
 an absent slot as `null`. `scrubbed` is `1` on an op whose payload a purge
-took (its id's entries, or an op that landed on a purged record), `2` on one
+took (its sid's entries, or an op that landed on a purged record), `2` on one
 a rule withheld — its sender's `beforeSend`, a host's `authorizeWrite`, a host
 that read the record as outside the pusher's scopes — and `null` otherwise: a
 scrubbed op is a header alone, applied nowhere, logged and relayed as one. A
 `purge` carries nothing a scrub could take, so under `1` it applies as it is
-(a purge's own entry is scrubbed with the rest of its id and still purges
+(a purge's own entry is scrubbed with the rest of its sid and still purges
 every node it reaches); under `2` it purges nothing either, so a purge a host
 refused never reaches the nodes behind it. Read back, `2` is `scrubbed: true`
 and `withheld: true` on the op (both in the log line's rest). The log itself
@@ -198,7 +198,7 @@ registered by `@alexify/syncom/all`) signs them, in three parts:
    `delete`, a `purge`) has no digest and no nonce.
 2. **The header** — a positional JSON array under a version number, `null`
    for an absent field:
-   `[1, origin, seq, ts, type, id, scope, from, v, actor, digest, msg, prev]`.
+   `[1, origin, seq, ts, type, sid, scope, from, v, actor, digest, msg, prev]`.
 3. **The signature** — Ed25519 over the header's text, as 86 base64url
    characters in `sig`. The key is the origin: the node id *is* the public
    key.
@@ -403,9 +403,9 @@ whole or nothing.
 | Store | IndexedDB (`idbEngine`) | SQLite (`sqliteEngine`) | MongoDB (`mongoEngine`) |
 | --- | --- | --- | --- |
 | `kv` | `[p, ns, key]` → `{ value }` | `kv (p, ns, key, value)` | `kv { _id: JSON [p, ns, key], p, ns, key, v }` |
-| `records` | `[p, id]` → `{ stored }` (or `{ text }`) | `records (p, id, text)` | `records { _id: JSON [p, id], p, id, t, w }` |
-| `pieces` | `[p, id, name]` → `{ text }` | `pieces (p, id, name, text)` | `pieces { _id: JSON [p, id, name], p, id, name, t }` |
-| `copies` | `[p, tag, id]` → `{ text }` | `copies (p, tag, id, text)` | `copies { _id: JSON [p, tag, id], p, tag, id, t }` |
+| `records` | `[p, sid]` → `{ stored }` (or `{ text }`) | `records (p, sid, text)` | `records { _id: JSON [p, sid], p, sid, t, w }` |
+| `pieces` | `[p, sid, name]` → `{ text }` | `pieces (p, sid, name, text)` | `pieces { _id: JSON [p, sid, name], p, sid, name, t }` |
+| `copies` | `[p, tag, sid]` → `{ text }` | `copies (p, tag, sid, text)` | `copies { _id: JSON [p, tag, sid], p, tag, sid, t }` |
 | `log` | `[p, seq]` → `{ entry, first }` | `log (p, seq, first, entry)` | `log { _id: JSON [p, seq], p, seq, first, last, e, w }` |
 | `meta` | `[p, key]` → `{ value }` (`index`, `segments`, `catalog`) | `meta (p, key, value)` (`index`, `segments`) | `meta { _id: JSON [p, key], p, key, v }` (`index`, `segments`); `locks { _id: p, owner, expires }` |
 
@@ -413,12 +413,12 @@ whole or nothing.
 group's last, so a reopen tells a group short of its documents (never acknowledged) from a whole one — every group's
 bulk write wipes the documents at or past its first seq first; `w` the writer's token
 (MongoDB), what tells a change stream another instance's writes from this one's. Under `atRest(engine)` every value
-above is `enc1:` ciphertext bound to its place (`data/<id>.json`, `log/<seq>`, `log/index.json`…), the keys and the
+above is `enc1:` ciphertext bound to its place (`data/<sid>.json`, `log/<seq>`, `log/index.json`…), the keys and the
 index's `floor` in the clear. These layouts are unpublished and free to change until the first release.
 
 ## The record file
 
-`<path>/data/<id>.json`, written after the append (or within `defer`
+`<path>/data/<sid>.json`, written after the append (or within `defer`
 milliseconds of it, 16 by default):
 
 ```json
@@ -454,7 +454,7 @@ merge:
 
 A list or text block of 1 024 runs or more (`PIECES_MIN`) is written in
 **pieces**: its `runs` leave the record file for files beside it,
-`<id>~<n>.json`, each 512 runs (`PIECE_RUNS`) by the order this node first
+`<sid>~<n>.json`, each 512 runs (`PIECE_RUNS`) by the order this node first
 named them (`src/text/state.js`) — the oldest first, what an op makes in the
 newest — and the block names them in their order, a slot each, `null` where
 none:
@@ -483,12 +483,12 @@ dropped. The block layouts are the headers of `src/text/sequence.js` and
 `block` names the chain block that committed the write, when the `chain`
 plugin runs: under `<path>/blockchain/`, each block is `{ prev, timestamp,
 data }` in a file named by its sha256, `prev` the hash of the block before
-it (`'0'` for the first), `data` the record's id and the sha256 of its data
+it (`'0'` for the first), `data` the record's sid and the sha256 of its data
 as written and `from`, the op's event id (a peer's batch names every record
 it touched), and `.blockchain.json` holds `{ tailHash }`:
 
 ```json
-{"prev":"4eaa96b4…","timestamp":1792951855843,"data":{"id":"p1","hash":"44136fa3…","from":"mvo58q1gu75ziu.14"}}
+{"prev":"4eaa96b4…","timestamp":1792951855843,"data":{"sid":"p1","hash":"44136fa3…","from":"mvo58q1gu75ziu.14"}}
 ```
 
 A cold read of a record file is checked against its block; a mismatch is
@@ -499,7 +499,7 @@ the kind plugins it was opened with), `keys/sign-public.pem` and
 `keys/sign-private.pem` (the Ed25519 pair the id is), `keys/public.pem` and
 `keys/private.pem` (the RSA pair that seals an encrypted record),
 `schema.json`, `name.json` (`{ name }`), `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
-stamp, rows }` — derived, rebuilt when stale; a row is `[id, type, v, encrypted, fields, gone, seventh]`, cut after
+stamp, rows }` — derived, rebuilt when stale; a row is `[sid, type, v, encrypted, fields, gone, seventh]`, cut after
 its last cell that says something: the seventh a live record's search text, or the stamp of a tombstone's delete —
 a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](../guide/cleanup)), `proofs/<xx>.json`
 `{ format: 1, proofs: { "<stream>": [header, sig] } }` (what proves a stream whose ops the log let go of, or that was
@@ -507,12 +507,12 @@ taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC
 local documents), `pipeline/` (the pipelines' checkpoints), `tags/`, `blobs/<digest>` (an attachment's bytes under
 their SHA-256, base64 text in the files engine), and the texts a block keeps in the root namespace or one of its own:
 `revoked.json` `{ v: 1, nodes: { "<node>": ["<scope>", …] } }` (the scopes a host took back from each node,
-[revoke](#the-revoke-event)), `uploads/<digest>.<node>` `{ v: 1, url, id, name, at }` (an attachment a dialed node still
+[revoke](#the-revoke-event)), `uploads/<digest>.<node>` `{ v: 1, url, sid, name, at }` (an attachment a dialed node still
 waits for the bytes of, a key each: `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the
 order noted — [`blobPut`](#blobput)), `shared/cursor.json` (a hub's cursors over the [shared log](#the-shared-log)),
-`connector/<name>` `{ pull, pushed, known: { "<id>": "<22 base64url characters of the SHA-256>" | null }, refused: ["<id>"] }`
+`connector/<name>` `{ pull, pushed, known: { "<sid>": "<22 base64url characters of the SHA-256>" | null }, refused: ["<sid>"], parked: { "<sid>": "<reason>" } }`
 (a connector's checkpoint: the backend's position, this node's log position pushed through, the backend's state per
-record as a digest, the ids whose state the database refused to land — [connectors](../guide/connectors)), `moved.json` `{ to: { path, engine }, at }` (a
+record as a digest, the sids whose state the database refused to land, the rows parked with why — [connectors](../guide/connectors)), `moved.json` `{ to: { path, engine }, at }` (a
 source `rotateAtRest` copied away, fenced: `createDatabase` refuses it as `ALX_ERR_MOVED`) and `copy.json` `{ from, started }`
 (a copy in flight into this directory, removed last; one left behind by a crash is taken away by the next copy).
 
@@ -637,7 +637,7 @@ that answers 428 to five fresh hellos in a row is reported once as
 ```
 
 `refused` names the ops the host refused and took — `{ origin, seq, scope,
-id, actor, reason, current?, kinds? }`, `actor` the op's own (null for none) and
+sid, actor, reason, current?, kinds? }`, `actor` the op's own (null for none) and
 `reason` why: `'rule'` for its `authorizeWrite`, with `current` the record as
 the host holds it (null for none) and `kinds`, `{ field: kind }` for its fields
 that are no registers (absent where every field is one: a reading does not
@@ -703,15 +703,15 @@ new challenge.
 ### `blobPut`
 
 ```
-→ { digest, id, name, size? }          (a probe: the size of what would come, where the caller's store tells it)
+→ { digest, sid, name, size? }         (a probe: the size of what would come, where the caller's store tells it)
 ← { digest, have, stream }
-→ { digest, id, name, stream, size }   (the bytes, as a stream of the transport's)
-→ { digest, id, name, base64 }         (the bytes, where the link carries no stream)
+→ { digest, sid, name, stream, size }  (the bytes, as a stream of the transport's)
+→ { digest, sid, name, base64 }        (the bytes, where the link carries no stream)
 ← { digest, have }
 
-→ { digest, id, name, size, direct: true }     (a probe that asks for a URL to send the bytes to)
+→ { digest, sid, name, size, direct: true }    (a probe that asks for a URL to send the bytes to)
 ← { digest, have, stream, put: { url, method, headers, expires } }
-→ { digest, id, name, size, done: true }       (the bytes went to that URL)
+→ { digest, sid, name, size, done: true }      (the bytes went to that URL)
 ← { digest, have: true }
 ```
 
@@ -816,7 +816,7 @@ fails the call (503) — is OWED: tried again once it has waited (a second, doub
 jittered), at the next sign of life on the link — a page of the host's feed, an op to relay — or by `sync()`, and
 at once after a hello; never on a timer, and never once a push (a blob that fails went up whole at every push).
 While any is owed the dialer is not in sync with the host. Both are the manager's `error` event,
-`ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `id`, `attachment`, `cause`, `retry`, `attempt`); neither fails the push. "Not yet" (425) is neither: the entry stays, nothing is reported, and it is asked
+`ALX_ERR_BLOB_UPLOAD_FAILED` (`digest`, `sid`, `attachment`, `cause`, `retry`, `attempt`); neither fails the push. "Not yet" (425) is neither: the entry stays, nothing is reported, and it is asked
 again at the host's next idle page — a hub's feed sends one after the caller's own ops passed it, which is when the
 writer has landed them — and at the next push or hello. The wait is the host's to end: past its 30 s the answer is
 the bytes taken or the 404, so nothing is asked for ever. An op pushed again (a host whose vector lacks it) is noted
@@ -826,7 +826,7 @@ What a page names is owed the host from the moment the host may have the page: t
 before it sends the push — an answer lost with the link is no entry forgotten — and asks the host for the bytes
 only once the host answered for the page, or for a later push whole. What waits is saved, so a restart takes it up,
 and there is no bound on it: the `uploads` kv namespace holds a key
-for every entry — `<digest>.<node>` → `{ v: 1, url, id, name, at }` — written once when the entry is noted and
+for every entry — `<digest>.<node>` → `{ v: 1, url, sid, name, at }` — written once when the entry is noted and
 removed once when it goes: its bytes went up, the host refused them for good, its node was removed. The writes run
 one after another, never awaited by the push; one that fails is logged (`sync.uploads.failed`), and an entry that
 does not read is said and passed (`sync.uploads.unreadable`). The first hello after an open uploads what the file
@@ -837,18 +837,18 @@ between a push's answer and the write of its entries loses those entries.
 ### `blob`
 
 ```
-→ { digest, id, name }
+→ { digest, sid, name }
 ← { id, size, digest }                 (a wrpc stream of the bytes, where the transport carries one)
 ← { digest, size, base64 }             (the bytes themselves otherwise)
 
-→ { digest, id, name, direct: true }
+→ { digest, sid, name, direct: true }
 ← { digest, size, url, expires }       (a URL the host's store signed, where the host answers them)
 
-→ { digest, id, name, link: true, expires? }
+→ { digest, sid, name, link: true, expires? }
 ← { digest, size, type, url, expires, public }   (a URL for a reader, not for this node)
 ```
 
-An attachment's bytes by their SHA-256 (hex, 64 characters), named by the record `id` and the attachment `name`
+An attachment's bytes by their SHA-256 (hex, 64 characters), named by the record's `sid` and the attachment `name`
 that hold them: what a node that holds a record naming bytes it lacks asks of the peers it dials
 ([Attachments](../guide/attachments)). Under `allow.blob` `'named'` (the default) the host serves the digest only
 where a live record in the caller's scopes names it under that name — a record forgotten, purged, sealed, out of
@@ -919,7 +919,7 @@ said, are `sync.blob.mismatch`, and the next peer is asked too. A blob larger th
 
 ```
 → { entity, query?, order?: [field | { field, desc }], limit?, offset?, scopes?, hello? }   (query)
-← { rows: [{ id, …fields }], capped }
+← { rows: [{ sid, …fields }], capped }
 → { entity, query?, scopes?, hello? }                                                        (count)
 ← { count, capped }
 ```
@@ -953,12 +953,12 @@ one client and nothing can come first).
 ### `snapshot`
 
 ```
-→ { cursor: null | lastId, scopes? }
-← { records: [{ id, data, meta }…], cursor: null | lastId, eventId, vector?, proofs? }
+→ { cursor: null | lastSid, scopes? }
+← { records: [{ sid, data, meta }…], cursor: null | lastSid, eventId, vector?, proofs? }
 ```
 
-Records in id order, tombstones included, each with its `meta`; `cursor`
-is the last id of the page and `null` when the page is the last; `vector`
+Records in sid order, tombstones included, each with its `meta`; `cursor`
+is the last sid of the page and `null` when the page is the last; `vector`
 rides on the first page only. Over a [shared log](#the-shared-log) the
 first page's `eventId` is the id of a marker the host appended — behind
 every op it offered to the topic — and its consumer passed before the page
@@ -984,8 +984,8 @@ record a `merge` op of its own, in the `@~` stream of that host and the record's
 `vector` as of the first page (its own streams' keys left out), and
 subscribes again from that page's `eventId`; whatever landed while it paged
 replays and folds in as a no-op. A record the dialer keeps sealed is left as
-it is; a record stamped beyond `sync.maxSkew`, under an id that is no
-record id, or nesting past 80 levels is left out (`sync.record.malformed`);
+it is; a record stamped beyond `sync.maxSkew`, under a sid that is no
+record sid, or nesting past 80 levels is left out (`sync.record.malformed`);
 a peer's meta is rebuilt into the trusted shape before it is joined, and a
 list, text or tree block past a [bound](#bounds) is not taken as state. A
 streamed page past `sync.maxPageBytes` (256 MiB, `reason: 'bytes'`), a page
@@ -1070,7 +1070,7 @@ grants it no more, and over a [shared log](#the-shared-log) appends it to the
 topic (`{ v: 1, node, revoke: { node, scopes } }`), so every hub takes it
 back. The dialer narrows its registry entry, reports `ALX_ERR_REVOKED`, runs
 `onRevoke` — without the hook it forgets every record of those scopes
-(`forget(id)`: no op) — and opens its feed again, under an empty grant too
+(`forget(sid)`: no op) — and opens its feed again, under an empty grant too
 (the global records alone) when the revoke took its last scope.
 
 ### The presence event
@@ -1080,7 +1080,7 @@ unit's `on.presence` inbound, the host's room outbound — never a procedure,
 never logged:
 
 ```json
-{"p":1,"scope":"*","s":[["W_Ym_o9…",1,1792951855847,{"name":"ada","cursor":{"id":"p1","field":"body","index":3}},"n4O8uuV…"]]}
+{"p":1,"scope":"*","s":[["W_Ym_o9…",1,1792951855847,{"name":"ada","cursor":{"sid":"p1","field":"body","index":3}},"n4O8uuV…"]]}
 ```
 
 `p` is the format, `s` one entry per node: `[node, clock, ts, state, sig?]`
@@ -1099,7 +1099,7 @@ into the host's memory of the room (`max` 1 024 states per scope, for
 ## Scopes
 
 By default a database is one scope, `'*'`, and every peer gets everything.
-`sync.scope(id, data)` assigns a record to a scope; `addNode({ scopes })`
+`sync.scope(sid, data)` assigns a record to a scope; `addNode({ scopes })`
 says which scopes a dialer asks for, and what `hello` grants bounds every
 procedure of that connection. An op belongs to the scope of the record as it
 leaves it: a `write`'s own data, a `set` merged onto the record it changes,
@@ -1509,11 +1509,11 @@ has no deadline of its own ignores `options`.
   into place on `node:fs`; OPFS, IndexedDB and memory write a file whole); an
   open group and a record file are not, so a torn open group can only be the
   newest, unannounced batch, and a torn record file reads as `ALX_ERR_INTEGRITY`
-  until `repair(id)` rebuilds it from the log.
+  until `repair(sid)` rebuilds it from the log.
 - **Encrypted records do not sync.** They are sealed for this node's key
   alone; an op that reaches a record sealed here is logged and relayed, never
   applied.
-- **A purge forgets, a scrub tears.** `purge()` strips an id's entries from
+- **A purge forgets, a scrub tears.** `purge()` strips a sid's entries from
   the log: a segment written again whole (`atomic`), a journal written again
   under a new name, an open group's file written over in place — a crash
   mid-scrub can leave that file torn, which a resuming peer answers with a
@@ -1538,7 +1538,7 @@ a snapshot buys nothing an op could not:
 
 | Bound | Value | Over it |
 | --- | --- | --- |
-| Record id | 1 to 128 characters of `[A-Za-z0-9._@-]`, not starting with `.` | `malformed` |
+| Record sid | 1 to 128 characters of `[A-Za-z0-9._@-]`, not starting with `.` | `malformed` |
 | Stream name (`origin`, `scope`) | 1 to 128 characters, no `@`, no control character | `malformed` |
 | Field path | 16 segments, 512 characters, no empty segment, no `__proto__` | refused |
 | Fields per record | 4 096 paths; the first in sorted order stay | `ALX_ERR_OP_REFUSED` `detail: 'paths'` |

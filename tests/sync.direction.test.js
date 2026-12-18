@@ -74,7 +74,7 @@ describe('Directions, allow, idle pages and the awaits', () => {
     const unit = host.sync.unit({ access: 'public', allow: { push: false, snapshot: false, changes: false } });
     const link = new MemoryLink(unit);
     await link.call('syncom/hello', { node: 'peer', version: 1 });
-    const op = { origin: 'peer', seq: 1, ts: Date.now(), type: 'write', id: 'x', data: {} };
+    const op = { origin: 'peer', seq: 1, ts: Date.now(), type: 'write', sid: 'x', data: {} };
     await assert.rejects(
       () => link.call('syncom/push', { ops: packOps([op]) }),
       (error) => error.code === 403 && error.reason === 'READ_ONLY',
@@ -211,7 +211,7 @@ describe('Directions, allow, idle pages and the awaits', () => {
     assert.strictEqual(conflicts.b.length, 1);
     const [event] = conflicts.b;
     assert.strictEqual(event.kind, 'register');
-    assert.strictEqual(event.id, id);
+    assert.strictEqual(event.sid, id);
     assert.strictEqual(event.field, 'title');
     assert.strictEqual(event.op.origin, a.nodeId);
     assert.deepStrictEqual(event.winner, { ts: event.winner.ts, origin: b.nodeId, value: 'from B' });

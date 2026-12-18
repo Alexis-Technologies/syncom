@@ -88,10 +88,10 @@ entity and uses the function it returns; an Ajv instance has exactly that method
 
 <<< @/examples/schema-validation.mjs#compile
 
-The record's id is handed to the validator under an id field: `id` when the schema shows an `id` field or shows no
+The record's sid is handed to the validator under a sid field: `sid` when the schema shows a `sid` field or shows no
 fields at all (a function, a JSON Schema), `taskId` (metaschema's convention for an entity named `Task`) when it
-shows that one, and no id at all when the schema shows its fields and has neither, like the metaschema `Task` at the
-top of this page. syncom takes the id out of the validator's output again. Set `idField` on the entity to choose. A
+shows that one, and no sid at all when the schema shows its fields and has neither, like the metaschema `Task` at the
+top of this page. syncom takes the sid out of the validator's output again. Set `sidField` on the entity to choose. A
 schema you want for its indexes but not run, such as a metaschema definition, takes `validate: false`.
 
 ## Validate what peers send

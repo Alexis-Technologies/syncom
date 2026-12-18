@@ -8,7 +8,7 @@ declare const engine: Engine;
 expectType<Promise<Dump>>(exportJSON(db, { collections: ['Post'], meta: false }));
 expectType<AsyncIterableIterator<DumpRecord[]>>(exportPages(db, { limit: 10 }));
 expectType<Promise<ImportResult & { mode: 'merge' | 'insert' }>>(
-  importJSON(db, { records: [{ id: 'x', data: {} }] }, { mode: 'insert' }),
+  importJSON(db, { records: [{ sid: 'x', data: {} }] }, { mode: 'insert' }),
 );
 expectType<Promise<{ records: number; pieces: number; copies: number; kv: number; entries: number; blobs: number }>>(
   migrateStorage({ from: engine, to: engine, path: 'p' }),
@@ -21,7 +21,7 @@ expectError(migrateStorage({ from: engine, to: engine, path: 'p', blobs: 'skip' 
 expectType<Promise<ImportResult & { mode: 'merge' }>>(migrateStorage({ from: db, to: db, mode: 'merge' }));
 expectError(importJSON(db, {}));
 // Records somebody read out say what version they are of; the hash is a dump's to say.
-importJSON(db, { schema: { version: 1 }, records: [{ id: 'x', data: {} }] }, { mode: 'insert' });
+importJSON(db, { schema: { version: 1 }, records: [{ sid: 'x', data: {} }] }, { mode: 'insert' });
 
 // The attachments' bytes: handed out by digest, the ones this node lacks as null, and taken back in either shape.
 declare const dump: Dump;

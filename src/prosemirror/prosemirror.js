@@ -282,12 +282,12 @@ const caret = (cursor) => {
 };
 
 /**
- * Binds a ProseMirror editor to text field `path` of record `id`.
+ * Binds a ProseMirror editor to text field `path` of record `sid`.
  * `plugin` goes into the editor's state; `attach(view)` starts the binding
  * over the view (an EditorView, or anything with `state` and a `dispatch`
  * that applies at once).
  */
-const createProseMirror = (storage, id, path, pm, options = {}) => {
+const createProseMirror = (storage, sid, path, pm, options = {}) => {
   checkModules(pm);
   const { Plugin, PluginKey, TextSelection, Selection } = pm.state;
   const { ReplaceStep } = pm.transform;
@@ -302,10 +302,10 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
   const fit = createFit(() => docToSpans(view.state.doc), diffSpans);
   const toDoc = (index) => fit.toDoc(index);
   const toField = (index) => fit.toField(index);
-  const failed = failureReporter(storage, id, path);
+  const failed = failureReporter(storage, sid, path);
   // What the schema could not hold is dropped from the document — and goes
   // to every peer with the next edit: said, never silent.
-  const tell = unfitReporter(storage, id, path, 'prosemirror', options.onUnfit);
+  const tell = unfitReporter(storage, sid, path, 'prosemirror', options.onUnfit);
   // The document `doc` built from the field `base`: what it differs by is held.
   const hold = (base, doc) => {
     fit.hold(base, diffSpans(base, docToSpans(doc)));
@@ -450,7 +450,7 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
     if (text !== null) throw new ArgumentError('attach(): this binding is attached already');
     if (key.get(target.state) === undefined) throw new ArgumentError('attach(): the view’s state has not the plugin');
     view = target;
-    text = createTextBinding(storage, id, path, adapter, { ...options, source });
+    text = createTextBinding(storage, sid, path, adapter, { ...options, source });
     return text;
   };
 
@@ -491,7 +491,7 @@ const createProseMirror = (storage, id, path, pm, options = {}) => {
         const follow = followCursors({
           presence,
           storage,
-          id,
+          sid,
           path,
           key: field,
           binding: () => text,

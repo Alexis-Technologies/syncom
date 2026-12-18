@@ -21,10 +21,10 @@ const runBranchTests = (assert, createStorage, branchPath) => {
   it('should fork at the parent under a new identity and merge both ways', async (t2) => {
     const parent = await createStorage(t2, 'A', { schema: { entities: { Post: { index: ['n'] } } } });
     const post = await parent.Post.insert({ n: 1, title: 'a' });
-    await parent.inc(post.id, 'hits', 2);
-    await parent.add(post.id, 'tags', ['x']);
-    await parent.splice(post.id, 'body', 0, 0, 'hello');
-    await parent.treeMove(post.id, 'outline', 'r');
+    await parent.inc(post.sid, 'hits', 2);
+    await parent.add(post.sid, 'tags', ['x']);
+    await parent.splice(post.sid, 'body', 0, 0, 'hello');
+    await parent.treeMove(post.sid, 'outline', 'r');
     const other = await parent.insert({ plain: true });
     const gone = await parent.insert({ doomed: true });
     await parent.delete(gone);
@@ -48,19 +48,19 @@ const runBranchTests = (assert, createStorage, branchPath) => {
       path: child.path,
     });
     // Edits apart, merged both ways; a second merge has nothing to hand over.
-    await child.Post.update(post.id, { title: 'from the branch' });
-    await child.inc(post.id, 'hits', 1);
+    await child.Post.update(post.sid, { title: 'from the branch' });
+    await child.inc(post.sid, 'hits', 1);
     await child.insert({ born: 'on the branch' });
-    await parent.Post.update(post.id, { n: 2 });
-    await parent.push(post.id, 'body', '!');
+    await parent.Post.update(post.sid, { n: 2 });
+    await parent.push(post.sid, 'body', '!');
     await parent.delete(other);
     const up = await merge(child, { into: parent });
     assert.ok(up.ops >= 3 && up.joined === false, JSON.stringify(up));
     const down = await merge(parent, { into: child });
     assert.ok(down.ops >= 3 && down.joined === false, JSON.stringify(down));
     assert.deepStrictEqual(await dump(child), await dump(parent));
-    assert.deepStrictEqual((await parent.get(post.id)).hits, 3);
-    assert.deepStrictEqual((await parent.get(post.id)).title, 'from the branch');
+    assert.deepStrictEqual((await parent.get(post.sid)).hits, 3);
+    assert.deepStrictEqual((await parent.get(post.sid)).title, 'from the branch');
     assert.strictEqual(await child.get(other), null);
     assert.deepStrictEqual(await merge(child, { into: parent }), {
       ops: 0,
@@ -77,9 +77,9 @@ const runBranchTests = (assert, createStorage, branchPath) => {
       missing: [],
     });
     // A branch has a history and tags of its own.
-    assert.ok((await child.history(post.id)).versions.length > 0);
+    assert.ok((await child.history(post.sid)).versions.length > 0);
     await child.tag('on-branch');
-    assert.strictEqual(await child.at('on-branch').has(post.id), true);
+    assert.strictEqual(await child.at('on-branch').has(post.sid), true);
     await assert.rejects(() => merge(parent, { into: parent }), INVALID_ARGUMENT);
     await assert.rejects(() => merge(parent, {}), INVALID_ARGUMENT);
     await assert.rejects(() => branch(parent, {}), INVALID_ARGUMENT);
@@ -244,7 +244,7 @@ const runBranchTests = (assert, createStorage, branchPath) => {
     assert.deepStrictEqual(await dump(child), await dump(parent));
     // The blocks agree, not only what they read as.
     const metas = async (storage) =>
-      (await storage.snapshot()).records.map((r) => [r.id, r.meta.blocks ?? {}, r.meta.counters]);
+      (await storage.snapshot()).records.map((r) => [r.sid, r.meta.blocks ?? {}, r.meta.counters]);
     assert.deepStrictEqual(await metas(child), await metas(parent));
     const path = child.path;
     const { fsi } = child;

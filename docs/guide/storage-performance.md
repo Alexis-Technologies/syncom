@@ -31,7 +31,7 @@ and not SHA-256 or Ed25519. The records are small: four short fields. Each engin
 
 - **insert**: one new record, awaited, through the whole write path. The op is appended to the log, then the
   record lands within the [deferred window](./performance-tips#let-the-defer-window-merge-writes-to-one-record)
-  of 16 ms. An insert also asks the engine whether a record already holds the id.
+  of 16 ms. An insert also asks the engine whether a record already holds the sid.
 - **update, one field**: a field written on a record that is in memory, awaited.
 - **get, cached**: a read that the cache answers. The engine is not asked, so this row is the same on every
   engine and shows what the layer above the storage costs.

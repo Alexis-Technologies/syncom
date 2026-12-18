@@ -237,7 +237,7 @@ const runUndoTests = (assert, createStorage) => {
     await storage.update(id, { title: 'b' });
     await storage.update(id, { done: true });
     // Another node's migration of the record (a `version` op): `title` removed, `name` written — not a reset.
-    const migration = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'version', id, v: 2 };
+    const migration = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'version', sid: id, v: 2 };
     await storage.applyRemote([{ ...migration, value: ['title'], data: { name: 'b' } }]);
     assert.deepStrictEqual(await storage.get(id), { done: true, name: 'b' });
     assert.deepStrictEqual(await undo.undo(), { applied: 1, skipped: 0 }, '`done` is none of the migration’s');
@@ -250,7 +250,7 @@ const runUndoTests = (assert, createStorage) => {
     const storage = await createStorage(t2, 'A');
     // What a field is: its kind by the meta (a reading does not tell a counter's 3 from a 3), and its reading.
     const fieldOf = async (id, field) => {
-      const { meta, data } = (await storage.snapshot()).records.find((record) => record.id === id);
+      const { meta, data } = (await storage.snapshot()).records.find((record) => record.sid === id);
       let kind = Object.hasOwn(data, field) ? 'register' : 'absent';
       if (meta.counters[field] !== undefined) kind = 'counter';
       else if (meta.sets[field] !== undefined) kind = 'set';
@@ -314,7 +314,7 @@ const runUndoTests = (assert, createStorage) => {
       await tx.unset(third, 'f');
       await tx.update(third, { f: 'plain', title: 'q' });
     });
-    const peer = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'inc', id: third, key: 'f', value: 1 };
+    const peer = { origin: 'peer', seq: 1, ts: Date.now() + 5, type: 'inc', sid: third, key: 'f', value: 1 };
     storage.on('error', () => {});
     await storage.applyRemote([peer]);
     assert.deepStrictEqual(await undo.undo(), { applied: 1, skipped: 2 }, 'the title back; `f` left as it is');
@@ -531,7 +531,7 @@ const runUndoTests = (assert, createStorage) => {
   it('should leave what a failed undo took back taken back; the retry inverts the rest, never twice', async (t2) => {
     let failing = false;
     const beforeWrite = (ctx) => {
-      if (failing && ctx.id === 'c') throw new Error('boom');
+      if (failing && ctx.sid === 'c') throw new Error('boom');
     };
     const storage = await createStorage(t2, 'A', { hooks: { beforeWrite } });
     const undo = createUndo(storage, { mergeInterval: 1e9 });
@@ -574,7 +574,7 @@ const runUndoTests = (assert, createStorage) => {
 
   it('should hold the log for the stack; limit, exclude and scope bound what it keeps; a purge forgets', async (t2) => {
     const storage = await createStorage(t2, 'A', { sync: { log: { rollAfter: 1 }, retention: { ops: 2 } } });
-    const undo = createUndo(storage, { mergeInterval: 0, limit: 2, exclude: (op) => op.id === 'skip' });
+    const undo = createUndo(storage, { mergeInterval: 0, limit: 2, exclude: (op) => op.sid === 'skip' });
     const id = await storage.insert({ n: 0 });
     const first = storage.log.lastEventId;
     for (let i = 1; i <= 6; i++) await storage.update(id, { n: i });

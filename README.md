@@ -29,14 +29,14 @@ const { createDatabase } = require('@alexify/syncom');
 const main = async () => {
   const storage = await createDatabase({ path: 'data' });
 
-  const id = await storage.insert({ name: 'Ada' });
-  const record = await storage.document(id);
+  const sid = await storage.insert({ name: 'Ada' });
+  const record = await storage.document(sid);
 
   record.on('update', (data, delta) => console.log('changed', delta));
 
   record.name = 'Ada Lovelace'; // changed { name: 'Ada Lovelace' }
   await record.save();
-  await storage.inc(id, 'hits', 1); // a counter: increments add up across nodes
+  await storage.inc(sid, 'hits', 1); // a counter: increments add up across nodes
 
   console.log(await storage.validate({ last: 10 })); // true
 };
@@ -87,59 +87,59 @@ with every plugin registered (see
 
 | Entry | raw | min | min+gzip | budget |
 | ----- | ---:| ---:| --------:| ------:|
-| main entry — browser (@alexify/syncom) | 666.2 KB | 255.5 KB | 88.0 KB | 88.0 KB |
-| main entry — node (@alexify/syncom) | 637.2 KB | 255.8 KB | 87.9 KB | — |
+| main entry — browser (@alexify/syncom) | 668.1 KB | 255.9 KB | 88.1 KB | 88.1 KB |
+| main entry — node (@alexify/syncom) | 639.1 KB | 256.1 KB | 88.0 KB | — |
 | wrpc adapter — browser (@alexify/syncom/wrpc) | 6.0 KB | 2.6 KB | 1.0 KB | 2.0 KB |
 | contracts — browser (@alexify/syncom/contracts) | 6.3 KB | 2.9 KB | 1.3 KB | 1.4 KB |
-| idb backend — browser (@alexify/syncom/idb) | 48.7 KB | 21.1 KB | 7.9 KB | 7.9 KB |
-| sqlite engine — node (@alexify/syncom/sqlite) | 44.2 KB | 22.4 KB | 8.1 KB | — |
-| mongodb engine — node (@alexify/syncom/mongodb) | 67.8 KB | 30.9 KB | 11.8 KB | — |
-| engines — browser (@alexify/syncom/engines) | 87.6 KB | 39.3 KB | 14.5 KB | 14.6 KB |
-| blobs — browser (@alexify/syncom/blobs) | 40.5 KB | 18.2 KB | 7.0 KB | 7.0 KB |
+| idb backend — browser (@alexify/syncom/idb) | 48.8 KB | 21.1 KB | 7.9 KB | 7.9 KB |
+| sqlite engine — node (@alexify/syncom/sqlite) | 44.3 KB | 22.4 KB | 8.1 KB | — |
+| mongodb engine — node (@alexify/syncom/mongodb) | 67.9 KB | 31.0 KB | 11.8 KB | — |
+| engines — browser (@alexify/syncom/engines) | 87.7 KB | 39.3 KB | 14.5 KB | 14.6 KB |
+| blobs — browser (@alexify/syncom/blobs) | 40.6 KB | 18.2 KB | 7.0 KB | 7.0 KB |
 | s3 — browser (@alexify/syncom/s3) | 43.6 KB | 20.2 KB | 8.0 KB | 8.0 KB |
 | search — browser (@alexify/syncom/search) | 7.1 KB | 3.0 KB | 1.3 KB | 2.0 KB |
 | order — browser (@alexify/syncom/order) | 6.3 KB | 2.8 KB | 1.2 KB | 1.5 KB |
-| undo — browser (@alexify/syncom/undo) | 58.2 KB | 25.6 KB | 9.3 KB | 9.3 KB |
-| branch — browser (@alexify/syncom/branch) | 40.1 KB | 18.8 KB | 7.7 KB | 7.8 KB |
+| undo — browser (@alexify/syncom/undo) | 58.3 KB | 25.6 KB | 9.3 KB | 9.3 KB |
+| branch — browser (@alexify/syncom/branch) | 40.2 KB | 18.8 KB | 7.7 KB | 7.8 KB |
 | presence — browser (@alexify/syncom/presence) | 29.2 KB | 12.0 KB | 4.8 KB | 4.8 KB |
 | editor — browser (@alexify/syncom/editor) | 33.8 KB | 14.5 KB | 5.4 KB | 6.5 KB |
 | codemirror — browser (@alexify/syncom/codemirror) | 44.0 KB | 18.9 KB | 7.1 KB | 8.0 KB |
 | quill — browser (@alexify/syncom/quill) | 93.8 KB | 39.5 KB | 13.8 KB | 14.2 KB |
-| prosemirror — browser (@alexify/syncom/prosemirror) | 52.3 KB | 22.2 KB | 8.4 KB | 9.5 KB |
+| prosemirror — browser (@alexify/syncom/prosemirror) | 52.3 KB | 22.3 KB | 8.4 KB | 9.5 KB |
 | store — browser (@alexify/syncom/store) | 8.9 KB | 3.6 KB | 1.5 KB | 1.5 KB |
-| inspect — browser (@alexify/syncom/inspect) | 28.4 KB | 13.0 KB | 5.6 KB | 5.8 KB |
-| all — browser (@alexify/syncom/all) | 1559.2 KB | 620.0 KB | 215.4 KB | 215.4 KB |
-| text — browser (@alexify/syncom/text) | 300.5 KB | 129.0 KB | 45.3 KB | 45.5 KB |
+| inspect — browser (@alexify/syncom/inspect) | 28.5 KB | 13.0 KB | 5.6 KB | 5.8 KB |
+| all — browser (@alexify/syncom/all) | 1561.9 KB | 620.5 KB | 215.4 KB | 215.4 KB |
+| text — browser (@alexify/syncom/text) | 300.8 KB | 129.0 KB | 45.3 KB | 45.5 KB |
 | tree — browser (@alexify/syncom/tree) | 53.7 KB | 24.2 KB | 9.2 KB | 9.3 KB |
-| signing — browser (@alexify/syncom/signing) | 38.6 KB | 18.2 KB | 7.3 KB | 7.3 KB |
+| signing — browser (@alexify/syncom/signing) | 38.7 KB | 18.2 KB | 7.3 KB | 7.3 KB |
 | chain — browser (@alexify/syncom/chain) | 23.7 KB | 10.1 KB | 4.2 KB | 4.3 KB |
-| encryption — browser (@alexify/syncom/encryption) | 95.7 KB | 42.5 KB | 15.8 KB | 15.8 KB |
-| memory — browser (@alexify/syncom/memory) | 37.5 KB | 15.7 KB | 6.2 KB | 6.2 KB |
+| encryption — browser (@alexify/syncom/encryption) | 95.8 KB | 42.5 KB | 15.8 KB | 15.8 KB |
+| memory — browser (@alexify/syncom/memory) | 37.6 KB | 15.7 KB | 6.2 KB | 6.2 KB |
 | layered — browser (@alexify/syncom/layered) | 10.2 KB | 4.0 KB | 1.7 KB | 1.7 KB |
-| sync — browser (@alexify/syncom/sync) | 365.5 KB | 141.9 KB | 51.1 KB | 51.1 KB |
-| schema — browser (@alexify/syncom/schema) | 52.6 KB | 24.9 KB | 9.0 KB | 9.0 KB |
-| telemetry — browser (@alexify/syncom/telemetry) | 33.5 KB | 15.8 KB | 5.5 KB | 5.5 KB |
-| query — browser (@alexify/syncom/query) | 147.8 KB | 53.4 KB | 18.1 KB | 18.1 KB |
-| versions — browser (@alexify/syncom/versions) | 299.9 KB | 124.5 KB | 45.2 KB | 45.3 KB |
+| sync — browser (@alexify/syncom/sync) | 365.6 KB | 142.0 KB | 51.1 KB | 51.1 KB |
+| schema — browser (@alexify/syncom/schema) | 52.7 KB | 24.9 KB | 9.0 KB | 9.0 KB |
+| telemetry — browser (@alexify/syncom/telemetry) | 33.6 KB | 15.8 KB | 5.5 KB | 5.5 KB |
+| query — browser (@alexify/syncom/query) | 148.2 KB | 53.4 KB | 18.1 KB | 18.1 KB |
+| versions — browser (@alexify/syncom/versions) | 300.5 KB | 124.6 KB | 45.2 KB | 45.3 KB |
 | local — browser (@alexify/syncom/local) | 19.0 KB | 7.8 KB | 3.2 KB | 3.2 KB |
 | state — browser (@alexify/syncom/state) | 16.5 KB | 7.8 KB | 3.1 KB | 3.4 KB |
 | dump — browser (@alexify/syncom/dump) | 72.1 KB | 33.4 KB | 12.9 KB | 12.9 KB |
-| connector — browser (@alexify/syncom/connector) | 94.5 KB | 33.1 KB | 11.2 KB | 11.2 KB |
+| connector — browser (@alexify/syncom/connector) | 94.9 KB | 33.2 KB | 11.2 KB | 11.2 KB |
 | connector/couchdb — browser | 9.3 KB | 4.0 KB | 1.9 KB | 2.0 KB |
 | connector/graphql — browser | 4.5 KB | 2.3 KB | 1.0 KB | 2.0 KB |
-| connector/mongodb — browser | 8.6 KB | 3.5 KB | 1.6 KB | 2.0 KB |
-| connector/supabase — browser | 9.9 KB | 4.2 KB | 2.0 KB | 2.0 KB |
+| connector/mongodb — browser | 8.7 KB | 3.6 KB | 1.7 KB | 2.0 KB |
+| connector/supabase — browser | 10.0 KB | 4.2 KB | 2.0 KB | 2.0 KB |
 | connector/firestore — browser | 12.0 KB | 5.2 KB | 2.2 KB | 2.3 KB |
-| connector/appwrite — browser | 10.4 KB | 4.7 KB | 2.0 KB | 2.0 KB |
+| connector/appwrite — browser | 10.5 KB | 4.7 KB | 2.0 KB | 2.0 KB |
 | connector/gdrive — browser | 13.7 KB | 6.1 KB | 2.7 KB | 2.7 KB |
 | connector/onedrive — browser | 11.5 KB | 4.9 KB | 2.3 KB | 2.3 KB |
-| attachments — browser (@alexify/syncom/attachments) | 80.9 KB | 31.2 KB | 12.1 KB | 12.2 KB |
-| shared — browser (@alexify/syncom/shared) | 69.8 KB | 27.2 KB | 9.5 KB | 9.6 KB |
-| testing — browser | 65.7 KB | 27.0 KB | 10.3 KB | 10.3 KB |
-| mcp — browser | 14.6 KB | 7.0 KB | 3.1 KB | 3.1 KB |
+| attachments — browser (@alexify/syncom/attachments) | 81.0 KB | 31.2 KB | 12.1 KB | 12.2 KB |
+| shared — browser (@alexify/syncom/shared) | 69.9 KB | 27.3 KB | 9.5 KB | 9.6 KB |
+| testing — browser | 65.8 KB | 27.0 KB | 10.3 KB | 10.3 KB |
+| mcp — browser | 14.7 KB | 7.0 KB | 3.1 KB | 3.1 KB |
 | pipeline — browser (@alexify/syncom/pipeline) | 22.4 KB | 9.5 KB | 4.0 KB | 4.0 KB |
 | cleanup — browser (@alexify/syncom/cleanup) | 20.1 KB | 8.7 KB | 3.8 KB | 4.0 KB |
-| core + every block, in one bundle (= /all) | — | — | 215.4 KB | 215.4 KB ± 0.3 |
+| core + every block, in one bundle (= /all) | — | — | 215.5 KB | 215.4 KB ± 0.3 |
 
 ## Quick Start
 
@@ -153,7 +153,7 @@ const storage = await createDatabase({
 });
 
 const author = await storage.Author.insert({ name: 'Ada' });
-const post = await storage.Post.insert({ title: 'Draft', author: author.id });
+const post = await storage.Post.insert({ title: 'Draft', author: author.sid });
 
 // Records expose live properties and track their own delta.
 post.title = 'Published';
@@ -161,7 +161,7 @@ console.log(post.delta());  // { title: 'Published' }
 await post.save();
 
 // Compare-and-swap, for writers that must not clobber each other.
-await storage.swap(post.id, { title: 'Final' }, { title: 'Published' });
+await storage.swap(post.sid, { title: 'Final' }, { title: 'Published' });
 
 // The CRDT helpers work standalone, on plain objects. Numbers ADD, which is
 // what lets two peers each increment a counter and converge.
@@ -202,20 +202,20 @@ nodes converges.
 
 | Area | What you get |
 | --- | --- |
-| **Database** | Records with live properties and per-record deltas, schema-driven collections, compare-and-swap writes, transactions (`transact()`: several writes appended as one, all or none, with a signed message), encryption at rest (AES-256-GCM under an RSA-wrapped key), `purge()` for the right to be forgotten, `repair(id)` from the log |
+| **Database** | Records with live properties and per-record deltas, schema-driven collections, compare-and-swap writes, transactions (`transact()`: several writes appended as one, all or none, with a signed message), encryption at rest (AES-256-GCM under an RSA-wrapped key), `purge()` for the right to be forgotten, `repair(sid)` from the log |
 | **Field kinds** | A field is a register, a counter (`inc()`), a set (`add()`/`remove()`), a list or a text (`splice()`, `push()`, `updateText()`; `setAt()`/`move()` on a list), or a tree (`treeMove()`/`treeRemove()`). A text carries marks (`mark()`, `unmark()`, `unmarkById()`, `spans()`) and embeds and block markers (`insertEmbed()`, `splitBlock()`, `joinBlock()`, `updateBlock()`, `block()`, `blocks()`), and `cursor()`/`index()` name a place that survives edits; `@alexify/syncom/order` mints fractional indexes for ordering records. See [Lists, text and trees](https://syncomjs.vercel.app/guide/lists) |
 | **Schema** | A metaschema model, any Standard Schema (zod, valibot, arktype), ajv or a compiled JSON Schema validates every write before it is stamped — locally and again on the hub. Versions ride on ops; an older record reads through a lens (migrations, then the validator's aliases and defaults); a write to it, or `migrate()`, moves it to the new shape, writing only the fields the lens changed. See [Schema and validation](https://syncomjs.vercel.app/guide/schema) |
-| **TypeScript** | Hand-written, `tsd`-tested types; a storage typed by its options — a collection per entity, the methods of its plugins — and records typed from the entity's Standard Schema (`SchemaOutput`/`SchemaInput`) or a `Schema<Shapes>` annotation: `storage.Post.get(id)` is `Post \| null`, a query names the record's fields, a live record has a property per field. See [TypeScript](https://syncomjs.vercel.app/guide/typescript) |
+| **TypeScript** | Hand-written, `tsd`-tested types; a storage typed by its options — a collection per entity, the methods of its plugins — and records typed from the entity's Standard Schema (`SchemaOutput`/`SchemaInput`) or a `Schema<Shapes>` annotation: `storage.Post.get(sid)` is `Post \| null`, a query names the record's fields, a live record has a property per field. See [TypeScript](https://syncomjs.vercel.app/guide/typescript) |
 | **Editors** | `@alexify/syncom/codemirror` binds CodeMirror 6 (a ChangeSet as exact splices, undo through the storage, cursors as decorations); `@alexify/syncom/prosemirror` binds ProseMirror (its modules injected): the document as one text with block markers, a peer's edit as one replace step, undo through the storage, a presence room's cursors as decorations. `@alexify/syncom/quill` binds Quill 2 (its class injected) over the same block markers, so a field reads the same in Quill and ProseMirror: typing goes op by op, a line's format on any line is kept, undo is the storage's ahead of Quill's history, quill-cursors shows the room's carets. `@alexify/syncom/editor` binds any editor to a text field through three functions of an adapter: edits leave as one transaction each, a peer's land as deltas rebased over what the editor holds, a delta the field moved under is refused (`ALX_ERR_STALE`) and sent again rebased; `diffBlocks()` for an editor that hands over a whole document; selections as cursor tokens, a presence room's cursors resolved. See [Editors](https://syncomjs.vercel.app/guide/editors) |
 | **Frameworks** | `@alexify/syncom/store`: a query, a live record, a record through `get()`, a presence room or any emitter as one store object — Svelte's store contract and React's `useSyncExternalStore` read it as it is, Vue and Solid wrap it in a line; no framework imported. See [Frameworks](https://syncomjs.vercel.app/guide/frameworks) |
 | **Queries** | `select({ orgId, status: { $in } }).order('name').limit(20).fetch()` over an in-memory record catalog: indexed queries with no I/O, unique keys, `watch()` for live views. See [Queries](https://syncomjs.vercel.app/guide/query) |
 | **Full-text search** | `select({ $text: 'quick fox' })`: fuzzy, typo-tolerant, TF-IDF ranked trigram search over an entity's `search` fields, best first, narrowed by any equality — the index is `@alexify/syncom/search` (under 1 KB), injected at `createDatabase({ search })`. See [Full-text search](https://syncomjs.vercel.app/guide/fulltext-search) |
 | **Backends and engines** | node:fs, OPFS, IndexedDB or memory as files — five functions injected at `createDatabase({ fsi })` — or an engine over the medium's own structures: IndexedDB object stores (`@alexify/syncom/idb`), SQLite (`@alexify/syncom/sqlite`), MongoDB (`@alexify/syncom/mongodb`), memory; one transaction per write set; `atRest(engine)` for ciphertext at rest, bound to its place and its database; an engine served over a port and a database copied between engines (`@alexify/syncom/engines`); the bytes of attachments in a store of their own under any engine (`blobsEngine(engine, store)`, `@alexify/syncom/blobs`) — an S3 bucket through your own AWS SDK client with `s3Blobs()` (`@alexify/syncom/s3`). `durable: true` for fsync, one instance per directory. See [Backends](https://syncomjs.vercel.app/guide/storage) and [Attachments in S3](https://syncomjs.vercel.app/guide/attachments-s3) |
 | **Replication** | Every write is an op in a persisted log; peers exchange ops over an injected link, resume from where they stopped, and bootstrap from a streamed snapshot when they cannot; scopes for partial replication; presence (`@alexify/syncom/presence`: who is here and what they edit, relayed by a host's rooms, signed, never logged) |
-| **Versions** | `history(id)` and `get(id, { at })` by event id, stamp or vector, folded from the log; tags of the whole storage (`tag()`, `at(name)`); `diff()`, `restore()`, `applyPatches()` and `compact(id)`, every way back new ops that merge; an undo stack (`@alexify/syncom/undo`) and branches that merge back (`@alexify/syncom/branch`). See [Versions and history](https://syncomjs.vercel.app/guide/versions) |
+| **Versions** | `history(sid)` and `get(sid, { at })` by event id, stamp or vector, folded from the log; tags of the whole storage (`tag()`, `at(name)`); `diff()`, `restore()`, `applyPatches()` and `compact(sid)`, every way back new ops that merge; an undo stack (`@alexify/syncom/undo`) and branches that merge back (`@alexify/syncom/branch`). See [Versions and history](https://syncomjs.vercel.app/guide/versions) |
 | **Convergence** | Last-writer-wins registers, per-origin counters, observed-remove sets, lists and text that merge by position (Fugue — each writer's run whole), trees whose concurrent moves never form a cycle, tombstones with revival — any order, any number of times, same result. A field two nodes make as different kinds at once ends as the same kind everywhere, by a fixed precedence; what a peer can make a node hold is bounded. See [Sync](https://syncomjs.vercel.app/guide/fields) |
 | **Transport** | `@alexify/syncom/wrpc` adapts a `WrpcClient` — over a WebSocket, or a WebRTC `PeerLink`'s `remote` from `@alexify/wrpc/webrtc`; `storage.sync.unit()` is the router unit a wrpc server, or a browser's `PeerHost`, mounts. Reconnects, resumable subscriptions, binary streams and rooms come from wrpc. See [WebRTC](https://syncomjs.vercel.app/guide/replication-webrtc) |
-| **Integrity** | Every write appends a hash-linked block (`chain: false` turns it off for a hub); reads re-verify the record against the block that committed it and throw on a mismatch; `repair(id)` rebuilds a record from the log |
+| **Integrity** | Every write appends a hash-linked block (`chain: false` turns it off for a hub); reads re-verify the record against the block that committed it and throw on a mismatch; `repair(sid)` rebuilds a record from the log |
 | **Signed ops** | With the `signing` plugin (in `/all`), every op is signed with the node's Ed25519 key, and the node id *is* that key: a peer verifies an op against its origin through any relay, a purge leaves a header that still verifies, `sync.signatures: 'require'` refuses unsigned ops. See [Signatures](https://syncomjs.vercel.app/guide/signing) |
 | **CRDT** | `diff` / `merge` / `apply` over plain objects — nested maps merge recursively, arrays are grow-only sets, numbers add so counters converge |
 | **Contracts** | `@alexify/syncom/contracts`: store a procedure in the chain by hash, load it anywhere, run it against a read-only view of storage; failures are recorded as blocks. A subpath, so the package root never runs a block's code |

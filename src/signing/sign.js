@@ -3,7 +3,7 @@
 // What a signature covers and how one is checked — shared by the places a
 // node signs its own ops (src/commit.js, src/bootstrap.js) and the one place
 // a peer's are verified (src/apply.js). The HEADER — origin, seq, ts, type,
-// id, scope, from, v, actor, the message of a transaction (`msg`) and the
+// sid, scope, from, v, actor, the message of a transaction (`msg`) and the
 // fingerprint of the op before it in its stream (`prev`) — is signed as a
 // positional JSON array under a version number, together with a DIGEST of the
 // payload: `data`, `meta`, `key`, `value`, `vector`, serialized canonically

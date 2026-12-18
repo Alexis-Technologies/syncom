@@ -20,7 +20,7 @@
 //     An ArgumentRangeError is the same failure where a RangeError was always
 //     thrown (an argument past the range it may take).
 //   - a DataError (a TypeError too) is about a value that came from data or
-//     configuration rather than from the code that called: an id, a `$type`, a
+//     configuration rather than from the code that called: a sid, a `$type`, a
 //     version, a blob past the cap, the chain or a plugin missing. Its code is
 //     one of `DataErrorCode`, its `details` what the code documents.
 //   - a wire refusal (src/sync/hosting.js) is a plain Error with the numeric

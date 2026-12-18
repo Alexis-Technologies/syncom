@@ -44,7 +44,7 @@ describe('lazy fields', () => {
   });
 
   it('should render nothing for a list op and at once for a text op, the reading being what the list reads whole', () => {
-    const op = (ts, value, key = 'items') => ({ origin: 'A', seq: ts, ts, type: 'splice', id: 'r', key, value });
+    const op = (ts, value, key = 'items') => ({ origin: 'A', seq: ts, ts, type: 'splice', sid: 'r', key, value });
     const items = [];
     for (let i = 0; i < 1000; i++) items.push(i);
     let entry = applyOp(null, op(1, { at: '^', content: items })).entry;

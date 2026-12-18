@@ -3,7 +3,7 @@
 // What names an op: the core's, so that a node without the signing plugin
 // names an op as one with it does (src/signing/sign.js signs what is here).
 // The HEADER is a positional JSON array under a version number — origin, seq,
-// ts, type, id, scope, from, v, actor, the DIGEST of the payload, the message
+// ts, type, sid, scope, from, v, actor, the DIGEST of the payload, the message
 // of a transaction (`msg`) and `prev` — and, where the node that mints the
 // op signs it, the payload (`data`, `meta`, `key`, `value`, `vector`) is
 // digested in canonical JSON, salted with a nonce. The FINGERPRINT of an op
@@ -44,7 +44,7 @@ const headerOf = (op) => [
   op.seq,
   op.ts,
   op.type,
-  op.id ?? null,
+  op.sid ?? null,
   op.scope ?? null,
   op.from ?? null,
   op.v ?? null,
@@ -64,7 +64,7 @@ const digestOf = (nonce, payload) => hashOf(`${nonce}\n${canonical(payload)}`);
 const fingerprintOf = (op) => hashText(headerText(op));
 
 // The header's fields after its version, in its order: what `opOf` reads back.
-const FIELDS = ['origin', 'seq', 'ts', 'type', 'id', 'scope', 'from', 'v', 'actor', 'digest', 'msg', 'prev'];
+const FIELDS = ['origin', 'seq', 'ts', 'type', 'sid', 'scope', 'from', 'v', 'actor', 'digest', 'msg', 'prev'];
 const KNOWN = new Set(FIELDS.concat(PAYLOAD));
 
 // What of an op is in neither its header nor its payload — the signature,

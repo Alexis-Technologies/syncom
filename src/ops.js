@@ -1170,7 +1170,7 @@ const applyOp = (previous, op, limits = null, lost = null) => {
       applyBase(entry, delta, plugins);
       // The data a delete carries lies on the tombstone, at its stamp: the
       // record is as dead as without it, and the data there for whoever
-      // reads the tombstone (`delete(id, { data })`) — reported with the
+      // reads the tombstone (`delete(sid, { data })`) — reported with the
       // delete, never as puts of a record that is gone.
       let carried = null;
       if (isPlainObject(op.data)) {

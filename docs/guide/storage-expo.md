@@ -32,9 +32,9 @@ what it proves is the driver and the engine, not Expo itself.
 
 - **The core, not `/all`.** The example opens the core alone. `@alexify/syncom/all` adds the signing and sealing
   plugins, which need Web Crypto's Ed25519 and RSA in the runtime.
-- **Ids and hashes.** The browser build mints ids with `crypto.randomUUID()` and hashes large values with
-  `crypto.subtle.digest()`. Where the runtime lacks them, pass `getId` to `createDatabase()` (it mints record
-  ids and the node id) and provide Web Crypto's digest.
+- **Ids and hashes.** The browser build mints sids and node ids with `crypto.randomUUID()` and hashes large values
+  with `crypto.subtle.digest()`. Where the runtime lacks them, pass `getSid` to `createDatabase()` (it mints
+  record sids and the node id) and provide Web Crypto's digest.
 - **A bundler that resolves every `require`.** The SQLite subpath is written for Node: it loads `node:sqlite`
   when no driver is given, and `node:fs/promises` in `destroy()` and in its size report. A bundler that resolves
   every `require` ahead of time must be told to leave those out.

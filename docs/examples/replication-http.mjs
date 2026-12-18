@@ -20,8 +20,8 @@ const tasks = new Map();
 let changes = 0;
 const listeners = new Set(); // the open event streams
 
-const save = (id, data) => {
-  tasks.set(id, { data, change: ++changes });
+const save = (sid, data) => {
+  tasks.set(sid, { data, change: ++changes });
   for (const res of listeners) res.write(`data: ${changes}\n\n`);
 };
 
@@ -44,7 +44,7 @@ const pull = (url, res) => {
     .filter(([, task]) => task.change > since)
     .sort((a, b) => a[1].change - b[1].change)
     .slice(0, limit);
-  const documents = page.map(([id, task]) => (task.data === null ? { id, deleted: true } : { id, data: task.data }));
+  const documents = page.map(([sid, task]) => (task.data === null ? { sid, deleted: true } : { sid, data: task.data }));
   const checkpoint = page.length > 0 ? page.at(-1)[1].change : since;
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ documents, checkpoint }));
 };
@@ -58,13 +58,13 @@ const push = async (req, res) => {
   const { rows } = JSON.parse(body);
   const conflicts = [];
   for (const row of rows) {
-    const held = tasks.get(row.id)?.data ?? null;
+    const held = tasks.get(row.sid)?.data ?? null;
     // JSON has no undefined, so a probe arrives without `assumed`: answer it, write nothing.
     if (!('assumed' in row) || !same(held, row.assumed)) {
-      conflicts.push(held === null ? { id: row.id, deleted: true } : { id: row.id, data: held });
+      conflicts.push(held === null ? { sid: row.sid, deleted: true } : { sid: row.sid, data: held });
       continue;
     }
-    save(row.id, row.deleted ? null : row.data);
+    save(row.sid, row.deleted ? null : row.data);
   }
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ conflicts }));
 };
@@ -145,13 +145,13 @@ assert.deepEqual(await board.Task.get('t1'), { title: 'Plan the sprint', done: f
 // #region use
 const task = await board.Task.insert({ title: 'Write the docs', done: false });
 await replication.awaitInSync();
-console.log(tasks.get(task.id).data); // { title: 'Write the docs', done: false }: on the server
+console.log(tasks.get(task.sid).data); // { title: 'Write the docs', done: false }: on the server
 
 save('t2', { title: 'Review the PR', done: false }); // another client writes through the server
 // ...the events endpoint tells the connector, which pulls it:
 // { title: 'Review the PR', done: false, $type: 'Task' }
 // #endregion use
-assert.deepEqual(tasks.get(task.id).data, { title: 'Write the docs', done: false });
+assert.deepEqual(tasks.get(task.sid).data, { title: 'Write the docs', done: false });
 await waitUntil(async () => (await board.Task.get('t2')) !== null);
 assert.deepEqual(await board.Task.get('t2'), { title: 'Review the PR', done: false, $type: 'Task' });
 
