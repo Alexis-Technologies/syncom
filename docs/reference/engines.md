@@ -55,16 +55,20 @@ database asks nothing a medium lacks.
 | `shared` | `false` | Several instances may open one database at once: what a read-only follower needs |
 | `blobs` | `false` | A `blobs` store for attachments |
 | `append` | `false` | The log's medium appends a line to a journal (a file per group otherwise) |
+| `localId` | `false` | A record read answers its `_id`, the medium's own name of the record, and `write()` the ones it made (see [records](#records)) |
 
 What the shipped engines declare:
 
-| Engine | `atomicBatch` | `indexes` | `changeStream` | `exclusiveCreate` | `lock` | `shared` | `blobs` | `append` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` |
-| `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false |
-| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false |
-| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false |
-| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false |
+| Engine | `atomicBatch` | `indexes` | `changeStream` | `exclusiveCreate` | `lock` | `shared` | `blobs` | `append` | `localId` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` | true |
+| `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false | true |
+| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true |
+| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true |
+| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true |
+
+The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the capabilities of the engine they wrap,
+`localId` included.
 
 ## The database an engine opens
 
@@ -138,11 +142,29 @@ its file as a tombstone until a cleanup folds an old one into the `tombstones` n
 ### records
 
 `get(sid)` → the stored record (`{ data, meta, encrypted, timestamp, block, gen?, type? }`, `type` the
-collection of a tombstone whose data is empty) or `null`; a record the medium holds that is no record rejects
-with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`, the parse error as `cause`). `raw(sid)` → its text as the medium holds
-it (a native engine stringifies on demand). `has(sid)`. `getMany(sids)` → a `Map` of the sids found, in the
-order asked. `sids({ after, limit })` → every sid the medium holds, tombstones included, in sid order, after
-`after`, at most `limit`. Records are written only through `write(batch)`.
+collection of a tombstone whose data is empty) with its `_id` beside, or `null`; a record the medium holds that is no
+record rejects with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`, the parse error as `cause`). `raw(sid)` → its text as
+it was handed in (a native engine stringifies on demand), no `_id` in it. `has(sid)`. `getMany(sids)` → a `Map` of the
+sids found, in the order asked, each with its `_id`. `sids({ after, limit })` → every sid the medium holds,
+tombstones included, in sid order, after `after`, at most `limit`. Records are written only through `write(batch)`.
+
+A record's `_id` is the medium's own, local name of the record: never replicated, never in an op, a meta, the log,
+a dump or a snapshot, so another node holds the same sid under another `_id`. One database answers one kind:
+
+| Engine | `_id` |
+| --- | --- |
+| `filesEngine(fsi)` | A positive integer, a counter of the database: the last member of the record's file (`,"_id":7}`), the counter `^ids.json` in the root |
+| `memoryEngine()` | A positive integer, a counter of the database from 1, kept with the record |
+| `idbEngine()` | A positive integer, a counter of the database in `meta` (`ids`), moved in the write set's transaction, kept on the record's row |
+| `sqliteEngine()` | The row's rowid (`AUTOINCREMENT`) |
+| `mongoEngine()` | The document's ObjectId, as its 24 hex digits |
+
+It is stable while the record lives in the medium: a write of the record keeps it (from the medium's own row where
+the engine has it at hand, else from the write set's row, which names the `_id` the core read), and a record
+removed and made again gets a new one, never one handed out before. Two databases of one engine count each on its
+own (SQLite's rowids count across the file). A stored object's own `_id`, if it has one, is never the medium's:
+a read answers the engine's. `isLocalId(value)` in `src/local-id.js` is the test, a positive safe integer or 24
+lowercase hex digits.
 
 ### pieces
 
@@ -268,16 +290,24 @@ chain's block and tail ride in it as kv puts.
 
 ```ts
 {
-  records?: { sid, stored?, text?, pieces?: { put?: [name, text][], remove?: name[] } }[],
+  records?: { sid, stored?, text?, _id?, pieces?: { put?: [name, text][], remove?: name[] } }[],
   remove?: sid[],                              // records removed (a tombstone folded, a record forgotten)
   kv?: { put?: [ns, key, value, options?][], remove?: [ns, key][] },
   copies?: { put?: [tag, sid, text][], remove?: [tag, sid][] },
 }
 ```
 
-A record row carries `stored` (the object) or `text` (its JSON as given), exactly one. Every namespace, key,
-tag and piece's name is a kv key, every sid a record sid, every value a text; anything else is a `TypeError`
-naming the member (`checkWriteSet` in `src/write-set.js`).
+A record row carries `stored` (the object) or `text` (its JSON as given), exactly one, and MAY carry `_id`, the
+record's `_id` the core read (`isLocalId`: a positive integer or 24 hex digits). Every namespace, key, tag and
+piece's name is a kv key, every sid a record sid, every value a text; anything else is a `TypeError` naming the
+member (`checkWriteSet` in `src/write-set.js`).
+
+`write(batch)` resolves `{ assigned }`: a `Map` of sid → `_id` of every record the set made new — a record the
+medium did not hold, or one written by hand without an `_id` — and an empty `Map` where it made none (a set of kv
+texts, copies or removals alone). A record written again keeps its `_id` and is not in it. A removal takes the
+`_id` with the record. The engines that have the record's `_id` at hand (memory, SQLite, MongoDB) keep their own and
+need no row's word; the files and IndexedDB engines take the row's at its word, with no read, and read the record
+they overwrite only where the row names none.
 
 Where `capabilities.atomicBatch` the set lands whole or not at all. Elsewhere it lands in the order a crash is
 safest in: the kv puts (a chain block before the records it names), then the tags' copies (a record as it was,
@@ -298,6 +328,12 @@ A kv namespace is a directory under the path and a key a file in it:
 | `copies` | `<path>/tags/<tag>/data/<sid>.json` |
 | `blobs` | `<path>/blobs/<digest>`, the bytes as base64 text |
 | `log` | `<path>/log/`: `index.json`, `seg-<from>.json` per sealed segment, `open/<first>-<session><n>.jsonl` journals where the fsi appends (`open/<first>.json` per group where it does not), `corrupt/` for files that failed their checksum |
+
+A record's `_id` is the last member of its file, `"_id":7` laid in before the closing brace, and taken out again by
+`raw(sid)`. The counter is `<path>/^ids.json`, `{ "to": n }` — a name no key lays down, so `kv.list('')` never lists
+it, and `remove(path)` sweeps it with the root — written ahead of the record files whose `_id`s it covers, 256 past
+what a set needs: every `_id` a file carries is at most `n`, so a crash or another process counts on from `n + 1` (a
+gap, never a repeat). Where it is not there or does not read, the highest `_id` of the record files is the count.
 
 The [guide](../guide/storage-filesystem#see-what-is-on-disk) lists what each file holds. A name reaches the
 backend only as `isKvKey` admits it, and as a file of its own on every file system: macOS and Windows fold case by
@@ -351,7 +387,8 @@ handed: two databases may share one. `tests/suites/fsi.js` is the contract as a 
 
 `memoryEngine()` from `@alexify/syncom/memory`.
 
-Maps: a record kept as the object the write set handed in (no JSON text made or parsed), the log as rows (a
+Maps: a record kept as the object the write set handed in (no JSON text made or parsed) with its `_id` beside it,
+a counter of the database from 1, the log as rows (a
 sealed range is a segment; nothing is written), the catalog's rows as they are. One engine object answers the
 same database for the same path until `remove(path)`, so a reopen through the same engine reads what the last
 instance wrote; `engine.paths` lists the paths, sorted. `db.changes` hears `{ records }` per write set on a
@@ -371,9 +408,10 @@ survives the process.
 | `channel` | `globalThis.BroadcastChannel` | The constructor another instance's writes are heard through; `null` for none (`changeStream` false) |
 
 Eight object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
-`records` `[p, sid]` (the structured clone of the object handed in; a text that is no record kept as
-`{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, sid, name]`, `copies` `[p, tag, sid]`, `log` `[p, seq]` (the entry
-and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's rows), `blobs`
+`records` `[p, sid]` (the structured clone of the object handed in, `id` its `_id` beside it; a text that is no
+record kept as `{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, sid, name]`, `copies` `[p, tag, sid]`, `log`
+`[p, seq]` (the entry and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's
+rows, `ids` the last `_id` handed out, read and moved in the transaction of the set that makes a record), `blobs`
 `[p, digest]` (a blob's head: the id of its parts, its size, how many parts) and `blobParts` `[p, id, n]` (its
 bytes, a mebibyte a row). The blobs store has the [stream members](#the-stream-members): a blob passes the engine
 a part at a time, each part a transaction of its own. Every key begins with the database's path, so a listing is one key range and `remove(path)` a
@@ -403,11 +441,13 @@ driver of a few lines over it ([Expo](../guide/storage-expo)). `node:fs/promises
 required inside `estimate()` and `destroy()`, so a bundler that resolves every `require` ahead of time must
 leave them out.
 
-Nine tables, every primary key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, sid)`
-(the record's JSON), `pieces (p, sid, name)`, `copies (p, tag, sid)`, `log (p, seq)` (the entry and its group's
+Nine tables, every key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, sid)` (the
+record's JSON; unique, the rowid `id` its `_id`, `AUTOINCREMENT` so that none is handed out twice, and a record
+written by an `UPDATE` where it is there, an `INSERT` where it is not — never `INSERT OR REPLACE`, which would give
+it another), `pieces (p, sid, name)`, `copies (p, tag, sid)`, `log (p, seq)` (the entry and its group's
 first seq), `meta (p, key)` (the log's index and segments, the catalog's indexes and stamp), `catalog (p, sid)`
 (a row per record), `blobs (p, digest)` (a blob's head: the id of its parts, its size, how many parts) and
-`blob_parts (p, id, n)` (its bytes, a mebibyte a row; the one table with rowids). The blobs store has the
+`blob_parts (p, id, n)` (its bytes, a mebibyte a row; with rowids, as `records`). The blobs store has the
 [stream members](#the-stream-members): a blob passes the engine a part at a time, a statement each. A write set and a log group are one `BEGIN IMMEDIATE`
 transaction each, rolled back whole when a statement or the `COMMIT` fails. Every statement of every database
 of the engine goes through one lane on one connection: a database that must not wait on the others gets an
@@ -429,26 +469,36 @@ given). `engine.close()` closes a connection the engine opened (the next call op
 | `db` | none | A `Db` in place of `client` and `name` (no transactions then) |
 | `name` | `'syncom'` | The MongoDB database every path lives in |
 | `transactions` | `false` | A write set in one session transaction (a replica set): `atomicBatch` |
-| `changes` | `true` | The deployment has change streams (a replica set): `db.changes`; `false` for a standalone server |
+| `changes` | `true` | The deployment has change streams (a replica set of MongoDB 6.0 or later): `db.changes`; `false` for a standalone server |
 
 Node only; the driver is the application's, which connects and closes it (`engine.close()` does nothing,
 `engine.destroy()` drops the MongoDB database). Nine collections, `kv`, `records` (the record's JSON),
 `pieces`, `copies`, `log` (a document per entry with its group's first and last seq), `meta`, `catalog` (a
-document per record's row), `blobs` and `blobParts`, plus `locks` (a lease document per path). A document's `_id` is its
-key as JSON, the key's fields flat beside it over an index per collection. A write set is a bulk write per
+document per record's row), `blobs` and `blobParts`, plus `locks` (a lease document per path). A document's `_id` is
+MongoDB's own ObjectId, made by the server at the insert and never set by syncom; syncom's key is the flat fields
+over a unique compound index per collection (`{ p, sid }` for `records`, `{ p, ns, key }` for `kv`, `{ p }` for
+`locks`…), and every read and filter names those fields. A record read answers its document's `_id` as 24 hex
+digits (`records.get`, `getMany`), and `write()` answers the `_id`s of the records its upserts inserted
+(`assigned`); an upsert keeps the `_id` of a document it writes over. A write set is a bulk write per
 collection, in one session transaction under `transactions: true`, in the files engine's order otherwise with
 every put an upsert; a log group is one ordered bulk write that first wipes every document at or past its
-first seq. A blob is a head in `blobs` (`[p, digest]`: the id of its parts, its size, how many parts) and its
-bytes in `blobParts` (`[p, id, n]`), 4 MiB a document, so a document's 16 MiB never bounds a blob. The head is
+first seq. A blob is a head in `blobs` (`{ p, digest }`: the id of its parts, its size, how many parts) and its
+bytes in `blobParts` (`{ p, id, n }`), 4 MiB a document, so a document's 16 MiB never bounds a blob. The head is
 laid with `$setOnInsert`, never over another, and last: a put cut short leaves no blob. The blobs store has the
 [stream members](#the-stream-members): a blob passes the engine a part a round trip. `db.changes` watches `records` alone, matched to the path on the
 server, under `fullDocument: 'updateLookup'`; a document carries its writer's token, and what carries this
-instance's is dropped. There is no `estimate()`: `db.quota()` answers nulls. `remove(path)` deletes the path's
+instance's is dropped. A deletion's event names only the document's `_id`, so it is matched and read by its
+pre-image (`fullDocumentBeforeChange: 'whenAvailable'`): the engine makes `records` with
+`changeStreamPreAndPostImages` enabled, or enables it with `collMod` where the collection is there without it (a
+`dbAdmin` privilege, asked only then: the `readWrite` role opens over a collection already made so), which takes
+MongoDB 6.0. With `changes` on, the first open asks the server's version and refuses an older one with an
+`ArgumentError` that names `changes: false`. There is no `estimate()`: `db.quota()` answers nulls. `remove(path)` deletes the path's
 documents and its lease document. The lease is described under
 [One instance per database](#one-instance-per-database).
 
 The subpath also exports `mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention,
-logger })`, a shared log over two collections of the same MongoDB for the hubs of a mesh (see
+logger })`, a shared log over two collections of the same MongoDB for the hubs of a mesh (an entry unique by
+`{ topic, n }`, a topic's head by `topic`, each under MongoDB's own `_id`; see
 [Scaling](../guide/server-scaling) and the [API reference](./api#engines-and-backends)).
 
 ## Durability
@@ -507,7 +557,7 @@ it reads anything, with one of two mechanisms:
   a lock the next open takes over once it is stale. Clocks are compared only on one machine: on a shared network
   filesystem, coordinate yourself and pass `lock: false`.
 - **The engine's lease** (`capabilities.lock: 'native'`, MongoDB). A document per path in `locks`,
-  `{ owner, gen, expires }`, on the server's clock (`$$NOW`, never the client's): made, or taken once it
+  `{ p, owner, gen, expires }` (unique by `p`), on the server's clock (`$$NOW`, never the client's): made, or taken once it
   lapsed with its generation `gen` one up. Every lease the engine holds is renewed every third of `staleAfter`
   in one bulk write a tick; a renewal that fails is tried again every `poll` ms until two thirds of
   `staleAfter` have passed since the last one that landed, then the lease is lost. A release leaves the
@@ -570,9 +620,9 @@ rounds by default. The key is never written.
 Over an fsi every file is sealed (records, log, catalog, tags, `node.json`, the lock, the keys), bound to its
 file name: a file copied over another does not decrypt. `exists`, `remove`, `list`, `sync` and `create` pass
 through; there is no `append` (a file is one ciphertext), so the log writes a file per group. Over an engine
-(memory, IndexedDB, SQLite, MongoDB) every value is sealed (a record as one text, its pieces, a tag's copies,
-the kv texts, each log entry and the log's index) and the keys stay in the clear (sids, seqs, tag names, kv
-keys, the index's `floor`); each value is bound to its place and to the database's path, so a ciphertext
+(memory, IndexedDB, SQLite, MongoDB) every value is sealed (a record as one text, held as `{ sealed }`, its pieces,
+a tag's copies, the kv texts, each log entry and the log's index) and the keys stay in the clear (sids, seqs, tag
+names, kv keys, the index's `floor`, a record's `_id` — the medium's own, handed through both ways); each value is bound to its place and to the database's path, so a ciphertext
 moved to another path of the engine does not open. A blob is sealed as bytes, in segments ([below](#a-blob-at-rest)),
 its digest a name. The wrapped engine keeps no index of its own (`indexes` false). The files engine is wrapped at its
 backend, `filesEngine(atRest(fsi, options))`, never as an engine.
@@ -609,7 +659,8 @@ every call waiting and every call after with `ALX_ERR_ENGINE_UNREACHABLE` (`reas
 exception or a message that does not deserialize the same with `reason: 'error'` (heard, never this process's
 crash), and the served side lets go of what the port held (its leases, subscriptions, databases); a call past
 `timeout` ms (30 000 by default, 0 waits for good) fails the same with `reason: 'timeout'`. A blob's bytes cross
-moved (the transfer list), not copied. `engine.stats()` is `{ inflight, oldestMs, calls, failures,
+moved (the transfer list), not copied. A record's `_id` crosses as the medium answered it, and `write()`'s
+`{ assigned }` as the Map's entries, a `Map` again on the calling side. `engine.stats()` is `{ inflight, oldestMs, calls, failures,
 closed }`. See [Worker](../guide/storage-worker) and [Remote engine](../guide/storage-remote).
 
 ### A blob at rest
@@ -655,7 +706,8 @@ the keyspace says, and fails only for a length no sealed blob has. A cipher hand
 with its pieces, every tag's copies, every kv text of `KV_NAMESPACES` and the tags' namespaces (never
 `lock.json`, `copy.json` or `moved.json`), the attachments' blobs, and the op log with its index (the sealed
 entries as one segment; `batch`, 500 by default, records or log entries per write set). The node opens on the target as itself: the
-same identity, epoch, vector and heads, so a peer resumes its cursor without a bootstrap.
+same identity, epoch, vector and heads, so a peer resumes its cursor without a bootstrap. A record's `_id` is not
+copied: the target names every record its own way.
 
 Both databases are held as `createDatabase()` holds them (a lease lost on the way fails the copy with
 `ALX_ERR_LEASE_LOST`). A target that holds `node.json` or a record is `ALX_ERR_TARGET_NOT_EMPTY`; a target without a blobs

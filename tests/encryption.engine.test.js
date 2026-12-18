@@ -59,8 +59,12 @@ describe('an engine encrypted at rest', () => {
     const sealed = (text) => typeof text === 'string' && text.startsWith(PREFIX) && !text.includes('ecret');
     assert.ok(sealed(await plain.kv.get('', 'node.json')), 'node.json');
     assert.ok(sealed(await plain.kv.get('index', 'catalog.json')), 'the catalog');
-    assert.ok(sealed(await plain.records.raw(id)), 'the record');
-    await assert.rejects(() => plain.records.get(id), { code: 'ALX_ERR_INTEGRITY' }, 'no record to the plain engine');
+    // The record: one member, its text sealed — what the plain engine reads is the ciphertext and its own `_id`.
+    const held = await plain.records.get(id);
+    assert.deepStrictEqual(Object.keys(held).sort(), ['_id', 'sealed'], 'nothing of the record but its sealed text');
+    assert.ok(sealed(held.sealed), 'the record');
+    assert.ok(Number.isSafeInteger(held._id), 'the _id the medium’s own, in the clear');
+    assert.ok(sealed(JSON.parse(await plain.records.raw(id)).sealed));
     assert.deepStrictEqual(await plain.records.sids(), [id], 'the sid in the clear');
     assert.ok(sealed(await plain.copies.get('v1', id)), 'the tag’s copy');
     const loaded = await plain.log.load();
@@ -194,6 +198,26 @@ describe('an engine encrypted at rest', () => {
     assert.deepStrictEqual(await again.get(ids[10]), { n: 10, secret: 's10' });
     assert.strictEqual(await again.get(ids[11]), null);
     await again.close();
+  });
+
+  it('should hand a record’s _id through both ways, the medium’s own and never sealed', async () => {
+    const inner = memoryEngine();
+    const db = await atRest(inner, { key: KEY }).open('/ids');
+    const raw = await inner.open('/ids');
+    const written = await db.write({ records: [{ sid: 'a', stored: stored({ n: 1 }) }] });
+    const id = written.assigned.get('a');
+    assert.strictEqual((await raw.records.get('a'))._id, id, 'what the medium assigned is the answer');
+    assert.strictEqual((await db.records.get('a'))._id, id);
+    assert.strictEqual((await db.records.getMany(['a'])).get('a')._id, id);
+    assert.deepStrictEqual(JSON.parse(await db.records.raw('a')), stored({ n: 1 }), 'raw() the text, no _id in it');
+    // A row's _id is handed on as it came; an update keeps the medium's.
+    const again = await db.write({ records: [{ sid: 'a', stored: stored({ n: 2 }), _id: id }] });
+    assert.strictEqual(again.assigned.size, 0);
+    assert.strictEqual((await db.records.get('a'))._id, id);
+    assert.deepStrictEqual((await db.records.get('a')).data, { n: 2 });
+    // A plain record in the medium, under the wrapper: the cipher refuses it as it refuses any text it did not seal.
+    await raw.write({ records: [{ sid: 'p', stored: stored({ secret: 'plain' }) }] });
+    await assert.rejects(() => db.records.get('p'), { code: 'ALX_ERR_DECRYPT_FAILED' });
   });
 
   it('should land nothing of a write set that the engine refuses, sealed or not', async () => {

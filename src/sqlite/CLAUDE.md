@@ -6,11 +6,12 @@ The engine over SQLite, Node only. The engine contract and the rules of the core
 
 ```
 src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, database, driver, durable }): the engine over one SQLite database
-                          — kv (p, ns, key), records (p, sid) as JSON text, pieces (p, sid, name), copies (p, tag, sid), log (p, seq) with
+                          — kv (p, ns, key), records (p, sid) as JSON text with the rowid its `_id`, pieces (p, sid, name), copies
+                          (p, tag, sid), log (p, seq) with
                           the group's first seq, meta (p, key) for the log's index and segments and the catalog's head, catalog (p, sid) a row
                           per record, blobs (p, digest) a blob's head and blob_parts (p, id, n) its bytes; one transaction per write
                           set and per log group, a statement per listing, every statement through one lane — requires engine.js,
-                          blobs/chunked.js, errors.js only
+                          local-id.js, blobs/chunked.js, errors.js only
 ```
 
 ## Rules
@@ -45,9 +46,21 @@ synchronous = FULL` for the connection; a connection the engine opened gets `jou
   two tables: `blobs (p, digest)` → `id, size, count`, and `blob_parts (p, id, n)` → a BLOB of `BLOB_PART` (1 MiB) as
   the driver's binary (`node:sqlite` answers a Uint8Array; an injected driver must take and answer one). A blob
   passes the engine a part at a time, a statement each, outside the write set; a head is looked for and laid in one
-  transaction on the lane, never over another. `blob_parts` is the one table WITH rowids: a megabyte a row is no row
-  for a key's own tree — 64 MiB of parts read in 53 ms WITHOUT ROWID against 12 with, and written a third slower
-  (measured, 2026-12-12; a part of 256 KiB changed nothing). Both are in `TABLES`, so `remove(path)` sweeps them with
+  transaction on the lane, never over another. `blob_parts` is a table WITH rowids (as `records` is, the next rule):
+  a megabyte a row is no row for a key's own tree — 64 MiB of parts read in 53 ms WITHOUT ROWID against 12 with, and
+  written a third slower (measured, 2026-12-12; a part of 256 KiB changed nothing). Both are in `TABLES`, so `remove(path)` sweeps them with
   the rest (a new database at the path never holds old bytes), and `has` reads a head — never a part.
   `estimate()` is `page_count × page_size` (the file, every database
   in it) and the free space of the file's volume (`statfs`; none for `:memory:` or a connection given).
+- **A record's `_id` is its row's rowid, and nothing writes the row anew.** `records` is
+  `id INTEGER PRIMARY KEY AUTOINCREMENT` with `UNIQUE (p, sid)`: a rowid is never handed out twice, whatever was
+  deleted (a plain rowid is the largest one plus one — the newest record removed and made again got its rowid back),
+  and the rowids count across every path of the file. A record is written by `UPDATE … RETURNING id` where it is
+  there and `INSERT … ON CONFLICT (p, sid) DO NOTHING RETURNING id` where it is not (`putRecord`) — never INSERT OR
+  REPLACE, which deletes the row and makes another rowid; the statement the row says is likelier goes first (an
+  UPDATE where it names the `_id` the core read, an INSERT where it names none) and the other only where the first
+  wrote nothing — one statement for a write the row foresaw, two for one it did not; a rowid an INSERT answered is
+  what the set `assigned`. The upsert's `DO UPDATE … RETURNING` cannot be told from an insert (both answer the rowid,
+  and `last_insert_rowid()` keeps an earlier insert's), which is why it is two statements. An INSERT that does nothing
+  still spends a value of the sequence: a gap, never a repeat. A rowid is read back as a number, whatever the driver
+  answered (`Number`, a BigInt too).

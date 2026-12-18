@@ -16,17 +16,31 @@
 //            medium can make a key exclusively (the lock needs it)
 //   records  the records by sid: `get(sid)` the stored record as the engine
 //            holds it (`{ data, meta, encrypted, timestamp, block, gen?, type? }` — `type` the
-//            collection of a tombstone, whose data is empty),
-//            `raw(sid)` its text, `getMany`, `has`, `sids({ after, limit })` in sid
-//            order
+//            collection of a tombstone, whose data is empty) with its `_id` beside,
+//            `raw(sid)` its text as it was handed in (no `_id` in it), `getMany` (each
+//            with its `_id`), `has`, `sids({ after, limit })` in sid order
 //   pieces   the runs of a large block beside its record, `(sid, n)` → text; `getMany(sid, names)` → Map, one call
 //   copies   a tag's copies of records, `(tag, sid)` → text
 //   log      the op log's medium (src/log.js owns the log itself)
 //   write    one write set — records (each with the pieces it makes and drops),
 //            kv puts and removals, copies — landed whole where the medium has
-//            transactions (`capabilities.atomicBatch`), in order otherwise
+//            transactions (`capabilities.atomicBatch`), in order otherwise; it
+//            resolves `{ assigned }`, a Map of the `_id` of every record it made
+//            new (empty where it made none)
 //   estimate optional: `{ usage, quota }` in bytes, what the medium can say of
 //            the room (`db.quota()` asks it; the files engine asks its volume)
+//
+// A record's `_id` is the medium's own, local name of the record's document —
+// never replicated, never in an op, a meta, the log, a dump or a snapshot:
+// another node holds the same sid under another `_id`. It is stable while the
+// record lives in the medium, and a record removed and made again gets a new
+// one, never one handed out before. One database answers one type: MongoDB the
+// document's ObjectId as its 24 hex digits, every other engine a positive
+// integer (SQLite the row's rowid; IndexedDB, memory, files a counter of the
+// database). A record row of a write set MAY carry the `_id` the core read; the
+// engine keeps a record's `_id` across writes from its own store where it has it
+// at hand, else from the row — and a stored object's own `_id`, if it has one,
+// is never the medium's. What a local id is, is src/local-id.js (`isLocalId`).
 //
 // The files engine (src/files/files.js) is the one every fsi becomes; a
 // native engine (memory, IndexedDB, SQLite, MongoDB) keeps rows, indexes and
@@ -58,6 +72,8 @@ const CAPABILITIES = Object.freeze({
   blobs: false,
   // The log's medium appends a line to a journal (a file per group otherwise).
   append: false,
+  // A record read answers its `_id`, the medium's own, and a write set the ones it made (`assigned`).
+  localId: false,
 });
 
 // The name of the first member an engine lacks, or null.

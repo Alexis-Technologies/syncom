@@ -15,7 +15,7 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
-                          taken away again — requires engine.js, errors.js, lock.js, crypto/keys.js, crypto/hasher.js only
+                          taken away again — requires engine.js, local-id.js, errors.js, lock.js, crypto/keys.js, crypto/hasher.js only
 ```
 
 ## Rules
@@ -26,8 +26,10 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   `scrub`'s `entriesBetween` the scrubbed entries themselves, sent along (the journal rebuilds nothing from less than
   it held: src/files/CLAUDE.md); `drop(segment)` names the segment by its range, since the proxy's `segments` are
   copies, and the OpLog reads `segments` again after every drop. The OpLog reads the log store's getters at once, so
-  the proxy keeps them from the last answer. The database lives where it is opened (its seqs are minted there); the
-  served side is one engine for every port it answers.
+  the proxy keeps them from the last answer. A record's `_id` crosses as the medium answered it — in a read, and in
+  `write`'s `{ assigned }`, sent as the Map's entries and rebuilt on the other side (a port need not clone a Map; a
+  served engine that answers nothing is an empty Map) — and a row's `_id` goes over to `checkWriteSet`. The database
+  lives where it is opened (its seqs are minted there); the served side is one engine for every port it answers.
 - **The served side trusts the port as it trusts the process, no further.** A call names a store and a method of the
   contract — the table in remote.js, `Object.hasOwn` — and nothing else: not a `lock`, a files engine's `fsi`, an
   inherited `valueOf`. Every key, sid, tag, piece's name and path is checked before a store sees it (`isKvKey`,
@@ -39,8 +41,10 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   A refusal of the served side is a `TypeError`: the call was wrong, not the data.
 - **A copy is the node, not a snapshot of it.** `copyEngine` carries the identity, the epoch, the vector and the heads
   (the log's index) with every entry, so the node opens on the new engine as itself and a peer resumes its cursor
-  without a bootstrap. Both databases are held as `createDatabase()` holds them (the lock key, or the engine's lease —
-  lost on the way, the copy fails `ALX_ERR_LEASE_LOST`), the lock key itself is not copied, and a target that holds
+  without a bootstrap. A record's `_id` is NOT carried: it is the source medium's own name of the record, so a row
+  goes without it (`withoutLocalId`) and the target names every record its own way. Both databases are held as
+  `createDatabase()` holds them (the lock key, or the engine's lease — lost on the way, the copy fails
+  `ALX_ERR_LEASE_LOST`), the lock key itself is not copied, and a target that holds
   `node.json` or a record is refused. The identity — the keys (with their file mode, `KEY_FILE_MODE`), then
   `node.json` — lands LAST, so a copy cut short is no node of that name, and a copy that fails removes what it wrote
   (`to.remove(path)`: the target was empty). A copy MARKS its target first — `copy.json` `{ from, started }` in the

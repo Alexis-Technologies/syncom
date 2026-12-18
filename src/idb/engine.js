@@ -9,22 +9,30 @@
 // transaction over the `log` store, and a listing or a range is one
 // `getAll`/`getAllKeys` over a key range — where the file store
 // (`createIdbFsi`) spent a transaction per file and the catalog a rewrite
-// of one whole file. No requires beyond engine.js, blobs/chunked.js, random.js and errors.js: it ships
+// of one whole file. No requires beyond engine.js, local-id.js, blobs/chunked.js, random.js and errors.js: it ships
 // to the browser on its own.
 //
 //   store     keyPath            holds
 //   kv        [p, ns, key]       { value } — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records   [p, sid]           { stored } the record as the engine was handed it, or { text } one that is no record
+//   records   [p, sid]           { id, stored } the record as the engine was handed it, or { id, text } one that is
+//                                no record — `id` its `_id`
 //   pieces    [p, sid, name]     { text } the runs of a large block, by the name the record's meta holds
 //   copies    [p, tag, sid]      { text } a tag's copies of records
 //   log       [p, seq]           { entry, first } an entry of the op log and the first seq of its group
-//   meta      [p, key]           the log's index and sealed segments, the catalog's rows
+//   meta      [p, key]           the log's index and sealed segments, the catalog's rows, `ids` the last `_id`
+//                                handed out
+//
+// A record's `_id` is a counter of the database in `meta`, read and moved in the readwrite transaction of the write
+// set that makes a record — another tab that writes next reads it there too — and kept on the record's row: a write
+// of the record after its first takes it from the row of the set (the `_id` the core read) or, where the row names
+// none, from the row it overwrites, read in the same transaction.
 //
 // Another tab over the same database hears every write through a
 // BroadcastChannel named after the engine (`db.changes`), where the platform
 // has one. The lock stays the database's (Web Locks in a browser).
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { isCountedId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { randomText } = require('../random.js');
@@ -78,6 +86,8 @@ const parsed = (text) => {
     return { text };
   }
 };
+// The meta key of the last `_id` the database handed out.
+const IDS = 'ids';
 
 // The room: the browser's Storage API estimate for the origin (every database of it), where there is one.
 const estimate = async () => {
@@ -114,6 +124,7 @@ const idbEngine = ({
     changeStream: canBroadcast,
     shared: true,
     blobs: true,
+    localId: true,
   });
   const token = `${Date.now().toString(36)}${randomText(6)}`;
   let opening = null;
@@ -222,9 +233,11 @@ const idbEngine = ({
         }),
     };
 
+    // A row read back: its record, a structured clone this reader's alone, with the row's `_id` laid on it.
     const rowOf = (sid, row) => {
       if (row === undefined) return null;
       if (row.stored === undefined) throw unreadable(sid);
+      row.stored._id = row.id;
       return row.stored;
     };
     const records = {
@@ -514,15 +527,47 @@ const idbEngine = ({
       };
     })();
 
+    // The `_id` of every row of a set, in the set's transaction: the row's own where it names one, else the one of
+    // the row it overwrites, else a new one from the counter — read and moved here, so the next set, of any tab,
+    // counts on. Nothing is read where every row names its `_id`: the set's requests are then queued at once.
+    const idsOf = async (stores, rows, assigned) => {
+      const ids = [];
+      const unknown = [];
+      for (let i = 0; i < rows.length; i++) {
+        const id = isCountedId(rows[i]._id) ? rows[i]._id : null;
+        ids.push(id);
+        if (id === null) unknown.push(i);
+      }
+      if (unknown.length === 0) return ids;
+      const reads = [request(stores.meta.get([path, IDS]))];
+      for (let k = 0; k < unknown.length; k++) reads.push(request(stores.records.get([path, rows[unknown[k]].sid])));
+      const read = await Promise.all(reads);
+      let last = read[0]?.value ?? 0;
+      for (let k = 0; k < unknown.length; k++) {
+        const i = unknown[k];
+        const held = read[k + 1]?.id;
+        if (isCountedId(held)) ids[i] = held;
+        else {
+          ids[i] = ++last;
+          assigned.set(rows[i].sid, last);
+        }
+      }
+      if (assigned.size > 0) stores.meta.put({ p: path, key: IDS, value: last });
+      return ids;
+    };
+
     // One write set, one transaction over the stores it touches: whole or not at all.
     const write = async (batch) => {
       const names = [];
+      const assigned = new Map();
       if (batch.kv !== undefined) names.push('kv');
       if (batch.records !== undefined || batch.remove !== undefined) names.push('records', 'pieces');
+      if (batch.records !== undefined) names.push('meta');
       if (batch.copies !== undefined) names.push('copies');
-      if (names.length === 0) return;
+      if (names.length === 0) return { assigned };
       const sids = [];
-      await transaction(names, 'readwrite', (stores) => {
+      await transaction(names, 'readwrite', async (stores) => {
+        const ids = batch.records === undefined ? null : await idsOf(stores, batch.records, assigned);
         const puts = batch.kv?.put;
         if (puts !== undefined) {
           for (let i = 0; i < puts.length; i++) {
@@ -542,6 +587,7 @@ const idbEngine = ({
             stores.records.put({
               p: path,
               sid: row.sid,
+              id: ids[i],
               ...(row.stored !== undefined ? { stored: row.stored } : parsed(row.text)),
             });
             const dropped = row.pieces?.remove;
@@ -570,6 +616,7 @@ const idbEngine = ({
         }
       });
       if (sids.length > 0) post({ p: path, records: sids });
+      return { assigned };
     };
 
     // What another instance over the same database wrote: `{ records: sids }`

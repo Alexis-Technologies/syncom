@@ -40,8 +40,10 @@ const CONCURRENCY = 16;
 // of the row (JSON) leaves it behind. The row's `sid` is the record's, laid LAST: a data field named
 // `sid` never stands for another record in a query, a write by query or an `ifMatch`.
 const VIEW = Symbol('syncom.view');
-const rowOf = (sid, view) => {
+// The record's storage `_id` (src/engine.js) is laid after it, from its catalog row, where the engine keeps one.
+const rowOf = (sid, view, localId) => {
   const row = { ...view, sid };
+  if (localId !== undefined) row._id = localId;
   row[VIEW] = view;
   return row;
 };
@@ -932,7 +934,7 @@ class Cursor {
       for (let i = 0; i < sealed.length; i++) {
         const record = found.get(sealed[i]) ?? null;
         if (record === null) continue;
-        const candidate = rowOf(sealed[i], record);
+        const candidate = rowOf(sealed[i], record, this.#localIdOf(sealed[i]));
         if (admitted(candidate)) sealedRows.push(candidate);
       }
       sealedRows.sort(byOrder);
@@ -964,10 +966,10 @@ class Cursor {
           // A sealed row has no fields: the record itself, as the key here opens it — none where it does not.
           if (sealedSet === null) continue;
           const record = await load(id);
-          if (record !== null) take(rowOf(id, record));
+          if (record !== null) take(rowOf(id, record, this.#localIdOf(id)));
           continue;
         }
-        take(rowOf(id, indexed.fields));
+        take(rowOf(id, indexed.fields, this.#localIdOf(id)));
       }
       return answer();
     }
@@ -980,7 +982,7 @@ class Cursor {
       for (let i = 0; i < batch.length; i++) pending.push(load(batch[i]));
       const records = await Promise.all(pending);
       for (let i = 0; i < batch.length; i++) {
-        if (records[i] !== null) take(rowOf(batch[i], records[i]));
+        if (records[i] !== null) take(rowOf(batch[i], records[i], this.#localIdOf(batch[i])));
       }
       batch.length = 0;
     };
@@ -993,9 +995,15 @@ class Cursor {
     return answer();
   }
 
+  // The record's storage `_id`, from its catalog row: undefined where the engine keeps none (src/engine.js).
+  #localIdOf(sid) {
+    return this.#source.row?.(sid)?._id;
+  }
+
   #project(row) {
     if (this.#projection === null) return row;
     const projected = { sid: row.sid };
+    if (row._id !== undefined) projected._id = row._id;
     for (const field of this.#projection) projected[field] = valueOf(row, field);
     return projected;
   }
@@ -1063,7 +1071,7 @@ class Cursor {
     let matched = 0;
     for (let i = 0; i < sealed.length; i++) {
       const record = await this.#source.load(sealed[i]);
-      if (record !== null && this.#predicate(rowOf(sealed[i], record))) matched++;
+      if (record !== null && this.#predicate(rowOf(sealed[i], record, this.#localIdOf(sealed[i])))) matched++;
     }
     return matched;
   }
@@ -1102,7 +1110,7 @@ class Cursor {
         for (let i = 0; i < sids.length; i++) {
           const view = await tx.get(sids[i]);
           if (view === null) continue;
-          const candidate = rowOf(sids[i], view);
+          const candidate = rowOf(sids[i], view, this.#localIdOf(sids[i]));
           if (!this.#predicate(candidate) || (this.#filter !== null && !this.#filter(candidate))) continue;
           await write(tx, sids[i]);
           written++;
@@ -1144,12 +1152,12 @@ class Cursor {
     const read = covered
       ? (id) => {
           const indexed = row(id);
-          return indexed === null || indexed.encrypted ? null : rowOf(id, indexed.fields);
+          return indexed === null || indexed.encrypted ? null : rowOf(id, indexed.fields, this.#localIdOf(id));
         }
       : async (id) => {
           if (this.#hides(id)) return null;
           const data = await load(id);
-          return data === null ? null : rowOf(id, data);
+          return data === null ? null : rowOf(id, data, this.#localIdOf(id));
         };
     return {
       entity: this.#entity,

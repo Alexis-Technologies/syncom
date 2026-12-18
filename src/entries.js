@@ -49,6 +49,12 @@ const typeOfGone = (entry) => (typeof entry.data?.$type === 'string' ? entry.dat
 // How many of the oldest cached entries one write looks at for one to evict.
 const EVICT_SCAN = 64;
 
+// A catalog view with the record's storage `_id` (src/engine.js).
+const withLocalId = (view, localId) => {
+  view._id = localId;
+  return view;
+};
+
 class EntryStore {
   #db;
   #cache = new Map();
@@ -112,16 +118,24 @@ class EntryStore {
   }
 
   // One write set of the engine, its time told (`measure(ms, ok)`): what `stats().engine` and the engine's histogram count.
+  // It answers the engine's `{ assigned }`: the storage ids of the records the set made (src/engine.js).
   async #write(batch) {
-    if (this.#measure === null) return void (await this.#db.write(batch));
+    if (this.#measure === null) return this.#db.write(batch);
     const startedMs = now();
+    let answer;
     try {
-      await this.#db.write(batch);
+      answer = await this.#db.write(batch);
     } catch (error) {
       this.#measure(now() - startedMs, false);
       throw error;
     }
     this.#measure(now() - startedMs, true);
+    return answer;
+  }
+
+  /** The storage `_id` of a record as this node knows it: the entry's, else its catalog row's; undefined for none. */
+  localIdOf(sid, entry = undefined) {
+    return entry?._id ?? this.#cache.get(sid)?._id ?? this.#catalog.row(sid)?._id;
   }
 
   /** The record's file as it is — its text — or null when there is none. */
@@ -412,10 +426,16 @@ class EntryStore {
       const isValid = await this.#verify(sid, data, block);
       if (!isValid) throw new SyncomError(`Record ${sid} is invalid`, { code: 'ALX_ERR_INTEGRITY', sid });
     }
-    if (encrypted) return { data: await this.#decrypt(data), meta: null, encrypted: true, block };
+    if (encrypted) {
+      const sealed = { data: await this.#decrypt(data), meta: null, encrypted: true, block };
+      if (stored._id !== undefined) sealed._id = stored._id;
+      return sealed;
+    }
     const entry = { data, meta: await this.#assemble(sid, meta, stored.gen, true), encrypted: false, block };
     // A tombstone's collection rides on its stored record (`type`): its data is empty.
     if (typeof stored.type === 'string') entry.type = stored.type;
+    // The storage's own id of the record (src/engine.js): the catalog's row keeps it from here.
+    if (stored._id !== undefined) entry._id = stored._id;
     return entry;
   }
 
@@ -581,6 +601,14 @@ class EntryStore {
   // throws on the read, where it is reported.
   row(sid, entry) {
     if (entry === null) return null;
+    const view = this.#rowOf(sid, entry);
+    // The storage's own id where the entry carries it (read or written here); the catalog keeps it otherwise.
+    if (entry._id === undefined) return view;
+    if (isThenable(view)) return view.then((row) => withLocalId(row, entry._id));
+    return withLocalId(view, entry._id);
+  }
+
+  #rowOf(sid, entry) {
     if (entry.encrypted) return { type: entry.data?.$type, v: null, encrypted: true };
     if (!isAlive(entry)) {
       // A tombstone's row keeps the collection the record was of (its data is empty: the stored record's `type`,
@@ -685,6 +713,8 @@ class EntryStore {
         if (type !== null) stored.type = type;
       }
       const row = { sid, stored };
+      const known = this.localIdOf(sid, entry);
+      if (known !== undefined) row._id = known;
       if (writes.length > 0 || dropped.length > 0) {
         row.pieces = {};
         if (writes.length > 0) row.pieces.put = writes;
@@ -705,7 +735,7 @@ class EntryStore {
     const batch = { records: rows };
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
     if (copies.length > 0) batch.copies = { put: copies };
-    await this.#write(batch);
+    const assigned = (await this.#write(batch))?.assigned ?? null;
     for (let i = 0; i < unfolding.length; i++) this.#folded.delete(unfolding[i][1]);
     for (let i = 0; i < marks.length; i++) marks[i]();
     for (let i = 0; i < after.length; i++) {
@@ -726,8 +756,12 @@ class EntryStore {
         block: blockHash,
         composed: entry.composed,
       };
+      const localId = assigned?.get(sid) ?? rows[i]._id;
+      if (localId !== undefined) cached._id = localId;
       this.remember(sid, cached);
-      if (!isIndexed) this.#catalog.put(sid, await this.row(sid, cached));
+      // A held entry's row was put before it landed, with no `_id` yet: the landing gives it the one it answered.
+      if (isIndexed) this.#catalog.adoptLocalId(sid, localId);
+      else this.#catalog.put(sid, await this.row(sid, cached));
     }
   }
 
@@ -738,6 +772,8 @@ class EntryStore {
   // At once — a promise only where the row waits for a lens.
   hold(sid, entry) {
     const cached = { data: entry.data, meta: entry.meta, encrypted: false, block: null, composed: entry.composed };
+    const localId = this.localIdOf(sid, entry);
+    if (localId !== undefined) cached._id = localId;
     this.#held.add(sid);
     this.remember(sid, cached);
     const row = this.row(sid, cached);
@@ -751,16 +787,19 @@ class EntryStore {
   async writeSealed(sid, record, data, blockHash, kv = null) {
     const keeping = await this.#changing(sid);
     const stored = { data: record, meta: null, encrypted: true, timestamp: Date.now(), block: blockHash };
-    const batch = { records: [{ sid, stored }] };
+    const known = this.localIdOf(sid);
+    const batch = { records: [known === undefined ? { sid, stored } : { sid, stored, _id: known }] };
     const unfolding = this.#folded.has(sid) ? [[TOMBSTONES, sid]] : [];
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
     if (keeping !== null) batch.copies = { put: [keeping.copy] };
-    await this.#write(batch);
+    const localId = (await this.#write(batch))?.assigned?.get(sid) ?? known;
     this.#folded.delete(sid);
     keeping?.done();
     await this.#drop(sid, new Set(), 0);
-    this.remember(sid, { data, meta: null, encrypted: true, block: blockHash });
-    this.#catalog.put(sid, { type: data?.$type, v: null, encrypted: true });
+    const cached = { data, meta: null, encrypted: true, block: blockHash };
+    if (localId !== undefined) cached._id = localId;
+    this.remember(sid, cached);
+    this.#catalog.put(sid, { type: data?.$type, v: null, encrypted: true, _id: localId });
   }
 
   // A sealed entry removed: an encrypted record has no op, so no tombstone.

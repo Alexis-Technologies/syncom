@@ -655,6 +655,35 @@ const shallow = (payload) => {
 // tags a remove names. A string is its own copy (a text's content, a
 // primitive value): only an object is copied, into one new payload.
 const isObject = (value) => value !== null && typeof value === 'object';
+
+// `_id` is the record's storage id (src/engine.js), the medium's and read-only: a whole record written leaves it out
+// — a row read back and written whole carries it — and a write of fields, an unset or a path under it is refused.
+const LOCAL_ID = '_id';
+const isUnderLocalId = (field) => field === LOCAL_ID || field.startsWith(`${LOCAL_ID}/`);
+const localIdRule = (type, payload) => {
+  const { data, value } = payload;
+  if (type === 'write' && isObject(data) && Object.hasOwn(data, LOCAL_ID)) {
+    const rest = {};
+    for (const key of Object.keys(data)) {
+      if (key !== LOCAL_ID) rest[key] = data[key];
+    }
+    return { ...payload, data: rest };
+  }
+  let isNaming = false;
+  if (type === 'set' && isObject(data)) {
+    for (const field of Object.keys(data)) {
+      if (isUnderLocalId(field)) isNaming = true;
+    }
+  }
+  if (type === 'unset' && Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (typeof value[i] === 'string' && isUnderLocalId(value[i])) isNaming = true;
+    }
+  }
+  if (isNaming) throw new ArgumentError(`${type}(): _id is the storage's own id of the record, read-only`);
+  return payload;
+};
+
 const copyPayload = (payload) => {
   shallow(payload);
   const { data, value, content, removals, vals } = payload;
@@ -682,7 +711,7 @@ const rehearse = async (core, sid, ops) => {
   for (const pair of ops) {
     const type = pair[0];
     const given = pair[1];
-    const payload = copyPayload(given);
+    const payload = copyPayload(localIdRule(type, given));
     const visible = current && isAlive(current) ? compose(current, core.plugins) : null;
     if (type === 'write' || type === 'set') payload.data = sameType(type, sid, payload.data, visible);
     // A rehearsal reserves nothing a writer would (`editing`: src/text/kind.js extendsRun).
@@ -741,7 +770,7 @@ const prepare = async (core, type, sid, payload, options) => {
   if ((type === 'set' || type === 'unset') && current && !current.encrypted && isAlive(current)) {
     immutables(core, type, sid, payload, current.data);
   }
-  payload = copyPayload(payload);
+  payload = copyPayload(localIdRule(type, payload));
   // Sealed: this write is encrypted, or the record already is. An
   // encrypted record has no op log — writes to it stay local.
   const sealed = encrypted || current?.encrypted === true;
@@ -858,7 +887,7 @@ const signAll = async (core, ops, count) => {
 const commitAtOnce = (core, type, sid, payload, options, current, answer, tally) => {
   const { source = null, via = null, from = null, actor, message } = options;
   const opMessage = messageArg(message);
-  payload = copyPayload(payload);
+  payload = copyPayload(localIdRule(type, payload));
   const visible = visibleOf(core, current, type === 'write' || type === 'set');
   const op = opOf(core, type, sid, payload, current, visible, core.actorOf(actor), from, opMessage, null);
   if (op === null) return Promise.resolve(answer ? null : undefined);

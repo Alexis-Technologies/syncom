@@ -63,6 +63,68 @@ describe('an engine over a message port', () => {
     });
   });
 
+  it('should carry a record’s _id across the port: in a read as the medium answered it, and write’s assigned as entries rebuilt into a Map', async () => {
+    const inner = memoryEngine();
+    const { port1, port2 } = new MessageChannel();
+    const answers = [];
+    const send = port1.postMessage.bind(port1);
+    port1.postMessage = (message, transfer) => {
+      if (message?.ok?.assigned !== undefined) answers.push(message.ok);
+      return send(message, transfer);
+    };
+    const server = serveEngine(inner, port1);
+    const engine = remoteEngine(port2, { name: inner.name, capabilities: inner.capabilities });
+    try {
+      const db = await engine.open('/ids');
+      const written = await db.write({
+        records: [
+          { sid: 'a', stored: stored({}) },
+          { sid: 'b', stored: stored({}) },
+        ],
+      });
+      assert.ok(written.assigned instanceof Map);
+      assert.deepStrictEqual(
+        [...written.assigned],
+        [
+          ['a', 1],
+          ['b', 2],
+        ],
+      );
+      assert.deepStrictEqual(
+        answers[0],
+        {
+          assigned: [
+            ['a', 1],
+            ['b', 2],
+          ],
+        },
+        'entries on the wire, never a Map',
+      );
+      assert.strictEqual((await db.records.get('a'))._id, 1);
+      assert.strictEqual((await db.records.getMany(['b'])).get('b')._id, 2);
+      const raw = await inner.open('/ids');
+      assert.strictEqual((await raw.records.get('a'))._id, 1, 'the served medium’s own');
+      // A row's _id crosses to the served side, checked there: one that is no local id is refused before a store sees it.
+      const kept = await db.write({ records: [{ sid: 'a', stored: stored({ n: 2 }), _id: 1 }] });
+      assert.strictEqual(kept.assigned.size, 0);
+      await assert.rejects(() => db.write({ records: [{ sid: 'c', stored: stored({}), _id: -1 }] }), {
+        name: 'ArgumentError',
+        message: /_id/,
+      });
+      assert.strictEqual(await raw.records.get('c'), null);
+      // A served engine that answers nothing of a write answers an empty Map here.
+      const silent = { ...inner, open: async (p) => ({ ...(await inner.open(p)), write: async () => {} }) };
+      const quiet = served(silent);
+      const over = await quiet.engine.open('/quiet');
+      assert.deepStrictEqual([...(await over.write({ records: [{ sid: 'x', stored: stored({}) }] })).assigned], []);
+      await quiet.engine.close();
+      await quiet.server.close();
+    } finally {
+      await engine.close();
+      await server.close();
+    }
+  });
+
   it('should keep a database over the proxy through writes, pieces, tags, the chain and a reopen, the served side holding it all', async () => {
     const { inner, server, engine } = served();
     const options = { path: 'app', engine, logger: false, defer: 0, lock: false };
@@ -134,7 +196,7 @@ describe('an engine over a message port', () => {
     await client
       .db('remote')
       .collection('locks')
-      .updateOne({ _id: '/p' }, { $set: { owner: 'other' } });
+      .updateOne({ p: '/p' }, { $set: { owner: 'other' } });
     await settle(80);
     assert.strictEqual(lost.length, 1);
     assert.match(lost[0].message, /taken/);

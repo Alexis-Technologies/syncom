@@ -11,13 +11,17 @@
 // row keyed by the database's path `p` first; a write set is ONE transaction,
 // a group of the op log one, a listing one statement over a primary-key range.
 // Every statement goes through one lane, so two write sets never interleave
-// their statements on the one connection. Requires engine.js, blobs/chunked.js
-// and errors.js only — node:sqlite is required inside the factory, when no
-// driver is given.
+// their statements on the one connection. A record's `_id` is its row's rowid
+// (`id`, AUTOINCREMENT: never one handed out before, whatever was deleted),
+// kept by every write of the record after its first: an UPDATE moves no rowid,
+// where INSERT OR REPLACE deletes the row and makes another. Requires
+// engine.js, local-id.js, blobs/chunked.js and errors.js only — node:sqlite is required
+// inside the factory, when no driver is given.
 //
 //   table    primary key        holds
 //   kv       (p, ns, key)       value — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records  (p, sid)           text — the record's JSON as the engine was handed it (an object stringified once)
+//   records  id, (p, sid)       text — the record's JSON as the engine was handed it (an object stringified once);
+//                               id the rowid, the record's `_id`, and (p, sid) unique
 //   pieces   (p, sid, name)     text — the runs of a large block, by the name the record's meta holds
 //   copies   (p, tag, sid)      text — a tag's copies of records
 //   log      (p, seq)           first, entry — an entry of the op log (JSON) and the first seq of its group
@@ -27,6 +31,7 @@
 //   blob_parts (p, id, n)       bytes — a part of a blob, a megabyte but the last (a table with rowids)
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { isCountedId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
@@ -36,14 +41,16 @@ const TABLES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', '
 const BLOB_PART = 1024 * 1024;
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS kv (p TEXT NOT NULL, ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, ns, key)) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS records (p TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, sid)) WITHOUT ROWID',
+  // A table with rowids: the rowid is the record's `_id` — AUTOINCREMENT, so a record removed and made again, or the
+  // newest one removed, never gets back an `_id` handed out before (a plain rowid is the largest one plus one).
+  'CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, p TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (p, sid))',
   'CREATE TABLE IF NOT EXISTS pieces (p TEXT NOT NULL, sid TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, sid, name)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS copies (p TEXT NOT NULL, tag TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, tag, sid)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS log (p TEXT NOT NULL, seq INTEGER NOT NULL, first INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (p, seq)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS meta (p TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, key)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS catalog (p TEXT NOT NULL, sid TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (p, sid)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS blobs (p TEXT NOT NULL, digest TEXT NOT NULL, id TEXT NOT NULL, size INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (p, digest)) WITHOUT ROWID',
-  // A table with rowids, alone among these: a row is a megabyte, and a WITHOUT ROWID table keeps its rows in the
+  // A table with rowids, as `records` is: a row is a megabyte, and a WITHOUT ROWID table keeps its rows in the
   // key's own tree — 64 MiB of parts read in 53 ms there against 12 here, and written a third slower (measured).
   'CREATE TABLE IF NOT EXISTS blob_parts (p TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (p, id, n))',
 ];
@@ -53,10 +60,14 @@ const SQL = {
   kvPut: 'INSERT OR REPLACE INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvInsert: 'INSERT INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvRemove: 'DELETE FROM kv WHERE p = ? AND ns = ? AND key = ?',
-  recordGet: 'SELECT text FROM records WHERE p = ? AND sid = ?',
-  recordMany: 'SELECT sid, text FROM records WHERE p = ? AND sid IN (SELECT value FROM json_each(?))',
+  recordGet: 'SELECT id, text FROM records WHERE p = ? AND sid = ?',
+  recordHas: 'SELECT 1 AS found FROM records WHERE p = ? AND sid = ?',
+  recordMany: 'SELECT sid, id, text FROM records WHERE p = ? AND sid IN (SELECT value FROM json_each(?))',
   recordSids: 'SELECT sid FROM records WHERE p = ? AND sid > ? ORDER BY sid LIMIT ?',
-  recordPut: 'INSERT OR REPLACE INTO records (p, sid, text) VALUES (?, ?, ?)',
+  // A record written: an UPDATE where the row is there (its rowid kept), an INSERT where it is not (a rowid made) —
+  // each answers the rowid of the row it wrote, and none where it wrote none.
+  recordUpdate: 'UPDATE records SET text = ? WHERE p = ? AND sid = ? RETURNING id',
+  recordInsert: 'INSERT INTO records (p, sid, text) VALUES (?, ?, ?) ON CONFLICT (p, sid) DO NOTHING RETURNING id',
   recordRemove: 'DELETE FROM records WHERE p = ? AND sid = ?',
   pieceGet: 'SELECT text FROM pieces WHERE p = ? AND sid = ? AND name = ?',
   pieceAll: 'SELECT name, text FROM pieces WHERE p = ? AND sid = ?',
@@ -109,6 +120,14 @@ const parsed = (sid, text) => {
 // A driver's row for "none": `undefined` (node:sqlite, better-sqlite3) or `null`.
 const isMissingRow = (row) => row === undefined || row === null;
 
+// A record's row read back: its text parsed, the rowid beside it as its `_id` (a number, whatever the driver
+// answered an integer as) — the medium's, over anything the text says.
+const recordOf = (sid, row) => {
+  const stored = parsed(sid, row.text);
+  stored._id = Number(row.id);
+  return stored;
+};
+
 const pragmas = (file, full) => {
   const lines = [`PRAGMA synchronous = ${full ? 'FULL' : 'NORMAL'}`, 'PRAGMA busy_timeout = 5000'];
   if (file !== MEMORY) lines.unshift('PRAGMA journal_mode = WAL');
@@ -144,7 +163,13 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   if (driver !== null && typeof driver?.open !== 'function') {
     throw new ArgumentError('sqliteEngine: driver has no open()');
   }
-  const capabilities = capabilitiesOf({ atomicBatch: true, exclusiveCreate: true, indexes: true, blobs: true });
+  const capabilities = capabilitiesOf({
+    atomicBatch: true,
+    exclusiveCreate: true,
+    indexes: true,
+    blobs: true,
+    localId: true,
+  });
   let connection = null;
   let opening = null;
   let statements = new Map();
@@ -256,22 +281,22 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     const records = {
       get: async (sid) => {
         const row = await get(SQL.recordGet, [path, sid]);
-        return isMissingRow(row) ? null : parsed(sid, row.text);
+        return isMissingRow(row) ? null : recordOf(sid, row);
       },
       raw: async (sid) => {
         const row = await get(SQL.recordGet, [path, sid]);
         return isMissingRow(row) ? null : row.text;
       },
-      has: async (sid) => !isMissingRow(await get(SQL.recordGet, [path, sid])),
+      has: async (sid) => !isMissingRow(await get(SQL.recordHas, [path, sid])),
       // One statement over the sids (json_each), the result in the order asked.
       getMany: async (sids) => {
         const rows = await all(SQL.recordMany, [path, JSON.stringify(sids)]);
-        const texts = new Map();
-        for (let i = 0; i < rows.length; i++) texts.set(rows[i].sid, rows[i].text);
+        const bySid = new Map();
+        for (let i = 0; i < rows.length; i++) bySid.set(rows[i].sid, rows[i]);
         const found = new Map();
         for (let i = 0; i < sids.length; i++) {
-          const text = texts.get(sids[i]);
-          if (text !== undefined) found.set(sids[i], parsed(sids[i], text));
+          const row = bySid.get(sids[i]);
+          if (row !== undefined) found.set(sids[i], recordOf(sids[i], row));
         }
         return found;
       },
@@ -492,15 +517,32 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       };
     })();
 
+    // A record's row written, its rowid kept where it is there: the statement the row says is likelier first — an
+    // UPDATE where the row names the `_id` the core read, an INSERT where it names none — and the other where the
+    // first wrote nothing. The rowid the INSERT made is the `_id` the set assigned.
+    const putRecord = async (tx, row, assigned) => {
+      const text = row.stored !== undefined ? JSON.stringify(row.stored) : row.text;
+      if (isCountedId(row._id)) {
+        if (!isMissingRow(await tx.get(SQL.recordUpdate, [text, path, row.sid]))) return;
+      }
+      const made = await tx.get(SQL.recordInsert, [path, row.sid, text]);
+      if (!isMissingRow(made)) {
+        assigned.set(row.sid, Number(made.id));
+        return;
+      }
+      await tx.get(SQL.recordUpdate, [text, path, row.sid]);
+    };
+
     // One write set, one transaction: whole or not at all.
     const write = async (batch) => {
+      const assigned = new Map();
       if (
         batch.kv === undefined &&
         batch.records === undefined &&
         batch.remove === undefined &&
         batch.copies === undefined
       ) {
-        return;
+        return { assigned };
       }
       await transaction(async (tx) => {
         const puts = batch.kv?.put;
@@ -517,11 +559,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             if (made !== undefined) {
               for (let k = 0; k < made.length; k++) await tx.run(SQL.piecePut, [path, row.sid, made[k][0], made[k][1]]);
             }
-            await tx.run(SQL.recordPut, [
-              path,
-              row.sid,
-              row.stored !== undefined ? JSON.stringify(row.stored) : row.text,
-            ]);
+            await putRecord(tx, row, assigned);
             const dropped = row.pieces?.remove;
             if (dropped !== undefined) {
               for (let k = 0; k < dropped.length; k++) await tx.run(SQL.pieceRemove, [path, row.sid, dropped[k]]);
@@ -543,6 +581,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           for (let i = 0; i < removals.length; i++) await tx.run(SQL.kvRemove, [path, removals[i][0], removals[i][1]]);
         }
       });
+      return { assigned };
     };
 
     // The catalog's rows, a row of the catalog table each — a save writes the rows

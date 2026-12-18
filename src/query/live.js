@@ -38,6 +38,19 @@ const placeOf = (rows, row, compare) => {
   return low;
 };
 
+// Two rows that read the same, the storage `_id` aside: a row read before its record landed has none, the same row
+// after it has one (src/engine.js), and the record did not change.
+const sameReading = (a, b) => {
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object' || a._id === b._id) {
+    return deepEqual(a, b);
+  }
+  const x = { ...a };
+  const y = { ...b };
+  delete x._id;
+  delete y._id;
+  return deepEqual(x, y);
+};
+
 class Live {
   #source;
   #spec;
@@ -220,7 +233,7 @@ class Live {
     // The same row: the object it reads as, or — a write of the value it held makes a new one, a
     // change of a field the projection drops too — what is delivered of it.
     const { project } = this.#spec;
-    const isSame = this.#identity.get(id) === this.#spec.identityOf(row) || deepEqual(project(was), project(row));
+    const isSame = this.#identity.get(id) === this.#spec.identityOf(row) || sameReading(project(was), project(row));
     if (!isSame) this.#delivered.delete(id);
     rows.splice(from, 1);
     const at = placeOf(rows, row, compare);

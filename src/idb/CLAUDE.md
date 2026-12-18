@@ -8,10 +8,12 @@ The backend over IndexedDB (a file store) and the engine over it (object stores)
 src/idb/idb.js            @alexify/syncom/idb — createIdbFsi({ name, store, indexedDB }): one object store keyed [dir, name], a transaction
                           per file (the file store a database opened over before the engines), and the engine's export — requires engine.js and argument-errors.js only
 src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, channel }): the engine over object stores — kv [p, ns, key],
-                          records [p, sid] (the object as handed), pieces [p, sid, name], copies [p, tag, sid], log [p, seq] with the group's
-                          first seq, meta [p, key] (the log's index and segments, the catalog's rows), blobs [p, digest] (a head) and
+                          records [p, sid] (the object as handed, `id` its `_id` beside), pieces [p, sid, name], copies [p, tag, sid], log
+                          [p, seq] with the group's first seq, meta [p, key] (the log's index and segments, the catalog's rows, `ids` the
+                          last `_id` handed out), blobs [p, digest] (a head) and
                           blobParts [p, id, n] (its bytes); one readwrite transaction per write set and per log group, key ranges for
-                          listings, a BroadcastChannel for another tab — requires engine.js, blobs/chunked.js, errors.js, random.js only
+                          listings, a BroadcastChannel for another tab — requires engine.js, local-id.js, blobs/chunked.js, errors.js, random.js
+                          only
 ```
 
 ## Rules
@@ -28,6 +30,13 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   object; `raw(sid)` stringifies on demand; a text that is no record is kept as `{ text }` and reads as `ALX_ERR_INTEGRITY`.
   The log's entries are clones too (a scrub puts the stripped entries again — `scrub`), and the catalog's rows are one
   meta value. `fake-indexeddb` runs it all under Node (`tests/engine.idb.test.js`, `tests/sync.engine.idb-engine.test.js`).
+- **A record's `_id` is counted in the set's own transaction.** The last `_id` handed out is `meta` `[p, 'ids']`,
+  read and moved inside the readwrite transaction of the write set that makes a record (`idsOf`), so another tab that
+  writes next counts on from it and a set that aborts takes nothing of it; the `_id` rides on the record's row (`id`,
+  beside `stored` — the object handed in is never touched; a read lays it on the clone it answers). A row that names
+  its `_id` (the one the core read) is taken at its word and costs no read: a set whose every row names one queues
+  its requests at once, as before. A row that names none is looked up in the same transaction (the row it would
+  overwrite keeps its `_id`), and the set's requests wait for that read — one round, all of them together.
 - **A blob is a head row and its bytes rows of `blobParts`.** `blobs` is `chunkedBlobs` (src/blobs/chunked.js) over
   the two stores: `blobs` `[p, digest]` → `{ id, size, count }`, `blobParts` `[p, id, n]` → a Uint8Array of
   `BLOB_PART` (1 MiB) — so a blob passes the engine a part at a time and a session's rows are named by no head. A

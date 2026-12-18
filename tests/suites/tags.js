@@ -7,6 +7,7 @@
 
 const { it } = require('node:test');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
+const { bare } = require('../utils/rows.js');
 
 const SECRET = 'SSN-123-45-6789';
 
@@ -431,10 +432,12 @@ const runTagTests = (assert, createStorage) => {
     const other = await createStorage(t2, 'B', { schema: { entities: { Post: { index: ['n'] }, Note: {} } } });
     await other.mergeSnapshot(JSON.parse(JSON.stringify(records)));
     assert.deepStrictEqual(
-      await other.Post.select({ n: { $gte: 2 } })
-        .order('n')
-        .fetch(),
-      before,
+      bare(
+        await other.Post.select({ n: { $gte: 2 } })
+          .order('n')
+          .fetch(),
+      ),
+      bare(before),
     );
     assert.deepStrictEqual(
       await other.list(),

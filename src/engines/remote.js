@@ -18,7 +18,9 @@
 // `{ id, h, lock: options }` → `{ id, ok: { id: lockId, gen, expiresAt } }`, `{ lost: lockId, error }`
 // once when the lease goes, `{ leaseEvent: lockId, lease: event }` as the lease lives. A callback never crosses: `onFail` is `ok: false`
 // with the error beside it, `entriesBetween` the entries it would answer —
-// the scrubbed ones alone — sent along.
+// the scrubbed ones alone — sent along. A record's `_id` crosses as the
+// medium answered it, in a record read and in `write`'s `{ assigned }` — the
+// Map as its entries, rebuilt on this side (a port need not clone a Map).
 //
 // The served side trusts the port as it trusts the process, no further: a
 // call names a store and a method of the contract (src/engine.js) and
@@ -83,6 +85,16 @@ const pathOf = (value) => {
     if (code < 0x20 || code === 0x7f) throw refused('a path holds no control character');
   }
   return value;
+};
+
+// What a write set made, as it crosses: the `_id`s it assigned as entries — none where the engine answered nothing.
+const assignedOver = (written) => {
+  const out = [];
+  const assigned = written?.assigned;
+  if (assigned instanceof Map) {
+    for (const entry of assigned) out.push(entry);
+  }
+  return { assigned: out };
 };
 
 // What a port may call of a database, store by store, and what each call
@@ -405,7 +417,7 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
     const { store, method } = message;
     const args = list(message.args, 'args');
     if (args.length > ARGS_MAX) throw refused('too many arguments');
-    if (store === 'write') return void (await db.write(checkWriteSet(args[0], isRecordSid, 'serveEngine()')));
+    if (store === 'write') return assignedOver(await db.write(checkWriteSet(args[0], isRecordSid, 'serveEngine()')));
     const checks = typeof store === 'string' && Object.hasOwn(CHECKS, store) ? CHECKS[store] : null;
     if (checks === null || typeof method !== 'string' || !Object.hasOwn(checks, method)) {
       throw refused(`no ${store}.${method}`);
@@ -696,7 +708,10 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       pieces,
       copies,
       log,
-      write: (batch) => value({ h: handle, store: 'write', args: [batch] }),
+      write: async (batch) => {
+        const written = await value({ h: handle, store: 'write', args: [batch] });
+        return { assigned: new Map(written?.assigned ?? []) };
+      },
       close: () => value({ h: handle, close: true }),
     };
     if (blobs !== undefined) db.blobs = blobs;

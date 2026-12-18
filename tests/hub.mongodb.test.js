@@ -238,7 +238,7 @@ describe('A writer and a follower hub over one MongoDB database', () => {
     await waitUntil(() => follower.sync.shared().entries >= 1);
     // An appender that took a number and died before its insert: the next entry sits past a hole.
     const heads = client.db('syncom').collection('shared_heads');
-    await heads.updateOne({ _id: 'syncom' }, { $inc: { next: 1 } });
+    await heads.updateOne({ topic: 'syncom' }, { $inc: { next: 1 } });
     const b = await writer.insert({ n: 2 });
     await waitUntil(
       () => errors.follower.some((error) => error.code === 'ALX_ERR_SHARED_LOG_FAILED' && error.reason === 'hole'),

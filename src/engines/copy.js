@@ -12,12 +12,14 @@
 // removed last), so one cut short by a crash is taken away by the next copy;
 // a source moved elsewhere by rotateAtRest (`moved.json`) is refused (ALX_ERR_MOVED).
 // The log's sealed entries go as one segment, `batch` entries a group; the
-// open groups as they were. Requires
-// engine.js, errors.js, lock.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
+// open groups as they were. A record's `_id` is not carried: it is the source
+// medium's own name of the record, and the target names it its own way. Requires
+// engine.js, local-id.js, errors.js, lock.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
 const { checkEngine, checkEngineDb, kvNamespace, KV_NAMESPACES } = require('../engine.js');
+const { withoutLocalId } = require('../local-id.js');
 const { KEY_FILE_MODE } = require('../crypto/keys.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
@@ -100,12 +102,12 @@ const piecesOf = (stored) => {
   return names;
 };
 
-// A record of a page as a row of the target's write set: the object the page read, or its text where the page did
-// not read whole; null where it is gone.
+// A record of a page as a row of the target's write set: the object the page read — its `_id` left behind, the
+// source's own — or its text where the page did not read whole; null where it is gone.
 const rowOf = async (source, sid, found) => {
   if (found !== null) {
     const stored = found.get(sid) ?? null;
-    return stored === null ? null : { sid, stored };
+    return stored === null ? null : { sid, stored: withoutLocalId(stored) };
   }
   const text = await source.records.raw(sid);
   return text === null ? null : { sid, text };

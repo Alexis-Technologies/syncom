@@ -41,6 +41,10 @@ const ackLostOnce = (database) => {
       });
     },
     dropDatabase: () => database.dropDatabase(),
+    // The asks of the first open: the server's version, the records made to keep their pre-images.
+    admin: () => database.admin(),
+    command: (command) => database.command(command),
+    createCollection: (name, options) => database.createCollection(name, options),
   };
   return {
     db,
@@ -118,7 +122,8 @@ const bulkWrites = async (fn, { failing = null } = {}) => {
   return count;
 };
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const settle = () => sleep(20);
 const until = async (check, what, timeout = 3000) => {
   const started = Date.now();
   while (!check()) {
@@ -127,34 +132,40 @@ const until = async (check, what, timeout = 3000) => {
   }
 };
 
-// Every document of every collection, by `_id`: what a comparison before and after reads.
 // Every document of the database at `path`, by collection — the lease document included: what a fence test
-// compares, and nothing of another path's (over the driver one database serves every test of the file).
+// compares, and nothing of another path's (over the driver one database serves every test of the file). In the
+// order of their `_id`s, MongoDB's: a document written over keeps its own, one removed and made again has another.
 const byId = (a, b) => {
-  if (a._id < b._id) return -1;
-  if (a._id > b._id) return 1;
-  return 0;
+  const left = a._id.toHexString();
+  const right = b._id.toHexString();
+  if (left < right) return -1;
+  return left > right ? 1 : 0;
 };
 const dump = async (database, path) => {
   const out = [];
   for (const name of ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'locks']) {
-    const filter = name === 'locks' ? { _id: path } : { p: path };
-    const docs = await database.collection(name).find(filter).toArray();
+    const docs = await database.collection(name).find({ p: path }).toArray();
     docs.sort(byId);
     out.push([name, docs]);
   }
   return out;
 };
-const docIn = (dumped, collection, _id) => {
-  for (const [name, docs] of dumped) if (name === collection) for (const doc of docs) if (doc._id === _id) return doc;
+// The document of a dumped collection whose fields are `key`'s.
+const docIn = (dumped, collection, key) => {
+  for (const [name, docs] of dumped) {
+    if (name !== collection) continue;
+    for (const doc of docs) if (Object.keys(key).every((field) => doc[field] === key[field])) return doc;
+  }
   return null;
 };
+// An ObjectId as the driver and the fake hand one out: what has `toHexString`, 24 hex digits.
+const isObjectId = (value) => typeof value?.toHexString === 'function' && /^[0-9a-f]{24}$/.test(value.toHexString());
 
 // Another instance finding the lease lapsed and taking it — what `lock()` does, by hand.
 const takeOver = (database, path) =>
   database
     .collection('locks')
-    .findOneAndUpdate({ _id: path }, [
+    .findOneAndUpdate({ p: path }, [
       { $set: { owner: 'other', gen: { $add: [{ $ifNull: ['$gen', 0] }, 1] }, expires: { $add: ['$$NOW', 60_000] } } },
     ]);
 
@@ -180,6 +191,9 @@ const fenceHolds = async (client, name, path, transactions) => {
   await old.log.seal([{ seq: 1 }], 1, 1);
   for (const [collection, docs] of await dump(database, path)) {
     if (collection !== 'locks') for (const doc of docs) assert.strictEqual(doc.gen, 1, `${collection} ${doc._id}`);
+  }
+  for (const [collection, docs] of await dump(database, path)) {
+    for (const doc of docs) assert.ok(isObjectId(doc._id), `${collection}: MongoDB's own _id`);
   }
   await takeOver(database, path);
   await until(() => lost.length === 1, 'the lease lost');
@@ -217,9 +231,9 @@ const fenceHolds = async (client, name, path, transactions) => {
     await old.write({ remove: ['r'], kv: { remove: [['', 'node.json']] } });
     await old.copies.drop('v1');
     await old.write({ records: [{ sid: 'fresh', stored: stored({}) }] });
-    const freshId = JSON.stringify([path, 'fresh']);
-    assert.strictEqual((await database.collection('records').findOne({ _id: freshId })).gen, 1);
-    await database.collection('records').deleteOne({ _id: freshId });
+    const freshKey = { p: path, sid: 'fresh' };
+    assert.strictEqual((await database.collection('records').findOne(freshKey)).gen, 1);
+    await database.collection('records').deleteOne(freshKey);
   }
   await lease.release();
   assert.deepStrictEqual(
@@ -228,7 +242,7 @@ const fenceHolds = async (client, name, path, transactions) => {
     'no document of the newer lease was written over, removed or sealed',
   );
   assert.strictEqual(
-    (await database.collection('locks').findOne({ _id: path })).owner,
+    (await database.collection('locks').findOne({ p: path })).owner,
     'other',
     'a release lets go of nothing another holds',
   );
@@ -257,9 +271,9 @@ const lostLeaseWritesNothing = async (client, name, path) => {
   await b.update(r, { title: 'second' });
   await b.close();
   const snapshot = await dump(database, path);
-  assert.strictEqual(docIn(snapshot, 'records', JSON.stringify([path, r])).gen, 2);
-  assert.strictEqual(docIn(snapshot, 'records', JSON.stringify([path, x])).gen, 2);
-  assert.strictEqual(docIn(snapshot, 'meta', JSON.stringify([path, 'index'])).gen, 2);
+  assert.strictEqual(docIn(snapshot, 'records', { sid: r }).gen, 2);
+  assert.strictEqual(docIn(snapshot, 'records', { sid: x }).gen, 2);
+  assert.strictEqual(docIn(snapshot, 'meta', { key: 'index' }).gen, 2);
   // The old holder closes: no roll, no index, no catalog, the deferred window held as ALX_ERR_UNPERSISTED — nothing
   // written.
   await a.close();
@@ -267,6 +281,156 @@ const lostLeaseWritesNothing = async (client, name, path) => {
   assert.strictEqual(errors[1].code, 'ALX_ERR_UNPERSISTED');
   assert.deepStrictEqual(errors[1].sids, [x]);
   assert.deepStrictEqual(await dump(database, path), snapshot, 'the old holder’s close wrote nothing');
+};
+
+// The key of each collection's documents: syncom's, a unique compound index over these flat fields.
+const KEYS = {
+  kv: ['p', 'ns', 'key'],
+  records: ['p', 'sid'],
+  pieces: ['p', 'sid', 'name'],
+  copies: ['p', 'tag', 'sid'],
+  log: ['p', 'seq'],
+  meta: ['p', 'key'],
+  catalog: ['p', 'sid'],
+  blobs: ['p', 'digest'],
+  blobParts: ['p', 'id', 'n'],
+  locks: ['p'],
+};
+
+// MongoDB owns `_id`: every document of the ten collections carries the ObjectId the server gave it at its insert,
+// syncom's key is the flat fields beside it, and the key's unique index refuses a second document of one key;
+// a put of a key held keeps the document and its `_id`. Over the fake and over the driver alike.
+const ownIds = async (client, name, path) => {
+  const engine = mongoEngine({ client, name });
+  const db = await engine.open(path, { logger: null });
+  const lease = await db.lock({ staleAfter: 60_000 });
+  await db.write({
+    records: [{ sid: 'r', stored: stored({ n: 1 }), pieces: { put: [['r~1.json', '{}']] } }],
+    kv: { put: [['', 'node.json', '{}', undefined]] },
+    copies: { put: [['v1', 'r', '{}']] },
+  });
+  await db.log.append([{ seq: 1, op: { type: 'write', sid: 'r' } }], null, { first: 1, last: 1, onFail() {} });
+  await db.log.saveIndex({ floor: 1, n: 1 });
+  await db.catalog.save({}, 1, { all: () => [['r', { fields: {} }]], changed: new Map(), whole: true });
+  await db.blobs.put('a'.repeat(64), new Uint8Array([1, 2, 3]));
+  for (const [collection, fields] of Object.entries(KEYS)) {
+    const docs = await engine.database.collection(collection).find({ p: path }).toArray();
+    assert.ok(docs.length > 0, `${collection} holds a document`);
+    for (const doc of docs) {
+      assert.ok(isObjectId(doc._id), `${collection}: MongoDB’s ObjectId`);
+      for (const field of fields) assert.notStrictEqual(doc[field], undefined, `${collection}: ${field} flat`);
+    }
+    // The same key a second time, under an `_id` of its own: the unique index refuses it.
+    const again = {};
+    for (const field of Object.keys(docs[0])) if (field !== '_id') again[field] = docs[0][field];
+    await assert.rejects(
+      () => engine.database.collection(collection).insertOne(again),
+      (error) => error.code === 11000,
+      `${collection}: the key is unique`,
+    );
+  }
+  const kv = engine.database.collection('kv');
+  const held = await kv.findOne({ p: path, ns: '', key: 'node.json' });
+  await db.kv.put('', 'node.json', '{"n":2}');
+  const written = await kv.findOne({ p: path, ns: '', key: 'node.json' });
+  assert.deepStrictEqual(
+    [written._id.toHexString(), written.v],
+    [held._id.toHexString(), '{"n":2}'],
+    'kept by the upsert',
+  );
+  await lease.release();
+};
+
+// The storage-local `_id` of a record (src/engine.js): `get` and `getMany` answer its document's ObjectId as 24 hex
+// digits, `raw` the text as handed in; `write()` resolves the `_id`s of the records its upserts inserted, never of
+// one it wrote over (which keeps its own), and never takes a row's `_id` or a stored object's own.
+const localIds = async (client, name, path, transactions) => {
+  const engine = mongoEngine({ client, name, transactions });
+  const db = await engine.open(path, { logger: null });
+  assert.strictEqual(db.capabilities.localId, true);
+  const first = await db.write({
+    records: [
+      { sid: 'a', stored: stored({ n: 1 }) },
+      { sid: 'b', stored: stored({ n: 2 }) },
+    ],
+  });
+  assert.ok(first.assigned instanceof Map);
+  assert.deepStrictEqual([...first.assigned.keys()].sort(), ['a', 'b']);
+  for (const id of first.assigned.values()) assert.match(id, /^[0-9a-f]{24}$/);
+  assert.notStrictEqual(first.assigned.get('a'), first.assigned.get('b'));
+  const records = engine.database.collection('records');
+  const a = await db.records.get('a');
+  assert.deepStrictEqual(a, { ...stored({ n: 1 }), _id: first.assigned.get('a') });
+  assert.strictEqual((await records.findOne({ p: path, sid: 'a' }))._id.toHexString(), a._id, 'the document’s');
+  assert.deepStrictEqual(JSON.parse(await db.records.raw('a')), stored({ n: 1 }), 'the text as handed in');
+  // An update keeps the document's `_id` and answers none; a row's `_id` and the stored object's own are not
+  // MongoDB's, and neither is written.
+  const forged = 'f'.repeat(24);
+  const second = await db.write({
+    records: [
+      { sid: 'a', stored: { ...a, data: { n: 3 } }, _id: forged },
+      { sid: 'c', stored: stored({ n: 4 }), _id: forged },
+    ],
+  });
+  assert.deepStrictEqual([...second.assigned.keys()], ['c'], 'the inserted record alone');
+  assert.notStrictEqual(second.assigned.get('c'), forged);
+  const updated = await db.records.get('a');
+  assert.deepStrictEqual([updated._id, updated.data], [a._id, { n: 3 }], 'kept across the update');
+  assert.strictEqual(JSON.parse(await db.records.raw('a'))._id, undefined, 'no `_id` in the text');
+  const many = await db.records.getMany(['c', 'missing', 'a']);
+  assert.deepStrictEqual([...many.keys()], ['c', 'a']);
+  assert.deepStrictEqual([many.get('c')._id, many.get('a')._id], [second.assigned.get('c'), a._id]);
+  // A record removed and made again is another document: another `_id`.
+  assert.deepStrictEqual((await db.write({ remove: ['b'] })).assigned, new Map());
+  const back = await db.write({ records: [{ sid: 'b', stored: stored({ n: 5 }) }] });
+  assert.notStrictEqual(back.assigned.get('b'), first.assigned.get('b'));
+  // Made and removed in one set: no `_id` held, none answered.
+  const both = await db.write({ records: [{ sid: 'd', stored: stored({}) }], remove: ['d'] });
+  assert.deepStrictEqual(both.assigned, new Map());
+  assert.deepStrictEqual(await db.write({}), { assigned: new Map() }, 'an empty write set made nothing');
+};
+
+// A deletion's event names the document's `_id` alone: its path and sid are the pre-image's, which `records` keeps
+// (`changeStreamPreAndPostImages`) — so a follower hears a record another instance removed, of its own path alone.
+const deletionHeard = async (client, name, path, warm) => {
+  const writer = mongoEngine({ client, name });
+  const follower = mongoEngine({ client, name });
+  const db = await writer.open(path, { logger: null });
+  const elsewhere = await writer.open(`${path}-elsewhere`, { logger: null });
+  const watching = await follower.open(path, { logger: null });
+  await db.write({
+    records: [
+      { sid: 'r', stored: stored({}) },
+      { sid: 'kept', stored: stored({}) },
+    ],
+  });
+  await elsewhere.write({ records: [{ sid: 'r', stored: stored({}) }] });
+  const paths = new Set([path, `${path}-elsewhere`]);
+  const raw = [];
+  const stream = writer.database
+    .collection('records')
+    .watch([{ $match: { operationType: 'delete' } }, { $project: { 'fullDocumentBeforeChange.t': 0 } }], {
+      fullDocumentBeforeChange: 'whenAvailable',
+    });
+  stream.on('change', (event) => {
+    if (paths.has(event.fullDocumentBeforeChange?.p)) raw.push(event);
+  });
+  const heard = [];
+  const stop = watching.changes.subscribe((message) => heard.push(message));
+  await sleep(warm);
+  await db.write({ remove: ['r'] });
+  await elsewhere.write({ remove: ['r'] });
+  await until(() => raw.length === 2 && heard.length === 1, 'both deletions');
+  await sleep(warm);
+  assert.deepStrictEqual(heard, [{ p: path, records: ['r'] }], 'its own path’s, told by the pre-image');
+  for (const event of raw) {
+    assert.deepStrictEqual(Object.keys(event.documentKey), ['_id'], 'no key of syncom’s in the event');
+    assert.ok(isObjectId(event.documentKey._id));
+    assert.strictEqual(event.fullDocumentBeforeChange.sid, 'r');
+    assert.strictEqual('t' in event.fullDocumentBeforeChange, false);
+  }
+  stop();
+  await stream.close();
 };
 
 // A blob in the two collections, read past the engine: over the fake and over the driver alike. Answers the handle.
@@ -282,7 +446,8 @@ const blobLayout = async (client, name, path) => {
   const digest = 'c'.repeat(64);
   await db.blobs.put(digest, big);
   await other.blobs.put(digest, pattern(10, 5));
-  const head = await heads.findOne({ _id: JSON.stringify([path, digest]) });
+  const head = await heads.findOne({ p: path, digest });
+  assert.ok(isObjectId(head._id), 'MongoDB’s own _id');
   assert.deepStrictEqual(
     { p: head.p, digest: head.digest, size: head.size, count: head.count },
     { p: path, digest, size: big.length, count: 3 },
@@ -290,8 +455,8 @@ const blobLayout = async (client, name, path) => {
   assert.notStrictEqual(head.id, digest, 'never under the digest');
   const laid = await parts.find({ p: path }, { sort: { n: 1 }, projection: { _id: 1, id: 1, n: 1 } }).toArray();
   assert.deepStrictEqual(
-    laid.map((doc) => [doc._id, doc.id, doc.n]),
-    [0, 1, 2].map((part) => [JSON.stringify([path, head.id, part]), head.id, part]),
+    laid.map((doc) => [isObjectId(doc._id), doc.id, doc.n]),
+    [0, 1, 2].map((part) => [true, head.id, part]),
   );
   const back = await db.blobs.get(digest);
   assert.ok(Buffer.from(back).equals(Buffer.from(big)), 'read back whole, in order');
@@ -376,6 +541,66 @@ describe('MongoDB engine (the driver in memory)', () => {
     runEngineTests({ create: () => fresh({ transactions: true }), root: vroot });
   });
 
+  it('should give every document of every collection MongoDB’s own ObjectId _id, the key a unique compound index of its flat fields', async () => {
+    await ownIds(createFakeMongo(), 'ids', '/ids');
+  });
+
+  it('should answer a record’s _id (its document’s ObjectId, 24 hex) on get and getMany, and from write() the ones it inserted, kept across an update, in order and in transactions', async () => {
+    await localIds(createFakeMongo(), 'local', '/local', false);
+    await localIds(createFakeMongo(), 'local', '/local', true);
+  });
+
+  it('should let a follower hear a deletion through the record’s pre-image, of its own path alone', async () => {
+    await deletionHeard(createFakeMongo(), 'deleted', '/d', 20);
+  });
+
+  it('should refuse change streams on a server before 6.0 at the first open, ask the version once, and keep the records’ pre-images on a later one', async () => {
+    const old = createFakeMongo({ version: '5.0.9' });
+    const refused = mongoEngine({ client: old });
+    const message = /MongoDB 6\.0 or later.*5\.0\.9.*changes: false/;
+    await assert.rejects(() => refused.open('/old'), { name: 'ArgumentError', message });
+    await assert.rejects(() => createDatabase({ path: '/old', engine: refused, logger: false, defer: 0 }), {
+      name: 'ArgumentError',
+      message,
+    });
+    // `changes: false` asks nothing of the version: a standalone server of any.
+    const standalone = await mongoEngine({ client: old, changes: false }).open('/old');
+    await standalone.write({ records: [{ sid: 'r', stored: stored({}) }] });
+    assert.strictEqual(standalone.changes, undefined);
+    // 6.0: `records` made by an engine without change streams, then changed to keep pre-images (collMod) by the
+    // first that has them — whose version is asked once, at its first open.
+    const client = createFakeMongo({ version: '6.0.0' });
+    const database = client.db('syncom');
+    const plain = await mongoEngine({ client, changes: false }).open('/p');
+    await plain.write({ records: [{ sid: 'r', stored: stored({}) }] });
+    assert.strictEqual(database.collection('records').preImages, false);
+    let asked = 0;
+    const admin = database.admin.bind(database);
+    database.admin = () => {
+      asked++;
+      return admin();
+    };
+    const engine = mongoEngine({ client });
+    await engine.open('/p');
+    await engine.open('/q');
+    assert.strictEqual(asked, 1, 'once per engine');
+    assert.strictEqual(database.collection('records').preImages, true, 'changed so');
+    const made = createFakeMongo();
+    await mongoEngine({ client: made }).open('/p');
+    assert.strictEqual(made.db('syncom').collection('records').preImages, true, 'made so');
+    // Over a collection that keeps them, nothing is asked of it: collMod is a dbAdmin's, and readWrite opens there.
+    const kept = made.db('syncom');
+    const changed = [];
+    const command = kept.command.bind(kept);
+    kept.command = (body) => {
+      changed.push(Object.keys(body)[0]);
+      return command(body);
+    };
+    kept.createCollection = () => assert.fail('no collection made twice');
+    await mongoEngine({ client: made }).open('/p');
+    assert.deepStrictEqual(changed, []);
+  });
+
   it('should keep a blob as a head document and its bytes as documents of blobParts under the head’s id, none past a document’s 16 MiB', async () => {
     const client = createFakeMongo();
     const db = await blobLayout(client, 'chunked', '/c');
@@ -401,7 +626,7 @@ describe('MongoDB engine (the driver in memory)', () => {
     };
     await db.blobs.put(digest, new Uint8Array([1, 2, 3]));
     assert.strictEqual(raced, 1);
-    assert.strictEqual((await heads.findOne({ _id: JSON.stringify(['/race', digest]) })).id, 'theirs-0000000000');
+    assert.strictEqual((await heads.findOne({ p: '/race', digest })).id, 'theirs-0000000000');
     assert.strictEqual(
       await engine.database.collection('blobParts').countDocuments({ p: '/race' }),
       0,
@@ -415,6 +640,7 @@ describe('MongoDB engine (the driver in memory)', () => {
     assert.strictEqual(engine.capabilities.atomicBatch, false);
     assert.strictEqual(engine.capabilities.exclusiveCreate, true);
     assert.strictEqual(engine.capabilities.changeStream, true);
+    assert.strictEqual(engine.capabilities.localId, true, 'a record answers its document’s ObjectId');
     assert.strictEqual(fresh({ transactions: true }).capabilities.atomicBatch, true);
     assert.strictEqual(fresh({ changes: false }).capabilities.changeStream, false);
     const client = createFakeMongo();
@@ -592,7 +818,7 @@ describe('MongoDB engine (the driver in memory)', () => {
     assert.deepStrictEqual(await empty.list(), []);
     await empty.close();
     await second.destroy();
-    assert.deepStrictEqual(await client.db('app').listCollections(), []);
+    assert.deepStrictEqual(await client.db('app').listCollections().toArray(), []);
   });
 
   it('should keep the log over documents: a reopen replays the unsealed groups, a roll seals a range, compaction drops documents', async () => {
@@ -710,6 +936,19 @@ describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, ()
         (await mongoEngine({ client, name, transactions: true }).open(await vroot(), { logger: null })).blobs,
       ages: 4 * 1024 * 1024 + 1,
     });
+  });
+
+  it('should give every document of every collection MongoDB’s own ObjectId _id, the key a unique compound index (the driver)', async () => {
+    await ownIds(client, name, '/ids');
+  });
+
+  it('should answer a record’s _id on get and getMany, and from write() the ones it inserted (the driver)', async () => {
+    await localIds(client, name, '/local-ordered', false);
+    await localIds(client, name, '/local-transactions', true);
+  });
+
+  it('should let a follower hear a deletion through the record’s pre-image (the driver)', async () => {
+    await deletionHeard(client, name, '/deleted', 500);
   });
 
   it('should keep a blob as a head document and its bytes as documents of blobParts under the head’s id (the driver)', async () => {

@@ -286,3 +286,49 @@ describe('IndexedDB engine: a write set that throws', () => {
     await engine.close();
   });
 });
+
+// A record's `_id`: a counter of the database in `meta`, read and moved inside the write set's transaction.
+describe('IndexedDB engine: a record’s _id', () => {
+  it('should count the _ids in the set’s own transaction: another instance over the database counts on, a failed set takes none', async () => {
+    const factory = new IDBFactory();
+    const tab = () => idbEngine({ indexedDB: factory, IDBKeyRange, channel: null });
+    const one = await tab().open('/tabs');
+    const two = await tab().open('/tabs');
+    const first = await one.write({ records: [{ sid: 'a', stored: stored({}) }] });
+    assert.deepStrictEqual([...first.assigned], [['a', 1]]);
+    const second = await two.write({ records: [{ sid: 'b', stored: stored({}) }] });
+    assert.deepStrictEqual([...second.assigned], [['b', 2]], 'another tab reads the counter where it moved');
+    // A set whose transaction aborts takes nothing of the counter with it.
+    const odd = { ...stored({}), data: { fn: () => 1 } };
+    await assert.rejects(
+      one.write({
+        records: [
+          { sid: 'c', stored: stored({}) },
+          { sid: 'd', stored: odd },
+        ],
+      }),
+      /clone/i,
+    );
+    const third = await two.write({ records: [{ sid: 'c', stored: stored({}) }] });
+    assert.deepStrictEqual([...third.assigned], [['c', 3]]);
+    // The row's own `_id` costs no read: every request is queued at once, the set one transaction still.
+    const kept = await transactions(() => one.write({ records: [{ sid: 'a', stored: stored({ n: 2 }), _id: 1 }] }));
+    assert.strictEqual(kept, 1);
+    assert.strictEqual((await two.records.get('a'))._id, 1);
+    const rows = await rowsOf(factory, 'syncom', 'records');
+    assert.deepStrictEqual(
+      rows.map((row) => [row.sid, row.id, row.stored._id]),
+      [
+        ['a', 1, undefined],
+        ['b', 2, undefined],
+        ['c', 3, undefined],
+      ],
+      'the _id on the row, beside the record as it was handed',
+    );
+    const meta = await rowsOf(factory, 'syncom', 'meta');
+    assert.deepStrictEqual(
+      meta.filter((row) => row.key === 'ids').map((row) => row.value),
+      [3],
+    );
+  });
+});

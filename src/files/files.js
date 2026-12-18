@@ -8,11 +8,16 @@
 // name laid down as a file of its own (`fileName` below: a capital marked); the op log keeps its journals and segments
 // under `log/` (src/files/journal.js). `createDatabase({ fsi })` opens through
 // this engine, so node:fs, OPFS, the IndexedDB file store, memory, `layered`
-// and `atRest` keep working as they are. Requires backend.js, engine.js, layout.js, write-set.js, shape.js, errors.js,
-// journal.js, blobs/door.js and crypto/pem.js only.
+// and `atRest` keep working as they are. A record's `_id` is a counter of the
+// database, laid in its file as the last member (`,"_id":7}`) and taken out
+// again for `raw(sid)`; the counter is `^ids.json` in the root, written ahead
+// of the records whose `_id`s it covers. Requires backend.js, engine.js,
+// local-id.js, layout.js, write-set.js, shape.js, errors.js, journal.js,
+// blobs/door.js and crypto/pem.js only.
 
 const { checkFsi, withSync } = require('../backend.js');
 const { capabilitiesOf, checkKvKey, isKvKey, isKvNamespace, unreadableRecord } = require('../engine.js');
+const { isCountedId } = require('../local-id.js');
 const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
 const { DIRS, tagDirs } = require('../layout.js');
@@ -27,6 +32,45 @@ const TAGS_FILE = 'tags.json';
 const RECORD = '.json';
 // Records of a write set written side by side, this many at a time (a file system's parallelism, bounded).
 const WRITES_AT_ONCE = 8;
+
+// A record's `_id`: a counter of the database, laid in the record's file as its LAST member — JSON.parse keeps the
+// last of a key, so the medium's wins over a stored object's own — and taken out again for `raw(sid)`, which answers
+// the text as it was handed in. The counter is a file of the root no key is (`^` then a letter is no spelling
+// `fileName` lays down: `kv.list('')` never lists it, a copy never carries it, a key never overwrites it), swept with
+// the root: `{ "to": n }`, every `_id` up to `n` handed out or about to be. It is written ahead of the record files
+// that carry the `_id`s it covers, IDS_BLOCK past what a write set needs — a file write per block of new records, not
+// per record — so a crash leaves it at or past every `_id` on disk: a reopen counts on from `n + 1` (the rest of a
+// block is skipped, never handed out twice). Where it is not there, or does not read, the record files say how far
+// the count went (the highest `_id` in them).
+const IDS_FILE = '^ids.json';
+const IDS_BLOCK = 256;
+const ID_KEY = '"_id":';
+
+// A record's text with its `_id` laid in as the last member: a text JSON.stringify made, which closes with `}`.
+const withId = (text, id) => (text === '{}' ? `{${ID_KEY}${id}}` : `${text.slice(0, -1)},${ID_KEY}${id}}`);
+
+// The `_id` the engine laid in a record's file, with where it begins (its `,` where it has one); null where the
+// file carries none (one written by hand, a text that is no record).
+const idIn = (text) => {
+  const at = text.lastIndexOf(ID_KEY);
+  if (at < 1 || !text.endsWith('}')) return null;
+  const id = Number(text.slice(at + ID_KEY.length, -1));
+  return isCountedId(id) ? { id, from: text[at - 1] === ',' ? at - 1 : at } : null;
+};
+
+// A record row's text as the file holds it, an `_id` laid in where it is a record: a stored object stringified, or
+// a text row that parses to an object stringified again (as the other engines read one back); a text that is no
+// record stays the text it was, and gets no `_id`.
+const recordText = (row) => {
+  if (row.stored !== undefined) return JSON.stringify(row.stored);
+  try {
+    const value = JSON.parse(row.text);
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return JSON.stringify(value);
+  } catch {
+    // Torn: kept as it is.
+  }
+  return null;
+};
 
 // The directories a database writes under its path (src/layout.js DIRS),
 // besides a tag's two; `remove(path)` empties them (fsi lists files, not
@@ -169,6 +213,50 @@ const openDb = (fsi, path, capabilities, logger) => {
   const copiesDir = (tag) => dirOf(path, `${TAGS}/${named(tag, 'tag')}/${DATA}`);
   const recordFile = (sid) => `${fileName(sid)}${RECORD}`;
 
+  // The `_id`s this instance hands out: `next` up to `ceiling`, the block the counter file says is taken. A block
+  // is taken one at a time (`reserving`), from past whatever the file or the records already say.
+  let nextId = 1;
+  let ceiling = 0;
+  let reserving = Promise.resolve();
+  // The highest `_id` the record files carry: what the counter is where its file is not there.
+  const highestId = async () => {
+    const sids = await records.sids();
+    let highest = 0;
+    for (let i = 0; i < sids.length; i++) {
+      const text = await readOrNull(fsi, data, recordFile(sids[i]));
+      const found = text === null ? null : idIn(text);
+      if (found !== null && found.id > highest) highest = found.id;
+    }
+    return highest;
+  };
+  const counted = async () => {
+    const text = await readOrNull(fsi, path, IDS_FILE);
+    let to = null;
+    try {
+      to = text === null ? null : JSON.parse(text)?.to;
+    } catch {
+      // A counter that does not read is none: the records say how far it went.
+    }
+    return isCountedId(to) ? to : highestId();
+  };
+  // The first of `count` new `_id`s — the counter file moved past them first where this instance's block is spent.
+  const reserve = (count) => {
+    const run = reserving.then(async () => {
+      if (nextId + count - 1 > ceiling) {
+        const from = Math.max(await counted(), ceiling, nextId - 1);
+        const to = from + count + IDS_BLOCK;
+        await fsi.write(path, IDS_FILE, JSON.stringify({ to }), { atomic: true });
+        ceiling = to;
+        nextId = from + 1;
+      }
+      const first = nextId;
+      nextId += count;
+      return first;
+    });
+    reserving = run.catch(() => {});
+    return run;
+  };
+
   // A namespace and a key become a directory and a file: checked first.
   const where = (ns, key) => {
     checkKvKey(ns, key, 'filesEngine');
@@ -195,9 +283,9 @@ const openDb = (fsi, path, capabilities, logger) => {
   }
 
   const records = {
-    /** The stored record — `{ data, meta, encrypted, timestamp, block, gen? }` — or null; a file that does not parse is ALX_ERR_INTEGRITY. */
+    /** The stored record — `{ data, meta, encrypted, timestamp, block, gen?, type?, _id }` — or null; a file that does not parse is ALX_ERR_INTEGRITY. */
     async get(sid) {
-      const text = await records.raw(sid);
+      const text = await readOrNull(fsi, data, recordFile(sid));
       if (text === null) return null;
       let stored = null;
       try {
@@ -209,9 +297,12 @@ const openDb = (fsi, path, capabilities, logger) => {
       if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) throw unreadable(sid, null);
       return stored;
     },
-    /** The record's text as the medium holds it, or null. */
+    /** The record's text as it was handed in — the file's, its `_id` taken out — or null. */
     async raw(sid) {
-      return readOrNull(fsi, data, recordFile(sid));
+      const text = await readOrNull(fsi, data, recordFile(sid));
+      if (text === null) return null;
+      const found = idIn(text);
+      return found === null ? text : `${text.slice(0, found.from)}}`;
     },
     has: (sid) => fsi.exists(data, recordFile(sid)),
     async getMany(sids) {
@@ -306,12 +397,57 @@ const openDb = (fsi, path, capabilities, logger) => {
     drop: async (tag) => emptyDir(fsi, copiesDir(tag)),
   };
 
-  // One write set, in the order a crash is safest in: the kv puts first (a
-  // chain block before the records it names), then a tag's copies, then each
-  // record — the pieces it makes, its file, the pieces it drops — then the kv
-  // removals. Not atomic: a file system has no transactions.
+  // Every record row's text and `_id`: the `_id` the row names, else the one its file carries (read where the row
+  // names none), else a new one — the counter moved past them before any file carries one. A text that is no record
+  // gets none. `assigned` holds the new.
+  const textsOf = async (rows, assigned) => {
+    const texts = [];
+    const ids = [];
+    const unknown = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const text = recordText(row);
+      texts.push(text ?? row.text);
+      const id = text !== null && isCountedId(row._id) ? row._id : null;
+      ids.push(id);
+      if (id === null && text !== null) unknown.push(i);
+    }
+    const fresh = [];
+    for (let from = 0; from < unknown.length; from += WRITES_AT_ONCE) {
+      const pending = [];
+      for (let k = from; k < unknown.length && k < from + WRITES_AT_ONCE; k++) {
+        pending.push(readOrNull(fsi, data, recordFile(rows[unknown[k]].sid)));
+      }
+      const held = await Promise.all(pending);
+      for (let k = 0; k < held.length; k++) {
+        const found = held[k] === null ? null : idIn(held[k]);
+        if (found === null) fresh.push(unknown[from + k]);
+        else ids[unknown[from + k]] = found.id;
+      }
+    }
+    if (fresh.length > 0) {
+      const first = await reserve(fresh.length);
+      for (let k = 0; k < fresh.length; k++) {
+        ids[fresh[k]] = first + k;
+        assigned.set(rows[fresh[k]].sid, first + k);
+      }
+    }
+    for (let i = 0; i < rows.length; i++) {
+      if (ids[i] !== null) texts[i] = withId(texts[i], ids[i]);
+    }
+    return texts;
+  };
+
+  // One write set, in the order a crash is safest in: the `_id`s the records
+  // take (the counter, where it moves), the kv puts (a chain block before the
+  // records it names), then a tag's copies, then each record — the pieces it
+  // makes, its file, the pieces it drops — then the kv removals. Not atomic: a
+  // file system has no transactions.
   const write = async (batch) => {
     checkWriteSet(batch, isRecordSid, 'filesEngine');
+    const assigned = new Map();
+    const rows = batch.records;
+    const texts = rows === undefined ? null : await textsOf(rows, assigned);
     const puts = batch.kv?.put;
     if (puts !== undefined) {
       for (let i = 0; i < puts.length; i++) {
@@ -332,18 +468,13 @@ const openDb = (fsi, path, capabilities, logger) => {
     }
     // Each record in its own crash order — the pieces it makes, its file, the pieces it drops — and the records
     // a few at a time: the order between two records carries nothing, and a file system writes them side by side.
-    const rows = batch.records;
     if (rows !== undefined) {
-      const landRecord = async (row) => {
+      const landRecord = async (row, text) => {
         const made = row.pieces?.put;
         if (made !== undefined) {
           for (let k = 0; k < made.length; k++) await fsi.write(data, pieceFile(made[k][0]), made[k][1]);
         }
-        await fsi.write(
-          data,
-          recordFile(row.sid),
-          typeof row.text === 'string' ? row.text : JSON.stringify(row.stored),
-        );
+        await fsi.write(data, recordFile(row.sid), text);
         const dropped = row.pieces?.remove;
         if (dropped !== undefined) {
           for (let k = 0; k < dropped.length; k++) await fsi.remove(data, pieceFile(dropped[k]));
@@ -351,7 +482,9 @@ const openDb = (fsi, path, capabilities, logger) => {
       };
       for (let from = 0; from < rows.length; from += WRITES_AT_ONCE) {
         const pending = [];
-        for (let i = from; i < rows.length && i < from + WRITES_AT_ONCE; i++) pending.push(landRecord(rows[i]));
+        for (let i = from; i < rows.length && i < from + WRITES_AT_ONCE; i++) {
+          pending.push(landRecord(rows[i], texts[i]));
+        }
         await Promise.all(pending);
       }
     }
@@ -367,6 +500,7 @@ const openDb = (fsi, path, capabilities, logger) => {
     if (removals !== undefined) {
       for (let i = 0; i < removals.length; i++) await fsi.remove(dirOf(path, removals[i][0]), fileName(removals[i][1]));
     }
+    return { assigned };
   };
 
   return Object.freeze({
@@ -411,6 +545,7 @@ const filesEngine = (fsi) => {
     exclusiveCreate: typeof fsi.create === 'function',
     append: typeof fsi.append === 'function',
     blobs: true,
+    localId: true,
   });
   return Object.freeze({
     name: 'files',

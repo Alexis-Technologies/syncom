@@ -48,6 +48,7 @@ describe('files engine over memory()', () => {
       copies: { put: [['v1', 'r', '{}']] },
     });
     assert.deepStrictEqual(Object.keys(fsi.dump()).sort(), [
+      'app/^ids.json',
       'app/blockchain/h.json',
       'app/data/r.json',
       'app/data/r~1.json',
@@ -282,5 +283,164 @@ describe('files engine: remove(path) says what it could not sweep', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+// A record's `_id` under the files engine: laid in the record's file as its last member, counted by a file of the
+// root no key is, written ahead of the records whose `_id`s it covers.
+describe('files engine: a record’s _id', () => {
+  const stored = (data) => ({
+    data,
+    meta: { clock: {}, base: 0, deleted: 0 },
+    encrypted: false,
+    timestamp: 1,
+    block: null,
+  });
+  const COUNTER = '^ids.json';
+
+  it('should lay the _id in the record’s file as its last member and take it out again for raw()', async () => {
+    const fsi = memory();
+    const db = await filesEngine(fsi).open('/laid', { logger: null });
+    const record = stored({ title: 'x' });
+    const { assigned } = await db.write({
+      records: [
+        { sid: 'r', stored: record },
+        { sid: 'e', text: '{ }' },
+        { sid: 'torn', text: '{"data":' },
+      ],
+    });
+    assert.deepStrictEqual([...assigned.keys()], ['r', 'e'], 'a text that is no record gets no _id');
+    const file = await fsi.read('/laid/data', 'r.json');
+    assert.strictEqual(file, `${JSON.stringify(record).slice(0, -1)},"_id":${assigned.get('r')}}`);
+    assert.strictEqual(await db.records.raw('r'), JSON.stringify(record), 'raw() is the text as it was handed in');
+    assert.strictEqual(await fsi.read('/laid/data', 'e.json'), `{"_id":${assigned.get('e')}}`);
+    assert.strictEqual(await db.records.raw('e'), '{}', 'a text row that is a record, stringified again');
+    assert.strictEqual(await db.records.raw('torn'), '{"data":', 'a torn text stays as it was');
+    // A stored object's own `_id` is not the medium's: the engine's is laid in last, and read back.
+    await db.write({ records: [{ sid: 'r', stored: { ...record, _id: 999 } }] });
+    assert.strictEqual((await db.records.get('r'))._id, assigned.get('r'));
+    // The counter is no key: the root lists nothing of it, and a copy would carry nothing of it.
+    assert.deepStrictEqual(await db.kv.list(''), []);
+    assert.ok((await fsi.list('/laid')).includes(COUNTER));
+    await db.close();
+  });
+
+  it('should write the counter ahead of the records, a block at a time, and read no file where the row names its _id', async () => {
+    const base = memory();
+    const order = [];
+    let reads = 0;
+    const fsi = {
+      ...base,
+      write: async (dir, name, content, options) => {
+        order.push(`${dir}/${name}`);
+        return base.write(dir, name, content, options);
+      },
+      read: async (dir, name) => {
+        if (dir === '/order/data') reads++;
+        return base.read(dir, name);
+      },
+    };
+    const db = await filesEngine(fsi).open('/order', { logger: null });
+    const first = await db.write({ records: [{ sid: 'a', stored: stored({ n: 1 }) }] });
+    assert.deepStrictEqual(order, ['/order/^ids.json', '/order/data/a.json']);
+    order.length = 0;
+    // Within the block, a new record writes its file alone; past it, the counter goes first again.
+    const rows = [];
+    for (let i = 0; i < 300; i++) rows.push({ sid: `r${i}`, stored: stored({ i }) });
+    await db.write({ records: rows });
+    assert.strictEqual(order[0], '/order/^ids.json', 'the counter before any record past the block');
+    assert.strictEqual(order.filter((name) => name === '/order/^ids.json').length, 1);
+    order.length = 0;
+    // An update that names its _id reads nothing: the row says it.
+    reads = 0;
+    await db.write({ records: [{ sid: 'a', stored: stored({ n: 2 }), _id: first.assigned.get('a') }] });
+    assert.strictEqual(reads, 0);
+    assert.deepStrictEqual(order, ['/order/data/a.json']);
+    // One that names none reads the file it rewrites, once, and keeps the _id it carries.
+    await db.write({ records: [{ sid: 'a', stored: stored({ n: 3 }) }] });
+    assert.strictEqual(reads, 1);
+    assert.strictEqual((await db.records.get('a'))._id, first.assigned.get('a'));
+    await db.close();
+  });
+
+  it('should count on past the counter after a restart and past the records where the counter is gone', async () => {
+    const fsi = memory();
+    const one = await filesEngine(fsi).open('/restart', { logger: null });
+    const made = await one.write({
+      records: [
+        { sid: 'a', stored: stored({}) },
+        { sid: 'b', stored: stored({}) },
+      ],
+    });
+    await one.close();
+    const { to } = JSON.parse(await fsi.read('/restart', COUNTER));
+    assert.ok(to >= 2);
+    // Another process: a new engine over the same backend counts past the block the last one took.
+    const two = await filesEngine(fsi).open('/restart', { logger: null });
+    assert.strictEqual((await two.records.get('a'))._id, made.assigned.get('a'));
+    const next = await two.write({ records: [{ sid: 'c', stored: stored({}) }] });
+    assert.strictEqual(next.assigned.get('c'), to + 1);
+    await two.close();
+    // The counter lost: the records say how far the count went.
+    await fsi.remove('/restart', COUNTER);
+    const three = await filesEngine(fsi).open('/restart', { logger: null });
+    const after = await three.write({ records: [{ sid: 'd', stored: stored({}) }] });
+    assert.strictEqual(after.assigned.get('d'), to + 2);
+    // One that does not read is none either.
+    await fsi.write('/restart', COUNTER, 'torn');
+    const four = await filesEngine(fsi).open('/restart', { logger: null });
+    const last = await four.write({ records: [{ sid: 'e', stored: stored({}) }] });
+    assert.strictEqual(last.assigned.get('e'), to + 3);
+    await four.close();
+  });
+
+  it('should leave the counter past every _id on disk when a record’s file fails after it', async () => {
+    const base = memory();
+    let failing = true;
+    const fsi = {
+      ...base,
+      write: async (dir, name, content, options) => {
+        if (failing && name === 'b.json') throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+        return base.write(dir, name, content, options);
+      },
+    };
+    const db = await filesEngine(fsi).open('/crash', { logger: null });
+    const rows = [
+      { sid: 'a', stored: stored({}) },
+      { sid: 'b', stored: stored({}) },
+    ];
+    await assert.rejects(() => db.write({ records: rows }), { code: 'EIO' });
+    const written = JSON.parse(await base.read('/crash/data', 'a.json'))._id;
+    assert.ok(JSON.parse(await base.read('/crash', COUNTER)).to >= written, 'the counter landed first');
+    failing = false;
+    const again = await filesEngine(fsi).open('/crash', { logger: null });
+    const { assigned } = await again.write({ records: rows });
+    assert.strictEqual(assigned.has('a'), false, 'the record whose file landed keeps its _id');
+    assert.ok(assigned.get('b') > written);
+    assert.strictEqual((await again.records.get('a'))._id, written);
+  });
+
+  it('should read a file written by hand without an _id as it is, and give it one at its next write', async () => {
+    const fsi = memory();
+    await fsi.write('/hand/data', 'h.json', JSON.stringify(stored({ by: 'hand' })));
+    const db = await filesEngine(fsi).open('/hand', { logger: null });
+    assert.strictEqual((await db.records.get('h'))._id, undefined);
+    assert.strictEqual(await db.records.raw('h'), JSON.stringify(stored({ by: 'hand' })));
+    const { assigned } = await db.write({ records: [{ sid: 'h', stored: stored({ by: 'engine' }) }] });
+    assert.ok(assigned.get('h') > 0);
+    assert.strictEqual((await db.records.get('h'))._id, assigned.get('h'));
+    await db.close();
+  });
+
+  it('should refuse a row whose _id is no local id before the backend sees it', async () => {
+    const fsi = memory();
+    const db = await filesEngine(fsi).open('/bad', { logger: null });
+    for (const _id of [0, -1, 1.5, '7', 'x'.repeat(24), 'A'.repeat(24), null, Number.MAX_SAFE_INTEGER + 1]) {
+      await assert.rejects(() => db.write({ records: [{ sid: 'r', stored: stored({}), _id }] }), INVALID_ARGUMENT);
+    }
+    assert.deepStrictEqual(Object.keys(fsi.dump()), [], 'nothing written');
+    await db.write({ records: [{ sid: 'r', stored: stored({}), _id: 'a'.repeat(24) }] });
+    assert.strictEqual((await db.records.get('r'))._id > 0, true, 'an ObjectId is a local id, not the counter’s');
+    await db.close();
   });
 });

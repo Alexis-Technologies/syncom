@@ -11,6 +11,7 @@ const { it } = require('node:test');
 const { memory } = require('../../src/memory/memory.js');
 const { createMesh, settle } = require('../utils/mesh.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
+const { bare } = require('../utils/rows.js');
 
 const code = async (promise) => {
   try {
@@ -473,8 +474,8 @@ const runCollectionTests = (assert, createStorage) => {
     await db.update(p1, { sid: p2 });
     assert.deepStrictEqual(await db.get(p1), { t: 'one', sid: p2, $type: 'Post' });
     // In a row the record's sid wins; the data field is under it.
-    assert.deepStrictEqual(await db.Post.select({ t: 'one' }).fetch(), [{ t: 'one', sid: p1, $type: 'Post' }]);
-    assert.deepStrictEqual(await db.Post.select({ sid: p2 }).fetch(), [{ t: 'two', sid: p2, $type: 'Post' }]);
+    assert.deepStrictEqual(bare(await db.Post.select({ t: 'one' }).fetch()), [{ t: 'one', sid: p1, $type: 'Post' }]);
+    assert.deepStrictEqual(bare(await db.Post.select({ sid: p2 }).fetch()), [{ t: 'two', sid: p2, $type: 'Post' }]);
     // A write by query goes to the record matched, never to the one its data names.
     assert.deepStrictEqual(await db.Post.select({ t: 'one' }).update({ seen: true }), { matched: 1, written: 1 });
     assert.deepStrictEqual(await db.get(p2), { t: 'two', $type: 'Post' }, 'p2 untouched');
@@ -1047,17 +1048,17 @@ const runCollectionTests = (assert, createStorage) => {
     const cursor = db.Post.select({ kind: 'a' }).order('n');
     assert.deepStrictEqual(cursor.explain().index, ['kind']);
     assert.strictEqual(cursor.explain().sortedByIndex, false);
-    const before = await cursor.fetch();
+    const before = bare(await cursor.fetch());
     assert.strictEqual(before.length, 3);
     // Defined anew, with another key: the retained cursor plans again, and reads the rows — never an empty
     // result cached under the old definitions, nor one the old plan would scan a dropped index for.
     db.removeCollection('Post');
     assert.strictEqual(cursor.explain().scan, 'collection', 'no definition: every record');
-    assert.deepStrictEqual(await cursor.fetch(), before);
+    assert.deepStrictEqual(bare(await cursor.fetch()), before);
     await db.addCollections({ Post: { index: [['kind', 'n']] } });
     assert.deepStrictEqual(cursor.explain().index, ['kind', 'n'], 'planned again under the new index');
     assert.strictEqual(cursor.explain().sortedByIndex, true);
-    assert.deepStrictEqual(await cursor.fetch(), before);
+    assert.deepStrictEqual(bare(await cursor.fetch()), before);
   });
 
   it('should index a large collection in pages inside the queue with addCollections(), with writes landing between them', async (t2) => {

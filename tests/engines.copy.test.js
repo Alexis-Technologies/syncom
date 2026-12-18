@@ -675,6 +675,48 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     await target.close();
   });
 
+  it('should leave a record’s _id behind: the target names every record its own way, no row carrying the source’s', async () => {
+    const from = memoryEngine();
+    const source = await from.open('ids', { logger: null });
+    // The source's counter run on first, so its _ids are not the ones a fresh target hands out.
+    await source.write({ records: [{ sid: 'gone', stored: stored({}) }] });
+    await source.write({ remove: ['gone'] });
+    await source.write({
+      records: [
+        { sid: 'a', stored: stored({ a: 1 }) },
+        { sid: 'b', stored: stored({ b: 1 }) },
+      ],
+    });
+    assert.deepStrictEqual([(await source.records.get('a'))._id, (await source.records.get('b'))._id], [2, 3]);
+    await source.close();
+    const fsi = memory();
+    const inner = filesEngine(fsi);
+    const rows = [];
+    const to = {
+      ...inner,
+      open: async (dir, options) => {
+        const db = await inner.open(dir, options);
+        return {
+          ...db,
+          write: async (batch) => {
+            for (const row of batch.records ?? []) rows.push(row);
+            return db.write(batch);
+          },
+        };
+      },
+    };
+    await copyEngine(from, to, { path: 'ids' });
+    assert.strictEqual(rows.length, 2);
+    for (const row of rows) {
+      assert.strictEqual(row._id, undefined, `${row.sid}: the row names no _id`);
+      assert.strictEqual(Object.hasOwn(row.stored, '_id'), false, `${row.sid}: nor does the record`);
+    }
+    const target = await inner.open('ids', { logger: null });
+    assert.deepStrictEqual([(await target.records.get('a'))._id, (await target.records.get('b'))._id], [1, 2]);
+    assert.deepStrictEqual(JSON.parse(await target.records.raw('a')), stored({ a: 1 }), 'the record as it was');
+    await target.close();
+  });
+
   it('should keep the mode of the private keys on a files target', async () => {
     // One path on both engines: the source lives under the target's directory name.
     const dir = await createTemp();

@@ -170,6 +170,10 @@ class Document extends Emitter {
   get sid() {
     return this.#sid;
   }
+  /** The record's storage `_id` (src/engine.js): undefined where the engine keeps none. */
+  get _id() {
+    return this.#storage.localIdOf?.(this.#sid);
+  }
 
   #defineProperties() {
     const keys = Object.keys(this.#data);

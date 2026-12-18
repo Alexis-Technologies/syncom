@@ -8,9 +8,12 @@
 // — and a database at a path outlives its instance until `remove(path)`, so a
 // reopen reads what the last instance wrote. Nothing survives the process.
 // The blobs are heads and parts (src/blobs/chunked.js), so one passes through in pieces of BLOB_PART.
-// Requires engine.js, blobs/chunked.js and errors.js only.
+// A record's `_id` is a counter of its database, from 1, kept on the record's entry: a record written again keeps it,
+// one removed takes it along, and the counter never goes back — it lives with the database, until `remove(path)`.
+// Requires engine.js, local-id.js, blobs/chunked.js and errors.js only.
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
@@ -24,18 +27,21 @@ const CAPABILITIES = capabilitiesOf({
   shared: true,
   changeStream: true,
   blobs: true,
+  localId: true,
 });
 
 // A record handed in as text that is no record: kept as the text, read as
 // ALX_ERR_INTEGRITY — what a torn file reads as under the files engine.
 const unreadable = (sid) => unreadableRecord(SyncomError, sid);
 
-const parsed = (text) => {
+const parsed = (text, id) => {
   try {
     const value = JSON.parse(text);
-    return value === null || typeof value !== 'object' || Array.isArray(value) ? new Torn(text) : value;
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return new Torn(text, id);
+    value._id = id;
+    return value;
   } catch {
-    return new Torn(text);
+    return new Torn(text, id);
   }
 };
 
@@ -139,7 +145,10 @@ const logStore = () => {
 
 const openDb = (path) => {
   const spaces = new Map();
+  // A record by sid, as the object it was handed with its `_id` beside (or a Torn text with its own).
   const records = new Map();
+  // The last `_id` handed out: never one again, whatever is removed.
+  let lastId = 0;
   // The record sids sorted, until a write set changes them.
   let sortedSids = null;
   const pieces = new Map();
@@ -213,7 +222,7 @@ const openDb = (path) => {
     async raw(sid) {
       const stored = records.get(sid);
       if (stored === undefined) return null;
-      return stored instanceof Torn ? stored.text : JSON.stringify(stored);
+      return stored instanceof Torn ? stored.text : JSON.stringify(withoutLocalId(stored));
     },
     async has(sid) {
       return records.has(sid);
@@ -326,6 +335,7 @@ const openDb = (path) => {
   const write = async (batch) => {
     if (batch.records !== undefined || batch.remove !== undefined) sortedSids = null;
     const sids = [];
+    const assigned = new Map();
     const puts = batch.kv?.put;
     if (puts !== undefined) {
       for (let i = 0; i < puts.length; i++) space(puts[i][0]).set(puts[i][1], `${puts[i][2]}`);
@@ -340,7 +350,14 @@ const openDb = (path) => {
           if (held === undefined) pieces.set(row.sid, (held = new Map()));
           for (let k = 0; k < made.length; k++) held.set(made[k][0], made[k][1]);
         }
-        records.set(row.sid, row.stored !== undefined ? row.stored : parsed(row.text));
+        // The record's own `_id`, where the database holds it; a new one where it does not.
+        const held = records.get(row.sid);
+        let id = held?._id;
+        if (id === undefined) {
+          id = ++lastId;
+          assigned.set(row.sid, id);
+        }
+        records.set(row.sid, row.stored !== undefined ? { ...row.stored, _id: id } : parsed(row.text, id));
         sids.push(row.sid);
         const dropped = row.pieces?.remove;
         if (dropped !== undefined) {
@@ -364,6 +381,7 @@ const openDb = (path) => {
       for (let i = 0; i < removals.length; i++) spaces.get(removals[i][0])?.delete(removals[i][1]);
     }
     announce(sids);
+    return { assigned };
   };
   // What the database holds, as JSON would (the records are objects): an estimate, with nothing to say of a quota.
   const estimate = async () => {
@@ -425,8 +443,9 @@ const memoryEngine = () => {
 };
 
 class Torn {
-  constructor(text) {
+  constructor(text, id) {
     this.text = text;
+    this._id = id;
   }
 }
 // A record given as text: the object it parses to, or the text kept aside.

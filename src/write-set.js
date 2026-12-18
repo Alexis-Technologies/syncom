@@ -2,12 +2,15 @@
 
 // A write set as the engine contract shapes it (src/engine.js): every
 // namespace, key, tag and piece's name a key, every sid one `isSid` admits,
-// every value a text, a record an object — refused with the member's name.
+// every value a text, a record an object, a record's `_id` where a row
+// carries one the medium's kind of name (`isLocalId`) — refused with the
+// member's name.
 // What the files engine checks before a key becomes a file name, and a
 // served engine (src/engines/remote.js) before a value becomes a filter.
-// Requires engine.js, errors.js and argument-errors.js only.
+// Requires engine.js, local-id.js, errors.js and argument-errors.js only.
 
 const { isKvKey, checkKvKey } = require('./engine.js');
+const { isLocalId } = require('./local-id.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 // A record row's pieces: `{ put: [[name, text]…], remove: [name…] }`, either optional.
@@ -70,6 +73,8 @@ const checkWriteSet = (batch, isSid, label) => {
         fail(`record ${row.sid}: stored is an object`);
       }
       if (isTextRow && typeof row.text !== 'string') fail(`record ${row.sid}: text is a text`);
+      // The `_id` the core read, where it knows one: a positive integer or an ObjectId's 24 hex digits.
+      if (row._id !== undefined && !isLocalId(row._id)) fail(`record ${row.sid}: _id is a local id`);
       if (row.pieces !== undefined) checkPieces(row, fail);
     }
   }

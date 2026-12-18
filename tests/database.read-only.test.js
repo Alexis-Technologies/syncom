@@ -303,7 +303,7 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     await client
       .db('leased')
       .collection('locks')
-      .updateOne({ _id: 'app' }, { $set: { owner: 'gone', expires: new Date(Date.now() - 1) } });
+      .updateOne({ p: 'app' }, { $set: { owner: 'gone', expires: new Date(Date.now() - 1) } });
     const b = await createDatabase({ ...base, path: 'app', engine });
     await b.insert({ n: 1 });
     // `wait` outlasts a holder that lets go.
@@ -322,7 +322,7 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     const other = mongoEngine({ client, name: 'clock' });
     const locks = client.db('clock').collection('locks');
     const a = await createDatabase({ ...base, path: 'app', engine, lock: { staleAfter: 200 } });
-    const first = await locks.findOne({ _id: 'app' });
+    const first = await locks.findOne({ p: 'app' });
     assert.strictEqual(first.gen, 1);
     assert.ok(first.expires instanceof Date, 'the expiry is a Date, set on the server’s clock');
     // A client whose clock is off: `Date.now` stands for it (the fake's server clock is its own).
@@ -344,14 +344,14 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
         }),
       );
     }
-    const still = await locks.findOne({ _id: 'app' });
+    const still = await locks.findOne({ p: 'app' });
     assert.deepStrictEqual([still.owner, still.gen], [first.owner, 1], 'a skewed client took nothing');
     const errors = [];
     a.on('error', (error) => errors.push(error.code));
     // The server's clock moves past the lease, whatever any client's says: the next opener takes it.
     client.advance(201);
     const b = await createDatabase({ ...base, path: 'app', engine: other });
-    const second = await locks.findOne({ _id: 'app' });
+    const second = await locks.findOne({ p: 'app' });
     assert.strictEqual(second.gen, 2);
     assert.notStrictEqual(second.owner, first.owner);
     await settle(150);
@@ -359,11 +359,11 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     await b.close();
     await a.close();
     // A release leaves the document, lapsed: the next lease is a newer generation still.
-    const released = await locks.findOne({ _id: 'app' });
+    const released = await locks.findOne({ p: 'app' });
     assert.strictEqual(released.gen, 2);
     assert.ok(released.expires.getTime() < Date.now());
     const c = await createDatabase({ ...base, path: 'app', engine });
-    assert.strictEqual((await locks.findOne({ _id: 'app' })).gen, 3);
+    assert.strictEqual((await locks.findOne({ p: 'app' })).gen, 3);
     await c.close();
   });
 
@@ -400,7 +400,7 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     assert.strictEqual(calls.single, 0, 'no renewal of its own while the tick lands whole');
     assert.ok(states.one.includes('renewed') && states.two.includes('renewed'));
     // Another instance takes the second: the tick lands short, each lease renews on its own, and only the taken one is lost.
-    await locks.updateOne({ _id: 'two' }, { $set: { owner: 'elsewhere', gen: 2 } });
+    await locks.updateOne({ p: 'two' }, { $set: { owner: 'elsewhere', gen: 2 } });
     await settle(120);
     assert.strictEqual(states.two[states.two.length - 1], 'lost');
     assert.strictEqual(b.stats().lock.lost, true);
@@ -469,7 +469,7 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     await client
       .db('lost')
       .collection('locks')
-      .updateOne({ _id: 'app' }, { $set: { owner: 'other' } });
+      .updateOne({ p: 'app' }, { $set: { owner: 'other' } });
     await settle(80);
     assert.strictEqual(errors.length, 1, 'heard once');
     assert.strictEqual(errors[0].code, 'ALX_ERR_LEASE_LOST');
@@ -481,7 +481,7 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     await assert.rejects(() => a.update(id, { n: 2 }), { code: 'ALX_ERR_READ_ONLY' });
     assert.deepStrictEqual(await a.get(id), { n: 1 }, 'reads go on');
     await a.close();
-    const lock = await client.db('lost').collection('locks').findOne({ _id: 'app' });
+    const lock = await client.db('lost').collection('locks').findOne({ p: 'app' });
     assert.strictEqual(lock.owner, 'other', 'a close never releases what another instance holds');
   });
 });

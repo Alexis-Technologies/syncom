@@ -307,6 +307,104 @@ describe('SQLite engine', () => {
     }
   });
 
+  it('should keep a record’s rowid as its _id — an UPDATE of its row, never a REPLACE — through another engine over the file', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'syncom-sqlite-ids-'));
+    const file = path.join(dir, 'ids.sqlite');
+    const ran = [];
+    const driver = {
+      open(at) {
+        const conn = new DatabaseSync(at);
+        return {
+          exec: (sql) => conn.exec(sql),
+          prepare(sql) {
+            const prepared = conn.prepare(sql);
+            const said =
+              (fn) =>
+              (...params) => {
+                if (sql.includes('records')) ran.push(sql.split(' ', 3).join(' '));
+                return fn(...params);
+              };
+            return {
+              run: said(prepared.run.bind(prepared)),
+              get: said(prepared.get.bind(prepared)),
+              all: said(prepared.all.bind(prepared)),
+            };
+          },
+          close: () => conn.close(),
+        };
+      },
+    };
+    try {
+      const first = sqliteEngine({ file, driver });
+      const db = await first.open('/p');
+      const made = await db.write({
+        records: [
+          { sid: 'a', stored: stored({ n: 1 }) },
+          { sid: 'b', stored: stored({ n: 1 }) },
+        ],
+      });
+      ran.length = 0;
+      // The core names the _id it read: one UPDATE, the rowid kept.
+      await db.write({ records: [{ sid: 'a', stored: stored({ n: 2 }), _id: made.assigned.get('a') }] });
+      assert.deepStrictEqual(ran, ['UPDATE records SET']);
+      ran.length = 0;
+      // A new record: one INSERT, its rowid the _id assigned.
+      const next = await db.write({ records: [{ sid: 'c', stored: stored({ n: 1 }) }] });
+      assert.deepStrictEqual(ran, ['INSERT INTO records']);
+      assert.strictEqual(
+        ran.some((sql) => sql.includes('REPLACE')),
+        false,
+      );
+      const direct = new DatabaseSync(file);
+      const rows = direct.prepare('SELECT id, sid FROM records WHERE p = ? ORDER BY sid').all('/p');
+      direct.close();
+      assert.deepStrictEqual(
+        rows.map((row) => [row.sid, row.id]),
+        [
+          ['a', made.assigned.get('a')],
+          ['b', made.assigned.get('b')],
+          ['c', next.assigned.get('c')],
+        ],
+        'the rowid is the _id',
+      );
+      // The newest removed: AUTOINCREMENT hands its rowid out never again, through another engine over the file too.
+      await db.write({ remove: ['c'] });
+      await first.close();
+      const second = sqliteEngine({ file });
+      const again = await second.open('/p');
+      assert.strictEqual((await again.records.get('a'))._id, made.assigned.get('a'));
+      const after = await again.write({ records: [{ sid: 'c', stored: stored({ n: 2 }) }] });
+      assert.ok(after.assigned.get('c') > next.assigned.get('c'));
+      await second.close();
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('should answer a rowid a driver reads as a BigInt as a number', async () => {
+    const driver = {
+      open(file) {
+        const conn = new DatabaseSync(file);
+        return {
+          exec: (sql) => conn.exec(sql),
+          prepare(sql) {
+            const prepared = conn.prepare(sql);
+            if (sql.includes('records')) prepared.setReadBigInts(true);
+            return prepared;
+          },
+          close: () => conn.close(),
+        };
+      },
+    };
+    const engine = sqliteEngine({ driver });
+    const db = await engine.open('/big');
+    const { assigned } = await db.write({ records: [{ sid: 'r', stored: stored({}) }] });
+    assert.strictEqual(typeof assigned.get('r'), 'number');
+    assert.strictEqual((await db.records.get('r'))._id, assigned.get('r'));
+    assert.strictEqual((await db.records.getMany(['r'])).get('r')._id, assigned.get('r'));
+    await engine.close();
+  });
+
   it('should roll back a COMMIT that fails: nothing of the set lands, the connection serves the next', async () => {
     let commits = 0;
     const driver = {

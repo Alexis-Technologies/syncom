@@ -21,7 +21,9 @@ Install `mongodb` (6.0 or later) and connect as you always do.
 ### Create the engine and open a database
 
 `mongoEngine()` comes from `@alexify/syncom/mongodb`. `name` is the MongoDB database; every syncom database
-opened through the engine lives in its collections, its documents keyed by its `path`.
+opened through the engine lives in its collections, its documents keyed by its `path`. Each document keeps the
+`_id` MongoDB gives it: syncom never sets one, and finds its documents by their own fields (a record by `p` and
+`sid`) over a unique index.
 
 <<< @/examples/storage-mongodb.mjs#engine
 
@@ -63,8 +65,10 @@ to the next holder, which replays it.
 
 A follower opens with `readOnly: true`, holds no lease, and writes nothing (a write rejects with `ALX_ERR_READ_ONLY`).
 It hears every record the writer lands through a change stream on the `records` collection and wakes its
-queries. When the stream ends it reports `ALX_ERR_FOLLOW_LOST`, subscribes again and reads every record again. A
-follower can also [host other nodes](./server-scaling) when the instances share a log:
+queries. A removed record is told by the document's pre-image, which the engine has `records` keep
+(`changeStreamPreAndPostImages`), so change streams need MongoDB 6.0 or later. When the stream ends it reports
+`ALX_ERR_FOLLOW_LOST`, subscribes again and reads every record again. A follower can also
+[host other nodes](./server-scaling) when the instances share a log:
 `mongoSharedLog()` from the same subpath is that log, kept in two more collections.
 
 ## Where attachments go
@@ -80,6 +84,8 @@ records stay here and the two collections stay empty.
 - **Node.js only**, with the official driver 6.0 or later.
 - **Change streams and transactions need a replica set.** A standalone server has neither: no followers, and
   writes that land in order rather than whole.
+- **Change streams need MongoDB 6.0 or later.** With `changes` on, the engine refuses an older server at its first
+  open (an `ArgumentError`); pass `changes: false` there.
 - **One MongoDB database per engine.** Every syncom database of the engine shares its nine collections (plus
   `locks`), separated by path. `engine.destroy()` drops the MongoDB database with all of them.
 - **No size report.** `db.quota()` answers nulls: the server's disk is the server's.

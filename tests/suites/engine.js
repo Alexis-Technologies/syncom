@@ -19,6 +19,17 @@ const stored = (data, meta = { clock: {}, base: 0, deleted: 0 }, extra = {}) => 
   ...extra,
 });
 
+// A record as read, its `_id` (the medium's own) left out: what was handed in.
+const withoutId = (record) => {
+  const rest = {};
+  for (const key of Object.keys(record)) {
+    if (key !== '_id') rest[key] = record[key];
+  }
+  return rest;
+};
+// A record's `_id`: a positive integer (a counter, a rowid) or an ObjectId's 24 hex digits.
+const isLocalId = (value) => (Number.isSafeInteger(value) && value > 0) || /^[0-9a-f]{24}$/.test(value);
+
 const runEngineTests = ({ create, root, afterEach = null }) => {
   const open = async () => {
     const engine = create();
@@ -106,12 +117,12 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
           { sid: 'a', stored: a },
         ],
       });
-      assert.deepStrictEqual(await db.records.get('a'), a);
+      assert.deepStrictEqual(withoutId(await db.records.get('a')), a);
       assert.deepStrictEqual(JSON.parse(await db.records.raw('b')), b);
       assert.strictEqual(await db.records.has('b'), true);
       const many = await db.records.getMany(['b', 'missing', 'a']);
       assert.deepStrictEqual([...many.keys()], ['b', 'a']);
-      assert.deepStrictEqual(many.get('b'), b);
+      assert.deepStrictEqual(withoutId(many.get('b')), b);
       assert.deepStrictEqual(await db.records.sids(), ['a', 'b'], 'sid order, tombstones included');
       assert.deepStrictEqual(await db.records.sids({ after: 'a' }), ['b']);
       assert.deepStrictEqual(await db.records.sids({ limit: 1 }), ['a']);
@@ -125,6 +136,162 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       assert.deepStrictEqual(await db.records.sids(), ['b']);
     } finally {
       await done();
+    }
+  });
+
+  it('should answer every record read with its _id, the medium’s own and of one kind, and raw() without it', async () => {
+    const { db, done } = await open();
+    try {
+      assert.strictEqual(db.capabilities.localId, true);
+      const a = stored({ title: 'a' });
+      const b = stored({ title: 'b' });
+      const written = await db.write({
+        records: [
+          { sid: 'a', stored: a },
+          { sid: 'b', stored: b },
+        ],
+      });
+      assert.ok(written.assigned instanceof Map, 'write() answers { assigned }');
+      assert.deepStrictEqual([...written.assigned.keys()].sort(), ['a', 'b']);
+      const idA = written.assigned.get('a');
+      const idB = written.assigned.get('b');
+      assert.ok(isLocalId(idA) && isLocalId(idB), `${idA}, ${idB}: a positive integer or 24 hex digits`);
+      assert.strictEqual(typeof idA, typeof idB, 'one kind per database');
+      assert.notStrictEqual(idA, idB);
+      const got = await db.records.get('a');
+      assert.strictEqual(got._id, idA);
+      assert.deepStrictEqual(withoutId(got), a, 'the record as it was handed, the _id beside');
+      const many = await db.records.getMany(['b', 'a']);
+      assert.strictEqual(many.get('a')._id, idA);
+      assert.strictEqual(many.get('b')._id, idB);
+      assert.deepStrictEqual(JSON.parse(await db.records.raw('a')), a, 'raw() is the text handed in: no _id in it');
+      assert.strictEqual(a._id, undefined, 'the object handed in is left as it was');
+      // A text row is a record like any other.
+      const texted = await db.write({ records: [{ sid: 't', text: JSON.stringify(stored({ title: 't' })) }] });
+      const idT = texted.assigned.get('t');
+      assert.ok(isLocalId(idT) && typeof idT === typeof idA);
+      assert.strictEqual((await db.records.get('t'))._id, idT);
+      assert.deepStrictEqual(JSON.parse(await db.records.raw('t')), stored({ title: 't' }));
+    } finally {
+      await done();
+    }
+  });
+
+  it('should answer assigned for the records a write set made new alone, an update keeping the _id', async () => {
+    const { db, done } = await open();
+    try {
+      const first = await db.write({ records: [{ sid: 'a', stored: stored({ n: 1 }) }] });
+      const idA = first.assigned.get('a');
+      // Written again without the _id, beside a new one: the new one alone is assigned.
+      const second = await db.write({
+        records: [
+          { sid: 'a', stored: stored({ n: 2 }) },
+          { sid: 'b', stored: stored({ n: 1 }) },
+        ],
+      });
+      assert.deepStrictEqual([...second.assigned.keys()], ['b']);
+      assert.strictEqual((await db.records.get('a'))._id, idA, 'an update keeps the _id');
+      assert.deepStrictEqual((await db.records.get('a')).data, { n: 2 });
+      // Written with the _id the core read: nothing assigned, the _id kept.
+      const third = await db.write({ records: [{ sid: 'a', stored: stored({ n: 3 }), _id: idA }] });
+      assert.deepStrictEqual([...third.assigned], []);
+      assert.strictEqual((await db.records.get('a'))._id, idA);
+      assert.deepStrictEqual((await db.records.get('a')).data, { n: 3 });
+      // A text row over a record keeps its _id too.
+      const fourth = await db.write({ records: [{ sid: 'a', text: JSON.stringify(stored({ n: 4 })) }] });
+      assert.deepStrictEqual([...fourth.assigned], []);
+      assert.strictEqual((await db.records.get('a'))._id, idA);
+      // A set that makes no record answers an empty Map, never undefined.
+      for (const set of [
+        {},
+        { kv: { put: [['', 'k.json', '1', undefined]] } },
+        { copies: { put: [['v1', 'a', '{}']] } },
+      ]) {
+        const answer = await db.write(set);
+        assert.ok(answer.assigned instanceof Map, JSON.stringify(set));
+        assert.strictEqual(answer.assigned.size, 0);
+      }
+      const removal = await db.write({ remove: ['b'] });
+      assert.strictEqual(removal.assigned.size, 0);
+    } finally {
+      await done();
+    }
+  });
+
+  it('should give a record removed and made again another _id, never one handed out before', async () => {
+    const { db, done } = await open();
+    try {
+      const made = await db.write({
+        records: [
+          { sid: 'a', stored: stored({ n: 1 }) },
+          { sid: 'b', stored: stored({ n: 1 }) },
+          { sid: 'c', stored: stored({ n: 1 }) },
+        ],
+      });
+      const seen = new Set(made.assigned.values());
+      assert.strictEqual(seen.size, 3);
+      // The newest removed with another: a medium that counts from its highest would hand the newest's out again.
+      await db.write({ remove: ['c', 'a'] });
+      assert.strictEqual(await db.records.get('c'), null);
+      const again = await db.write({
+        records: [
+          { sid: 'c', stored: stored({ n: 2 }) },
+          { sid: 'a', stored: stored({ n: 2 }) },
+          { sid: 'd', stored: stored({ n: 2 }) },
+        ],
+      });
+      assert.deepStrictEqual([...again.assigned.keys()].sort(), ['a', 'c', 'd']);
+      for (const sid of ['c', 'a', 'd']) {
+        const id = again.assigned.get(sid);
+        assert.ok(isLocalId(id), sid);
+        assert.strictEqual(seen.has(id), false, `${sid}: ${id} was handed out before`);
+        seen.add(id);
+        assert.strictEqual((await db.records.get(sid))._id, id);
+      }
+      assert.strictEqual(
+        (await db.records.get('b'))._id,
+        made.assigned.get('b'),
+        'the record left alone keeps its _id',
+      );
+    } finally {
+      await done();
+    }
+  });
+
+  it('should read the same _ids after a reopen through the same engine and count on past them', async () => {
+    const engine = create();
+    const path = await root();
+    const db = checkEngineDb(await engine.open(path, { logger: null }), 'engine suite');
+    let again = null;
+    try {
+      const made = await db.write({
+        records: [
+          { sid: 'a', stored: stored({ n: 1 }) },
+          { sid: 'b', stored: stored({ n: 1 }) },
+        ],
+      });
+      await db.write({ remove: ['b'] });
+      await db.close();
+      again = checkEngineDb(await engine.open(path, { logger: null }), 'engine suite');
+      assert.strictEqual((await again.records.get('a'))._id, made.assigned.get('a'), 'the same _id, read again');
+      const next = await again.write({
+        records: [
+          { sid: 'b', stored: stored({ n: 2 }) },
+          { sid: 'c', stored: stored({ n: 2 }) },
+        ],
+      });
+      const before = [...made.assigned.values()];
+      for (const sid of ['b', 'c']) {
+        const id = next.assigned.get(sid);
+        assert.ok(isLocalId(id), sid);
+        assert.strictEqual(before.includes(id), false, `${sid}: ${id} was handed out before the reopen`);
+        if (typeof id === 'number') {
+          for (const old of before) assert.ok(id > old, `${sid}: ${id} counts on past ${old}`);
+        }
+      }
+    } finally {
+      await (again ?? db).close();
+      if (afterEach !== null) await afterEach(path);
     }
   });
 
@@ -400,4 +567,4 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
   });
 };
 
-module.exports = { runEngineTests, stored };
+module.exports = { runEngineTests, stored, withoutId };

@@ -2,7 +2,7 @@
 
 // The MongoDB engine (@alexify/syncom/mongodb `mongoEngine()`): the engine
 // contract of src/engine.js over one MongoDB database — the driver's client
-// injected, never required (syncom takes no dependency). Six collections
+// injected, never required (syncom takes no dependency). Ten collections
 // hold every database opened through the engine, each document keyed by the
 // database's path first; a write set is a bulk write per collection it
 // touches — inside one session transaction under `transactions: true` (a
@@ -13,51 +13,70 @@
 // was lost left behind — and `load` leaves out a newest group short of its
 // documents (never acknowledged: its seqs were taken back); another process hears
 // every record document through a change stream (`db.changes`, a replica
-// set too) matched to its path on the server and without the record's text,
-// its own writes told apart by the writer's token on each document. One
+// set of 6.0 or later) matched to its path on the server and without the record's text,
+// a deletion by the document's pre-image, its own writes told apart by the writer's token on each document. One
 // instance holds a database by a lease on the server's clock, and every
 // document a handle writes carries the lease's generation (`gen`): a put or
 // a removal never reaches a document of a newer lease (the fence). Nothing
 // here opens or closes a connection: the client is the caller's. The subpath
-// also exports `mongoSharedLog` (./shared-log.js). Requires engine.js, errors.js, shared-log.js, blobs/chunked.js and
+// also exports `mongoSharedLog` (./shared-log.js). Requires engine.js, local-id.js, errors.js, shared-log.js, blobs/chunked.js and
 // random.js only.
 //
-//   collection  _id (the key as JSON)   fields beside it
-//   kv          [p, ns, key]            p, ns, key, v, gen — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records     [p, sid]                p, sid, t, w, gen — the record's JSON as the engine was handed it, the writer's token
-//   pieces      [p, sid, name]          p, sid, name, t, gen — the runs of a large block
-//   copies      [p, tag, sid]           p, tag, sid, t, gen — a tag's copies of records
-//   log         [p, seq]                p, seq, first, last, e, w, gen — an entry of the op log (JSON), the first and last seq of its group
-//   meta        [p, key]                p, key, v, gen — the log's index and sealed segments
-//   locks       p                       owner, gen, expires — the lease: its holder's token, its generation, when it lapses (a Date, the server's)
+//   collection  its key (unique)  the other fields
+//   kv          p, ns, key        v, gen — the small named texts (node.json, schema.json, the keys, the lock…)
+//   records     p, sid            t, w, gen — the record's JSON as the engine was handed it, the writer's token
+//   pieces      p, sid, name      t, gen — the runs of a large block
+//   copies      p, tag, sid       t, gen — a tag's copies of records
+//   log         p, seq            first, last, e, w, gen — an entry of the op log (JSON), the first and last seq of its group
+//   meta        p, key            v, gen — the log's index and sealed segments, the catalog's head
+//   catalog     p, sid            row, gen — the catalog's row of a record (JSON)
+//   blobs       p, digest         id, size, count, gen — a blob's head
+//   blobParts   p, id, n          b, gen — a part of a blob's bytes
+//   locks       p                 owner, gen, expires — the lease: its holder's token, its generation, when it lapses (a Date, the server's)
 //
-// A point read is `findOne({ _id })`; a range is the flat fields over an
-// index (`{ p, sid: { $gt } }` sorted by `sid` over `{ p: 1, sid: 1 }`).
+// `_id` is MongoDB's: the ObjectId the server gives a document at its insert,
+// never set or named by syncom (an upsert's `$set` keeps it). A record's is
+// the storage-local id `records.get`/`getMany` answer (`_id`, its 24 hex
+// digits), and `write()` resolves the ones its upserts made (`assigned`, from
+// the bulk write's `upsertedIds`). syncom's key is the flat fields over a
+// UNIQUE compound index per collection: a point read is `findOne({ p, sid })`,
+// a range the same fields (`{ p, sid: { $gt } }` sorted by `sid`), and the
+// index is what refuses a second document of a key — the fence's E11000.
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
+const { withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
 const { randomText } = require('../random.js');
 
 const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blobParts'];
-// A lease per database path: `{ _id: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.
+// A lease per database path: `{ p: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.
 const LOCKS = 'locks';
 const DEFAULT_LEASE = 30_000;
+// syncom's key of every collection: a unique compound index over the flat fields, `_id` left to MongoDB.
 const INDEXES = {
   kv: { p: 1, ns: 1, key: 1 },
   records: { p: 1, sid: 1 },
-  pieces: { p: 1, sid: 1 },
+  pieces: { p: 1, sid: 1, name: 1 },
   copies: { p: 1, tag: 1, sid: 1 },
   log: { p: 1, seq: 1 },
   meta: { p: 1, key: 1 },
   catalog: { p: 1, sid: 1 },
   blobs: { p: 1, digest: 1 },
   blobParts: { p: 1, id: 1, n: 1 },
+  [LOCKS]: { p: 1 },
 };
+const UNIQUE = Object.freeze({ unique: true });
 const DUPLICATE = 11000;
+// The server's answer to a `create` of a collection that is there.
+const NAMESPACE_EXISTS = 48;
+// A deletion is heard through its pre-image (`changeStreamPreAndPostImages`), MongoDB 6.0's.
+const MIN_SERVER = 6;
 // A duplicate key as the driver reports it: the code on the error, or on the first write error of a bulk.
 const isDuplicate = (error) => error?.code === DUPLICATE || error?.writeErrors?.[0]?.code === DUPLICATE;
+// A document's `_id` as the storage-local id a record answers: an ObjectId's 24 hex digits, anything else its text.
+const hexOf = (_id) => (typeof _id?.toHexString === 'function' ? _id.toHexString() : `${_id}`);
 
 const locked = (path, why = 'is leased by another instance') =>
   new SyncomError(`Database at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
@@ -77,21 +96,15 @@ const parsed = (sid, text) => {
   return value;
 };
 
-// The `_id` of a document: its key as JSON, the path first.
-const keyOf = (parts) => JSON.stringify(parts);
-// A blob's part: a document of `blobParts`, `[p, id, n]`, under the id its head in `blobs` names. A document holds
+// A record's stored object as `get` answers it: its document's `_id` beside what its text holds.
+const withId = (value, _id) => {
+  value._id = hexOf(_id);
+  return value;
+};
+
+// A blob's part: a document of `blobParts`, `{ p, id, n }`, under the id its head in `blobs` names. A document holds
 // 16 MiB at most; a part is what a stream of a blob holds in hand at a time.
 const BLOB_PART = 4 * 1024 * 1024;
-// The key back from an `_id`, or null for one that is no key of ours.
-const partsOf = (_id) => {
-  if (typeof _id !== 'string' || _id[0] !== '[') return null;
-  try {
-    const parts = JSON.parse(_id);
-    return Array.isArray(parts) && typeof parts[0] === 'string' ? parts : null;
-  } catch {
-    return null;
-  }
-};
 
 const sorted = (docs, field) => {
   const out = [];
@@ -100,9 +113,36 @@ const sorted = (docs, field) => {
   return out;
 };
 
+// One ordered bulk write, its result (`upsertedIds` by the index of the operation); none for no operation.
 const bulk = async (collection, ops, session) => {
-  if (ops.length === 0) return;
-  await collection.bulkWrite(ops, session === undefined ? { ordered: true } : { ordered: true, session });
+  if (ops.length === 0) return null;
+  return collection.bulkWrite(ops, session === undefined ? { ordered: true } : { ordered: true, session });
+};
+
+// The records a bulk write's upserts made, `sid → _id`: an operation's index in the result names its row (`sids`,
+// null where the operation is a removal).
+const assignedBy = (result, sids, assigned) => {
+  const made = result?.upsertedIds;
+  if (made === undefined || made === null) return;
+  for (const index of Object.keys(made)) {
+    const sid = sids[Number(index)];
+    if (typeof sid === 'string') assigned.set(sid, hexOf(made[index]));
+  }
+};
+
+// Whether `records` keeps the pre-image of a change: true, false, or null where it is not there (or the Db lists none).
+const keepsPreImages = async (database) => {
+  if (typeof database.listCollections !== 'function') return null;
+  const listed = await database.listCollections({ name: 'records' }).toArray();
+  if (listed.length === 0) return null;
+  return listed[0].options?.changeStreamPreAndPostImages?.enabled === true;
+};
+
+// The server's version — `admin().serverInfo()`, else `command({ buildInfo })` — or null where the Db answers neither.
+const serverVersion = async (database) => {
+  if (typeof database.admin === 'function') return (await database.admin().serverInfo())?.version ?? null;
+  if (typeof database.command === 'function') return (await database.command({ buildInfo: 1 }))?.version ?? null;
+  return null;
 };
 
 // Attachments' bytes by digest: a Binary (the driver's) or the bytes themselves (a fake's), answered as a Uint8Array.
@@ -144,6 +184,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     lock: 'native',
     shared: true,
     blobs: true,
+    // A record's `_id`: its document's ObjectId, the medium's own.
+    localId: true,
   });
   const collections = {};
   for (let i = 0; i < COLLECTIONS.length; i++) collections[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
@@ -186,7 +228,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const { p: path, owner, gen, staleAfter } = ready[i];
       ops.push({
         updateOne: {
-          filter: { _id: path, owner, gen },
+          filter: { p: path, owner, gen },
           update: [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }],
         },
       });
@@ -217,13 +259,47 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     ticker.unref?.();
   };
 
-  // The indexes behind every range, made once per engine (idempotent on the server).
+  // With change streams, the server is 6.0 or later — a deletion carries its `_id` alone, and its path and sid come
+  // from the pre-image — and `records` records them: made so, or changed so where it is there without them (collMod,
+  // a dbAdmin's privilege, asked only then: an engine of the readWrite role opens over a collection made so). A Db
+  // that can be asked neither its version nor a collection (a duck-typed one) is taken at its word.
+  const preImages = async () => {
+    const version = await serverVersion(database);
+    const major = Number.parseInt(`${version}`, 10);
+    if (Number.isInteger(major) && major < MIN_SERVER) {
+      throw new ArgumentError(
+        `mongoEngine: change streams need MongoDB ${MIN_SERVER}.0 or later (a deletion is heard by its pre-image), ` +
+          `and the server is ${version}: pass changes: false`,
+      );
+    }
+    const kept = await keepsPreImages(database);
+    if (kept === true) return;
+    const option = { enabled: true };
+    if (kept === null) {
+      if (typeof database.createCollection !== 'function') return;
+      try {
+        await database.createCollection('records', { changeStreamPreAndPostImages: option });
+        return;
+      } catch (error) {
+        // Made meanwhile, or by a Db that lists none: changed so below.
+        if (error?.code !== NAMESPACE_EXISTS) throw error;
+      }
+    }
+    if (typeof database.command === 'function') {
+      await database.command({ collMod: 'records', changeStreamPreAndPostImages: option });
+    }
+  };
+
+  // The unique indexes that are syncom's keys, made once per engine (idempotent on the server); the server's
+  // version and the records' pre-images first, where the engine has change streams.
   const ensure = () => {
     indexed ??= (async () => {
+      if (changes) await preImages();
       for (let i = 0; i < COLLECTIONS.length; i++) {
         const collection = collections[COLLECTIONS[i]];
-        if (typeof collection.createIndex === 'function') await collection.createIndex(INDEXES[COLLECTIONS[i]]);
+        if (typeof collection.createIndex === 'function') await collection.createIndex(INDEXES[COLLECTIONS[i]], UNIQUE);
       }
+      if (typeof locks.createIndex === 'function') await locks.createIndex(INDEXES[LOCKS], UNIQUE);
     })().catch((error) => {
       indexed = null;
       throw error;
@@ -232,19 +308,26 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   };
 
   // One write set's statements under `fn(session)`: a transaction where asked, in order otherwise.
+  // What `fn` answered is kept by the callback (a driver that runs it again keeps the last), never read off what
+  // `withTransaction` resolves — not the callback's answer on every driver version.
   const within = async (fn) => {
     await ensure();
     if (!transactions) return fn(undefined);
     const session = client.startSession();
+    let answered;
     try {
-      return await session.withTransaction(() => fn(session));
+      await session.withTransaction(async () => {
+        answered = await fn(session);
+      });
+      return answered;
     } finally {
       await session.endSession();
     }
   };
-  const one = async (collection, _id, projection) => {
+  // A point read by the key's fields.
+  const one = async (collection, filter, projection) => {
     await ensure();
-    return collection.findOne({ _id }, { projection });
+    return collection.findOne(filter, { projection });
   };
   const many = async (collection, filter, options) => {
     await ensure();
@@ -259,19 +342,26 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     // the lease document holds (a handle that never locks writes as the
     // current holder's generation; 0 where nothing ever held the path) —
     // and no put or removal of this handle's matches a document of a newer
-    // one: the upsert then tries an insert, the `_id` collides, and the
-    // statement — the ordered bulk, the write set, the log's group — fails
-    // as ALX_ERR_LEASE_LOST. Under transactions the lease is checked first, inside
+    // one: the upsert then tries an insert, the unique index of the key
+    // collides, and the statement — the ordered bulk, the write set, the
+    // log's group — fails as ALX_ERR_LEASE_LOST. Under transactions the lease is checked first, inside
     // the transaction, where the handle holds one.
-    let gen = (await locks.findOne({ _id: path }, { projection: { _id: 0, gen: 1 } }))?.gen ?? 0;
+    let gen = (await locks.findOne({ p: path }, { projection: { _id: 0, gen: 1 } }))?.gen ?? 0;
     let owner = null;
     // The writer's token on every record and log document — one per handle, so two handles of one engine tell each other apart.
     const writer = token();
-    const fence = () => ({ gen: { $not: { $gt: gen } } });
-    const put = (_id, doc) => ({
-      updateOne: { filter: { _id, ...fence() }, update: { $set: { ...doc, gen } }, upsert: true },
-    });
-    const deleteOf = (_id) => ({ deleteOne: { filter: { _id, ...fence() } } });
+    // A filter of the key's fields under the fence: no document of a newer generation matches.
+    const fence = (filter) => {
+      filter.gen = { $not: { $gt: gen } };
+      return filter;
+    };
+    // A put: an upsert by the key's fields (`filter`) that sets `doc` (the key's fields among them) and the
+    // generation, never `_id` — an inserted document gets MongoDB's, a held one keeps its own.
+    const put = (filter, doc) => {
+      doc.gen = gen;
+      return { updateOne: { filter: fence(filter), update: { $set: doc }, upsert: true } };
+    };
+    const deleteOf = (filter) => ({ deleteOne: { filter: fence(filter) } });
     const leaseLost = (cause) =>
       new SyncomError(`Database at ${path}: a newer lease holds the document, the write was refused`, {
         code: 'ALX_ERR_LEASE_LOST',
@@ -283,7 +373,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       try {
         return await within(async (session) => {
           if (session !== undefined && owner !== null) {
-            const held = await locks.findOne({ _id: path, owner, gen }, { session, projection: { _id: 1 } });
+            const held = await locks.findOne({ p: path, owner, gen }, { session, projection: { _id: 1 } });
             if (held === null) throw leaseLost(null);
           }
           return fn(session);
@@ -294,21 +384,20 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
 
     const kv = {
-      get: async (ns, key) => (await one(collections.kv, keyOf([path, ns, key]), { _id: 0, v: 1 }))?.v ?? null,
-      has: async (ns, key) => (await one(collections.kv, keyOf([path, ns, key]), { _id: 1 })) !== null,
+      get: async (ns, key) => (await one(collections.kv, { p: path, ns, key }, { _id: 0, v: 1 }))?.v ?? null,
+      has: async (ns, key) => (await one(collections.kv, { p: path, ns, key }, { _id: 1 })) !== null,
       list: async (ns) =>
         sorted(await many(collections.kv, { p: path, ns }, { projection: { _id: 0, key: 1 } }), 'key'),
       put: (ns, key, value) =>
         fenced((session) =>
-          bulk(collections.kv, [put(keyOf([path, ns, key]), { p: path, ns, key, v: `${value}` })], session),
+          bulk(collections.kv, [put({ p: path, ns, key }, { p: path, ns, key, v: `${value}` })], session),
         ),
-      remove: (ns, key) => fenced((session) => bulk(collections.kv, [deleteOf(keyOf([path, ns, key]))], session)),
-      // The exclusive create the lock needs: an insert, refused on the key's unique `_id`.
+      remove: (ns, key) => fenced((session) => bulk(collections.kv, [deleteOf({ p: path, ns, key })], session)),
+      // The exclusive create the lock needs: an insert, refused by the key's unique index.
       create: async (ns, key, value) => {
         await ensure();
-        const _id = keyOf([path, ns, key]);
         try {
-          await collections.kv.insertOne({ _id, p: path, ns, key, v: `${value}`, gen });
+          await collections.kv.insertOne({ p: path, ns, key, v: `${value}`, gen });
         } catch (error) {
           throw isDuplicate(error) ? eexist(`${ns}/${key}`) : error;
         }
@@ -316,23 +405,26 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
 
     const records = {
+      // The stored record, its document's `_id` beside it.
       get: async (sid) => {
-        const doc = await one(collections.records, keyOf([path, sid]), { _id: 0, t: 1 });
-        return doc === null ? null : parsed(sid, doc.t);
+        const doc = await one(collections.records, { p: path, sid }, { _id: 1, t: 1 });
+        return doc === null ? null : withId(parsed(sid, doc.t), doc._id);
       },
-      raw: async (sid) => (await one(collections.records, keyOf([path, sid]), { _id: 0, t: 1 }))?.t ?? null,
-      has: async (sid) => (await one(collections.records, keyOf([path, sid]), { _id: 1 })) !== null,
-      // One query over the keys (`$in`), the result in the order asked.
+      raw: async (sid) => (await one(collections.records, { p: path, sid }, { _id: 0, t: 1 }))?.t ?? null,
+      has: async (sid) => (await one(collections.records, { p: path, sid }, { _id: 1 })) !== null,
+      // One query over the sids (`$in`), the result in the order asked, each with its document's `_id`.
       getMany: async (sids) => {
-        const keys = [];
-        for (let i = 0; i < sids.length; i++) keys.push(keyOf([path, sids[i]]));
-        const docs = await many(collections.records, { _id: { $in: keys } }, { projection: { _id: 0, sid: 1, t: 1 } });
-        const texts = new Map();
-        for (let i = 0; i < docs.length; i++) texts.set(docs[i].sid, docs[i].t);
+        const docs = await many(
+          collections.records,
+          { p: path, sid: { $in: sids } },
+          { projection: { _id: 1, sid: 1, t: 1 } },
+        );
+        const held = new Map();
+        for (let i = 0; i < docs.length; i++) held.set(docs[i].sid, docs[i]);
         const found = new Map();
         for (let i = 0; i < sids.length; i++) {
-          const text = texts.get(sids[i]);
-          if (text !== undefined) found.set(sids[i], parsed(sids[i], text));
+          const doc = held.get(sids[i]);
+          if (doc !== undefined) found.set(sids[i], withId(parsed(sids[i], doc.t), doc._id));
         }
         return found;
       },
@@ -349,7 +441,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
 
     const pieces = {
       get: async (sid, piece) =>
-        (await one(collections.pieces, keyOf([path, sid, piece]), { _id: 0, t: 1 }))?.t ?? null,
+        (await one(collections.pieces, { p: path, sid, name: piece }, { _id: 0, t: 1 }))?.t ?? null,
       // Every piece of the record in one query over `{ p, sid }`, the ones named kept.
       getMany: async (sid, names) => {
         const docs = await many(collections.pieces, { p: path, sid }, { projection: { _id: 0, name: 1, t: 1 } });
@@ -361,30 +453,27 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         return found;
       },
       remove: (sid, piece) =>
-        fenced((session) => bulk(collections.pieces, [deleteOf(keyOf([path, sid, piece]))], session)),
+        fenced((session) => bulk(collections.pieces, [deleteOf({ p: path, sid, name: piece })], session)),
     };
 
     const copies = {
-      get: async (tag, sid) => (await one(collections.copies, keyOf([path, tag, sid]), { _id: 0, t: 1 }))?.t ?? null,
-      has: async (tag, sid) => (await one(collections.copies, keyOf([path, tag, sid]), { _id: 1 })) !== null,
+      get: async (tag, sid) => (await one(collections.copies, { p: path, tag, sid }, { _id: 0, t: 1 }))?.t ?? null,
+      has: async (tag, sid) => (await one(collections.copies, { p: path, tag, sid }, { _id: 1 })) !== null,
       sids: async (tag) =>
         sorted(await many(collections.copies, { p: path, tag }, { projection: { _id: 0, sid: 1 } }), 'sid'),
       put: (tag, sid, text) =>
         fenced((session) =>
-          bulk(collections.copies, [put(keyOf([path, tag, sid]), { p: path, tag, sid, t: text })], session),
+          bulk(collections.copies, [put({ p: path, tag, sid }, { p: path, tag, sid, t: text })], session),
         ),
-      remove: (tag, sid) => fenced((session) => bulk(collections.copies, [deleteOf(keyOf([path, tag, sid]))], session)),
+      remove: (tag, sid) => fenced((session) => bulk(collections.copies, [deleteOf({ p: path, tag, sid })], session)),
       drop: (tag) =>
-        fenced((session) =>
-          bulk(collections.copies, [{ deleteMany: { filter: { p: path, tag, ...fence() } } }], session),
-        ),
+        fenced((session) => bulk(collections.copies, [{ deleteMany: { filter: fence({ p: path, tag }) } }], session)),
     };
 
     // Attachments' bytes: a head a document of `blobs` by digest, the bytes in documents of `blobParts` under the
     // head's id (src/blobs/chunked.js), every statement fenced like any other of this handle.
-    const headKey = (digest) => keyOf([path, digest]);
     const headOf = async (digest) => {
-      const doc = await one(collections.blobs, headKey(digest), { _id: 0, id: 1, size: 1, count: 1 });
+      const doc = await one(collections.blobs, { p: path, digest }, { _id: 0, id: 1, size: 1, count: 1 });
       return doc === null ? null : { id: doc.id, size: doc.size, count: doc.count };
     };
     const blobs = chunkedBlobs({
@@ -396,13 +485,14 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         for (let i = 0; i < docs.length; i++) named.push([docs[i].digest, docs[i].id]);
         return named;
       },
-      // `$setOnInsert` alone: a head that is there is never written over, whoever laid it and under which lease.
+      // `$setOnInsert` alone, under a filter of the key alone: a head that is there is never written over, whoever
+      // laid it and under which lease.
       putHead: async (digest, head) => {
         const fields = { p: path, digest, id: head.id, size: head.size, count: head.count, gen };
         try {
           return await fenced(async (session) => {
             const options = session === undefined ? { upsert: true } : { upsert: true, session };
-            const laid = await collections.blobs.updateOne({ _id: headKey(digest) }, { $setOnInsert: fields }, options);
+            const laid = await collections.blobs.updateOne({ p: path, digest }, { $setOnInsert: fields }, options);
             return laid.upsertedCount === 1;
           });
         } catch (error) {
@@ -415,7 +505,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       // Found and removed in ONE ask (it was a find, then a delete), under the fence like every write: a head a
       // newer lease laid is not this handle's to take, and reads as none.
       removeHead: async (digest) => {
-        const filter = { _id: headKey(digest), ...fence() };
+        const filter = fence({ p: path, digest });
         const found = await fenced((session) => {
           const options = { projection: { _id: 0, id: 1, size: 1, count: 1 }, includeResultMetadata: false };
           if (session !== undefined) options.session = session;
@@ -426,22 +516,20 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         return doc === null || doc === undefined ? null : { id: doc.id, size: doc.size, count: doc.count };
       },
       part: async (id, index) =>
-        bytesOf((await one(collections.blobParts, keyOf([path, id, index]), { _id: 0, b: 1 }))?.b),
+        bytesOf((await one(collections.blobParts, { p: path, id, n: index }, { _id: 0, b: 1 }))?.b),
       putPart: (id, index, bytes) =>
         fenced((session) =>
-          bulk(collections.blobParts, [put(keyOf([path, id, index]), { p: path, id, n: index, b: bytes })], session),
+          bulk(collections.blobParts, [put({ p: path, id, n: index }, { p: path, id, n: index, b: bytes })], session),
         ),
       removeParts: (id) =>
-        fenced((session) =>
-          bulk(collections.blobParts, [{ deleteMany: { filter: { p: path, id, ...fence() } } }], session),
-        ),
+        fenced((session) => bulk(collections.blobParts, [{ deleteMany: { filter: fence({ p: path, id }) } }], session)),
       // Every id that has a part has a first one.
       partIds: async () =>
         sorted(await many(collections.blobParts, { p: path, n: 0 }, { projection: { _id: 0, id: 1 } }), 'id'),
     });
 
     const meta = async (key) => {
-      const doc = await one(collections.meta, keyOf([path, key]), { _id: 0, v: 1 });
+      const doc = await one(collections.meta, { p: path, key }, { _id: 0, v: 1 });
       if (doc === null) return null;
       try {
         return JSON.parse(doc.v);
@@ -451,7 +539,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         return null;
       }
     };
-    const metaPut = (key, value) => put(keyOf([path, key]), { p: path, key, v: JSON.stringify(value) });
+    const metaPut = (key, value) => put({ p: path, key }, { p: path, key, v: JSON.stringify(value) });
 
     // The op log's medium: a document per entry with the first and last seq
     // of its group, the index and the sealed segments in the meta collection.
@@ -465,20 +553,23 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const groupOf = new Map();
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
       const row = (entry, group) =>
-        put(keyOf([path, entry.seq]), {
-          p: path,
-          seq: entry.seq,
-          first: group.first,
-          last: group.last,
-          e: JSON.stringify(entry),
-          w: writer,
-        });
+        put(
+          { p: path, seq: entry.seq },
+          {
+            p: path,
+            seq: entry.seq,
+            first: group.first,
+            last: group.last,
+            e: JSON.stringify(entry),
+            w: writer,
+          },
+        );
       // Every document at or past `first`: what a group whose write failed
       // after it landed left — its seqs were taken back and are this group's
       // now. Nothing acknowledged sits there (a seq is handed out once per
       // epoch), so the wipe is the group's first statement, and a best effort
       // after a failure, before the next open could read the leftovers.
-      const atOrPast = (first) => ({ p: path, seq: { $gte: first }, ...fence() });
+      const atOrPast = (first) => fence({ p: path, seq: { $gte: first } });
       const wipeFrom = (first) => ({ deleteMany: { filter: atOrPast(first) } });
       return {
         journaled: false,
@@ -599,7 +690,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           await fenced(async (session) => {
             await bulk(
               collections.log,
-              [{ deleteMany: { filter: { p: path, seq: { $gte: segment.from, $lte: segment.to }, ...fence() } } }],
+              [{ deleteMany: { filter: fence({ p: path, seq: { $gte: segment.from, $lte: segment.to } }) } }],
               session,
             );
             await bulk(collections.meta, [metaPut('segments', rest)], session);
@@ -621,20 +712,24 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     })();
 
     // The records this instance removed, to tell their deletions apart from
-    // another instance's (a deletion carries no document, so no token): kept
-    // only while a subscription of this handle is live, added once the
-    // write landed.
+    // another instance's (a deletion's pre-image carries the token of the
+    // document's last writer, not of its remover): kept by sid only while a
+    // subscription of this handle is live, added once the write landed.
     const deleted = new Set();
     let listening = 0;
 
     // One write set: a bulk write per collection, kv puts first and kv
     // removals last, the pieces a record makes before it and the ones it
     // drops after it — in one transaction where the engine has them.
+    // Resolves `{ assigned }`: sid → the `_id` MongoDB gave each record
+    // document this set inserted (a record held keeps its own, and a row's
+    // `_id` is never written: the medium's id is the medium's).
     const write = async (batch) => {
       const kvPuts = [];
       const made = [];
       const recordOps = [];
-      const removedKeys = [];
+      // The sid of each record operation, null for a removal: what an index of the bulk write's result names.
+      const recordSids = [];
       const dropped = [];
       const copied = [];
       const kvDrops = [];
@@ -645,7 +740,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           const ns = kvPut[0];
           const key = kvPut[1];
           const value = kvPut[2];
-          kvPuts.push(put(keyOf([path, ns, key]), { p: path, ns, key, v: `${value}` }));
+          kvPuts.push(put({ p: path, ns, key }, { p: path, ns, key, v: `${value}` }));
         }
       }
       const rows = batch.records;
@@ -656,24 +751,24 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           const makes = rowOf.pieces?.put;
           if (makes !== undefined) {
             for (let k = 0; k < makes.length; k++) {
-              made.push(put(keyOf([path, sid, makes[k][0]]), { p: path, sid, name: makes[k][0], t: makes[k][1] }));
+              const piece = makes[k][0];
+              made.push(put({ p: path, sid, name: piece }, { p: path, sid, name: piece, t: makes[k][1] }));
             }
           }
-          const text = rowOf.stored !== undefined ? JSON.stringify(rowOf.stored) : rowOf.text;
-          recordOps.push(put(keyOf([path, sid]), { p: path, sid, t: text, w: writer }));
+          // A stored object's own `_id` (one read back) is not written: the document's is MongoDB's.
+          const text = rowOf.stored !== undefined ? JSON.stringify(withoutLocalId(rowOf.stored)) : rowOf.text;
+          recordOps.push(put({ p: path, sid }, { p: path, sid, t: text, w: writer }));
+          recordSids.push(sid);
           const drops = rowOf.pieces?.remove;
           if (drops !== undefined) {
-            for (let k = 0; k < drops.length; k++) dropped.push(deleteOf(keyOf([path, sid, drops[k]])));
+            for (let k = 0; k < drops.length; k++) dropped.push(deleteOf({ p: path, sid, name: drops[k] }));
           }
         }
       }
-      const removed = batch.remove;
-      if (removed !== undefined) {
-        for (let i = 0; i < removed.length; i++) {
-          const key = keyOf([path, removed[i]]);
-          recordOps.push(deleteOf(key));
-          removedKeys.push(key);
-        }
+      const removed = batch.remove ?? [];
+      for (let i = 0; i < removed.length; i++) {
+        recordOps.push(deleteOf({ p: path, sid: removed[i] }));
+        recordSids.push(null);
       }
       const copiesPut = batch.copies?.put;
       if (copiesPut !== undefined) {
@@ -682,55 +777,66 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           const tag = copy[0];
           const sid = copy[1];
           const text = copy[2];
-          copied.push(put(keyOf([path, tag, sid]), { p: path, tag, sid, t: text }));
+          copied.push(put({ p: path, tag, sid }, { p: path, tag, sid, t: text }));
         }
       }
       const removals = batch.kv?.remove;
       if (removals !== undefined) {
-        for (let i = 0; i < removals.length; i++) kvDrops.push(deleteOf(keyOf([path, removals[i][0], removals[i][1]])));
+        for (let i = 0; i < removals.length; i++) {
+          kvDrops.push(deleteOf({ p: path, ns: removals[i][0], key: removals[i][1] }));
+        }
       }
       if (kvPuts.length + made.length + recordOps.length + dropped.length + copied.length + kvDrops.length === 0) {
-        return;
+        return { assigned: new Map() };
       }
-      await fenced(async (session) => {
+      const assigned = await fenced(async (session) => {
         // The tags' copies before the records they keep the past of (a crash between leaves a copy, never a
         // changed record without one — the files engine's order), the pieces a record makes before it, the ones
         // it drops after.
         await bulk(collections.kv, kvPuts, session);
         await bulk(collections.copies, copied, session);
         await bulk(collections.pieces, made, session);
-        await bulk(collections.records, recordOps, session);
+        // Made inside the callback: a transaction the driver runs again counts its own inserts.
+        const inserted = new Map();
+        assignedBy(await bulk(collections.records, recordOps, session), recordSids, inserted);
         await bulk(collections.pieces, dropped, session);
         await bulk(collections.kv, kvDrops, session);
+        return inserted;
       });
+      // A record the set made and then removed holds no `_id`.
+      for (let i = 0; i < removed.length; i++) assigned.delete(removed[i]);
       if (listening > 0) {
-        for (let i = 0; i < removedKeys.length; i++) deleted.add(removedKeys[i]);
+        for (let i = 0; i < removed.length; i++) deleted.add(removed[i]);
       }
+      return { assigned };
     };
 
     // What another instance over the same database wrote — `{ records: [sid] }`
     // per document, this instance's own left out — through a change stream
-    // on `records`, matched to this path on the server (`fullDocument.p`; a
-    // deletion carries no document, so by the key's prefix) and without the
-    // record's text: one message per document, never per set, and a
-    // follower re-reads what it hears. An update carries its document only
-    // looked up (`updateLookup`: every put is an upsert). The stream's end —
-    // an error, a close — reaches the listener once as `{ error }`, and the
+    // on `records`, matched to this path on the server and without the
+    // record's text: an insert or an update by its document (`fullDocument.p`;
+    // an update carries it only looked up, `updateLookup`: every put is an
+    // upsert), a deletion — whose event names the document's `_id` alone — by
+    // its pre-image (`fullDocumentBeforeChange.p`, the collection made with
+    // `changeStreamPreAndPostImages`). One message per document, never per
+    // set, and a follower re-reads what it hears. The stream's end — an
+    // error, a close — reaches the listener once as `{ error }`, and the
     // subscription is over: the follower subscribes again and reads whole.
     // The `log` collection is not watched: a follower's log is as of its
     // open until the shared log.
     const subscribe = (listener) => {
-      // `["<p>",` — what every key of this path's records begins with.
-      const prefix = `${keyOf([path]).slice(0, -1)},`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const pipeline = [
         {
           $match: {
-            $or: [{ 'fullDocument.p': path }, { operationType: 'delete', 'documentKey._id': { $regex: `^${prefix}` } }],
+            $or: [{ 'fullDocument.p': path }, { operationType: 'delete', 'fullDocumentBeforeChange.p': path }],
           },
         },
-        { $project: { 'fullDocument.t': 0 } },
+        { $project: { 'fullDocument.t': 0, 'fullDocumentBeforeChange.t': 0 } },
       ];
-      const stream = collections.records.watch(pipeline, { fullDocument: 'updateLookup' });
+      const stream = collections.records.watch(pipeline, {
+        fullDocument: 'updateLookup',
+        fullDocumentBeforeChange: 'whenAvailable',
+      });
       let isStopped = false;
       const over = () => {
         if (isStopped) return false;
@@ -744,12 +850,15 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         listener({ p: path, error });
       };
       stream.on('change', (event) => {
-        const parts = partsOf(event.documentKey?._id);
-        if (parts === null || parts[0] !== path || parts.length !== 2) return;
         if (event.operationType === 'delete') {
-          if (deleted.delete(event.documentKey._id)) return;
-        } else if (event.fullDocument?.w === writer) return;
-        listener({ p: path, records: [parts[1]] });
+          const before = event.fullDocumentBeforeChange;
+          if (before?.p !== path || typeof before.sid !== 'string') return;
+          if (deleted.delete(before.sid)) return;
+          return void listener({ p: path, records: [before.sid] });
+        }
+        const doc = event.fullDocument;
+        if (doc?.p !== path || typeof doc.sid !== 'string' || doc.w === writer) return;
+        listener({ p: path, records: [doc.sid] });
       });
       stream.on('error', (error) => ended(error));
       // A stream that ends on its own is the follow lost, said with syncom's code (the core wraps it the same).
@@ -770,15 +879,15 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // A path never leased: the document is made with an expiry on this
         // clock — the one round trip the client's clock is trusted for — and
         // set on the server's at once.
-        await locks.insertOne({ _id: path, owner: mine, gen: 1, expires: new Date(Date.now() + staleAfter) });
-        await locks.updateOne({ _id: path, owner: mine }, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
+        await locks.insertOne({ p: path, owner: mine, gen: 1, expires: new Date(Date.now() + staleAfter) });
+        await locks.updateOne({ p: path, owner: mine }, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
         return { gen: 1 };
       } catch (error) {
         if (!isDuplicate(error)) throw error;
       }
       // Leased before: taken once the server says it lapsed, the generation one up.
       const taken = await locks.findOneAndUpdate(
-        { _id: path, $expr: { $lt: ['$expires', '$$NOW'] } },
+        { p: path, $expr: { $lt: ['$expires', '$$NOW'] } },
         [
           {
             $set: {
@@ -856,7 +965,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         if (!isHolding || isRenewingLease) return;
         isRenewingLease = true;
         try {
-          const result = await locks.updateOne({ _id: path, owner: mine, gen: generation }, [
+          const result = await locks.updateOne({ p: path, owner: mine, gen: generation }, [
             { $set: { expires: { $add: ['$$NOW', staleAfter] } } },
           ]);
           if (result.matchedCount === 0) {
@@ -904,7 +1013,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           arm();
           if (retry !== null) clearTimeout(retry);
           // The document stays, lapsed: the generation counts on from it, so a later holder is a newer one.
-          await locks.updateOne({ _id: path, owner: mine, gen: generation }, { $set: { expires: new Date(0) } });
+          await locks.updateOne({ p: path, owner: mine, gen: generation }, { $set: { expires: new Date(0) } });
         },
       };
     };
@@ -934,10 +1043,11 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         fenced(async (session) => {
           const ops = [];
           if (whole) {
-            ops.push({ deleteMany: { filter: { p: path, ...fence() } } });
+            ops.push({ deleteMany: { filter: fence({ p: path }) } });
             const rows = all();
             for (let i = 0; i < rows.length; i++) {
-              ops.push(put(keyOf([path, rows[i][0]]), { p: path, sid: rows[i][0], row: JSON.stringify(rows[i][1]) }));
+              const sid = rows[i][0];
+              ops.push(put({ p: path, sid }, { p: path, sid, row: JSON.stringify(rows[i][1]) }));
             }
           } else {
             for (const entry of changed) {
@@ -945,8 +1055,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
               const row = entry[1];
               ops.push(
                 row === null
-                  ? deleteOf(keyOf([path, sid]))
-                  : put(keyOf([path, sid]), { p: path, sid, row: JSON.stringify(row) }),
+                  ? deleteOf({ p: path, sid })
+                  : put({ p: path, sid }, { p: path, sid, row: JSON.stringify(row) }),
               );
             }
           }
@@ -987,7 +1097,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         for (let i = 0; i < COLLECTIONS.length; i++) {
           await bulk(collections[COLLECTIONS[i]], [{ deleteMany: { filter: { p: path } } }], session);
         }
-        await locks.deleteOne({ _id: path }, session === undefined ? {} : { session });
+        await locks.deleteOne({ p: path }, session === undefined ? {} : { session });
       }),
     /** Nothing to close: the client is the caller's. */
     close: async () => {},

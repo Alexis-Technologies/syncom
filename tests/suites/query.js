@@ -8,6 +8,7 @@ const { it } = require('node:test');
 const { memory } = require('../../src/memory/memory.js');
 const { createMesh, settle, waitUntil } = require('../utils/mesh.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
+const { bare } = require('../utils/rows.js');
 
 const counting = (fsi) => {
   let reads = 0;
@@ -72,7 +73,7 @@ const runQueryTests = (assert, createStorage) => {
       .limit(10)
       .offset(5)
       .fetch();
-    assert.deepStrictEqual(rows, reference);
+    assert.deepStrictEqual(bare(rows), reference);
     assert.strictEqual(await storage.Project.count({ orgId: 'o1' }), 24);
     assert.strictEqual(await storage.Project.count(), 120);
     assert.strictEqual(await storage.Tag.count({ orgId: 'o1' }), 1);
@@ -83,7 +84,7 @@ const runQueryTests = (assert, createStorage) => {
       .projection(['orgId', 'kind'])
       .fetch();
     assert.strictEqual(covered.length, 8);
-    assert.deepStrictEqual(Object.keys(covered[0]), ['sid', 'orgId', 'kind']);
+    assert.deepStrictEqual(Object.keys(bare(covered[0])), ['sid', 'orgId', 'kind']);
     assert.strictEqual(await storage.Project.select({ orgId: { $in: ['o1', 'o2'] } }).count(), 48);
     assert.strictEqual(fsi.dataReads(), 0, 'answered from the catalog');
     // Not covered: exactly the candidates are read (the cache holds 50).
@@ -284,7 +285,7 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(after[0], before[0], 'a row that stayed: the very object');
     assert.strictEqual(after[2], before[2]);
     assert.notStrictEqual(after[1], before[1], 'the row that changed: a new copy');
-    assert.deepStrictEqual(after[1], { sid: made[1].sid, name: 'changed', n: 1 });
+    assert.deepStrictEqual(bare(after[1]), { sid: made[1].sid, name: 'changed', n: 1 });
     // A write that leaves a projected row as it was: no emit; one that moves a row: the same copies, placed again.
     await storage.Project.update(made[0].sid, { note: 'dropped by the projection' });
     await tick();
@@ -827,10 +828,13 @@ const runQueryTests = (assert, createStorage) => {
       'n11',
     );
     assert.deepStrictEqual(await storage.Project.select().nearest('v', [1, 2, 3], 2), [], 'no vector of that length');
-    assert.deepStrictEqual((await storage.Project.select().projection(['name']).nearest('v', [0, 12], 1))[0].row, {
-      sid: (await storage.Project.select({ name: 'n0' }).one()).sid,
-      name: 'n0',
-    });
+    assert.deepStrictEqual(
+      bare((await storage.Project.select().projection(['name']).nearest('v', [0, 12], 1))[0].row),
+      {
+        sid: (await storage.Project.select({ name: 'n0' }).one()).sid,
+        name: 'n0',
+      },
+    );
     await assert.rejects(storage.Project.select().nearest('v', [1, 'x'], 1), INVALID_ARGUMENT);
     await assert.rejects(storage.Project.select().nearest('v', [1], 1, { distance: 'nope' }), INVALID_ARGUMENT);
     await assert.rejects(storage.Project.select().nearest('v', [1], -1), INVALID_ARGUMENT);
@@ -869,7 +873,7 @@ const runQueryTests = (assert, createStorage) => {
     });
     fsi.reset();
     const rows = await cursor.fetch();
-    assert.deepStrictEqual(rows, reference.slice(3, 7));
+    assert.deepStrictEqual(bare(rows), reference.slice(3, 7));
     assert.strictEqual(fsi.dataReads(), 7, 'offset + limit records, not the board');
     // Backwards, a bounded range, a three-field key.
     const back = storage.Task.select({ boardId: 'b1', rank: { $gt: 10, $lte: 40 } })
@@ -877,7 +881,7 @@ const runQueryTests = (assert, createStorage) => {
       .limit(2);
     assert.strictEqual(back.explain().desc, true);
     assert.deepStrictEqual(
-      await back.fetch(),
+      bare(await back.fetch()),
       [...reference]
         .filter((row) => row.rank > 10 && row.rank <= 40)
         .sort(byRank)
@@ -962,7 +966,7 @@ const runQueryTests = (assert, createStorage) => {
     fsi.reset();
     const walked = [];
     for await (const row of storage.Task.select({ boardId: 'b' }).order('rank').stream({ batch: 7 })) walked.push(row);
-    assert.deepStrictEqual(walked, all.slice().sort(byRank));
+    assert.deepStrictEqual(bare(walked), all.slice().sort(byRank));
     // Each row read once over the stream (two of them from the cache, which holds two): never once a page.
     const once = (reads, n) => reads <= n && reads >= n - 2;
     assert.ok(once(fsi.dataReads(), 60), `each row read once over the stream (${fsi.dataReads()})`);
@@ -971,13 +975,13 @@ const runQueryTests = (assert, createStorage) => {
     const back = [];
     for await (const row of storage.Task.select({ boardId: 'b' }).desc('rank').stream({ batch: 4 })) back.push(row);
     const descending = all.slice().sort((a, b) => b.rank - a.rank || (a.sid < b.sid ? -1 : 1));
-    assert.deepStrictEqual(back, descending);
+    assert.deepStrictEqual(bare(back), descending);
     assert.ok(once(fsi.dataReads(), 60), `backwards too (${fsi.dataReads()})`);
     // One page after an edge: `limit` records read, not the rows before the edge.
     const first = await storage.Task.select({ boardId: 'b' }).order('rank').limit(5).page();
     fsi.reset();
     const second = await storage.Task.select({ boardId: 'b' }).order('rank').limit(5).after(first.next).page();
-    assert.deepStrictEqual(second.rows, all.slice().sort(byRank).slice(5, 10));
+    assert.deepStrictEqual(bare(second.rows), all.slice().sort(byRank).slice(5, 10));
     assert.ok(once(fsi.dataReads(), 5), `the page's rows, not the rows before the edge (${fsi.dataReads()})`);
     // Unordered: by sid, sought the same way over the index's sids.
     const byId = all.map((row) => row.sid).sort();
@@ -1091,7 +1095,7 @@ const runQueryTests = (assert, createStorage) => {
       if (a.done !== b.done) return a.done ? 1 : -1;
       return a.sid < b.sid ? -1 : 1;
     };
-    assert.deepStrictEqual(await cursor.fetch(), all.slice().sort(byDone));
+    assert.deepStrictEqual(bare(await cursor.fetch()), all.slice().sort(byDone));
     // With the next key in the order too, the index serves the sort whole.
     const full = storage.Task.select({ boardId: 'b' }).order('done').order('rank');
     assert.strictEqual(full.explain().sortedByIndex, true);
@@ -1099,7 +1103,7 @@ const runQueryTests = (assert, createStorage) => {
       if (a.done !== b.done) return a.done ? 1 : -1;
       return a.rank - b.rank || (a.sid < b.sid ? -1 : 1);
     };
-    assert.deepStrictEqual(await full.fetch(), all.slice().sort(byBoth));
+    assert.deepStrictEqual(bare(await full.fetch()), all.slice().sort(byBoth));
   });
 
   it('should let the planner pick the index by estimated rows and narrow the rest through the postings, explain() saying the estimate', async (t2) => {
@@ -1163,12 +1167,12 @@ const runQueryTests = (assert, createStorage) => {
     assert.strictEqual(made.estimate, wanted.length);
     // Unordered: by sid; ordered by the `$in` field: the index's, value by value, a window read as far as it.
     assert.deepStrictEqual(
-      await cursor.fetch(),
+      bare(await cursor.fetch()),
       wanted.slice().sort((a, b) => (a.sid < b.sid ? -1 : 1)),
     );
     const ordered = cursor.order('rank');
     assert.strictEqual(ordered.explain().sortedByIndex, true);
-    assert.deepStrictEqual(await ordered.fetch(), wanted.slice().sort(byRank));
+    assert.deepStrictEqual(bare(await ordered.fetch()), wanted.slice().sort(byRank));
     fsi.reset();
     const two = await cursor.desc('rank').limit(2).fetch();
     assert.deepStrictEqual(
@@ -1184,7 +1188,7 @@ const runQueryTests = (assert, createStorage) => {
       page = await ordered.limit(2).after(page.next).page();
     }
     seen.push(...page.rows);
-    assert.deepStrictEqual(seen, wanted.slice().sort(byRank));
+    assert.deepStrictEqual(bare(seen), wanted.slice().sort(byRank));
     // The count is the index's: no record read.
     fsi.reset();
     assert.strictEqual(await cursor.count(), wanted.length);
@@ -1215,12 +1219,12 @@ const runQueryTests = (assert, createStorage) => {
       (await limited.fetch()).map((row) => row.n),
       [4, 3],
     );
-    assert.deepStrictEqual(await projected.fetch(), [
+    assert.deepStrictEqual(bare(await projected.fetch()), [
       { sid: (await limited.fetch())[0].sid, n: 4 },
       { sid: (await limited.fetch())[1].sid, n: 3 },
     ]);
     assert.deepStrictEqual(
-      (await limited.fetch()).map((row) => Object.keys(row).length),
+      bare(await limited.fetch()).map((row) => Object.keys(row).length),
       [6, 6],
       'no projection on the one before',
     );

@@ -4,9 +4,10 @@
 // contract `createDatabase({ sync: { sharedLog } })` takes — `append`, `read`,
 // `parseId`, the shape of wrpc's `BrokerLog` — over two collections of the
 // driver's database, for the hubs of a mesh that share a MongoDB and no
-// broker. An entry is a document `{ _id: [topic, n], topic, n, v, h, at }`, its
-// id `<epoch>.<n>`: the topic's head document (`{ _id: topic, epoch, next,
-// first }`) hands out `n` with one `findOneAndUpdate` — the one round trip two
+// broker. An entry is a document `{ topic, n, v, h, at }` — unique by
+// `{ topic, n }`, its `_id` MongoDB's ObjectId — its id `<epoch>.<n>`: the
+// topic's head document (`{ topic, epoch, next, first }`, unique by `topic`)
+// hands out `n` with one `findOneAndUpdate` — the one round trip two
 // appenders agree through — and the entry is inserted after, so a reader that
 // finds `n + 1` before `n` waits for `n` (`gapTimeout`, 2 s: an appender's
 // insert is one round trip behind its number), reads it once more, and then
@@ -82,8 +83,6 @@ const sleep = (ms, signal) =>
     signal?.addEventListener?.('abort', done, { once: true });
   });
 
-const keyOf = (topic, entryNumber) => JSON.stringify([topic, entryNumber]);
-
 const requireTopic = (topic, where) => {
   if (typeof topic !== 'string' || topic.length === 0) {
     throw new ArgumentError(`${where}: topic must be a non-empty string`);
@@ -142,8 +141,15 @@ const mongoSharedLog = ({
   const entries = database.collection(collection);
   const heads = database.collection(`${collection}_heads`);
   let indexed = null;
+  // The keys, unique: an entry's `{ topic, n }`, a head's `topic` — `_id` is MongoDB's.
   const ensure = () => {
-    indexed ??= entries.createIndex({ topic: 1, n: 1 }).then(() => undefined);
+    indexed ??= (async () => {
+      await entries.createIndex({ topic: 1, n: 1 }, { unique: true });
+      await heads.createIndex({ topic: 1 }, { unique: true });
+    })().catch((error) => {
+      indexed = null;
+      throw error;
+    });
     return indexed;
   };
   const appends = new Map();
@@ -155,7 +161,7 @@ const mongoSharedLog = ({
   // The head of a topic, its `next` taken one up: the number of this append and the topic's epoch.
   const number = async (topic) => {
     const taken = await heads.findOneAndUpdate(
-      { _id: topic },
+      { topic },
       [
         {
           $set: {
@@ -173,15 +179,15 @@ const mongoSharedLog = ({
 
   const trimTo = async (topic, floor) => {
     await entries.deleteMany({ topic, n: { $lt: floor } });
-    await heads.updateOne({ _id: topic }, { $max: { first: floor } });
+    await heads.updateOne({ topic }, { $max: { first: floor } });
   };
 
   // A number whose entry failed or moved: a tombstone, so a reader passes it without a word (best effort).
   const tombstone = async (topic, entryNumber) => {
     try {
       await entries.replaceOne(
-        { _id: keyOf(topic, entryNumber) },
-        { _id: keyOf(topic, entryNumber), topic, n: entryNumber, v: null, hole: true, at: new Date() },
+        { topic, n: entryNumber },
+        { topic, n: entryNumber, v: null, hole: true, at: new Date() },
         { upsert: true },
       );
     } catch (error) {
@@ -202,7 +208,6 @@ const mongoSharedLog = ({
       const { n: entryNumber } = numbered;
       try {
         await entries.insertOne({
-          _id: keyOf(topic, entryNumber),
           topic,
           n: entryNumber,
           v: text,
@@ -333,7 +338,7 @@ const mongoSharedLog = ({
           continue;
         }
         // The head once per page: another epoch, or a trim past the reader, is 410.
-        const current = await heads.findOne({ _id: topic }, { projection: { _id: 0, epoch: 1, first: 1 } });
+        const current = await heads.findOne({ topic }, { projection: { _id: 0, epoch: 1, first: 1 } });
         if (current === null) throw coded('Event id belongs to another log', 410);
         if (epoch === null) epoch = current.epoch;
         else if (current.epoch !== epoch) throw coded('Event id belongs to another log', 410);
@@ -345,7 +350,7 @@ const mongoSharedLog = ({
             // A number handed out whose entry is not here yet, or never will be: waited for, read once more.
             if (waitedSince === 0) waitedSince = Date.now();
             if (Date.now() - waitedSince < gapTimeout) break;
-            const late = await entries.findOne({ _id: keyOf(topic, position) }, { projection: { _id: 0 } });
+            const late = await entries.findOne({ topic, n: position }, { projection: { _id: 0 } });
             waitedSince = 0;
             if (late === null) {
               // A crashed appender's number: told, never passed in silence.
@@ -373,7 +378,7 @@ const mongoSharedLog = ({
     const iterate = async function* () {
       if (isClosed) throw coded('The shared log is closed', 503);
       await ensure();
-      const head = await heads.findOne({ _id: topic });
+      const head = await heads.findOne({ topic }, { projection: { _id: 0 } });
       // A topic never appended to has no epoch yet: the first head seen is its.
       const epoch = head?.epoch ?? null;
       let position = 0;
@@ -403,7 +408,7 @@ const mongoSharedLog = ({
     if (!Number.isInteger(keep) || keep < 0) {
       throw new ArgumentError('mongoSharedLog.trim: keep must be a non-negative integer');
     }
-    const head = await heads.findOne({ _id: topic });
+    const head = await heads.findOne({ topic }, { projection: { _id: 0 } });
     if (head === null) return;
     const floor = head.next - keep;
     if (floor > head.first) await trimTo(topic, floor);
@@ -414,7 +419,7 @@ const mongoSharedLog = ({
     requireTopic(topic, 'mongoSharedLog.trimBefore');
     const parsed = parseId(id);
     if (parsed === null) throw new ArgumentError('mongoSharedLog.trimBefore: id must be an event id');
-    const head = await heads.findOne({ _id: topic });
+    const head = await heads.findOne({ topic }, { projection: { _id: 0 } });
     if (head === null) return;
     const dot = parsed.lastIndexOf('.');
     if (parsed.slice(0, dot) !== head.epoch) return;
@@ -432,7 +437,7 @@ const mongoSharedLog = ({
     /** The topic's head: its epoch, the next number and the oldest kept, or null for a topic never appended to. */
     async head(topic) {
       requireTopic(topic, 'mongoSharedLog.head');
-      const doc = await heads.findOne({ _id: topic });
+      const doc = await heads.findOne({ topic }, { projection: { _id: 0 } });
       return doc === null ? null : { epoch: doc.epoch, next: doc.next, first: doc.first };
     },
     /** Stops every tail; a read after it fails with 503. The client is the caller's. */

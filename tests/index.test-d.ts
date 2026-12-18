@@ -302,6 +302,7 @@ expectType<boolean>(storage.hasRecord('id'));
 expectAssignable<syncom.SyncomCollectionConstructor>(syncom.Database.Collection);
 declare const record: SyncomDocument;
 expectType<string>(record.sid);
+expectType<syncom.LocalId | undefined>(record._id);
 expectType<Promise<RecordData | null>>(record.data());
 expectType<Partial<RecordData>>(record.delta());
 record.on('update', (data, delta) => {
@@ -727,6 +728,7 @@ expectType<number>(storage.stats().cache.pinned);
 expectType<number>(storage.stats().collections);
 expectType<string>(storage.stats().name);
 expectType<string>(storage.name);
+expectType<syncom.LocalId | undefined>(storage.localIdOf('t1'));
 expectType<Promise<syncom.Database>>(syncom.createDatabase({ name: 'board', closeDuplicates: true }));
 expectType<number>(storage.stats().tombstones);
 expectType<{ cache: { entries: number; rows: number }; live: number } | null>(storage.stats().query);
@@ -1021,6 +1023,7 @@ syncom
     expectError(typed.Post.select({ title: 5 }));
     typed.Post.select().filter((row) => {
       expectType<string>(row.sid);
+      expectType<syncom.LocalId | undefined>(row._id);
       expectType<number>(row.likes);
       return true;
     });
@@ -1216,7 +1219,9 @@ storage.document<Post>('id').then((record) => {
   expectType<boolean>(engine.capabilities.atomicBatch);
   const db: syncom.EngineDb = await engine.open('app');
   expectType<Promise<string | null>>(db.kv.get('', 'node.json'));
-  expectType<Promise<syncom.StoredRecord | null>>(db.records.get('id'));
+  expectType<Promise<syncom.StoredRecordRead | null>>(db.records.get('id'));
+  expectType<Promise<syncom.EngineWriteResult>>(db.write({}));
+  expectType<boolean>(engine.capabilities.localId);
   expectType<Promise<string[]>>(db.records.sids({ after: 'a', limit: 10 }));
   expectError(db.records.ids({ after: 'a', limit: 10 }));
   expectAssignable<syncom.EngineWriteSet>({ records: [{ sid: 'a', text: '{}' }], kv: { put: [['', 'k', 'v']] } });

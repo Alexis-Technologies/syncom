@@ -73,7 +73,12 @@ export interface EngineCapabilities {
   readonly blobs: boolean;
   /** The log's medium appends a line to a journal (a file per group otherwise). */
   readonly append: boolean;
+  /** Every record has an `_id` of the medium's own (MongoDB's ObjectId as hex, a rowid or a counter): never replicated. */
+  readonly localId: boolean;
 }
+
+/** A record's storage id (`_id`): MongoDB's ObjectId as 24 hex, another engine's positive integer; local, never replicated. */
+export type LocalId = string | number;
 
 /** A record as an engine stores it: what the record file holds. */
 export interface StoredRecord {
@@ -83,11 +88,23 @@ export interface StoredRecord {
   timestamp: number;
   block: string | null;
   gen?: number;
+  /** A tombstone's collection: its data is empty. */
+  type?: string;
+}
+
+/** A stored record as a read answers it: with the medium's own id of the record, where `capabilities.localId`. */
+export type StoredRecordRead = StoredRecord & { _id?: LocalId };
+
+/** What `write()` answers: the `_id` of every record the set made, by sid (an empty Map where it made none). */
+export interface EngineWriteResult {
+  assigned: Map<string, LocalId>;
 }
 
 /** One record of a write set: its stored form (or its text as given), the pieces it makes and drops. */
 export interface EngineWriteRecord {
   sid: string;
+  /** The record's `_id` as the core knows it: what an engine that does not keep it at hand keeps it by. */
+  _id?: LocalId;
   stored?: StoredRecord;
   text?: string;
   pieces?: { put?: ReadonlyArray<readonly [name: string, text: string]>; remove?: readonly string[] };
@@ -315,11 +332,11 @@ export interface EngineDb {
   };
   readonly records: {
     /** The stored record, or null; one that does not parse rejects with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`). */
-    get(sid: string): Promise<StoredRecord | null>;
+    get(sid: string): Promise<StoredRecordRead | null>;
     /** The record's text as the medium holds it, or null. */
     raw(sid: string): Promise<string | null>;
     has(sid: string): Promise<boolean>;
-    getMany(sids: readonly string[]): Promise<Map<string, StoredRecord>>;
+    getMany(sids: readonly string[]): Promise<Map<string, StoredRecordRead>>;
     /** Every record sid the medium holds — tombstones included — in sid order, after `after`, at most `limit`. */
     sids(options?: { after?: string | null; limit?: number }): Promise<string[]>;
   };
@@ -343,7 +360,8 @@ export interface EngineDb {
   readonly blobs?: Blobs;
   /** The op log's medium — what `OpLog` writes its groups, segments and index through; its shape is the store's (src/files/journal.js). */
   readonly log: object;
-  write(batch: EngineWriteSet): Promise<void>;
+  /** Lands the set; answers the `_id`s of the records it made (`assigned`: by sid; empty where it made none). */
+  write(batch: EngineWriteSet): Promise<EngineWriteResult>;
   /** Optional: the room, in bytes — what the medium can say (`db.quota()` asks it). */
   estimate?(): Promise<{ usage: number | null; quota: number | null }>;
   close(): Promise<void>;
@@ -2843,6 +2861,8 @@ export interface Database {
   readonly path: string;
   /** What the database is called: the name given, the one it was first opened with, else its path. */
   readonly name: string;
+  /** The record's `_id` — its storage's own id, never replicated — or undefined (no such engine, or not landed yet). */
+  localIdOf(sid: string): LocalId | undefined;
   readonly log: OpLog;
   readonly vector: VersionVector;
   /** Whether every write is refused: opened with `readOnly: true` (a follower), or a writer whose lease was lost. */
@@ -3173,7 +3193,7 @@ export type MangoQuery<R = RecordData> = {
 };
 
 /** A row a cursor yields: the record as it reads, under its `sid`. */
-export type QueryRow<R = RecordData> = R & { sid: string };
+export type QueryRow<R = RecordData> = R & { sid: string; _id?: LocalId };
 
 /**
  * The cursor of `collection.select(query)`: immutable — every builder hands back a new cursor and
@@ -3319,6 +3339,8 @@ export interface Reference {
  */
 export interface SyncomDocumentApi<R = RecordData> {
   readonly sid: string;
+  /** The record's storage id (`db.localIdOf(sid)`): undefined where the engine keeps none. */
+  readonly _id: LocalId | undefined;
   on<E extends keyof RecordEvents>(event: E, listener: RecordEvents[E]): void;
   once<E extends keyof RecordEvents>(event: E, listener: RecordEvents[E]): void;
   off<E extends keyof RecordEvents>(event: E, listener?: RecordEvents[E]): void;

@@ -251,6 +251,26 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
+  its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
+  in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),
+  so do `doc._id` and `db.localIdOf(sid)`; it is queryable and sortable (`select({ _id })`, `{ _id: { $in } }`,
+  `order('_id')`, `index: ['_id']`), answered from the catalog (its row's eighth cell). `get()` leaves it out — what
+  feeds a connector or an attachment never carries it — and it is read-only: a whole record written leaves an `_id`
+  key out, a field write, an operator or an unset naming it is an `ArgumentError`. The engine contract answers it on
+  every read and `write()` resolves `{ assigned }` for the records a set made (`capabilities.localId`). SQLite's
+  `records` table keys by `id INTEGER PRIMARY KEY AUTOINCREMENT` (a record made again never gets an id back), the files
+  engine reserves its counter ahead in `^ids.json`, IndexedDB counts in its meta store, and `atRest()` stores a record
+  as `{ sealed }` so the inner engine keeps its own `_id` in the clear. Budgets raised by measure: the main entry 89.65
+  (89.624 KB, 1563 B of it), `/all` 217.25 (1852 B), `/query` 18.65 (504 B), `/idb` 8.25 (326 B), `/encryption` 16.05
+  (204 B), `/versions` 45.45 (197 B), `/testing` 10.5 (182 B), `/engines` 14.75 (180 B), `/memory` 6.4 (177 B), `/dump`
+  13.05 (105 B), `/local` 3.25 and `/connector` 11.25 (3 B each).
+- **MongoDB's `_id` is MongoDB's.** Every collection's documents keep the ObjectId the driver gives them; syncom's
+  key is a unique compound index over the flat fields (`{ p, sid }`, `{ p, ns, key }`, `{ p, seq }`…, the lease
+  `{ p }`, the shared log's `{ topic, n }`), its fence the same E11000 on that index. A follower hears a deletion by
+  its pre-image (`changeStreamPreAndPostImages` on `records`), so change streams need MongoDB 6.0 or later — an older
+  server is an `ArgumentError` at the first open unless `changes: false`.
+
 - **A database has a name.** `createDatabase({ name })` was an alias of `path`; it is now what the database is called
   — its path where it is given none, and the path its name where that is absent. Every log record carries it as
   `db`, every span and metric as `syncom.db`, the `lease` event and the shared facade's events as `name`, the messages

@@ -10,6 +10,7 @@ const { createMesh, settle } = require('../utils/mesh.js');
 const { branch, merge, branchInfo, drop } = require('../../src/branch/branch.js');
 const { prng } = require('../utils/mesh.js');
 const { INVALID_ARGUMENT } = require('../utils/errors.js');
+const { bare } = require('../utils/rows.js');
 
 const dump = async (storage) => {
   const out = {};
@@ -36,7 +37,10 @@ const runBranchTests = (assert, createStorage, branchPath) => {
     assert.notStrictEqual(child.nodeId, parent.nodeId, 'a new identity');
     assert.deepStrictEqual(await dump(child), await dump(parent), 'the same records');
     assert.strictEqual(await child.get(gone), null);
-    assert.deepStrictEqual(await child.Post.select({ n: 1 }).fetch(), await parent.Post.select({ n: 1 }).fetch());
+    assert.deepStrictEqual(
+      bare(await child.Post.select({ n: 1 }).fetch()),
+      bare(await parent.Post.select({ n: 1 }).fetch()),
+    );
     const info = await branchInfo(child);
     assert.strictEqual(info.parent, parent.nodeId);
     assert.deepStrictEqual(info.forkedAt.vector, parent.vector);

@@ -36,6 +36,20 @@ The rows `fetch()` and `one()` return are copies of the records as they read, wi
 you can change them freely. A cursor reads the records directly and does not run the `beforeRead` and
 `afterRead` [hooks](./hooks); `get()` does.
 
+## Find a record by its storage id
+
+Every row also carries `_id`: the id this storage gave the record's document, MongoDB's ObjectId (as its hex
+string) or a number another engine counts. It is the medium's alone. Another node holds the same `sid` under an
+`_id` of its own, so keep `sid` for anything that crosses nodes, and use `_id` where you mean "this storage's
+document": the order a server made them in, a link to a MongoDB tool. Query and sort by it as by a field:
+
+<<< @/examples/query-local-id.mjs#local-id
+
+`_id` is read-only. `get()` leaves it out, a whole record written back from a row drops it, and an update that names
+it is an `ArgumentError`. `db.localIdOf(sid)` and `doc._id` read it. A record has none until its write lands (at
+once with `defer: 0`, within a frame otherwise), and a row read or watched before that keeps none until the record
+changes: ask `localIdOf()` where it matters.
+
 ## Sort, limit and skip
 
 `order(field)` sorts ascending and `desc(field)` descending; several calls add tie-breakers in the order you

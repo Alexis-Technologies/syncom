@@ -28,8 +28,9 @@ src/store/store.js        the @alexify/syncom/store subpath — toStore/fromEven
 src/inspect/inspect.js    the @alexify/syncom/inspect subpath — a record's anatomy (through the [SOURCE] seam's raw `entry`) and anonymize (64 bits of SHA-256 under the salt); requires compose, shape, symbols, crypto/sha256.js and argument-errors.js only
 src/backend.js            the fsi contract (isFsi/checkFsi; sync, create and append optional), withSync — requires argument-errors.js only
 src/engine.js             the engine contract (isEngine/checkEngine/checkEngineDb, capabilitiesOf, kvNamespace/fsiNamespace) — requires argument-errors.js only
+src/local-id.js           isCountedId, isLocalId, withoutLocalId — a record's `_id` as a medium names it (a positive integer, or an ObjectId's 24 hex digits): the engines' and the write set's, apart from engine.js, which every block bundles — no requires
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
-src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted — requires engine.js and argument-errors.js only
+src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted, a row's `_id` a local id — requires engine.js, local-id.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
 src/readonly.js           readOnlyDb — an engine's database that refuses every write: what `createDatabase({ readOnly })` opens over;
                           leasedDb — one whose every write asks the lock key's lease first; one shape, gatedDb — no requires
@@ -559,12 +560,14 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   `check()` before every write; past two thirds of `ttl` a plain beat is the two-writers bug, so the lease takes its lock
   again under `lock.json.takeover` (writes wait), and is lost (`#lostLease`) only where the lock or the guard is another
   opener's. `close()` halts the beats before a sweep.
-- **A database is called by its name, and held in its process.** `#loadName` reads the root's `name.json` BEFORE the
-  api plugins set up (a span's `syncom.db`, every log record's `db` through `withFields`), refuses another name
-  (`ALX_ERR_NAME_MISMATCH`), and a writer of a database without one writes it after the identity loads. Coordination
-  is never by name — the lock, its Web Lock, the election stay by `path`. `#checkDuplicate` meets a second writer of
-  this process (src/registry.js, by medium and path) before its engine opens: refused under `'fail'`, waited for under
-  `'wait'`, closed first under `closeDuplicates`; a test modelling another process opens through an engine of its own.
+- **A database is called by its name, and held in its process.** `#loadName` reads the root's `name.json` BEFORE
+  the api plugins set up (`syncom.db`, a log record's `db`), refuses another (`ALX_ERR_NAME_MISMATCH`); coordination
+  stays by `path`. `#checkDuplicate` (src/registry.js) meets a second writer of this process before its engine opens:
+  refused under `'fail'`, waited for under `'wait'`, closed under `closeDuplicates`.
+- **`_id` is the medium's, local and read-only.** Engines answer it on a read and `write()`'s `{ assigned }`
+  (src/engine.js); `EntryStore.localIdOf` (entry, cache, catalog row) feeds a write row and the row; the cursor lays it
+  after `sid`, the catalog answers `{ _id }`/`$in` by `sidOf`. `localIdRule` (src/commit.js) keeps it out of data;
+  `get()` leaves it out (connectors and attachments read it).
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,
   `pieces`, `copies`, `log`, `write(batch)`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
   the lock — a key of the root namespace, or the engine's own lease where `capabilities.lock` is `'native'` (lost, the

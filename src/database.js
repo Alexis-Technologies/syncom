@@ -1709,6 +1709,14 @@ class Database extends Emitter {
     return this.#name;
   }
 
+  /**
+   * The record's `_id`: its storage's own id (src/engine.js) — MongoDB's ObjectId as hex, another engine's integer —
+   * never replicated; undefined where the engine keeps none or the record has not landed yet.
+   */
+  localIdOf(sid) {
+    return this.#entries.localIdOf(sid);
+  }
+
   get log() {
     return this.#log;
   }

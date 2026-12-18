@@ -403,18 +403,18 @@ whole or nothing.
 | Store | IndexedDB (`idbEngine`) | SQLite (`sqliteEngine`) | MongoDB (`mongoEngine`) |
 | --- | --- | --- | --- |
 | `kv` | `[p, ns, key]` → `{ value }` | `kv (p, ns, key, value)` | `kv { _id: JSON [p, ns, key], p, ns, key, v }` |
-| `records` | `[p, sid]` → `{ stored }` (or `{ text }`) | `records (p, sid, text)` | `records { _id: JSON [p, sid], p, sid, t, w }` |
+| `records` | `[p, sid]` → `{ id, stored }` (or `{ id, text }`), `id` its `_id` | `records (id, p, sid, text)`, `id` the rowid (`AUTOINCREMENT`), `(p, sid)` unique | `records { _id: JSON [p, sid], p, sid, t, w }` |
 | `pieces` | `[p, sid, name]` → `{ text }` | `pieces (p, sid, name, text)` | `pieces { _id: JSON [p, sid, name], p, sid, name, t }` |
 | `copies` | `[p, tag, sid]` → `{ text }` | `copies (p, tag, sid, text)` | `copies { _id: JSON [p, tag, sid], p, tag, sid, t }` |
 | `log` | `[p, seq]` → `{ entry, first }` | `log (p, seq, first, entry)` | `log { _id: JSON [p, seq], p, seq, first, last, e, w }` |
-| `meta` | `[p, key]` → `{ value }` (`index`, `segments`, `catalog`) | `meta (p, key, value)` (`index`, `segments`) | `meta { _id: JSON [p, key], p, key, v }` (`index`, `segments`); `locks { _id: p, owner, expires }` |
+| `meta` | `[p, key]` → `{ value }` (`index`, `segments`, `catalog`, `ids`) | `meta (p, key, value)` (`index`, `segments`) | `meta { _id: JSON [p, key], p, key, v }` (`index`, `segments`); `locks { _id: p, owner, expires }` |
 
 `first` is the first seq of the entry's group — what a reopen rebuilds the open groups from; `last` (MongoDB) the
 group's last, so a reopen tells a group short of its documents (never acknowledged) from a whole one — every group's
 bulk write wipes the documents at or past its first seq first; `w` the writer's token
 (MongoDB), what tells a change stream another instance's writes from this one's. Under `atRest(engine)` every value
-above is `enc1:` ciphertext bound to its place (`data/<sid>.json`, `log/<seq>`, `log/index.json`…), the keys and the
-index's `floor` in the clear. These layouts are unpublished and free to change until the first release.
+above is `enc1:` ciphertext bound to its place (`data/<sid>.json`, `log/<seq>`, `log/index.json`…), a record held as
+`{ sealed }`, the keys, a record's `_id` and the index's `floor` in the clear. These layouts are unpublished and free to change until the first release.
 
 ## The record file
 
@@ -431,8 +431,13 @@ milliseconds of it, 16 by default):
                    "items":{"k":"l","ts":1792951855664,"runs":{"1792951855662:VTwt7hZ…":["^",[1,[2]]],"1792951855664:VTwt7hZ…":[">1792951855662:1:VTwt7hZ…",[[9]],"1792951855662:0:VTwt7hZ…"]},"pos":{"1792951855662:0:VTwt7hZ…":[1792951855664,"VTwt7hZ…","1792951855664:VTwt7hZ…"]},"vals":{"1792951855662:0:VTwt7hZ…":[1792951855663,"VTwt7hZ…",9]}},
                    "outline":{"k":"tree","ts":1792951855666,"moves":{"n1":[[1792951855666,"VTwt7hZ…",null,"V"]]}}},
          "gone":{"note":[1792951855657,"VTwt7hZ…"]},"v":1,"vs":[1792951855653,"VTwt7hZ…"]},
- "encrypted":false,"timestamp":1792951855665,"block":"16219399…"}
+ "encrypted":false,"timestamp":1792951855665,"block":"16219399…","_id":7}
 ```
+
+`_id` is this medium's own name of the record — a counter of the database, its last member, never replicated:
+another node holds the same sid under another `_id`, and a copy to another engine names it anew. It is taken out of
+the text a tag's copy keeps and `records.raw()` answers. The counter is `^ids.json` beside the root's keys,
+`{"to":n}`, every `_id` a record file carries at most `n` (written ahead of them, a block of 256 at a time).
 
 `data` is the record as the op model reads it — a counter as its sum, a
 set as its sorted elements, a text as its string, a list as its array, a
@@ -499,8 +504,9 @@ the kind plugins it was opened with), `keys/sign-public.pem` and
 `keys/sign-private.pem` (the Ed25519 pair the id is), `keys/public.pem` and
 `keys/private.pem` (the RSA pair that seals an encrypted record),
 `schema.json`, `name.json` (`{ name }`), `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
-stamp, rows }` — derived, rebuilt when stale; a row is `[sid, type, v, encrypted, fields, gone, seventh]`, cut after
-its last cell that says something: the seventh a live record's search text, or the stamp of a tombstone's delete —
+stamp, rows }` — derived, rebuilt when stale; a row is `[sid, type, v, encrypted, fields, gone, seventh, _id]`, cut
+after its last cell that says something: the seventh a live record's search text, or the stamp of a tombstone's
+delete, the eighth the record's storage `_id` —
 a folded tombstone lives whole in the `tombstones` kv namespace, see [cleanup](../guide/cleanup)), `proofs/<xx>.json`
 `{ format: 1, proofs: { "<stream>": [header, sig] } }` (what proves a stream whose ops the log let go of, or that was
 taken on a peer's [word](#snapshot), in shards by the last two digits of the CRC-32 of the stream's key), `local/` (the

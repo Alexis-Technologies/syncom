@@ -29,8 +29,9 @@ const FILE = 'catalog.json';
 const ALL = Symbol('syncom.catalog.all');
 // The sealed listing of a collection without sealed records: one frozen array, read by every cursor over it.
 const EMPTY = Object.freeze([]);
-// The file's format. A row is `[sid, type, v, encrypted, fields, gone, seventh]`, cut after its last cell that says
-// something: the seventh a live record's search text, or the stamp of a tombstone's delete (`deleted`) — a
+// The file's format. A row is `[sid, type, v, encrypted, fields, gone, seventh, _id]`, cut after its last cell that
+// says something: the seventh a live record's search text, or the stamp of a tombstone's delete (`deleted`), the
+// eighth the record's `_id` — its storage's own id, never replicated (src/engine.js) — a
 // tombstone's row keeps its collection (`type`) too; a folded tombstone lives in the `tombstones` kv namespace,
 // whole, and its row is any tombstone's. Nothing is published: the format is 1 whatever changed before the first
 // release, and a file of any other is not read.
@@ -105,6 +106,9 @@ const sameStamp = (a, b) => (a === undefined ? b === undefined : b !== undefined
 
 const sameRow = (a, b) => {
   if (a.type !== b.type || a.v !== b.v || a.encrypted !== b.encrypted || a.gone !== b.gone || a.text !== b.text) {
+    return false;
+  }
+  if (a._id !== b._id) {
     return false;
   }
   if (!sameStamp(a.deleted, b.deleted)) return false;
@@ -268,6 +272,8 @@ class Catalog {
   #defs = new Map();
   #indexKey;
   #rows = new Map();
+  // The sid of every row by its storage's `_id` (src/engine.js): what `{ _id }` in a query is answered by.
+  #byLocalId = new Map();
   #byType = new Map();
   #eq = new Map();
   #unique = new Map();
@@ -641,6 +647,7 @@ class Catalog {
     const row = this.#rows.get(sid);
     if (!row) return;
     this.#rows.delete(sid);
+    if (row._id !== undefined && this.#byLocalId.get(row._id) === sid) this.#byLocalId.delete(row._id);
     this.#sorted = null;
     if (row.gone) return;
     this.#sortedSids.delete(row.type);
@@ -689,6 +696,7 @@ class Catalog {
 
   #insert(sid, row) {
     this.#rows.set(sid, row);
+    if (row._id !== undefined) this.#byLocalId.set(row._id, sid);
     this.#sorted = null;
     if (row.gone) return;
     this.#sortedSids.delete(row.type);
@@ -743,6 +751,10 @@ class Catalog {
     let row = null;
     if (view !== null) {
       row = { type, v: view.v ?? null, encrypted: view.encrypted === true, fields: {} };
+      // The storage's own id of the record, where the engine says one (src/engine.js `localId`); kept by a put that
+      // does not know it — a record written before it landed, a tombstone — from the row before.
+      const localId = view._id ?? was?._id;
+      if (localId !== undefined) row._id = localId;
       if (isGone) {
         row.gone = true;
         if (Array.isArray(view.deleted)) row.deleted = view.deleted;
@@ -750,7 +762,8 @@ class Catalog {
       const def = type === null || isGone ? undefined : this.#defs.get(type);
       if (def && !row.encrypted) {
         for (const field of def.fields) {
-          const value = valueOf(view.data, field);
+          // `_id` is the row's, never the data's: an index over it (`index: ['_id']`) keys the storage's id.
+          const value = field === '_id' ? row._id : valueOf(view.data, field);
           if (value !== undefined) row.fields[field] = value;
         }
         if (def.search.length > 0) {
@@ -791,6 +804,10 @@ class Catalog {
   // it changed. Nothing else is touched.
   #update(sid, was, row, def) {
     this.#rows.set(sid, row);
+    if (was._id !== row._id) {
+      if (was._id !== undefined && this.#byLocalId.get(was._id) === sid) this.#byLocalId.delete(was._id);
+      if (row._id !== undefined) this.#byLocalId.set(row._id, sid);
+    }
     const changed = new Set();
     for (const field of Object.keys(was.fields)) {
       if (!isSameValue(was.fields[field], row.fields[field])) changed.add(field);
@@ -884,6 +901,37 @@ class Catalog {
   }
 
   /**
+   * Gives the row of `sid` the storage `_id` its landing answered (src/engine.js), and nothing else: the record did
+   * not change, so no watcher hears of it and no cached result is read again — a row read before the landing keeps
+   * no `_id` until the record changes (`localIdOf` is the one to ask) — and the row is saved. A row with no `_id`
+   * yet, or another, only.
+   */
+  adoptLocalId(sid, localId) {
+    const row = this.#rows.get(sid);
+    if (row === undefined || localId === undefined || row._id === localId) return;
+    const def = row.type === null || row.gone || row.encrypted ? undefined : this.#defs.get(row.type);
+    let isIndexedById = false;
+    for (const field of def?.fields ?? []) {
+      if (field === '_id') isIndexedById = true;
+    }
+    if (isIndexedById) {
+      // Keyed by an index over `_id` too: the row taken out and put back under it, as a changed field is.
+      this.#update(sid, row, { ...row, fields: { ...row.fields, _id: localId }, _id: localId }, def);
+    } else {
+      if (row._id !== undefined && this.#byLocalId.get(row._id) === sid) this.#byLocalId.delete(row._id);
+      row._id = localId;
+      this.#byLocalId.set(localId, sid);
+    }
+    this.#dirty++;
+    this.#changed.set(sid, row);
+  }
+
+  /** The sid of the record whose storage `_id` is `localId`, or null. */
+  sidOf(localId) {
+    return this.#byLocalId.get(localId) ?? null;
+  }
+
+  /**
    * Every live sid (tombstones left out), or those of one collection, sorted
    * — cached until a record of the collection changes. Shared: read it, do
    * not edit it.
@@ -938,10 +986,30 @@ class Catalog {
     // every equality then narrows that order rather than replacing it.
     const index = this.#text.get(entity);
     if (index !== undefined && typeof query.$text === 'string') this.#flushText();
-    const ranked = index !== undefined && typeof query.$text === 'string' ? this.#ranked(index, query.$text) : null;
+    let ranked = index !== undefined && typeof query.$text === 'string' ? this.#ranked(index, query.$text) : null;
+    // `_id` — the storage's id (src/engine.js), one record each — by the map of every row's: an equality or a `$in`.
+    const byLocalId = Object.hasOwn(query, '_id') ? this.#byLocalIdOf(query._id) : null;
+    if (byLocalId !== null) ranked = ranked === null ? byLocalId : meet(ranked, byLocalId);
     const eq = this.#eq.get(entity);
     if (!eq) return ranked;
     return this.#narrow(eq, query, ranked);
+  }
+
+  // The sids a condition on `_id` names: a value, `{ $eq }` or `{ $in: [...] }`; null for another condition.
+  #byLocalIdOf(condition) {
+    let values = null;
+    if (typeof condition === 'string' || typeof condition === 'number') values = [condition];
+    else if (isObject(condition) && Object.keys(condition).length === 1) {
+      if (Object.hasOwn(condition, '$eq')) values = [condition.$eq];
+      else if (Array.isArray(condition.$in)) values = condition.$in;
+    }
+    if (values === null) return null;
+    const found = new Set();
+    for (let i = 0; i < values.length; i++) {
+      const sid = this.#byLocalId.get(values[i]);
+      if (sid !== undefined) found.add(sid);
+    }
+    return found;
   }
 
   // A fresh Set in the index's order: never the index's own structures.
@@ -1080,6 +1148,7 @@ class Catalog {
       const fields = row[4];
       const gone = row[5];
       const seventh = row[6];
+      const localId = row[7];
       this.#remove(sid);
       const loaded = {
         type: typeof type === 'string' ? type : null,
@@ -1091,6 +1160,7 @@ class Catalog {
         loaded.gone = true;
         if (Array.isArray(seventh) && typeof seventh[0] === 'number') loaded.deleted = seventh;
       } else if (typeof seventh === 'string') loaded.text = seventh;
+      if (typeof localId === 'string' || typeof localId === 'number') loaded._id = localId;
       // Replayed through #insert: the text index is rebuilt here, under the
       // file's stamp, from the rows alone.
       this.#insert(sid, loaded);
@@ -1152,8 +1222,9 @@ class Catalog {
       const cells = [sid, row.type, row.v, row.encrypted, row.fields];
       if (row.gone) {
         cells.push(true);
-        if (row.deleted !== undefined) cells.push(row.deleted);
-      } else if (row.text !== undefined) cells.push(false, row.text);
+        if (row.deleted !== undefined || row._id !== undefined) cells.push(row.deleted ?? null);
+      } else if (row.text !== undefined || row._id !== undefined) cells.push(false, row.text ?? null);
+      if (row._id !== undefined) cells.push(row._id);
       rows.push(cells);
     }
     const saved = this.#dirty;

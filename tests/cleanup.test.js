@@ -6,6 +6,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { bare } = require('./utils/rows.js');
 const syncom = require('../src/all/all.js');
 const { memory } = require('../src/memory/memory.js');
 const { cleanup } = require('../src/cleanup/cleanup.js');
@@ -133,7 +134,10 @@ describe('tombstone cleanup', () => {
     await db.close();
     // Other indexes: the catalog is rebuilt — from the records and the tombstones.
     db = await openAt({ schema: { entities: { Post: { index: ['author'] } } } });
-    assert.deepStrictEqual(db[SOURCE].row(id), row, 'the row, from the namespace');
+    // A folded tombstone has no document in the medium any more: its row has no storage `_id`.
+    const folded = { ...row };
+    delete folded._id;
+    assert.deepStrictEqual(db[SOURCE].row(id), folded, 'the row, from the namespace');
     assert.ok(db[SOURCE].folded(id));
     assert.deepStrictEqual((await db[SOURCE].entry(id)).meta, entry.meta, 'the whole meta');
     await db.applyRemote(stale);
@@ -144,15 +148,15 @@ describe('tombstone cleanup', () => {
     // A collection defined after the open: every such open rebuilds — the tombstone is there each time.
     db = await openAt({ schema: { entities: {} } });
     await db.addCollections({ Post: { index: ['title'] } });
-    assert.deepStrictEqual(db[SOURCE].row(id), row);
+    assert.deepStrictEqual(db[SOURCE].row(id), folded);
     assert.strictEqual(await db.get(id), null);
     assert.strictEqual(await db.Post.count(), 1);
     await db.close();
     // No catalog file at all.
     await fsi.remove('/r/index', 'catalog.json');
     db = await openAt({ schema });
-    assert.deepStrictEqual(db[SOURCE].row(id), row, 'rebuilt from nothing');
-    assert.deepStrictEqual(await db.Post.select().fetch(), [{ sid: live, title: 'live', $type: 'Post' }]);
+    assert.deepStrictEqual(db[SOURCE].row(id), folded, 'rebuilt from nothing');
+    assert.deepStrictEqual(bare(await db.Post.select().fetch()), [{ sid: live, title: 'live', $type: 'Post' }]);
     // Revived above the stamp: a file again, the entry gone.
     await db.Post.set(id, { title: 'back' });
     assert.strictEqual(db[SOURCE].folded(id), false);
