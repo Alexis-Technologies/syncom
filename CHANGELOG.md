@@ -290,6 +290,25 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   (92.210 KB, 2307 B of it), `/all` 222.85 (2945 B), `/engines` 15.8 (387 B), `/testing` 10.9 (380 B), `/memory` 6.75
   (374 B), `/idb` 8.5 (268 B), `/schema` 9.2 (208 B), `/encryption` 16.45 (101 B), `/query` 18.7 (82 B), `/blobs` 7.05
   (50 B), `/dump` 13.4 (45 B), `/signing` 7.4 (38 B), `/chain` 4.3 and `/pipeline` 4.05 (36 B each).
+- **Several writers over one MongoDB.** `createDatabase({ writers: 'many' })` (or `{ mode: 'many', instance, slots,
+  retries }`): every instance writes, each through a SLOT of its own — `instance`'s, else the first free of `slots`
+  (64), held by the named lock `slot.<name>` — and a slot is a node: its identity and origin, its op log (the engine
+  opens the log per slot, `open(path, { slot })`), its keys and its chain's index, under `~<slot>` namespaces of the kv
+  (src/slot.js), over the records, reservations, blocks and attachments every instance shares. A local write lands with
+  its log group in ONE transaction (src/log.js `land`: the group carries the records its ops made), each record at the
+  `rev` it was read at; where another instance moved one first nothing lands (`ALX_ERR_WRITE_CONFLICT`), the records are
+  read again and the write is made again from its prepare — `expect`, `swap`, an insert's absence, the validator and a
+  unique value (claimed in the same transaction) decided again over the storage — with a growing pause, `retries` (8)
+  times, then the conflict with `sid` and `attempts`; a transaction's `fn` runs again. A peer's page lands after its log
+  as before, its records applied again over what another instance moved. The others' writes are heard through the change
+  stream. Needs `capabilities.concurrent` (MongoDB with `transactions` and `changes`): `defer: 0`, `unique: 'storage'`,
+  a catalog built at every open; `tag()`, a database with tags and `drop()` are `ALX_ERR_MANY_WRITERS`, a follower a
+  `TypeError`. MongoDB: log documents keyed `{ p, s, seq }`, a record's `rev` counted up at every write, a write set's
+  row based on a `rev`, `uniques.claim`, `log.append(…, { with })` landing a set with its group, `revs` in the answer;
+  served over a port and under `atRest()` an engine says `concurrent: false`. `stats().writers`. Budgets raised by
+  measure: the main entry 95.65 (95.604 KB, 3476 B of it — the named lock a slot is held by joins the core), `/all`
+  225.35 (2579 B), `/versions` 45.95 (513 B), `/engines` 15.85 (85 B), `/encryption` 16.5 (58 B), `/testing` 11 (57 B),
+  `/idb` 8.55 (53 B), `/memory` 6.8 (52 B), `/dump` 13.45 (47 B).
 - **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
   its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
   in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),

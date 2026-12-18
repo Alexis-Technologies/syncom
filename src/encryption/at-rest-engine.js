@@ -85,8 +85,9 @@ const atRestEngine = (engine, cipher) => {
     throw new ArgumentError('atRest(): the cipher seals bytes too — sealBytes(name, bytes), openBytes(name, bytes)');
   }
   // No index of the medium's own over the ciphertext, and no reservation of a unique key: its value is a field's data,
-  // which would lie in the clear — the core's catalog checks a key there.
-  const capabilities = capabilitiesOf({ ...inner.capabilities, indexes: false, uniques: false });
+  // which would lie in the clear — the core's catalog checks a key there. One writer: a record opened from its text
+  // has no `rev`, a claim is a reservation, and a log group's write set (`with`) would reach the medium unsealed.
+  const capabilities = capabilitiesOf({ ...inner.capabilities, indexes: false, uniques: false, concurrent: false });
 
   const openDb = (db) => {
     const {

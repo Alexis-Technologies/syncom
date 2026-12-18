@@ -282,7 +282,10 @@ const ENTRIES = [
   // 92.25 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
   // set, the engines' `uniques` stores, the backfill; 2026-12-19) (92.210 KB measured, 2307 B of it). 92.25, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 92.25 },
+  // 95.65 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (95.604 KB measured, 3476 B of it).
+  // 95.65, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 95.65 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -321,7 +324,10 @@ const ENTRIES = [
   // 8.5 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
   // set, the engines' `uniques` stores, the backfill; 2026-12-19) (8.475 KB measured, 268 B of it). 8.5, raised by
   // measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 8.5 },
+  // 8.55 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (8.526 KB measured, 53 B of it).
+  // 8.55, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 8.55 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -379,7 +385,10 @@ const ENTRIES = [
     // 15.8 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
     // set, the engines' `uniques` stores, the backfill; 2026-12-19) (15.763 KB measured, 387 B of it). 15.8, raised by
     // measure.
-    budget: 15.8,
+    // 15.85 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (15.846 KB measured, 85 B of it).
+    // 15.85, raised by measure.
+    budget: 15.85,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -901,7 +910,10 @@ const ENTRIES = [
   // 222.85 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's
   // write set, the engines' `uniques` stores, the backfill; 2026-12-19) (222.814 KB measured, 2945 B of it). 222.85,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 222.85 },
+  // 225.35 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (225.333 KB measured, 2579 B of it).
+  // 225.35, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 225.35 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1078,7 +1090,10 @@ const ENTRIES = [
     // 16.45 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's
     // write set, the engines' `uniques` stores, the backfill; 2026-12-19) (16.417 KB measured, 101 B of it). 16.45,
     // raised by measure.
-    budget: 16.45,
+    // 16.5 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (16.474 KB measured, 58 B of it).
+    // 16.5, raised by measure.
+    budget: 16.5,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1111,7 +1126,10 @@ const ENTRIES = [
     // 6.75 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
     // set, the engines' `uniques` stores, the backfill; 2026-12-19) (6.739 KB measured, 374 B of it). 6.75, raised by
     // measure.
-    budget: 6.75,
+    // 6.8 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (6.790 KB measured, 52 B of it).
+    // 6.8, raised by measure.
+    budget: 6.8,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.
@@ -1472,7 +1490,10 @@ const ENTRIES = [
     // 45.45 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
     // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (45.421 KB measured, 197 B
     // of it). 45.45, raised by measure.
-    budget: 45.45,
+    // 45.95 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+    // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (45.922 KB measured, 513 B of it).
+    // 45.95, raised by measure.
+    budget: 45.95,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1547,7 +1568,10 @@ const ENTRIES = [
   // 13.4 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
   // set, the engines' `uniques` stores, the backfill; 2026-12-19) (13.356 KB measured, 45 B of it). 13.4, raised by
   // measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.4 },
+  // 13.45 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
+  // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (13.402 KB measured, 47 B of it).
+  // 13.45, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.45 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -1766,7 +1790,10 @@ const ENTRIES = [
   // 10.9 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
   // set, the engines' `uniques` stores, the backfill; 2026-12-19) (10.896 KB measured, 380 B of it). 10.9, raised by
   // measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.9 },
+  // 11 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed with
+  // its log group, the tries again from prepare, the rev carried; 2026-12-19) (10.951 KB measured, 57 B of it). 11,
+  // raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

@@ -17,18 +17,24 @@
 // a deletion by the document's pre-image, its own writes told apart by the writer's token on each document. One
 // instance holds a database by a lease on the server's clock, and every
 // document a handle writes carries the lease's generation (`gen`): a put or
-// a removal never reaches a document of a newer lease (the fence). Nothing
-// here opens or closes a connection: the client is the caller's. The subpath
-// also exports `mongoSharedLog` (./shared-log.js). Requires engine.js, local-id.js, errors.js, shared-log.js, blobs/chunked.js and
-// random.js only.
+// a removal never reaches a document of a newer lease (the fence). Several
+// instances write one database at once under `transactions` with change
+// streams (`capabilities.concurrent`), each through a slot (`open(path, {
+// slot })`: the log its own, every other store the path's): a record counts
+// its writes (`rev`), a set lands only where every rev it was based on and
+// every value it claims still is (ALX_ERR_WRITE_CONFLICT otherwise), and a
+// log group carries the rest of its landing (`append(…, { with })`) in one
+// transaction. Nothing here opens or closes a connection: the client is the
+// caller's. The subpath also exports `mongoSharedLog` (./shared-log.js).
+// Requires engine.js, local-id.js, errors.js, shape.js, shared-log.js, blobs/chunked.js and random.js only.
 //
 //   collection  its key (unique)  the other fields
 //   kv          p, ns, key        v, gen — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records     p, sid            t, w, gen — the record's JSON as the engine was handed it, the writer's token
+//   records     p, sid            t, w, rev, gen — the record's JSON as the engine was handed it, the writer's token, its count of writes
 //   pieces      p, sid, name      t, gen — the runs of a large block
 //   copies      p, tag, sid       t, gen — a tag's copies of records
-//   log         p, seq            first, last, e, w, gen — an entry of the op log (JSON), the first and last seq of its group
-//   meta        p, key            v, gen — the log's index and sealed segments, the catalog's head
+//   log         p, s, seq         first, last, e, w, gen — an entry of the op log (JSON) of the slot `s` ('' without one), the first and last seq of its group
+//   meta        p, key            v, gen — the log's index and sealed segments (`index:<slot>`, `segments:<slot>` with a slot), the catalog's head
 //   catalog     p, sid            row, gen — the catalog's row of a record (JSON)
 //   blobs       p, digest         id, size, count, gen — a blob's head
 //   blobParts   p, id, n          b, gen — a part of a blob's bytes
@@ -49,6 +55,7 @@ const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
+const { isRecordSid } = require('../shape.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
 const { randomText } = require('../random.js');
 
@@ -64,7 +71,7 @@ const INDEXES = {
   records: { p: 1, sid: 1 },
   pieces: { p: 1, sid: 1, name: 1 },
   copies: { p: 1, tag: 1, sid: 1 },
-  log: { p: 1, seq: 1 },
+  log: { p: 1, s: 1, seq: 1 },
   meta: { p: 1, key: 1 },
   catalog: { p: 1, sid: 1 },
   blobs: { p: 1, digest: 1 },
@@ -135,10 +142,44 @@ const parsed = (sid, text) => {
   return value;
 };
 
-// A record's stored object as `get` answers it: its document's `_id` beside what its text holds.
-const withId = (value, _id) => {
-  value._id = hexOf(_id);
+// A record's stored object as `get` answers it: its document's `_id` and `rev` beside what its text holds.
+const withId = (value, doc) => {
+  value._id = hexOf(doc._id);
+  value.rev = doc.rev;
   return value;
+};
+
+// A write set that found a record or a reservation moved by another writer since it was made: nothing of it landed.
+// `sids` the records whose rev is not the one a row was based on, `uniques` the claims another sid holds the value of.
+const writeConflict = (sids, uniques, cause = undefined) =>
+  new SyncomError('A write set was based on what another writer moved since: nothing of it landed', {
+    code: 'ALX_ERR_WRITE_CONFLICT',
+    sids,
+    uniques,
+    cause,
+  });
+
+// The index of the statement an ordered bulk write stopped at: the driver's first write error (one, or a list).
+const failedAt = (error) => {
+  const errors = error?.writeErrors;
+  const first = Array.isArray(errors) ? errors[0] : errors;
+  return typeof first?.index === 'number' ? first.index : -1;
+};
+
+// What a set's claims ask of `uniques`, one branch per key: `{ entity, key, value: { $in } }` — and the claims by
+// `[entity, key, value]`'s JSON, what a document found is matched back with.
+const claimsOf = (claims) => {
+  const byKey = new Map();
+  const wanted = new Map();
+  for (let i = 0; i < claims.length; i++) {
+    const claim = claims[i];
+    const keyOf = JSON.stringify([claim[0], claim[1]]);
+    let branch = byKey.get(keyOf);
+    if (branch === undefined) byKey.set(keyOf, (branch = { entity: claim[0], key: claim[1], value: { $in: [] } }));
+    branch.value.$in.push(claim[2]);
+    wanted.set(JSON.stringify([claim[0], claim[1], claim[2]]), claim);
+  }
+  return { branches: [...byKey.values()], wanted };
 };
 
 // A blob's part: a document of `blobParts`, `{ p, id, n }`, under the id its head in `blobs` names. A document holds
@@ -240,6 +281,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     // A record's `_id`: its document's ObjectId, the medium's own.
     localId: true,
     uniques: true,
+    // Many writers: a set checked and landed whole in a transaction, every other instance's records heard.
+    concurrent: transactions && changes,
   });
   const collections = {};
   for (let i = 0; i < COLLECTIONS.length; i++) collections[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
@@ -386,8 +429,13 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     return collection.find(filter, options).toArray();
   };
 
-  const openDb = async (path, logger) => {
+  // `slot` (a text of the sid class, or null): the handle's log is the slot's own — its documents carry `s`, its
+  // index and segments are the meta keys `index:<slot>` and `segments:<slot>` — and every other store the path's.
+  const openDb = async (path, logger, slot) => {
     await ensure();
+    const logSlot = slot ?? '';
+    const indexKey = slot === null ? 'index' : `index:${slot}`;
+    const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
     // The fence: every document this handle writes carries `gen`, the
     // generation of the lease — the one `lock()` takes, until then the one
     // the lease document holds (a handle that never locks writes as the
@@ -456,26 +504,26 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
 
     const records = {
-      // The stored record, its document's `_id` beside it.
+      // The stored record, its document's `_id` and `rev` beside it.
       get: async (sid) => {
-        const doc = await one(collections.records, { p: path, sid }, { _id: 1, t: 1 });
-        return doc === null ? null : withId(parsed(sid, doc.t), doc._id);
+        const doc = await one(collections.records, { p: path, sid }, { _id: 1, t: 1, rev: 1 });
+        return doc === null ? null : withId(parsed(sid, doc.t), doc);
       },
       raw: async (sid) => (await one(collections.records, { p: path, sid }, { _id: 0, t: 1 }))?.t ?? null,
       has: async (sid) => (await one(collections.records, { p: path, sid }, { _id: 1 })) !== null,
-      // One query over the sids (`$in`), the result in the order asked, each with its document's `_id`.
+      // One query over the sids (`$in`), the result in the order asked, each with its document's `_id` and `rev`.
       getMany: async (sids) => {
         const docs = await many(
           collections.records,
           { p: path, sid: { $in: sids } },
-          { projection: { _id: 1, sid: 1, t: 1 } },
+          { projection: { _id: 1, sid: 1, t: 1, rev: 1 } },
         );
         const held = new Map();
         for (let i = 0; i < docs.length; i++) held.set(docs[i].sid, docs[i]);
         const found = new Map();
         for (let i = 0; i < sids.length; i++) {
           const doc = held.get(sids[i]);
-          if (doc !== undefined) found.set(sids[i], withId(parsed(sids[i], doc.t), doc._id));
+          if (doc !== undefined) found.set(sids[i], withId(parsed(sids[i], doc.t), doc));
         }
         return found;
       },
@@ -608,8 +656,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
     const metaPut = (key, value) => put({ p: path, key }, { p: path, key, v: JSON.stringify(value) });
 
-    // The op log's medium: a document per entry with the first and last seq
-    // of its group, the index and the sealed segments in the meta collection.
+    // The op log's medium — the slot's: a document per entry with the first
+    // and last seq of its group, the index and the sealed segments in the meta
+    // collection under the slot's keys.
     const log = (() => {
       let groups = [];
       let segments = [];
@@ -621,9 +670,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
       const row = (entry, group) =>
         put(
-          { p: path, seq: entry.seq },
+          { p: path, s: logSlot, seq: entry.seq },
           {
             p: path,
+            s: logSlot,
             seq: entry.seq,
             first: group.first,
             last: group.last,
@@ -636,17 +686,17 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       // now. Nothing acknowledged sits there (a seq is handed out once per
       // epoch), so the wipe is the group's first statement, and a best effort
       // after a failure, before the next open could read the leftovers.
-      const atOrPast = (first) => fence({ p: path, seq: { $gte: first } });
+      const atOrPast = (first) => fence({ p: path, s: logSlot, seq: { $gte: first } });
       const wipeFrom = (first) => ({ deleteMany: { filter: atOrPast(first) } });
       return {
         journaled: false,
         async load() {
-          const index = await meta('index');
-          const saved = await meta('segments');
+          const index = await meta(indexKey);
+          const saved = await meta(segmentsKey);
           segments = Array.isArray(saved) ? saved : [];
           const docs = await many(
             collections.log,
-            { p: path },
+            { p: path, s: logSlot },
             { projection: { _id: 0, seq: 1, first: 1, last: 1, e: 1 }, sort: { seq: 1 } },
           );
           const byFirst = new Map();
@@ -719,12 +769,30 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // entry. A write that failed — midway, or after it landed with the
         // acknowledgement lost — leaves what the wipe takes before the next
         // group writes the seqs again; a best effort takes it at once too.
-        async append(entries, _headers, { first, last, onFail }) {
+        // `with` is the rest of the group's landing, a write set (several
+        // writers: the records the group made, their reservations, the
+        // chain's block) checked and landed in the group's transaction: the
+        // two land whole or not at all, and a set that finds a record or a
+        // value moved fails the group (ALX_ERR_WRITE_CONFLICT to `onFail`).
+        // Answers the set's `{ assigned, revs }` where it carried one, true
+        // where it did not; false once `onFail` heard why.
+        async append(entries, _headers, { first, last, onFail, with: landing }) {
+          if (landing !== undefined && !transactions) {
+            onFail(new ArgumentError('log.append(): a write set with the group (`with`) needs transactions: true'));
+            return false;
+          }
           const group = { first, last };
           const ops = [wipeFrom(first)];
           for (let i = 0; i < entries.length; i++) ops.push(row(entries[i], group));
+          let plan = null;
+          let answer = null;
           try {
-            await fenced((session) => bulk(collections.log, ops, session));
+            if (landing !== undefined) plan = planOf(landing);
+            answer = await fenced(async (session) => {
+              const set = plan === null ? null : await landOf(plan, session);
+              await bulk(collections.log, ops, session);
+              return set;
+            });
           } catch (error) {
             try {
               await collections.log.deleteMany(atOrPast(first));
@@ -736,12 +804,12 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           }
           for (let i = 0; i < entries.length; i++) groupOf.set(entries[i].seq, group);
           groups.push(group);
-          return true;
+          return answer === null ? true : landed(plan, answer);
         },
         // The list in memory moves once the medium has it: a seal or a drop that fails leaves it as it was.
         async seal(entries, from, to) {
           const next = segments.concat([{ from, to, count: entries.length }]);
-          await fenced((session) => bulk(collections.meta, [metaPut('segments', next)], session));
+          await fenced((session) => bulk(collections.meta, [metaPut(segmentsKey, next)], session));
           segments = next;
         },
         async sealed(to) {
@@ -757,15 +825,19 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           await fenced(async (session) => {
             await bulk(
               collections.log,
-              [{ deleteMany: { filter: fence({ p: path, seq: { $gte: segment.from, $lte: segment.to } }) } }],
+              [
+                {
+                  deleteMany: { filter: fence({ p: path, s: logSlot, seq: { $gte: segment.from, $lte: segment.to } }) },
+                },
+              ],
               session,
             );
-            await bulk(collections.meta, [metaPut('segments', rest)], session);
+            await bulk(collections.meta, [metaPut(segmentsKey, rest)], session);
           });
           segments = rest;
           for (let seq = segment.from; seq <= segment.to; seq++) groupOf.delete(seq);
         },
-        saveIndex: (index) => fenced((session) => bulk(collections.meta, [metaPut('index', index)], session)),
+        saveIndex: (index) => fenced((session) => bulk(collections.meta, [metaPut(indexKey, index)], session)),
         // The documents at `seqs` written again as the entries are now (a scrub stripped them).
         async scrub(seqs, { entriesBetween }) {
           const ops = [];
@@ -786,7 +858,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     let listening = 0;
 
     // A set's reservations as one ordered bulk of `uniques`, fenced like every statement: every document of a key
-    // dropped, a value's document removed, a holder upserted over whatever held it — in that order.
+    // dropped, a value's document removed, a holder upserted over whatever held it, a claim's holder the same (its
+    // check was made before: `conflictsOf`) — in that order.
     const uniquesOf = (member) => {
       const ops = [];
       if (member === undefined) return ops;
@@ -802,8 +875,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           ops.push(deleteOf({ p: path, entity: removals[i][0], key: removals[i][1], value: removals[i][2] }));
         }
       }
-      const puts = member.put;
-      if (puts !== undefined) {
+      const members = [member.put, member.claim];
+      for (let k = 0; k < members.length; k++) {
+        const puts = members[k];
+        if (puts === undefined) continue;
         for (let i = 0; i < puts.length; i++) {
           const entity = puts[i][0];
           const key = puts[i][1];
@@ -814,98 +889,213 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       return ops;
     };
 
-    // One write set: a bulk write per collection, the reservations and the kv
-    // puts first and kv removals last, the pieces a record makes before it and
-    // the ones it drops after it — in one transaction where the engine has them.
-    // Resolves `{ assigned }`: sid → the `_id` MongoDB gave each record
-    // document this set inserted (a record held keeps its own, and a row's
-    // `_id` is never written: the medium's id is the medium's).
-    const write = async (batch) => {
-      const reserved = uniquesOf(batch.uniques);
-      const kvPuts = [];
-      const made = [];
-      const recordOps = [];
-      // The sid of each record operation, null for a removal: what an index of the bulk write's result names.
-      const recordSids = [];
-      const dropped = [];
-      const copied = [];
-      const kvDrops = [];
+    // A record's put: the upsert of every put, its count of writes one up (1 at its insert). A row based on a rev
+    // names it in the filter — `rev` itself, or none at all for 0 — so the statement itself never writes over a
+    // record that moved: it is no match, the upsert tries an insert and the key's unique index refuses it.
+    const recordPut = (sid, text, rev) => {
+      const filter = { p: path, sid };
+      if (rev === 0) filter.rev = { $exists: false };
+      else if (rev !== undefined) filter.rev = rev;
+      const update = { $set: { p: path, sid, t: text, w: writer, gen }, $inc: { rev: 1 } };
+      return { updateOne: { filter: fence(filter), update, upsert: true } };
+    };
+
+    // The records of a set as their statements: the pieces each makes before it, the ones it drops after, a row's
+    // `rev` kept by the index of its statement (what a refusal of the bulk write names) and by its sid (the check).
+    const recordsOf = (rows, plan) => {
+      for (let i = 0; i < rows.length; i++) {
+        const rowOf = rows[i];
+        const sid = rowOf.sid;
+        const makes = rowOf.pieces?.put;
+        if (makes !== undefined) {
+          for (let k = 0; k < makes.length; k++) {
+            const piece = makes[k][0];
+            plan.made.push(put({ p: path, sid, name: piece }, { p: path, sid, name: piece, t: makes[k][1] }));
+          }
+        }
+        const rev = rowOf.rev;
+        if (rev !== undefined) {
+          if (!transactions) throw new ArgumentError('write(): a row’s rev is checked in a transaction alone');
+          if (!Number.isSafeInteger(rev) || rev < 0) throw new ArgumentError(`write(): record ${sid}: rev is a count`);
+          plan.based.set(sid, rev);
+        }
+        // A stored object's own `_id` and `rev` (one read back) are not written: the document's are the medium's.
+        const text = rowOf.stored !== undefined ? JSON.stringify(withoutLocalId(rowOf.stored)) : rowOf.text;
+        plan.recordOps.push(recordPut(sid, text, rev));
+        plan.recordSids.push(sid);
+        plan.recordRevs.push(rev);
+        const drops = rowOf.pieces?.remove;
+        if (drops !== undefined) {
+          for (let k = 0; k < drops.length; k++) plan.dropped.push(deleteOf({ p: path, sid, name: drops[k] }));
+        }
+      }
+    };
+
+    // One write set as its statements, a bulk write per collection — built before anything is asked of the server,
+    // so a set refused is refused whole.
+    const planOf = (batch) => {
+      const claims = batch.uniques?.claim ?? [];
+      if (claims.length > 0 && !transactions) {
+        throw new ArgumentError('write(): a claim is checked in a transaction alone');
+      }
+      const plan = {
+        reserved: uniquesOf(batch.uniques),
+        kvPuts: [],
+        copied: [],
+        made: [],
+        recordOps: [],
+        // The sid of each record operation, null for a removal: what an index of the bulk write's result names.
+        recordSids: [],
+        recordRevs: [],
+        dropped: [],
+        kvDrops: [],
+        removed: batch.remove ?? [],
+        // sid → the rev a row was based on; the claims, checked with it.
+        based: new Map(),
+        claims,
+        count: 0,
+      };
       const puts = batch.kv?.put;
       if (puts !== undefined) {
         for (let i = 0; i < puts.length; i++) {
           const kvPut = puts[i];
           const ns = kvPut[0];
           const key = kvPut[1];
-          const value = kvPut[2];
-          kvPuts.push(put({ p: path, ns, key }, { p: path, ns, key, v: `${value}` }));
+          plan.kvPuts.push(put({ p: path, ns, key }, { p: path, ns, key, v: `${kvPut[2]}` }));
         }
       }
-      const rows = batch.records;
-      if (rows !== undefined) {
-        for (let i = 0; i < rows.length; i++) {
-          const rowOf = rows[i];
-          const sid = rowOf.sid;
-          const makes = rowOf.pieces?.put;
-          if (makes !== undefined) {
-            for (let k = 0; k < makes.length; k++) {
-              const piece = makes[k][0];
-              made.push(put({ p: path, sid, name: piece }, { p: path, sid, name: piece, t: makes[k][1] }));
-            }
-          }
-          // A stored object's own `_id` (one read back) is not written: the document's is MongoDB's.
-          const text = rowOf.stored !== undefined ? JSON.stringify(withoutLocalId(rowOf.stored)) : rowOf.text;
-          recordOps.push(put({ p: path, sid }, { p: path, sid, t: text, w: writer }));
-          recordSids.push(sid);
-          const drops = rowOf.pieces?.remove;
-          if (drops !== undefined) {
-            for (let k = 0; k < drops.length; k++) dropped.push(deleteOf({ p: path, sid, name: drops[k] }));
-          }
-        }
-      }
-      const removed = batch.remove ?? [];
-      for (let i = 0; i < removed.length; i++) {
-        recordOps.push(deleteOf({ p: path, sid: removed[i] }));
-        recordSids.push(null);
+      if (batch.records !== undefined) recordsOf(batch.records, plan);
+      for (let i = 0; i < plan.removed.length; i++) {
+        plan.recordOps.push(deleteOf({ p: path, sid: plan.removed[i] }));
+        plan.recordSids.push(null);
+        plan.recordRevs.push(undefined);
       }
       const copiesPut = batch.copies?.put;
       if (copiesPut !== undefined) {
         for (let i = 0; i < copiesPut.length; i++) {
           const copy = copiesPut[i];
-          const tag = copy[0];
-          const sid = copy[1];
-          const text = copy[2];
-          copied.push(put({ p: path, tag, sid }, { p: path, tag, sid, t: text }));
+          plan.copied.push(
+            put({ p: path, tag: copy[0], sid: copy[1] }, { p: path, tag: copy[0], sid: copy[1], t: copy[2] }),
+          );
         }
       }
       const removals = batch.kv?.remove;
       if (removals !== undefined) {
         for (let i = 0; i < removals.length; i++) {
-          kvDrops.push(deleteOf({ p: path, ns: removals[i][0], key: removals[i][1] }));
+          plan.kvDrops.push(deleteOf({ p: path, ns: removals[i][0], key: removals[i][1] }));
         }
       }
-      const count = kvPuts.length + made.length + recordOps.length + dropped.length + copied.length + kvDrops.length;
-      if (count + reserved.length === 0) return { assigned: new Map() };
-      const assigned = await fenced(async (session) => {
-        // The reservations first (a marker of the keys reserved, a kv put, after the rows it names), the tags' copies
-        // before the records they keep the past of (a crash between leaves a copy, never a changed record without one
-        // — the files engine's order), the pieces a record makes before it, the ones it drops after.
-        await bulk(collections.uniques, reserved, session);
-        await bulk(collections.kv, kvPuts, session);
-        await bulk(collections.copies, copied, session);
-        await bulk(collections.pieces, made, session);
-        // Made inside the callback: a transaction the driver runs again counts its own inserts.
-        const inserted = new Map();
-        assignedBy(await bulk(collections.records, recordOps, session), recordSids, inserted);
-        await bulk(collections.pieces, dropped, session);
-        await bulk(collections.kv, kvDrops, session);
-        return inserted;
-      });
-      // A record the set made and then removed holds no `_id`.
-      for (let i = 0; i < removed.length; i++) assigned.delete(removed[i]);
+      plan.count =
+        plan.reserved.length +
+        plan.kvPuts.length +
+        plan.copied.length +
+        plan.made.length +
+        plan.recordOps.length +
+        plan.dropped.length +
+        plan.kvDrops.length;
+      return plan;
+    };
+
+    // What another writer moved since the set was made, read inside its transaction before any statement: every
+    // record whose rev is not the one its row was based on (absent: 0), every value of a claim another sid holds —
+    // ALX_ERR_WRITE_CONFLICT with them all. Answers the revs the set's records hold now (sid → rev, the absent left
+    // out), read where a row is based on one; null where none is.
+    const conflictsOf = async (plan, session) => {
+      let held = null;
+      const sids = [];
+      if (plan.based.size > 0) {
+        const written = [];
+        for (let i = 0; i < plan.recordSids.length; i++) {
+          if (plan.recordSids[i] !== null) written.push(plan.recordSids[i]);
+        }
+        const options = { projection: { _id: 0, sid: 1, rev: 1 }, session };
+        const docs = await many(collections.records, { p: path, sid: { $in: written } }, options);
+        held = new Map();
+        for (let i = 0; i < docs.length; i++) held.set(docs[i].sid, docs[i].rev ?? 0);
+        for (const based of plan.based) {
+          if ((held.get(based[0]) ?? 0) !== based[1]) sids.push(based[0]);
+        }
+      }
+      const refused = [];
+      if (plan.claims.length > 0) {
+        const { branches, wanted } = claimsOf(plan.claims);
+        const options = { projection: { _id: 0, entity: 1, key: 1, value: 1, sid: 1 }, session };
+        const docs = await many(collections.uniques, { p: path, $or: branches }, options);
+        for (let i = 0; i < docs.length; i++) {
+          const doc = docs[i];
+          const claim = wanted.get(JSON.stringify([doc.entity, doc.key, doc.value]));
+          if (claim !== undefined && doc.sid !== claim[3]) refused.push([doc.entity, doc.key, doc.value, doc.sid]);
+        }
+      }
+      if (sids.length > 0 || refused.length > 0) throw writeConflict(sids, refused);
+      return held;
+    };
+
+    // The records' bulk write. A row based on 0 that the key's index refused is a record made since the check read
+    // none — the set's conflict; one based on a rev the check found is refused by the fence alone (a newer lease's
+    // document: ALX_ERR_LEASE_LOST, as every put).
+    const recordsLanded = async (plan, session) => {
+      try {
+        return await bulk(collections.records, plan.recordOps, session);
+      } catch (error) {
+        const at = failedAt(error);
+        if (isDuplicate(error) && at >= 0 && plan.recordRevs[at] === 0) {
+          throw writeConflict([plan.recordSids[at]], [], error);
+        }
+        throw error;
+      }
+    };
+
+    // One write set's checks and statements inside `fenced`'s session, in the files engine's order: the reservations
+    // first (a marker of the keys reserved, a kv put, after the rows it names), the tags' copies before the records
+    // they keep the past of (a crash between leaves a copy, never a changed record without one), the pieces a record
+    // makes before it, the ones it drops after. Answers `{ assigned, revs }`, made inside the callback: a transaction
+    // the driver runs again counts its own.
+    const landOf = async (plan, session) => {
+      const held = await conflictsOf(plan, session);
+      await bulk(collections.uniques, plan.reserved, session);
+      await bulk(collections.kv, plan.kvPuts, session);
+      await bulk(collections.copies, plan.copied, session);
+      await bulk(collections.pieces, plan.made, session);
+      const assigned = new Map();
+      assignedBy(await recordsLanded(plan, session), plan.recordSids, assigned);
+      await bulk(collections.pieces, plan.dropped, session);
+      await bulk(collections.kv, plan.kvDrops, session);
+      // Each written record's rev one up from what the check read: the transaction held it since.
+      const revs = new Map();
+      if (held !== null) {
+        for (let i = 0; i < plan.recordSids.length; i++) {
+          const sid = plan.recordSids[i];
+          if (sid !== null) revs.set(sid, (revs.get(sid) ?? held.get(sid) ?? 0) + 1);
+        }
+      }
+      return { assigned, revs };
+    };
+
+    // What a set answers once it landed: a record it made and then removed holds no `_id` and no rev, and a removal
+    // of this instance's is not heard as another's.
+    const landed = (plan, answer) => {
+      const removed = plan.removed;
+      for (let i = 0; i < removed.length; i++) {
+        answer.assigned.delete(removed[i]);
+        answer.revs.delete(removed[i]);
+      }
       if (listening > 0) {
         for (let i = 0; i < removed.length; i++) deleted.add(removed[i]);
       }
-      return { assigned };
+      return answer;
+    };
+
+    // One write set: a bulk write per collection, in one transaction where the engine has them. Resolves
+    // `{ assigned, revs }`: sid → the `_id` MongoDB gave each record document this set inserted (a record held keeps
+    // its own, and a row's `_id` is never written: the medium's id is the medium's), and sid → the rev each record it
+    // wrote holds now where a row was based on one (none read otherwise). A row based on a rev, a claim: a set that
+    // finds one moved writes nothing and rejects ALX_ERR_WRITE_CONFLICT — in a transaction alone (an ArgumentError
+    // without).
+    const write = async (batch) => {
+      const plan = planOf(batch);
+      if (plan.count === 0) return { assigned: new Map(), revs: new Map() };
+      return landed(plan, await fenced((session) => landOf(plan, session)));
     };
 
     // What another instance over the same database wrote — `{ records: [sid] }`
@@ -1210,7 +1400,13 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     capabilities,
     /** The MongoDB database every path lives in. */
     database,
-    open: (path, { logger = null } = {}) => openDb(path, logger),
+    /** The database at `path`; `slot` names the instance's own log where several write it at once. */
+    open: async (path, { logger = null, slot = null } = {}) => {
+      if (slot !== null && !isRecordSid(slot)) {
+        throw new ArgumentError("mongoEngine().open(): a slot is a text of a record sid's class");
+      }
+      return openDb(path, logger, slot);
+    },
     /**
      * Every document of the database at `path`, in every collection, its lease document too — in one transaction
      * where the engine has them. The engine's, not a handle's: no fence (the database is closed, by the contract).

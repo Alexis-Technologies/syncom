@@ -25,6 +25,7 @@ const blame = require('./blame.js');
 const { applyBatch, checkPage } = require('./apply.js');
 const { snapshotPage, mergeBatch, adopt, readingOf } = require('./bootstrap.js');
 const { applyOp, isAlive, kindOf, kindsOf } = require('./ops.js');
+const { keepRev } = require('./local-id.js');
 const { Clock } = require('./vector.js');
 const { notify, runHook, normalizeHooks } = require('./hooks.js');
 const { project, namedSid, sidReason } = require('./schema/entity.js');
@@ -36,6 +37,7 @@ const { withFields } = require('./logger.js');
 const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock } = require('./lock.js');
+const { slotView, acquireSlot } = require('./slot.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
 const { DISABLED, isWriter, writerOf, traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
@@ -117,6 +119,13 @@ const VERIFIED_BLOCKS = 8;
 
 // The root namespace's key that says what the database is called (src/database.js #loadName).
 const NAME_FILE = 'name.json';
+
+// What several writers cannot do (`writers: 'many'`): ALX_ERR_MANY_WRITERS, naming it.
+const manyWriters = (what, feature) =>
+  new DataError(`${what} is one writer's: writers: 'many' refuses it`, {
+    code: 'ALX_ERR_MANY_WRITERS',
+    details: { feature },
+  });
 // The reservations of the unique keys the storage checks: the kv namespace of their marker (`keys.json`, the
 // `[entity, key]` pairs reserved), the page a backfill writes them in.
 const UNIQUES = 'uniques';
@@ -188,6 +197,14 @@ class Database extends Emitter {
   #lockOptions;
   // How the database is held: through a lock key, or the engine's own lease — and the lease's renewals heard.
   #lockKind = 'kv';
+  // Several writers (`writers: 'many'`): this instance's slot — its name, and the handle of the engine its lock is
+  // held through (the database's own, apart from the slot's) — and how many times a write is tried again.
+  #isMany = false;
+  // The write sets staged for the groups on their way, by first seq (`#stageLanding`).
+  #staging = new Map();
+  #slot = null;
+  #slotHandle = null;
+  #retries = 0;
   #unleash = null;
   // A follower (`readOnly: true`), or a writer whose lease was lost: every write is ALX_ERR_READ_ONLY.
   #isReadOnly = false;
@@ -315,6 +332,8 @@ class Database extends Emitter {
     this.#logFields = { db: settings.name };
     this.#lockOptions = settings.lock;
     this.#isReadOnly = settings.readOnly;
+    this.#isMany = settings.writers.mode === 'many';
+    this.#retries = this.#isMany ? settings.writers.retries : 0;
     this.#cacheMax = settings.cacheMax;
     this.#verify = settings.verify;
     this.#flushEvery = settings.flushEvery;
@@ -622,6 +641,7 @@ class Database extends Emitter {
         `createDatabase({ readOnly }): the ${this.#engine.name} engine is not shared — one instance per database`,
       );
     }
+    if (this.#isMany) return this.#initMany();
     await this.#checkDuplicate();
     // The engine's database: every store the open reads and writes through.
     const opened = await this.#engine.open(this.#path, { logger: this.#logger, durable: this.#settings.durable });
@@ -666,6 +686,51 @@ class Database extends Emitter {
       this.#unhear?.();
       await this.#lock?.release().catch((cause) => this.#logger.warn({ event: 'open.release.failed', err: cause }));
       await this.#db.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
+      throw error;
+    }
+    return this;
+  }
+
+  // Several writers: a slot held first (its lock through a handle of the database's own), the slot's handle opened —
+  // its log, its node's kv — and the others heard through the change stream from before anything is loaded, as a
+  // follower hears its writer. No lock of the database: every instance writes, each through its slot.
+  async #initMany() {
+    const engine = this.#engine;
+    if (engine.capabilities.concurrent !== true) {
+      throw new ArgumentError(
+        `createDatabase({ writers }): the ${engine.name} engine is written by one instance (capabilities.concurrent)`,
+      );
+    }
+    const writers = this.#settings.writers;
+    const lock = this.#lockOptions ?? {};
+    const options = { logger: this.#logger, durable: this.#settings.durable };
+    this.#slotHandle = checkEngineDb(await engine.open(this.#path, options), 'createDatabase({ engine })');
+    try {
+      const held = await acquireSlot({
+        db: this.#slotHandle,
+        path: this.#path,
+        instance: writers.instance,
+        slots: writers.slots,
+        mode: lock.mode ?? 'fail',
+        staleAfter: lock.staleAfter,
+        poll: lock.poll,
+        timeout: lock.timeout,
+        onLost: (error) => this.#lostLease(error),
+      });
+      this.#slot = held.slot;
+      this.#lock = held.lock;
+      this.#lockKind = 'slot';
+      const opened = await engine.open(this.#path, { ...options, slot: held.slot });
+      const db = slotView(checkEngineDb(opened, 'createDatabase({ engine })'), held.slot);
+      this.#rawBlobs = db.blobs;
+      this.#db = db;
+      if (db.changes !== undefined) this.#subscribeChanges();
+      await this.#open();
+    } catch (error) {
+      this.#unhear?.();
+      await this.#lock?.release().catch((cause) => this.#logger.warn({ event: 'open.release.failed', err: cause }));
+      await this.#db?.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
+      await this.#slotHandle.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
       throw error;
     }
     return this;
@@ -744,6 +809,11 @@ class Database extends Emitter {
     // A directory with tags needs the plugin that keeps their copies: opened
     // without it, the next change would leave a tag reading what it was not.
     if (this.#tags === null && (await this.#hasTags())) throw missing('a storage with tags', 'versions');
+    // Several writers: a tag's copies are one writer's to keep in step (the copy before a record changes) — a
+    // database with tags is refused, and so is a tag made (`tag()`); history and diffs read as they do.
+    if (this.#isMany && this.#tags !== null && (await this.#hasTags())) {
+      throw manyWriters('a database with tags', 'tags');
+    }
     this.#proofs = new ProofStore(kvNamespace(db.kv, 'proofs'), this.#logger);
     this.#log = await new OpLog(this.#path, {
       ...this.#options.sync?.log,
@@ -762,6 +832,13 @@ class Database extends Emitter {
       // dropped before the tickets reject, so the next write starts over.
       onFail: (_error, from) => this.#takenBack(from),
       keepProofs: (proofs) => this.#proofs.keep(proofs),
+      // Several writers: a local write's records ride with its group, one transaction (src/log.js `land`).
+      land: this.#isMany
+        ? {
+            batchOf: (entries) => this.#stageLanding(entries),
+            landed: (entries, answer) => this.#landed(entries, answer),
+          }
+        : null,
     });
     // The clock picks up where the log left off: every stamp this node ever
     // logged is below what it will stamp next, whatever the wall clock says.
@@ -779,6 +856,7 @@ class Database extends Emitter {
       plugins: this.#plugins,
       measure: (ms, ok) => this.#engineWrote(ms, ok),
       reserved: this.#reservedOf(),
+      concurrent: this.#isMany,
     });
     await this.#loadIdentity();
     if (!isNameStored && !this.#isReadOnly) {
@@ -892,6 +970,13 @@ class Database extends Emitter {
       limits: this.#limits,
       plugins: this.#plugins,
       defer: this.#defer,
+      // Several writers: a local write lands with its group (src/log.js `land`), tried again from its prepare where
+      // another instance moved its records first — so many times, then ALX_ERR_WRITE_CONFLICT.
+      many: this.#isMany,
+      retries: this.#retries,
+      // The records named read again from the engine: the cache dropped, the catalog's row and a live Document
+      // made again (a conflict's, before the write is tried again).
+      reread: (sids, uniques) => this.#rereadConflict(sids, uniques),
       deferred: (sid, entry, position) => this.#window.write(sid, entry, position),
       // The record as the write paths see it: its newest in-flight entry,
       // else the cache or the file; an op issued, its landing settled.
@@ -979,7 +1064,9 @@ class Database extends Emitter {
   // the `tombstones` namespace otherwise — a first open, a stamp from another
   // epoch or below the floor, other indexes.
   async #loadCatalog() {
-    const saved = await this.#catalog.load();
+    // Several writers: every instance's catalog is its own reading of the shared records, built at its open — a row
+    // saved by one instance may be stale for another, so none is saved and none read.
+    const saved = this.#isMany ? null : await this.#catalog.load();
     const tail = saved === null ? null : this.#log.since(saved.stamp);
     if (tail === null) {
       const reason = saved === null ? 'no catalog' : 'stamp not resumable';
@@ -1014,7 +1101,7 @@ class Database extends Emitter {
           count++;
         }
         if (orphans.length > 0 && !this.#isReadOnly) await this.#entries.dropMany(orphans, { keepRows: true });
-        if (!this.#isReadOnly) await this.#catalog.save(this.#log.lastEventId);
+        if (!this.#isReadOnly && !this.#isMany) await this.#catalog.save(this.#log.lastEventId);
         return count;
       };
       const otel = this.#otel;
@@ -1046,7 +1133,8 @@ class Database extends Emitter {
   }
 
   #flushCatalog() {
-    if (this.#isReadOnly || this.#catalogSave !== null || this.#catalog.dirty < this.#flushThreshold()) return;
+    if (this.#isReadOnly || this.#isMany || this.#catalogSave !== null) return;
+    if (this.#catalog.dirty < this.#flushThreshold()) return;
     this.#catalogSave = this.#catalog
       .save(this.#log.lastEventId)
       .catch((error) => this.#logger.warn({ event: 'catalog.save', err: error }))
@@ -1133,6 +1221,23 @@ class Database extends Emitter {
     const sids = message.records;
     this.#followStats.heard += sids.length;
     this.#heard = this.#heard.then(() => this.#rereadHeard(sids));
+  }
+
+  // Several writers, a write that met another instance's: the records it named and the holders of the values it
+  // claimed read again, and a reservation whose holder holds no such value (an orphan) let go of, so the claim lands
+  // the next time — a holder that does hold it is the catalog's to refuse then (a ValidationError, `unique`).
+  async #rereadConflict(sids, uniques) {
+    const all = new Set(sids);
+    for (let i = 0; i < uniques.length; i++) all.add(uniques[i][3]);
+    if (all.size > 0) await this.#rereadHeard([...all]);
+    const orphans = [];
+    for (let i = 0; i < uniques.length; i++) {
+      const claim = uniques[i];
+      if (this.#catalog.holdersOf(claim[0], claim[1], claim[2])?.has(claim[3]) !== true) {
+        orphans.push([claim[0], claim[1], claim[2]]);
+      }
+    }
+    if (orphans.length > 0) await this.#db.write({ uniques: { remove: orphans } });
   }
 
   // The records heard, read in one call; one by one where the engine cannot (a record gone reads as null).
@@ -1370,7 +1475,7 @@ class Database extends Emitter {
       }
       if (current?.encrypted) continue;
       const { entry, changed } = applyOp(current, op, this.#limits);
-      if (changed) touched.set(op.sid, { ...entry, seq });
+      if (changed) touched.set(op.sid, keepRev({ ...entry, seq }, current));
     }
     return touched;
   }
@@ -1912,6 +2017,8 @@ class Database extends Emitter {
     return {
       name: this.#name,
       closed: this.#isClosed,
+      // Who writes: one instance (the lock, the engine's lease), or several — this one through its slot, as its node.
+      writers: this.#isMany ? { mode: 'many', slot: this.#slot, origin: this.#nodeId } : { mode: 'one' },
       plugins: this.plugins,
       queue: this.#queued,
       cache: { size: this.#entries.size, max: this.#cacheMax, pinned },
@@ -2003,6 +2110,16 @@ class Database extends Emitter {
   // (an entry not cached, a record never written here).
   #currentNow(sid) {
     return this.#inflightTop(sid) ?? this.#entries.peek(sid);
+  }
+
+  // A record's entry in flight at `position`, or undefined.
+  #inflightAt(sid, position) {
+    const stack = this.#inflight.get(sid);
+    if (stack === undefined) return undefined;
+    for (let i = stack.items.length - 1; i >= stack.head; i--) {
+      if (stack.items[i].position === position) return stack.items[i].entry;
+    }
+    return undefined;
   }
 
   // The entry a record's newest op in flight leaves it as, or undefined.
@@ -2271,6 +2388,79 @@ class Database extends Emitter {
   }
 
   async #persistBatch(touched, fromSeq, toSeq) {
+    if (!this.#isMany) return this.#persistOnce(touched, fromSeq, toSeq);
+    // Several writers: a record another instance moved since the batch read it is read again, the batch's ops of it
+    // applied again over what it is now — an op joins whatever it meets — and the batch landed again.
+    for (let tries = 1; ; tries++) {
+      try {
+        return await this.#persistOnce(touched, fromSeq, toSeq);
+      } catch (error) {
+        if (error?.code !== 'ALX_ERR_WRITE_CONFLICT' || tries >= this.#retries) throw error;
+        await this.#refold(touched, error.sids ?? [], fromSeq, toSeq);
+      }
+    }
+  }
+
+  // The records of a batch `sids` names, read again from the engine and the batch's logged ops of them applied again.
+  async #refold(touched, sids, fromSeq, toSeq) {
+    for (let i = 0; i < sids.length; i++) {
+      const sid = sids[i];
+      if (!touched.has(sid)) continue;
+      this.#entries.forget(sid);
+      let entry = await this.#entries.load(sid);
+      const logged = this.#log.entriesOf(sid);
+      for (let k = 0; k < logged.length; k++) {
+        if (logged[k].seq < fromSeq || logged[k].seq > toSeq || logged[k].skipped) continue;
+        entry = keepRev(applyOp(entry, logged[k].op, this.#limits).entry, entry);
+      }
+      touched.set(sid, entry);
+    }
+  }
+
+  // Several writers: the records a log group's ops made here — each one's entry in flight at its position — staged
+  // as one write set that rides with the group (src/log.js `land`): the records with the rev they were made
+  // against, their reservations claimed, the chain's block. A group of a peer's ops stages none: its records land
+  // after it, as with one writer (`#persistBatch`, read again where another instance moved them).
+  async #stageLanding(entries) {
+    const touched = new Map();
+    for (let i = 0; i < entries.length; i++) {
+      const sid = entries[i].op.sid;
+      const entry = this.#inflightAt(sid, entries[i].seq);
+      if (entry !== undefined) touched.set(sid, entry);
+    }
+    if (touched.size === 0) return undefined;
+    const first = entries[0].seq;
+    const last = entries[entries.length - 1].seq;
+    let block = null;
+    if (this.#chain) {
+      const records = {};
+      for (const sid of touched.keys()) records[sid] = await sha256(touched.get(sid).data);
+      block = await this.#chain.block({ records, from: this.#log.formatId(first), to: this.#log.formatId(last) });
+    }
+    const claiming = new Set(touched.keys());
+    const staged = await this.#entries.stageMany(
+      touched,
+      block?.hash ?? null,
+      block === null ? null : { put: block.puts },
+      claiming,
+    );
+    this.#staging.set(first, { staged, block });
+    return staged.batch;
+  }
+
+  // A group and the records it staged landed: the cache and the catalog laid, the block committed, the group applied.
+  async #landed(entries, answer) {
+    const first = entries[0].seq;
+    const staging = this.#staging.get(first);
+    this.#staging.delete(first);
+    if (staging !== undefined) {
+      await staging.staged.finish(answer === true ? null : answer);
+      if (staging.block !== null) this.#chain.committed(staging.block.hash);
+    }
+    this.#log.applied(first, entries[entries.length - 1].seq);
+  }
+
+  async #persistOnce(touched, fromSeq, toSeq) {
     if (this.#chain) {
       const records = {};
       for (const item of touched) {
@@ -2539,6 +2729,7 @@ class Database extends Emitter {
   }
 
   async tag(name) {
+    if (this.#isMany) throw manyWriters('tag()', 'tags');
     await this.#flushEdits();
     return this.#api('tag')(this.#core, name);
   }
@@ -2702,6 +2893,8 @@ class Database extends Emitter {
    */
   async drop() {
     if (this.#isReadOnly || this.#isLeaseLost) throw this.#refused('drop()');
+    // Several writers: the database is every instance's — one does not take it away from under the others.
+    if (this.#isMany) throw manyWriters('drop()', 'drop');
     this.#logger.info({ event: 'database.drop', path: this.#path });
     if (this.#closing !== null) {
       await this.#closing;
@@ -3402,7 +3595,7 @@ class Database extends Emitter {
       await this.#drained();
       await this.#flushDeferred();
       await this.#catalogSave;
-      if (!this.#isReadOnly) await this.#catalog.save(this.#log.lastEventId);
+      if (!this.#isReadOnly && !this.#isMany) await this.#catalog.save(this.#log.lastEventId);
       await this.#log.close();
     };
     const done = this.#queue.then(seal, seal);
@@ -3420,6 +3613,8 @@ class Database extends Emitter {
       await this.#lock?.release().catch(NOOP);
     } else await step(() => this.#lock?.release());
     await step(() => this.#db.close());
+    // Several writers: the handle the slot's lock was held through.
+    if (this.#slotHandle !== null) await step(() => this.#slotHandle.close());
     this.#unregister();
     notify(this, this.#logger, 'close');
     if (failures.length === 1) throw failures[0];

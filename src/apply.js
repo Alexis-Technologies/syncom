@@ -11,6 +11,7 @@
 
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, settleMeta, kindsOf } = require('./ops.js');
+const { keepRev } = require('./local-id.js');
 const { versionOf, isNewer, isHeld, isTooNew, heldOver } = require('./hold.js');
 const { opKey } = require('./vector.js');
 const { sayingOf, takenOf, tellWords } = require('./word.js');
@@ -669,6 +670,7 @@ const applyOne = async (batch, op) => {
   // something listens (the local path never loses — a write is stamped above what the node holds).
   const lost = core.listening('conflict') ? [] : null;
   const { entry, changed, delta, rejected, changes } = applyOp(current, op, core.limits, lost);
+  keepRev(entry, current);
   if (lost !== null && lost.length > 0) reportLost(batch, op, entry, lost);
   if (rejected.length > 0) {
     if (onlyKinds(rejected)) refuseKind(batch, op, rejected);

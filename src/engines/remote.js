@@ -567,13 +567,16 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
 // never closes its port, and every call waited on it for good.
 const DEFAULT_TIMEOUT = 30_000;
 
-const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = {}) => {
+const remoteEngine = (port, { name, capabilities: declared, timeout = DEFAULT_TIMEOUT } = {}) => {
   if (typeof name !== 'string' || name.length === 0) {
     throw new ArgumentError('remoteEngine(): name — or connectEngine(port)');
   }
-  if (typeof capabilities !== 'object' || capabilities === null) {
+  if (typeof declared !== 'object' || declared === null) {
     throw new ArgumentError('remoteEngine(): capabilities');
   }
+  // One writer's engine on this side: a slot (`open(path, { slot })`) and a group's write set (`append(…, { with })`)
+  // do not cross the port, so several writers never share a log through it.
+  const capabilities = capabilitiesOf({ ...declared, concurrent: false });
   if (typeof timeout !== 'number' || !(timeout >= 0)) {
     throw new ArgumentError('remoteEngine(): timeout is ms, 0 for none');
   }
@@ -846,7 +849,7 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
 
   return Object.freeze({
     name,
-    capabilities: capabilitiesOf(capabilities),
+    capabilities,
     open: async (path, options = {}) =>
       openDb(path, await value({ open: path, options: { durable: options.durable === true } })),
     remove: (path) => value({ remove: path }),

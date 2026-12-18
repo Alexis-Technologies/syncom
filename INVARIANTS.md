@@ -58,6 +58,7 @@ and the rows to this order, numbered within a prefix):
 | `MCP` | agent tools: the tool definitions an MCP server or WebMCP registers over a database |
 | `LOCK` | named locks: one holder of a name among the instances over one medium, a fencing token at every grant |
 | `UNIQ` | unique keys: the catalog's check, the storage's reservations |
+| `MANY` | several writers: a slot each over shared records, a write landed with its log at the rev it read |
 
 | id | guarantee | tests |
 | --- | --- | --- |
@@ -406,3 +407,6 @@ and the rows to this order, numbered within a prefix):
 | UNIQ-2 | A value two records hold is reserved for the smaller sid, the other told as `conflict`; once it lets the value go, the next one by sid holds it. | `should hand a value two records hold to the smallest sid, told as a conflict, and to the next once it lets go` |
 | UNIQ-3 | A key that comes to be checked by the storage is backfilled from the catalog, one that no longer is has its reservations dropped, and an engine that keeps none refuses such a key at the open. | `should backfill a key that came to be checked by the storage, and drop one that no longer is`; `should refuse a key checked by the storage over an engine that keeps no reservations`; `should keep none over a sealed backend, where a file named by a digest would confirm a guessed value` |
 | UNIQ-4 | A local write of a value another live record holds is refused before anything is logged, the reservations as they were. | `should refuse a local write of a held value as the catalog does, the reservations as they were` |
+| MANY-1 | Each instance writing a database with `writers: 'many'` is a node of its own — its slot, held by a named lock, its origin, its log — over the records they share: what one writes the other reads. | `should give each instance a slot of its own: its own node over the records they share`; `should take a slot by its instance name, refuse a second holder of it, and free it at close` |
+| MANY-2 | No update is lost: a write lands with its log group in one transaction at the rev its records were read at, and where another instance moved one first nothing of it lands and it is made again from its prepare — an insert's absence and a unique value decided again over the storage — then given up with `ALX_ERR_WRITE_CONFLICT` after its retries. | `should lose no update when two instances write one record at once`; `should decide an insert's absence against what the storage holds: one of two inserts of a sid lands`; `should claim a unique value in the write set: two instances never both take one`; `should make a write again from its prepare after a conflict, and give up after its retries` |
+| MANY-3 | What one writer alone may do is refused under several: a tag, `drop()`, a deferred landing, a key the catalog alone checks, a follower, an engine one instance writes. | `should refuse what one writer alone may do` |

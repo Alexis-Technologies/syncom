@@ -82,6 +82,13 @@ export interface EngineCapabilities {
    * (false under `atRest()`: a value would be in the clear).
    */
   readonly uniques: boolean;
+  /**
+   * Several instances write the database at once, each through a slot (`open(path, { slot })`: its own log): a record
+   * read answers its `rev`, a write set's row may be based on one and `uniques.claim` a value, and the log store lands
+   * a write set with its group (`append(…, { with })`) — ALX_ERR_WRITE_CONFLICT where another writer moved first.
+   * MongoDB with `transactions` and `changes`; false elsewhere, under `atRest()` and over a port.
+   */
+  readonly concurrent: boolean;
 }
 
 /** A record's storage id (`_id`): MongoDB's ObjectId as 24 hex, another engine's positive integer; local, never replicated. */
@@ -100,11 +107,17 @@ export interface StoredRecord {
 }
 
 /** A stored record as a read answers it: with the medium's own id of the record, where `capabilities.localId`. */
-export type StoredRecordRead = StoredRecord & { _id?: LocalId };
+export type StoredRecordRead = StoredRecord & {
+  _id?: LocalId;
+  /** The engine's count of the record's writes (1 at its insert), where it keeps one (`capabilities.concurrent`). */
+  rev?: number;
+};
 
 /** What `write()` answers: the `_id` of every record the set made, by sid (an empty Map where it made none). */
 export interface EngineWriteResult {
   assigned: Map<string, LocalId>;
+  /** Where `capabilities.concurrent`: the rev each record the set wrote holds now (a set whose rows name one). */
+  revs?: Map<string, number>;
 }
 
 /** One record of a write set: its stored form (or its text as given), the pieces it makes and drops. */
@@ -112,6 +125,8 @@ export interface EngineWriteRecord {
   sid: string;
   /** The record's `_id` as the core knows it: what an engine that does not keep it at hand keeps it by. */
   _id?: LocalId;
+  /** The rev the row was based on, where `capabilities.concurrent` (0: the record must not exist). */
+  rev?: number;
   stored?: StoredRecord;
   text?: string;
   pieces?: { put?: ReadonlyArray<readonly [name: string, text: string]>; remove?: readonly string[] };
@@ -139,6 +154,8 @@ export interface EngineWriteSet {
     remove?: ReadonlyArray<readonly [entity: string, key: string, value: string]>;
     /** The value's holder, over whatever held it. */
     put?: ReadonlyArray<readonly [entity: string, key: string, value: string, sid: string]>;
+    /** Where `capabilities.concurrent`: the holder only where nobody or this sid holds it; another fails the set. */
+    claim?: ReadonlyArray<readonly [entity: string, key: string, value: string, sid: string]>;
   };
 }
 
@@ -420,7 +437,8 @@ export interface Engine {
   readonly capabilities: EngineCapabilities;
   /** The files engine's backend; absent on a native engine. */
   readonly fsi?: Fsi;
-  open(path: string, options?: { logger?: unknown; durable?: boolean }): Promise<EngineDb>;
+  /** `slot`: where `capabilities.concurrent`, a handle whose op log is the slot's own (several writers). */
+  open(path: string, options?: { logger?: unknown; durable?: boolean; slot?: string | null }): Promise<EngineDb>;
   /** Every store of the database at `path`, gone. */
   remove(path: string): Promise<void>;
   close?(): Promise<void>;
@@ -866,6 +884,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_READ_ONLY'
   | 'ALX_ERR_LEASE_LOST'
   | 'ALX_ERR_LOCK_LOST'
+  | 'ALX_ERR_WRITE_CONFLICT'
   | 'ALX_ERR_NOT_LEADER'
   | 'ALX_ERR_LEADER_LOST'
   | 'ALX_ERR_CALL_UNKNOWN'
@@ -929,6 +948,7 @@ export type SyncomErrorCode =
  */
 export type DataErrorCode =
   | 'ALX_ERR_INVALID_SID'
+  | 'ALX_ERR_MANY_WRITERS'
   | 'ALX_ERR_TYPE_IMMUTABLE'
   | 'ALX_ERR_SID_IMMUTABLE'
   | 'ALX_ERR_INVALID_VERSION'
@@ -1996,6 +2016,8 @@ export interface StorageStats {
   /** What the database is called (`storage.name`). */
   name: string;
   closed: boolean;
+  /** Who writes: one instance, or several — this one through its slot, as its node (`origin`). */
+  writers: { mode: 'one' } | { mode: 'many'; slot: string; origin: string };
   /** Opened with `readOnly: true`, or a writer whose lease was lost. */
   readOnly: boolean;
   /** A follower's count of what it heard through the engine's change stream: records heard, re-reads that failed, catch-ups run (`null` on a writer). */
@@ -2176,6 +2198,19 @@ export interface StorageOptions<S extends Schema = Schema> {
    * `ArgumentError` for a key checked by the storage.
    */
   unique?: 'catalog' | 'storage';
+  /**
+   * Who writes the database (default `'one'`): one instance at a time — the lock, or the engine's lease — or
+   * `'many'`: every instance writes, each through a SLOT of its own (the first free of `slots`, or `instance`'s, held
+   * by a named lock): its own node — identity, origin, op log, chain — over the records every instance shares. A
+   * local write lands with its log group in ONE transaction, its records at the rev it read them at; where another
+   * instance moved one first it is read again and the write made again from its prepare (`ifMatch`, `swap`, an
+   * insert's absence, the validator and the unique keys decided again), `retries` times, then
+   * `ALX_ERR_WRITE_CONFLICT`. Every unique key is checked by the storage (a reservation claimed in the set), every
+   * write lands at once (`defer: 0`), and the others' writes are heard through the engine's change stream. Needs an
+   * engine with `capabilities.concurrent` (MongoDB with `transactions` and `changes`); the versions plugin, `drop()`
+   * and a follower are refused (`ALX_ERR_MANY_WRITERS`, `TypeError`).
+   */
+  writers?: 'one' | 'many' | { mode?: 'one' | 'many'; instance?: string; slots?: number; retries?: number };
   /** The listener cap of the storage and its sync manager (default 100); exceeding it throws. */
   maxListeners?: number;
   /** The in-memory entry cache: the last `max` records read or written (default 5000); a live Record pins its own. */

@@ -19,11 +19,12 @@ const stored = (data, meta = { clock: {}, base: 0, deleted: 0 }, extra = {}) => 
   ...extra,
 });
 
-// A record as read, its `_id` (the medium's own) left out: what was handed in.
+// A record as read, its `_id` and `rev` (the medium's own name and count of it, where it answers them) left out: what
+// was handed in.
 const withoutId = (record) => {
   const rest = {};
   for (const key of Object.keys(record)) {
-    if (key !== '_id') rest[key] = record[key];
+    if (key !== '_id' && key !== 'rev') rest[key] = record[key];
   }
   return rest;
 };

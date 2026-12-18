@@ -1236,6 +1236,17 @@ storage.document<Post>('id').then((record) => {
   expectType<Promise<string[]>>(db.records.sids({ after: 'a', limit: 10 }));
   expectError(db.records.ids({ after: 'a', limit: 10 }));
   expectAssignable<syncom.EngineWriteSet>({ records: [{ sid: 'a', text: '{}' }], kv: { put: [['', 'k', 'v']] } });
+  // Several writers: a slot's handle, a row based on a rev, a claim, the revs answered.
+  expectType<boolean>(engine.capabilities.concurrent);
+  expectType<Promise<syncom.EngineDb>>(engine.open('app', { slot: '0' }));
+  expectAssignable<syncom.EngineWriteSet>({
+    records: [{ sid: 'a', text: '{}', rev: 3 }],
+    uniques: { claim: [['User', 'email', '"a"', 'a']] },
+  });
+  expectType<Map<string, number> | undefined>((await db.write({})).revs);
+  expectType<number | undefined>((await db.records.get('a'))?.rev);
+  expectType<'one' | 'many'>((await syncom.createDatabase({ writers: 'many' })).stats().writers.mode);
+  expectError(syncom.createDatabase({ writers: 'some' }));
   // The unique keys' reservations: a write set's member, a store where the engine keeps them.
   expectType<boolean>(engine.capabilities.uniques);
   expectAssignable<syncom.EngineWriteSet>({

@@ -99,6 +99,9 @@ class EntryStore {
   // note's count, so a landing takes away only the notes it wrote.
   #moved = new Map();
   #notes = 0;
+  // Several writers: every entry carries the rev of the record it was read as or made from (src/engine.js `rev`,
+  // src/local-id.js `keepRev`) — a write set's row is based on it.
+  #isConcurrent = false;
   // Per record in pieces: the counter of its piece files and the names its
   // file holds now — what a write keeps or removes.
   #parts = new Map();
@@ -129,6 +132,7 @@ class EntryStore {
     plugins = null,
     measure = null,
     reserved = null,
+    concurrent = false,
   }) {
     this.#db = db;
     this.#tombstones = kvNamespace(db.kv, 'tombstones');
@@ -143,6 +147,7 @@ class EntryStore {
     this.#plugins = plugins;
     this.#measure = measure;
     this.#reserved = reserved;
+    this.#isConcurrent = concurrent;
   }
 
   /** The unique keys the storage keeps reservations of, from here on: `(type) => [{ name, fields }]`, or null. */
@@ -189,7 +194,7 @@ class EntryStore {
   // reserved key, and every value a row put before its landing moved, each given the SMALLEST sid among its holders
   // once the set is in the catalog — none holds it: removed. `{ uniques, taken }`, null for none; `taken` the
   // notes it wrote, let go of once the set landed (`#landed`).
-  #reserve(changes) {
+  #reserve(changes, claiming = null) {
     const pairs = new Map();
     const taken = [];
     for (const id of this.#moved.keys()) {
@@ -212,19 +217,25 @@ class EntryStore {
     }
     if (pairs.size === 0) return null;
     const put = [];
+    const claim = [];
     const remove = [];
     for (const id of pairs.keys()) {
       const pair = pairs.get(id);
       const holders = new Set(this.#catalog.holdersOf(pair[0], pair[1], pair[2]));
       for (const sid of leaving.get(id) ?? []) holders.delete(sid);
-      for (const sid of coming.get(id) ?? []) holders.add(sid);
+      const entering = coming.get(id);
+      for (const sid of entering ?? []) holders.add(sid);
       const least = leastOf(holders);
       if (least === null) remove.push([pair[0], pair[1], pair[2]]);
-      else put.push([pair[0], pair[1], pair[2], least]);
+      // A value a local write gives a record, with several writers: claimed — another instance's holder fails the set.
+      else if (claiming !== null && claiming.has(least) && entering?.has(least) === true) {
+        claim.push([pair[0], pair[1], pair[2], least]);
+      } else put.push([pair[0], pair[1], pair[2], least]);
     }
     const uniques = {};
     if (remove.length > 0) uniques.remove = remove;
     if (put.length > 0) uniques.put = put;
+    if (claim.length > 0) uniques.claim = claim;
     return { uniques, taken };
   }
 
@@ -546,9 +557,11 @@ class EntryStore {
       const isValid = await this.#verify(sid, data, block);
       if (!isValid) throw new SyncomError(`Record ${sid} is invalid`, { code: 'ALX_ERR_INTEGRITY', sid });
     }
+    const rev = this.#isConcurrent && typeof stored.rev === 'number' ? stored.rev : undefined;
     if (encrypted) {
       const sealed = { data: await this.#decrypt(data), meta: null, encrypted: true, block };
       if (stored._id !== undefined) sealed._id = stored._id;
+      if (rev !== undefined) sealed.rev = rev;
       return sealed;
     }
     const entry = { data, meta: await this.#assemble(sid, meta, stored.gen, true), encrypted: false, block };
@@ -556,6 +569,7 @@ class EntryStore {
     if (typeof stored.type === 'string') entry.type = stored.type;
     // The storage's own id of the record (src/engine.js): the catalog's row keeps it from here.
     if (stored._id !== undefined) entry._id = stored._id;
+    if (rev !== undefined) entry.rev = rev;
     return entry;
   }
 
@@ -812,6 +826,17 @@ class EntryStore {
    * catalog read it then, and a watcher must not hear of it twice).
    */
   async writeMany(touched, blockHash, kv = null) {
+    const staged = await this.stageMany(touched, blockHash, kv);
+    await staged.finish(await this.#write(staged.batch));
+  }
+
+  /**
+   * The write set a batch of entries lands as, and what lays the cache and the catalog once the engine answered
+   * (`finish(answer)`): `writeMany` writes it at once; several writers hand it to the log with the group whose ops
+   * made it (src/log.js `land`), one transaction. `claiming` names the records whose reservations the set CLAIMS
+   * (a local write's: another holder fails the set) rather than puts (a peer's, the smaller sid's).
+   */
+  async stageMany(touched, blockHash, kv = null, claiming = null) {
     const rows = [];
     const after = [];
     const copies = [];
@@ -839,6 +864,9 @@ class EntryStore {
       const row = { sid, stored };
       const known = this.localIdOf(sid, entry);
       if (known !== undefined) row._id = known;
+      // Several writers: the rev the write was made against (0, none in the storage) — another instance's write
+      // since fails the set (src/engine.js, ALX_ERR_WRITE_CONFLICT).
+      if (this.#isConcurrent) row.rev = entry.rev ?? 0;
       if (writes.length > 0 || dropped.length > 0) {
         row.pieces = {};
         if (writes.length > 0) row.pieces.put = writes;
@@ -860,9 +888,16 @@ class EntryStore {
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
     if (copies.length > 0) batch.copies = { put: copies };
     // The reservations the set moves ride in it: atomic with the records where the engine has transactions.
-    const reserving = nextRows === null ? null : this.#reserve(changes);
+    const reserving = nextRows === null ? null : this.#reserve(changes, claiming);
     if (reserving !== null) batch.uniques = reserving.uniques;
-    const assigned = (await this.#write(batch))?.assigned ?? null;
+    const finish = (answer) => this.#finish(answer, { rows, after, unfolding, marks, reserving, nextRows, blockHash });
+    return { batch, finish };
+  }
+
+  // A staged set landed (`answer` the engine's `{ assigned, revs }`): the notes it wrote let go of, the cache and
+  // the catalog laid as the records now are.
+  async #finish(answer, { rows, after, unfolding, marks, reserving, nextRows, blockHash }) {
+    const assigned = answer?.assigned ?? null;
     this.#landed(reserving);
     for (let i = 0; i < unfolding.length; i++) this.#folded.delete(unfolding[i][1]);
     for (let i = 0; i < marks.length; i++) marks[i]();
@@ -886,6 +921,9 @@ class EntryStore {
       };
       const localId = assigned?.get(sid) ?? rows[i]._id;
       if (localId !== undefined) cached._id = localId;
+      // The rev the record has now: the next write of it is based on it.
+      const rev = answer?.revs?.get(sid);
+      if (this.#isConcurrent && rev !== undefined) cached.rev = rev;
       this.remember(sid, cached);
       // A held entry's row was put before it landed, with no `_id` yet: the landing gives it the one it answered.
       if (isIndexed) this.#catalog.adoptLocalId(sid, localId);

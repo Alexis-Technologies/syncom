@@ -21,6 +21,7 @@ const { fieldName } = require('./args.js');
 const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
 const { ENTRIES } = require('./symbols.js');
+const { keepRev } = require('./local-id.js');
 const { isPlainObject, asJson, VALIDATED, MAX_MESSAGE, isRecordSid, invalidSid } = require('./shape.js');
 const { nestsWithin, MAX_JSON_DEPTH, MAX_WIRE_DEPTH } = require('./shape.js');
 const { ancestorsOf } = require('./paths.js');
@@ -30,6 +31,10 @@ const { compose } = require('./compose.js');
 // `undefined` for an encrypted record (saved locally, no op), and MISMATCH
 // for a swap whose expectation no longer held.
 const MISMATCH = Symbol('syncom.mismatch');
+// The pause between two tries of a write another instance moved first: 4 ms doubled at every try, jittered, 250 ms
+// at most — long enough for an instance that writes one record over and over to drain its queue.
+const BACKOFF_STEP = 4;
+const MAX_BACKOFF = 250;
 // `expect: ABSENT` — a named insert: a live record there already is ALX_ERR_EXISTS, decided inside the queue.
 const ABSENT = Symbol('syncom.absent');
 // An op of the migration a local write to a record of an older version runs first (`commitIn`): not validated
@@ -421,7 +426,7 @@ const validates = (core, entry, type) => {
 const applyLocal = (core, op, current) => {
   const { entry, changed, delta, rejected, changes } = applyOp(current, op, core.limits);
   refuse(core, op.sid, rejected);
-  return changed ? { entry, delta, changes } : null;
+  return changed ? { entry: keepRev(entry, current), delta, changes } : null;
 };
 
 /**
@@ -487,6 +492,11 @@ const issue = async (core, op, entry) => {
 const land = async (core, op, entry, { ticket, position }) => {
   const { sid } = op;
   await ticket.done;
+  // Several writers: the record landed with its group, one transaction (src/log.js `land`).
+  if (core.many) {
+    core.settled(sid, position);
+    return position;
+  }
   // Logged: the write is durable from here and replicates from the log.
   // Under `createDatabase({ defer })` the file and the block wait for the flush
   // (the DeferredWindow (src/defer.js)): held in memory, the batch unapplied until then.
@@ -1024,13 +1034,53 @@ const landNow = (core, made, position) => {
   }
 };
 
+// Several writers: a write and its records land with its group, ONE transaction, awaited inside the queue — where
+// another instance moved a record first (ALX_ERR_WRITE_CONFLICT) the group failed whole (its seqs taken back), the
+// records are read again and the write made again from its prepare: an `ifMatch`, a `swap`, an insert's absence, the
+// validator and the unique keys decided again over what they are now. `core.retries` tries, then the conflict, with
+// the sid and the attempts.
+const isConflict = (error) => error?.code === 'ALX_ERR_WRITE_CONFLICT';
+const exhausted = (sid, attempts, cause) =>
+  new SyncomError(`Record ${sid}: another instance wrote it ${attempts} times in a row`, {
+    code: 'ALX_ERR_WRITE_CONFLICT',
+    sid,
+    attempts,
+    sids: cause.sids ?? [],
+    uniques: cause.uniques ?? [],
+    cause,
+  });
+// Before the next try: the records read again, and a pause that grows with the tries, jittered — two instances
+// writing one record over and over would otherwise meet at every try.
+const settleConflict = async (core, error, attempt) => {
+  await core.reread(error.sids ?? [], error.uniques ?? []);
+  const ms = Math.random() * Math.min(MAX_BACKOFF, BACKOFF_STEP * 2 ** attempt);
+  await new Promise((resolve) => setTimeout(resolve, ms));
+};
+
 const commitLocal = async (core, type, sid, payload, options) => {
-  const made = await prepare(core, type, sid, payload, options);
-  const { op } = made;
-  if (op === null || op === undefined || op === MISMATCH || made.sealed === true) return outcome(op);
-  const { entry, delta, changes, ctx: context, source, via, before, previous } = made;
-  const issued = await issue(core, op, entry);
-  const done = core.landing(async () => {
+  for (let attempt = 1; ; attempt++) {
+    const made = await prepare(core, type, sid, payload, options);
+    const { op } = made;
+    if (op === null || op === undefined || op === MISMATCH || made.sealed === true) return outcome(op);
+    const issued = await issue(core, op, made.entry);
+    if (core.many) {
+      try {
+        await issued.ticket.done;
+      } catch (error) {
+        if (!isConflict(error)) throw error;
+        if (attempt >= core.retries) throw exhausted(sid, attempt, error);
+        await settleConflict(core, error, attempt);
+        continue;
+      }
+    }
+    return outcome(op, landLocal(core, made, issued));
+  }
+};
+
+// A local write's landing, in log order outside the queue: the record, the announce, the transaction event.
+const landLocal = (core, made, issued) => {
+  const { op, entry, delta, changes, ctx: context, source, via, before, previous } = made;
+  return core.landing(async () => {
     const seq = await land(core, op, entry, issued);
     try {
       await announce(core, op, entry, delta, context, source, via, { seq, before, previous, txn: seq }, changes);
@@ -1054,7 +1104,6 @@ const commitLocal = async (core, type, sid, payload, options) => {
       }
     }
   });
-  return outcome(op, done);
 };
 
 // The unique keys a transaction's own writes would share: the records it
@@ -1121,7 +1170,22 @@ const tracedPrepare = async (core, type, sid, payload, options) => {
   }
 };
 
-const transact = async (core, fn, { actor, source = null, message } = {}) => {
+// Several writers: a transaction whose group failed for a conflict is run again, its function with it (`fn` may run
+// more than once there, as an optimistic transaction does), `core.retries` times.
+const transact = async (core, fn, options = {}) => {
+  if (!core.many) return transactOnce(core, fn, options);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await transactOnce(core, fn, options);
+    } catch (error) {
+      if (!isConflict(error) || error.attempts !== undefined) throw error;
+      if (attempt >= core.retries) throw exhausted(error.sids?.[0] ?? '(a transaction)', attempt, error);
+      await settleConflict(core, error, attempt);
+    }
+  }
+};
+
+const transactOnce = async (core, fn, { actor, source = null, message } = {}) => {
   const opMessage = messageArg(message);
   const items = [];
   const touched = new Map();
@@ -1326,6 +1390,8 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
     const last = item[1];
     core.inflight(sid, touched.get(sid), positions[last]);
   }
+  // Several writers: the group and its records, one transaction — a conflict is thrown here, inside the queue.
+  if (core.many) await ticket.done;
   const done = core.landing(async () => {
     await ticket.done;
     const from = positions[0];
@@ -1342,6 +1408,8 @@ const transact = async (core, fn, { actor, source = null, message } = {}) => {
         const list = pair[1];
         await core.deferred(sid, touched.get(sid), list);
       }
+    } else if (core.many) {
+      // Landed with its group (src/log.js `land`), applied there.
     } else if (await core.land(touched, from, to)) {
       // One append: the positions run from `from` to `to` without a gap.
       core.log.applied(from, to);

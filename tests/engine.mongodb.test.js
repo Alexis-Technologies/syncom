@@ -295,7 +295,7 @@ const KEYS = {
   records: ['p', 'sid'],
   pieces: ['p', 'sid', 'name'],
   copies: ['p', 'tag', 'sid'],
-  log: ['p', 'seq'],
+  log: ['p', 's', 'seq'],
   meta: ['p', 'key'],
   catalog: ['p', 'sid'],
   blobs: ['p', 'digest'],
@@ -368,7 +368,7 @@ const localIds = async (client, name, path, transactions) => {
   assert.notStrictEqual(first.assigned.get('a'), first.assigned.get('b'));
   const records = engine.database.collection('records');
   const a = await db.records.get('a');
-  assert.deepStrictEqual(a, { ...stored({ n: 1 }), _id: first.assigned.get('a') });
+  assert.deepStrictEqual(a, { ...stored({ n: 1 }), _id: first.assigned.get('a'), rev: 1 });
   assert.strictEqual((await records.findOne({ p: path, sid: 'a' }))._id.toHexString(), a._id, 'the document’s');
   assert.deepStrictEqual(JSON.parse(await db.records.raw('a')), stored({ n: 1 }), 'the text as handed in');
   // An update keeps the document's `_id` and answers none; a row's `_id` and the stored object's own are not
@@ -395,7 +395,11 @@ const localIds = async (client, name, path, transactions) => {
   // Made and removed in one set: no `_id` held, none answered.
   const both = await db.write({ records: [{ sid: 'd', stored: stored({}) }], remove: ['d'] });
   assert.deepStrictEqual(both.assigned, new Map());
-  assert.deepStrictEqual(await db.write({}), { assigned: new Map() }, 'an empty write set made nothing');
+  assert.deepStrictEqual(
+    await db.write({}),
+    { assigned: new Map(), revs: new Map() },
+    'an empty write set made nothing',
+  );
 };
 
 // A deletion's event names the document's `_id` alone: its path and sid are the pre-image's, which `records` keeps
@@ -522,6 +526,413 @@ const blobLayout = async (client, name, path) => {
   assert.strictEqual(await heads.countDocuments({ p: path }), 0);
   assert.strictEqual(await parts.countDocuments({ p: `${path}-other` }), 1);
   return db;
+};
+
+// E6, many writers. A database whose collection `name` answers `method` through `wrap(call, args)` once `arm()`ed —
+// the next call alone; the driver's Db and the fake's alike, with what the first open asks of a Db.
+const armedDb = (database, name, method, wrap) => {
+  let armed = false;
+  const db = {
+    collection(collectionName) {
+      const collection = database.collection(collectionName);
+      if (collectionName !== name) return collection;
+      return new Proxy(collection, {
+        get(target, key) {
+          const member = target[key];
+          if (typeof member !== 'function') return member;
+          const call = member.bind(target);
+          if (key !== method) return call;
+          return (...args) => {
+            if (!armed) return call(...args);
+            armed = false;
+            return wrap(call, args);
+          };
+        },
+      });
+    },
+    dropDatabase: () => database.dropDatabase(),
+    admin: () => database.admin(),
+    command: (command) => database.command(command),
+    createCollection: (collectionName, options) => database.createCollection(collectionName, options),
+    listCollections: (filter) => database.listCollections(filter),
+  };
+  return {
+    db,
+    arm: () => {
+      armed = true;
+    },
+  };
+};
+const conflict = (sids, uniques = []) => ({ code: 'ALX_ERR_WRITE_CONFLICT', sids, uniques });
+const noFailure = (error) => assert.fail(error);
+const opsOf = (entries) => entries.map((entry) => entry.op?.n);
+
+// Two slots over one path keep two logs — their documents, their index and segments — and share every other store;
+// a handle without a slot has the log of `''`; remove(path) takes every slot's.
+const slotsApart = async (client, name, path) => {
+  const database = client.db(name);
+  const a = mongoEngine({ client, name, transactions: true });
+  const b = mongoEngine({ client, name, transactions: true });
+  const west = await a.open(path, { logger: null, slot: '0' });
+  const east = await b.open(path, { logger: null, slot: 'east' });
+  const none = await a.open(path, { logger: null });
+  const group = (first, last) => ({ first, last, onFail: noFailure });
+  assert.strictEqual(await west.log.append([{ seq: 1, op: { n: 'w1' } }], null, group(1, 1)), true);
+  const two = [
+    { seq: 1, op: { n: 'e1' } },
+    { seq: 2, op: { n: 'e2' } },
+  ];
+  assert.strictEqual(await east.log.append(two, null, group(1, 2)), true, 'seq 1 again: another slot’s');
+  assert.strictEqual(await none.log.append([{ seq: 1, op: { n: 'n1' } }], null, group(1, 1)), true);
+  await west.log.saveIndex({ floor: 1, n: 'west' });
+  await east.log.saveIndex({ floor: 1, n: 'east' });
+  await east.log.seal(two, 1, 2);
+  const docs = await database
+    .collection('log')
+    .find({ p: path }, { sort: { s: 1, seq: 1 } })
+    .toArray();
+  assert.deepStrictEqual(
+    docs.map((doc) => [doc.s, doc.seq]),
+    [
+      ['', 1],
+      ['0', 1],
+      ['east', 1],
+      ['east', 2],
+    ],
+  );
+  const keys = (await database.collection('meta').find({ p: path }).toArray()).map((doc) => doc.key).sort();
+  assert.deepStrictEqual(keys, ['index:0', 'index:east', 'segments:east']);
+  // Opened again — through the other engine — each slot loads its own log alone.
+  const westAgain = await b.open(path, { logger: null, slot: '0' });
+  const eastAgain = await a.open(path, { logger: null, slot: 'east' });
+  const loadedWest = await westAgain.log.load();
+  assert.deepStrictEqual([opsOf(loadedWest.entries), loadedWest.index], [['w1'], { floor: 1, n: 'west' }]);
+  assert.deepStrictEqual(westAgain.log.segments, []);
+  const loadedEast = await eastAgain.log.load();
+  assert.deepStrictEqual([opsOf(loadedEast.entries), loadedEast.index], [['e1', 'e2'], { floor: 1, n: 'east' }]);
+  assert.deepStrictEqual(eastAgain.log.segments, [{ from: 1, to: 2, count: 2 }]);
+  const loadedNone = await (await b.open(path, { logger: null })).log.load();
+  assert.deepStrictEqual([opsOf(loadedNone.entries), loadedNone.index], [['n1'], null]);
+  // A drop is the slot's own segment.
+  await eastAgain.log.drop(eastAgain.log.segments[0]);
+  assert.deepStrictEqual(await database.collection('log').countDocuments({ p: path, s: 'east' }), 0);
+  assert.deepStrictEqual(await database.collection('log').countDocuments({ p: path, s: '0' }), 1);
+  // Every other store is the path's: one slot writes, the other reads.
+  await west.write({ records: [{ sid: 'r', stored: stored({ n: 1 }) }], kv: { put: [['index', 'x.json', '1']] } });
+  assert.deepStrictEqual((await east.records.get('r')).data, { n: 1 });
+  assert.strictEqual(await east.kv.get('index', 'x.json'), '1');
+  // A slot is a text of a record sid's class.
+  for (const slot of ['', 'a/b', '.hidden', 7, {}]) {
+    await assert.rejects(() => a.open(path, { slot }), { name: 'ArgumentError', message: /slot/ }, `${slot}`);
+  }
+  await a.remove(path);
+  assert.strictEqual(await database.collection('log').countDocuments({ p: path }), 0, 'every slot’s log');
+  assert.strictEqual(await database.collection('meta').countDocuments({ p: path }), 0);
+};
+
+// A record counts its writes: `rev` 1 at its insert and one up at every write, answered by get and getMany, never in
+// its text; a set based on revs answers the rev each record it wrote holds now.
+const revsCounted = async (client, name, path, transactions) => {
+  const engine = mongoEngine({ client, name, transactions });
+  const records = engine.database.collection('records');
+  const db = await engine.open(path, { logger: null });
+  const first = await db.write({ records: [{ sid: 'a', stored: stored({ n: 1 }) }] });
+  assert.deepStrictEqual(first.revs, new Map(), 'no row based on a rev: none read');
+  assert.strictEqual((await db.records.get('a')).rev, 1);
+  await db.write({
+    records: [
+      { sid: 'a', stored: stored({ n: 2 }) },
+      { sid: 'b', text: JSON.stringify(stored({})) },
+    ],
+  });
+  const both = await db.records.getMany(['b', 'a']);
+  assert.deepStrictEqual([both.get('a').rev, both.get('b').rev], [2, 1]);
+  // A record read back and written again: neither its `_id` nor its `rev` lands in the text.
+  await db.write({ records: [{ sid: 'a', stored: await db.records.get('a') }] });
+  const doc = await records.findOne({ p: path, sid: 'a' });
+  assert.deepStrictEqual([JSON.parse(doc.t), doc.rev], [stored({ n: 2 }), 3]);
+  assert.strictEqual(JSON.parse(await db.records.raw('a')).rev, undefined);
+  // Removed and made again: another document, counted from 1.
+  await db.write({ remove: ['b'] });
+  await db.write({ records: [{ sid: 'b', stored: stored({}) }] });
+  assert.strictEqual((await db.records.get('b')).rev, 1);
+  if (!transactions) return;
+  const answer = await db.write({
+    records: [
+      { sid: 'a', stored: stored({ n: 4 }), rev: 3 },
+      { sid: 'c', stored: stored({}), rev: 0 },
+      { sid: 'b', stored: stored({ n: 5 }) },
+      { sid: 'd', stored: stored({}), rev: 0 },
+    ],
+    remove: ['d'],
+  });
+  assert.deepStrictEqual(
+    [...answer.revs].sort(),
+    [
+      ['a', 4],
+      ['b', 2],
+      ['c', 1],
+    ],
+    'every record written, the one removed none',
+  );
+  assert.deepStrictEqual([...answer.assigned.keys()], ['c']);
+  assert.strictEqual((await db.records.get('a')).rev, 4);
+};
+
+// A set based on a rev that moved writes nothing — neither through write() nor with a log group — and names every
+// record that moved; rev 0 refuses a record that exists; based on what is there now, the set lands.
+const conflictWritesNothing = async (client, name, path) => {
+  const database = client.db(name);
+  const mine = await mongoEngine({ client, name, transactions: true }).open(path, { logger: null, slot: '0' });
+  const theirs = await mongoEngine({ client, name, transactions: true }).open(path, { logger: null, slot: '1' });
+  await mine.write({
+    records: [
+      { sid: 'a', stored: stored({ n: 1 }), rev: 0 },
+      { sid: 'b', stored: stored({ n: 1 }), rev: 0 },
+    ],
+  });
+  // Another writer moves b.
+  await theirs.write({ records: [{ sid: 'b', stored: stored({ n: 2 }), rev: 1 }] });
+  const set = {
+    records: [
+      { sid: 'a', stored: stored({ n: 9 }), rev: 1, pieces: { put: [['a~1.json', '{}']] } },
+      { sid: 'b', stored: stored({ n: 9 }), rev: 1 },
+      { sid: 'c', stored: stored({}), rev: 0 },
+    ],
+    kv: { put: [['index', 'x.json', '1']], remove: [['index', 'kept.json']] },
+    copies: { put: [['v1', 'a', '{}']] },
+    uniques: { put: [['Task', 'k', '"v"', 'a']], claim: [['Task', 'k', '"w"', 'c']] },
+  };
+  await mine.kv.put('index', 'kept.json', '1');
+  const snapshot = await dump(database, path);
+  await assert.rejects(() => mine.write(set), conflict(['b']));
+  assert.deepStrictEqual(await dump(database, path), snapshot, 'nothing of the set');
+  // Rev 0 is "the record must not exist": every one that does is named.
+  const made = [
+    { sid: 'a', stored: stored({}), rev: 0 },
+    { sid: 'new', stored: stored({}), rev: 0 },
+    { sid: 'b', stored: stored({}), rev: 0 },
+  ];
+  await assert.rejects(() => mine.write({ records: made }), conflict(['a', 'b']));
+  // With a log group: `onFail` hears the conflict, and neither the group nor the set landed.
+  const failures = [];
+  const options = { first: 1, last: 1, onFail: (error) => failures.push(error), with: set };
+  assert.strictEqual(await mine.log.append([{ seq: 1, op: { n: 1 } }], null, options), false);
+  assert.deepStrictEqual(
+    [failures.length, failures[0].code, failures[0].sids, failures[0].uniques],
+    [1, 'ALX_ERR_WRITE_CONFLICT', ['b'], []],
+  );
+  assert.deepStrictEqual(await dump(database, path), snapshot, 'nothing of the group nor of the set');
+  // Based on what b holds now, the set lands with its group.
+  set.records[1].rev = 2;
+  const answer = await mine.log.append([{ seq: 1, op: { n: 1 } }], null, { ...options, onFail: noFailure });
+  assert.deepStrictEqual([...answer.revs].sort(), [
+    ['a', 2],
+    ['b', 3],
+    ['c', 1],
+  ]);
+  assert.deepStrictEqual([...answer.assigned.keys()], ['c']);
+  assert.deepStrictEqual((await theirs.records.get('b')).data, { n: 9 });
+  assert.strictEqual(await theirs.kv.get('index', 'kept.json'), null);
+  assert.strictEqual(await database.collection('log').countDocuments({ p: path, s: '0' }), 1);
+};
+
+// A claim is a put where nobody holds the value or its own sid does; another holder refuses the set whole, named
+// with its holder — beside any record that moved. Without transactions a claim, a rev and `with` are refused.
+const claimsHeld = async (client, name, path) => {
+  const database = client.db(name);
+  const db = await mongoEngine({ client, name, transactions: true }).open(path, { logger: null, slot: '0' });
+  await db.write({
+    records: [{ sid: 'r1', stored: stored({}), rev: 0 }],
+    uniques: { claim: [['Task', 'email', '"a"', 'r1']] },
+  });
+  assert.strictEqual(await db.uniques.get('Task', 'email', '"a"'), 'r1');
+  // Its own sid claims it again: granted, with the rest of the set.
+  await db.write({
+    records: [{ sid: 'r1', stored: stored({ n: 2 }), rev: 1 }],
+    uniques: {
+      claim: [
+        ['Task', 'email', '"a"', 'r1'],
+        ['Task', 'email', '"b"', 'r1'],
+      ],
+    },
+  });
+  assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [
+    ['"a"', 'r1'],
+    ['"b"', 'r1'],
+  ]);
+  const snapshot = await dump(database, path);
+  // Another holder: refused, nothing of the set — a value of another key, or not held, would have been granted.
+  const claimed = {
+    records: [{ sid: 'r2', stored: stored({}), rev: 0 }],
+    uniques: {
+      claim: [
+        ['Task', 'email', '"a"', 'r2'],
+        ['Task', 'email', '"c"', 'r2'],
+        ['Task', 'name', '"a"', 'r2'],
+      ],
+    },
+  };
+  await assert.rejects(() => db.write(claimed), conflict([], [['Task', 'email', '"a"', 'r1']]));
+  assert.deepStrictEqual(await dump(database, path), snapshot, 'nothing of the set');
+  // A rev that moved and a value held: both named.
+  await assert.rejects(
+    () =>
+      db.write({
+        records: [{ sid: 'r1', stored: stored({}), rev: 1 }],
+        uniques: { claim: [['Task', 'email', '"b"', 'r2']] },
+      }),
+    conflict(['r1'], [['Task', 'email', '"b"', 'r1']]),
+  );
+  await assert.rejects(() => db.write({ records: [{ sid: 'r', stored: stored({}), rev: -1 }] }), {
+    name: 'ArgumentError',
+    message: /rev/,
+  });
+  // Without transactions nothing is checked atomically: refused.
+  const plain = await mongoEngine({ client, name }).open(`${path}-plain`, { logger: null });
+  assert.strictEqual(plain.capabilities.concurrent, false);
+  await assert.rejects(() => plain.write({ uniques: { claim: [['Task', 'email', '"a"', 'r']] } }), {
+    name: 'ArgumentError',
+    message: /claim/,
+  });
+  await assert.rejects(() => plain.write({ records: [{ sid: 'r', stored: stored({}), rev: 0 }] }), {
+    name: 'ArgumentError',
+    message: /rev/,
+  });
+  const failures = [];
+  const options = { first: 1, last: 1, onFail: (error) => failures.push(error), with: {} };
+  assert.strictEqual(await plain.log.append([{ seq: 1, op: {} }], null, options), false);
+  assert.deepStrictEqual([failures[0].name, /transactions/.test(failures[0].message)], ['ArgumentError', true]);
+  assert.strictEqual(await database.collection('log').countDocuments({ p: `${path}-plain` }), 0);
+};
+
+// `with` lands with the group in one transaction: what the set answers comes back from append(), and a failure of
+// the group's own statement — after every statement of the set — leaves neither.
+const landsWithGroup = async (client, name, path) => {
+  const database = client.db(name);
+  const refusing = armedDb(database, 'log', 'bulkWrite', async () => {
+    throw new Error('refused: log');
+  });
+  const db = await mongoEngine({ client, db: refusing.db, transactions: true }).open(path, { logger: null, slot: '0' });
+  const set = {
+    records: [{ sid: 'r', stored: stored({ n: 1 }), rev: 0, pieces: { put: [['r~1.json', '{}']] } }],
+    kv: { put: [['blockchain', 'h.json', '{}']] },
+    uniques: { claim: [['Task', 'n', '1', 'r']] },
+  };
+  const answer = await db.log.append([{ seq: 1, op: { n: 1 } }], null, {
+    first: 1,
+    last: 1,
+    onFail: noFailure,
+    with: set,
+  });
+  assert.deepStrictEqual([...answer.revs], [['r', 1]]);
+  assert.deepStrictEqual([...answer.assigned.keys()], ['r']);
+  assert.deepStrictEqual((await db.records.get('r')).data, { n: 1 });
+  assert.strictEqual(await db.pieces.get('r', 'r~1.json'), '{}');
+  assert.strictEqual(await db.kv.get('blockchain', 'h.json'), '{}');
+  assert.strictEqual(await db.uniques.get('Task', 'n', '1'), 'r');
+  const snapshot = await dump(database, path);
+  refusing.arm();
+  const failures = [];
+  const next = {
+    records: [
+      { sid: 'r', stored: stored({ n: 2 }), rev: 1, pieces: { remove: ['r~1.json'] } },
+      { sid: 's', stored: stored({}), rev: 0 },
+    ],
+    kv: { put: [['blockchain', 'i.json', '{}']] },
+    uniques: { claim: [['Task', 'n', '2', 's']] },
+    copies: { put: [['v1', 'r', '{}']] },
+  };
+  const failed = await db.log.append([{ seq: 2, op: { n: 2 } }], null, {
+    first: 2,
+    last: 2,
+    onFail: (error) => failures.push(error),
+    with: next,
+  });
+  assert.deepStrictEqual([failed, failures.length], [false, 1]);
+  assert.match(failures[0].message, /refused: log/);
+  assert.deepStrictEqual(await dump(database, path), snapshot, 'neither the group nor the set');
+  // The same group lands next, and without `with` an append answers true as it always did.
+  assert.strictEqual(
+    (await db.log.append([{ seq: 2, op: { n: 2 } }], null, { first: 2, last: 2, onFail: noFailure, with: next })).revs
+      .size,
+    2,
+  );
+  const plain = { first: 3, last: 3, onFail: noFailure };
+  assert.strictEqual(await db.log.append([{ seq: 3, op: { n: 3 } }], null, plain), true);
+  const loaded = await (await mongoEngine({ client, name }).open(path, { logger: null, slot: '0' })).log.load();
+  assert.deepStrictEqual(opsOf(loaded.entries), [1, 2, 3]);
+};
+
+// Where the check read missed a record made since (a stale read), the rev-0 row's insert collides with the key's
+// index — the set's conflict; a row whose rev the check found, over a document of a newer lease, is the fence's.
+const collisionIsConflict = async (client, name, path) => {
+  const database = client.db(name);
+  const blind = armedDb(database, 'records', 'find', () => ({ toArray: async () => [] }));
+  const db = await mongoEngine({ client, db: blind.db, transactions: true }).open(path, { logger: null, slot: '0' });
+  await db.write({ records: [{ sid: 'a', stored: stored({ n: 1 }), rev: 0 }] });
+  const snapshot = await dump(database, path);
+  blind.arm();
+  await assert.rejects(
+    () =>
+      db.write({
+        records: [
+          { sid: 'fresh', stored: stored({}), rev: 0 },
+          { sid: 'a', stored: stored({ n: 2 }), rev: 0 },
+        ],
+      }),
+    conflict(['a']),
+  );
+  assert.deepStrictEqual(await dump(database, path), snapshot, 'the transaction took the record made before back');
+  // A newer lease wrote b: a row based on b's rev is refused by the fence, not as a conflict.
+  const holder = await mongoEngine({ client, name, transactions: true }).open(path, { logger: null });
+  const lease = await holder.lock({ staleAfter: 60_000 });
+  await holder.write({ records: [{ sid: 'b', stored: stored({}) }] });
+  await assert.rejects(() => db.write({ records: [{ sid: 'b', stored: stored({ n: 1 }), rev: 1 }] }), {
+    code: 'ALX_ERR_LEASE_LOST',
+  });
+  await lease.release();
+};
+
+// Two engines over one client — two processes over one server — writing one record through compare-and-set: every
+// write lands once, none lost, and each hears the other's records, never its own.
+const noLostUpdate = async (client, name, path, exact) => {
+  const a = await mongoEngine({ client, name, transactions: true }).open(path, { logger: null, slot: '0' });
+  const b = await mongoEngine({ client, name, transactions: true }).open(path, { logger: null, slot: '1' });
+  const heard = [];
+  const stop = a.changes.subscribe((message) => heard.push(message));
+  await sleep(exact ? 0 : 500);
+  let conflicts = 0;
+  const bump = async (db, times) => {
+    for (let i = 0; i < times; i++) {
+      for (;;) {
+        const held = await db.records.get('counter');
+        const count = held === null ? 0 : held.data.n;
+        try {
+          await db.write({ records: [{ sid: 'counter', stored: stored({ n: count + 1 }), rev: held?.rev ?? 0 }] });
+          break;
+        } catch (error) {
+          if (error.code !== 'ALX_ERR_WRITE_CONFLICT') throw error;
+          conflicts++;
+        }
+      }
+    }
+  };
+  await Promise.all([bump(a, 15), bump(b, 15)]);
+  const final = await b.records.get('counter');
+  assert.deepStrictEqual([final.data.n, final.rev], [30, 30], 'thirty writes, none lost');
+  await until(() => heard.length > 0, 'the other writer heard');
+  await sleep(exact ? 20 : 500);
+  stop();
+  assert.ok(
+    heard.every((message) => message.records?.[0] === 'counter'),
+    JSON.stringify(heard),
+  );
+  if (exact) {
+    // In memory an event carries the document as it was written: a's are its own, b's fifteen heard.
+    assert.ok(conflicts > 0, 'the two raced');
+    assert.strictEqual(heard.length, 15);
+  }
 };
 
 describe('MongoDB engine (the driver in memory)', () => {
@@ -929,6 +1340,43 @@ describe('MongoDB engine (the driver in memory): the catalog and what does not r
   });
 });
 
+describe('MongoDB engine (the driver in memory): many writers, each through a slot', () => {
+  it('should say concurrent where it has transactions and change streams, and nowhere else', () => {
+    assert.strictEqual(fresh().capabilities.concurrent, false);
+    assert.strictEqual(fresh({ transactions: true }).capabilities.concurrent, true);
+    assert.strictEqual(fresh({ transactions: true, changes: false }).capabilities.concurrent, false);
+  });
+
+  it('should keep two slots’ logs apart over one path — documents, index and segments — and share every other store', async () => {
+    await slotsApart(createFakeMongo(), 'slots', '/slots');
+  });
+
+  it('should count a record’s writes as its rev, answer it on get and getMany and never in its text, in order and in transactions', async () => {
+    await revsCounted(createFakeMongo(), 'revs', '/revs', false);
+    await revsCounted(createFakeMongo(), 'revs', '/revs', true);
+  });
+
+  it('should write nothing of a set whose rev moved — through write() or with a log group — and fail it ALX_ERR_WRITE_CONFLICT with every sid that moved', async () => {
+    await conflictWritesNothing(createFakeMongo(), 'conflict', '/conflict');
+  });
+
+  it('should grant a claim where nobody or the same sid holds the value, refuse the set whole where another does, and refuse a claim, a rev and with outside a transaction', async () => {
+    await claimsHeld(createFakeMongo(), 'claims', '/claims');
+  });
+
+  it('should land the write set of `with` in the group’s transaction, answer it from append(), and leave neither where the group’s statement fails', async () => {
+    await landsWithGroup(createFakeMongo(), 'with', '/with');
+  });
+
+  it('should take a rev-0 row’s insert that collides with the key’s index as the conflict, and a newer lease’s document as the fence', async () => {
+    await collisionIsConflict(createFakeMongo(), 'collide', '/collide');
+  });
+
+  it('should lose no write of two engines over one client writing one record by its rev, each hearing the other’s alone', async () => {
+    await noLostUpdate(createFakeMongo(), 'race', '/race', true);
+  });
+});
+
 describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, () => {
   let client = null;
   const name = `syncom-test-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -979,6 +1427,35 @@ describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, ()
 
   it('should let a writer whose lease was lost write nothing more, not at its close (the driver)', async () => {
     await lostLeaseWritesNothing(client, name, '/lost');
+  });
+
+  it('should keep two slots’ logs apart over one path and share every other store (the driver)', async () => {
+    await slotsApart(client, name, '/e6-slots');
+  });
+
+  it('should count a record’s writes as its rev (the driver)', async () => {
+    await revsCounted(client, name, '/e6-revs-ordered', false);
+    await revsCounted(client, name, '/e6-revs-transactions', true);
+  });
+
+  it('should write nothing of a set whose rev moved and fail it ALX_ERR_WRITE_CONFLICT (the driver)', async () => {
+    await conflictWritesNothing(client, name, '/e6-conflict');
+  });
+
+  it('should grant a claim to nobody’s or the same sid’s value and refuse another holder’s (the driver)', async () => {
+    await claimsHeld(client, name, '/e6-claims');
+  });
+
+  it('should land the write set of `with` in the group’s transaction, and neither where the group fails (the driver)', async () => {
+    await landsWithGroup(client, name, '/e6-with');
+  });
+
+  it('should take a rev-0 row’s collision as the conflict and a newer lease’s document as the fence (the driver)', async () => {
+    await collisionIsConflict(client, name, '/e6-collide');
+  });
+
+  it('should lose no write of two engines writing one record by its rev (the driver)', async () => {
+    await noLostUpdate(client, name, '/e6-race', false);
   });
 
   it('should keep a database over the driver through writes, pieces, tags, the chain and a reopen, a follower hearing it', async () => {

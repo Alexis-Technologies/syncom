@@ -57,19 +57,21 @@ database asks nothing a medium lacks.
 | `append` | `false` | The log's medium appends a line to a journal (a file per group otherwise) |
 | `localId` | `false` | A record read answers its `_id`, the medium's own name of the record, and `write()` the ones it made (see [records](#records)) |
 | `uniques` | `false` | A `uniques` store keeps a unique key's reservations, and a write set's `uniques` member lands with the rest (see [uniques](#uniques)) |
+| `concurrent` | `false` | Several instances write the database at once, each through a slot of its own (see [Many writers](#many-writers)) |
 
 What the shipped engines declare:
 
-| Engine | `atomicBatch` | `indexes` | `changeStream` | `exclusiveCreate` | `lock` | `shared` | `blobs` | `append` | `localId` | `uniques` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` | true | true |
-| `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false | true | true |
-| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true |
-| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true | true |
-| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true | true |
+| Engine | `atomicBatch` | `indexes` | `changeStream` | `exclusiveCreate` | `lock` | `shared` | `blobs` | `append` | `localId` | `uniques` | `concurrent` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` | true | true | false |
+| `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false | true | true | false |
+| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true | false |
+| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true | true | false |
+| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true | true | `transactions` and `changes` |
 
 The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the capabilities of the engine they wrap,
-`localId` included; `atRest()` answers `indexes` and `uniques` false.
+`localId` included; `atRest()` answers `indexes`, `uniques` and `concurrent` false, and an engine over a port
+`concurrent` false (a slot and a log group's write set do not cross the port).
 
 ## The database an engine opens
 
@@ -148,10 +150,11 @@ its file as a tombstone until a cleanup folds an old one into the `tombstones` n
 ### records
 
 `get(sid)` → the stored record (`{ data, meta, encrypted, timestamp, block, gen?, type? }`, `type` the
-collection of a tombstone whose data is empty) with its `_id` beside, or `null`; a record the medium holds that is no
+collection of a tombstone whose data is empty) with its `_id` beside — and its `rev` where the engine counts a
+record's writes (MongoDB; see [Many writers](#many-writers)) — or `null`; a record the medium holds that is no
 record rejects with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`, the parse error as `cause`). `raw(sid)` → its text as
-it was handed in (a native engine stringifies on demand), no `_id` in it. `has(sid)`. `getMany(sids)` → a `Map` of the
-sids found, in the order asked, each with its `_id`. `sids({ after, limit })` → every sid the medium holds,
+it was handed in (a native engine stringifies on demand), no `_id` or `rev` in it. `has(sid)`. `getMany(sids)` → a
+`Map` of the sids found, in the order asked, each with its `_id` (and `rev`). `sids({ after, limit })` → every sid the medium holds,
 tombstones included, in sid order, after `after`, at most `limit`. Records are written only through `write(batch)`.
 
 A record's `_id` is the medium's own, local name of the record: never replicated, never in an op, a meta, the log,
@@ -303,7 +306,7 @@ engine's is the journal store of `src/files/journal.js`; the memory engine's `lo
 | Member | Meaning |
 | --- | --- |
 | `load()` | The saved index, every retained entry sorted and unique, the open groups with the seqs no segment holds yet, the floor, and what the open could not read |
-| `append(entries, headers, { first, last, sealedTo, onFail, entriesBetween })` | One group, durable; answers whether it landed. A group that did not calls `onFail(error)` before anything else is awaited |
+| `append(entries, headers, { first, last, sealedTo, onFail, entriesBetween, with })` | One group, durable; answers whether it landed. A group that did not calls `onFail(error)` before anything else is awaited. `with`, where `capabilities.concurrent`: a [write set](#the-write-set) landed in the group's transaction — the two whole or neither — and the answer is the set's `{ assigned, revs }` where it is given (see [Many writers](#many-writers)) |
 | `seal(entries, from, to)` | A segment of the seqs `from`..`to`, whole or not at all |
 | `sealed(to)` | The open groups up to `to` let go once their segment holds them |
 | `drop(segment)` | The oldest segment removed (compaction) |
@@ -318,18 +321,22 @@ chain's block and tail ride in it as kv puts.
 
 ```ts
 {
-  records?: { sid, stored?, text?, _id?, pieces?: { put?: [name, text][], remove?: name[] } }[],
+  records?: { sid, stored?, text?, _id?, rev?, pieces?: { put?: [name, text][], remove?: name[] } }[],
   remove?: sid[],                              // records removed (a tombstone folded, a record forgotten)
   kv?: { put?: [ns, key, value, options?][], remove?: [ns, key][] },
   copies?: { put?: [tag, sid, text][], remove?: [tag, sid][] },
-  uniques?: { drop?: [entity, key][], remove?: [entity, key, value][], put?: [entity, key, value, sid][] },
+  uniques?: {
+    drop?: [entity, key][], remove?: [entity, key, value][], put?: [entity, key, value, sid][],
+    claim?: [entity, key, value, sid][],       // where capabilities.concurrent: a put only where no other sid holds it
+  },
 }
 ```
 
 A record row carries `stored` (the object) or `text` (its JSON as given), exactly one, and MAY carry `_id`, the
-record's `_id` the core read (`isLocalId`: a positive integer or 24 hex digits). Every namespace, key, tag and
-piece's name is a kv key, every sid a record sid, every value a text; a reservation's `entity` and `key` are
-non-empty texts and its `value` a text; anything else is a `TypeError` naming the member (`checkWriteSet` in
+record's `_id` the core read (`isLocalId`: a positive integer or 24 hex digits), and `rev`, the rev the row was based
+on where `capabilities.concurrent` (a non-negative safe integer; see [Many writers](#many-writers)). Every namespace,
+key, tag and piece's name is a kv key, every sid a record sid, every value a text; a reservation's `entity` and `key`
+are non-empty texts and its `value` a text; anything else is a `TypeError` naming the member (`checkWriteSet` in
 `src/write-set.js`).
 
 `uniques` is for an engine that keeps [reservations](#uniques) alone (`atRest()` refuses a set that carries it). It
@@ -338,7 +345,8 @@ absent one is nothing), `put` makes the sid the value's holder, over whatever he
 
 `write(batch)` resolves `{ assigned }`: a `Map` of sid → `_id` of every record the set made new — a record the
 medium did not hold, or one written by hand without an `_id` — and an empty `Map` where it made none (a set of kv
-texts, copies or removals alone). A record written again keeps its `_id` and is not in it. A removal takes the
+texts, copies or removals alone). Where `capabilities.concurrent` it resolves `revs` beside it, a `Map` of sid → the
+rev each record it wrote holds now (see [Many writers](#many-writers)). A record written again keeps its `_id` and is not in it. A removal takes the
 `_id` with the record. The engines that have the record's `_id` at hand (memory, SQLite, MongoDB) keep their own and
 need no row's word; the files and IndexedDB engines take the row's at its word, with no read, and read the record
 they overwrite only where the row names none.
@@ -349,6 +357,35 @@ puts (a chain block before the records it names), then the tags' copies (a recor
 before its file changes), then each record with the pieces it makes first and the pieces it drops last, then
 the removals, the copies removed and the kv removals. The MongoDB engine without transactions keeps the same
 order and makes every put an upsert, so a set that failed midway is landed again whole by the replay.
+
+## Many writers
+
+Where `capabilities.concurrent` (MongoDB under `transactions` with change streams), several instances write one
+database at once (`createDatabase({ writers: 'many' })`), each through a slot of its own:
+
+- **`engine.open(path, { slot })`.** The slot is a text of a record sid's class (an `ArgumentError` otherwise). The
+  handle's `log` store is the slot's own — its entries, its index and its segments, apart from every other slot's
+  and from the log of a handle opened without one — and every other store (`kv`, `records`, `pieces`, `copies`,
+  `uniques`, `catalog`, `blobs`) is the path's, shared. `remove(path)` takes every slot's log.
+- **A record counts its writes.** A stored record answers `rev` beside `_id`: a positive integer, 1 at its insert,
+  one up at every write; a record removed and made again counts from 1. It is never in the record's text.
+- **A row is based on a rev.** A record row of a write set MAY carry `rev`, the rev it was prepared against — `0`
+  for "the record must not exist". Where any row carries one, the set lands only if every such record still holds
+  that rev; otherwise nothing of the set is written and it fails with `ALX_ERR_WRITE_CONFLICT`, `sids` the records
+  that moved (every one), `uniques` `[]`.
+- **A value is claimed.** `uniques.claim` `[entity, key, value, sid]` is a put that lands only where the value is
+  not reserved or is reserved by the same sid; a value another sid holds fails the set the same way, `uniques` the
+  claims refused as `[entity, key, value, holder]`. A claim is checked against the reservations as the set found
+  them, before its own `drop`, `remove` and `put`.
+- **A log group carries the rest of its landing.** `log.append(entries, headers, { …, with })` lands the write set
+  `with` (records with their pieces, kv puts, reservations, copies) in the same transaction as the group's entries:
+  the two whole or neither. It answers the set's `{ assigned, revs }` where it answered `true`; a conflict, as any
+  failure, reaches `onFail(error)` — the group failed — and it answers `false`.
+- **A set answers the revs it made.** `{ assigned, revs }`: `revs` a `Map` of sid → the rev each record the set
+  wrote (not removed) holds now, for a set where any row is based on a rev; empty for one where none is (no rev is
+  read for nobody's comparison).
+
+A rev, a claim or `with` needs the engine's transactions: without them each is an `ArgumentError`.
 
 ## The files engine
 
@@ -536,6 +573,17 @@ MongoDB 6.0. With `changes` on, the first open asks the server's version and ref
 `ArgumentError` that names `changes: false`. There is no `estimate()`: `db.quota()` answers nulls. `remove(path)` deletes the path's
 documents, its lease document and its named locks' documents. The lease is described under
 [One instance per database](#one-instance-per-database).
+
+Under `transactions` with change streams the engine is `concurrent` ([Many writers](#many-writers)): a slot's log
+documents carry `s`, the slot (`''` without one), under the unique index `{ p, s, seq }`, and its index and segments
+are the `meta` keys `index:<slot>` and `segments:<slot>` (`index` and `segments` without one); a record document
+carries `rev`, set to 1 at its insert and counted up by `$inc` at every write. A set based on revs reads the revs of
+its records and the holders of its claims inside its transaction before any statement, so a conflict writes nothing
+and names everything that moved; a row's own statement carries its condition too (`rev`, or `rev: { $exists: false }`
+for 0), so a record made since the read collides with `{ p, sid }` (a conflict), while a row whose rev was found but
+whose document a newer lease wrote is refused by the fence (`ALX_ERR_LEASE_LOST`). A slot's handle never takes the
+database's lease: it writes with the generation the lease document held at its open, as every handle that never
+locked does. Without `transactions` a row's `rev`, a claim and `with` are an `ArgumentError`.
 
 The subpath also exports `mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention,
 logger })`, a shared log over two collections of the same MongoDB for the hubs of a mesh (an entry unique by

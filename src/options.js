@@ -83,6 +83,35 @@ const positiveInteger = (value, message) => {
 
 // How long a record file may lag the log by default: one frame.
 const DEFAULT_DEFER = 16;
+// Several instances writing one database at once (`writers: 'many'`): a slot each, a pool of so many by default, a
+// write tried again so many times when another instance moved its records first.
+const DEFAULT_SLOTS = 64;
+const DEFAULT_RETRIES = 8;
+const WRITER_KEYS = new Set(['mode', 'instance', 'slots', 'retries']);
+// A slot's own name, as a lock's (src/named-lock.js): letters, digits, `_ @ - .`, 128 at most, no leading dot.
+const INSTANCE = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
+
+// `writers`: `'one'` (the database held by one instance — the lock, or the engine's lease) or `'many'` (each
+// instance through a slot of its own), or the object form: `{ mode, instance, slots, retries }`.
+const normalizeWriters = (writers) => {
+  if (writers === undefined || writers === 'one') return { mode: 'one' };
+  if (writers === 'many') return { mode: 'many', instance: null, slots: DEFAULT_SLOTS, retries: DEFAULT_RETRIES };
+  if (!isPlainObject(writers)) {
+    throw new ArgumentError("createDatabase({ writers }): writers must be 'one', 'many' or an object");
+  }
+  for (const key of Object.keys(writers)) {
+    if (!WRITER_KEYS.has(key)) throw new ArgumentError(`createDatabase({ writers }): unknown key '${key}'`);
+  }
+  const { mode = 'many', instance = null, slots = DEFAULT_SLOTS, retries = DEFAULT_RETRIES } = writers;
+  if (mode === 'one') return { mode: 'one' };
+  if (mode !== 'many') throw new ArgumentError("createDatabase({ writers }): writers.mode must be 'one' or 'many'");
+  if (instance !== null && (typeof instance !== 'string' || !INSTANCE.test(instance))) {
+    throw new ArgumentError('createDatabase({ writers }): writers.instance is a name of letters, digits, _ @ - .');
+  }
+  const slotCount = positiveInteger(slots, 'createDatabase({ writers }): writers.slots must be a positive integer');
+  const tries = positiveInteger(retries, 'createDatabase({ writers }): writers.retries must be a positive integer');
+  return { mode: 'many', instance, slots: slotCount, retries: tries };
+};
 
 const normalizeStorageOptions = (options) => {
   // `open('./path')` would otherwise open the default directory in silence.
@@ -115,9 +144,22 @@ const normalizeStorageOptions = (options) => {
       : positiveInteger(max, 'createDatabase({ cache }): cache.max must be a positive integer');
   // Who keeps a unique key's values: the catalog's map in memory, or the storage too (a reservation per value,
   // kept at every landing); a key's own `check` in the schema says otherwise for that key.
-  const { unique = 'catalog' } = options;
+  const writers = normalizeWriters(options.writers);
+  const isMany = writers.mode === 'many';
+  // Several writers: the storage checks every unique key (a reservation is claimed in the write set), and a write
+  // lands at once (the landing is the commit) — a deferred one would be another instance's to overwrite.
+  const { unique = isMany ? 'storage' : 'catalog' } = options;
   if (unique !== 'catalog' && unique !== 'storage') {
     throw new ArgumentError("createDatabase({ unique }): unique must be 'catalog' or 'storage'");
+  }
+  if (isMany && unique === 'catalog') {
+    throw new ArgumentError("createDatabase({ unique }): writers: 'many' checks a unique key by the storage alone");
+  }
+  if (isMany && options.defer !== undefined && options.defer !== 0) {
+    throw new ArgumentError("createDatabase({ defer }): writers: 'many' lands every write at once (defer: 0)");
+  }
+  if (isMany && options.readOnly === true) {
+    throw new ArgumentError("createDatabase({ readOnly }): a follower reads; writers: 'many' writes");
   }
   const { integrity = 'verify' } = options;
   if (integrity !== 'verify' && integrity !== 'lazy') {
@@ -205,6 +247,7 @@ const normalizeStorageOptions = (options) => {
     lock,
     readOnly: options.readOnly === true,
     unique,
+    writers,
     cacheMax,
     chained: isChained,
     verify: isChained && integrity === 'verify',
@@ -218,7 +261,7 @@ const normalizeStorageOptions = (options) => {
     scope: typeof scope === 'function' ? scope : null,
     maxSkew: maxSkew ?? DEFAULT_MAX_SKEW,
     pendingMax: pendingMax ?? PENDING_MAX,
-    defer: defer ?? DEFAULT_DEFER,
+    defer: defer ?? (isMany ? 0 : DEFAULT_DEFER),
     signatures: signatures ?? 'verify',
     rewind: rewind ?? 'report',
     plugins,

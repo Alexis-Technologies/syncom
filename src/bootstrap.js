@@ -11,6 +11,7 @@
 
 const { assignData } = require('./lazy.js');
 const { applyOp, isAlive, latestClock, latestHeld, mergeEntry, normalizeMeta, settleMeta } = require('./ops.js');
+const { keepRev } = require('./local-id.js');
 const { ENTRIES } = require('./symbols.js');
 const { seqAt, opKey } = require('./vector.js');
 const { sayingOf, takenOf, newsOf, tellWords } = require('./word.js');
@@ -163,6 +164,7 @@ const mergeOne = async (batch, record) => {
   if (data !== undefined) op.data = data;
   if (meta !== undefined) op.meta = meta;
   const { entry, changed, delta, rejected, changes } = applyOp(base, op, core.limits);
+  keepRev(entry, base);
   // A block of a kind no plugin here knows is left out of what this node
   // holds: told once per record, since the field is gone for its peers too.
   for (const refusal of rejected) {

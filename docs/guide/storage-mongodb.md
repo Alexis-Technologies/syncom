@@ -71,6 +71,25 @@ queries. A removed record is told by the document's pre-image, which the engine 
 [host other nodes](./server-scaling) when the instances share a log:
 `mongoSharedLog()` from the same subpath is that log, kept in two more collections.
 
+## Write from several instances
+
+<<< @/examples/storage-mongodb.mjs#many
+
+With `writers: 'many'` every instance writes, none leads. Each one holds a slot, the first free of a pool of 64
+or the one its `writers: { instance }` names, through a [named lock](./locks), and a slot is a node of its own:
+its identity and origin, its op log and its chain live under the slot, while the records, the catalog's
+reservations and the attachments are the database's. A write lands with its log entries in one transaction, its
+records at the `rev` it read them at. If another instance wrote one of them first, the transaction lands nothing,
+the records are read again and the write is made again from the start: `expect`, `swap`, an insert's absence, the
+validator and the unique keys are decided again over what the records are now. After `retries` tries, 8 by
+default, it rejects with `ALX_ERR_WRITE_CONFLICT`. A peer's ops land the same way, applied again over the records
+another instance moved. Each instance hears the others' writes through the change stream, as a follower does.
+
+This needs `transactions: true` and change streams (a replica set). Every write lands at once (`defer: 0`), every
+unique key is checked by the storage (a value is claimed in the same transaction), and what one writer alone may
+do is refused: a tag (`ALX_ERR_MANY_WRITERS`) and `drop()`. Each instance builds its catalog from the records when
+it opens.
+
 ## Where attachments go
 
 The bytes of [attachments](./attachments) go to the `blobParts` collection in parts of 4 MiB, under a head in

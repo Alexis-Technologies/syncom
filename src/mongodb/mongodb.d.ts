@@ -43,7 +43,10 @@ export interface MongoEngineOptions {
   db?: MongoLikeDb;
   /** The MongoDB database every path lives in; `'syncom'` by default. */
   name?: string;
-  /** Land a write set in one session transaction (a replica set): `capabilities.atomicBatch`. Default false. */
+  /**
+   * Land a write set in one session transaction (a replica set): `capabilities.atomicBatch` — and, with `changes`,
+   * `capabilities.concurrent` (several instances write a database at once, each through a slot). Default false.
+   */
   transactions?: boolean;
   /**
    * Whether the deployment has change streams (a replica set of MongoDB 6.0 or later — a deletion is heard by its
@@ -54,8 +57,11 @@ export interface MongoEngineOptions {
 
 /**
  * The engine over MongoDB: ten collections keyed by the database's path, a document's `_id` MongoDB's own ObjectId
- * (a record answers it as `_id`, `capabilities.localId`), a bulk write per collection per write set, a lease per path
- * (`capabilities.lock: 'native'`).
+ * (a record answers it as `_id`, `capabilities.localId`, and its count of writes as `rev`), a bulk write per collection
+ * per write set, a lease per path (`capabilities.lock: 'native'`). Under `transactions` with change streams it is
+ * `capabilities.concurrent`: `open(path, { slot })` keys the log by the slot, a write set's row is checked against the
+ * `rev` it was based on and `uniques.claim` against the value's holder (`ALX_ERR_WRITE_CONFLICT`), and the log store's
+ * `append(…, { with })` lands a write set in the group's transaction.
  */
 export interface MongoEngine extends Engine {
   readonly name: 'mongodb';

@@ -10,8 +10,10 @@ src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, 
                           first seq), meta, blobs (a head) and blobParts (its bytes), uniques (a unique key's reservations), locks, mutexes;
                           `_id` MongoDB's ObjectId, the key the flat
                           fields over a unique compound index per collection; a bulk write per collection per write set, in a session transaction under
-                          `transactions: true`; change streams as `db.changes`; the subpath also exports mongoSharedLog — requires
-                          engine.js, local-id.js, blobs/chunked.js, errors.js, shared-log.js, random.js only
+                          `transactions: true`; change streams as `db.changes`; many writers (`concurrent`): a slot's log, a
+                          record's `rev`, a set checked and landed in its transaction, a group's `with`; the subpath also exports
+                          mongoSharedLog — requires engine.js, local-id.js, blobs/chunked.js, errors.js, shape.js, shared-log.js,
+                          random.js only
 src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention: { maxEntries, topics }, logger }):
                           a shared log (wrpc's BrokerLog shape) over two collections — a topic's entries (unique `{ topic, n }`) numbered by its head
                           document (`<collection>_heads`, unique `topic`: epoch, next, first) in one findOneAndUpdate; a read a range by `n` (the head once a
@@ -31,14 +33,15 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   its insert, never set or named by syncom (an upsert's `$set` keeps the one a document has; the server refuses a
   change of it, code 66, and so does the fake). The key is the flat fields over a UNIQUE compound index made once per
   engine (`INDEXES`): kv `{ p, ns, key }`, records `{ p, sid }`, pieces `{ p, sid, name }`, copies `{ p, tag, sid }`,
-  log `{ p, seq }`, meta `{ p, key }`, catalog `{ p, sid }`, blobs `{ p, digest }`, blobParts `{ p, id, n }`, uniques
+  log `{ p, s, seq }`, meta `{ p, key }`, catalog `{ p, sid }`, blobs `{ p, digest }`, blobParts `{ p, id, n }`, uniques
   `{ p, entity, key, value }`, locks `{ p }`, mutexes `{ p, name }`; every point read, filter, `$in`, range and sort names those fields, never `_id`. A record's `_id` is the
   storage-local id of the contract (src/engine.js): `records.get`/`getMany` answer it beside the stored object as its
   24 hex digits (`hexOf`: whatever has `toHexString`), `raw` the text as handed in, and `write()` resolves `{ assigned }`
   — sid → `_id` of the records its upserts INSERTED, read off the bulk write's `upsertedIds` (an index names an
   operation, `assignedBy` its row; a removal names none; a sid the set also removes drops out); under transactions the
   same, kept by the callback (`within` never reads what `withTransaction` resolves, which is not the callback's
-  answer on every driver version). A row's `_id` and a stored object's own (one read back, `withoutLocalId`) are never written. The fake makes
+  answer on every driver version). A row's `_id` and a stored object's own `_id` and `rev` (one read back,
+  `withoutLocalId`) are never written. The fake makes
   ObjectIds (`FakeObjectId`), holds unique indexes (E11000, in a bulk `writeErrors[0].code`) and answers `upsertedIds`.
 - **Every put is an upsert; a set is ordered.** Without `transactions` a write set is a bulk write per collection
   in the files engine's order — the reservations (`uniquesOf`: a key's `deleteMany`, a value's `deleteOne`, a
@@ -77,6 +80,24 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   ONE timer, in one bulk write a tick at the shortest margin among them (keyed by the holder's token: a lease lost and
   not yet noticed and the next on the same path are two); a tick that lands short or fails hands each lease its own
   renewal, which tells the lost one from the rest and keeps its retry (`late`, then lost) as it is.
+- **Many writers: a slot's log, a record's count, a set checked inside its transaction.** `concurrent` is
+  `transactions && changes`. `open(path, { slot })` (`isRecordSid`, an ArgumentError otherwise) keys the handle's log
+  by the slot — every log document carries `s` (`''` without one; one without `s`, an earlier build's, is read by no
+  slot: the first version), every filter of the log names it, the index and segments are `index:<slot>`/`segments:<slot>` — and
+  leaves every other store the path's. A record document carries `rev`, `$inc` at every put (1 at the insert);
+  `get`/`getMany` answer it beside `_id`, `raw` and the text never. A set where a row carries `rev` or `uniques` a
+  `claim` is refused without transactions (ArgumentError); inside the transaction `conflictsOf` reads every written
+  record's rev (one `$in`) and the claims' holders (one `$or` a key, `value: { $in }`) BEFORE any statement, and
+  throws `ALX_ERR_WRITE_CONFLICT { sids, uniques }` naming all that moved — so a conflict costs a read and writes
+  nothing; `revs` is that read plus the set's own writes (no read where no row is based on a rev: `revs` empty). The
+  row's statement carries its condition as well (`rev`, or `$exists: false` for 0): a rev-0 row that collides with
+  `{ p, sid }` is a record the read missed — the conflict (`recordsLanded`, by the bulk's failed index); a rev-k row
+  that collides was found by the read, so its document is a newer lease's — the fence's ALX_ERR_LEASE_LOST, as every
+  put. On a server two transactions over one document are a WriteConflict the driver's `withTransaction` runs again;
+  the fake runs a client's transactions one at a time, which comes to the same for these statements. `log.append`'s
+  `with` is a write set landed in the group's transaction (`landOf`, then the group's bulk): the answer
+  `{ assigned, revs }` where it was `true`, a conflict to `onFail` as any failed group. A slot's handle never locks:
+  it writes with the generation the lease document held at its open.
 - **A named lock is the lease over another key, without the fence.** `db.mutex(name, options)` is `hold()` over
   `mutexes` `{ p, name }` — made, taken once lapsed with `gen` one up, renewed on the engine's one tick (a bulk write
   per collection), let lapse at a release — and answers `{ token: gen, expiresAt, subscribe, release }`

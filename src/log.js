@@ -123,6 +123,9 @@ class OpLog {
   #keepProofs = null;
   // Set by `readOnly()`: the medium refuses, close() writes nothing.
   #isFrozen = false;
+  // Several writers (src/slot.js): the rest of a group's landing — `batchOf(entries)`, the records the group made —
+  // rides with it into the medium as one transaction, and `landed(entries, answer)` lays what the medium answered.
+  #land = null;
 
   constructor(basePath, options = {}) {
     this.#log = options.logger ?? null;
@@ -149,6 +152,7 @@ class OpLog {
     // Told the moment a group fails, with the first seq taken back — before
     // any ticket rejects — so the owner drops what it built on those seqs.
     this.#onFail = typeof options.onFail === 'function' ? options.onFail : null;
+    this.#land = options.land ?? null;
     return this.#init();
   }
 
@@ -693,13 +697,23 @@ class OpLog {
     // The medium writes the group — a journal line, a file of its own, rows —
     // and tells `#fail` at once when it cannot: its seqs go to the next group,
     // and what the failed write left behind never comes back at a reopen.
-    const landed = await this.#store.append(entries, group.headers, {
+    const options = {
       first,
       last,
       sealedTo: this.#sealedTo,
       onFail: (error) => this.#fail(group, error),
       entriesBetween: (from, to) => this.#between(from, to),
-    });
+    };
+    // The rest of the landing, with several writers: the group and the records it made are one transaction, which
+    // fails whole where another instance moved a record first (ALX_ERR_WRITE_CONFLICT) — a group that failed.
+    if (this.#land !== null) {
+      try {
+        options.with = await this.#land.batchOf(entries);
+      } catch (error) {
+        return void this.#fail(group, error);
+      }
+    }
+    const landed = await this.#store.append(entries, group.headers, options);
     if (!landed) return;
     // The group is on disk: from here on its callers are answered whatever
     // happens — a throw past this point would leave them, and every write
@@ -714,6 +728,8 @@ class OpLog {
         if (seqs !== null) seqs.push(entry.seq);
       }
       if (seqs !== null) this.#hold(seqs);
+      // The records the group carried, laid once the medium has both — before a roll, which seals what is applied.
+      if (this.#land !== null) await this.#land.landed(entries, landed);
       // A roll is what makes one append slow every `rollAfter` groups: its
       // callers wait for it, as they did before groups. A roll that fails
       // (the disk full as a segment is written) seals nothing: the groups

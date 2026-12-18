@@ -74,6 +74,8 @@ src/registry.js           openAt, hold, forget — the writers of this process b
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
                           (pid, host, start) or by its beat; acquireKey, the lease over any key; isLockKey — requires errors.js,
                           engine.js, random.js, runtime.js only
+src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`slot.<name>`, a named lock) an instance's node,
+                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared) — requires named-lock.js, errors.js only
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
                           `locks` kv namespace, a fencing token at every grant — requires lock.js, engine.js and errors.js only
 src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
@@ -302,25 +304,18 @@ fi }` — what is the op's own origin's named short (a run by its stamp, an elem
 - **A record's schema version is a register of its own: `meta.v`, decided by the stamp `meta.vs`.** Last writer
   wins by stamp alone, whatever the base, among a whole-record `write` and a `version` op; a field op says none.
   The rule is `moveVersion` and the header of src/ops.js; what a `version` op carries, src/schema/CLAUDE.md.
-- **`applyOp` reports what the reading shows.** `changes` (src/ops.js) are
-  in the write API's terms and the reading's indices: the path that applied
-  the op pushes its own — `put`, `inc`, `add`/`remove` (the elements that
-  came in and went out), a plugin's `change` from `apply` (a splice's cuts
-  in the indices before, last first, and its insert in the indices after,
-  both read from the rope by `sequence.spanOf` in O(log n); a tree's moves from the
-  fold as the op found it and as it leaves it — the nodes that moved, the
-  siblings next to them, the levels that cross a cut — the node with its
-  parent and the sibling before it, in the order the two readings diffed would
-  list them; a mark over its anchors' range less what a newer mark of its key holds, `sequence.newerRanges` — a
-  peer's older mark changes no character a newer one decides) — and marks the field `covered`;
-  `changesOf` completes the rest from
-  `delta` as a `reset` with a copy of the value, or an `unset`; `delete` and
-  `purge` are one change each. Never diff two readings on the op path. Every
-  announce hands them on: `change(op, via, { changes, seq })` (`seq` the op's log position — a
-  relay's watermark is kept by it, src/sync/shared.js), `commit.changes`
-  and `commit.txn`, and ONE `transaction` event per turn (a commit, a
-  transaction, a peer's page, a joined snapshot) with the changes tagged by
-  sid — built only while something listens.
+- **`applyOp` reports what the reading shows.** `changes` (src/ops.js) are in the write API's terms and the reading's
+  indices: the path that applied the op pushes its own — `put`, `inc`, `add`/`remove` (the elements that came in and
+  went out), a plugin's `change` from `apply` (a splice's cuts in the indices before, last first, and its insert in the
+  indices after, both read from the rope by `sequence.spanOf` in O(log n); a tree's moves from the fold as the op found
+  it and as it leaves it — the nodes that moved, the siblings next to them, the levels that cross a cut — the node with
+  its parent and the sibling before it, in the order the two readings diffed would list them; a mark over its anchors'
+  range less what a newer mark of its key holds, `sequence.newerRanges` — a peer's older mark changes no character a
+  newer one decides) — and marks the field `covered`; `changesOf` completes the rest from `delta` as a `reset` with a
+  copy of the value, or an `unset`; `delete` and `purge` are one change each. Never diff two readings on the op path.
+  Every announce hands them on: `change(op, via, { changes, seq })` (`seq` the op's log position — a relay's watermark
+  is kept by it, src/sync/shared.js), `commit.changes` and `commit.txn`, and ONE `transaction` event per turn (a commit,
+  a transaction, a peer's page, a joined snapshot) with the changes tagged by sid — built only while something listens.
 - **`observe` is a registry over the `transaction` event, not listeners.** `Observers` (src/observe.js; per sid, `{
 path, listener }`) is fed by ONE `transaction` listener attached at the first `observe()` (the event is built only
   with a listener, so observers cost nothing before); `touches` decides a path's share (the field, under it, a prefix of
@@ -467,37 +462,28 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   method takes the transaction's core as its `core`, so it needs no
   transaction-aware code: it must only go through `core.commit`/`commitNow`
   and `core.current`, never `core.log` or `core.entries` for a write.
-- **A stream is a hash chain; a fork is refused, never healed.** An op's
-  fingerprint is the SHA-256 of its header (`fingerprintOf`, src/header.js) —
-  the same on every node, whole after a scrub — and it names the one before it
-  in its stream (`opKey`, the `@~` stream too) as `prev`. The log keeps `fp` on
-  every entry it is handed one for (`append({ fps })` — every write path hands
-  them), an index stream → seq → fp of what it retains and reserves, and a head
-  per stream (`[seq, fp]`, in index.json beside the vector, kept past
-  compaction); both move at the append and go back with the vector in `#fail`.
-  `admit` (src/apply.js) holds a peer's op to them: a duplicate with another
-  fingerprint, and a next op whose `prev` is not the one held at seq − 1 (or
-  none, signed), are `ALX_ERR_EQUIVOCATION` (`reason` `'seq'`/`'chain'`) — not logged,
-  not relayed, a gap, reported once per page, never a throw. Where nothing is
-  held at seq − 1 (a stream joined by snapshot, a ALX_ERR_REWOUND stream without its
-  proof op) the op is taken and the chain held from it; an unsigned op without
-  `prev` is a hand-made one, taken. A ALX_ERR_REWOUND proof's op becomes the stream's
-  head (`log.adoptHeads`). A new path that mints an op of this node's own goes
-  through `link` before it signs, or its next op names the wrong predecessor.
+- **A stream is a hash chain; a fork is refused, never healed.** An op's fingerprint is the SHA-256 of its header
+  (`fingerprintOf`, src/header.js) — the same on every node, whole after a scrub — and it names the one before it in its
+  stream (`opKey`, the `@~` stream too) as `prev`. The log keeps `fp` on every entry it is handed one for (`append({ fps
+})` — every write path hands them), an index stream → seq → fp of what it retains and reserves, and a head per stream
+  (`[seq, fp]`, in index.json beside the vector, kept past compaction); both move at the append and go back with the
+  vector in `#fail`. `admit` (src/apply.js) holds a peer's op to them: a duplicate with another fingerprint, and a next
+  op whose `prev` is not the one held at seq − 1 (or none, signed), are `ALX_ERR_EQUIVOCATION` (`reason`
+  `'seq'`/`'chain'`) — not logged, not relayed, a gap, reported once per page, never a throw. Where nothing is held at
+  seq − 1 (a stream joined by snapshot, a ALX_ERR_REWOUND stream without its proof op) the op is taken and the chain
+  held from it; an unsigned op without `prev` is a hand-made one, taken. A ALX_ERR_REWOUND proof's op becomes the
+  stream's head (`log.adoptHeads`). A new path that mints an op of this node's own goes through `link` before it signs,
+  or its next op names the wrong predecessor.
 - **`merge` adds numbers.** `merge({ hits: 10 }, { hits: 1 })` is `11`. This is the counter CRDT and it is deliberate —
   but it means a `diff` of numeric fields is not a plain patch. Do not "correct" it, and do not write docs or examples
   that assume replacement. Database does NOT replicate through `merge`; the op model in `src/ops.js` is what converges.
-- **Arguments are checked once, in `src/args.js`.** `spliceArgs`, `treeArgs`,
-  `markArgs`, `setElements`, `jsonValue` and `isNodeId` serve the public
-  methods of `Database` AND `realize()` in `src/patch.js` (no requires — the
-  undo subpath ships with it; `tree.js` takes `isNodeId` from it), so a patch
-  never reaches the engine with a shape a call could not have. `prepareOp`
-  refuses a sequence or tree op on a field of another kind (`kindClash`)
-  before a stamp is minted or an index read — no placeholder payloads for
-  `applyOp` to refuse later — and `applyPatches` rehearses every op over a
-  scratch record (`rehearse` in `src/commit.js`) before the first append: a
-  restore lands whole or not at all. `copyPayload` copies `data`, `value`,
-  `content` AND `removals` — nothing of a caller's is kept by reference.
+- **Arguments are checked once, in `src/args.js`.** `spliceArgs`, `treeArgs`, `markArgs`, `setElements`, `jsonValue` and
+  `isNodeId` serve the public methods of `Database` AND `realize()` in `src/patch.js` (no requires — the undo subpath
+  ships with it; `tree.js` takes `isNodeId` from it), so a patch never reaches the engine with a shape a call could not
+  have. `prepareOp` refuses a sequence or tree op on a field of another kind (`kindClash`) before a stamp is minted or
+  an index read — no placeholder payloads for `applyOp` to refuse later — and `applyPatches` rehearses every op over a
+  scratch record (`rehearse` in `src/commit.js`) before the first append: a restore lands whole or not at all.
+  `copyPayload` copies `data`, `value`, `content` AND `removals` — nothing of a caller's is kept by reference.
 - **`repair(sid)` replays the log, it does not guess.** `Database.#repair` starts at the first whole-record op the log
   retains for the sid (`WHOLE`: `write`/`merge`/`delete`, or a `purge` even scrubbed), folds the rest with `applyOp`,
   and writes through `#persistBatch` like a replay — one chain block, the catalog put by `EntryStore.write`. No such op
@@ -554,6 +540,12 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   opener's. `close()` halts the beats before a sweep. A NAMED lock (src/named-lock.js, `/locks`) is the same lease over
   a key of the `locks` namespace (or Web Locks, or the engine's `mutex`): the medium's, not a write of the database —
   `readOnlyDb`/`leasedDb` let it through, `copyEngine` never copies it.
+- **Several writers (`writers: 'many'`) are slots over shared records.** `#initMany` holds a slot (src/slot.js), opens
+  the engine per slot (`open(path, { slot })`: its own op log) and hears the others through `db.changes` as a follower
+  does. A local write is landed WITH its log group, one transaction (src/log.js `land` → `#stageLanding`: the
+  in-flight entries, each row at the `rev` its entry was made from — `keepRev`, never a later read's), awaited in the
+  queue; ALX_ERR_WRITE_CONFLICT fails the group (`#fail`) and src/commit.js reads again and makes the write again from
+  `prepare`. A peer's page lands after its group (`#persistBatch` → `#refold`). No catalog saved; tags, `drop()` refused.
 - **A database is called by its name, and held in its process.** `#loadName` reads the root's `name.json` BEFORE
   the api plugins set up (`syncom.db`, a log record's `db`), refuses another (`ALX_ERR_NAME_MISMATCH`); coordination
   stays by `path`. `#checkDuplicate` (src/registry.js) meets a second writer of this process before its engine opens:

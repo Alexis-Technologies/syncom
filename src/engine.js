@@ -35,6 +35,18 @@
 //            (`capabilities.atomicBatch`), in order otherwise, the reservations
 //            before the kv puts and the records; it resolves `{ assigned }`, a
 //            Map of the `_id` of every record it made new (empty where it made none)
+//
+// Where `capabilities.concurrent`, several instances write one database at once,
+// each through a slot of its own: `open(path, { slot })` makes the handle's `log`
+// the slot's (every other store is the path's, shared), a stored record answers
+// its `rev` beside `_id` (a positive integer the engine counts up at every write
+// of the record), a record row of a write set MAY carry the `rev` it was based on
+// (0: the record must not exist) and `uniques.claim` `[entity, key, value, sid]`
+// (a put only where no other sid holds the value) — a set where any of them moved
+// lands nothing and fails ALX_ERR_WRITE_CONFLICT (`sids`, `uniques`); the log
+// store's `append(…, { with })` lands a write set in the group's transaction;
+// and a set answers `revs` beside `assigned`, sid → the rev each record it wrote
+// now has.
 //   estimate optional: `{ usage, quota }` in bytes, what the medium can say of
 //            the room (`db.quota()` asks it; the files engine asks its volume)
 //
@@ -86,6 +98,10 @@ const CAPABILITIES = Object.freeze({
   // write set's `uniques` member landed with the rest (atomic where `atomicBatch`): what keeps a key unique in the
   // storage itself. False where a value may not lie in the clear (the at-rest wrapper): the catalog checks there.
   uniques: false,
+  // Several instances write the database at once, each through a slot (`open(path, { slot })`: its own log): a record
+  // answers its `rev`, a write set's row checks the one it was based on and `uniques.claim` the values it takes, the
+  // log store lands a write set with its group (`append(…, { with })`) — ALX_ERR_WRITE_CONFLICT where another moved first.
+  concurrent: false,
 });
 
 // The name of the first member an engine lacks, or null.

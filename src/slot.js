@@ -1,0 +1,113 @@
+'use strict';
+
+// A slot: an instance's own node within a database several instances write at once (`createDatabase({ writers:
+// 'many' })`). Slot `<name>` is held by the named lock `slot.<name>` (src/named-lock.js: the engine's `mutex`, a
+// lease on the server's clock) — the explicit `instance`, or the first free of `slots` (`0`, `1`, …). What is one
+// NODE's lives under the slot, so each instance has its own identity (`node.json`: its origin, its keys), its own
+// op log (the engine opens the log per slot: `engine.open(path, { slot })`), its own seqs, chain and cursor: the
+// kv namespaces of a node (`NODE_NAMESPACES`) are read and written as `~<slot>` and `~<slot>/<ns>` through the view
+// `slotView` lays over the engine's database — the store calls, a write set's kv member, and the kv of the rest of a
+// landing that rides with a log group (`with`, src/log.js). What is the DATABASE's is shared by every slot:
+// records, pieces, the catalog's rows, reservations, tombstones, locks, the pipelines' and connectors'
+// checkpoints, uploads, blobs. Requires named-lock.js and errors.js only.
+
+const { acquireNamed } = require('./named-lock.js');
+const { SyncomError } = require('./errors.js');
+
+// The kv namespaces that are a node's: its identity and name (the root), its keys, the proofs of its log, its
+// shared log's cursor, its local documents, the peers it knows.
+const NODE_NAMESPACES = new Set(['', 'keys', 'proofs', 'shared', 'local', 'remote']);
+// Its chain is its own too — the chain's index (`.blockchain.json`, src/chain/chain.js) — over blocks every slot
+// shares: a block is named by its hash, and a record another slot wrote is verified against that slot's block.
+const CHAIN = 'blockchain';
+const CHAIN_INDEX = '.blockchain.json';
+
+/** The namespace `ns` (of key `key`) of slot `slot` as the engine keeps it. */
+const nodeNamespace = (slot, ns, key = null) => {
+  const isNode = NODE_NAMESPACES.has(ns) || (ns === CHAIN && key === CHAIN_INDEX);
+  if (!isNode) return ns;
+  return ns === '' ? `~${slot}` : `~${slot}/${ns}`;
+};
+
+// A write set's kv member with the node's namespaces laid under the slot; the set itself otherwise as it is.
+const kvOf = (kv, slot) => {
+  if (kv === undefined || kv === null) return kv;
+  const out = {};
+  if (kv.put !== undefined) {
+    out.put = [];
+    for (let i = 0; i < kv.put.length; i++) {
+      const put = kv.put[i];
+      const moved = [nodeNamespace(slot, put[0], put[1]), put[1], put[2]];
+      if (put.length > 3) moved.push(put[3]);
+      out.put.push(moved);
+    }
+  }
+  if (kv.remove !== undefined) {
+    out.remove = [];
+    for (let i = 0; i < kv.remove.length; i++) {
+      const removal = kv.remove[i];
+      out.remove.push([nodeNamespace(slot, removal[0], removal[1]), removal[1]]);
+    }
+  }
+  return out;
+};
+
+const batchOf = (batch, slot) => (batch?.kv === undefined ? batch : { ...batch, kv: kvOf(batch.kv, slot) });
+
+/**
+ * The engine's database as slot `slot` sees it: the node's kv namespaces its own, the rest of the database shared.
+ * `log` is the handle's (the engine opened it per slot); the rest of a landing that rides with a log group has its
+ * kv laid under the slot too.
+ */
+const slotView = (db, slot) => {
+  const kv = {
+    get: (ns, key) => db.kv.get(nodeNamespace(slot, ns, key), key),
+    has: (ns, key) => db.kv.has(nodeNamespace(slot, ns, key), key),
+    list: (ns) => db.kv.list(nodeNamespace(slot, ns)),
+    put: (ns, key, value, options) => db.kv.put(nodeNamespace(slot, ns, key), key, value, options),
+    remove: (ns, key) => db.kv.remove(nodeNamespace(slot, ns, key), key),
+  };
+  if (typeof db.kv.create === 'function') {
+    kv.create = (ns, key, value) => db.kv.create(nodeNamespace(slot, ns, key), key, value);
+  }
+  const log = Object.create(db.log);
+  log.append = (entries, headers, options) =>
+    db.log.append(
+      entries,
+      headers,
+      options?.with === undefined ? options : { ...options, with: batchOf(options.with, slot) },
+    );
+  const view = { ...db, kv, log, write: (batch) => db.write(batchOf(batch, slot)), close: () => db.close() };
+  return Object.freeze(view);
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * A slot of the database at `path`, held: `{ slot, lock }` — `instance` named (its lock `slot.<instance>`), else the
+ * first free of `slots`. Every slot held: `ALX_ERR_LOCKED` at once under `mode: 'fail'`, tried again every `poll` ms
+ * for `timeout` ms under `'wait'`. `onLost(error)` hears once that the slot went (ALX_ERR_LOCK_LOST).
+ */
+const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll = 100, timeout = Infinity, onLost }) => {
+  const names = [];
+  if (instance !== null) names.push(instance);
+  else for (let k = 0; k < slots; k++) names.push(`${k}`);
+  const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+  for (;;) {
+    for (let i = 0; i < names.length; i++) {
+      try {
+        const lock = await acquireNamed({ db, path, name: `slot.${names[i]}`, mode: 'fail', staleAfter, poll, onLost });
+        return { slot: names[i], lock };
+      } catch (error) {
+        if (error?.code !== 'ALX_ERR_LOCKED') throw error;
+      }
+    }
+    if (mode !== 'wait' || Date.now() >= deadlineMs) {
+      const which = instance === null ? `every one of its ${slots} slots` : `slot ${instance}`;
+      throw new SyncomError(`Database at ${path}: ${which} held by another instance`, { code: 'ALX_ERR_LOCKED', path });
+    }
+    await sleep(Math.min(poll, deadlineMs - Date.now()));
+  }
+};
+
+module.exports = { NODE_NAMESPACES, nodeNamespace, slotView, acquireSlot };

@@ -3,8 +3,9 @@
 // A write set as the engine contract shapes it (src/engine.js): every
 // namespace, key, tag and piece's name a key, every sid one `isSid` admits,
 // every value a text, a record an object, a record's `_id` where a row
-// carries one the medium's kind of name (`isLocalId`), a reservation's entity
-// and key non-empty texts and its value a text — refused with the member's name.
+// carries one the medium's kind of name (`isLocalId`), the `rev` it was based on
+// a non-negative safe integer, a reservation's entity and key non-empty texts
+// and its value a text — refused with the member's name.
 // What the files engine checks before a key becomes a file name, and a
 // served engine (src/engines/remote.js) before a value becomes a filter.
 // Requires engine.js, local-id.js, errors.js and argument-errors.js only.
@@ -13,11 +14,13 @@ const { isKvKey, checkKvKey } = require('./engine.js');
 const { isLocalId } = require('./local-id.js');
 const { ArgumentError } = require('./argument-errors.js');
 
-// The members of a set's reservations and the shape of a row of each: `[entity, key]`, then the value, then the sid.
+// The members of a set's reservations and the shape of a row of each: `[entity, key]`, then the value, then the sid
+// (a `claim` is a put only where no other sid holds the value: src/engine.js, `capabilities.concurrent`).
 const UNIQUES = [
   ['drop', '[entity, key]'],
   ['remove', '[entity, key, value]'],
   ['put', '[entity, key, value, sid]'],
+  ['claim', '[entity, key, value, sid]'],
 ];
 
 // A record row's pieces: `{ put: [[name, text]…], remove: [name…] }`, either optional.
@@ -46,7 +49,8 @@ const checkPieces = (row, fail) => {
 const isUniqueName = (value) => typeof value === 'string' && value.length > 0;
 
 // The reservations of a set: `{ drop: [[entity, key]…], remove: [[entity, key, value]…], put: [[entity, key, value,
-// sid]…] }`, each optional — the value a text of any length (the catalog's key of it), the holder a record sid.
+// sid]…], claim: [[entity, key, value, sid]…] }`, each optional — the value a text of any length (the catalog's key of
+// it), the holder a record sid.
 const checkUniques = (uniques, isSid, fail) => {
   if (uniques === null || typeof uniques !== 'object' || Array.isArray(uniques)) fail('uniques is an object');
   for (let shape = 0; shape < UNIQUES.length; shape++) {
@@ -107,6 +111,10 @@ const checkWriteSet = (batch, isSid, label) => {
       if (isTextRow && typeof row.text !== 'string') fail(`record ${row.sid}: text is a text`);
       // The `_id` the core read, where it knows one: a positive integer or an ObjectId's 24 hex digits.
       if (row._id !== undefined && !isLocalId(row._id)) fail(`record ${row.sid}: _id is a local id`);
+      // The rev the row was based on, where its writer compares (0: the record must not exist).
+      if (row.rev !== undefined && !(Number.isSafeInteger(row.rev) && row.rev >= 0)) {
+        fail(`record ${row.sid}: rev is a count, 0 or more`);
+      }
       if (row.pieces !== undefined) checkPieces(row, fail);
     }
   }

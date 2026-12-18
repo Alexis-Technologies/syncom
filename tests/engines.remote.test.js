@@ -563,6 +563,22 @@ describe('an engine over a message port', () => {
     await atRestLike.server.close();
   });
 
+  it('should answer concurrent false over a port and under atRest(), whatever the engine served says', async () => {
+    const inner = mongoEngine({ client: createFakeMongo(), transactions: true });
+    assert.strictEqual(inner.capabilities.concurrent, true);
+    // A slot and a log group's write set do not cross the port: one writer's engine on this side.
+    const pair = served(inner);
+    assert.strictEqual(pair.engine.capabilities.concurrent, false);
+    const db = await pair.engine.open('/one-writer');
+    assert.deepStrictEqual(db.capabilities, pair.engine.capabilities);
+    await db.close();
+    await pair.engine.close();
+    await pair.server.close();
+    // At rest a record opened from its text has no rev, a claim is a reservation, and `with` would land unsealed.
+    const sealed = atRest(inner, { key: new Uint8Array(32).fill(5) });
+    assert.strictEqual(sealed.capabilities.concurrent, false);
+  });
+
   it('should carry a lease’s life across the port: gen, expiresAt and its events', async () => {
     const inner = mongoEngine({ client: createFakeMongo(), changes: false });
     const { server, engine } = served(inner);

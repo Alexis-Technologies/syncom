@@ -11,7 +11,10 @@
 // `findOneAndUpdate` (an update document, or a pipeline of `$set` stages over
 // `$field`, `$$NOW`, `$add`, `$ifNull`), `createIndex` (`{ unique: true }`: a
 // compound key refused twice, E11000, as the server's index does), `countDocuments`,
-// `drop`, sessions whose `withTransaction` undoes what the callback wrote when it throws, and change streams
+// `drop`, sessions whose `withTransaction` undoes what the callback wrote when it throws — one transaction at a time
+// per client, so two engines over one client never interleave theirs: a later one reads what an earlier one committed,
+// which is what the server's snapshot and its write conflicts (a transaction retried) come to for the engine's
+// statements; a read outside a transaction may see one's writes before its commit, as the server's would not — and change streams
 // (`watch(pipeline, { fullDocument, fullDocumentBeforeChange })`: a `$match`
 // over the event and a `$project` of exclusions; an insert, a replace, an
 // update — its document only under `updateLookup` — and a delete, which carries
@@ -713,7 +716,15 @@ class FakeSession {
   inTransaction = false;
   undo = [];
   events = [];
-  async withTransaction(fn) {
+  // The client's turn: one transaction of the client at a time.
+  #serialize;
+  constructor(serialize = (task) => task()) {
+    this.#serialize = serialize;
+  }
+  withTransaction(fn) {
+    return this.#serialize(() => this.#transaction(fn));
+  }
+  async #transaction(fn) {
     this.inTransaction = true;
     this.undo = [];
     this.events = [];
@@ -835,6 +846,8 @@ class FakeMongoClient {
   // How far the server's clock is past the real one — what `advance(ms)` moves.
   #skew = 0;
   #server;
+  // The transactions of every session of the client, one after another.
+  #turn = Promise.resolve();
   closed = false;
   /** `version`: the server's, what `buildInfo` answers (7.0 by default). */
   constructor({ version = '7.0.12' } = {}) {
@@ -852,7 +865,12 @@ class FakeMongoClient {
     this.#skew += ms;
   }
   startSession() {
-    return new FakeSession();
+    return new FakeSession((task) => {
+      const run = this.#turn.then(task);
+      // The next turn waits for this one, whatever it came to: its failure is its caller's.
+      this.#turn = run.catch(() => null);
+      return run;
+    });
   }
   async connect() {
     return this;

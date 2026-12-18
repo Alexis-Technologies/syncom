@@ -31,7 +31,9 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   the proxy keeps them from the last answer. A record's `_id` crosses as the medium answered it — in a read, and in
   `write`'s `{ assigned }`, sent as the Map's entries and rebuilt on the other side (a port need not clone a Map; a
   served engine that answers nothing is an empty Map) — and a row's `_id` goes over to `checkWriteSet`. The database
-  lives where it is opened (its seqs are minted there); the served side is one engine for every port it answers.
+  lives where it is opened (its seqs are minted there); the served side is one engine for every port it answers. A
+  proxy is one writer's: it answers `concurrent: false` whatever the served engine says, since a slot
+  (`open(path, { slot })`) and a log group's write set (`append(…, { with })`) do not cross the port.
 - **The served side trusts the port as it trusts the process, no further.** A call names a store and a method of the
   contract — the table in remote.js, `Object.hasOwn` — and nothing else: not a `lock`, a files engine's `fsi`, an
   inherited `valueOf`. Every key, sid, tag, piece's name, path and reservation (an entity and a key non-empty texts, a
