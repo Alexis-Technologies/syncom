@@ -72,6 +72,9 @@ expectError(shared.attachments.sweep({ isPublic: 'all' }));
 await shared.attachments.unpublish('t1', 'b.bin');
 expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);
+// The named locks over a handle of the engine of their own.
+expectType<Promise<number>>(shared.locks.request('nightly', (lock) => lock.token));
+expectType<{ held: Array<{ name: string; token: number }>; pending: Array<{ name: string }> }>(shared.locks.query());
 expectType<SharedLocal>(shared.local.scoped('Task'));
 await shared.local.set('k', { v: 1 });
 expectType<readonly string[]>(PROCEDURES);

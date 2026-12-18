@@ -7,7 +7,7 @@ The engine over MongoDB, Node only, the driver injected. The engine contract and
 ```
 src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, name, transactions, changes }): the engine over one
                           MongoDB database — kv, records (JSON text), pieces, copies, catalog (a document per record's row), log (a document per entry with its group's
-                          first seq), meta, blobs (a head) and blobParts (its bytes), locks; `_id` MongoDB's ObjectId, the key the flat
+                          first seq), meta, blobs (a head) and blobParts (its bytes), locks, mutexes; `_id` MongoDB's ObjectId, the key the flat
                           fields over a unique compound index per collection; a bulk write per collection per write set, in a session transaction under
                           `transactions: true`; change streams as `db.changes`; the subpath also exports mongoSharedLog — requires
                           engine.js, local-id.js, blobs/chunked.js, errors.js, shared-log.js, random.js only
@@ -31,7 +31,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   change of it, code 66, and so does the fake). The key is the flat fields over a UNIQUE compound index made once per
   engine (`INDEXES`): kv `{ p, ns, key }`, records `{ p, sid }`, pieces `{ p, sid, name }`, copies `{ p, tag, sid }`,
   log `{ p, seq }`, meta `{ p, key }`, catalog `{ p, sid }`, blobs `{ p, digest }`, blobParts `{ p, id, n }`, locks
-  `{ p }`; every point read, filter, `$in`, range and sort names those fields, never `_id`. A record's `_id` is the
+  `{ p }`, mutexes `{ p, name }`; every point read, filter, `$in`, range and sort names those fields, never `_id`. A record's `_id` is the
   storage-local id of the contract (src/engine.js): `records.get`/`getMany` answer it beside the stored object as its
   24 hex digits (`hexOf`: whatever has `toHexString`), `raw` the text as handed in, and `write()` resolves `{ assigned }`
   — sid → `_id` of the records its upserts INSERTED, read off the bulk write's `upsertedIds` (an index names an
@@ -74,6 +74,12 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   ONE timer, in one bulk write a tick at the shortest margin among them (keyed by the holder's token: a lease lost and
   not yet noticed and the next on the same path are two); a tick that lands short or fails hands each lease its own
   renewal, which tells the lost one from the rest and keeps its retry (`late`, then lost) as it is.
+- **A named lock is the lease over another key, without the fence.** `db.mutex(name, options)` is `hold()` over
+  `mutexes` `{ p, name }` — made, taken once lapsed with `gen` one up, renewed on the engine's one tick (a bulk write
+  per collection), let lapse at a release — and answers `{ token: gen, expiresAt, subscribe, release }`
+  (src/named-lock.js hands `token` out as the fencing token). Nothing is fenced by it: it guards the application's
+  work, not this handle's documents. `ALX_ERR_LOCKED { path, lock }` while held, `onLost` hears `ALX_ERR_LOCK_LOST` once;
+  `remove(path)` deletes the path's mutexes. A wait never sleeps past its deadline.
 - **The shared log numbers in the head, tells a hole, and is not the engine's log.** `mongoSharedLog` keeps a
   topic's entries apart from the engine's `log` collection (a follower never reads the writer's op log — it hosts
   from the shared log, src/sync/shared.js) — an entry unique by `{ topic, n }`, a head by `topic`, `_id` MongoDB's

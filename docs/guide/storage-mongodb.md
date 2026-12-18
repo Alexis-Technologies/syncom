@@ -87,7 +87,7 @@ records stay here and the two collections stay empty.
 - **Change streams need MongoDB 6.0 or later.** With `changes` on, the engine refuses an older server at its first
   open (an `ArgumentError`); pass `changes: false` there.
 - **One MongoDB database per engine.** Every syncom database of the engine shares its nine collections (plus
-  `locks`), separated by path. `engine.destroy()` drops the MongoDB database with all of them.
+  `locks`, the leases, and `mutexes`, the [named locks](./locks)), separated by path. `engine.destroy()` drops the MongoDB database with all of them.
 - **No size report.** `db.quota()` answers nulls: the server's disk is the server's.
 
 ## Coming from RxDB

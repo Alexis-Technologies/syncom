@@ -30,7 +30,10 @@ const { processInfo } = require('./runtime.js');
 // again under the takeover's guard, which is the exclusive step a taker needs
 // too: the lock and its beat still its own, it beats there and goes on (the
 // writes waited); the guard or the lock another opener's, the lease is lost,
-// once. Requires errors.js, engine.js, random.js and runtime.js only: shared code.
+// once. The lease is keyed (`acquireKey`): the database's lock is it over the
+// root's `lock.json`, a named lock (src/named-lock.js) over a key of the
+// `locks` namespace. Requires errors.js, engine.js, random.js and runtime.js
+// only: shared code.
 
 const LOCK_FILE = 'lock.json';
 // The one opener taking a stale lock over holds this key while it does (made exclusively, stale like a lock).
@@ -38,12 +41,17 @@ const TAKEOVER_FILE = 'lock.json.takeover';
 const BEAT_PREFIX = 'lock.';
 const BEAT_SUFFIX = '.beat';
 const DEFAULT_STALE = 30 * 1000;
+// The namespace of the named locks (src/named-lock.js): a holder's, never copied.
+const LOCKS_NAMESPACE = 'locks';
 // Two start times of one process, read in two threads, differ by a rounding at most; two incarnations of a pid by
 // the restart between them, which takes longer than this.
 const STARTED_SLACK = 1000;
 
-/** The key a holder beats under. */
+/** The key a holder of the database's lock beats under. */
 const beatKeyOf = (id) => `${BEAT_PREFIX}${id}${BEAT_SUFFIX}`;
+
+// The keys of the database's lock, in the root namespace.
+const ROOT_KEYS = Object.freeze({ lock: LOCK_FILE, guard: TAKEOVER_FILE, beat: beatKeyOf });
 
 /** Whether `key` of the root namespace is the lock's: the lock, the takeover's guard, a holder's beat. */
 const isLockKey = (key) =>
@@ -109,10 +117,10 @@ const parseLock = (raw) => {
 };
 
 // The lock as read: its text, what it parses to, and the text of its holder's beat (null for none).
-const readState = async (store) => {
-  const raw = await store.get(LOCK_FILE);
+const readState = async (store, keys) => {
+  const raw = await store.get(keys.lock);
   const lock = parseLock(raw);
-  const beatRaw = typeof lock?.id === 'string' ? await store.get(beatKeyOf(lock.id)) : null;
+  const beatRaw = typeof lock?.id === 'string' ? await store.get(keys.beat(lock.id)) : null;
   return { raw, lock, beatRaw, beat: parseLock(beatRaw) };
 };
 
@@ -133,7 +141,7 @@ const sleep = (ms, signal) =>
 // is pending; `ifAvailable` answers with `null` instead of waiting, and a
 // wait ends with `timeout` (the request's signal aborts: ALX_ERR_LOCKED, as
 // the poll's deadline says it) — it once waited forever, whatever was asked.
-const webLock = (locks, name, path, mode, timeout, given) => {
+const webLock = (locks, name, mode, timeout, given, stillLocked) => {
   const held = Promise.withResolvers();
   const isTimed = mode === 'wait' && Number.isFinite(timeout);
   const timer = isTimed ? AbortSignal.timeout(timeout) : null;
@@ -151,7 +159,7 @@ const webLock = (locks, name, path, mode, timeout, given) => {
       })
       .catch((error) => {
         if (given?.aborted) return void reject(given.reason);
-        reject(timer?.aborted ? locked(path, `is still locked after ${timeout} ms`) : error);
+        reject(timer?.aborted ? stillLocked() : error);
       });
   });
 };
@@ -169,13 +177,13 @@ const createKey = async (store, key, body) => {
 
 // The takeover's guard, made exclusively; one an opener left as it died mid-takeover is stale like a lock (its
 // process gone, or past its `ttl`), removed if it is still the same and tried once more.
-const takeGuard = async (store, body, staleAfter, me) => {
-  if (await createKey(store, TAKEOVER_FILE, body)) return true;
-  const raw = await store.get(TAKEOVER_FILE);
+const takeGuard = async (store, key, body, staleAfter, me) => {
+  if (await createKey(store, key, body)) return true;
+  const raw = await store.get(key);
   const guard = parseLock(raw);
   if (guard !== null && !stale(guard, null, staleAfter, me)) return false;
-  if (raw !== null && (await store.get(TAKEOVER_FILE)) === raw) await store.remove(TAKEOVER_FILE);
-  return createKey(store, TAKEOVER_FILE, body);
+  if (raw !== null && (await store.get(key)) === raw) await store.remove(key);
+  return createKey(store, key, body);
 };
 
 // One try at a lock that is free or stale (`seen` the lock as read): whether this opener holds it now. A free lock
@@ -183,17 +191,59 @@ const takeGuard = async (store, body, staleAfter, me) => {
 // time, under the guard: two that read the same stale lock once both "removed it" — the second removing the lock
 // the first had just made — and both held the database. Under the guard the lock is removed only if it and its
 // holder's beat are still the ones read (a beat that landed since says its holder lives), with that beat, then made.
-const claimLock = async (store, seen, body, staleAfter, me) => {
-  if (seen.raw === null) return createKey(store, LOCK_FILE, body);
-  if (!(await takeGuard(store, body, staleAfter, me))) return false;
+const claimLock = async (store, keys, seen, body, staleAfter, me) => {
+  if (seen.raw === null) return createKey(store, keys.lock, body);
+  if (!(await takeGuard(store, keys.guard, body, staleAfter, me))) return false;
   try {
-    const now = await readState(store);
+    const now = await readState(store, keys);
     if (now.raw !== seen.raw || now.beatRaw !== seen.beatRaw) return false;
-    await store.remove(LOCK_FILE);
-    if (typeof seen.lock?.id === 'string') await store.remove(beatKeyOf(seen.lock.id)).catch(() => {});
-    return await createKey(store, LOCK_FILE, body);
+    await store.remove(keys.lock);
+    if (typeof seen.lock?.id === 'string') await store.remove(keys.beat(seen.lock.id)).catch(() => {});
+    return await createKey(store, keys.lock, body);
   } finally {
-    await store.remove(TAKEOVER_FILE);
+    await store.remove(keys.guard);
+  }
+};
+
+// Web Locks only where a lock outlives nothing but the tab: Node's `navigator.locks` is a thread's.
+const webLocks = () => {
+  const isInBrowser = typeof globalThis.self !== 'undefined' || typeof globalThis.window !== 'undefined';
+  const locks = isInBrowser ? globalThis.navigator?.locks : null;
+  return locks && typeof locks.request === 'function' ? locks : null;
+};
+
+const unsupported = (message, details) => new DataError(message, { code: 'ALX_ERR_LOCK_UNSUPPORTED', details });
+
+// The lease over the `keys` of `store` — the database's lock, or a named one: polled while another holds it under
+// 'wait', its holder's lease once this opener made it. `errors` says what the lock is: `held()`, `still(timeout)`,
+// `lost(path, reason, cause)`.
+const acquireKey = async ({ store, keys, path, mode, staleAfter, poll, timeout, signal, onLost, errors }) => {
+  const id = random();
+  const info = processInfo();
+  const me = { pid: globalThis.process?.pid ?? null, host: info.host, started: info.started };
+  const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+  for (;;) {
+    if (signal?.aborted) throw signal.reason;
+    const seen = await readState(store, keys);
+    if (seen.lock === null || stale(seen.lock, seen.beat, staleAfter, me)) {
+      const body = JSON.stringify({
+        id,
+        pid: me.pid,
+        threadId: info.threadId,
+        host: me.host,
+        started: me.started,
+        since: Date.now(),
+        ttl: staleAfter,
+      });
+      if (await claimLock(store, keys, seen, body, staleAfter, me)) {
+        return new KvLease({ store, keys, lostOf: errors.lost, path, id, ttl: staleAfter, poll, onLost, me });
+      }
+    } else if (mode === 'fail') {
+      throw errors.held();
+    }
+    if (Date.now() >= deadlineMs) throw errors.still(timeout);
+    // Jittered, so openers waiting on one lock do not poll it in step; never past the deadline.
+    await sleep(Math.min(poll * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
   }
 };
 
@@ -204,6 +254,8 @@ const claimLock = async (store, seen, body, staleAfter, me) => {
 // `halt()` stops the beats and keeps the lock.
 class KvLease {
   #store;
+  #keys;
+  #lostOf;
   #path;
   #id;
   #ttl;
@@ -221,8 +273,10 @@ class KvLease {
   #reclaiming = null;
   #timer = null;
 
-  constructor({ store, path, id, ttl, poll, onLost, me }) {
+  constructor({ store, keys, lostOf, path, id, ttl, poll, onLost, me }) {
     this.#store = store;
+    this.#keys = keys;
+    this.#lostOf = lostOf;
     this.#path = path;
     this.#id = id;
     this.#ttl = ttl;
@@ -231,6 +285,11 @@ class KvLease {
     this.#me = me;
     this.#fence = Math.floor((ttl * 2) / 3);
     this.#schedule(this.#interval());
+  }
+
+  /** The owner id the lock names. */
+  get id() {
+    return this.#id;
   }
 
   get expiresAt() {
@@ -261,10 +320,10 @@ class KvLease {
     await this.#inflight;
     await this.#reclaiming;
     this.#listeners.clear();
-    const current = parseLock(await this.#store.get(LOCK_FILE));
+    const current = parseLock(await this.#store.get(this.#keys.lock));
     const isOurs = current?.id === this.#id;
-    if (isOurs) await this.#store.remove(LOCK_FILE);
-    if (wasHolding || isOurs) await this.#store.remove(beatKeyOf(this.#id)).catch(() => {});
+    if (isOurs) await this.#store.remove(this.#keys.lock);
+    if (wasHolding || isOurs) await this.#store.remove(this.#keys.beat(this.#id)).catch(() => {});
   }
 
   #interval() {
@@ -284,7 +343,7 @@ class KvLease {
   #lost(reason, cause) {
     if (!this.#isHolding) return;
     this.#stop();
-    if (this.#onLost !== null) this.#onLost(leaseLost(this.#path, reason, cause));
+    if (this.#onLost !== null) this.#onLost(this.#lostOf(this.#path, reason, cause));
   }
 
   #schedule(ms) {
@@ -312,11 +371,11 @@ class KvLease {
 
   async #beatOnce() {
     try {
-      const current = parseLock(await this.#store.get(LOCK_FILE));
+      const current = parseLock(await this.#store.get(this.#keys.lock));
       if (!this.#isHolding) return;
       if (current?.id !== this.#id) return void this.#lost('taken', null);
       const at = Date.now();
-      await this.#store.put(beatKeyOf(this.#id), JSON.stringify({ at }));
+      await this.#store.put(this.#keys.beat(this.#id), JSON.stringify({ at }));
       if (this.#isHolding) this.#renewed(at);
     } catch (error) {
       this.#failed(error);
@@ -353,23 +412,23 @@ class KvLease {
     const guard = JSON.stringify({ id: this.#id, pid: me.pid, host: me.host, started: me.started, since: Date.now() });
     try {
       // A taker that judged this lock stale needs the guard too: whoever makes it first decides.
-      if (!(await takeGuard(this.#store, guard, this.#ttl, me))) {
+      if (!(await takeGuard(this.#store, this.#keys.guard, guard, this.#ttl, me))) {
         this.#lost('taken', null);
         return false;
       }
       try {
-        const current = parseLock(await this.#store.get(LOCK_FILE));
+        const current = parseLock(await this.#store.get(this.#keys.lock));
         if (current?.id !== this.#id) {
           this.#lost('taken', null);
           return false;
         }
         const at = Date.now();
-        await this.#store.put(beatKeyOf(this.#id), JSON.stringify({ at }));
+        await this.#store.put(this.#keys.beat(this.#id), JSON.stringify({ at }));
         if (!this.#isHolding) return false;
         this.#renewed(at);
         return true;
       } finally {
-        await this.#store.remove(TAKEOVER_FILE);
+        await this.#store.remove(this.#keys.guard);
       }
     } catch (error) {
       this.#lost('late', error);
@@ -399,51 +458,47 @@ const acquireLock = async ({
   signal = null,
   onLost = null,
 }) => {
-  const lockStore = store ?? fsiNamespace(fsi, path);
-  // Web Locks only where a lock outlives nothing but the tab: Node's `navigator.locks` is a thread's.
-  const isInBrowser = typeof globalThis.self !== 'undefined' || typeof globalThis.window !== 'undefined';
-  const locks = isInBrowser ? globalThis.navigator?.locks : null;
-  if (locks && typeof locks.request === 'function') {
-    const lock = await webLock(locks, `syncom:${path}`, path, mode, timeout, signal);
-    if (lock === null) throw locked(path);
+  const errors = {
+    held: () => locked(path),
+    still: (ms) => locked(path, `is still locked after ${ms} ms`),
+    lost: leaseLost,
+  };
+  const locks = webLocks();
+  if (locks !== null) {
+    const lock = await webLock(locks, `syncom:${path}`, mode, timeout, signal, () => errors.still(timeout));
+    if (lock === null) throw errors.held();
     return lock;
   }
+  const lockStore = store ?? fsiNamespace(fsi, path);
   if (typeof lockStore.create !== 'function') {
-    throw new DataError(
-      `Storage at ${path} cannot be locked: its backend has no exclusive create (lock: false opens it)`,
-      {
-        code: 'ALX_ERR_LOCK_UNSUPPORTED',
-        details: { path },
-      },
-    );
+    const message = `Storage at ${path} cannot be locked: its backend has no exclusive create (lock: false opens it)`;
+    throw unsupported(message, { path });
   }
-  const id = random();
-  const info = processInfo();
-  const me = { pid: globalThis.process?.pid ?? null, host: info.host, started: info.started };
-  const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
-  for (;;) {
-    if (signal?.aborted) throw signal.reason;
-    const seen = await readState(lockStore);
-    if (seen.lock === null || stale(seen.lock, seen.beat, staleAfter, me)) {
-      const body = JSON.stringify({
-        id,
-        pid: me.pid,
-        threadId: info.threadId,
-        host: me.host,
-        started: me.started,
-        since: Date.now(),
-        ttl: staleAfter,
-      });
-      if (await claimLock(lockStore, seen, body, staleAfter, me)) {
-        return new KvLease({ store: lockStore, path, id, ttl: staleAfter, poll, onLost, me });
-      }
-    } else if (mode === 'fail') {
-      throw locked(path);
-    }
-    if (Date.now() >= deadlineMs) throw locked(path, `is still locked after ${timeout} ms`);
-    // Jittered, so openers waiting on one lock do not poll it in step.
-    await sleep(poll * (0.75 + Math.random() / 2), signal);
-  }
+  return acquireKey({
+    store: lockStore,
+    keys: ROOT_KEYS,
+    path,
+    mode,
+    staleAfter,
+    poll,
+    timeout,
+    signal,
+    onLost,
+    errors,
+  });
 };
 
-module.exports = { LOCK_FILE, TAKEOVER_FILE, beatKeyOf, isLockKey, acquireLock };
+module.exports = {
+  LOCK_FILE,
+  TAKEOVER_FILE,
+  DEFAULT_STALE,
+  LOCKS_NAMESPACE,
+  beatKeyOf,
+  isLockKey,
+  parseLock,
+  webLock,
+  webLocks,
+  unsupported,
+  acquireKey,
+  acquireLock,
+};

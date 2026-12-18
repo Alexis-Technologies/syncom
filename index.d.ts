@@ -145,6 +145,17 @@ export interface EngineLease {
   subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
 }
 
+/** A named lock an engine holds (`EngineDb.mutex`). */
+export interface EngineMutex {
+  /** The generation of the lock's document: one up at every grant of the name. */
+  readonly token: number;
+  /** When the lease lapses unless renewed, on this clock; `null` once let go or lost. */
+  readonly expiresAt?: number | null;
+  /** The lease's life, as `EngineLease.subscribe`. */
+  subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
+  release(): Promise<void>;
+}
+
 /**
  * What a published copy says of itself. A caller of the door (`db.blobs.publication.publish`) says a register's
  * `type` and `encoding`; the door decides the rest and hands a store all four: the type where it is a media type
@@ -293,6 +304,13 @@ export interface EngineDb {
    * rejects with `ALX_ERR_LEASE_LOST`.
    */
   lock?(options: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineLease>;
+  /**
+   * A named lock the engine holds itself (MongoDB: a lease over `{ p, name }` on the server's clock): `token` its
+   * generation, one up at every grant — the fencing token `db.locks` hands out. `ALX_ERR_LOCKED` (with `lock`) while
+   * another instance holds it; `onLost` hears `ALX_ERR_LOCK_LOST` once. No fence on the engine's own documents: the
+   * lock guards the application's work. Without it, `db.locks` holds a name in the `locks` kv namespace.
+   */
+  mutex?(name: string, options?: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineMutex>;
   /**
    * The catalog's rows kept by a native engine — as they are (memory, IndexedDB) or a row at a time (SQLite: `changed`
    * the sids put since the last save, `null` a row removed; `whole` when the store holds none of this catalog's rows and
@@ -818,6 +836,7 @@ export type SyncomErrorCode =
   | 'ALX_ERR_LOCKED'
   | 'ALX_ERR_READ_ONLY'
   | 'ALX_ERR_LEASE_LOST'
+  | 'ALX_ERR_LOCK_LOST'
   | 'ALX_ERR_NOT_LEADER'
   | 'ALX_ERR_LEADER_LOST'
   | 'ALX_ERR_CALL_UNKNOWN'
@@ -3050,6 +3069,8 @@ export interface Database {
   readonly local: LocalStore;
   /** The attachments of this database — the `attachments` plugin's (`ALX_ERR_PLUGIN_MISSING` without it). */
   readonly attachments: AttachmentStore;
+  /** The named locks of this database over its medium — the `locks` plugin's (`ALX_ERR_PLUGIN_MISSING` without it). */
+  readonly locks: Locks;
   /**
    * Defines collections after the open — each as an entity of `createDatabase({ schema })`
    * would be, in force from here over the records of its type; nothing is persisted
@@ -3708,6 +3729,61 @@ export interface LocalStore {
   observe(key: string, listener: (value: unknown) => void): () => void;
   /** The same store under a prefix: keys `<prefix>.<key>`. */
   scoped(prefix: string): LocalStore;
+}
+
+/** A named lock as `fn` holds it (`db.locks.request`). */
+export interface HeldLock {
+  readonly name: string;
+  /**
+   * The fencing token: above every one granted for the name before, among every instance over the medium (one up,
+   * but for a number a count that found the lock taken let go of). Hand it to what the
+   * lock guards — a write that carries a token below the newest one seen there is a stale holder's.
+   */
+  readonly token: number;
+  /** Aborts when the lock is lost (`reason` the `ALX_ERR_LOCK_LOST` error) or the database closes (`ALX_ERR_CLOSED`). */
+  readonly signal: AbortSignal;
+}
+
+export interface LockRequestOptions {
+  /** Answer `fn(null)` at once where the name is held — by another instance or this one — instead of waiting. */
+  ifAvailable?: boolean;
+  /** How long to wait, in ms, before `ALX_ERR_LOCKED` (default 60 000; `Infinity` waits for good). */
+  timeout?: number;
+  /** Cuts the wait short: the request rejects with `signal.reason`. The lock, once held, is `fn`'s to let go of. */
+  signal?: AbortSignal;
+}
+
+/**
+ * The named locks of a database (`@alexify/syncom/locks`): one holder of a name at a time among every instance over
+ * the medium — Web Locks in a browser, the engine's own (MongoDB), else the `locks` kv namespace held as the
+ * database's lock is. Web Locks' shape.
+ */
+export interface Locks {
+  /**
+   * Holds `name` while `fn` runs and answers what `fn` answers; the lock is let go of once `fn` settles. A name is
+   * letters, digits, `_ @ - .` (128 at most, no leading `.`). The requests of one name queue in one instance; a
+   * request of a name from inside its own `fn` is an `ArgumentError` (Node). Rejects with `ALX_ERR_LOCK_LOST` (or
+   * `ALX_ERR_CLOSED`) where the lock was lost before `fn` settled, whatever `fn` answered.
+   */
+  request<T>(name: string, fn: (lock: HeldLock) => T | Promise<T>): Promise<T>;
+  request<T>(
+    name: string,
+    options: LockRequestOptions & { ifAvailable: true },
+    fn: (lock: HeldLock | null) => T | Promise<T>,
+  ): Promise<T>;
+  request<T>(
+    name: string,
+    options: LockRequestOptions & { ifAvailable?: false },
+    fn: (lock: HeldLock) => T | Promise<T>,
+  ): Promise<T>;
+  request<T>(name: string, options: LockRequestOptions, fn: (lock: HeldLock | null) => T | Promise<T>): Promise<T>;
+  /** What this instance holds (in the order granted) and waits for (in the order asked). */
+  query(): LocksSnapshot;
+}
+
+export interface LocksSnapshot {
+  held: Array<{ name: string; token: number }>;
+  pending: Array<{ name: string }>;
 }
 
 /** What a collection emits: what the catalog decided of a record of its own, once per landing. */

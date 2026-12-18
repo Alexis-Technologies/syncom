@@ -1,0 +1,274 @@
+'use strict';
+
+// The named locks (@alexify/syncom/locks) over one engine: one holder of a name at a time among the instances over
+// one medium — the database's `db.locks` and a second store over another handle of the engine (`[OVER](db)`, what
+// `/shared` opens for itself), which stands for another instance — a token one up at every grant, the requests of
+// one instance in order, `ifAvailable`, `timeout`, `signal`, a loss, `close()`.
+//
+// `make()` → `{ engine, path, steal(raw, name), browser }`: `steal` makes another holder of a held name behind the
+// store's back (the kv lock removed and made again by the other store, or the engine's document taken), `browser`
+// says the half has no async context.
+
+const { it } = require('node:test');
+const assert = require('node:assert/strict');
+
+const OVER = Symbol.for('syncom.locks.over');
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (check, what, ms = 3000) => {
+  const deadline = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await pause(5);
+  }
+};
+
+// `deps`: `{ createDatabase, locks }`, read when a test runs (a browser twin has them only once its halves are primed).
+const runLockTests = (make, deps) => {
+  // The database with the plugin, and another store over a handle of its own; all closed after the test.
+  const open = async (t, lock = undefined) => {
+    const { engine, path, steal, browser = false } = await make();
+    const db = await deps.createDatabase({ engine, path, plugins: [deps.locks], logger: false, defer: 0, lock });
+    const raw = await engine.open(path, { logger: null });
+    const other = db.locks[OVER](raw);
+    t.after(async () => {
+      await other.close();
+      await raw.close();
+      await db.close();
+    });
+    return { db, mine: db.locks, other, raw, steal, browser };
+  };
+
+  it('should hold a name while fn runs, answer what fn answers and count a token up at every grant', async (t) => {
+    const { mine, other } = await open(t);
+    const first = await mine.request('nightly', (lock) => {
+      assert.strictEqual(lock.name, 'nightly');
+      assert.strictEqual(lock.signal.aborted, false);
+      assert.ok(Object.isFrozen(lock));
+      return lock.token;
+    });
+    const second = await other.request('nightly', async (lock) => lock.token);
+    const third = await mine.request('nightly', { timeout: 1000 }, (lock) => lock.token);
+    assert.ok(Number.isSafeInteger(first) && first >= 1);
+    assert.deepStrictEqual([second, third], [first + 1, first + 2], 'one up at every grant, whoever holds it');
+    // Another name counts on its own.
+    assert.strictEqual(await mine.request('backup', (lock) => lock.token), 1);
+    await assert.rejects(
+      mine.request('nightly', () => {
+        throw new Error('the job failed');
+      }),
+      { message: 'the job failed' },
+    );
+    assert.strictEqual(await other.request('nightly', (lock) => lock.token), first + 4, 'let go of after a throw');
+  });
+
+  it('should queue the requests of one name in one instance, first come first served', async (t) => {
+    const { mine } = await open(t);
+    const order = [];
+    // Holders by name: another name is held beside it.
+    const active = new Map();
+    const job =
+      (label, name = 'job') =>
+      async () => {
+        active.set(name, (active.get(name) ?? 0) + 1);
+        assert.strictEqual(active.get(name), 1, 'one holder of a name at a time');
+        order.push(label);
+        await pause(5);
+        active.set(name, active.get(name) - 1);
+        return label;
+      };
+    const answers = await Promise.all([
+      mine.request('job', job('a')),
+      mine.request('job', job('b')),
+      mine.request('job', job('c')),
+      mine.request('other', job('x', 'other')),
+    ]);
+    assert.deepStrictEqual(answers, ['a', 'b', 'c', 'x']);
+    assert.deepStrictEqual(
+      order.filter((label) => label !== 'x'),
+      ['a', 'b', 'c'],
+    );
+  });
+
+  it('should hold a name for one instance at a time over one medium, the other waiting for it', async (t) => {
+    const { mine, other } = await open(t);
+    let active = 0;
+    let most = 0;
+    const work = async () => {
+      active++;
+      most = Math.max(most, active);
+      await pause(3);
+      active--;
+    };
+    const runs = [];
+    for (let i = 0; i < 6; i++) {
+      runs.push(mine.request('shared', work));
+      runs.push(other.request('shared', work));
+    }
+    await Promise.all(runs);
+    assert.strictEqual(most, 1, 'never two holders at once');
+  });
+
+  it('should answer fn(null) under ifAvailable where the name is held, here or by another instance', async (t) => {
+    const { mine, other } = await open(t);
+    const held = Promise.withResolvers();
+    const holding = mine.request('report', () => held.promise);
+    await until(() => mine.query().held.length === 1, 'the lock held');
+    assert.strictEqual(await mine.request('report', { ifAvailable: true }, (lock) => lock), null, 'held here');
+    assert.strictEqual(await other.request('report', { ifAvailable: true }, (lock) => lock), null, 'held elsewhere');
+    held.resolve('done');
+    assert.strictEqual(await holding, 'done');
+    const token = await other.request('report', { ifAvailable: true }, (lock) => lock.token);
+    assert.ok(token >= 2, 'free again: granted at once');
+  });
+
+  it('should give up a wait past its timeout with LOCKED naming the lock, and cut one short on its signal', async (t) => {
+    const { mine, other, db } = await open(t);
+    const held = Promise.withResolvers();
+    const holding = mine.request('slow', () => held.promise);
+    await until(() => mine.query().held.length === 1, 'the lock held');
+    const started = Date.now();
+    await assert.rejects(
+      other.request('slow', { timeout: 40 }, () => 1),
+      (error) => {
+        assert.strictEqual(error.code, 'ALX_ERR_LOCKED');
+        assert.strictEqual(error.lock, 'slow');
+        assert.strictEqual(error.path, db.path);
+        assert.match(error.message, /still held after 40 ms/);
+        return true;
+      },
+    );
+    assert.ok(Date.now() - started < 1000, 'not a poll late');
+    // A wait in this instance's own queue times out the same.
+    await assert.rejects(
+      mine.request('slow', { timeout: 20 }, () => 1),
+      { code: 'ALX_ERR_LOCKED', lock: 'slow' },
+    );
+    // No time to wait: one try — a name held is the timeout's answer, a free one is granted.
+    await assert.rejects(
+      other.request('slow', { timeout: 0 }, () => 1),
+      {
+        code: 'ALX_ERR_LOCKED',
+        message: /still held after 0 ms/,
+      },
+    );
+    assert.ok((await other.request('free', { timeout: 0 }, (lock) => lock.token)) >= 1);
+    const controller = new AbortController();
+    const cut = [
+      assert.rejects(
+        other.request('slow', { signal: controller.signal }, () => 1),
+        { message: 'not now' },
+      ),
+      assert.rejects(
+        mine.request('slow', { signal: controller.signal }, () => 1),
+        { message: 'not now' },
+      ),
+    ];
+    controller.abort(new Error('not now'));
+    await Promise.all(cut);
+    held.resolve();
+    await holding;
+    assert.deepStrictEqual(mine.query(), { held: [], pending: [] });
+  });
+
+  it('should refuse a request of a name from inside its own fn, a malformed name and an unknown option', async (t) => {
+    const { mine, browser } = await open(t);
+    if (!browser) {
+      await mine.request('outer', async () => {
+        await assert.rejects(
+          mine.request('outer', () => 1),
+          { name: 'ArgumentError', message: /would wait for itself/ },
+        );
+        // Another name is no deadlock.
+        assert.strictEqual(await mine.request('inner', () => 2), 2);
+      });
+    }
+    for (const name of ['', '.hidden', 'a/b', 'a~b', 'x'.repeat(129), 7]) {
+      await assert.rejects(
+        mine.request(name, () => 1),
+        { name: 'ArgumentError' },
+        String(name),
+      );
+    }
+    await assert.rejects(
+      mine.request('ok', { wait: true }, () => 1),
+      { name: 'ArgumentError', message: /'wait'/ },
+    );
+    await assert.rejects(
+      mine.request('ok', { timeout: -1 }, () => 1),
+      { name: 'ArgumentError' },
+    );
+    await assert.rejects(
+      mine.request('ok', { signal: {} }, () => 1),
+      { name: 'ArgumentError' },
+    );
+    await assert.rejects(mine.request('ok', {}), { name: 'ArgumentError', message: /fn is a function/ });
+  });
+
+  it('should abort a held lock and reject LOCK_LOST once another instance took it, whatever fn answered', async (t) => {
+    const { mine, other, raw, steal, db, browser } = await open(t, { staleAfter: 150 });
+    if (browser) return;
+    const taken = Promise.withResolvers();
+    const holding = mine.request('migration', async (lock) => {
+      await steal(raw, 'migration', other);
+      await new Promise((resolve) => lock.signal.addEventListener('abort', resolve, { once: true }));
+      taken.resolve(lock.signal.reason);
+      return 'finished anyway';
+    });
+    await assert.rejects(holding, (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_LOCK_LOST');
+      assert.strictEqual(error.lock, 'migration');
+      assert.strictEqual(error.path, db.path);
+      assert.strictEqual(error.reason, 'taken');
+      return true;
+    });
+    assert.strictEqual((await taken.promise).code, 'ALX_ERR_LOCK_LOST', 'the signal says why');
+    assert.deepStrictEqual(mine.query().held, []);
+  });
+
+  it('should let go of what it holds and refuse what waits at close', async (t) => {
+    const { db, other } = await open(t);
+    const mine = db.locks;
+    const seen = Promise.withResolvers();
+    const holding = mine.request('long', async (lock) => {
+      await new Promise((resolve) => lock.signal.addEventListener('abort', resolve, { once: true }));
+      seen.resolve(lock.signal.reason);
+      return 'too late';
+    });
+    await until(() => mine.query().held.length === 1, 'the lock held');
+    const waiting = mine.request('long', () => 'never');
+    // Heard before the close: both are refused while it runs.
+    const refused = [
+      assert.rejects(holding, { code: 'ALX_ERR_CLOSED' }),
+      assert.rejects(waiting, { code: 'ALX_ERR_CLOSED' }),
+    ];
+    await db.close();
+    await Promise.all(refused);
+    assert.strictEqual((await seen.promise).code, 'ALX_ERR_CLOSED');
+    await assert.rejects(
+      mine.request('long', () => 1),
+      { code: 'ALX_ERR_CLOSED' },
+    );
+    // Let go of on the medium: another instance takes it at once.
+    assert.ok((await other.request('long', { ifAvailable: true }, (lock) => lock?.token ?? null)) >= 2);
+  });
+
+  it('should say what it holds and what waits in query(): held as granted, waiting as asked', async (t) => {
+    const { mine } = await open(t);
+    assert.deepStrictEqual(mine.query(), { held: [], pending: [] });
+    const gates = [Promise.withResolvers(), Promise.withResolvers()];
+    const first = mine.request('a', () => gates[0].promise);
+    const second = mine.request('b', () => gates[1].promise);
+    await until(() => mine.query().held.length === 2, 'both held');
+    const third = mine.request('a', () => 3);
+    const snapshot = mine.query();
+    assert.deepStrictEqual(snapshot.held.map((lock) => lock.name).sort(), ['a', 'b']);
+    assert.ok(snapshot.held.every((lock) => Number.isSafeInteger(lock.token)));
+    assert.deepStrictEqual(snapshot.pending, [{ name: 'a' }]);
+    gates[0].resolve();
+    gates[1].resolve();
+    await Promise.all([first, second, third]);
+    assert.deepStrictEqual(mine.query(), { held: [], pending: [] });
+  });
+};
+
+module.exports = { runLockTests };

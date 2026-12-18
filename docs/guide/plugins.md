@@ -45,6 +45,7 @@ search, which is the `search` option of `createDatabase()` rather than a plugin 
 | `encryption` | `@alexify/syncom/encryption` | [Encrypted records](./encryption)                                                                    |
 | `telemetry`  | `@alexify/syncom/telemetry`  | [Spans and metrics](./telemetry) through OpenTelemetry                                               |
 | `local`      | `@alexify/syncom/local`      | [Local documents](./local) that never replicate                                                      |
+| `locks`      | `@alexify/syncom/locks`      | [Named locks](./locks): one instance at a time runs the work of a name                               |
 
 ## Plugins belong to one database
 

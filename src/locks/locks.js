@@ -1,0 +1,263 @@
+'use strict';
+
+// Named locks (@alexify/syncom/locks): `createDatabase({ plugins: [locks] })` hands the core `db.locks`, Web Locks'
+// shape over the database's medium — `request(name, [options], fn)` holds the name while `fn` runs, `query()` says
+// what this instance holds and waits for. One lock of a name at a time among every instance over the medium: Web
+// Locks in a browser, the engine's own where it has one (MongoDB's `mutex`), else the `locks` kv namespace, held as
+// the database's lock is (src/lock.js `acquireNamed`: a lease beaten by its holder, stale by its process or by its
+// beat). Every grant hands a fencing token above every one before. In one instance, the requests of a name queue
+// (FIFO), as Web Locks' do; a request from inside `fn` of the same name would wait for itself, and is an
+// ArgumentError where there is an async context (Node). A lock lost while held aborts `lock.signal`, and `request()`
+// rejects with the loss whatever `fn` answered; `close()` aborts what waits and what is held. Requires named-lock.js,
+// errors.js and runtime.js only.
+
+const { isLockName, acquireNamed, namedErrors } = require('../named-lock.js');
+const { SyncomError, ArgumentError } = require('../errors.js');
+const { taskScope } = require('../runtime.js');
+
+const DEFAULT_TIMEOUT = 60_000;
+const OPTIONS = new Set(['ifAvailable', 'timeout', 'signal']);
+// What `/shared` asks for a lock store over a handle of the engine of its own: `locks[OVER](db)`.
+const OVER = Symbol.for('syncom.locks.over');
+
+const closed = () => new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' });
+
+const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isSignal = (value) => typeof value?.aborted === 'boolean' && typeof value.addEventListener === 'function';
+
+// A request's options checked, the defaults filled in.
+const optionsOf = (given) => {
+  if (!isPlainObject(given)) throw new ArgumentError('locks.request(name, options, fn): options is an object');
+  for (const key of Object.keys(given)) {
+    if (!OPTIONS.has(key)) throw new ArgumentError(`locks.request(): unknown option '${key}'`);
+  }
+  const { ifAvailable = false, timeout = DEFAULT_TIMEOUT, signal } = given;
+  if (typeof ifAvailable !== 'boolean') throw new ArgumentError('locks.request(): ifAvailable is a boolean');
+  if (typeof timeout !== 'number' || !(timeout >= 0)) {
+    throw new ArgumentError('locks.request(): timeout is a number of ms (Infinity waits for good)');
+  }
+  if (signal !== undefined && !isSignal(signal)) throw new ArgumentError('locks.request(): signal is an AbortSignal');
+  return { ifAvailable, timeout, signal };
+};
+
+// The turn of a name in this instance: once `prior` settled, or `late()` past the deadline, or the reason of `stop`.
+const waitTurn = (prior, deadlineMs, stop, late) =>
+  new Promise((resolve, reject) => {
+    let timer = null;
+    const onAbort = () => done(reject, stop.reason);
+    const done = (settle, value) => {
+      if (timer !== null) clearTimeout(timer);
+      stop.removeEventListener('abort', onAbort);
+      settle(value);
+    };
+    if (stop.aborted) return void reject(stop.reason);
+    stop.addEventListener('abort', onAbort, { once: true });
+    if (Number.isFinite(deadlineMs)) {
+      timer = setTimeout(() => done(reject, late()), Math.max(0, deadlineMs - Date.now()));
+    }
+    // A turn's promise only ever resolves: the one before let go, whatever its `fn` did.
+    const turned = () => done(resolve);
+    prior.then(turned, turned);
+  });
+
+// The lease a named lock is held by: the database's own `lock.staleAfter` and `lock.poll`.
+const leaseOf = (lock) => ({ staleAfter: lock?.staleAfter ?? 30_000, poll: lock?.poll ?? 100 });
+
+class Locks {
+  #db;
+  #path;
+  #lease;
+  #logger;
+  // The queue of a name in this instance: the promise its last request's turn settles.
+  #lanes = new Map();
+  // What this instance holds, by name, in the order it was granted.
+  #held = new Map();
+  // The requests waiting, in the order they came.
+  #pending = new Set();
+  // A name's async context: what tells a request from inside its own `fn`.
+  #scopes = new Map();
+  #closing = new AbortController();
+  #isClosed = false;
+
+  constructor({ db, path, lease, logger }) {
+    this.#db = db;
+    this.#path = path;
+    this.#lease = lease;
+    this.#logger = logger;
+  }
+
+  /**
+   * Holds `name` while `fn(lock)` runs (`lock`: `{ name, token, signal }`; null under `ifAvailable` where the name is
+   * held) and answers what `fn` answers. `options`: `{ ifAvailable, timeout = 60 000, signal }`.
+   */
+  request(name, options, fn) {
+    const given = typeof options === 'function' ? {} : options;
+    const run = typeof options === 'function' ? options : fn;
+    try {
+      if (!isLockName(name)) {
+        throw new ArgumentError('locks.request(name): a name is letters, digits, _ @ - . (128 at most, no leading .)');
+      }
+      if (typeof run !== 'function') throw new ArgumentError('locks.request(name, [options], fn): fn is a function');
+      return this.#request(name, optionsOf(given ?? {}), run);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
+  /** What this instance holds (`{ name, token }`, in the order granted) and waits for (`{ name }`, as asked). */
+  query() {
+    const held = [];
+    for (const record of this.#held.values()) held.push({ name: record.name, token: record.token });
+    const pending = [];
+    for (const waiting of this.#pending) pending.push({ name: waiting.name });
+    return { held, pending };
+  }
+
+  /** Every request waiting rejected ALX_ERR_CLOSED, every lock held aborted with it and let go of. */
+  async close() {
+    if (this.#isClosed) return;
+    this.#isClosed = true;
+    const error = closed();
+    this.#closing.abort(error);
+    const held = [];
+    for (const record of this.#held.values()) held.push(record);
+    for (let i = 0; i < held.length; i++) {
+      this.#lose(held[i], error);
+      await this.#release(held[i]);
+    }
+  }
+
+  /** The same locks over another handle of the engine (`/shared`'s own): a store of its own, closed by its owner. */
+  [OVER](db) {
+    return new Locks({ db, path: this.#path, lease: this.#lease, logger: this.#logger });
+  }
+
+  #scopeOf(name) {
+    let scope = this.#scopes.get(name);
+    if (scope === undefined) {
+      scope = taskScope();
+      this.#scopes.set(name, scope);
+    }
+    return scope;
+  }
+
+  async #request(name, options, fn) {
+    if (this.#isClosed) throw closed();
+    const scope = this.#scopeOf(name);
+    if (scope.inside()) {
+      throw new ArgumentError(`locks.request(${name}) from inside its own fn would wait for itself`);
+    }
+    // Held or asked for here: not available, whatever the medium says.
+    if (options.ifAvailable && this.#lanes.has(name)) return fn(null);
+    const prior = this.#lanes.get(name);
+    const turn = Promise.withResolvers();
+    const lane = prior === undefined ? turn.promise : prior.then(() => turn.promise);
+    this.#lanes.set(name, lane);
+    const waiting = { name };
+    this.#pending.add(waiting);
+    let record = null;
+    try {
+      record = await this.#acquire(name, options, prior);
+    } finally {
+      this.#pending.delete(waiting);
+      if (record === null) this.#leave(name, lane, turn);
+    }
+    if (record === null) return fn(null);
+    try {
+      return await this.#run(record, scope, fn);
+    } finally {
+      this.#leave(name, lane, turn);
+    }
+  }
+
+  #leave(name, lane, turn) {
+    turn.resolve();
+    if (this.#lanes.get(name) === lane) this.#lanes.delete(name);
+  }
+
+  // The lock taken from the medium once this instance's turn came: the record held, or null where `ifAvailable`
+  // found it held.
+  async #acquire(name, { ifAvailable, timeout, signal }, prior) {
+    const errors = namedErrors(this.#path, name);
+    const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+    const stop = signal === undefined ? this.#closing.signal : AbortSignal.any([this.#closing.signal, signal]);
+    // No time left to wait (`timeout: 0`): one try, and a name held is the timeout's answer.
+    let isOneTry = ifAvailable;
+    try {
+      if (prior !== undefined) await waitTurn(prior, deadlineMs, stop, () => errors.still(timeout));
+      if (stop.aborted) throw stop.reason;
+      const left = Number.isFinite(deadlineMs) ? deadlineMs - Date.now() : Infinity;
+      if (left <= 0) isOneTry = true;
+      const record = { name, token: 0, lease: null, controller: new AbortController(), lost: null, isReleased: false };
+      record.lease = await acquireNamed({
+        db: this.#db,
+        path: this.#path,
+        name,
+        mode: isOneTry ? 'fail' : 'wait',
+        staleAfter: this.#lease.staleAfter,
+        poll: this.#lease.poll,
+        timeout: Math.max(0, left),
+        signal: stop,
+        onLost: (error) => this.#lose(record, error),
+      });
+      record.token = record.lease.token;
+      if (this.#isClosed) {
+        await this.#release(record);
+        throw closed();
+      }
+      this.#held.set(name, record);
+      return record;
+    } catch (error) {
+      if (error?.code !== 'ALX_ERR_LOCKED' || !isOneTry) throw error;
+      if (ifAvailable) return null;
+      throw errors.still(timeout);
+    }
+  }
+
+  // `fn` under the lock, in the name's async context; the lock let go of once it settled, and its loss said over
+  // whatever `fn` answered.
+  async #run(record, scope, fn) {
+    const lock = Object.freeze({ name: record.name, token: record.token, signal: record.controller.signal });
+    let value;
+    let failure = null;
+    let isFailed = false;
+    try {
+      value = await scope.run(() => fn(lock));
+    } catch (error) {
+      failure = error;
+      isFailed = true;
+    }
+    await this.#release(record);
+    if (record.lost !== null) throw record.lost;
+    if (isFailed) throw failure;
+    return value;
+  }
+
+  #lose(record, error) {
+    if (record.lost !== null) return;
+    record.lost = error;
+    record.controller.abort(error);
+  }
+
+  async #release(record) {
+    if (this.#held.get(record.name) === record) this.#held.delete(record.name);
+    if (record.isReleased) return;
+    record.isReleased = true;
+    try {
+      await record.lease.release();
+    } catch (error) {
+      // The medium failed: the lock is stale once its beats stop, or its lease lapses.
+      this.#logger.warn({ event: 'locks.release.failed', lock: record.name, err: error });
+    }
+  }
+}
+
+/** The plugin: `db.locks`, the named locks of a database over its medium. */
+const locks = Object.freeze({
+  name: 'locks',
+  setup: ({ db, path, settings, logger }) => ({
+    locks: new Locks({ db, path, lease: leaseOf(settings.lock), logger }),
+  }),
+});
+
+module.exports = { locks };

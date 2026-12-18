@@ -89,6 +89,7 @@ The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the cap
 | `catalog` | where `capabilities.indexes` | The catalog's rows, kept by the engine |
 | `changes` | where `capabilities.changeStream` | What another instance over the database wrote |
 | `lock(options)` | where `capabilities.lock` is `'native'` | The engine's lease on the database |
+| `mutex(name, options)` | no | A [named lock](#named-locks) the engine holds itself (MongoDB); without it a named lock is kept in the `locks` kv namespace |
 | `estimate()` | no | `{ usage, quota }` in bytes, what the medium can say of the room |
 | `fsi` | no | The files engine's backend |
 
@@ -103,7 +104,7 @@ asks for the text to land whole or not at all, `mode` for file permissions (the 
 A key is a text of 1 to 255 characters with no `/`, no `\`, no control character, and neither `.` nor `..`
 (`isKvKey`); a namespace is `''` or keys joined by `/` (`tags/<tag>/index`). The files engine and a served
 engine refuse anything else with a `TypeError` before a store sees it. The namespaces a database writes
-(`KV_NAMESPACES` in `src/engine.js`, what `copyEngine` copies and the files engine sweeps):
+(`KV_NAMESPACES` in `src/engine.js`, what `copyEngine` copies, `locks` excepted, and the files engine sweeps):
 
 | Namespace | Keys |
 | --- | --- |
@@ -117,6 +118,7 @@ engine refuse anything else with a `TypeError` before a store sees it. The names
 | `tombstones` | `<sid>` per folded tombstone |
 | `shared` | `cursor.json`, a hub's cursor in a shared log |
 | `connector` | `<name>` per connector checkpoint |
+| `locks` | the [named locks](#named-locks) held here, a lock its holder's and never copied: `<name>` the lock, `<name>~takeover` its guard while one opener takes it over, `<name>~<id>~beat` its holder's beat, `<name>~gen` the count of its grants |
 | `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, sid, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
 | `tags/<tag>/index` | `catalog.json`, a tag's catalog |
 
@@ -261,7 +263,9 @@ another instance (IndexedDB also `{ p, log: [first, last] }` per log group), nev
 subscribes again after an end and reads every record again (`ALX_ERR_FOLLOW_LOST`).
 
 `lock({ mode, staleAfter, poll, timeout, onLost })` → a lease `{ release(), gen?, expiresAt?, subscribe? }`;
-see [One instance per database](#one-instance-per-database).
+see [One instance per database](#one-instance-per-database). `mutex(name, { mode, staleAfter, poll, timeout, signal,
+onLost })` → `{ token, expiresAt?, subscribe?, release() }`, a named lock the engine holds itself; see
+[Named locks](#named-locks).
 
 `estimate()` → `{ usage, quota }` in bytes, `null` where the medium cannot say; `db.quota()` asks it, or, under
 the files engine, the volume (`statfs` of the path in Node, `usage` null; the Storage API in a browser).
@@ -474,7 +478,8 @@ given). `engine.close()` closes a connection the engine opened (the next call op
 Node only; the driver is the application's, which connects and closes it (`engine.close()` does nothing,
 `engine.destroy()` drops the MongoDB database). Nine collections, `kv`, `records` (the record's JSON),
 `pieces`, `copies`, `log` (a document per entry with its group's first and last seq), `meta`, `catalog` (a
-document per record's row), `blobs` and `blobParts`, plus `locks` (a lease document per path). A document's `_id` is
+document per record's row), `blobs` and `blobParts`, plus `locks` (a lease document per path) and `mutexes` (a
+[named lock](#named-locks)'s lease document, unique by `{ p, name }`). A document's `_id` is
 MongoDB's own ObjectId, made by the server at the insert and never set by syncom; syncom's key is the flat fields
 over a unique compound index per collection (`{ p, sid }` for `records`, `{ p, ns, key }` for `kv`, `{ p }` for
 `locks`…), and every read and filter names those fields. A record read answers its document's `_id` as 24 hex
@@ -493,7 +498,7 @@ pre-image (`fullDocumentBeforeChange: 'whenAvailable'`): the engine makes `recor
 `dbAdmin` privilege, asked only then: the `readWrite` role opens over a collection already made so), which takes
 MongoDB 6.0. With `changes` on, the first open asks the server's version and refuses an older one with an
 `ArgumentError` that names `changes: false`. There is no `estimate()`: `db.quota()` answers nulls. `remove(path)` deletes the path's
-documents and its lease document. The lease is described under
+documents, its lease document and its named locks' documents. The lease is described under
 [One instance per database](#one-instance-per-database).
 
 The subpath also exports `mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention,
@@ -583,8 +588,49 @@ same lock while it removes a closed database; an open instance's is `ALX_ERR_LOC
 A second instance that only reads is a **follower**, `createDatabase({ readOnly: true })`, over an engine whose
 `capabilities.shared` is true (memory, IndexedDB, MongoDB); the files engine and SQLite refuse it with a
 `TypeError`, since the files engine's journal and SQLite's connection are one instance's. A follower holds no
-lock, writes nothing (`ALX_ERR_READ_ONLY`), never dials, and hears what the writer lands through `db.changes` where the
+lock, writes nothing (`ALX_ERR_READ_ONLY`) but the keys of the [named locks](#named-locks) it takes, never dials, and hears what the writer lands through `db.changes` where the
 engine has one; it hosts only over a shared log.
+
+## Named locks
+
+`db.locks` ([`@alexify/syncom/locks`](./api#locks-subpath)) holds a name for one instance at a time among every
+instance over the medium, and hands a fencing token out at every grant. Its medium, the first that applies:
+
+- **Web Locks**, in a browser context (`window` or `self` defined) with `navigator.locks`: a Web Lock named
+  `syncom:lock:` followed by `[path, name]` as JSON, released by the browser when its tab or worker goes, never lost.
+  The token is the count `<name>~gen` of the `locks` kv namespace, `{ gen }`, which the holder moves one up once it
+  holds the lock.
+- **The engine's own** (`db.mutex`, MongoDB). A document of `mutexes` per name, `{ p, name, owner, gen, expires }`,
+  unique by `{ p, name }`: the code of the database's lease over another key — made by `insertOne`, taken once
+  `$$NOW` passed `expires` with `gen` one up, renewed on the server's clock in the engine's one renewal tick, lost
+  where a renewal finds it another owner's (`reason: 'taken'`) or renewals failed for two thirds of `staleAfter`
+  (`'late'`), and left lapsed by a release so the count goes on. The token is `gen`. Nothing is fenced by it: a
+  named lock guards the application's work, not the engine's documents. `ALX_ERR_LOCKED` with `path` and `lock` while
+  another holds it (at once under `mode: 'fail'`, past `timeout` under `'wait'`); `onLost` hears `ALX_ERR_LOCK_LOST`
+  once. A name is a text; `remove(path)` deletes the path's mutexes.
+- **The `locks` kv namespace**, everywhere else: the [lock key's lease](#one-instance-per-database) over the
+  name's own keys. `<name>` is the lock, `{ id, pid, threadId, host, started, since, ttl }`, made once by `kv.create`;
+  `<name>~<id>~beat` its holder's beat, `{ at }`, every third of `ttl`; `<name>~takeover` the guard one opener makes
+  while it takes a stale lock over, or while the holder takes its own again past two thirds of `ttl`; `<name>~gen`
+  the count of grants, `{ gen }`, moved one up by the holder once it holds the lock, and the lock read again after it,
+  so an opener that lost the lock meanwhile hands out no token. Stale, taken and lost as the database's lock is
+  (`reason: 'taken'`, or `'late'` where the medium failed the reclaim). A kv without `create` holds none:
+  `ALX_ERR_LOCK_UNSUPPORTED` with `details: { path, lock }`.
+
+A name is a sid's class (letters, digits, `_ @ - .`, 128 at most, no leading `.`), a kv key and a file name on every
+platform; `~` is in no name, so the derived keys never meet one. The lease's length and the poll of a wait are the
+database's `lock.staleAfter` and `lock.poll`. The `locks` namespace is the medium's, not the database's: the
+read-only view a follower opens over (`readOnly: true`) and the leased view of a writer let a kv write in it through,
+and both hand `mutex` through, so a follower takes named locks and a writer's are not held up while its own lease
+is taken again. The
+files engine sweeps the namespace with the database, `dropDatabase()` takes it, and `copyEngine()` never copies it
+(nor MongoDB's `mutexes`): a lock is its holder's, and a copy's tokens count from 1 again. `atRest()` and
+`blobsEngine()` hand `mutex` through as they hand `lock`.
+
+Over a port (`serveEngine`/`remoteEngine`, below) a mutex crosses as `{ h, mutex: { name, options } }` answered
+`{ id, token, expiresAt }`, its loss and its life pushed back as a lease's are. The wait is the calling side's: each
+try is one call that holds the lock or refuses it at once, so a `signal` cuts the wait short on the calling side
+and a wait longer than the port's `timeout` is no `ALX_ERR_ENGINE_UNREACHABLE`.
 
 ## Layers
 

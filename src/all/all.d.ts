@@ -64,6 +64,8 @@ export declare const telemetry: Plugin;
 export declare const query: Plugin;
 export declare const versions: Plugin;
 export declare const local: Plugin;
+/** The named locks: `db.locks` (`request`, `query`) — `@alexify/syncom/locks`. */
+export declare const locks: Plugin;
 /** The plugins the package ships, in registration order. */
 export declare const PLUGINS: readonly [
   Plugin<TextMethods & TextHandleMethods>,
@@ -72,6 +74,7 @@ export declare const PLUGINS: readonly [
   Plugin,
   Plugin,
   Plugin<SyncApi>,
+  Plugin,
   Plugin,
   Plugin,
   Plugin,

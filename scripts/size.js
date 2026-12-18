@@ -276,7 +276,10 @@ const ENTRIES = [
   // 89.65 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
   // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (89.624 KB measured, 1563 B of
   // it). 89.65, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 89.65 },
+  // 90 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (89.957 KB measured, 341 B of
+  // it). 90, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 90 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -364,7 +367,10 @@ const ENTRIES = [
     // 14.75 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
     // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (14.725 KB measured, 180 B
     // of it). 14.75, raised by measure.
-    budget: 14.75,
+    // 15.4 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through
+    // the gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (15.385 KB measured, 676 B
+    // of it). 15.4, raised by measure.
+    budget: 15.4,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -877,7 +883,10 @@ const ENTRIES = [
   // 217.25 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
   // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (217.238 KB measured, 1852 B
   // of it). 217.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 217.25 },
+  // 219.95 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through
+  // the gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (219.938 KB measured, 2765 B
+  // of it). 219.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 219.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1042,7 +1051,10 @@ const ENTRIES = [
     // 16.05 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
     // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (16.007 KB measured, 204 B
     // of it). 16.05, raised by measure.
-    budget: 16.05,
+    // 16.35 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through
+    // the gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (16.318 KB measured, 319 B
+    // of it). 16.35, raised by measure.
+    budget: 16.35,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1271,7 +1283,10 @@ const ENTRIES = [
   // 51.15 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
   // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js, `closeDuplicates`)
   // (2026-12-18) (51.130 KB measured, 73 B of it). 51.15, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.15 },
+  // 51.2 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (51.195 KB measured, 54 B of
+  // it). 51.2, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.2 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1440,6 +1455,10 @@ const ENTRIES = [
   // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (3.201 KB measured, 3 B of
   // it). 3.25, raised by measure.
   { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.25 },
+  // Named locks over the database's medium: Web Locks, the engine's own (MongoDB's mutex), or the `locks` kv
+  // namespace held as the database's lock is — measured with the lock's lease it shares with the core (2026-12-18).
+  // 6.453 measured; 6.5.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 6.5 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).
@@ -1489,7 +1508,10 @@ const ENTRIES = [
   // 13.05 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
   // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (13.020 KB measured, 105 B of
   // it). 13.05, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.05 },
+  // 13.35 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (13.312 KB measured, 300 B of
+  // it). 13.35, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.35 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -1669,7 +1691,9 @@ const ENTRIES = [
     // 9.55 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
     // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
     // `closeDuplicates`) (2026-12-18) (9.514 KB measured, 32 B of it). 9.55, raised by measure.
-    budget: 9.55,
+    // 9.8 with `shared.locks`: the named locks over a handle of the engine of their own, through a promotion
+    // (2026-12-19) (9.761 KB measured, 245 B of it). 9.8, raised by measure.
+    budget: 9.8,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
@@ -1700,7 +1724,10 @@ const ENTRIES = [
   // 10.5 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
   // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (10.474 KB measured, 182 B of
   // it). 10.5, raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.5 },
+  // 10.55 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
+  // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (10.524 KB measured, 52 B of
+  // it). 10.55, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 10.55 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.
@@ -1804,9 +1831,10 @@ const COMPOSITE = [
   'src/telemetry/telemetry.js',
   'src/query/query.js',
   'src/versions/versions.js',
-  // The local plugin is registered by `/all` too (src/all/all.js PLUGINS); the other side stores
+  // The local and locks plugins are registered by `/all` too (src/all/all.js PLUGINS); the other side stores
   // (state, dump, pipeline, cleanup) are functions over a database, not plugins, and `/all` ships none.
   'src/local/local.js',
+  'src/locks/locks.js',
   'src/memory/memory.js',
   'src/layered/layered.js',
 ];

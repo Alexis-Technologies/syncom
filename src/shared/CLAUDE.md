@@ -102,3 +102,7 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   the in-process port. Followers open only over a `shared` engine (memory, IndexedDB, MongoDB): never the files
   engine or SQLite, whose journal and connection are one instance's. No port, BroadcastChannel or IPC client of
   syncom's own.
+- **A named lock is the facade's, not an instance's.** `shared.locks` (`SharedLocks`) holds names over a handle of the
+  engine the facade opens for them (`[RAW_LOCKS]`: once, `openShared({ engine })`, closed with the facade before the
+  database) through the plugin's `Symbol.for('syncom.locks.over')` — so a lock this instance holds outlives its
+  promotion or demotion, and a follower takes one as a leader does; nothing of src/locks/ is required here.

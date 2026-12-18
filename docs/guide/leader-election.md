@@ -49,6 +49,11 @@ aside for now and `request()` asks again later, and `onLost` tells you when the 
 with `follower: true` that never leads, or `'alone'` when neither locks nor a channel were given and the
 instance leads as soon as `elect()` returns.
 
+A leader is for work that one instance should keep doing: holding the connection to the server, sending the
+reminders. For a job that any instance may run as long as only one runs it at a time, such as a nightly report, a
+[named lock](./locks) over the database is simpler: the instance that takes the name runs the job, and it lets go
+when the job is done.
+
 ## Elect without Web Locks
 
 Pass a `BroadcastChannel` instead of `locks`:
@@ -77,7 +82,8 @@ follower's write is refused with `ALX_ERR_NOT_LEADER`. [SharedWorker storage](./
 channel over wrpc, where a SharedWorker holds the election and every tab follows.
 
 `isLeader()` tells you the role now, `waitForLeadership()` resolves when this instance leads, and
-`onLeader(listener)` calls you at every promotion. A [pipeline](./pipeline#run-it-in-one-tab-of-several) and
+`onLeader(listener)` calls you at every promotion. A [named lock](./locks#locks-of-a-shared-database) taken through
+`shared.locks` stays held while the instance changes role. A [pipeline](./pipeline#run-it-in-one-tab-of-several) and
 [cleanup](./cleanup#sweep-from-one-tab-of-several) take the handle as `leader` and run in the leading tab alone. The `leader` and `follower` events say the same on
 `shared.on()`. The engine must be one that several instances may open at once: [IndexedDB](./storage-indexeddb),
 [memory](./storage-memory) or [MongoDB](./storage-mongodb), never the filesystem or SQLite, whose files and
@@ -106,13 +112,66 @@ before writing again.
 An instance granted the lead that cannot open the database reports `ALX_ERR_PROMOTE_FAILED` on its `error` event,
 steps aside so the next instance can lead, and asks again later; it never holds a lock it cannot use.
 
+## Lead across several servers
+
+Several servers over one MongoDB database can share it the same way: one leads and writes, the others follow
+over the same engine and forward their writes. Across machines the leader is whoever holds the database's lock,
+which over MongoDB is the engine's lease: an instance elected while another holds it cannot open the database as
+the leader, reports `ALX_ERR_PROMOTE_FAILED` and steps aside. The election still needs a medium every server
+reaches. `election.channel` takes any object shaped like a `BroadcastChannel` (`postMessage` and a `message`
+event), so a pub/sub your servers share can carry the heartbeat, and `election.locks` takes any object shaped like
+Web Locks.
+
+What syncom does not give is the leader's address. Where it is, and how the others find it, is your
+application's: a service registry, the DNS name of a headless service, a record of your own. The example below runs
+three servers in one Node.js process over a memory engine, with a `BroadcastChannel` standing in for the pub/sub
+and a `Map` for the registry:
+
+<<< @/examples/leader-election-servers.mjs#registry
+
+The leader serves its writers with `shared.serve()` behind a wrpc server, and says where once it leads. Every
+server runs the same code; the `leader` and `follower` events start and stop the serving:
+
+<<< @/examples/leader-election-servers.mjs#serve
+
+A follower reaches the leader through the `channel` function you give `openShared()`. The facade calls it with
+`{ path, generation }` at the first forwarded write and again after every failure, so it must dial the leader of
+now, read from where the address is kept each time, never one remembered from an earlier call:
+
+<<< @/examples/leader-election-servers.mjs#dial
+
+A dial that fails, a call that fails and an `ALX_ERR_NOT_LEADER` answer (from an instance that stepped down) all
+drop the channel, and the facade dials again within `failover` milliseconds. When a write rejects with
+`ALX_ERR_LEADER_LOST`, no leader answered at the address in time: read the address again, which the next write
+does. The channel above says `sent: false` for a call on a connection that has already closed, so the next leader
+runs that call. A call that was on its way when the connection dropped may have reached the old leader, so it is
+never run twice: it rejects with `ALX_ERR_LEADER_LOST` and `maybeApplied: true`.
+
+Every server opens the database the same way, and the first one leads:
+
+<<< @/examples/leader-election-servers.mjs#open
+
+A write on server C is carried to A, which writes it, and the followers read it from the engine:
+
+<<< @/examples/leader-election-servers.mjs#write
+
+When the leader goes away, another server is elected, opens the database as the leader once the lease is free,
+and registers its own address. A follower's write waits for it, for up to `failover` milliseconds. A write that
+was on its way to the old leader is repeated here only because setting `done` twice is harmless; for a write that
+is not, read the record before you write again:
+
+<<< @/examples/leader-election-servers.mjs#failover
+
 ## Trade-offs
 
 A follower is a second database over the same storage, with its own cache and catalog, so every tab pays
 for its reads. A forwarded write costs one round trip to the leader, and the follower reads its own write
 once the change reaches it through the engine. The election itself is one lock request per tab. If you only need
 the tabs to see each other's writes and do not mind several connections to the server, the engine's change
-stream already gives you that; the election is for the work that must happen once.
+stream already gives you that; the election is for the work that must happen once. Across servers, a follower's
+write crosses your network to the leader, and a write made during a failover waits for the election, the lease and
+the new address; work that only needs to run once at a time, on whichever server, is cheaper as a
+[named lock](./locks).
 
 ## Coming from RxDB
 

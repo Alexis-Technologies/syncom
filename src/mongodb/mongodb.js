@@ -33,6 +33,7 @@
 //   blobs       p, digest         id, size, count, gen — a blob's head
 //   blobParts   p, id, n          b, gen — a part of a blob's bytes
 //   locks       p                 owner, gen, expires — the lease: its holder's token, its generation, when it lapses (a Date, the server's)
+//   mutexes     p, name           owner, gen, expires — a named lock (`db.mutex`): the lease's fields, no fence
 //
 // `_id` is MongoDB's: the ObjectId the server gives a document at its insert,
 // never set or named by syncom (an upsert's `$set` keeps it). A record's is
@@ -53,6 +54,8 @@ const { randomText } = require('../random.js');
 const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blobParts'];
 // A lease per database path: `{ p: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.
 const LOCKS = 'locks';
+// A named lock of a path (`db.mutex`): `{ p: path, name, owner, gen, expires }`, the lease's rules over another key.
+const MUTEXES = 'mutexes';
 const DEFAULT_LEASE = 30_000;
 // syncom's key of every collection: a unique compound index over the flat fields, `_id` left to MongoDB.
 const INDEXES = {
@@ -66,6 +69,7 @@ const INDEXES = {
   blobs: { p: 1, digest: 1 },
   blobParts: { p: 1, id: 1, n: 1 },
   [LOCKS]: { p: 1 },
+  [MUTEXES]: { p: 1, name: 1 },
 };
 const UNIQUE = Object.freeze({ unique: true });
 const DUPLICATE = 11000;
@@ -80,6 +84,39 @@ const hexOf = (_id) => (typeof _id?.toHexString === 'function' ? _id.toHexString
 
 const locked = (path, why = 'is leased by another instance') =>
   new SyncomError(`Database at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
+
+// What a lease says of itself: the database's (`held`/`still` ALX_ERR_LOCKED, `lost` ALX_ERR_LEASE_LOST where it was
+// taken, the failure itself where its renewals gave up), and a named lock's (ALX_ERR_LOCKED and ALX_ERR_LOCK_LOST
+// with the name as `lock`).
+const leaseErrors = (path) => ({
+  held: () => locked(path),
+  still: (ms) => locked(path, `is still leased after ${ms} ms`),
+  lost: (reason, cause) =>
+    reason === 'taken'
+      ? new SyncomError(`The lease on ${path} was taken by another instance`, {
+          code: 'ALX_ERR_LEASE_LOST',
+          path,
+          reason,
+        })
+      : cause,
+});
+const mutexErrors = (path, name) => {
+  const held = (why) => new SyncomError(`Lock ${name} of ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, lock: name });
+  return {
+    held: () => held('is held by another instance'),
+    still: (ms) => held(`is still held after ${ms} ms`),
+    lost: (reason, cause) => {
+      const why = reason === 'taken' ? 'taken by another instance' : 'not renewed in time';
+      return new SyncomError(`Lock ${name} of ${path} was ${why}`, {
+        code: 'ALX_ERR_LOCK_LOST',
+        path,
+        lock: name,
+        reason,
+        cause,
+      });
+    },
+  };
+};
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const unreadable = (sid, cause = null) => unreadableRecord(SyncomError, sid, cause);
@@ -156,6 +193,20 @@ const bytesOf = (value) => {
 
 const token = () => `${Date.now().toString(36)}${randomText(6)}`;
 
+// One collection's leases renewed in one bulk write; a bulk that lands short or fails hands each its own renewal.
+const renewGroup = async ({ collection, ops, held }) => {
+  try {
+    const result = await collection.bulkWrite(ops);
+    if (result.matchedCount === ops.length) {
+      for (let i = 0; i < held.length; i++) held[i].renewed();
+      return;
+    }
+  } catch {
+    // Each lease's own renewal says which failed, and keeps its own count of the run.
+  }
+  for (let i = 0; i < held.length; i++) held[i].renew();
+};
+
 /**
  * `mongoEngine({ client, db, name, transactions, changes })` — the engine over
  * MongoDB: `client` is the driver's `MongoClient` (connected; the driver 6 or
@@ -190,6 +241,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   const collections = {};
   for (let i = 0; i < COLLECTIONS.length; i++) collections[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
   const locks = database.collection(LOCKS);
+  const mutexes = database.collection(MUTEXES);
   let indexed = null;
 
   // One renewal timer per engine: every lease this engine holds — by its
@@ -223,26 +275,21 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     }
     if (ready.length === 0) return;
     if (ready.length === 1) return void ready[0].renew();
-    const ops = [];
+    // A bulk write per collection: the databases' leases, and the named locks.
+    const groups = new Map();
     for (let i = 0; i < ready.length; i++) {
-      const { p: path, owner, gen, staleAfter } = ready[i];
-      ops.push({
-        updateOne: {
-          filter: { p: path, owner, gen },
-          update: [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }],
-        },
-      });
-    }
-    try {
-      const result = await locks.bulkWrite(ops);
-      if (result.matchedCount === ops.length) {
-        for (let i = 0; i < ready.length; i++) ready[i].renewed();
-        return;
+      const lease = ready[i];
+      let group = groups.get(lease.collection);
+      if (group === undefined) {
+        group = { collection: lease.collection, ops: [], held: [] };
+        groups.set(lease.collection, group);
       }
-    } catch {
-      // Each lease's own renewal says which failed, and keeps its own count of the run.
+      group.ops.push({
+        updateOne: { filter: lease.match, update: [{ $set: { expires: { $add: ['$$NOW', lease.staleAfter] } } }] },
+      });
+      group.held.push(lease);
     }
-    for (let i = 0; i < ready.length; i++) ready[i].renew();
+    for (const group of groups.values()) await renewGroup(group);
   };
   const arm = () => {
     let least = Infinity;
@@ -300,6 +347,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         if (typeof collection.createIndex === 'function') await collection.createIndex(INDEXES[COLLECTIONS[i]], UNIQUE);
       }
       if (typeof locks.createIndex === 'function') await locks.createIndex(INDEXES[LOCKS], UNIQUE);
+      if (typeof mutexes.createIndex === 'function') await mutexes.createIndex(INDEXES[MUTEXES], UNIQUE);
     })().catch((error) => {
       indexed = null;
       throw error;
@@ -872,22 +920,22 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       };
     };
 
-    // The lease document made or taken, on the server's clock: `{ gen }` once
-    // it is this instance's, null while another holds it.
-    const take = async (mine, staleAfter) => {
+    // The lease document of `key` in `collection` made or taken, on the server's clock: `{ gen }` once it is this
+    // instance's, null while another holds it.
+    const take = async (collection, key, mine, staleAfter) => {
       try {
-        // A path never leased: the document is made with an expiry on this
+        // A key never leased: the document is made with an expiry on this
         // clock — the one round trip the client's clock is trusted for — and
         // set on the server's at once.
-        await locks.insertOne({ p: path, owner: mine, gen: 1, expires: new Date(Date.now() + staleAfter) });
-        await locks.updateOne({ p: path, owner: mine }, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
+        await collection.insertOne({ ...key, owner: mine, gen: 1, expires: new Date(Date.now() + staleAfter) });
+        await collection.updateOne({ ...key, owner: mine }, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
         return { gen: 1 };
       } catch (error) {
         if (!isDuplicate(error)) throw error;
       }
       // Leased before: taken once the server says it lapsed, the generation one up.
-      const taken = await locks.findOneAndUpdate(
-        { p: path, $expr: { $lt: ['$expires', '$$NOW'] } },
+      const taken = await collection.findOneAndUpdate(
+        { ...key, $expr: { $lt: ['$expires', '$$NOW'] } },
         [
           {
             $set: {
@@ -904,38 +952,35 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       return doc !== null && doc !== undefined && doc.owner === mine ? { gen: doc.gen } : null;
     };
 
-    // The lease: one document per path, this instance's while it renews it
+    // A lease: one document per key, this instance's while it renews it
     // every third of `staleAfter` on the server's clock; a lapsed one is
     // taken over, a live one is ALX_ERR_LOCKED (at once, or after `timeout` under
     // 'wait'). A renewal that fails is tried again every `poll` ms while two
     // thirds of `staleAfter` are left since the last one that landed, then
     // given up as lost; lost — taken by another instance, or given up —
     // `onLost` hears once, and `lease.subscribe` hears every renewal and the
-    // first failure of a run (`late`). The generation taken is what this
-    // handle writes with from here on.
-    const lock = async ({
-      mode = 'fail',
-      staleAfter = DEFAULT_LEASE,
-      poll = 100,
-      timeout = Infinity,
-      onLost = null,
-      signal = null,
-    }) => {
+    // first failure of a run (`late`). `errors` says what the lease is (the
+    // database's, a named lock's).
+    const hold = async (
+      collection,
+      key,
+      { mode = 'fail', staleAfter = DEFAULT_LEASE, poll = 100, timeout = Infinity, onLost = null, signal = null },
+      errors,
+    ) => {
       await ensure();
       const mine = token();
       const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
       let held = null;
       for (;;) {
-        held = await take(mine, staleAfter);
+        held = await take(collection, key, mine, staleAfter);
         if (held !== null) break;
-        if (mode === 'fail') throw locked(path);
-        if (Date.now() >= deadlineMs) throw locked(path, `is still leased after ${timeout} ms`);
+        if (mode === 'fail') throw errors.held();
+        if (Date.now() >= deadlineMs) throw errors.still(timeout);
         if (signal?.aborted) throw signal.reason;
-        await sleep(poll);
+        await sleep(Math.min(poll, deadlineMs - Date.now()));
       }
       const generation = held.gen;
-      owner = mine;
-      gen = generation;
+      const match = { ...key, owner: mine, gen: generation };
       let isHolding = true;
       let retry = null;
       let isRenewingLease = false;
@@ -965,16 +1010,11 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         if (!isHolding || isRenewingLease) return;
         isRenewingLease = true;
         try {
-          const result = await locks.updateOne({ p: path, owner: mine, gen: generation }, [
-            { $set: { expires: { $add: ['$$NOW', staleAfter] } } },
-          ]);
-          if (result.matchedCount === 0) {
-            const message = `The lease on ${path} was taken by another instance`;
-            return void lost(new SyncomError(message, { code: 'ALX_ERR_LEASE_LOST', path, reason: 'taken' }));
-          }
+          const result = await collection.updateOne(match, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
+          if (result.matchedCount === 0) return void lost(errors.lost('taken', null));
           renewed();
         } catch (error) {
-          if (Date.now() >= lastRenewed + staleAfter - margin) return void lost(error);
+          if (Date.now() >= lastRenewed + staleAfter - margin) return void lost(errors.lost('late', error));
           if (!isLate) {
             isLate = true;
             tell({ state: 'late', error });
@@ -986,9 +1026,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         }
       };
       leases.set(mine, {
-        p: path,
-        owner: mine,
-        gen: generation,
+        collection,
+        match,
         staleAfter,
         margin,
         ready: () => isHolding && !isRenewingLease,
@@ -997,6 +1036,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       });
       arm();
       return {
+        owner: mine,
         gen: generation,
         /** When the lease lapses unless renewed, on this clock; null once it is let go or lost. */
         get expiresAt() {
@@ -1013,8 +1053,40 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           arm();
           if (retry !== null) clearTimeout(retry);
           // The document stays, lapsed: the generation counts on from it, so a later holder is a newer one.
-          await locks.updateOne({ p: path, owner: mine, gen: generation }, { $set: { expires: new Date(0) } });
+          await collection.updateOne(match, { $set: { expires: new Date(0) } });
         },
+      };
+    };
+
+    // The database's lease, one document per path: the generation taken is what this handle writes with from here on.
+    const lock = async (options) => {
+      const held = await hold(locks, { p: path }, options, leaseErrors(path));
+      owner = held.owner;
+      gen = held.gen;
+      return {
+        gen: held.gen,
+        get expiresAt() {
+          return held.expiresAt;
+        },
+        subscribe: (listener) => held.subscribe(listener),
+        release: () => held.release(),
+      };
+    };
+
+    // A named lock of the path (src/lock.js `acquireNamed`): the lease over `{ p, name }`, its generation the token
+    // handed to what the lock guards. No fence: it guards the application's work, not this handle's documents.
+    const mutex = async (lockName, options = {}) => {
+      if (typeof lockName !== 'string' || lockName.length === 0) {
+        throw new ArgumentError('mutex(name): a name is a text');
+      }
+      const held = await hold(mutexes, { p: path, name: lockName }, options, mutexErrors(path, lockName));
+      return {
+        token: held.gen,
+        get expiresAt() {
+          return held.expiresAt;
+        },
+        subscribe: (listener) => held.subscribe(listener),
+        release: () => held.release(),
       };
     };
 
@@ -1076,6 +1148,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       blobs,
       write,
       lock,
+      mutex,
       close: async () => {},
     };
     if (changes) engineDb.changes = { subscribe };
@@ -1097,7 +1170,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         for (let i = 0; i < COLLECTIONS.length; i++) {
           await bulk(collections[COLLECTIONS[i]], [{ deleteMany: { filter: { p: path } } }], session);
         }
-        await locks.deleteOne({ p: path }, session === undefined ? {} : { session });
+        const options = session === undefined ? {} : { session };
+        await locks.deleteOne({ p: path }, options);
+        await mutexes.deleteMany({ p: path }, options);
       }),
     /** Nothing to close: the client is the caller's. */
     close: async () => {},

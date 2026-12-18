@@ -11,9 +11,11 @@
 // (src/lock.js): the lock key has no generation on the medium to refuse a stale holder, as MongoDB's fence does,
 // so its holder fences itself — `check` throws once the lease is gone, and the write is refused before it reaches
 // the medium; it answers a promise while the lease takes its lock again, and the write waits. Reads pass as they
-// are in both. No requires.
+// are in both, and so does a kv write in the `locks` namespace (a named lock's). No requires.
 
 const NOTHING = async () => {};
+// src/lock.js LOCKS_NAMESPACE, kept here: this module requires nothing.
+const LOCKS_NAMESPACE = 'locks';
 
 const gatedDb = (db, refuse, check) => {
   const isReadOnly = refuse !== null;
@@ -38,14 +40,20 @@ const gatedDb = (db, refuse, check) => {
   };
   // A write the log keeps for its writer: nothing on a follower.
   const logWrite = (name) => (isReadOnly ? NOTHING : write(db.log, name, `log.${name}`));
+  // A named lock's keys are the medium's, not a write of the database: a follower takes one, and so does a writer
+  // whose lease is being taken again (src/lock.js `acquireNamed`, the `locks` namespace).
+  const kvWrite = (name) => {
+    const gated = write(db.kv, name, `kv.${name}`);
+    return (ns, ...args) => (ns === LOCKS_NAMESPACE ? db.kv[name](ns, ...args) : gated(ns, ...args));
+  };
   const kv = {
     get: (ns, key) => db.kv.get(ns, key),
     has: (ns, key) => db.kv.has(ns, key),
     list: (ns) => db.kv.list(ns),
-    put: write(db.kv, 'put', 'kv.put'),
-    remove: write(db.kv, 'remove', 'kv.remove'),
+    put: kvWrite('put'),
+    remove: kvWrite('remove'),
   };
-  if (typeof db.kv.create === 'function') kv.create = write(db.kv, 'create', 'kv.create');
+  if (typeof db.kv.create === 'function') kv.create = kvWrite('create');
   const log = {
     // Told it is a follower's load: a medium that tidies as it loads (the files journal) leaves the writer's files alone.
     load: isReadOnly ? () => db.log.load({ readOnly: true }) : (options) => db.log.load(options),
@@ -110,6 +118,8 @@ const gatedDb = (db, refuse, check) => {
     close: () => db.close(),
   };
   if (db.fsi !== undefined) wrapped.fsi = db.fsi;
+  // A named lock the engine holds itself (MongoDB's): the medium's, as the `locks` namespace is.
+  if (typeof db.mutex === 'function') wrapped.mutex = (name, options) => db.mutex(name, options);
   if (db.catalog !== undefined) {
     const save = isReadOnly ? NOTHING : write(db.catalog, 'save', 'catalog.save');
     wrapped.catalog = { load: () => db.catalog.load(), save };

@@ -1,0 +1,36 @@
+import { expectType, expectError } from 'tsd';
+import { locks } from '../src/locks/locks.js';
+import type { Plugin, Locks, HeldLock, LocksSnapshot } from '../src/locks/locks.js';
+import { createDatabase } from '../index.js';
+import type { EngineDb, EngineMutex } from '../index.js';
+
+expectType<Plugin>(locks);
+const db = await createDatabase({ plugins: [locks] });
+expectType<Locks>(db.locks);
+// fn's value is the request's; the lock carries its name, its fencing token and the signal of its loss.
+expectType<Promise<number>>(
+  db.locks.request('nightly', (lock) => {
+    expectType<HeldLock>(lock);
+    expectType<number>(lock.token);
+    expectType<AbortSignal>(lock.signal);
+    return 1;
+  }),
+);
+expectType<Promise<string>>(db.locks.request('nightly', { timeout: 5_000 }, async (lock) => lock.name));
+// Under ifAvailable the lock may be null.
+expectType<Promise<boolean>>(db.locks.request('nightly', { ifAvailable: true }, (lock) => lock === null));
+expectError(db.locks.request('nightly', { ifAvailable: true }, (lock: HeldLock) => lock.token));
+expectError(db.locks.request('nightly', { wait: true }, () => 1));
+declare const maybe: boolean;
+expectType<Promise<boolean>>(db.locks.request('nightly', { ifAvailable: maybe }, (lock) => lock === null));
+expectType<LocksSnapshot>(db.locks.query());
+expectType<Array<{ name: string; token: number }>>(db.locks.query().held);
+
+// An engine that holds named locks itself.
+declare const engineDb: EngineDb;
+if (engineDb.mutex !== undefined) {
+  const held = await engineDb.mutex('nightly', { mode: 'wait', timeout: 1_000, onLost: (error) => void error });
+  expectType<EngineMutex>(held);
+  expectType<number>(held.token);
+  expectType<Promise<void>>(held.release());
+}

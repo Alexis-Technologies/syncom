@@ -1,0 +1,33 @@
+# src/locks/CLAUDE.md — Named locks
+
+One holder of a name at a time among the instances over one medium. The rules of the core are in
+[src/CLAUDE.md](../CLAUDE.md); what holds for the whole repository is in [CLAUDE.md](../../CLAUDE.md).
+
+## Layout
+
+```
+src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup hands the core `db.locks` (the `locks` hook), a Locks
+                          over the engine's database: request(name, [options], fn), query(), close(), [OVER](db) — requires
+                          named-lock.js, errors.js and runtime.js only
+```
+
+## Rules
+
+- **The medium decides, the instance queues.** A grant is `acquireNamed` (src/named-lock.js): Web Locks in a browser,
+  the engine's `mutex` where it has one (MongoDB: a lease over `{ p, name }` on the server's clock), else the `locks`
+  kv namespace held as the database's lock is (a lease beaten by its holder, stale by its process or by its beat). In
+  one instance the requests of a name queue FIFO (`#lanes`: a promise per name, a turn resolved whatever `fn` did), and
+  only the request at the head asks the medium; `ifAvailable` answers `fn(null)` where the name is held here or there.
+  A wait is bounded by `timeout` (60 s; the poll's sleep never past it) and cut by `signal` and by `close()`.
+- **A token is a fencing token.** Above every one before at every grant of a name among every instance: the engine's
+  generation, or the count `<name>~gen` the holder bumps once it holds the lock, the lock read again after it (a
+  count that found the lock taken hands nothing out: a number skipped, never one again). Hand it to what the
+  lock guards; the lock itself never fences syncom's writes.
+- **A loss is said, never hidden.** A lock lost while `fn` runs (another instance took it, its renewals gave up)
+  aborts `lock.signal` with `ALX_ERR_LOCK_LOST`, and `request()` rejects with it whatever `fn` answered; `close()` —
+  the database's, before its engine closes — rejects what waits and aborts what is held with `ALX_ERR_CLOSED`, each
+  let go of at once. A release the medium failed is `locks.release.failed` (warn): the lock goes stale on its own.
+- **A request from inside its own `fn` is refused** where there is an async context (`taskScope`, src/runtime.js):
+  it would wait for itself. The browser half has none, and waits for good, as Web Locks would.
+- **A lock store over another handle** (`[OVER](db)`, `Symbol.for('syncom.locks.over')`) is what `/shared` opens for
+  `shared.locks`: a handle of the engine of its own, so a lock outlives a promotion of its instance. Its owner closes it.

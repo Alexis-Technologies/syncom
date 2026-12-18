@@ -331,6 +331,7 @@ const atRestEngine = (engine, cipher) => {
     if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
     if (db.blobs !== undefined) wrapped.blobs = sealedBlobs(db.blobs, db.path, sealBytes, openBytes);
     if (typeof db.lock === 'function') wrapped.lock = (options) => db.lock(options);
+    if (typeof db.mutex === 'function') wrapped.mutex = (name, options) => db.mutex(name, options);
     return Object.freeze(wrapped);
   };
 

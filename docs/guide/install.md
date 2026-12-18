@@ -84,6 +84,7 @@ These are the plugins `/all` registers, and what each one adds:
 | `tree` | `@alexify/syncom/tree` | Tree fields ([Trees](./trees)) |
 | `versions` | `@alexify/syncom/versions` | A record's past, tags, diff and restore ([Versions](./versions)) |
 | `local` | `@alexify/syncom/local` | Local documents that never replicate ([Local documents](./local)) |
+| `locks` | `@alexify/syncom/locks` | Named locks: one instance at a time runs the work of a name ([Named locks](./locks)) |
 | `telemetry` | `@alexify/syncom/telemetry` | OpenTelemetry spans and metrics ([Telemetry](./telemetry)) |
 | `signing` | `@alexify/syncom/signing` | An Ed25519 node identity and signed operations ([Signing](./signing)) |
 | `chain` | `@alexify/syncom/chain` | A hash-linked chain of every write ([Audit chain](./chain)) |

@@ -23,7 +23,7 @@ const { withoutLocalId } = require('../local-id.js');
 const { KEY_FILE_MODE } = require('../crypto/keys.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { acquireLock, isLockKey } = require('./../lock.js');
+const { acquireLock, isLockKey, LOCKS_NAMESPACE } = require('./../lock.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -288,7 +288,8 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     const tags = await tagNames(source);
     const namespaces = [];
     for (let i = 0; i < KV_NAMESPACES.length; i++) {
-      if (KV_NAMESPACES[i] !== KEYS) namespaces.push(KV_NAMESPACES[i]);
+      // A named lock is its holder's, never the copy's (the lock key of the root namespace is left out the same).
+      if (KV_NAMESPACES[i] !== KEYS && KV_NAMESPACES[i] !== LOCKS_NAMESPACE) namespaces.push(KV_NAMESPACES[i]);
     }
     for (let i = 0; i < tags.length; i++) namespaces.push(`tags/${tags[i]}/index`);
     for (let i = 0; i < namespaces.length; i++) {

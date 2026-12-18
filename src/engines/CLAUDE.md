@@ -10,8 +10,10 @@ src/engines/remote.js     serveEngine(engine, port, { allow }) answers the contr
                           table of the stores, their methods and their arguments; remoteEngine(port, { name, capabilities, timeout })
                           and connectEngine(port, { timeout }) are the engine on the other side: a message per call, the log store's
                           getters kept from the last answer, change events, a lease's loss and its life (`leaseEvent`) pushed, the
-                          port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats() — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
-src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock; the identity last),
+                          port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats(); an engine's
+                          named lock (`mutex`) waited for on this side, a try a call — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
+src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock nor the `locks`
+                          namespace; the identity last),
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure

@@ -119,7 +119,7 @@ disposition?, variant }`: `responseOf` (response.js, the rule a signed link foll
   gone, the blobs are left and nothing says so. `close()` and `destroy()` reach both, each whatever the other did,
   the first failure thrown.
 - **A wrapped database names every member it hands on** — `path`, `capabilities`, the stores, `write`, `close`,
-  and `fsi`, `catalog`, `changes`, `estimate`, `lock` where the engine has them — as src/readonly.js and the at-rest
+  and `fsi`, `catalog`, `changes`, `estimate`, `lock`, `mutex` where the engine has them — as src/readonly.js and the at-rest
   wrapper do. A member added to the engine contract is added in all three, or a wrapped database loses it silently.
   The engine's own blobs store, where it has one, is left unread: what it held before the wrapper is not the wrapped
   database's, and a move is a copy (`copyEngine`: both ends through the contract).

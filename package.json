@@ -168,6 +168,10 @@
       "types": "./src/local/local.d.ts",
       "default": "./src/local/local.js"
     },
+    "./locks": {
+      "types": "./src/locks/locks.d.ts",
+      "default": "./src/locks/locks.js"
+    },
     "./state": {
       "types": "./src/state/state.d.ts",
       "default": "./src/state/state.js"

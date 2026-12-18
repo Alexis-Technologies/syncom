@@ -15,6 +15,7 @@ import type {
   Database,
   Document,
   LocalStore,
+  Locks,
   RecordData,
   Schema,
   StorageOptions,
@@ -263,6 +264,12 @@ export interface Shared {
   readonly attachments: SharedAttachments;
   /** The local documents: reads this instance's, `set`/`delete` the leader's. */
   readonly local: SharedLocal;
+  /**
+   * The named locks (`ALX_ERR_PLUGIN_MISSING` without the plugin), over a handle of the engine of their own —
+   * `openShared({ engine })` — so a lock this instance holds outlives a promotion or a demotion of it; either role
+   * takes one. `query()` is empty until the first request opened the handle.
+   */
+  readonly locks: Pick<Locks, 'request' | 'query'>;
   get: Database['get'];
   has: Database['has'];
   hasRecord: Database['hasRecord'];

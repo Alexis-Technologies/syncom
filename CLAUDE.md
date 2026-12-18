@@ -39,6 +39,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/wrpc/CLAUDE.md](./src/wrpc/CLAUDE.md) | The wrpc adapter: WebRTC and wrpc are wrpc's, injected |
 | [src/encryption/CLAUDE.md](./src/encryption/CLAUDE.md) | Encryption: encrypted records are local |
 | [src/local/CLAUDE.md](./src/local/CLAUDE.md) | Local documents: never an op |
+| [src/locks/CLAUDE.md](./src/locks/CLAUDE.md) | Named locks: one holder of a name among the instances over one medium, a fencing token at every grant |
 | [src/state/CLAUDE.md](./src/state/CLAUDE.md) | App state: by name and path, a path a register |
 | [src/dump/CLAUDE.md](./src/dump/CLAUDE.md) | Dumps: a merge is a bootstrap, an insert is a write |
 | [src/pipeline/CLAUDE.md](./src/pipeline/CLAUDE.md) | Pipelines: once, in order, checkpointed after the write |
@@ -75,8 +76,7 @@ The file-by-file layout is in [src/CLAUDE.md](./src/CLAUDE.md) and in each folde
 
 Before every commit: `pnpm lint`, `pnpm format:check`, `pnpm test:types`, `node scripts/size.js`, `pnpm test:package`
 (`tests/package/*.test.js`) and the whole suite with `node --test --test-timeout=120000 --test-force-exit` (never a run
-without both: a test once hung for hours, and a file whose failed test left a message port open sat for eight hours
-after its last test). Coverage —
+without both: a test once hung for hours; a port a failed test left open held its file for 8 hours). Coverage —
 `pnpm exec c8 --all --include 'src/**' --check-coverage --lines 95 --statements 95 --branches 90 --functions 95 node --test --test-timeout=120000 --test-force-exit`
 — is enforced in CI; see [tests/CLAUDE.md](./tests/CLAUDE.md). `pnpm run prepublishOnly` runs them all, coverage
 included; `pnpm docs:build` is the one gate it leaves to CI and the release.

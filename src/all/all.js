@@ -1,7 +1,8 @@
 'use strict';
 
 // Everything in one import (@alexify/syncom/all): the core with every plugin
-// the package ships registered — the lists, the texts and the trees — the
+// the package ships registered — the lists, the texts and the trees, the
+// local documents and the named locks — the
 // way the package worked before it was taken apart into blocks. `createDatabase()`
 // here is `createDatabase()` of the core with those plugins ahead of the caller's
 // (a plugin given twice is given once); `applyOp` and `mergeEntry` fold
@@ -24,6 +25,7 @@ const { telemetry, createTelemetry } = require('../telemetry/telemetry.js');
 const { query } = require('../query/query.js');
 const { versions } = require('../versions/versions.js');
 const { local } = require('../local/local.js');
+const { locks } = require('../locks/locks.js');
 
 /** The plugins the package ships, in registration order. */
 const PLUGINS = Object.freeze([
@@ -38,6 +40,7 @@ const PLUGINS = Object.freeze([
   query,
   versions,
   local,
+  locks,
 ]);
 const registry = createPlugins(PLUGINS);
 
@@ -93,5 +96,6 @@ module.exports = {
   query,
   versions,
   local,
+  locks,
   PLUGINS,
 };

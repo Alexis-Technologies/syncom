@@ -251,6 +251,29 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **Named locks.** `@alexify/syncom/locks`, in `/all`: `db.locks.request(name, [options], fn)` holds a name for one
+  instance at a time among every instance over the database's medium while `fn` runs, and resolves to what `fn` answers
+  — Web Locks' shape, with `ifAvailable` (`fn(null)` where the name is held), `timeout` (60 s, then `ALX_ERR_LOCKED`,
+  which now names the `lock`; `0` tries once) and `signal`; `query()` says what this instance holds, in the order
+  granted, and waits for, in the order asked. The requests of a name queue in one instance, and one from inside its own
+  `fn` is an `ArgumentError`. Every grant hands `fn` a fencing token (`lock.token`), above every one granted for the
+  name before, for what the lock guards to refuse a stale holder by. The medium is Web Locks in a browser, the engine's
+  own where it has one (`EngineDb.mutex`: MongoDB's `mutexes` collection, unique `{ p, name }`, the database lease's
+  code over another key, its `gen` the token; carried over a port, the caller's side waiting, and through `atRest()` and
+  `blobsEngine()`), else the `locks` kv namespace, held as the database's lock key is (src/lock.js `acquireKey`, the
+  lease over any key, `acquireLock` its root keys as before) and counted in `<name>~gen`. A lock lost while `fn` runs
+  aborts `lock.signal`, and `request()` rejects with the new `ALX_ERR_LOCK_LOST` (`path`, `lock`, `reason: 'taken' |
+  'late'`, `cause`) whatever `fn` answered; `close()` refuses what waits and lets go of what is held, `ALX_ERR_CLOSED`.
+  A follower takes named locks (the read-only and the leased views let the `locks` namespace and `mutex` through),
+  `copyEngine()` never copies them, and `openShared()`'s `shared.locks` holds one over a handle of the engine of its
+  own, through a promotion or a demotion. A lock that could not be let go of is the `locks.release.failed` warning. A
+  named lock is shared by the instances over one medium, never by nodes that replicate. The Named locks guide, and a
+  section of Leader election on several servers: the leader across machines is whoever holds the database's lock or the
+  engine's lease, its address the application's to keep, and `channel({ path, generation })` dials it anew. A wait for a
+  lock — the database's, an engine's lease, a named one — never sleeps past its deadline (it overshot by up to a poll).
+  Budgets raised by measure: the main entry 90 (89.957 KB, 341 B of it), `/all` 219.95 (2765 B), `/engines` 15.4 (676
+  B), `/encryption` 16.35 (319 B), `/dump` 13.35 (300 B), `/shared` 9.8 (245 B), `/sync` 51.2 (54 B), `/testing` 10.55
+  (52 B); `/locks` 6.5 (6.453 KB), new.
 - **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
   its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
   in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),

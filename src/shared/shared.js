@@ -38,6 +38,9 @@ const WRITE = Symbol('write');
 const READ = Symbol('read');
 const CALL = Symbol('call');
 const RAW_BLOBS = Symbol('rawBlobs');
+const RAW_LOCKS = Symbol('rawLocks');
+// What the locks plugin answers for a lock store over another handle of the engine (src/locks/locks.js).
+const LOCKS_OVER = Symbol.for('syncom.locks.over');
 
 // The database's writers a follower forwards; `transact` beside them, as a recorded batch.
 const MUTATORS = Object.freeze([
@@ -469,6 +472,37 @@ class SharedLocal {
   }
 }
 
+// The named locks of the shared database, over a handle of the engine the facade opens for them (once, closed with
+// it): a lock this instance holds outlives a promotion or a demotion of it, and either role takes one.
+class SharedLocks {
+  #shared;
+  #opening = null;
+  #store = null;
+  constructor(shared) {
+    this.#shared = shared;
+  }
+  #open() {
+    this.#opening ??= this.#shared[RAW_LOCKS]().then(
+      (store) => {
+        this.#store = store;
+        return store;
+      },
+      (error) => {
+        this.#opening = null;
+        throw error;
+      },
+    );
+    return this.#opening;
+  }
+  async request(name, options, fn) {
+    const store = await this.#open();
+    return store.request(name, options, fn);
+  }
+  query() {
+    return this.#store === null ? { held: [], pending: [] } : this.#store.query();
+  }
+}
+
 // What `live()`'s `make` answered: the stop function, or a promise of one — stopped when it is there.
 class Shared extends Emitter {
   #make;
@@ -496,6 +530,9 @@ class Shared extends Emitter {
   #raw = null;
   #attachments = null;
   #local = null;
+  #locks = null;
+  // The locks' own handle of the engine and the store over it, or the promise of them.
+  #lockStore = null;
   #lives = new Set();
   #waiters = [];
   // The counts `stats()` answers: the calls forwarded, tried again, lost, answered from what the leader kept; the dials;
@@ -837,6 +874,30 @@ class Shared extends Emitter {
     this.#attachments ??= new SharedAttachments(this);
     return this.#attachments;
   }
+  /** The named locks, over a handle of the engine of their own: either role, through a change of instance. */
+  get locks() {
+    // ALX_ERR_PLUGIN_MISSING where the instance lacks the plugin, as `db.locks` says it.
+    void this.db.locks;
+    this.#locks ??= new SharedLocks(this);
+    return this.#locks;
+  }
+  [RAW_LOCKS]() {
+    if (this.#isClosed) return Promise.reject(closed(this.#path));
+    this.#lockStore ??= this.#openLocks().catch((error) => {
+      this.#lockStore = null;
+      throw error;
+    });
+    return this.#lockStore.then((held) => held.store);
+  }
+  async #openLocks() {
+    const locks = this.db.locks;
+    const engine = this.#options.engine;
+    if (engine === undefined || engine === null) {
+      throw new ArgumentError('shared.locks needs the engine (openShared({ engine }))');
+    }
+    const raw = await engine.open(this.#path, { logger: this.#logger() });
+    return { raw, store: locks[LOCKS_OVER](raw) };
+  }
   /** The local documents: reads this instance's, `set`/`delete` the leader's. */
   get local() {
     if (this.db.local === undefined) throw new ArgumentError('shared.local: no local plugin');
@@ -1175,6 +1236,13 @@ class Shared extends Emitter {
     this.#db = null;
     this.#isLeader = false;
     try {
+      // The locks first, then their handle: what they hold is let go of while the engine still answers.
+      const locks = this.#lockStore === null ? null : await this.#lockStore.catch(() => null);
+      this.#lockStore = null;
+      if (locks !== null) {
+        await locks.store.close().catch(NOOP);
+        await Promise.resolve(locks.raw.close()).catch(NOOP);
+      }
       if (db !== null) await db.close();
       // The handle of this instance's own puts: opened, or on its way — awaited, then closed.
       const raw = this.#raw === null ? null : await this.#raw.catch(() => null);

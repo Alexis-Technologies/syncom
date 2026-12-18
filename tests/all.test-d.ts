@@ -60,8 +60,10 @@ expectType<
     syncom.Plugin,
     syncom.Plugin,
     syncom.Plugin,
+    syncom.Plugin,
   ]
 >(syncom.PLUGINS);
+expectType<syncom.Plugin>(syncom.locks);
 expectType<syncom.Plugin>(syncom.versions);
 expectType<syncom.Plugin>(syncom.query);
 expectType<syncom.Plugin>(syncom.telemetry);

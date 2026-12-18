@@ -212,6 +212,7 @@ const blobsEngine = (engine, store) => {
     if (db.changes !== undefined) wrapped.changes = db.changes;
     if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
     if (typeof db.lock === 'function') wrapped.lock = (lockOptions) => db.lock(lockOptions);
+    if (typeof db.mutex === 'function') wrapped.mutex = (lockName, lockOptions) => db.mutex(lockName, lockOptions);
     return Object.freeze(wrapped);
   };
 

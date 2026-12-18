@@ -152,6 +152,8 @@ class Database extends Emitter {
   #local = null;
   // The attachments (`db.attachments`) — the attachments plugin's.
   #attachments = null;
+  // The named locks (`db.locks`) — the locks plugin's: let go of at the close, before the engine closes.
+  #locks = null;
   #settings;
   #log = null;
   #entries = null;
@@ -606,6 +608,7 @@ class Database extends Emitter {
       if (hooks.versions) this.#tags = hooks.versions.tags;
       if (hooks.local) this.#local = hooks.local;
       if (hooks.attachments) this.#attachments = hooks.attachments;
+      if (hooks.locks) this.#locks = hooks.locks;
       if (Object.hasOwn(hooks, 'telemetry')) {
         this.#otel = writerOf(hooks.telemetry);
         isAdapted = true;
@@ -1285,6 +1288,12 @@ class Database extends Emitter {
   get attachments() {
     if (this.#attachments === null) throw missing('db.attachments', 'attachments');
     return this.#attachments;
+  }
+
+  /** The named locks of this database over its medium (`request`, `query`) — the `locks` plugin's. */
+  get locks() {
+    if (this.#locks === null) throw missing('db.locks', 'locks');
+    return this.#locks;
   }
 
   /**
@@ -3267,6 +3276,7 @@ class Database extends Emitter {
       }
     };
     if (this.#sync !== null) await step(() => this.#sync.close());
+    if (this.#locks !== null) await step(() => this.#locks.close());
     const seal = async () => {
       // What is in flight lands first.
       await this.#drained();
