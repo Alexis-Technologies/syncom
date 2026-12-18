@@ -117,6 +117,11 @@ const VERIFIED_BLOCKS = 8;
 
 // The root namespace's key that says what the database is called (src/database.js #loadName).
 const NAME_FILE = 'name.json';
+// The reservations of the unique keys the storage checks: the kv namespace of their marker (`keys.json`, the
+// `[entity, key]` pairs reserved), the page a backfill writes them in.
+const UNIQUES = 'uniques';
+const RESERVED_FILE = 'keys.json';
+const RESERVE_PAGE = 500;
 
 const createDatabase = (options) => new Database(options);
 
@@ -199,6 +204,8 @@ class Database extends Emitter {
   #heardEarly = [];
   #schema = null;
   #entities = null;
+  // The unique keys the storage keeps reservations of, by collection: `[{ name, fields }]` (src/entries.js).
+  #reservations = new Map();
   // The names of the collections removeCollection() took away: their property is undefined now, never deleted from the
   // instance, and free for addCollections() to take again.
   #removed = new Set();
@@ -436,6 +443,110 @@ class Database extends Emitter {
   // the entity definitions the write path consults: validators, sid fields,
   // indexes) and the core's to apply; without the plugin a schema or a
   // validator given is refused here, naming it, and records are untyped.
+  // The unique keys of `entities` the storage keeps reservations of, by collection — a key's own `check`, else the
+  // database's `unique` — refused (`label`) where the engine keeps none (`capabilities.uniques`).
+  #reservedKeys(entities, label) {
+    const byType = new Map();
+    if (entities === null) return byType;
+    for (const def of entities.values()) {
+      const keys = [];
+      for (let k = 0; k < def.unique.length; k++) {
+        if ((def.checks?.[k] ?? this.#settings.unique) === 'storage') {
+          keys.push({ name: def.unique[k].join(','), fields: def.unique[k] });
+        }
+      }
+      if (keys.length > 0) byType.set(def.name, keys);
+    }
+    if (byType.size > 0 && this.#db.capabilities.uniques !== true) {
+      throw new ArgumentError(
+        `${label}: the ${this.#engine.name} engine keeps no reservations (capabilities.uniques): ` +
+          "a unique key is checked by the catalog over it (check: 'catalog')",
+      );
+    }
+    return byType;
+  }
+
+  // What EntryStore asks of a collection's reserved keys; null where no key of any collection is reserved.
+  #reservedOf() {
+    const reservations = this.#reservations;
+    return reservations.size === 0 ? null : (type) => reservations.get(type);
+  }
+
+  // The collections changed (`addCollections`, `removeCollection`): the keys read again, the reservations put in
+  // step with them in the queue, behind the landings.
+  async #reserveAgain() {
+    this.#reservations = this.#reservedKeys(this.#entities, 'addCollections()');
+    this.#entries.useReservations(this.#reservedOf());
+    if (this.#isReadOnly) return;
+    await this.#run(() => this.#landing(() => this.#syncReservations()));
+  }
+
+  // The reservations in step with the keys the storage checks: a key checked now and not in the marker is
+  // BACKFILLED from the catalog, a page a write set — the smallest sid among each value's holders, every other one
+  // told once as `conflict`; a key in the marker no longer checked is dropped; then the marker is written. The
+  // writer's, at the open (after the replay: the catalog is whole) and at a change of the collections.
+  async #syncReservations() {
+    if (this.#db.capabilities.uniques !== true) return;
+    const store = kvNamespace(this.#db.kv, UNIQUES);
+    const marked = new Map();
+    const raw = await store.get(RESERVED_FILE);
+    if (raw !== null) {
+      for (const pair of JSON.parse(raw)) marked.set(`${pair[0]}\0${pair[1]}`, pair);
+    }
+    const wanted = new Map();
+    for (const type of this.#reservations.keys()) {
+      const keys = this.#reservations.get(type);
+      for (let k = 0; k < keys.length; k++) {
+        wanted.set(`${type}\0${keys[k].name}`, [type, keys[k].name, keys[k].fields]);
+      }
+    }
+    const dropped = [];
+    for (const id of marked.keys()) {
+      const pair = marked.get(id);
+      if (!wanted.has(id)) dropped.push([pair[0], pair[1]]);
+    }
+    const added = [];
+    for (const id of wanted.keys()) {
+      if (!marked.has(id)) added.push(wanted.get(id));
+    }
+    if (dropped.length === 0 && added.length === 0) return;
+    if (dropped.length > 0) await this.#db.write({ uniques: { drop: dropped } });
+    for (let i = 0; i < added.length; i++) await this.#backfill(added[i][0], added[i][1], added[i][2]);
+    const reserved = [];
+    for (const key of wanted.values()) reserved.push([key[0], key[1]]);
+    await this.#db.write({ kv: { put: [[UNIQUES, RESERVED_FILE, JSON.stringify(reserved), { atomic: true }]] } });
+  }
+
+  // One key's reservations made from the catalog, a page a write set.
+  async #backfill(type, name, fields) {
+    let put = [];
+    const holdings = this.#catalog.holdings(type, name);
+    for (const value of holdings.keys()) {
+      const holders = holdings.get(value);
+      let least = null;
+      for (const sid of holders) {
+        if (least === null || sid < least) least = sid;
+      }
+      put.push([type, name, value, least]);
+      for (const other of holders) {
+        if (other === least) continue;
+        notify(this, this.#logger, 'conflict', {
+          kind: 'unique',
+          entity: type,
+          fields,
+          sid: other,
+          other: least,
+          op: null,
+        });
+      }
+      if (put.length === RESERVE_PAGE) {
+        await this.#db.write({ uniques: { put } });
+        put = [];
+      }
+    }
+    if (put.length > 0) await this.#db.write({ uniques: { put } });
+  }
+
   #defineSchema(options, search) {
     const given = this.#schemaHook;
     if (given === null) {
@@ -628,6 +739,7 @@ class Database extends Emitter {
     if (this.#options.chain === true && this.#chain === null) throw missing('createDatabase({ chain: true })', 'chain');
     if (this.#encrypted && this.#seal === null) throw missing('createDatabase({ encrypted: true })', 'encryption');
     this.#defineSchema(this.#options, this.#settings.search);
+    this.#reservations = this.#reservedKeys(this.#entities, 'createDatabase({ unique })');
     this.#installMethods();
     // A directory with tags needs the plugin that keeps their copies: opened
     // without it, the next change would leave a tag reading what it was not.
@@ -666,6 +778,7 @@ class Database extends Emitter {
       before: this.#tags === null ? null : (sid, file) => this.#tags.copyBefore(sid, file),
       plugins: this.#plugins,
       measure: (ms, ok) => this.#engineWrote(ms, ok),
+      reserved: this.#reservedOf(),
     });
     await this.#loadIdentity();
     if (!isNameStored && !this.#isReadOnly) {
@@ -688,6 +801,7 @@ class Database extends Emitter {
     if (!this.#isReadOnly) {
       await this.#replayTail();
       await this.#replayHeld();
+      await this.#syncReservations();
     }
     // The API plugins that need the open log — the sync manager — come
     // after the replay, and hand back what the facade exposes.
@@ -1322,6 +1436,7 @@ class Database extends Emitter {
       }
       const defined = this.#schemaHook.define(name, def, this.#entities.keys());
       checkOrm(defined, 'addCollections()');
+      this.#reservedKeys(new Map([[name, defined]]), 'addCollections()');
       // The text index too, before anything is taken: a definition that needs one the database has not is refused whole.
       added.push([defined, this.#textIndexOf(defined)]);
     }
@@ -1349,6 +1464,7 @@ class Database extends Emitter {
     }
     this.#collected();
     this.#flushCatalog();
+    await this.#reserveAgain();
   }
 
   /**
@@ -1366,6 +1482,10 @@ class Database extends Emitter {
     this.#removed.add(name);
     this.#collected();
     this.#flushCatalog();
+    // Its reservations are let go of in the queue, behind the landings.
+    this.#reserveAgain().catch((error) =>
+      this.#logger.warn({ event: 'uniques.sync.failed', entity: name, err: error }),
+    );
     this.#logger.info({ event: 'collection.removed', entity: name });
   }
 

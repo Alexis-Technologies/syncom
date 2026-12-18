@@ -143,7 +143,7 @@ const byId = (a, b) => {
 };
 const dump = async (database, path) => {
   const out = [];
-  for (const name of ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'locks']) {
+  for (const name of ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'uniques', 'locks']) {
     const docs = await database.collection(name).find({ p: path }).toArray();
     docs.sort(byId);
     out.push([name, docs]);
@@ -184,6 +184,7 @@ const fenceHolds = async (client, name, path, transactions) => {
     records: [{ sid: 'r', stored: stored({ n: value }), pieces: { put: [['r~1.json', `{"n":${value}}`]] } }],
     kv: { put: [['', 'node.json', `{"n":${value}}`, undefined]] },
     copies: { put: [['v1', 'r', `{"n":${value}}`]] },
+    uniques: { put: [['Task', 'n', '"held"', `r${value}`]] },
   });
   await old.write(set(1));
   await old.log.append([{ seq: 1, op: { type: 'write', sid: 'r', n: 1 } }], null, { first: 1, last: 1, onFail() {} });
@@ -224,11 +225,16 @@ const fenceHolds = async (client, name, path, transactions) => {
   if (transactions) {
     // The lease is checked first, inside the transaction: nothing of an old generation lands, a removal or a document nobody newer wrote included.
     await assert.rejects(() => old.write({ remove: ['r'], kv: { remove: [['', 'node.json']] } }), refused);
+    await assert.rejects(() => old.write({ uniques: { drop: [['Task', 'n']] } }), refused);
     await assert.rejects(() => old.copies.drop('v1'), refused);
     await assert.rejects(() => old.write({ records: [{ sid: 'fresh', stored: stored({}) }] }), refused);
   } else {
     // The fence is per document: a removal of a newer document is nothing, and where nothing newer sits the old generation lands.
-    await old.write({ remove: ['r'], kv: { remove: [['', 'node.json']] } });
+    await old.write({
+      remove: ['r'],
+      kv: { remove: [['', 'node.json']] },
+      uniques: { drop: [['Task', 'n']], remove: [['Task', 'n', '"held"']] },
+    });
     await old.copies.drop('v1');
     await old.write({ records: [{ sid: 'fresh', stored: stored({}) }] });
     const freshKey = { p: path, sid: 'fresh' };
@@ -294,10 +300,11 @@ const KEYS = {
   catalog: ['p', 'sid'],
   blobs: ['p', 'digest'],
   blobParts: ['p', 'id', 'n'],
+  uniques: ['p', 'entity', 'key', 'value'],
   locks: ['p'],
 };
 
-// MongoDB owns `_id`: every document of the ten collections carries the ObjectId the server gave it at its insert,
+// MongoDB owns `_id`: every document of the eleven collections carries the ObjectId the server gave it at its insert,
 // syncom's key is the flat fields beside it, and the key's unique index refuses a second document of one key;
 // a put of a key held keeps the document and its `_id`. Over the fake and over the driver alike.
 const ownIds = async (client, name, path) => {
@@ -308,6 +315,7 @@ const ownIds = async (client, name, path) => {
     records: [{ sid: 'r', stored: stored({ n: 1 }), pieces: { put: [['r~1.json', '{}']] } }],
     kv: { put: [['', 'node.json', '{}', undefined]] },
     copies: { put: [['v1', 'r', '{}']] },
+    uniques: { put: [['Task', 'email', '"a@x"', 'r']] },
   });
   await db.log.append([{ seq: 1, op: { type: 'write', sid: 'r' } }], null, { first: 1, last: 1, onFail() {} });
   await db.log.saveIndex({ floor: 1, n: 1 });
@@ -666,9 +674,10 @@ describe('MongoDB engine (the driver in memory)', () => {
         ],
         kv: { put: [['blockchain', 'h.json', '{}', undefined]] },
         copies: { put: [['v1', 'a', '{}']] },
+        uniques: { drop: [['Task', 'old']], put: [['Task', 'email', '"a@x"', 'a']] },
       }),
     );
-    assert.strictEqual(count, 4, 'kv, pieces, records, copies');
+    assert.strictEqual(count, 5, 'uniques, kv, pieces, records, copies');
     assert.strictEqual(await bulkWrites(() => db.write({})), 0, 'an empty write set is nothing');
     const plain = await createDatabase({ path: '/app', engine, logger: false, defer: 0, lock: false, chain: false });
     await plain.insert({ title: 'warm' });
@@ -693,13 +702,16 @@ describe('MongoDB engine (the driver in memory)', () => {
       kv: { put: [['', 'new.json', '2', undefined]], remove: [['', 'kept.json']] },
       records: [{ sid: 'r', stored: stored({ n: 1 }), pieces: { put: [['r~1.json', '{}']] } }],
       copies: { put: [['v1', 'r', '{}']] },
+      uniques: { put: [['Task', 'n', '1', 'r']] },
     };
     const ordered = await fresh().open('/p');
     await ordered.kv.put('', 'kept.json', '1');
-    // The order is the files engine's: kv puts, a tag's copies, the pieces a record makes, the records, the pieces
-    // it drops, kv removals — a failure at the records leaves the copy and the pieces, never a changed record alone.
+    // The order is the files engine's: the reservations, kv puts, a tag's copies, the pieces a record makes, the
+    // records, the pieces it drops, kv removals — a failure at the records leaves the copy and the pieces, never a
+    // changed record alone.
     await assert.rejects(() => bulkWrites(() => ordered.write(set), { failing: 'records' }), { message: /refused/ });
     assert.strictEqual(await ordered.records.get('r'), null, 'the record did not land');
+    assert.strictEqual(await ordered.uniques.get('Task', 'n', '1'), 'r', 'its reservation came before it');
     assert.strictEqual(await ordered.pieces.get('r', 'r~1.json'), '{}', 'the pieces it makes came before it');
     assert.strictEqual(await ordered.kv.get('', 'new.json'), '2');
     assert.strictEqual(await ordered.copies.get('v1', 'r'), '{}', 'the tag’s copy came before the record');
@@ -715,6 +727,7 @@ describe('MongoDB engine (the driver in memory)', () => {
     await atomic.kv.put('', 'kept.json', '1');
     await assert.rejects(() => bulkWrites(() => atomic.write(set), { failing: 'copies' }), { message: /refused/ });
     assert.strictEqual(await atomic.records.get('r'), null, 'nothing of the set');
+    assert.strictEqual(await atomic.uniques.get('Task', 'n', '1'), null);
     assert.strictEqual(await atomic.pieces.get('r', 'r~1.json'), null);
     assert.strictEqual(await atomic.kv.get('', 'new.json'), null);
     assert.strictEqual(await atomic.kv.get('', 'kept.json'), '1');

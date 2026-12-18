@@ -10,6 +10,7 @@
 // The blobs are heads and parts (src/blobs/chunked.js), so one passes through in pieces of BLOB_PART.
 // A record's `_id` is a counter of its database, from 1, kept on the record's entry: a record written again keeps it,
 // one removed takes it along, and the counter never goes back — it lives with the database, until `remove(path)`.
+// A unique key's reservations are a Map of its values to their holders, the values sorted once per change.
 // Requires engine.js, local-id.js, blobs/chunked.js and errors.js only.
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
@@ -28,6 +29,7 @@ const CAPABILITIES = capabilitiesOf({
   changeStream: true,
   blobs: true,
   localId: true,
+  uniques: true,
 });
 
 // A record handed in as text that is no record: kept as the text, read as
@@ -153,6 +155,8 @@ const openDb = (path) => {
   let sortedSids = null;
   const pieces = new Map();
   const copies = new Map();
+  // A unique key's reservations: entity → key → `{ held: value → sid, sorted }`, the values sorted until a set changes them.
+  const reservations = new Map();
   let catalog = null;
   const space = (ns) => {
     let keys = spaces.get(ns);
@@ -299,6 +303,62 @@ const openDb = (path) => {
       copies.delete(name);
     },
   };
+  // A unique key's reservations, made where `make` asks for them.
+  const reservedOf = (entity, key, make) => {
+    let keys = reservations.get(entity);
+    if (keys === undefined) {
+      if (!make) return undefined;
+      reservations.set(entity, (keys = new Map()));
+    }
+    let slot = keys.get(key);
+    if (slot === undefined && make) keys.set(key, (slot = { held: new Map(), sorted: null }));
+    return slot;
+  };
+  const uniqueStore = {
+    async get(entity, key, value) {
+      return reservedOf(entity, key, false)?.held.get(value) ?? null;
+    },
+    // The values in code-unit order, sorted once per change, not per page.
+    async list(entity, key, { after = null, limit = Infinity } = {}) {
+      const slot = reservedOf(entity, key, false);
+      if (slot === undefined) return [];
+      const values = (slot.sorted ??= sorted(slot.held.keys()));
+      let low = 0;
+      if (after !== null) {
+        let high = values.length;
+        while (low < high) {
+          const mid = (low + high) >>> 1;
+          if (values[mid] <= after) low = mid + 1;
+          else high = mid;
+        }
+      }
+      const out = [];
+      for (let i = low; i < values.length && out.length < limit; i++) out.push([values[i], slot.held.get(values[i])]);
+      return out;
+    },
+  };
+  // A set's reservations: every row of a key dropped, then a value's row removed, then a holder put over it.
+  const landUniques = (uniques) => {
+    const dropped = uniques.drop;
+    if (dropped !== undefined) {
+      for (let i = 0; i < dropped.length; i++) reservations.get(dropped[i][0])?.delete(dropped[i][1]);
+    }
+    const removed = uniques.remove;
+    if (removed !== undefined) {
+      for (let i = 0; i < removed.length; i++) {
+        const slot = reservedOf(removed[i][0], removed[i][1], false);
+        if (slot !== undefined && slot.held.delete(removed[i][2])) slot.sorted = null;
+      }
+    }
+    const puts = uniques.put;
+    if (puts !== undefined) {
+      for (let i = 0; i < puts.length; i++) {
+        const slot = reservedOf(puts[i][0], puts[i][1], true);
+        if (!slot.held.has(puts[i][2])) slot.sorted = null;
+        slot.held.set(puts[i][2], puts[i][3]);
+      }
+    }
+  };
   // The catalog's rows, kept as they are: no text made, none parsed.
   const catalogStore = {
     async load() {
@@ -380,6 +440,8 @@ const openDb = (path) => {
     if (removals !== undefined) {
       for (let i = 0; i < removals.length; i++) spaces.get(removals[i][0])?.delete(removals[i][1]);
     }
+    // Last, past every step that may throw (a kv value that will not be a text): a set that fails keeps none.
+    if (batch.uniques !== undefined) landUniques(batch.uniques);
     announce(sids);
     return { assigned };
   };
@@ -399,6 +461,11 @@ const openDb = (path) => {
     for (const parts of blobParts.values()) {
       for (const bytes of parts) usage += bytes.length;
     }
+    for (const keys of reservations.values()) {
+      for (const slot of keys.values()) {
+        for (const pair of slot.held) usage += pair[0].length + pair[1].length;
+      }
+    }
     return { usage, quota: null };
   };
   return Object.freeze({
@@ -408,6 +475,7 @@ const openDb = (path) => {
     records: recordStore,
     pieces: pieceStore,
     copies: copyStore,
+    uniques: uniqueStore,
     catalog: catalogStore,
     log: logStore(),
     blobs: blobStore,

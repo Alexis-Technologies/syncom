@@ -95,6 +95,30 @@ assert.equal(clash.issues[0].code, 'unique');
 assert.equal(clash.issues[0].conflict, task.sid);
 await db.close();
 
+// #region unique-storage
+import { memoryEngine } from '@alexify/syncom/all';
+
+const engine = memoryEngine();
+const accounts = await createDatabase({
+  engine,
+  path: 'accounts',
+  unique: 'storage',
+  schema: { entities: { User: { unique: ['email', { fields: ['org', 'handle'], check: 'catalog' }] } } },
+});
+const ann = await accounts.User.insert({ email: 'ann@example.com', org: 'acme', handle: 'ann' });
+await accounts.flush();
+// Once the write landed, the engine holds a reservation per email: the value, and the record that holds it.
+const handle = await engine.open('accounts');
+console.log(await handle.uniques.list('User', 'email'));
+// [ [ '…ann@example.com…', '<ann's sid>' ] ]
+// #endregion unique-storage
+const reserved = await handle.uniques.list('User', 'email');
+assert.equal(reserved.length, 1);
+assert.equal(reserved[0][1], ann.sid);
+assert.deepEqual(await handle.uniques.list('User', 'org,handle'), [], "a key of the catalog's own check");
+await handle.close();
+await accounts.close();
+
 // #region standard
 const Member = {
   '~standard': {

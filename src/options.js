@@ -113,6 +113,12 @@ const normalizeStorageOptions = (options) => {
     max === undefined
       ? DEFAULT_CACHE
       : positiveInteger(max, 'createDatabase({ cache }): cache.max must be a positive integer');
+  // Who keeps a unique key's values: the catalog's map in memory, or the storage too (a reservation per value,
+  // kept at every landing); a key's own `check` in the schema says otherwise for that key.
+  const { unique = 'catalog' } = options;
+  if (unique !== 'catalog' && unique !== 'storage') {
+    throw new ArgumentError("createDatabase({ unique }): unique must be 'catalog' or 'storage'");
+  }
   const { integrity = 'verify' } = options;
   if (integrity !== 'verify' && integrity !== 'lazy') {
     throw new ArgumentError("createDatabase({ integrity }): integrity must be 'verify' or 'lazy'");
@@ -198,6 +204,7 @@ const normalizeStorageOptions = (options) => {
     durable: options.durable === true,
     lock,
     readOnly: options.readOnly === true,
+    unique,
     cacheMax,
     chained: isChained,
     verify: isChained && integrity === 'verify',

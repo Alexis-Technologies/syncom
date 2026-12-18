@@ -565,6 +565,224 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       }
     }
   });
+
+  // A unique key's reservations (`capabilities.uniques`): `(entity, key, value)` → the sid that holds it, written by
+  // the write set alone. The values below are ASCII where an order is asserted: every medium orders those alike.
+  it('should keep a unique key’s reservations where the engine says so: put, get, list in value order, remove, drop', async () => {
+    const { engine, db, done } = await open();
+    try {
+      assert.strictEqual(typeof engine.capabilities.uniques, 'boolean');
+      if (!engine.capabilities.uniques) {
+        assert.strictEqual(db.uniques, undefined, 'no store where the engine keeps none');
+        return;
+      }
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"a@x"'), null);
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email'), []);
+      // The core's own keys of the namespace (the marker of the keys reserved) are no reservation.
+      await db.kv.put('uniques', 'keys.json', '[["Task","email"]]');
+      await db.write({
+        uniques: {
+          put: [
+            ['Task', 'email', '"c@x"', 'r3'],
+            ['Task', 'email', '"a@x"', 'r1'],
+            ['Task', 'email', '"b@x"', 'r2'],
+            ['Task', 'title', '"a@x"', 'r9'],
+            ['User', 'email', '"a@x"', 'u1'],
+            ['Task', 'first,last', '["Ann","Lee"]', 'r4'],
+          ],
+        },
+      });
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"a@x"'), 'r1');
+      assert.strictEqual(await db.uniques.get('Task', 'title', '"a@x"'), 'r9', 'a key’s values are its own');
+      assert.strictEqual(await db.uniques.get('User', 'email', '"a@x"'), 'u1', 'an entity’s keys are its own');
+      assert.strictEqual(await db.uniques.get('Task', 'first,last', '["Ann","Lee"]'), 'r4');
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"d@x"'), null);
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [
+        ['"a@x"', 'r1'],
+        ['"b@x"', 'r2'],
+        ['"c@x"', 'r3'],
+      ]);
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email', { after: '"a@x"' }), [
+        ['"b@x"', 'r2'],
+        ['"c@x"', 'r3'],
+      ]);
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email', { limit: 1 }), [['"a@x"', 'r1']]);
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email', { after: '"c@x"' }), []);
+      assert.deepStrictEqual(await db.uniques.list('Task', 'never'), []);
+      // A put over a value held is the new holder; a removal takes the value's row, an absent one is nothing.
+      await db.write({ uniques: { put: [['Task', 'email', '"a@x"', 'r0']], remove: [['Task', 'email', '"z@x"']] } });
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"a@x"'), 'r0', 'an upsert of the holder');
+      await db.write({ uniques: { remove: [['Task', 'email', '"b@x"']] } });
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"b@x"'), null);
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [
+        ['"a@x"', 'r0'],
+        ['"c@x"', 'r3'],
+      ]);
+      // A drop takes every row of the key and nothing else.
+      await db.write({ uniques: { drop: [['Task', 'email']] } });
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email'), []);
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"c@x"'), null);
+      assert.strictEqual(await db.uniques.get('Task', 'title', '"a@x"'), 'r9');
+      assert.strictEqual(await db.uniques.get('User', 'email', '"a@x"'), 'u1');
+      assert.strictEqual(await db.kv.get('uniques', 'keys.json'), '[["Task","email"]]', 'the core’s keys stay');
+      await db.write({ uniques: { drop: [['Task', 'never']] } });
+    } finally {
+      await done();
+    }
+  });
+
+  it('should land a set’s reservations in its order — drop, remove, put — beside its records and kv texts', async () => {
+    const { engine, db, done } = await open();
+    try {
+      if (!engine.capabilities.uniques) return;
+      await db.write({
+        uniques: {
+          put: [
+            ['Task', 'email', '"a@x"', 'r1'],
+            ['Task', 'email', '"b@x"', 'r2'],
+          ],
+        },
+      });
+      // A drop of the key and a put into it in one set: the put comes after, and stays; a removal before a put of
+      // the same value, the same.
+      await db.write({
+        records: [{ sid: 'r3', stored: stored({ email: 'c@x' }) }],
+        kv: { put: [['uniques', 'keys.json', '[["Task","email"]]', undefined]] },
+        uniques: {
+          drop: [['Task', 'email']],
+          remove: [['Task', 'email', '"c@x"']],
+          put: [['Task', 'email', '"c@x"', 'r3']],
+        },
+      });
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [['"c@x"', 'r3']]);
+      assert.deepStrictEqual((await db.records.get('r3')).data, { email: 'c@x' });
+      assert.strictEqual(await db.kv.get('uniques', 'keys.json'), '[["Task","email"]]');
+      // A value handed from one holder to the next and another let go of, in one set.
+      await db.write({
+        uniques: {
+          remove: [['Task', 'email', '"c@x"']],
+          put: [
+            ['Task', 'email', '"d@x"', 'r3'],
+            ['Task', 'email', '"c@x"', 'r4'],
+          ],
+        },
+      });
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [
+        ['"c@x"', 'r4'],
+        ['"d@x"', 'r3'],
+      ]);
+      // A set of reservations alone makes no record.
+      const answer = await db.write({ uniques: { put: [['Task', 'email', '"e@x"', 'r5']] } });
+      assert.ok(answer.assigned instanceof Map);
+      assert.strictEqual(answer.assigned.size, 0);
+    } finally {
+      await done();
+    }
+  });
+
+  it('should land no reservation of a set that fails, where the engine lands a set whole', async () => {
+    const { engine, db, done } = await open();
+    try {
+      if (!engine.capabilities.uniques || !engine.capabilities.atomicBatch) return;
+      await db.write({ uniques: { put: [['Task', 'email', '"a@x"', 'r1']] } });
+      // A kv value that will not become a text fails the set — after its reservations were laid, in some engines.
+      const untextable = {
+        toString() {
+          throw new Error('no text');
+        },
+      };
+      await assert.rejects(() =>
+        db.write({
+          uniques: {
+            drop: [['Task', 'email']],
+            put: [['Task', 'email', '"b@x"', 'r2']],
+          },
+          records: [{ sid: 'r2', stored: stored({ email: 'b@x' }) }],
+          kv: { put: [['', 'x.json', untextable, undefined]] },
+        }),
+      );
+      assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [['"a@x"', 'r1']], 'nothing of the set');
+      assert.strictEqual(await db.records.get('r2'), null);
+    } finally {
+      await done();
+    }
+  });
+
+  it('should reserve a value of any length and text, and page a key’s values in order, none skipped and none twice', async () => {
+    const { engine, db, done } = await open();
+    try {
+      if (!engine.capabilities.uniques) return;
+      // A value is the catalog's key of it: JSON, of any length, any character a JSON text holds.
+      const long = JSON.stringify(['x'.repeat(20_000), 'a/b\\c', '..', 'é中😀']);
+      const odd = JSON.stringify({ path: '../../etc', quote: '"', star: '*?<>|:' });
+      await db.write({
+        uniques: {
+          put: [
+            ['Task', 'body', long, 'r1'],
+            ['Task', 'body', odd, 'r2'],
+            ['Task/x', 'a,b', '""', 'r3'],
+          ],
+        },
+      });
+      assert.strictEqual(await db.uniques.get('Task', 'body', long), 'r1');
+      assert.strictEqual(await db.uniques.get('Task', 'body', odd), 'r2');
+      assert.strictEqual(await db.uniques.get('Task', 'body', long.slice(0, -2)), null, 'the value whole, no prefix');
+      assert.strictEqual(await db.uniques.get('Task/x', 'a,b', '""'), 'r3', 'an entity and a key are texts');
+      const held = new Set();
+      for (const [value] of await db.uniques.list('Task', 'body')) held.add(value);
+      assert.deepStrictEqual(held, new Set([long, odd]));
+      // Pages by the last value: every value once, in order.
+      const values = [];
+      for (let i = 0; i < 23; i++) values.push(JSON.stringify(`v${String((i * 7919) % 23).padStart(2, '0')}`));
+      const puts = [];
+      for (let i = 0; i < values.length; i++) puts.push(['Page', 'n', values[i], `s${i}`]);
+      await db.write({ uniques: { put: puts } });
+      const order = [...values].sort();
+      const paged = [];
+      let after = null;
+      for (;;) {
+        const page = await db.uniques.list('Page', 'n', { after, limit: 5 });
+        if (page.length === 0) break;
+        assert.ok(page.length <= 5);
+        for (const [value] of page) paged.push(value);
+        after = page[page.length - 1][0];
+      }
+      assert.deepStrictEqual(paged, order);
+      assert.strictEqual(await db.uniques.get('Page', 'n', values[7]), 's7');
+    } finally {
+      await done();
+    }
+  });
+
+  it('should keep the reservations of two databases of one engine apart, remove(path) taking one’s alone', async () => {
+    const engine = create();
+    if (!engine.capabilities.uniques) return;
+    const one = await root();
+    const two = await root();
+    const a = await engine.open(one, { logger: null });
+    const b = await engine.open(two, { logger: null });
+    try {
+      await a.write({ uniques: { put: [['Task', 'email', '"a@x"', 'ra']] } });
+      await b.write({ uniques: { put: [['Task', 'email', '"a@x"', 'rb']] } });
+      assert.strictEqual(await a.uniques.get('Task', 'email', '"a@x"'), 'ra');
+      assert.strictEqual(await b.uniques.get('Task', 'email', '"a@x"'), 'rb');
+      await a.write({ uniques: { drop: [['Task', 'email']] } });
+      assert.strictEqual(await b.uniques.get('Task', 'email', '"a@x"'), 'rb', 'a drop is its database’s');
+      await a.write({ uniques: { put: [['Task', 'email', '"b@x"', 'ra']] } });
+      await a.close();
+      await engine.remove(one);
+      const again = await engine.open(one, { logger: null });
+      assert.deepStrictEqual(await again.uniques.list('Task', 'email'), [], 'remove(path) takes the reservations');
+      await again.close();
+      assert.deepStrictEqual(await b.uniques.list('Task', 'email'), [['"a@x"', 'rb']], 'the other database’s stay');
+    } finally {
+      await b.close();
+      if (afterEach !== null) {
+        await afterEach(one);
+        await afterEach(two);
+      }
+    }
+  });
 };
 
 module.exports = { runEngineTests, stored, withoutId };

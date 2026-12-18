@@ -231,6 +231,7 @@ alert to key on:
 | warn | `handle.flush.failed` | a text handle's flush that nobody awaited (the window's, the pending bound's) failed after its append — an `afterWrite` hook threw (`sid`, `field`, `err`): the edits stand; an awaited flush rejects with the error instead |
 | warn | `engines.serve.close.failed` | `serveEngine(engine, port, { logger })`: a port that closed and a database, lock, lease or subscription it held could not be let go of (`err`); every other one was |
 | warn | `locks.release.failed` | a named lock of `db.locks` (`@alexify/syncom/locks`) could not be let go of once its `fn` settled, or at `close()` (`lock`: its name, `err`): the medium failed; the lock is stale once its holder's beats stop, or lapses with its lease (MongoDB), and another instance takes it then |
+| warn | `uniques.sync.failed` | the reservations of a collection `removeCollection()` let go of could not be dropped from the engine (`entity`, `err`): the medium failed; the next open drops them against the marker (`uniques/keys.json`) |
 | warn | `open.release.failed`, `open.close.failed` | an open that failed could not release its lock or close its engine after it (`err`); the open's own error is the one thrown |
 | warn | `open.duplicate.close.failed` | `closeDuplicates`: the writer of this process open at the same path could not be closed (`err`); the open goes on, its lock decides |
 | warn | `edits.unlogged` | `close()` flushed every open text handle and some could not be logged (`handles`, `edits`); the storage closes all the same |

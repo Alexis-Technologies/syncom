@@ -9,12 +9,13 @@ src/files/files.js        filesEngine(fsi), a root export of @alexify/syncom —
                           durable.noop): a kv namespace is a directory under the path and a key a file in it,
                           a record data/<sid>.json (its `_id` the last member), its pieces data/<sid>~<n>.json, a folded tombstone
                           tombstones/<sid> (a kv key: no suffix), a tag's copies tags/<tag>/data/<sid>.json, the `_id`s' counter ^ids.json
-                          in the root; write(batch) moves the counter where it makes a record, then
-                          lands the kv puts, then the copies, then each record (its new pieces, its file, the pieces it drops), then the kv
+                          in the root, a unique key's reservation uniques/<64 hex of SHA-256> (`{ entity, key, value, sid }`, written
+                          whole); write(batch) moves the counter where it makes a record, then lands the reservations, then the kv puts,
+                          then the copies, then each record (its new pieces, its file, the pieces it drops), then the kv
                           removals — not atomic; remove(path) is the sweep a branch drops with; db.log is the journal store below —
                           an attachment's bytes blobs/<digest> as base64 text (an fsi carries text; the digest checked at the door,
                           src/blobs/door.js) — requires backend.js, engine.js, local-id.js, blobs/door.js, layout.js, write-set.js, shape.js,
-                          errors.js, journal.js, crypto/pem.js only
+                          errors.js, journal.js, crypto/pem.js, crypto/digest.js only
 src/files/journal.js      createJournalStore(fsi, path): the op log's medium — open groups as journal lines (or a file each), sealed
                           segments with a trailer, corrupt/, index.json; load/append/seal/sealed/segments/drop/saveIndex/scrub; the
                           file format (fileOf/readFile/segmentOf/readSegment) lives here — requires crc32.js, header.js, errors.js only
@@ -25,8 +26,9 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
 - **Nothing on disk changes but a name's case — and a record's `_id`.** A database opened through `createDatabase({ fsi })` is
   `filesEngine(fsi)`, and every file is where it was before the engines: the fixture tests that alter files by hand
   (`tests/log.test.js`, `tests/storage.pieces.test.js`, `tests/suites/tags.js`) are the proof. A new store or key of the
-  contract maps onto a directory and a file here, never onto a new format. The one addition is the `_id`: a member of
-  the record's file and a counter beside the root's keys (the next rule).
+  contract maps onto a directory and a file here, never onto a new format. The additions are the `_id` — a member of
+  the record's file and a counter beside the root's keys (the next rule) — and a unique key's reservations, files of
+  a kv namespace (the rule after it).
 - **A record's `_id` is its file's last member, counted by a file no key is.** `withId` lays `"_id":n` in before the
   text's closing brace — the last of a key is the one JSON.parse keeps, so a stored object's own `_id` never wins —
   and `raw(sid)` takes it out again (`idIn`), answering the text as it was handed in (a tag's copy, a copy to another
@@ -43,6 +45,15 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   so two instances one after the other never hand out one `_id`. Where the file is not there or does not read, the
   record files say how far the count went (`highestId`, a read of each, once per instance): the robust way over
   recovering at every open, which would read every record file of every database to open it.
+- **A reservation is a file named by what it reserves, beside the core's keys of its namespace.** The `uniques` store
+  is the kv namespace `uniques`: a reservation's file is the 64 hex digits of the SHA-256 of `[entity, key, value]`'s
+  JSON (`reservationFile`: `sha256` of src/crypto/digest.js, a promise on both platforms) — a value is any text of
+  any length, a file name is not — and its text `{ entity, key, value, sid }`, written `atomic` (a file is the reservation
+  or nothing), read back as `ALX_ERR_CORRUPT` (`key` the file) where it is none, never as a value nobody holds. The
+  core keeps its own keys there too (`keys.json`, the keys reserved): `list` and `drop` take a name of 64 hex digits
+  alone, and read the namespace whole — a name says nothing of its key. `kv.list('uniques')` lists both. Over a sealed
+  backend (`atRest(fsi)` says `sealed: true`) the engine keeps none (`uniques: false`): a name is an unsalted digest of
+  a value, which would confirm a guessed one.
 - **A name is a file of its own on every file system.** macOS and Windows fold case by default: `Abc` and `abc` were one file,
   and one record's write was the other's. `fileName`/`nameOf` (files.js) lay every key, sid, piece's name, tag and namespace part
   down lowercase with `^` and a bitmap of its capitals after it (`abc^1`), mark a Windows device name and a trailing dot or
@@ -50,7 +61,9 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   names stays where it was. A listing reads back only a canonical spelling (`nameOf` re-encodes and compares). A bitmap, never
   a mark per capital: a peer's 128-character sid of capitals stays a 155-character name, under every file system's 255.
 - **The order of a write set is the crash order.** The `_id`s' counter first where the set makes a record past its
-  block (the rule above), then the kv puts (a chain block before the records it names), then the tags' copies (a
+  block (the rule above), then the reservations — drop, remove, put — ahead of the kv puts and the records (the
+  core's marker of the keys reserved is a kv put of the rows it names), then the kv puts (a chain block before the
+  records it names), then the tags' copies (a
   record as it was, before its file changes: a crash between leaves a copy, never a changed record without one), then
   per record the pieces it makes, its file, the pieces it drops (src/entries.js says why), then the kv
   removals. A files write set is never atomic (`capabilities.atomicBatch` false): the log append stays the commit point and

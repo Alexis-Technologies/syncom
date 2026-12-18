@@ -32,7 +32,8 @@ src/backend.js            the fsi contract (isFsi/checkFsi; sync, create and app
 src/engine.js             the engine contract (isEngine/checkEngine/checkEngineDb, capabilitiesOf, kvNamespace/fsiNamespace) — requires argument-errors.js only
 src/local-id.js           isCountedId, isLocalId, withoutLocalId — a record's `_id` as a medium names it (a positive integer, or an ObjectId's 24 hex digits): the engines' and the write set's, apart from engine.js, which every block bundles — no requires
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
-src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted, a row's `_id` a local id — requires engine.js, local-id.js and argument-errors.js only
+src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted, a row's `_id` a local id,
+                          a reservation's entity and key non-empty texts and its value a text — requires engine.js, local-id.js and argument-errors.js only
 src/layout.js             DIRS, tagDirs — every directory a database keeps under its path (the kv namespaces, the files engine's, a tag's two): what engine.remove sweeps, tests/package/layout.test.js holds every module to — requires engine.js only
 src/readonly.js           readOnlyDb — an engine's database that refuses every write: what `createDatabase({ readOnly })` opens over;
                           leasedDb — one whose every write asks the lock key's lease first; one shape, gatedDb — no requires
@@ -514,7 +515,10 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   `catalog.all()` and never a directory listing. The catalog is derived from the records AND the `tombstones` kv
   namespace (a folded tombstone's whole entry, `EntryStore.foldMany`; a fold changes no row; `#loadCatalog` rebuilds
   from both). A new way of changing a
-  record's file must put too, or the catalog lies until the next rebuild.
+  record's file must put too, or the catalog lies until the next rebuild. A unique key the storage checks (`unique: 'storage'`, a key's
+  `check`) keeps a RESERVATION per value in the engine, written by EntryStore in the landing's write set
+  (`#reserve`: the values the row held and holds, the ones a `hold` noted, the smallest sid of the catalog's holders);
+  a rebuild writes none, and `#syncReservations` backfills or drops a key against the `uniques/keys.json` marker.
 - **A collection is a definition over the one write path, never a path of its own.** `Collection` (src/collection.js)
   derives the sid its data names through `namedSid` (src/schema/entity.js: the composite sid's fields or the sid field,
   a value with the separator or not a string/number/boolean ALX_ERR_INVALID_SID with `entity`/`field`) and writes through the
@@ -559,7 +563,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   after `sid`, the catalog answers `{ _id }`/`$in` by `sidOf`. `localIdRule` (src/commit.js) keeps it out of data;
   `get()` leaves it out (connectors and attachments read it).
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,
-  `pieces`, `copies`, `log`, `write(batch)`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
+  `pieces`, `copies`, `log`, `write(batch)`, `uniques` where `capabilities.uniques`); `createDatabase({ fsi })` is `filesEngine(fsi)`. `#init` opens the engine BEFORE
   the lock — a key of the root namespace, or the engine's own lease where `capabilities.lock` is `'native'` (lost, the
   database is read-only: `ALX_ERR_LEASE_LOST` once, `ALX_ERR_READ_ONLY` after); `#open` hands plugins `ctx.db` beside `ctx.fsi` (`null` under
   a native engine), the log its `store`, `EntryStore` the database, a catalog a `kvNamespace`; the registry and a branch

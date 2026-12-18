@@ -602,6 +602,8 @@ storage.on('conflict', (event) => {
   if (event.kind === 'unique') {
     expectType<string[]>(event.fields);
     expectType<string>(event.other);
+    // Null where a key came to be checked by the storage over two records of one value already.
+    expectType<syncom.SyncOp | null>(event.op);
   } else {
     expectType<string>(event.field);
     expectType<unknown>(event.winner.value);
@@ -1086,6 +1088,15 @@ storage.document<Post>('id').then((record) => {
   const db = await syncom.createDatabase({ schema: { entities: { Post: {} } } });
   expectAssignable<syncom.Collection>(db.collections.Post);
   expectType<Promise<void>>(db.addCollections({ Tag: { index: ['n'], unique: ['name'] } }));
+  // A key with a check of its own; the database's own option.
+  expectType<Promise<void>>(
+    db.addCollections({
+      Badge: { unique: ['name', { fields: ['org', 'slug'], check: 'storage' }, { fields: 'code' }] },
+    }),
+  );
+  expectError(db.addCollections({ Badge: { unique: [{ fields: 'code', check: 'disk' }] } }));
+  expectAssignable<syncom.StorageOptions>({ unique: 'storage' });
+  expectError(syncom.createDatabase({ unique: 'disk' }));
   expectType<Promise<void>>(db.addCollections(new Map<string, EntityDefinition>()));
   expectError(db.addCollections({ Tag: { index: 'n' } }));
   expectType<void>(db.removeCollection('Tag'));
@@ -1225,6 +1236,18 @@ storage.document<Post>('id').then((record) => {
   expectType<Promise<string[]>>(db.records.sids({ after: 'a', limit: 10 }));
   expectError(db.records.ids({ after: 'a', limit: 10 }));
   expectAssignable<syncom.EngineWriteSet>({ records: [{ sid: 'a', text: '{}' }], kv: { put: [['', 'k', 'v']] } });
+  // The unique keys' reservations: a write set's member, a store where the engine keeps them.
+  expectType<boolean>(engine.capabilities.uniques);
+  expectAssignable<syncom.EngineWriteSet>({
+    uniques: { drop: [['User', 'email']], remove: [['User', 'email', '"a"']], put: [['User', 'email', '"b"', 'u1']] },
+  });
+  expectError<syncom.EngineWriteSet>({ uniques: { put: [['User', 'email', '"b"']] } });
+  if (db.uniques !== undefined) {
+    expectType<Promise<string | null>>(db.uniques.get('User', 'email', '"a"'));
+    expectType<Promise<Array<[value: string, sid: string]>>>(
+      db.uniques.list('User', 'email', { after: null, limit: 10 }),
+    );
+  }
   expectError(engine.open(42));
   const viaEngine = await syncom.createDatabase({ engine });
   expectType<syncom.Engine>(viaEngine.engine);

@@ -13,7 +13,7 @@ src/engines/remote.js     serveEngine(engine, port, { allow }) answers the contr
                           port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats(); an engine's
                           named lock (`mutex`) waited for on this side, a try a call — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
 src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock nor the `locks`
-                          namespace; the identity last),
+                          namespace, nor the `uniques` namespace or store; the identity last),
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
@@ -34,8 +34,10 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   lives where it is opened (its seqs are minted there); the served side is one engine for every port it answers.
 - **The served side trusts the port as it trusts the process, no further.** A call names a store and a method of the
   contract — the table in remote.js, `Object.hasOwn` — and nothing else: not a `lock`, a files engine's `fsi`, an
-  inherited `valueOf`. Every key, sid, tag, piece's name and path is checked before a store sees it (`isKvKey`,
-  `isRecordSid`, `checkWriteSet`: a key becomes a file name in the files engine, a value a filter in MongoDB), a path
+  inherited `valueOf`. Every key, sid, tag, piece's name, path and reservation (an entity and a key non-empty texts, a
+  value a text) is checked before a store sees it (`isKvKey`, `isRecordSid`, `checkWriteSet`: a key becomes a file
+  name in the files engine, a value a filter in MongoDB); `uniques.get`/`list` are the served store's reads, the set
+  its one writer, and the proxy has the store where its `capabilities.uniques` says so. A path
   may be opened only where `allow` lists it, and `remove(path)` takes what this port opened (or what `allow` lists).
   An answer that does not clone crosses as an error. A port that closes or a worker that exits fails every call
   waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), and the served side lets go of what
@@ -54,7 +56,9 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   copy into that target before it begins; the lock's keys (`isLockKey`: `lock.json`, its guard, a holder's beat), `copy.json` and `moved.json` (a rotated source's fence,
   src/identity.js) are never copied. The sealed entries go as one segment, `batch` entries a group: retention
   compacts it as a whole, which it would have done piece by piece. The kv namespaces copied are `KV_NAMESPACES`
-  (src/engine.js) and a tag's — a plugin's namespace of its own is added there.
+  (src/engine.js) and a tag's — a plugin's namespace of its own is added there — less `locks` (a named lock is its
+  holder's) and `uniques`: a unique key's reservations and the core's marker of the keys reserved are derived from the
+  records, so neither the namespace nor the `uniques` store is copied, and the target reserves again at its open.
 - **A copy may land beside its source.** `copyEngine(from, to, { path, targetPath })` opens the target at `targetPath`
   (`path` by default): the at-rest key's rotation copies a database into another path of the same engine, sealed under
   the new key; the same engine and the same path is refused (a TypeError) before anything is held. The attachments'

@@ -21,12 +21,20 @@
 //            with its `_id`), `has`, `sids({ after, limit })` in sid order
 //   pieces   the runs of a large block beside its record, `(sid, n)` → text; `getMany(sid, names)` → Map, one call
 //   copies   a tag's copies of records, `(tag, sid)` → text
+//   uniques  where `capabilities.uniques`: a unique key's reservations, `(entity, key,
+//            value)` → the sid that holds the value — `get(entity, key, value)` that
+//            sid or null, `list(entity, key, { after, limit })` `[[value, sid]…]`
+//            in the medium's order of the values, after `after`; written by the
+//            write set alone
 //   log      the op log's medium (src/log.js owns the log itself)
 //   write    one write set — records (each with the pieces it makes and drops),
-//            kv puts and removals, copies — landed whole where the medium has
-//            transactions (`capabilities.atomicBatch`), in order otherwise; it
-//            resolves `{ assigned }`, a Map of the `_id` of every record it made
-//            new (empty where it made none)
+//            kv puts and removals, copies, reservations (`uniques`: `drop` every
+//            row of `[entity, key]`, `remove` the row of `[entity, key, value]`,
+//            `put` `[entity, key, value, sid]` over whatever holds it, in that
+//            order) — landed whole where the medium has transactions
+//            (`capabilities.atomicBatch`), in order otherwise, the reservations
+//            before the kv puts and the records; it resolves `{ assigned }`, a
+//            Map of the `_id` of every record it made new (empty where it made none)
 //   estimate optional: `{ usage, quota }` in bytes, what the medium can say of
 //            the room (`db.quota()` asks it; the files engine asks its volume)
 //
@@ -74,6 +82,10 @@ const CAPABILITIES = Object.freeze({
   append: false,
   // A record read answers its `_id`, the medium's own, and a write set the ones it made (`assigned`).
   localId: false,
+  // A `uniques` store of a unique key's reservations — `(entity, key, value)` → the sid that holds the value — and a
+  // write set's `uniques` member landed with the rest (atomic where `atomicBatch`): what keeps a key unique in the
+  // storage itself. False where a value may not lie in the clear (the at-rest wrapper): the catalog checks there.
+  uniques: false,
 });
 
 // The name of the first member an engine lacks, or null.
@@ -97,7 +109,7 @@ const checkEngine = (value, label) => {
   return value;
 };
 
-// The name of the first store a database lacks, or null.
+// The name of the first store a database lacks, or null: `uniques` too where its capabilities say it keeps one.
 const missingStore = (db) => {
   if (typeof db !== 'object' || db === null) return STORES[0];
   for (let i = 0; i < STORES.length; i++) {
@@ -109,6 +121,7 @@ const missingStore = (db) => {
         : typeof member === 'object' && member !== null;
     if (!ok) return name;
   }
+  if (db.capabilities?.uniques === true && (typeof db.uniques !== 'object' || db.uniques === null)) return 'uniques';
   return null;
 };
 
@@ -155,7 +168,9 @@ const fsiNamespace = (fsi, dir) => {
 
 // The kv namespaces a database writes besides a tag's (`tags/<tag>/index`):
 // the one list `copyEngine` copies (`locks` excepted: a named lock is its
-// holder's) and the files engine sweeps — a plugin that writes a namespace of
+// holder's; `uniques` too: the keys reserved are derived, made again by the
+// target's open — and the files engine keeps the reservations themselves
+// there) and the files engine sweeps — a plugin that writes a namespace of
 // its own adds it here.
 const KV_NAMESPACES = Object.freeze([
   '',
@@ -171,6 +186,7 @@ const KV_NAMESPACES = Object.freeze([
   'uploads',
   'proofs',
   'locks',
+  'uniques',
 ]);
 
 // A kv key, a tag's name, a piece's name: a text that names one thing and

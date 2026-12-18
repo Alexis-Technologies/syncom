@@ -6,6 +6,7 @@
 // changes (its layout is the one every database had).
 
 const { describe, it } = require('node:test');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -441,6 +442,85 @@ describe('files engine: a record’s _id', () => {
     assert.deepStrictEqual(Object.keys(fsi.dump()), [], 'nothing written');
     await db.write({ records: [{ sid: 'r', stored: stored({}), _id: 'a'.repeat(24) }] });
     assert.strictEqual((await db.records.get('r'))._id > 0, true, 'an ObjectId is a local id, not the counter’s');
+    await db.close();
+  });
+});
+
+describe('files engine: a unique key’s reservations', () => {
+  const fileOf = (entity, key, value) => crypto.hash('sha256', JSON.stringify([entity, key, value]), 'hex');
+
+  it('should keep a reservation as a file of the uniques namespace named by the SHA-256 of what it reserves, written whole', async () => {
+    const base = memory();
+    const asked = [];
+    const fsi = {
+      ...base,
+      write: async (dir, name, content, options) => {
+        if (dir.endsWith('/uniques')) asked.push([name, options]);
+        return base.write(dir, name, content, options);
+      },
+    };
+    const db = await filesEngine(fsi).open('/u', { logger: null });
+    assert.strictEqual(db.capabilities.uniques, true);
+    const value = JSON.stringify(['A/b', '..', 'x'.repeat(300)]);
+    await db.write({ uniques: { put: [['Task', 'email', value, 'r1']] } });
+    const file = fileOf('Task', 'email', value);
+    assert.deepStrictEqual(asked, [[file, { atomic: true }]], 'a name of 64 hex digits, whatever the value');
+    assert.deepStrictEqual(JSON.parse(base.dump()[`/u/uniques/${file}`]), {
+      entity: 'Task',
+      key: 'email',
+      value,
+      sid: 'r1',
+    });
+    // The core's keys of the namespace and a stray file are no reservation: listed past, never dropped.
+    await db.kv.put('uniques', 'keys.json', '[["Task","email"]]');
+    await base.write('/u/uniques', 'notes.txt', 'not mine');
+    await db.write({ uniques: { put: [['Task', 'title', '"t"', 'r2']] } });
+    assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [[value, 'r1']]);
+    await db.write({ uniques: { drop: [['Task', 'email']] } });
+    assert.deepStrictEqual(Object.keys(base.dump()).sort(), [
+      `/u/uniques/${fileOf('Task', 'title', '"t"')}`,
+      '/u/uniques/keys.json',
+      '/u/uniques/notes.txt',
+    ]);
+    // remove(path) sweeps the namespace with the rest of the layout.
+    await db.close();
+    await filesEngine(fsi).remove('/u');
+    assert.deepStrictEqual(Object.keys(base.dump()), []);
+  });
+
+  it('should refuse a reservation the contract does not shape before the backend sees it', async () => {
+    const fsi = memory();
+    const db = await filesEngine(fsi).open('/bad', { logger: null });
+    const sets = [
+      { uniques: [] },
+      { uniques: { put: {} } },
+      { uniques: { put: [['', 'email', '"a"', 'r1']] } },
+      { uniques: { put: [['Task', 7, '"a"', 'r1']] } },
+      { uniques: { put: [['Task', 'email', 7, 'r1']] } },
+      { uniques: { put: [['Task', 'email', '"a"', '../r']] } },
+      { uniques: { remove: [['Task', 'email']] } },
+      { uniques: { remove: [['Task']] } },
+      { uniques: { drop: [['Task', '']] } },
+      { uniques: { drop: 'Task' } },
+    ];
+    for (const set of sets) await assert.rejects(() => db.write(set), INVALID_ARGUMENT, JSON.stringify(set));
+    assert.deepStrictEqual(Object.keys(fsi.dump()), [], 'nothing written');
+    await db.close();
+  });
+
+  it('should read a reservation file that is none as CORRUPT, not as a value nobody holds', async () => {
+    const fsi = memory();
+    const db = await filesEngine(fsi).open('/torn', { logger: null });
+    await db.write({ uniques: { put: [['Task', 'email', '"a"', 'r1']] } });
+    const file = fileOf('Task', 'email', '"a"');
+    await fsi.write('/torn/uniques', file, '{"entity":"Task"');
+    await assert.rejects(() => db.uniques.get('Task', 'email', '"a"'), { code: 'ALX_ERR_CORRUPT', key: file });
+    await assert.rejects(() => db.uniques.list('Task', 'email'), { code: 'ALX_ERR_CORRUPT', key: file });
+    await fsi.write('/torn/uniques', file, '{"entity":"Task","key":"email"}');
+    await assert.rejects(() => db.uniques.get('Task', 'email', '"a"'), { code: 'ALX_ERR_CORRUPT', key: file });
+    // Written again whole, it is the reservation again.
+    await db.write({ uniques: { put: [['Task', 'email', '"a"', 'r2']] } });
+    assert.strictEqual(await db.uniques.get('Task', 'email', '"a"'), 'r2');
     await db.close();
   });
 });

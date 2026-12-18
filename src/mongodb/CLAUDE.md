@@ -7,7 +7,8 @@ The engine over MongoDB, Node only, the driver injected. The engine contract and
 ```
 src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, name, transactions, changes }): the engine over one
                           MongoDB database — kv, records (JSON text), pieces, copies, catalog (a document per record's row), log (a document per entry with its group's
-                          first seq), meta, blobs (a head) and blobParts (its bytes), locks, mutexes; `_id` MongoDB's ObjectId, the key the flat
+                          first seq), meta, blobs (a head) and blobParts (its bytes), uniques (a unique key's reservations), locks, mutexes;
+                          `_id` MongoDB's ObjectId, the key the flat
                           fields over a unique compound index per collection; a bulk write per collection per write set, in a session transaction under
                           `transactions: true`; change streams as `db.changes`; the subpath also exports mongoSharedLog — requires
                           engine.js, local-id.js, blobs/chunked.js, errors.js, shared-log.js, random.js only
@@ -30,8 +31,8 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   its insert, never set or named by syncom (an upsert's `$set` keeps the one a document has; the server refuses a
   change of it, code 66, and so does the fake). The key is the flat fields over a UNIQUE compound index made once per
   engine (`INDEXES`): kv `{ p, ns, key }`, records `{ p, sid }`, pieces `{ p, sid, name }`, copies `{ p, tag, sid }`,
-  log `{ p, seq }`, meta `{ p, key }`, catalog `{ p, sid }`, blobs `{ p, digest }`, blobParts `{ p, id, n }`, locks
-  `{ p }`, mutexes `{ p, name }`; every point read, filter, `$in`, range and sort names those fields, never `_id`. A record's `_id` is the
+  log `{ p, seq }`, meta `{ p, key }`, catalog `{ p, sid }`, blobs `{ p, digest }`, blobParts `{ p, id, n }`, uniques
+  `{ p, entity, key, value }`, locks `{ p }`, mutexes `{ p, name }`; every point read, filter, `$in`, range and sort names those fields, never `_id`. A record's `_id` is the
   storage-local id of the contract (src/engine.js): `records.get`/`getMany` answer it beside the stored object as its
   24 hex digits (`hexOf`: whatever has `toHexString`), `raw` the text as handed in, and `write()` resolves `{ assigned }`
   — sid → `_id` of the records its upserts INSERTED, read off the bulk write's `upsertedIds` (an index names an
@@ -40,12 +41,14 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   answer on every driver version). A row's `_id` and a stored object's own (one read back, `withoutLocalId`) are never written. The fake makes
   ObjectIds (`FakeObjectId`), holds unique indexes (E11000, in a bulk `writeErrors[0].code`) and answers `upsertedIds`.
 - **Every put is an upsert; a set is ordered.** Without `transactions` a write set is a bulk write per collection
-  in the files engine's order — kv puts, the tags' copies, the pieces a record makes, the records (and the
-  removals), the pieces it drops, kv removals — so a failure midway leaves what the replay lands again whole, and
+  in the files engine's order — the reservations (`uniquesOf`: a key's `deleteMany`, a value's `deleteOne`, a
+  holder's upsert, in that order, every statement fenced), kv puts, the tags' copies, the pieces a record makes, the
+  records (and the removals), the pieces it drops, kv removals — so a failure midway leaves what the replay lands again whole, and
   never a changed record without the copy the tag keeps of it. A log or meta document that does not parse at open is
   counted `corrupt` and left out (`log.row.unreadable`, `log.meta.unreadable`); the segments list in memory moves once
   the medium has it. The catalog is a document a record (`row`, its JSON): a save writes the rows that changed, never
-  the catalog as one document, which 16 MiB would end. The log's group
+  the catalog as one document, which 16 MiB would end. A reservation is a document of `uniques` (`sid`, `gen`) and a
+  key's listing one query sorted by `value`, the server's order of texts (their UTF-8 bytes). The log's group
   is one ordered bulk write too, but a failed group's seqs are taken back and reused, and the failed write may
   have landed — whole or in part, its acknowledgement lost — so a group that failed after it landed is not a
   group: every document carries its group's `first` and `last`, every group's bulk write begins by wiping every

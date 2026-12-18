@@ -3,8 +3,8 @@
 // A write set as the engine contract shapes it (src/engine.js): every
 // namespace, key, tag and piece's name a key, every sid one `isSid` admits,
 // every value a text, a record an object, a record's `_id` where a row
-// carries one the medium's kind of name (`isLocalId`) — refused with the
-// member's name.
+// carries one the medium's kind of name (`isLocalId`), a reservation's entity
+// and key non-empty texts and its value a text — refused with the member's name.
 // What the files engine checks before a key becomes a file name, and a
 // served engine (src/engines/remote.js) before a value becomes a filter.
 // Requires engine.js, local-id.js, errors.js and argument-errors.js only.
@@ -12,6 +12,13 @@
 const { isKvKey, checkKvKey } = require('./engine.js');
 const { isLocalId } = require('./local-id.js');
 const { ArgumentError } = require('./argument-errors.js');
+
+// The members of a set's reservations and the shape of a row of each: `[entity, key]`, then the value, then the sid.
+const UNIQUES = [
+  ['drop', '[entity, key]'],
+  ['remove', '[entity, key, value]'],
+  ['put', '[entity, key, value, sid]'],
+];
 
 // A record row's pieces: `{ put: [[name, text]…], remove: [name…] }`, either optional.
 const checkPieces = (row, fail) => {
@@ -31,6 +38,31 @@ const checkPieces = (row, fail) => {
     if (!Array.isArray(dropped)) fail(`record ${row.sid}: pieces.remove is a list`);
     for (let k = 0; k < dropped.length; k++) {
       if (!isKvKey(dropped[k])) fail(`record ${row.sid}: a piece's name`);
+    }
+  }
+};
+
+// A unique key's entity or key: a non-empty text (a collection's name; the key's fields joined by `,`).
+const isUniqueName = (value) => typeof value === 'string' && value.length > 0;
+
+// The reservations of a set: `{ drop: [[entity, key]…], remove: [[entity, key, value]…], put: [[entity, key, value,
+// sid]…] }`, each optional — the value a text of any length (the catalog's key of it), the holder a record sid.
+const checkUniques = (uniques, isSid, fail) => {
+  if (uniques === null || typeof uniques !== 'object' || Array.isArray(uniques)) fail('uniques is an object');
+  for (let shape = 0; shape < UNIQUES.length; shape++) {
+    const member = UNIQUES[shape][0];
+    const rows = uniques[member];
+    if (rows === undefined) continue;
+    if (!Array.isArray(rows)) fail(`uniques.${member} is a list`);
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const isRow =
+        Array.isArray(row) &&
+        isUniqueName(row[0]) &&
+        isUniqueName(row[1]) &&
+        (shape === 0 || typeof row[2] === 'string') &&
+        (shape < 2 || isSid(row[3]));
+      if (!isRow) fail(`uniques.${member}: a row is ${UNIQUES[shape][1]}, a value a text, a sid a record sid`);
     }
   }
 };
@@ -104,6 +136,7 @@ const checkWriteSet = (batch, isSid, label) => {
       }
     }
   }
+  if (batch.uniques !== undefined) checkUniques(batch.uniques, isSid, fail);
   return batch;
 };
 

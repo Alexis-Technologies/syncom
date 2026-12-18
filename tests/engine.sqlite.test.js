@@ -254,6 +254,54 @@ describe('SQLite engine', () => {
     await engine.close();
   });
 
+  it('should keep a unique key’s reservations as rows of their own table, in the set’s transaction, listed in the values’ UTF-8 order', async () => {
+    const conn = new DatabaseSync(':memory:');
+    const engine = sqliteEngine({ database: conn });
+    const db = await engine.open('/u');
+    assert.strictEqual(db.capabilities.uniques, true);
+    await db.write({ uniques: { put: [['Task', 'email', '"a@x"', 'r1']] } });
+    assert.deepStrictEqual(
+      conn
+        .prepare('SELECT p, entity, key, value, sid FROM uniques')
+        .all()
+        .map((row) => ({ ...row })),
+      [{ p: '/u', entity: 'Task', key: 'email', value: '"a@x"', sid: 'r1' }],
+    );
+    // BINARY order is the UTF-8 bytes': a character past U+FFFF after one of U+E000–U+FFFF, where code units say before.
+    const wide = '"\uFF01"';
+    const astral = '"😀"';
+    await db.write({
+      uniques: {
+        put: [
+          ['Task', 'mark', astral, 'r2'],
+          ['Task', 'mark', wide, 'r3'],
+        ],
+      },
+    });
+    assert.deepStrictEqual(await db.uniques.list('Task', 'mark'), [
+      [wide, 'r3'],
+      [astral, 'r2'],
+    ]);
+    assert.deepStrictEqual([astral, wide].sort(), [astral, wide], 'JavaScript’s order says the other');
+    await engine.close();
+    conn.close();
+    // A statement of the set that fails rolls its reservations back with it.
+    const { driver } = counting({ failing: 'INSERT OR REPLACE INTO copies' });
+    const failing = sqliteEngine({ driver });
+    const other = await failing.open('/p');
+    await other.write({ uniques: { put: [['Task', 'email', '"a@x"', 'r1']] } });
+    await assert.rejects(
+      () =>
+        other.write({
+          uniques: { drop: [['Task', 'email']], put: [['Task', 'email', '"b@x"', 'r2']] },
+          copies: { put: [['v1', 'r', '{}']] },
+        }),
+      { message: /refused/ },
+    );
+    assert.deepStrictEqual(await other.uniques.list('Task', 'email'), [['"a@x"', 'r1']], 'nothing of the set');
+    await failing.close();
+  });
+
   it('should serve a database over a driver that answers with promises and a reopen through the same engine', async () => {
     const engine = sqliteEngine({ driver: asyncDriver });
     const options = { path: 'app', engine, logger: false, defer: 0, lock: false };

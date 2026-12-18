@@ -2,7 +2,7 @@
 
 // The MongoDB engine (@alexify/syncom/mongodb `mongoEngine()`): the engine
 // contract of src/engine.js over one MongoDB database — the driver's client
-// injected, never required (syncom takes no dependency). Ten collections
+// injected, never required (syncom takes no dependency). Twelve collections
 // hold every database opened through the engine, each document keyed by the
 // database's path first; a write set is a bulk write per collection it
 // touches — inside one session transaction under `transactions: true` (a
@@ -32,6 +32,7 @@
 //   catalog     p, sid            row, gen — the catalog's row of a record (JSON)
 //   blobs       p, digest         id, size, count, gen — a blob's head
 //   blobParts   p, id, n          b, gen — a part of a blob's bytes
+//   uniques     p, entity, key, value  sid, gen — a unique key's reservation: the record that holds the value
 //   locks       p                 owner, gen, expires — the lease: its holder's token, its generation, when it lapses (a Date, the server's)
 //   mutexes     p, name           owner, gen, expires — a named lock (`db.mutex`): the lease's fields, no fence
 //
@@ -51,7 +52,7 @@ const { SyncomError, ArgumentError } = require('../errors.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
 const { randomText } = require('../random.js');
 
-const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blobParts'];
+const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blobParts', 'uniques'];
 // A lease per database path: `{ p: path, owner, gen, expires }`, renewed by its holder, taken once it lapsed.
 const LOCKS = 'locks';
 // A named lock of a path (`db.mutex`): `{ p: path, name, owner, gen, expires }`, the lease's rules over another key.
@@ -68,6 +69,7 @@ const INDEXES = {
   catalog: { p: 1, sid: 1 },
   blobs: { p: 1, digest: 1 },
   blobParts: { p: 1, id: 1, n: 1 },
+  uniques: { p: 1, entity: 1, key: 1, value: 1 },
   [LOCKS]: { p: 1 },
   [MUTEXES]: { p: 1, name: 1 },
 };
@@ -237,6 +239,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     blobs: true,
     // A record's `_id`: its document's ObjectId, the medium's own.
     localId: true,
+    uniques: true,
   });
   const collections = {};
   for (let i = 0; i < COLLECTIONS.length; i++) collections[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
@@ -504,6 +507,22 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         fenced((session) => bulk(collections.pieces, [deleteOf({ p: path, sid, name: piece })], session)),
     };
 
+    // A unique key's reservations: a document each, `{ p, entity, key, value }` → sid; a listing one query over the
+    // key sorted by `value` — the server's order of texts, their UTF-8 bytes. Written by the write set alone, fenced.
+    const uniques = {
+      get: async (entity, key, value) =>
+        (await one(collections.uniques, { p: path, entity, key, value }, { _id: 0, sid: 1 }))?.sid ?? null,
+      list: async (entity, key, { after = null, limit = Infinity } = {}) => {
+        const filter = after === null ? { p: path, entity, key } : { p: path, entity, key, value: { $gt: after } };
+        const options = { projection: { _id: 0, value: 1, sid: 1 }, sort: { value: 1 } };
+        if (limit !== Infinity) options.limit = limit;
+        const docs = await many(collections.uniques, filter, options);
+        const pairs = [];
+        for (let i = 0; i < docs.length; i++) pairs.push([docs[i].value, docs[i].sid]);
+        return pairs;
+      },
+    };
+
     const copies = {
       get: async (tag, sid) => (await one(collections.copies, { p: path, tag, sid }, { _id: 0, t: 1 }))?.t ?? null,
       has: async (tag, sid) => (await one(collections.copies, { p: path, tag, sid }, { _id: 1 })) !== null,
@@ -766,13 +785,43 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     const deleted = new Set();
     let listening = 0;
 
-    // One write set: a bulk write per collection, kv puts first and kv
-    // removals last, the pieces a record makes before it and the ones it
-    // drops after it — in one transaction where the engine has them.
+    // A set's reservations as one ordered bulk of `uniques`, fenced like every statement: every document of a key
+    // dropped, a value's document removed, a holder upserted over whatever held it — in that order.
+    const uniquesOf = (member) => {
+      const ops = [];
+      if (member === undefined) return ops;
+      const drops = member.drop;
+      if (drops !== undefined) {
+        for (let i = 0; i < drops.length; i++) {
+          ops.push({ deleteMany: { filter: fence({ p: path, entity: drops[i][0], key: drops[i][1] }) } });
+        }
+      }
+      const removals = member.remove;
+      if (removals !== undefined) {
+        for (let i = 0; i < removals.length; i++) {
+          ops.push(deleteOf({ p: path, entity: removals[i][0], key: removals[i][1], value: removals[i][2] }));
+        }
+      }
+      const puts = member.put;
+      if (puts !== undefined) {
+        for (let i = 0; i < puts.length; i++) {
+          const entity = puts[i][0];
+          const key = puts[i][1];
+          const value = puts[i][2];
+          ops.push(put({ p: path, entity, key, value }, { p: path, entity, key, value, sid: puts[i][3] }));
+        }
+      }
+      return ops;
+    };
+
+    // One write set: a bulk write per collection, the reservations and the kv
+    // puts first and kv removals last, the pieces a record makes before it and
+    // the ones it drops after it — in one transaction where the engine has them.
     // Resolves `{ assigned }`: sid → the `_id` MongoDB gave each record
     // document this set inserted (a record held keeps its own, and a row's
     // `_id` is never written: the medium's id is the medium's).
     const write = async (batch) => {
+      const reserved = uniquesOf(batch.uniques);
       const kvPuts = [];
       const made = [];
       const recordOps = [];
@@ -834,13 +883,13 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           kvDrops.push(deleteOf({ p: path, ns: removals[i][0], key: removals[i][1] }));
         }
       }
-      if (kvPuts.length + made.length + recordOps.length + dropped.length + copied.length + kvDrops.length === 0) {
-        return { assigned: new Map() };
-      }
+      const count = kvPuts.length + made.length + recordOps.length + dropped.length + copied.length + kvDrops.length;
+      if (count + reserved.length === 0) return { assigned: new Map() };
       const assigned = await fenced(async (session) => {
-        // The tags' copies before the records they keep the past of (a crash between leaves a copy, never a
-        // changed record without one — the files engine's order), the pieces a record makes before it, the ones
-        // it drops after.
+        // The reservations first (a marker of the keys reserved, a kv put, after the rows it names), the tags' copies
+        // before the records they keep the past of (a crash between leaves a copy, never a changed record without one
+        // — the files engine's order), the pieces a record makes before it, the ones it drops after.
+        await bulk(collections.uniques, reserved, session);
         await bulk(collections.kv, kvPuts, session);
         await bulk(collections.copies, copied, session);
         await bulk(collections.pieces, made, session);
@@ -1143,6 +1192,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       records,
       pieces,
       copies,
+      uniques,
       log,
       catalog,
       blobs,

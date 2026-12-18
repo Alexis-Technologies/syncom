@@ -241,15 +241,35 @@ const indexSet = (keys) => {
 // a schema — no validator has a notion of "searchable".
 const explicitSearch = (value, entity) => fieldNames(value, entity, 'search');
 
+// Who checks a unique key: the catalog alone, or the storage too (a reservation per value); null for the database's
+// `unique` option.
+const CHECKS = new Set(['catalog', 'storage']);
+const checkOf = (value, entity) => {
+  if (value === undefined) return null;
+  if (!CHECKS.has(value)) throw fail(entity, "a unique key's check is 'catalog' or 'storage'");
+  return value;
+};
+
+// `unique: ['email', ['board', 'title'], { fields: ['slug'], check: 'storage' }]` — a field, a compound key, or a
+// key with its own check: `{ keys, checks }`, the checks beside the keys (null where the key says none).
 const explicitUnique = (value, entity) => {
   if (!Array.isArray(value)) throw fail(entity, 'unique must be an array');
   const keys = [];
+  const checks = [];
   for (const key of value) {
-    const list = isField(key) ? [key] : fieldList(key);
-    if (list === null) throw fail(entity, 'unique takes field names and arrays of them');
+    const isOwn = isObject(key);
+    if (isOwn) {
+      for (const name of Object.keys(key)) {
+        if (name !== 'fields' && name !== 'check') throw fail(entity, `a key takes fields and check, not ${name}`);
+      }
+    }
+    const fields = isOwn ? key.fields : key;
+    const list = isField(fields) ? [fields] : fieldList(fields);
+    if (list === null) throw fail(entity, 'unique takes field names, arrays of them and { fields, check }');
     keys.push(list);
+    checks.push(isOwn ? checkOf(key.check, entity) : null);
   }
-  return keys;
+  return { keys, checks };
 };
 
 // Indexes as metaschema lays them out: a pseudo-field with a field list
@@ -257,10 +277,11 @@ const explicitUnique = (value, entity) => {
 // a storage hint here — the primary key is the record sid), and `unique:
 // true` / `index: true` on a field. A `many` relation, or anything else, is
 // left alone.
-const derivedIndexes = (schema) => {
+const derivedIndexes = (schema, entity) => {
   const keys = [];
   const unique = [];
-  if (!isObject(schema)) return { ...indexSet(keys), unique };
+  const checks = [];
+  if (!isObject(schema)) return { ...indexSet(keys), unique, checks };
   if (isObject(schema.indexes)) {
     const names = Object.keys(schema.indexes);
     for (let i = 0; i < names.length; i++) {
@@ -269,6 +290,7 @@ const derivedIndexes = (schema) => {
       const key = fieldList(spec.unique);
       if (key !== null) {
         unique.push(key);
+        checks.push(checkOf(spec.check, entity));
         continue;
       }
       // A compound index stays a compound key, in the order the schema lays it.
@@ -282,21 +304,26 @@ const derivedIndexes = (schema) => {
       const field = names[i];
       const spec = schema.fields[field];
       if (!isObject(spec)) continue;
-      if (spec.unique === true) unique.push([field]);
-      else if (spec.index === true) keys.push([field]);
+      if (spec.unique === true) {
+        unique.push([field]);
+        checks.push(null);
+      } else if (spec.index === true) keys.push([field]);
     }
   }
-  return { ...indexSet(keys), unique };
+  return { ...indexSet(keys), unique, checks };
 };
 
-const dedupe = (keys) => {
+// The keys each once, the first of a key kept, with its check (`checks` beside `keys`, or none).
+const dedupe = (keys, checks = null, kept = null) => {
   const seen = new Set();
   const out = [];
-  for (const key of keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
     const tag = key.join('\0');
     if (seen.has(tag)) continue;
     seen.add(tag);
     out.push(key);
+    if (kept !== null) kept.push(checks[i]);
   }
   return out;
 };
@@ -394,9 +421,15 @@ const normalizeEntity = (name, def, validator) => {
   if (fields !== undefined && !isObject(fields)) throw fail(name, 'fields must be an object');
   const sidField = def.sidField === undefined ? deriveSidField(schema, name) : def.sidField;
   if (sidField !== false && !isField(sidField)) throw fail(name, 'sidField must be a field name or false');
-  const derived = def.index === undefined || def.unique === undefined ? derivedIndexes(schema) : null;
+  const derived = def.index === undefined || def.unique === undefined ? derivedIndexes(schema, name) : null;
   const { index, indexes } = def.index === undefined ? derived : explicitIndex(def.index, name);
-  const unique = dedupe(def.unique === undefined ? derived.unique : explicitUnique(def.unique, name));
+  const given = def.unique === undefined ? null : explicitUnique(def.unique, name);
+  const checks = [];
+  const unique = dedupe(
+    given === null ? derived.unique : given.keys,
+    given === null ? derived.checks : given.checks,
+    checks,
+  );
   const shouldValidate = schema !== undefined && validate !== false;
   return {
     name,
@@ -408,6 +441,7 @@ const normalizeEntity = (name, def, validator) => {
     index,
     indexes,
     unique,
+    checks,
     fields: fields ?? null,
     search: def.search === undefined ? [] : explicitSearch(def.search, name),
     refs: def.refs === undefined ? null : explicitRefs(def.refs, name),

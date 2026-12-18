@@ -119,9 +119,9 @@ disposition?, variant }`: `responseOf` (response.js, the rule a signed link foll
   gone, the blobs are left and nothing says so. `close()` and `destroy()` reach both, each whatever the other did,
   the first failure thrown.
 - **A wrapped database names every member it hands on** — `path`, `capabilities`, the stores, `write`, `close`,
-  and `fsi`, `catalog`, `changes`, `estimate`, `lock`, `mutex` where the engine has them — as src/readonly.js and the at-rest
-  wrapper do. A member added to the engine contract is added in all three, or a wrapped database loses it silently.
-  The engine's own blobs store, where it has one, is left unread: what it held before the wrapper is not the wrapped
+  and `fsi`, `catalog`, `changes`, `estimate`, `lock`, `mutex`, `uniques` where the engine has them — as src/readonly.js
+  and the at-rest wrapper do (the at-rest wrapper keeps no `uniques`: its capabilities say false). A member added to
+  the engine contract is added in all three, or a wrapped database loses it silently. The engine's own blobs store, where it has one, is left unread: what it held before the wrapper is not the wrapped
   database's, and a move is a copy (`copyEngine`: both ends through the contract).
 - **A keyspace streams with all of the stream members or with none**, and `streamed(db.blobs)` is what a reader or a
   writer of a stream asks: the keyspace's own members where it has them, else the same over its whole `get` and `put`

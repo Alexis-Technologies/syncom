@@ -19,6 +19,8 @@ export interface KeyPair {
  * `createDatabase({ fsi })`.
  */
 export interface Fsi {
+  /** Every file sealed (`atRest(fsi)`): the files engine keeps no unique key's reservation over it. */
+  readonly sealed?: boolean;
   read(dir: string, filename: string): Promise<string>;
   /**
    * Creates the directory. `options.mode` is a hint for a backend with file
@@ -75,6 +77,11 @@ export interface EngineCapabilities {
   readonly append: boolean;
   /** Every record has an `_id` of the medium's own (MongoDB's ObjectId as hex, a rowid or a counter): never replicated. */
   readonly localId: boolean;
+  /**
+   * A `uniques` store keeps the unique keys' reservations, and a write set's `uniques` member lands with the rest
+   * (false under `atRest()`: a value would be in the clear).
+   */
+  readonly uniques: boolean;
 }
 
 /** A record's storage id (`_id`): MongoDB's ObjectId as 24 hex, another engine's positive integer; local, never replicated. */
@@ -124,6 +131,26 @@ export interface EngineWriteSet {
     put?: ReadonlyArray<readonly [tag: string, sid: string, text: string]>;
     remove?: ReadonlyArray<readonly [tag: string, sid: string]>;
   };
+  /** The unique keys' reservations, where `capabilities.uniques`: dropped, removed, then put. */
+  uniques?: {
+    /** Every reservation of the key. */
+    drop?: ReadonlyArray<readonly [entity: string, key: string]>;
+    /** The reservation of a value; an absent one is nothing. */
+    remove?: ReadonlyArray<readonly [entity: string, key: string, value: string]>;
+    /** The value's holder, over whatever held it. */
+    put?: ReadonlyArray<readonly [entity: string, key: string, value: string, sid: string]>;
+  };
+}
+
+/** A unique key's reservations, `(entity, key, value)` → the sid that holds the value; written by a write set alone. */
+export interface EngineUniques {
+  get(entity: string, key: string, value: string): Promise<string | null>;
+  /** The key's `[value, sid]` pairs after `after`, at most `limit`, in the medium's order of the values. */
+  list(
+    entity: string,
+    key: string,
+    options?: { after?: string | null; limit?: number },
+  ): Promise<Array<[value: string, sid: string]>>;
 }
 
 /**
@@ -304,6 +331,8 @@ export interface EngineDb {
    * rejects with `ALX_ERR_LEASE_LOST`.
    */
   lock?(options: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineLease>;
+  /** Where `capabilities.uniques`: the unique keys' reservations. */
+  readonly uniques?: EngineUniques;
   /**
    * A named lock the engine holds itself (MongoDB: a lease over `{ p, name }` on the server's clock): `token` its
    * generation, one up at every grant — the fencing token `db.locks` hands out. `ALX_ERR_LOCKED` (with `lock`) while
@@ -1381,8 +1410,12 @@ export interface EntityDefinition {
    * `indexes` (a compound one stays a key) and `index: true` fields when absent.
    */
   index?: ReadonlyArray<string | readonly string[]>;
-  /** Unique keys, single or composite; read off the schema when absent. */
-  unique?: ReadonlyArray<string | readonly string[]>;
+  /**
+   * Unique keys, single or composite, or a key with a check of its own (`{ fields, check }`: `'storage'` keeps a
+   * reservation per value in the engine, `'catalog'` the catalog's map alone; the database's `unique` where it says
+   * none); read off the schema when absent.
+   */
+  unique?: ReadonlyArray<string | readonly string[] | UniqueKey>;
   /**
    * A composite sid: the record sid is the values of `fields` (every one present, as text) joined by
    * `separator` (`'.'` unless given; of the sid class) — derived on `insert()`, `upsert()`,
@@ -1952,6 +1985,12 @@ export interface LockOptions {
   signal?: AbortSignal;
 }
 
+/** A unique key with its own check: who keeps its values besides the catalog's map. */
+export interface UniqueKey {
+  fields: string | readonly string[];
+  check?: 'catalog' | 'storage';
+}
+
 /** What `storage.stats()` answers — every number from memory, no I/O. */
 export interface StorageStats {
   /** What the database is called (`storage.name`). */
@@ -2128,6 +2167,15 @@ export interface StorageOptions<S extends Schema = Schema> {
    * and its watchers woken.
    */
   readOnly?: boolean;
+  /**
+   * Who keeps a unique key's values (default `'catalog'`): the catalog's map in memory, which refuses a local write of
+   * a held value — or `'storage'`, which keeps besides it a reservation per value in the engine, the smallest sid of
+   * its holders, moved at every landing in the same write set as the records (atomic where the engine has
+   * transactions); backfilled at the open where a key comes to be checked so, dropped where it no longer is. A key's
+   * own `check` says otherwise for that key. An engine without `capabilities.uniques` (`atRest()`) is an
+   * `ArgumentError` for a key checked by the storage.
+   */
+  unique?: 'catalog' | 'storage';
   /** The listener cap of the storage and its sync manager (default 100); exceeding it throws. */
   maxListeners?: number;
   /** The in-memory entry cache: the last `max` records read or written (default 5000); a live Record pins its own. */
@@ -2552,7 +2600,8 @@ export interface StorageEvents {
   apply: (batch: ApplyBatchContext) => void;
   /**
    * A peer's op left a unique key shared by two records: `sid` (the op's)
-   * and `other`. Both are kept — the application decides which yields.
+   * and `other`. Both are kept — the application decides which yields. A key that comes to be checked by the storage
+   * finds two records of one value already: `op` null, `other` the one that holds the reservation (the smallest sid).
    */
   conflict: (
     event:
@@ -2562,7 +2611,7 @@ export interface StorageEvents {
           fields: string[];
           sid: string;
           other: string;
-          op: SyncOp;
+          op: SyncOp | null;
         }
       | {
           /**

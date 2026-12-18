@@ -71,6 +71,7 @@ describe('normalizeSchema', () => {
       index: [],
       indexes: [],
       unique: [],
+      checks: [],
       fields: null,
       search: [],
       refs: null,
@@ -142,8 +143,12 @@ describe('normalizeSchema', () => {
       /index takes field names and arrays of them/,
     );
     assert.throws(() => normalizeSchema({ entities: { Post: { unique: 'slug' } } }), /unique must be an array/);
-    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [1] } } }), /field names and arrays of them/);
-    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [[]] } } }), /field names and arrays of them/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [1] } } }), /field names, arrays of them/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [[]] } } }), /field names, arrays of them/);
+    // A key with a check of its own: `{ fields, check }`, nothing else.
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [{ fields: 'a', check: 'disk' }] } } }), /check/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [{ fields: 'a', as: 1 }] } } }), /not as/);
+    assert.throws(() => normalizeSchema({ entities: { Post: { unique: [{ check: 'storage' }] } } }), /field names/);
     assert.throws(() => normalizeSchema({}, { validator: {} }), /validator must have a compile\(\) method/);
     assert.throws(() => normalizeSchema({}, { validator: 'ajv' }), /validator must have a compile\(\) method/);
   });
@@ -167,7 +172,7 @@ describe('normalizeSchema', () => {
       },
       indexes: {
         byOrg: { index: ['orgId', 'kind'] },
-        bySlug: { unique: ['slug'] },
+        bySlug: { unique: ['slug'], check: 'storage' },
         byOrgName: { unique: ['orgId', 'name'] },
         pk: { primary: ['code'] },
         'tags?': { many: 'Tag' },
@@ -181,6 +186,8 @@ describe('normalizeSchema', () => {
     // A compound index stays a key, in the schema's order; a single field is a one-field key.
     assert.deepStrictEqual(def.indexes, [['orgId', 'kind'], ['code'], ['kind']]);
     assert.deepStrictEqual(def.unique, [['slug'], ['orgId', 'name'], ['email']]);
+    // A key's own check beside it; null where the database's option decides.
+    assert.deepStrictEqual(def.checks, ['storage', null, null]);
     assert.strictEqual(def.sidField, 'postId');
     assert.strictEqual(def.validator, null, 'validate: false');
     assert.strictEqual(def.schema, schema);
@@ -192,7 +199,15 @@ describe('normalizeSchema', () => {
     assert.deepStrictEqual(compound.entities.get('Post').index, ['a', 'b']);
     assert.deepStrictEqual(compound.entities.get('Post').indexes, [['a'], ['a', 'b'], ['b']]);
     assert.deepStrictEqual(explicit.entities.get('Post').unique, [['slug'], ['orgId', 'name'], ['email']]);
-    assert.deepStrictEqual(derivedIndexes('nope'), { index: [], indexes: [], unique: [] });
+    assert.deepStrictEqual(derivedIndexes('nope'), { index: [], indexes: [], unique: [], checks: [] });
+    // Given on the entity: a field, a compound key, a key with its own check; a key named twice is the first.
+    const given = normalizeSchema({
+      entities: {
+        Post: { unique: ['a', { fields: ['b', 'c'], check: 'storage' }, { fields: 'd', check: 'catalog' }, 'a'] },
+      },
+    }).entities.get('Post');
+    assert.deepStrictEqual(given.unique, [['a'], ['b', 'c'], ['d']]);
+    assert.deepStrictEqual(given.checks, [null, 'storage', 'catalog']);
   });
 
   it('should need validator.compile, or validate: false, for a schema object without ~standard', () => {

@@ -36,6 +36,8 @@ describe('an engine encrypted at rest', () => {
     assert.strictEqual(engine.capabilities.atomicBatch, inner.capabilities.atomicBatch);
     assert.strictEqual(engine.capabilities.exclusiveCreate, true);
     assert.strictEqual(engine.capabilities.indexes, false);
+    assert.strictEqual(inner.capabilities.uniques, true);
+    assert.strictEqual(engine.capabilities.uniques, false, 'a value reserved would lie in the clear');
     assert.throws(() => atRest(filesEngine(memory()), { key: KEY }), {
       name: 'ArgumentError',
       message: /filesEngine\(atRest/,
@@ -230,5 +232,22 @@ describe('an engine encrypted at rest', () => {
     assert.strictEqual(await db.kv.get('', 'x'), 'y');
     const raw = await inner.open('/p');
     assert.ok((await raw.kv.get('', 'x')).startsWith(PREFIX));
+  });
+
+  it('should keep no reservation of a unique key: no store, and a set that carries one refused, nothing of it landed', async () => {
+    const inner = memoryEngine();
+    const db = await atRest(inner, { key: KEY }).open('/u');
+    assert.strictEqual(db.uniques, undefined);
+    await assert.rejects(
+      () =>
+        db.write({
+          records: [{ sid: 'a', stored: stored({ email: 'a@x' }) }],
+          uniques: { put: [['Task', 'email', '"a@x"', 'a']] },
+        }),
+      { name: 'ArgumentError', message: /unique/ },
+    );
+    const raw = await inner.open('/u');
+    assert.strictEqual(await raw.records.get('a'), null);
+    assert.strictEqual(await raw.uniques.get('Task', 'email', '"a@x"'), null);
   });
 });

@@ -26,8 +26,8 @@
 // The served side trusts the port as it trusts the process, no further: a
 // call names a store and a method of the contract (src/engine.js) and
 // nothing else — not a `lock`, a files engine's `fsi`, an inherited
-// `valueOf` — every key, sid, tag and path is checked before a store sees it
-// (a key becomes a file name there, a value a filter), `remove(path)` takes
+// `valueOf` — every key, sid, tag, path and reservation is checked before a
+// store sees it (a key becomes a file name there, a value a filter), `remove(path)` takes
 // what this port opened or what `allow` lists, and an answer that does not
 // clone crosses as an error. A port that closes, a worker that exits, fails
 // every call waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE`; so does a
@@ -136,6 +136,14 @@ const copyKey = (tag, sid) => {
 const tagName = (tag) => {
   key(tag, 'tag');
 };
+// A unique key's entity and key: non-empty texts, as a write set's reservation names them (src/write-set.js).
+const uniqueName = (value, what) => {
+  if (typeof value !== 'string' || value.length === 0) throw refused(`${what} is a non-empty text`);
+};
+const uniqueKey = (entity, k) => {
+  uniqueName(entity, 'an entity');
+  uniqueName(k, 'a unique key');
+};
 const CHECKS = Object.freeze({
   kv: Object.freeze({
     get: kvKey,
@@ -186,6 +194,21 @@ const CHECKS = Object.freeze({
       checkBlobBytes(bytes, 'serveEngine() blobs.put', MAX_STORED_BYTES);
     },
     remove: digest,
+  }),
+  uniques: Object.freeze({
+    get: (entity, k, value) => {
+      uniqueKey(entity, k);
+      text(value, 'a value');
+    },
+    list: (entity, k, options) => {
+      uniqueKey(entity, k);
+      if (options === undefined) return;
+      plain(options, 'options');
+      if (options.after !== undefined && options.after !== null) text(options.after, 'after');
+      if (options.limit !== undefined && !(typeof options.limit === 'number' && options.limit > 0)) {
+        throw refused('limit is a positive number');
+      }
+    },
   }),
   copies: Object.freeze({
     get: copyKey,
@@ -678,6 +701,9 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       remove: method('copies', 'remove'),
       drop: method('copies', 'drop'),
     };
+    const uniques = capabilities.uniques
+      ? { get: method('uniques', 'get'), list: method('uniques', 'list') }
+      : undefined;
     const blobs = capabilities.blobs
       ? {
           get: method('blobs', 'get'),
@@ -756,6 +782,7 @@ const remoteEngine = (port, { name, capabilities, timeout = DEFAULT_TIMEOUT } = 
       close: () => value({ h: handle, close: true }),
     };
     if (blobs !== undefined) db.blobs = blobs;
+    if (uniques !== undefined) db.uniques = uniques;
     if (capabilities.changeStream) {
       db.changes = {
         subscribe(listener) {

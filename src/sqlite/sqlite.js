@@ -29,6 +29,7 @@
 //   catalog  (p, sid)           row — the catalog's row of a record (JSON), a row at a time
 //   blobs    (p, digest)        id, size, count — a blob's head: the id of its parts, its bytes, how many parts
 //   blob_parts (p, id, n)       bytes — a part of a blob, a megabyte but the last (a table with rowids)
+//   uniques  (p, entity, key, value)  sid — a unique key's reservation: the record that holds the value
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { isCountedId } = require('../local-id.js');
@@ -36,7 +37,7 @@ const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
 const MEMORY = ':memory:';
-const TABLES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blob_parts'];
+const TABLES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blob_parts', 'uniques'];
 // A blob's part: a row of `blob_parts`, and what a stream of a blob holds in hand at a time.
 const BLOB_PART = 1024 * 1024;
 const SCHEMA = [
@@ -53,6 +54,7 @@ const SCHEMA = [
   // A table with rowids, as `records` is: a row is a megabyte, and a WITHOUT ROWID table keeps its rows in the
   // key's own tree — 64 MiB of parts read in 53 ms there against 12 here, and written a third slower (measured).
   'CREATE TABLE IF NOT EXISTS blob_parts (p TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (p, id, n))',
+  'CREATE TABLE IF NOT EXISTS uniques (p TEXT NOT NULL, entity TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (p, entity, key, value)) WITHOUT ROWID',
 ];
 const SQL = {
   kvGet: 'SELECT value FROM kv WHERE p = ? AND ns = ? AND key = ?',
@@ -97,6 +99,14 @@ const SQL = {
   catalogPut: 'INSERT OR REPLACE INTO catalog (p, sid, row) VALUES (?, ?, ?)',
   catalogRemove: 'DELETE FROM catalog WHERE p = ? AND sid = ?',
   catalogDrop: 'DELETE FROM catalog WHERE p = ?',
+  // A key's reservations in the order of the primary key: the values' BINARY order, their UTF-8 bytes.
+  uniqueGet: 'SELECT sid FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ?',
+  uniqueList: 'SELECT value, sid FROM uniques WHERE p = ? AND entity = ? AND key = ? ORDER BY value LIMIT ?',
+  uniqueListAfter:
+    'SELECT value, sid FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value > ? ORDER BY value LIMIT ?',
+  uniquePut: 'INSERT OR REPLACE INTO uniques (p, entity, key, value, sid) VALUES (?, ?, ?, ?, ?)',
+  uniqueRemove: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ?',
+  uniqueDrop: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ?',
 };
 const BEGIN = 'BEGIN IMMEDIATE';
 const COMMIT = 'COMMIT';
@@ -169,6 +179,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     indexes: true,
     blobs: true,
     localId: true,
+    uniques: true,
   });
   let connection = null;
   let opening = null;
@@ -336,6 +347,43 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       put: (tag, sid, text) => run(SQL.copyPut, [path, tag, sid, text]),
       remove: (tag, sid) => run(SQL.copyRemove, [path, tag, sid]),
       drop: (tag) => run(SQL.copyDrop, [path, tag]),
+    };
+
+    // A unique key's reservations: a row each, `(entity, key, value)` → sid; a listing one statement over the key.
+    const uniques = {
+      get: async (entity, key, value) => {
+        const row = await get(SQL.uniqueGet, [path, entity, key, value]);
+        return isMissingRow(row) ? null : row.sid;
+      },
+      list: async (entity, key, { after = null, limit = Infinity } = {}) => {
+        const most = limit === Infinity ? -1 : limit;
+        const rows =
+          after === null
+            ? await all(SQL.uniqueList, [path, entity, key, most])
+            : await all(SQL.uniqueListAfter, [path, entity, key, after, most]);
+        const pairs = [];
+        for (let i = 0; i < rows.length; i++) pairs.push([rows[i].value, rows[i].sid]);
+        return pairs;
+      },
+    };
+    // A set's reservations, in its transaction: every row of a key dropped, a value's row removed, a holder put.
+    const landUniques = async (tx, member) => {
+      const dropped = member.drop;
+      if (dropped !== undefined) {
+        for (let i = 0; i < dropped.length; i++) await tx.run(SQL.uniqueDrop, [path, dropped[i][0], dropped[i][1]]);
+      }
+      const removed = member.remove;
+      if (removed !== undefined) {
+        for (let i = 0; i < removed.length; i++) {
+          await tx.run(SQL.uniqueRemove, [path, removed[i][0], removed[i][1], removed[i][2]]);
+        }
+      }
+      const puts = member.put;
+      if (puts !== undefined) {
+        for (let i = 0; i < puts.length; i++) {
+          await tx.run(SQL.uniquePut, [path, puts[i][0], puts[i][1], puts[i][2], puts[i][3]]);
+        }
+      }
     };
 
     // Attachments' bytes: a head a row of `blobs` by digest, the bytes in rows of `blob_parts` under the head's id
@@ -540,11 +588,13 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         batch.kv === undefined &&
         batch.records === undefined &&
         batch.remove === undefined &&
-        batch.copies === undefined
+        batch.copies === undefined &&
+        batch.uniques === undefined
       ) {
         return { assigned };
       }
       await transaction(async (tx) => {
+        if (batch.uniques !== undefined) await landUniques(tx, batch.uniques);
         const puts = batch.kv?.put;
         if (puts !== undefined) {
           for (let i = 0; i < puts.length; i++) {
@@ -655,6 +705,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       records,
       pieces,
       copies,
+      uniques,
       log,
       catalog,
       blobs,

@@ -13,7 +13,8 @@ src/encryption/encryption.js  @alexify/syncom/encryption — the sealing plugin 
 src/encryption/at-rest-engine.js  atRestEngine(engine, cipher): the engine contract over an engine, every value a ciphertext bound to
                           its place — records as `{ sealed }` (their `_id` the medium's, in the clear), pieces, copies, kv, the
                           log's entries and index (its floor in the clear);
-                          indexes off; a blob sealed at the blob's place (the digest a name, in the clear) — sealedBlobs, a store
+                          indexes off, unique reservations off (a set that carries one refused); a blob sealed at the blob's place (the
+                          digest a name, in the clear) — sealedBlobs, a store
                           of its own sealed by the same function; a cipher of text alone refused; estimate passed through; the
                           files engine refused (wrap its backend) — requires engine.js, sealed-blobs.js, errors.js only
 src/encryption/sealed-blobs.js  sealedKeyspace(blobs, placeOf, sealKey, openKey): a blobs keyspace sealed in segments of a mebibyte under

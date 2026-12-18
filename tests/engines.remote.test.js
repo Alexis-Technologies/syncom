@@ -15,6 +15,7 @@ const { memory } = require('../src/memory/memory.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { serveEngine, remoteEngine, connectEngine } = require('../src/engines/engines.js');
+const { atRest } = require('../src/encryption/encryption.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
 
 let n = 0;
@@ -506,6 +507,60 @@ describe('an engine over a message port', () => {
     await engine.remove('/mine');
     await engine.close();
     await plain.close();
+  });
+
+  it('should refuse on the served side a reservation the contract does not shape, and keep no uniques store where the engine keeps none', async () => {
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(memoryEngine(), port1);
+    let asked = 100;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = ++asked;
+        const onMessage = (answer) => {
+          if (answer?.id !== id) return;
+          port2.off('message', onMessage);
+          resolve(answer);
+        };
+        port2.on('message', onMessage);
+        port2.postMessage({ ...message, id });
+      });
+    const refused = async (message, fragment) => {
+      const answer = await ask(message);
+      assert.strictEqual(answer.error?.name, 'ArgumentError', JSON.stringify(answer));
+      assert.ok(answer.error.message.includes(fragment), `${answer.error.message} ⊅ ${fragment}`);
+    };
+    const { ok: h } = await ask({ open: '/u' });
+    await refused({ h, store: 'uniques', method: 'get', args: ['', 'email', '"a"'] }, 'an entity');
+    await refused({ h, store: 'uniques', method: 'get', args: ['Task', { $ne: null }, '"a"'] }, 'a unique key');
+    await refused({ h, store: 'uniques', method: 'get', args: ['Task', 'email', { $exists: true }] }, 'is a text');
+    await refused({ h, store: 'uniques', method: 'list', args: ['Task', 'email', { after: 7 }] }, 'after is a text');
+    await refused({ h, store: 'uniques', method: 'list', args: ['Task', 'email', { limit: 0 }] }, 'limit');
+    await refused({ h, store: 'uniques', method: 'put', args: ['Task', 'email', '"a"', 'r'] }, 'no uniques.put');
+    await refused(
+      { h, store: 'write', args: [{ uniques: { put: [['Task', 'email', '"a"', { $gt: '' }]] } }] },
+      'a row is [entity, key, value, sid]',
+    );
+    await refused({ h, store: 'write', args: [{ uniques: { drop: [['Task']] } }] }, 'a row is [entity, key]');
+    await refused(
+      { h, store: 'write', args: [{ uniques: { remove: [['Task', 'email', 1]] } }] },
+      'a row is [entity, key, value]',
+    );
+    await refused({ h, store: 'write', args: [{ uniques: { put: {} } }] }, 'uniques.put is a list');
+    assert.strictEqual(
+      (await ask({ h, store: 'write', args: [{ uniques: { put: [['T', 'k', '1', 'r']] } }] })).error,
+      undefined,
+    );
+    assert.deepStrictEqual((await ask({ h, store: 'uniques', method: 'list', args: ['T', 'k'] })).ok, [['1', 'r']]);
+    await server.close();
+    port2.close();
+    // An engine that keeps none (the at-rest wrapper): no store on this side.
+    const atRestLike = served(atRest(memoryEngine(), { key: new Uint8Array(32).fill(3) }));
+    const db = await atRestLike.engine.open('/sealed');
+    assert.strictEqual(atRestLike.engine.capabilities.uniques, false);
+    assert.strictEqual(db.uniques, undefined);
+    await db.close();
+    await atRestLike.engine.close();
+    await atRestLike.server.close();
   });
 
   it('should carry a lease’s life across the port: gen, expiresAt and its events', async () => {

@@ -21,6 +21,7 @@
 //   log       [p, seq]           { entry, first } an entry of the op log and the first seq of its group
 //   meta      [p, key]           the log's index and sealed segments, the catalog's rows, `ids` the last `_id`
 //                                handed out
+//   uniques   [p, entity, key, value]  { sid } a unique key's reservation: the record that holds the value
 //
 // A record's `_id` is a counter of the database in `meta`, read and moved in the readwrite transaction of the write
 // set that makes a record — another tab that writes next reads it there too — and kept on the record's row: a write
@@ -37,7 +38,7 @@ const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { randomText } = require('../random.js');
 
-const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts'];
+const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts', 'uniques'];
 const KEYS = {
   kv: ['p', 'ns', 'key'],
   records: ['p', 'sid'],
@@ -47,6 +48,7 @@ const KEYS = {
   meta: ['p', 'key'],
   blobs: ['p', 'digest'],
   blobParts: ['p', 'id', 'n'],
+  uniques: ['p', 'entity', 'key', 'value'],
 };
 // A blob's part: a row of `blobParts`, and what a stream of a blob holds in hand at a time.
 const BLOB_PART = 1024 * 1024;
@@ -125,6 +127,7 @@ const idbEngine = ({
     shared: true,
     blobs: true,
     localId: true,
+    uniques: true,
   });
   const token = `${Date.now().toString(36)}${randomText(6)}`;
   let opening = null;
@@ -327,6 +330,26 @@ const idbEngine = ({
       remove: (tag, sid) =>
         transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete([path, tag, sid])),
       drop: (tag) => transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete(under([path, tag]))),
+    };
+
+    // A unique key's reservations: a row each under `[p, entity, key, value]`, a listing one range over the key — in
+    // the order of IndexedDB's keys, a text's code units.
+    const uniques = {
+      get: (entity, key, value) =>
+        transaction(
+          ['uniques'],
+          'readonly',
+          async ({ uniques: store }) => (await request(store.get([path, entity, key, value])))?.sid ?? null,
+        ),
+      list: (entity, key, { after = null, limit = Infinity } = {}) =>
+        transaction(['uniques'], 'readonly', async ({ uniques: store }) => {
+          const rows = await request(
+            store.getAll(under([path, entity, key], { after }), limit === Infinity ? undefined : limit),
+          );
+          const pairs = [];
+          for (let i = 0; i < rows.length; i++) pairs.push([rows[i].value, rows[i].sid]);
+          return pairs;
+        }),
     };
 
     // Attachments' bytes: a head a row of `blobs` by digest, the bytes in rows of `blobParts` under the head's id
@@ -556,6 +579,25 @@ const idbEngine = ({
       return ids;
     };
 
+    // A set's reservations, queued in its transaction: every row of a key dropped, a value's row removed, a holder put
+    // — IndexedDB runs a transaction's requests in the order they were made.
+    const landUniques = (store, member) => {
+      const dropped = member.drop;
+      if (dropped !== undefined) {
+        for (let i = 0; i < dropped.length; i++) store.delete(under([path, dropped[i][0], dropped[i][1]]));
+      }
+      const removed = member.remove;
+      if (removed !== undefined) {
+        for (let i = 0; i < removed.length; i++) store.delete([path, removed[i][0], removed[i][1], removed[i][2]]);
+      }
+      const puts = member.put;
+      if (puts !== undefined) {
+        for (let i = 0; i < puts.length; i++) {
+          store.put({ p: path, entity: puts[i][0], key: puts[i][1], value: puts[i][2], sid: puts[i][3] });
+        }
+      }
+    };
+
     // One write set, one transaction over the stores it touches: whole or not at all.
     const write = async (batch) => {
       const names = [];
@@ -564,10 +606,12 @@ const idbEngine = ({
       if (batch.records !== undefined || batch.remove !== undefined) names.push('records', 'pieces');
       if (batch.records !== undefined) names.push('meta');
       if (batch.copies !== undefined) names.push('copies');
+      if (batch.uniques !== undefined) names.push('uniques');
       if (names.length === 0) return { assigned };
       const sids = [];
       await transaction(names, 'readwrite', async (stores) => {
         const ids = batch.records === undefined ? null : await idsOf(stores, batch.records, assigned);
+        if (batch.uniques !== undefined) landUniques(stores.uniques, batch.uniques);
         const puts = batch.kv?.put;
         if (puts !== undefined) {
           for (let i = 0; i < puts.length; i++) {
@@ -645,6 +689,7 @@ const idbEngine = ({
       records,
       pieces,
       copies,
+      uniques,
       catalog,
       log,
       blobs,

@@ -9,6 +9,9 @@ const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { runEngineTests, stored } = require('./suites/engine.js');
 const { runBlobStreamTests, pattern } = require('./suites/blobs.js');
 const { readOnlyDb, leasedDb } = require('../src/readonly.js');
+const { atRest } = require('../src/encryption/encryption.js');
+
+const atRestOf = () => atRest(memoryEngine(), { key: new Uint8Array(32).fill(5) });
 
 let n = 0;
 const vroot = async () => `/mem-${++n}`;
@@ -193,5 +196,24 @@ describe('memory engine: the gated views hand write()’s answer on', () => {
     const follower = readOnlyDb(db, () => refusal);
     await assert.rejects(() => follower.write({ records: [{ sid: 'c', stored: stored({}) }] }), refusal);
     assert.strictEqual((await follower.records.get('a'))._id, 1);
+  });
+
+  it('should read a unique key’s reservations through either view, a set that writes them gated as any set', async () => {
+    const db = await memoryEngine().open('reserved');
+    let isLost = false;
+    const leased = leasedDb(db, () => {
+      if (isLost) throw new Error('lease lost');
+    });
+    await leased.write({ uniques: { put: [['Task', 'email', '"a@x"', 'a']] } });
+    assert.strictEqual(await leased.uniques.get('Task', 'email', '"a@x"'), 'a');
+    isLost = true;
+    await assert.rejects(() => leased.write({ uniques: { drop: [['Task', 'email']] } }), { message: 'lease lost' });
+    assert.deepStrictEqual(await leased.uniques.list('Task', 'email'), [['"a@x"', 'a']], 'a read asks no lease');
+    const refusal = new Error('read-only');
+    const follower = readOnlyDb(db, () => refusal);
+    assert.deepStrictEqual(await follower.uniques.list('Task', 'email', { limit: 1 }), [['"a@x"', 'a']]);
+    await assert.rejects(() => follower.write({ uniques: { remove: [['Task', 'email', '"a@x"']] } }), refusal);
+    assert.strictEqual(await db.uniques.get('Task', 'email', '"a@x"'), 'a');
+    assert.strictEqual(readOnlyDb(await atRestOf().open('sealed'), () => refusal).uniques, undefined);
   });
 });

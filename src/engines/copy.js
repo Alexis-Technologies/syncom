@@ -13,7 +13,9 @@
 // a source moved elsewhere by rotateAtRest (`moved.json`) is refused (ALX_ERR_MOVED).
 // The log's sealed entries go as one segment, `batch` entries a group; the
 // open groups as they were. A record's `_id` is not carried: it is the source
-// medium's own name of the record, and the target names it its own way. Requires
+// medium's own name of the record, and the target names it its own way; nor is
+// a unique key's reservation (the `uniques` store and kv namespace): derived from
+// the records, made again by the target's open. Requires
 // engine.js, local-id.js, errors.js, lock.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
@@ -31,6 +33,8 @@ const NODE_FILE = 'node.json';
 const COPY_FILE = 'copy.json';
 const MOVED_FILE = 'moved.json';
 const KEYS = 'keys';
+// The reservations of the unique keys and the marker of the keys reserved: derived, made again at the target's open.
+const UNIQUES = 'uniques';
 const TAGS_FILE = 'tags.json';
 const PENDING = '.pending';
 
@@ -288,8 +292,10 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     const tags = await tagNames(source);
     const namespaces = [];
     for (let i = 0; i < KV_NAMESPACES.length; i++) {
-      // A named lock is its holder's, never the copy's (the lock key of the root namespace is left out the same).
-      if (KV_NAMESPACES[i] !== KEYS && KV_NAMESPACES[i] !== LOCKS_NAMESPACE) namespaces.push(KV_NAMESPACES[i]);
+      // A named lock is its holder's, never the copy's (the lock key of the root namespace is left out the same); the
+      // reservations are the records', and the target reserves again what it holds.
+      const ns = KV_NAMESPACES[i];
+      if (ns !== KEYS && ns !== LOCKS_NAMESPACE && ns !== UNIQUES) namespaces.push(ns);
     }
     for (let i = 0; i < tags.length; i++) namespaces.push(`tags/${tags[i]}/index`);
     for (let i = 0; i < namespaces.length; i++) {

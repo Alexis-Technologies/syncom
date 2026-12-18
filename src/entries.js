@@ -55,6 +55,25 @@ const withLocalId = (view, localId) => {
   return view;
 };
 
+// A value under a unique key, as one id: `type\0name\0value` (`name` the key's fields joined by `,`).
+const pairOf = (type, name, value) => `${type}\0${name}\0${value}`;
+
+// `sid` added to the set under `key` of `map`.
+const addTo = (map, key, sid) => {
+  const sids = map.get(key);
+  if (sids === undefined) map.set(key, new Set([sid]));
+  else sids.add(sid);
+};
+
+// The least of the sids in `holders`, in code-unit order; null for none.
+const leastOf = (holders) => {
+  let least = null;
+  for (const sid of holders) {
+    if (least === null || sid < least) least = sid;
+  }
+  return least;
+};
+
 class EntryStore {
   #db;
   #cache = new Map();
@@ -73,6 +92,13 @@ class EntryStore {
   #before;
   #measure;
   #plugins;
+  // The unique keys the storage keeps reservations of: `(type) => [{ name, fields }]` or undefined; null where no
+  // key of any collection is (`createDatabase({ unique })`, a key's `check`) — then nothing here costs a thing.
+  #reserved;
+  // The values whose holder a row put before its landing moved (`hold`): pair id → [type, name, value, n], `n` the
+  // note's count, so a landing takes away only the notes it wrote.
+  #moved = new Map();
+  #notes = 0;
   // Per record in pieces: the counter of its piece files and the names its
   // file holds now — what a write keeps or removes.
   #parts = new Map();
@@ -102,6 +128,7 @@ class EntryStore {
     before = null,
     plugins = null,
     measure = null,
+    reserved = null,
   }) {
     this.#db = db;
     this.#tombstones = kvNamespace(db.kv, 'tombstones');
@@ -115,6 +142,99 @@ class EntryStore {
     this.#before = before;
     this.#plugins = plugins;
     this.#measure = measure;
+    this.#reserved = reserved;
+  }
+
+  /** The unique keys the storage keeps reservations of, from here on: `(type) => [{ name, fields }]`, or null. */
+  useReservations(reserved) {
+    this.#reserved = reserved;
+  }
+
+  // The values `sid` holds under the reserved keys as its catalog row has them, into `out` (pair id → [type, name,
+  // value]).
+  #heldBy(sid, out) {
+    const row = this.#catalog.row(sid);
+    if (row === null || typeof row.type !== 'string') return;
+    const keys = this.#reserved(row.type);
+    if (keys === undefined) return;
+    for (let k = 0; k < keys.length; k++) {
+      const value = this.#catalog.rowUniqueKey(sid, keys[k].fields);
+      if (value !== null) out.set(pairOf(row.type, keys[k].name, value), [row.type, keys[k].name, value]);
+    }
+  }
+
+  // The values a row about to be put holds, read off its view as the catalog will read it.
+  #holdsIn(row, out) {
+    if (row === null || row.gone || row.encrypted || row.data === undefined || typeof row.type !== 'string') return;
+    const keys = this.#reserved(row.type);
+    if (keys === undefined) return;
+    for (let k = 0; k < keys.length; k++) {
+      const value = this.#catalog.uniqueKey(row.data, keys[k].fields);
+      if (value !== null) out.set(pairOf(row.type, keys[k].name, value), [row.type, keys[k].name, value]);
+    }
+  }
+
+  // A row put before its record lands (`hold`): the values it moves are noted for that landing's write set.
+  #note(sid, row) {
+    const pairs = new Map();
+    this.#heldBy(sid, pairs);
+    this.#holdsIn(row, pairs);
+    for (const id of pairs.keys()) {
+      const pair = pairs.get(id);
+      this.#moved.set(id, [pair[0], pair[1], pair[2], ++this.#notes]);
+    }
+  }
+
+  // The reservations a write set moves: every value its records held (`changes[i].was`) or hold (`.next`) under a
+  // reserved key, and every value a row put before its landing moved, each given the SMALLEST sid among its holders
+  // once the set is in the catalog — none holds it: removed. `{ uniques, taken }`, null for none; `taken` the
+  // notes it wrote, let go of once the set landed (`#landed`).
+  #reserve(changes) {
+    const pairs = new Map();
+    const taken = [];
+    for (const id of this.#moved.keys()) {
+      const note = this.#moved.get(id);
+      pairs.set(id, note);
+      taken.push([id, note[3]]);
+    }
+    const leaving = new Map();
+    const coming = new Map();
+    for (let i = 0; i < changes.length; i++) {
+      const { sid, was, next } = changes[i];
+      for (const id of was.keys()) {
+        pairs.set(id, was.get(id));
+        addTo(leaving, id, sid);
+      }
+      for (const id of next.keys()) {
+        pairs.set(id, next.get(id));
+        addTo(coming, id, sid);
+      }
+    }
+    if (pairs.size === 0) return null;
+    const put = [];
+    const remove = [];
+    for (const id of pairs.keys()) {
+      const pair = pairs.get(id);
+      const holders = new Set(this.#catalog.holdersOf(pair[0], pair[1], pair[2]));
+      for (const sid of leaving.get(id) ?? []) holders.delete(sid);
+      for (const sid of coming.get(id) ?? []) holders.add(sid);
+      const least = leastOf(holders);
+      if (least === null) remove.push([pair[0], pair[1], pair[2]]);
+      else put.push([pair[0], pair[1], pair[2], least]);
+    }
+    const uniques = {};
+    if (remove.length > 0) uniques.remove = remove;
+    if (put.length > 0) uniques.put = put;
+    return { uniques, taken };
+  }
+
+  // A write set that carried `reserving` landed: the notes it wrote are let go of (a newer note of the same value stays).
+  #landed(reserving) {
+    if (reserving === null) return;
+    for (let i = 0; i < reserving.taken.length; i++) {
+      const id = reserving.taken[i][0];
+      if (this.#moved.get(id)?.[3] === reserving.taken[i][1]) this.#moved.delete(id);
+    }
   }
 
   // One write set of the engine, its time told (`measure(ms, ok)`): what `stats().engine` and the engine's histogram count.
@@ -696,9 +816,13 @@ class EntryStore {
     const after = [];
     const copies = [];
     const marks = [];
+    // The rows the reservations were read off, put once the set landed; the values each record held and holds.
+    const nextRows = this.#reserved === null ? null : new Map();
+    const changes = [];
     for (const pair of touched) {
       const sid = pair[0];
       const entry = pair[1];
+      if (nextRows !== null) await this.#changesOf(sid, entry, nextRows, changes);
       const keeping = await this.#changing(sid);
       if (keeping !== null) {
         copies.push(keeping.copy);
@@ -735,7 +859,11 @@ class EntryStore {
     const batch = { records: rows };
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
     if (copies.length > 0) batch.copies = { put: copies };
+    // The reservations the set moves ride in it: atomic with the records where the engine has transactions.
+    const reserving = nextRows === null ? null : this.#reserve(changes);
+    if (reserving !== null) batch.uniques = reserving.uniques;
     const assigned = (await this.#write(batch))?.assigned ?? null;
+    this.#landed(reserving);
     for (let i = 0; i < unfolding.length; i++) this.#folded.delete(unfolding[i][1]);
     for (let i = 0; i < marks.length; i++) marks[i]();
     for (let i = 0; i < after.length; i++) {
@@ -761,8 +889,30 @@ class EntryStore {
       this.remember(sid, cached);
       // A held entry's row was put before it landed, with no `_id` yet: the landing gives it the one it answered.
       if (isIndexed) this.#catalog.adoptLocalId(sid, localId);
-      else this.#catalog.put(sid, await this.row(sid, cached));
+      else this.#catalog.put(sid, await this.#landedRow(sid, cached, nextRows, localId));
     }
+  }
+
+  // What a record's landing moves of the reservations: the values its row held and the ones its next row holds —
+  // that row kept in `nextRows` for the catalog's put after the landing (read once).
+  async #changesOf(sid, entry, nextRows, changes) {
+    const was = new Map();
+    this.#heldBy(sid, was);
+    const type = isAlive(entry) ? entry.data?.$type : null;
+    const next = new Map();
+    if (typeof type === 'string' && this.#reserved(type) !== undefined) {
+      const row = await this.row(sid, entry);
+      nextRows.set(sid, row);
+      this.#holdsIn(row, next);
+    }
+    if (was.size > 0 || next.size > 0) changes.push({ sid, was, next });
+  }
+
+  // The row a landing puts: the one the reservations were read off, given its `_id`, else read now.
+  #landedRow(sid, cached, nextRows, localId) {
+    const row = nextRows?.get(sid);
+    if (row === undefined || row === null) return this.row(sid, cached);
+    return localId === undefined ? row : withLocalId(row, localId);
   }
 
   // An entry whose op is logged but whose file (or chain block) could not be
@@ -777,9 +927,16 @@ class EntryStore {
     this.#held.add(sid);
     this.remember(sid, cached);
     const row = this.row(sid, cached);
-    if (isThenable(row)) return row.then((value) => void this.#catalog.put(sid, value));
-    this.#catalog.put(sid, row);
+    if (isThenable(row)) return row.then((value) => void this.#putHeld(sid, value));
+    this.#putHeld(sid, row);
     return undefined;
+  }
+
+  // A held entry's row in the catalog — the values it moves noted first, before the catalog has it: its landing's
+  // write set carries their reservations.
+  #putHeld(sid, row) {
+    if (this.#reserved !== null) this.#note(sid, row);
+    this.#catalog.put(sid, row);
   }
 
   // An entry sealed for this node's key: `record` is the ciphertext the
@@ -792,7 +949,16 @@ class EntryStore {
     const unfolding = this.#folded.has(sid) ? [[TOMBSTONES, sid]] : [];
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
     if (keeping !== null) batch.copies = { put: [keeping.copy] };
+    // A sealed record holds no value: what its plain row held is let go of, in the same set.
+    let reserving = null;
+    if (this.#reserved !== null) {
+      const was = new Map();
+      this.#heldBy(sid, was);
+      reserving = this.#reserve(was.size === 0 ? [] : [{ sid, was, next: new Map() }]);
+      if (reserving !== null) batch.uniques = reserving.uniques;
+    }
     const localId = (await this.#write(batch))?.assigned?.get(sid) ?? known;
+    this.#landed(reserving);
     this.#folded.delete(sid);
     keeping?.done();
     await this.#drop(sid, new Set(), 0);

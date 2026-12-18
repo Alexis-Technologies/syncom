@@ -103,6 +103,21 @@ Uniqueness holds on one node. Two nodes that write the same key while apart cann
 write, so both records arrive and are kept, and every node that applies the second one emits a `conflict`
 event naming both. Your app decides which one yields, and deleting it converges like any other write.
 
+By default the catalog checks a key: a map in memory that the database builds from its records. With
+`createDatabase({ unique: 'storage' })` the engine also keeps a reservation for every value a record holds,
+pointing at that record. A key can choose for itself with `{ fields, check: 'storage' | 'catalog' }`:
+
+<<< @/examples/schema.mjs#unique-storage
+
+A reservation moves with its value. Each landing writes it in the same write set as the records, which is atomic
+wherever the engine has transactions. When two records hold one value, as when two nodes wrote apart, the
+reservation belongs to the smaller sid; once that record lets the value go, the next one takes it. If a key comes
+to be checked by the storage, the database fills its reservations from the catalog when it opens, and tells every
+duplicate it finds as a `conflict` event; if the key goes back to the catalog, its reservations are dropped. With
+one writer the refusal of a local write is still the catalog's, which knows every record. The reservations are what
+keeps the constraint when several instances write to one storage. `atRest()` keeps no reservations, because a value
+would be stored in the clear, so a key checked by the storage is an `ArgumentError` over it.
+
 ## Choose how records are identified
 
 By default a record's sid is minted when you insert it. A collection can take it from the record instead:

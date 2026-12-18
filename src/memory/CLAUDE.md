@@ -10,7 +10,8 @@ src/memory/memory.js      @alexify/syncom/memory — memory(), the backend in me
 src/memory/engine.js      memoryEngine(): the engine in memory — a record as the object it was handed (its `_id` beside it, a counter of
                           the database), the pieces and a tag's copies by
                           name, kv namespaces of texts, the op log as rows (a sealed range is a segment, nothing is written), the
-                          catalog's rows kept as they are (`db.catalog`), the blobs as heads and parts; one database per path until
+                          catalog's rows kept as they are (`db.catalog`), the blobs as heads and parts, a unique key's reservations as a
+                          Map of its values (sorted once per change); one database per path until
                           remove(path) — requires engine.js, local-id.js, blobs/chunked.js, errors.js only
 ```
 
@@ -42,3 +43,7 @@ src/memory/engine.js      memoryEngine(): the engine in memory — a record as t
   a put or a read is not in the store, as the engine suite asks of every engine. `estimate()` adds up what the
   database holds (the kv texts, the records as JSON, the pieces, the copies, every part's bytes — a session's
   parts too) and says nothing of a quota.
+- **A set's reservations land last, past every step that may throw.** A write set is applied with nothing awaited in
+  between, so it is whole unless a step throws — a kv value that will not be a text — and the reservations
+  (`landUniques`: drop, remove, put) come after every such step: a set that fails keeps none. `list` answers the
+  values in code-unit order, sorted once per change of the key, not per page.

@@ -11,15 +11,18 @@
 // and `atRest` keep working as they are. A record's `_id` is a counter of the
 // database, laid in its file as the last member (`,"_id":7}`) and taken out
 // again for `raw(sid)`; the counter is `^ids.json` in the root, written ahead
-// of the records whose `_id`s it covers. Requires backend.js, engine.js,
+// of the records whose `_id`s it covers. A unique key's reservation is a file
+// of the `uniques` namespace named by the SHA-256 of what it reserves (a value
+// may be any text, a file name may not). Requires backend.js, engine.js,
 // local-id.js, layout.js, write-set.js, shape.js, errors.js, journal.js,
-// blobs/door.js and crypto/pem.js only.
+// blobs/door.js, crypto/pem.js and crypto/digest.js only.
 
 const { checkFsi, withSync } = require('../backend.js');
 const { capabilitiesOf, checkKvKey, isKvKey, isKvNamespace, unreadableRecord } = require('../engine.js');
 const { isCountedId } = require('../local-id.js');
 const { checkDigest, checkBlobBytes, MAX_STORED_BYTES } = require('../blobs/door.js');
 const { toBase64, fromBase64 } = require('../crypto/pem.js');
+const { sha256 } = require('../crypto/digest.js');
 const { DIRS, tagDirs } = require('../layout.js');
 const { checkWriteSet } = require('../write-set.js');
 const { isRecordSid } = require('../shape.js');
@@ -45,6 +48,33 @@ const WRITES_AT_ONCE = 8;
 const IDS_FILE = '^ids.json';
 const IDS_BLOCK = 256;
 const ID_KEY = '"_id":';
+
+// A unique key's reservations: a file each in the `uniques` namespace — beside the core's own keys of it
+// (`keys.json`), which are no reservation — named by the 64 hex digits of the SHA-256 of `[entity, key, value]`'s
+// JSON, its text `{ entity, key, value, sid }`; written whole (`atomic`), so a file is the reservation or nothing.
+const UNIQUES = 'uniques';
+const RESERVATION = /^[0-9a-f]{64}$/;
+const reservationFile = (entity, key, value) => sha256([entity, key, value]);
+
+// A reservation's file read back: `{ entity, key, value, sid }`, or ALX_ERR_CORRUPT for a file that is none.
+const reservationOf = (file, text) => {
+  let held = null;
+  let cause = null;
+  try {
+    held = JSON.parse(text);
+  } catch (error) {
+    cause = error;
+  }
+  const isReservation =
+    typeof held?.entity === 'string' &&
+    typeof held.key === 'string' &&
+    typeof held.value === 'string' &&
+    typeof held.sid === 'string';
+  if (!isReservation) {
+    throw new SyncomError(`Reservation ${file} is unreadable`, { code: 'ALX_ERR_CORRUPT', key: file, cause });
+  }
+  return held;
+};
 
 // A record's text with its `_id` laid in as the last member: a text JSON.stringify made, which closes with `}`.
 const withId = (text, id) => (text === '{}' ? `{${ID_KEY}${id}}` : `${text.slice(0, -1)},${ID_KEY}${id}}`);
@@ -375,6 +405,81 @@ const openDb = (fsi, path, capabilities, logger) => {
     remove: async (digest) => fsi.remove(blobsDir, checkDigest(digest, 'blobs.remove')),
   };
 
+  // A unique key's reservations, a file each: a point read by the file's name, a listing that reads the namespace
+  // whole (the reservations of every key: a name says nothing of its key), the core's own keys of it left out.
+  const uniquesDir = dirOf(path, UNIQUES);
+  const reservations = async (entity, key) => {
+    const files = await fsi.list(uniquesDir);
+    const reserved = [];
+    for (let i = 0; i < files.length; i++) {
+      if (RESERVATION.test(files[i])) reserved.push(files[i]);
+    }
+    const found = [];
+    for (let from = 0; from < reserved.length; from += WRITES_AT_ONCE) {
+      const pending = [];
+      for (let k = from; k < reserved.length && k < from + WRITES_AT_ONCE; k++) {
+        pending.push(readOrNull(fsi, uniquesDir, reserved[k]));
+      }
+      const texts = await Promise.all(pending);
+      for (let k = 0; k < texts.length; k++) {
+        if (texts[k] === null) continue;
+        const held = reservationOf(reserved[from + k], texts[k]);
+        if (held.entity === entity && held.key === key) found.push({ file: reserved[from + k], held });
+      }
+    }
+    return found;
+  };
+  const uniques = {
+    /** The sid that holds `value` under the key, or null. */
+    async get(entity, key, value) {
+      const file = await reservationFile(entity, key, value);
+      const text = await readOrNull(fsi, uniquesDir, file);
+      if (text === null) return null;
+      const held = reservationOf(file, text);
+      return held.entity === entity && held.key === key && held.value === value ? held.sid : null;
+    },
+    /** `[[value, sid]…]` of the key in code-unit order of the values, after `after`, at most `limit`. */
+    async list(entity, key, { after = null, limit = Infinity } = {}) {
+      const found = await reservations(entity, key);
+      const pairs = [];
+      for (let i = 0; i < found.length; i++) {
+        if (after === null || found[i].held.value > after) pairs.push([found[i].held.value, found[i].held.sid]);
+      }
+      pairs.sort((a, b) => {
+        if (a[0] < b[0]) return -1;
+        return a[0] > b[0] ? 1 : 0;
+      });
+      return Number.isFinite(limit) ? pairs.slice(0, limit) : pairs;
+    },
+  };
+  // A set's reservations, before its kv puts and records: every file of a key dropped, a value's file removed, a
+  // holder's written whole over whatever held it — in that order.
+  const landUniques = async (member) => {
+    const dropped = member.drop;
+    if (dropped !== undefined) {
+      for (let i = 0; i < dropped.length; i++) {
+        const found = await reservations(dropped[i][0], dropped[i][1]);
+        for (let k = 0; k < found.length; k++) await fsi.remove(uniquesDir, found[k].file);
+      }
+    }
+    const removed = member.remove;
+    if (removed !== undefined) {
+      for (let i = 0; i < removed.length; i++) {
+        await fsi.remove(uniquesDir, await reservationFile(removed[i][0], removed[i][1], removed[i][2]));
+      }
+    }
+    const puts = member.put;
+    if (puts !== undefined) {
+      for (let i = 0; i < puts.length; i++) {
+        const entity = puts[i][0];
+        const key = puts[i][1];
+        const value = puts[i][2];
+        const text = JSON.stringify({ entity, key, value, sid: puts[i][3] });
+        await fsi.write(uniquesDir, await reservationFile(entity, key, value), text, { atomic: true });
+      }
+    }
+  };
+
   const copies = {
     async get(tag, sid) {
       return readOrNull(fsi, copiesDir(tag), recordFile(sid));
@@ -439,15 +544,20 @@ const openDb = (fsi, path, capabilities, logger) => {
   };
 
   // One write set, in the order a crash is safest in: the `_id`s the records
-  // take (the counter, where it moves), the kv puts (a chain block before the
-  // records it names), then a tag's copies, then each record — the pieces it
-  // makes, its file, the pieces it drops — then the kv removals. Not atomic: a
-  // file system has no transactions.
+  // take (the counter, where it moves), the reservations (a marker of the keys
+  // reserved, a kv put, after the rows it names), the kv puts (a chain block
+  // before the records it names), then a tag's copies, then each record — the
+  // pieces it makes, its file, the pieces it drops — then the kv removals. Not
+  // atomic: a file system has no transactions.
   const write = async (batch) => {
     checkWriteSet(batch, isRecordSid, 'filesEngine');
     const assigned = new Map();
     const rows = batch.records;
     const texts = rows === undefined ? null : await textsOf(rows, assigned);
+    if (batch.uniques !== undefined) {
+      if (!capabilities.uniques) throw new ArgumentError('filesEngine: a sealed backend keeps no reservations');
+      await landUniques(batch.uniques);
+    }
     const puts = batch.kv?.put;
     if (puts !== undefined) {
       for (let i = 0; i < puts.length; i++) {
@@ -503,7 +613,7 @@ const openDb = (fsi, path, capabilities, logger) => {
     return { assigned };
   };
 
-  return Object.freeze({
+  const db = {
     path,
     capabilities,
     fsi,
@@ -519,7 +629,10 @@ const openDb = (fsi, path, capabilities, logger) => {
     close: async () => {
       if (typeof fsi.forget === 'function') await fsi.forget(path);
     },
-  });
+  };
+  // A sealed backend keeps no reservation (`capabilities.uniques`): no store to read them through.
+  if (capabilities.uniques) db.uniques = uniques;
+  return Object.freeze(db);
 };
 
 // The backend a database opened with `durable` writes through: every write followed by the adapter's fsync, where
@@ -546,6 +659,8 @@ const filesEngine = (fsi) => {
     append: typeof fsi.append === 'function',
     blobs: true,
     localId: true,
+    // A sealed backend (`atRest(fsi)`) keeps none: a reservation's file name is its value's SHA-256, in the clear.
+    uniques: fsi.sealed !== true,
   });
   return Object.freeze({
     name: 'files',

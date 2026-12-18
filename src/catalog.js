@@ -675,6 +675,23 @@ class Catalog {
     this.#key(row.type, sid, row.fields, def, false);
   }
 
+  /** The sids that hold `value` under the unique key `name` (its fields joined by `,`) of `type`, as the rows say. */
+  holdersOf(type, name, value) {
+    return this.#unique.get(type)?.get(name)?.get(value);
+  }
+
+  /** Every value the unique key `name` of `type` holds, with its holders: what a backfill of its reservations reads. */
+  holdings(type, name) {
+    return this.#unique.get(type)?.get(name) ?? new Map();
+  }
+
+  /** What unique key `key` reads as in the row of `sid` — null without a live, plain row (or a field missing). */
+  rowUniqueKey(sid, key) {
+    const row = this.#rows.get(sid);
+    if (row === undefined || row.gone || row.encrypted || row.fields === undefined) return null;
+    return this.#uniqueKey(row.fields, key);
+  }
+
   /** What unique key `key` (a field list) reads as in `data` — null when a field is missing. */
   uniqueKey(data, key) {
     const fields = {};

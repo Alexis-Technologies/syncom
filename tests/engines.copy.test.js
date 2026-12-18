@@ -717,6 +717,27 @@ describe('a copy out of a files engine: order, failure, the keys', () => {
     await target.close();
   });
 
+  it('should leave a unique key’s reservations behind, their namespace too: the target reserves again what it holds', async () => {
+    const fsi = memory();
+    const from = filesEngine(fsi);
+    const source = await from.open('reserved', { logger: null });
+    await source.write({
+      records: [{ sid: 'a', stored: stored({ email: 'a@x' }) }],
+      kv: { put: [['uniques', 'keys.json', '[["Task","email"]]', undefined]] },
+      uniques: { put: [['Task', 'email', '"a@x"', 'a']] },
+    });
+    assert.strictEqual((await source.kv.list('uniques')).length, 2, 'the marker and a reservation’s file');
+    await source.close();
+    const to = memoryEngine();
+    const counts = await copyEngine(from, to, { path: 'reserved' });
+    assert.strictEqual(counts.records, 1);
+    const target = await to.open('reserved', { logger: null });
+    assert.deepStrictEqual((await target.records.get('a')).data, { email: 'a@x' });
+    assert.deepStrictEqual(await target.uniques.list('Task', 'email'), [], 'no reservation copied');
+    assert.deepStrictEqual(await target.kv.list('uniques'), [], 'nor the marker of the keys reserved');
+    await target.close();
+  });
+
   it('should keep the mode of the private keys on a files target', async () => {
     // One path on both engines: the source lives under the target's directory name.
     const dir = await createTemp();

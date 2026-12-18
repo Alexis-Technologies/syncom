@@ -22,7 +22,9 @@
 // cipher's `sealBytes`/`openBytes` seal at the blob's place (./sealed-blobs.js)
 // — as a stream where the engine's blobs stream — and the files engine is not
 // wrapped this way: its journal reads the ops it writes, so it is the backend
-// that is wrapped there — `filesEngine(atRest(fsi))`. Requires engine.js,
+// that is wrapped there — `filesEngine(atRest(fsi))`. A unique key's
+// reservations are not kept (`uniques: false`): a value is a field's data, in
+// the clear wherever a medium keeps it. Requires engine.js,
 // sealed-blobs.js and errors.js only; the cipher is handed in.
 
 const { checkEngine, capabilitiesOf, unreadableRecord } = require('../engine.js');
@@ -82,7 +84,9 @@ const atRestEngine = (engine, cipher) => {
   if (typeof sealBytes !== 'function' || typeof openBytes !== 'function') {
     throw new ArgumentError('atRest(): the cipher seals bytes too — sealBytes(name, bytes), openBytes(name, bytes)');
   }
-  const capabilities = capabilitiesOf({ ...inner.capabilities, indexes: false });
+  // No index of the medium's own over the ciphertext, and no reservation of a unique key: its value is a field's data,
+  // which would lie in the clear — the core's catalog checks a key there.
+  const capabilities = capabilitiesOf({ ...inner.capabilities, indexes: false, uniques: false });
 
   const openDb = (db) => {
     const {
@@ -272,8 +276,13 @@ const atRestEngine = (engine, cipher) => {
     };
 
     // One write set, every value sealed: a record as `{ sealed }` (its `_id` handed on as it is), its pieces, the kv
-    // puts, the copies. What the medium assigned is the answer.
+    // puts, the copies. What the medium assigned is the answer. A reservation is refused, never dropped in silence.
     const write = async (batch) => {
+      if (batch.uniques !== undefined) {
+        throw new ArgumentError(
+          'atRest(): an engine at rest keeps no reservation of a unique key (capabilities.uniques)',
+        );
+      }
       const sealed = {};
       const puts = batch.kv?.put;
       const removals = batch.kv?.remove;

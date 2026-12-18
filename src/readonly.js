@@ -11,7 +11,8 @@
 // (src/lock.js): the lock key has no generation on the medium to refuse a stale holder, as MongoDB's fence does,
 // so its holder fences itself — `check` throws once the lease is gone, and the write is refused before it reaches
 // the medium; it answers a promise while the lease takes its lock again, and the write waits. Reads pass as they
-// are in both, and so does a kv write in the `locks` namespace (a named lock's). No requires.
+// are in both — a unique key's reservations among them, which only a write set changes — and so does a kv write in
+// the `locks` namespace (a named lock's). No requires.
 
 const NOTHING = async () => {};
 // src/lock.js LOCKS_NAMESPACE, kept here: this module requires nothing.
@@ -127,6 +128,13 @@ const gatedDb = (db, refuse, check) => {
   if (db.changes !== undefined) wrapped.changes = db.changes;
   if (typeof db.estimate === 'function') wrapped.estimate = () => db.estimate();
   if (db.blobs !== undefined) wrapped.blobs = gatedBlobs(db.blobs, write, isReadOnly);
+  // A unique key's reservations are read here; they are written by a write set alone, gated as it is.
+  if (db.uniques !== undefined) {
+    wrapped.uniques = {
+      get: (entity, key, value) => db.uniques.get(entity, key, value),
+      list: (entity, key, options) => db.uniques.list(entity, key, options),
+    };
+  }
   return Object.freeze(wrapped);
 };
 

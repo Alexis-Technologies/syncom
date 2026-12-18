@@ -9,7 +9,8 @@ src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, databa
                           — kv (p, ns, key), records (p, sid) as JSON text with the rowid its `_id`, pieces (p, sid, name), copies
                           (p, tag, sid), log (p, seq) with
                           the group's first seq, meta (p, key) for the log's index and segments and the catalog's head, catalog (p, sid) a row
-                          per record, blobs (p, digest) a blob's head and blob_parts (p, id, n) its bytes; one transaction per write
+                          per record, blobs (p, digest) a blob's head and blob_parts (p, id, n) its bytes, uniques (p, entity, key,
+                          value) a unique key's reservation; one transaction per write
                           set and per log group, a statement per listing, every statement through one lane — requires engine.js,
                           local-id.js, blobs/chunked.js, errors.js only
 ```
@@ -64,3 +65,8 @@ synchronous = FULL` for the connection; a connection the engine opened gets `jou
   and `last_insert_rowid()` keeps an earlier insert's), which is why it is two statements. An INSERT that does nothing
   still spends a value of the sequence: a gap, never a repeat. A rowid is read back as a number, whatever the driver
   answered (`Number`, a BigInt too).
+- **A reservation is a row of `uniques`, in the set's transaction.** `uniques (p, entity, key, value)` → `sid`, WITHOUT
+  ROWID like the other keyed tables, in `TABLES` (swept by `remove(path)`): the set's `drop`, `remove` and `put` (an
+  `INSERT OR REPLACE`: no rowid to keep) run first in its transaction and roll back with it. A listing is one statement
+  over the key's range, `value > ?` only where `after` is given (a value may be `''`), in the primary key's BINARY order
+  — the UTF-8 bytes', which is code-unit order but where a character past U+FFFF meets one of U+E000–U+FFFF.

@@ -274,6 +274,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   Budgets raised by measure: the main entry 90 (89.957 KB, 341 B of it), `/all` 219.95 (2765 B), `/engines` 15.4 (676
   B), `/encryption` 16.35 (319 B), `/dump` 13.35 (300 B), `/shared` 9.8 (245 B), `/sync` 51.2 (54 B), `/testing` 10.55
   (52 B); `/locks` 6.5 (6.453 KB), new.
+- **Unique keys the storage keeps.** `createDatabase({ unique: 'storage' })`, or a key's own `{ fields, check: 'storage'
+  }` in an entity's `unique` (`'catalog'`, the default, the catalog's map alone): the engine keeps a reservation per
+  value a live record holds — the value and the smallest sid among its holders — written by the landing in the same
+  write set as the records (atomic where the engine has transactions), the values a deferred row moved before it landed
+  included. Two records of one value (peers that wrote apart) leave it to the smaller sid, the next one by sid once it
+  lets go. A key that comes to be checked by the storage is backfilled from the catalog at the open or at
+  `addCollections()` (every other holder told as `conflict`, `op: null`), one that no longer is has its reservations
+  dropped, against the marker `uniques/keys.json`. The engine contract: `capabilities.uniques`, the write set's
+  `uniques` (`drop`, `remove`, `put`), the store `db.uniques` (`get`, `list`) — memory, files (the `uniques` namespace),
+  SQLite, IndexedDB and MongoDB (a `uniques` collection, fenced) keep them, an engine across a port carries them,
+  `atRest()` keeps none (a value would be in the clear: a key checked by the storage is an `ArgumentError` over it),
+  `copyEngine()` leaves them for the target to make. With one writer a local write is refused by the catalog as before;
+  the reservations are what holds the constraint among several writers. Budgets raised by measure: the main entry 92.25
+  (92.210 KB, 2307 B of it), `/all` 222.85 (2945 B), `/engines` 15.8 (387 B), `/testing` 10.9 (380 B), `/memory` 6.75
+  (374 B), `/idb` 8.5 (268 B), `/schema` 9.2 (208 B), `/encryption` 16.45 (101 B), `/query` 18.7 (82 B), `/blobs` 7.05
+  (50 B), `/dump` 13.4 (45 B), `/signing` 7.4 (38 B), `/chain` 4.3 and `/pipeline` 4.05 (36 B each).
 - **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
   its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
   in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),
