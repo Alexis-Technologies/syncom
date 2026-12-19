@@ -87,8 +87,15 @@ another instance moved. Each instance hears the others' writes through the chang
 
 This needs `transactions: true` and change streams (a replica set). Every write lands at once (`defer: 0`), every
 unique key is checked by the storage (a value is claimed in the same transaction), and what one writer alone may
-do is refused: a tag (`ALX_ERR_MANY_WRITERS`) and `drop()`. Each instance builds its catalog from the records when
-it opens.
+do is refused: a tag (`ALX_ERR_MANY_WRITERS`), `drop()` and a [connector](./connectors). Each instance builds its
+catalog from the records when it opens.
+
+Every instance can host other nodes when they share a log, `mongoSharedLog()` given as `sync.sharedLog`: each one
+appends what it accepts, serves every feed from the log, and reads the others' entries without applying them, since
+they are in the records already. A client resumes on any instance from the same position. What writes for the
+database as a whole runs on one instance, the holder of the named lock `maintenance`: give `db.maintenance` as
+the `leader` of a [tombstone cleanup](./cleanup) or a [pipeline](./pipeline), as you would a shared database's
+leader. Without it either one is refused.
 
 ## Where attachments go
 

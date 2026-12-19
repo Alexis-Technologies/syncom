@@ -8,9 +8,13 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createDatabase } = require('../src/all/all.js');
-const { mongoEngine } = require('../src/mongodb/mongodb.js');
+const { createDatabase, memoryEngine } = require('../src/all/all.js');
+const { mongoEngine, mongoSharedLog } = require('../src/mongodb/mongodb.js');
+const { MemoryLink } = require('./utils/memory-link.js');
 const { versions } = require('../src/versions/versions.js');
+const { cleanup } = require('../src/cleanup/cleanup.js');
+const { createPipeline } = require('../src/pipeline/pipeline.js');
+const { replicate } = require('../src/connector/connector.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { waitUntil } = require('./utils/mesh.js');
 const { serviceSkip } = require('./utils/services.js');
@@ -33,6 +37,83 @@ const cluster = (t, { path = `many-${process.pid}-${++n}`, ...given } = {}) => {
 };
 
 const runManyWriterTests = () => {
+  it('should run what writes for the whole database on one instance: the maintenance lock, handed on at a close', async (t) => {
+    const { open } = cluster(t, { lock: { poll: 20 } });
+    const a = await open();
+    const b = await open();
+    const made = [];
+    a.maintenance.live((db) => void made.push(['a', a.maintenance.isLeader(), db === a]));
+    b.maintenance.live((db) => void made.push(['b', b.maintenance.isLeader(), db === b]));
+    await waitUntil(() => a.maintenance.isLeader() !== b.maintenance.isLeader());
+    const [holder, other] = a.maintenance.isLeader() ? [a, b] : [b, a];
+    assert.ok(
+      made.every((one) => one[2]),
+      'made over its own database',
+    );
+    // The sweeps, the pipelines and the connectors of several writers are one instance's.
+    assert.throws(() => cleanup(other), { name: 'ArgumentError', message: /leader: db\.maintenance/ });
+    assert.throws(() => createPipeline(other, { name: 'p', source: 'Task', handler: () => {} }), {
+      name: 'ArgumentError',
+      message: /leader: db\.maintenance/,
+    });
+    assert.throws(() => replicate(other, { collection: 'Task', pull: { handler: async () => ({ documents: [] }) } }), {
+      code: 'ALX_ERR_MANY_WRITERS',
+    });
+    const sweeper = cleanup(other, { leader: other.maintenance });
+    assert.strictEqual((await sweeper.run()).folded ?? 0, 0, 'the other instance sweeps nothing');
+    await holder.close();
+    await waitUntil(() => other.maintenance.isLeader(), { timeout: 3000 });
+  });
+
+  it('should host from every instance over the shared log: a client reads what both wrote, and resumes on the other', async (t) => {
+    const client = clientOf();
+    const engine = mongoEngine({ client, name: 'syncom_many', transactions: true, changes: true });
+    const path = `hosted-${process.pid}-${++n}`;
+    const sharedLog = () => mongoSharedLog({ client, name: 'syncom_many', collection: `log_${path}`, poll: 20 });
+    const open = async () => {
+      const db = await createDatabase({
+        engine,
+        path,
+        logger: false,
+        writers: 'many',
+        sync: { sharedLog: sharedLog() },
+      });
+      t.after(() => db.close().catch(() => {}));
+      return db;
+    };
+    const a = await open();
+    const b = await open();
+    const units = new Map([
+      ['A', a.sync.unit({ access: 'public' })],
+      ['B', b.sync.unit({ access: 'public' })],
+    ]);
+    let target = 'A';
+    const connect = () => new MemoryLink(units.get(target));
+    const reader = await createDatabase({
+      path: `reader-${++n}`,
+      engine: memoryEngine(),
+      logger: false,
+      defer: 0,
+      sync: { connect, autoStart: false },
+    });
+    t.after(() => reader.close().catch(() => {}));
+    const fromA = await a.insert({ by: 'a' });
+    await reader.sync.addNode({ url: 'mem://hub' });
+    await reader.sync.start();
+    await waitUntil(async () => (await reader.get(fromA)) !== null);
+    // B writes: A hosts it from the topic, B's own relay put it there.
+    const fromB = await b.insert({ by: 'b' });
+    await waitUntil(async () => (await reader.get(fromB)) !== null);
+    // The reader moves to B — one topic, one position for both — and B's next write reaches it.
+    await reader.sync.stop();
+    target = 'B';
+    await reader.sync.start();
+    const again = await b.insert({ by: 'b again' });
+    const late = await a.insert({ by: 'a again' });
+    await waitUntil(async () => (await reader.get(again)) !== null && (await reader.get(late)) !== null);
+    assert.deepStrictEqual((await reader.get(again)).by, 'b again');
+  });
+
   it('should give each instance a slot of its own: its own node over the records they share', async (t) => {
     const { open } = cluster(t);
     const a = await open();

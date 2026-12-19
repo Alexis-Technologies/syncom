@@ -1247,6 +1247,10 @@ storage.document<Post>('id').then((record) => {
   expectType<number | undefined>((await db.records.get('a'))?.rev);
   expectType<'one' | 'many'>((await syncom.createDatabase({ writers: 'many' })).stats().writers.mode);
   expectError(syncom.createDatabase({ writers: 'some' }));
+  // Where what writes for the whole database runs.
+  const many = await syncom.createDatabase({ writers: 'many' });
+  expectType<boolean>(many.maintenance.isLeader());
+  expectType<() => void>(many.maintenance.live((db) => expectType<syncom.Database>(db)));
   // The unique keys' reservations: a write set's member, a store where the engine keeps them.
   expectType<boolean>(engine.capabilities.uniques);
   expectAssignable<syncom.EngineWriteSet>({

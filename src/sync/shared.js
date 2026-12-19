@@ -289,6 +289,9 @@ class SharedHub {
   // A writing hub's vector as its reads reflect it: every op offered (announced, so landed), none merely reserved —
   // what a hello and a snapshot's first page answer, so a client takes as seen nothing a page could lack.
   #relayed;
+  // Several writers (`writers: 'many'`): what another instance appended it landed in the records they share — the
+  // topic is shadowed, never applied; this hub relays its own and answers the two vectors joined.
+  #isMany = false;
   #stats = { relayed: 0, appendFailures: 0, entries: 0, applied: 0, forwarded: 0, malformed: 0, holes: 0, dropped: 0 };
 
   constructor(
@@ -309,6 +312,7 @@ class SharedHub {
     this.#pageSize = pageSize;
     // Nothing is in flight at the open: what the log holds is what the records show.
     this.#relayed = { ...storage.vector };
+    this.#isMany = storage.stats?.().writers?.mode === 'many';
   }
 
   get topic() {
@@ -356,7 +360,8 @@ class SharedHub {
       this.#recover();
     }
     this.#loops = [this.#consume('topic', this.#topic)];
-    if (!readOnly && this.#inbox !== false) this.#loops.push(this.#consume('inbox', this.#inbox));
+    // Several writers take a push themselves: no follower forwards one, no inbox is read.
+    if (!readOnly && !this.#isMany && this.#inbox !== false) this.#loops.push(this.#consume('inbox', this.#inbox));
   }
 
   stop() {
@@ -706,7 +711,7 @@ class SharedHub {
           if (typeof this.#manager.adoptRevocation === 'function') {
             this.#manager.adoptRevocation(parsed.revoke.node, parsed.revoke.scopes);
           }
-        } else if (this.#storage.readOnly) {
+        } else if (this.#storage.readOnly || this.#isMany) {
           if (name === 'inbox') return false;
           await this.#shadowAdvance(parsed.ops, parsed.node);
         } else if (parsed.landed !== undefined) {
@@ -980,6 +985,12 @@ class SharedHub {
    * a writing hub's as its reads reflect it — every op announced, none merely reserved in the log.
    */
   vector() {
+    if (this.#isMany && !this.#storage.readOnly) {
+      // What this hub relayed and what the others did, which it shadowed: the records hold both.
+      const joined = { ...this.#relayed };
+      if (this.#shadow !== null) vectorMerge(joined, this.#shadow);
+      return joined;
+    }
     if (!this.#storage.readOnly) return this.#relayed;
     return this.#shadow ?? (this.#shadow = { ...this.#storage.vector });
   }

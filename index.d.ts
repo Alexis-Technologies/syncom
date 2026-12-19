@@ -3156,6 +3156,12 @@ export interface Database {
   /** The named locks of this database over its medium — the `locks` plugin's (`ALX_ERR_PLUGIN_MISSING` without it). */
   readonly locks: Locks;
   /**
+   * Where what writes for the database as a whole runs (`cleanup(db, { leader: db.maintenance })`, a pipeline's
+   * `leader`): this instance with one writer; with several (`writers: 'many'`), the holder of the named lock
+   * `maintenance`, asked for in the background from the first live thing on.
+   */
+  readonly maintenance: Maintenance;
+  /**
    * Defines collections after the open — each as an entity of `createDatabase({ schema })`
    * would be, in force from here over the records of its type; nothing is persisted
    * (add them after every open; the schema's hash in hello does not move). A name
@@ -3813,6 +3819,15 @@ export interface LocalStore {
   observe(key: string, listener: (value: unknown) => void): () => void;
   /** The same store under a prefix: keys `<prefix>.<key>`. */
   scoped(prefix: string): LocalStore;
+}
+
+/** `db.maintenance`: the shape of a shared database's leader. */
+export interface Maintenance {
+  readonly db: Database;
+  /** Whether what writes for the whole database is this instance's now. */
+  isLeader(): boolean;
+  /** `make(db)` now and again at every change of the lock; answers what stops it for good. */
+  live(make: (db: Database) => (() => void) | void | Promise<(() => void) | void>): () => void;
 }
 
 /** A named lock as `fn` holds it (`db.locks.request`). */

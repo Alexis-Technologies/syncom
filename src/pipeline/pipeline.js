@@ -77,6 +77,10 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     throw new ArgumentError('createPipeline(): leader is what openShared() answers (live, isLeader)');
   }
   if (leader !== null && leader.db !== db) throw new ArgumentError('createPipeline(): db is leader.db, its instance');
+  // Several writers run a pipeline on one instance: the holder of the maintenance lock.
+  if (leader === null && db.stats?.().writers?.mode === 'many') {
+    throw new ArgumentError("createPipeline(): writers: 'many' runs it on one instance — { leader: db.maintenance }");
+  }
   // Without `leader` the database given, bound once; with it the leading instance, bound at every change of it.
   const own = leader === null ? bind(db) : null;
   const queue = [];

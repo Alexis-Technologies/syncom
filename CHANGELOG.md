@@ -309,6 +309,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   measure: the main entry 95.65 (95.604 KB, 3476 B of it — the named lock a slot is held by joins the core), `/all`
   225.35 (2579 B), `/versions` 45.95 (513 B), `/engines` 15.85 (85 B), `/encryption` 16.5 (58 B), `/testing` 11 (57 B),
   `/idb` 8.55 (53 B), `/memory` 6.8 (52 B), `/dump` 13.45 (47 B).
+- **Several writers host, and keep their maintenance on one instance.** With `sync.sharedLog` (`mongoSharedLog()`) every
+  instance of `writers: 'many'` hosts: it relays what it accepts to the topic, serves every feed from it, and shadows
+  the others' entries (they are in the records already) — its hello answers its relayed vector joined with the shadow,
+  no inbox is read — so a client resumes on any instance. `db.maintenance` (`{ db, isLeader(), live(make) }`, a shared
+  leader's shape) says where what writes for the whole database runs: the writer with one, the holder of the named lock
+  `maintenance` with several (src/maintenance.js); `cleanup()` and `createPipeline()` take it as their `leader` and are
+  a `TypeError` without one under several writers, `replicate()` is `ALX_ERR_MANY_WRITERS`.
+  tests/many-writers.mongodb.test.js: three processes over one replica set. Budgets raised by measure: the main entry
+  96.15 (96.104 KB, 511 B of it), `/all` 225.95 (608 B), `/connector` 11.35 (88 B), `/sync` 51.3 (75 B), `/pipeline` 4.1
+  (65 B).
 - **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
   its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
   in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),

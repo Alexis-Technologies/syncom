@@ -164,6 +164,9 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   one else's to read, and a second writer over the same inbox reads what it missed from the topic. The loops begin a turn after `start()` (setImmediate), so a listener
   attached right after the open hears the first read's failure. A read's 410/400 means the position is not the
   log's — the codes wrpc's brokers and `mongoSharedLog` answer; a log of another shape must answer them too.
+  Under several writers (`writers: 'many'`, `#isMany`) every hub writes, and what another instance appended is in
+  the records they share: the topic is SHADOWED as a read-only hub's is, never applied, no inbox is read, and
+  `vector()` answers this hub's relayed vector joined with the shadow.
 - **A rule never withholds an op; it scrubs it.** `beforeSend` on the dialer (`#outgoing`, a copy of the op) and
   `authorizeWrite` on the host (`refused` in src/apply.js, before `beforeApply`; the manager's rule —
   `sync.authorizeWrite` — is every unit's unless it names its own, and the writer's over the inbox) both end in

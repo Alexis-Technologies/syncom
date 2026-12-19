@@ -50,7 +50,7 @@
 const { SOURCE, DB, LISTEN } = require('../symbols.js');
 const { kvNamespace } = require('../engine.js');
 const { isPlainObject, isRecordSid } = require('../shape.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { Emitter } = require('../emitter.js');
 const { canonical, isSame } = require('./same.js');
@@ -160,6 +160,13 @@ const checkHandlers = (name, side, value, methods) => {
 
 const replicate = (db, options = {}) => {
   if (!isDatabase(db)) throw new ArgumentError('replicate() takes a database');
+  // Several writers: every instance would pull and push the one checkpoint — a connector is one instance's.
+  if (db.stats?.().writers?.mode === 'many') {
+    throw new DataError("replicate() is one writer's: writers: 'many' refuses it", {
+      code: 'ALX_ERR_MANY_WRITERS',
+      details: { feature: 'connector' },
+    });
+  }
   if (!isPlainObject(options)) throw new ArgumentError('replicate() takes options');
   const { autoStart = true, ...rest } = options;
   if (typeof autoStart !== 'boolean') throw new ArgumentError('replicate(): autoStart must be a boolean');

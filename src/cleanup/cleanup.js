@@ -92,6 +92,12 @@ const cleanup = (
     throw new ArgumentError('cleanup(): leader is what openShared() answers (live, isLeader)');
   }
   if (leader !== null && leader.db !== db) throw new ArgumentError('cleanup(): db is leader.db, its instance');
+  // Several writers sweep on one instance: the holder of the maintenance lock.
+  if (leader === null && db.stats?.().writers?.mode === 'many') {
+    throw new ArgumentError(
+      "cleanup(): writers: 'many' sweeps on one instance — cleanup(db, { leader: db.maintenance })",
+    );
+  }
   const stats = { runs: 0, folded: 0, dropped: 0, skipped: 0 };
   // What stops the timer: its own, or — with `leader` — the handle's live subscription.
   let stopping = null;

@@ -38,6 +38,8 @@ const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock } = require('./lock.js');
 const { slotView, acquireSlot } = require('./slot.js');
+const { acquireNamed } = require('./named-lock.js');
+const { Maintenance } = require('./maintenance.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
 const { DISABLED, isWriter, writerOf, traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
@@ -200,6 +202,9 @@ class Database extends Emitter {
   // Several writers (`writers: 'many'`): this instance's slot — its name, and the handle of the engine its lock is
   // held through (the database's own, apart from the slot's) — and how many times a write is tried again.
   #isMany = false;
+  // What writes for the database as a whole runs where this says (`db.maintenance`): this instance with one writer,
+  // the holder of the named lock `maintenance` with several.
+  #maintenance = null;
   // The write sets staged for the groups on their way, by first seq (`#stageLanding`).
   #staging = new Map();
   #slot = null;
@@ -691,6 +696,22 @@ class Database extends Emitter {
     return this;
   }
 
+  // Several writers: the named lock `maintenance`, waited for as long as it takes (the close cuts it short).
+  #askMaintenance(onLost, signal) {
+    const lock = this.#lockOptions ?? {};
+    return acquireNamed({
+      db: this.#slotHandle,
+      path: this.#path,
+      name: 'maintenance',
+      mode: 'wait',
+      staleAfter: lock.staleAfter,
+      poll: lock.poll,
+      timeout: Infinity,
+      signal,
+      onLost,
+    });
+  }
+
   // Several writers: a slot held first (its lock through a handle of the database's own), the slot's handle opened —
   // its log, its node's kv — and the others heard through the change stream from before anything is loaded, as a
   // follower hears its writer. No lock of the database: every instance writes, each through its slot.
@@ -889,6 +910,11 @@ class Database extends Emitter {
       if (hooks.sync) this.#sync = hooks.sync;
     }
     this.#initCollections();
+    this.#maintenance = new Maintenance(
+      this,
+      this.#isMany ? (onLost, signal) => this.#askMaintenance(onLost, signal) : null,
+      this.#logger,
+    );
     // A follower's collections are up: what the change stream brought while
     // the open ran is read now, in order, and what comes next as it comes.
     if (this.#unhear !== null) {
@@ -1507,6 +1533,15 @@ class Database extends Emitter {
   get attachments() {
     if (this.#attachments === null) throw missing('db.attachments', 'attachments');
     return this.#attachments;
+  }
+
+  /**
+   * Where what writes for the database as a whole runs — `cleanup(db, { leader: db.maintenance })`, a pipeline, a
+   * connector: this instance with one writer; with several, the holder of the named lock `maintenance` (`db`,
+   * `isLeader()`, `live(make)`, the shape of a shared database's leader).
+   */
+  get maintenance() {
+    return this.#maintenance;
   }
 
   /** The named locks of this database over its medium (`request`, `query`) — the `locks` plugin's. */
@@ -3590,6 +3625,7 @@ class Database extends Emitter {
     };
     if (this.#sync !== null) await step(() => this.#sync.close());
     if (this.#locks !== null) await step(() => this.#locks.close());
+    if (this.#maintenance !== null) await step(() => this.#maintenance.close());
     const seal = async () => {
       // What is in flight lands first.
       await this.#drained();

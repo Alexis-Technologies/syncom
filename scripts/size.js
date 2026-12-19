@@ -285,7 +285,10 @@ const ENTRIES = [
   // 95.65 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
   // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (95.604 KB measured, 3476 B of it).
   // 95.65, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 95.65 },
+  // 96.15 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+  // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (96.104 KB measured, 511 B of it). 96.15, raised
+  // by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 96.15 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -913,7 +916,10 @@ const ENTRIES = [
   // 225.35 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
   // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (225.333 KB measured, 2579 B of it).
   // 225.35, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 225.35 },
+  // 225.95 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+  // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (225.927 KB measured, 608 B of it). 225.95,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 225.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1331,7 +1337,10 @@ const ENTRIES = [
   // 51.2 with named locks (src/named-lock.js and the keyed lease of src/lock.js, the `locks` namespace let through the
   // gated views, an engine's `mutex` carried and waited for across a port; 2026-12-19) (51.195 KB measured, 54 B of
   // it). 51.2, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.2 },
+  // 51.3 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+  // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (51.269 KB measured, 75 B of it). 51.3, raised
+  // by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.3 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1614,7 +1623,10 @@ const ENTRIES = [
     // 11.25 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
     // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (11.202 KB measured, 3 B of
     // it). 11.25, raised by measure.
-    budget: 11.25,
+    // 11.35 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+    // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (11.336 KB measured, 88 B of it). 11.35,
+    // raised by measure.
+    budget: 11.35,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -1826,7 +1838,10 @@ const ENTRIES = [
     // 4.05 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
     // set, the engines' `uniques` stores, the backfill; 2026-12-19) (4.007 KB measured, 36 B of it). 4.05, raised by
     // measure.
-    budget: 4.05,
+    // 4.1 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
+    // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (4.079 KB measured, 65 B of it). 4.1, raised
+    // by measure.
+    budget: 4.1,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.
