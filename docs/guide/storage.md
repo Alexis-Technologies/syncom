@@ -64,7 +64,8 @@ the stores, the write set, the capabilities and the fsi.
 | Runs in | Node.js | Browsers | Anywhere | Browsers | Node.js | Node.js |
 | A write lands whole | No: in crash order | No: in crash order | Yes | Yes | Yes | With `transactions: true` |
 | Read-only followers | No | No | Yes | Yes | No | Yes |
-| Hears another instance's writes | No | No | Yes | Yes | No | Yes |
+| Hears another instance's writes | No | No | Yes | Yes | Under `writers: 'many'` | Yes |
+| Several writers (`writers: 'many'`) | No | No | No | With a `channel` | One file, one host | With `transactions: true` |
 | `durable: true` | fsync per file | No effect | No effect | No effect | `synchronous = FULL` | No effect |
 | `quota()` answers | Free disk space | The Storage API | Bytes held | The Storage API | File size, free space | Nothing |
 

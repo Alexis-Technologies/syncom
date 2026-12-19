@@ -65,8 +65,8 @@ What the shipped engines declare:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` | true | true | false |
 | `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false | true | true | false |
-| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true | false |
-| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true | true | false |
+| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true | where a `BroadcastChannel` |
+| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true | true | true |
 | `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true | true | `transactions` and `changes` |
 
 The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the capabilities of the engine they wrap,
@@ -151,7 +151,7 @@ its file as a tombstone until a cleanup folds an old one into the `tombstones` n
 
 `get(sid)` → the stored record (`{ data, meta, encrypted, timestamp, block, gen?, type? }`, `type` the
 collection of a tombstone whose data is empty) with its `_id` beside — and its `rev` where the engine counts a
-record's writes (MongoDB; see [Many writers](#many-writers)) — or `null`; a record the medium holds that is no
+record's writes (MongoDB, SQLite, IndexedDB; see [Many writers](#many-writers)) — or `null`; a record the medium holds that is no
 record rejects with `ALX_ERR_INTEGRITY` (`reason: 'unreadable'`, the parse error as `cause`). `raw(sid)` → its text as
 it was handed in (a native engine stringifies on demand), no `_id` or `rev` in it. `has(sid)`. `getMany(sids)` → a
 `Map` of the sids found, in the order asked, each with its `_id` (and `rev`). `sids({ after, limit })` → every sid the medium holds,
@@ -285,7 +285,9 @@ writes what changed (`changed`: the sids put since the last save, `null` for a r
 store holds none of this catalog's rows and `all()` is every row).
 
 `changes.subscribe(listener)` → the unsubscribe. The listener hears `{ p, records: sids }` per write set of
-another instance (IndexedDB also `{ p, log: [first, last] }` per log group), never this instance's own, and
+another instance (IndexedDB also `{ p, log: [first, last] }` per log group, and tells two handles of one engine
+apart; SQLite one message per poll, the sids of every set landed since, on a slot's handle alone), never this
+instance's own, and
 `{ error }` once when the stream ends; the subscription is then over. A follower subscribes before it loads,
 subscribes again after an end and reads every record again (`ALX_ERR_FOLLOW_LOST`).
 
@@ -360,8 +362,8 @@ order and makes every put an upsert, so a set that failed midway is landed again
 
 ## Many writers
 
-Where `capabilities.concurrent` (MongoDB under `transactions` with change streams), several instances write one
-database at once (`createDatabase({ writers: 'many' })`), each through a slot of its own:
+Where `capabilities.concurrent` (MongoDB under `transactions` with change streams; SQLite over one file; IndexedDB with a channel), several
+instances write one database at once (`createDatabase({ writers: 'many' })`), each through a slot of its own:
 
 - **`engine.open(path, { slot })`.** The slot is a text of a record sid's class (an `ArgumentError` otherwise). The
   handle's `log` store is the slot's own — its entries, its index and its segments, apart from every other slot's
@@ -382,8 +384,8 @@ database at once (`createDatabase({ writers: 'many' })`), each through a slot of
   the two whole or neither. It answers the set's `{ assigned, revs }` where it answered `true`; a conflict, as any
   failure, reaches `onFail(error)` — the group failed — and it answers `false`.
 - **A set answers the revs it made.** `{ assigned, revs }`: `revs` a `Map` of sid → the rev each record the set
-  wrote (not removed) holds now, for a set where any row is based on a rev; empty for one where none is (no rev is
-  read for nobody's comparison).
+  wrote (not removed) holds now — MongoDB's for a set where any row is based on a rev, empty for one where none is
+  (no rev is read for nobody's comparison); SQLite's for every set, its statements answering the rev they wrote.
 
 A rev, a claim or `with` needs the engine's transactions: without them each is an `ArgumentError`.
 
@@ -479,12 +481,13 @@ survives the process.
 | `name` | `'syncom'` | The IndexedDB database every path of the engine lives in |
 | `indexedDB`, `IDBKeyRange` | the globals | The factory and the key-range constructor (a `TypeError` when absent) |
 | `durability` | `'default'` | The transactions' durability hint: `'default'`, `'relaxed'` or `'strict'` |
-| `channel` | `globalThis.BroadcastChannel` | The constructor another instance's writes are heard through; `null` for none (`changeStream` false) |
+| `channel` | `globalThis.BroadcastChannel` | The constructor another instance's writes are heard through; `null` for none (`changeStream` and `concurrent` false) |
 
 Nine object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
-`records` `[p, sid]` (the structured clone of the object handed in, `id` its `_id` beside it; a text that is no
-record kept as `{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, sid, name]`, `copies` `[p, tag, sid]`, `log`
-`[p, seq]` (the entry and its group's first seq), `meta` `[p, key]` (the log's index and segments, the catalog's
+`records` `[p, sid]` (the structured clone of the object handed in, `id` its `_id` and `rev` its count of writes
+beside it; a text that is no record kept as `{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, sid, name]`,
+`copies` `[p, tag, sid]`, `log` `[p, s, seq]` (the entry of a slot's log and its group's first seq), `meta` `[p, key]`
+(the log's index and segments, the catalog's
 rows, `ids` the last `_id` handed out, read and moved in the transaction of the set that makes a record), `blobs`
 `[p, digest]` (a blob's head: the id of its parts, its size, how many parts), `blobParts` `[p, id, n]` (its
 bytes, a mebibyte a row) and `uniques` `[p, entity, key, value]` (a [reservation](#uniques): its sid). A database
@@ -493,13 +496,29 @@ a part at a time, each part a transaction of its own. Every key begins with the 
 range delete per store, in one transaction. A write set is one readwrite transaction over the stores it
 touches, every request queued before the first `await` and aborted whole when one throws; a log group is one
 transaction over `log`. Another instance hears every write set through a `BroadcastChannel` named
-`syncom:<name>`, its own writes left out by a token. `estimate()` is the Storage API's for the origin.
+`syncom:<name>`, its own writes left out by a token of its handle (two databases over one engine in one tab hear
+each other). `estimate()` is the Storage API's for the origin.
 `engine.close()` closes the connection (the next call opens it again), `engine.destroy()` deletes the
 IndexedDB database with every path in it. The database is reopened after another tab deletes it.
 
+With a channel the engine is `concurrent` ([Many writers](#many-writers)): the channel is how an instance hears
+what the others wrote, so without one (`channel: null`, or a platform without `BroadcastChannel`) several writers
+are refused. A slot's log rows are keyed `[p, s, seq]`, `s` the slot (`''` without one), and its index and segments
+are the `meta` keys `index:<slot>` and `segments:<slot>` (`index` and `segments` without one). A record's row
+carries `rev`, counted from the row the set reads in its own transaction: a slot's handle reads every row it writes,
+so its count is one up at every write. A handle without a slot (one writer) reads only what it read before (a row
+that names no `_id`, a row based on a rev) and puts a rewrite that names its `_id` uncounted, read back as rev 1:
+nobody compares against one writer, and its writes keep costing no read. A set based on revs reads them and the
+holders of its claims in one round before any write, so a conflict writes nothing and names everything that moved;
+IndexedDB runs two readwrite transactions over one store one at a time, across connections and tabs, which makes the
+read and the write one step. `append(…, { with })` lands the set and the group in one readwrite transaction. A
+message over the channel is not durable: an instance that misses one keeps the record as it last read it until it
+reads it again — a write of it that meets the conflict always does — so a read may be stale, and no write is lost.
+Slots are [named locks](#named-locks): Web Locks in a browser.
+
 ### SQLite engine
 
-`sqliteEngine({ file, database, driver, durable })` from `@alexify/syncom/sqlite`.
+`sqliteEngine({ file, database, driver, durable, poll })` from `@alexify/syncom/sqlite`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -507,6 +526,7 @@ IndexedDB database with every path in it. The database is reopened after another
 | `driver` | `node:sqlite` | `{ open(file) }` answering a database with `exec(sql)` and `prepare(sql)` → `{ run, get, all }`, and an optional `close()`; every answer may be a promise |
 | `database` | none | An open connection the caller owns: used as it is, never closed, no pragma set on it but `durable` |
 | `durable` | `false` | `PRAGMA synchronous = FULL` from the start |
+| `poll` | `50` | [Many writers](#many-writers): how often, in ms, a slot's handle asks whether another connection wrote the file |
 
 Node only. `node:sqlite` is required inside the factory, and only when neither `driver` nor `database` is
 given; Node prints an `ExperimentalWarning` at that require (`node --no-warnings=ExperimentalWarning` quiets
@@ -516,24 +536,44 @@ driver of a few lines over it ([Expo](../guide/storage-expo)). `node:fs/promises
 required inside `estimate()` and `destroy()`, so a bundler that resolves every `require` ahead of time must
 leave them out.
 
-Ten tables, every key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, sid)` (the
-record's JSON; unique, the rowid `id` its `_id`, `AUTOINCREMENT` so that none is handed out twice, and a record
-written by an `UPDATE` where it is there, an `INSERT` where it is not — never `INSERT OR REPLACE`, which would give
-it another), `pieces (p, sid, name)`, `copies (p, tag, sid)`, `log (p, seq)` (the entry and its group's
-first seq), `meta (p, key)` (the log's index and segments, the catalog's indexes and stamp), `catalog (p, sid)`
+Eleven tables, every key starting with the database's path `p`: `kv (p, ns, key)`, `records (p, sid)` (the
+record's JSON and `rev`, its count of writes; unique, the rowid `id` its `_id`, `AUTOINCREMENT` so that none is
+handed out twice, and a record written by an `UPDATE` where it is there, an `INSERT` where it is not — never
+`INSERT OR REPLACE`, which would give it another), `pieces (p, sid, name)`, `copies (p, tag, sid)`, `log (p, s,
+seq)` (the entry of slot `s`, `''` without one, and its group's first seq), `meta (p, key)` (the log's index and
+segments, `index:<slot>` and `segments:<slot>` with a slot, the catalog's indexes and stamp), `catalog (p, sid)`
 (a row per record), `blobs (p, digest)` (a blob's head: the id of its parts, its size, how many parts) and
 `blob_parts (p, id, n)` (its bytes, a mebibyte a row; with rowids, as `records`) and `uniques (p, entity, key,
-value)` (a [reservation](#uniques): its sid; a key's listing one statement in BINARY order). The blobs store has the
+value)` (a [reservation](#uniques): its sid; a key's listing one statement in BINARY order) and `changes (p, n)` (a
+slot's write set, for the other instances to hear). The blobs store has the
 [stream members](#the-stream-members): a blob passes the engine a part at a time, a statement each. A write set and a log group are one `BEGIN IMMEDIATE`
 transaction each, rolled back whole when a statement or the `COMMIT` fails. Every statement of every database
 of the engine goes through one lane on one connection: a database that must not wait on the others gets an
-engine of its own. A connection the engine opens gets `journal_mode = WAL` for a file, `synchronous = NORMAL`
-(`FULL` once a database opens `durable` or the engine was made `durable`) and `busy_timeout = 5000`.
+engine of its own. Two engines of one process over one file (named the same) share the file's lane, each on its
+own connection, so a transaction of one never waits on the other's on the same thread. A connection the engine
+opens gets `busy_timeout = 5000`, then `journal_mode = WAL` for a file and `synchronous = NORMAL` (`FULL` once a
+database opens `durable` or the engine was made `durable`).
 `remove(path)` deletes the path's rows in every table in one transaction. `estimate()` is `page_count ×
 page_size` (the whole file) and the free space of the file's volume (none for `:memory:` or a connection
 given). `engine.close()` closes a connection the engine opened (the next call opens the file again; a
 `:memory:` database starts over); `engine.destroy()` closes, then deletes the file with its `-wal`, `-shm` and
 `-journal`.
+
+The engine is `concurrent` ([Many writers](#many-writers)): the instances of a database are the handles of this
+engine and of every other connection to the file — another engine, another process on the host (WAL) — and, for
+`:memory:`, this engine's handles alone. A slot's log rows are keyed `(p, s, seq)` and its index and segments are the
+`meta` keys `index:<slot>` and `segments:<slot>`. A record's `rev` is 1 at its `INSERT` and one up at every
+`UPDATE`, each statement answering it, so a set answers `revs` for every record it wrote. A set based on revs reads
+them and the holders of its claims as the first statements of its `BEGIN IMMEDIATE` transaction, which holds the
+file's one write lock until its `COMMIT`: a conflict writes nothing and names everything that moved, and
+`append(…, { with })` lands the set ahead of the group's rows in one transaction. A slot's handle notes every set that
+writes or removes a record as a row of `changes` in the set's transaction (its writer's token, the sids; `n` one up
+from the path's last), and its `db.changes` reads the rows past its cursor every `poll` ms where
+`PRAGMA data_version` moved (another connection committed), or at once after a set of this engine's own; another
+token's rows are heard as one `{ p, records }`. A row missing past the cursor — trimmed: a handle keeps a minute of
+rows, the path's last always — ends the subscription with `ALX_ERR_FOLLOW_LOST` (`reason: 'trimmed'`), and the
+instance reads every record again. A handle without a slot notes nothing and has no `changes`: one writer pays no
+row. `engine.close()` ends every subscription.
 
 ### MongoDB engine
 

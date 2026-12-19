@@ -85,9 +85,9 @@ database or a database holds many records, OPFS otherwise. [Browser storage comp
 
 In a Node.js app or a command-line tool, start with the files engine: it needs nothing, its files are readable,
 and a crash loses nothing that was logged. Move to SQLite when write throughput matters or you want the database
-in one file, at the price of a slightly slower open. A server with several instances over one database, or
-read-only followers, wants [MongoDB](./storage-mongodb), which these rows do not measure. Tests, server-side
-rendering and caches that can be rebuilt want memory.
+in one file, at the price of a slightly slower open; it also takes several writers on one host. Several instances
+on several machines over one database, or read-only followers, want [MongoDB](./storage-mongodb), which these rows
+do not measure. Tests, server-side rendering and caches that can be rebuilt want memory.
 
 ## Measure your own workload
 

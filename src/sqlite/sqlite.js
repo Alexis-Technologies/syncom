@@ -14,40 +14,78 @@
 // their statements on the one connection. A record's `_id` is its row's rowid
 // (`id`, AUTOINCREMENT: never one handed out before, whatever was deleted),
 // kept by every write of the record after its first: an UPDATE moves no rowid,
-// where INSERT OR REPLACE deletes the row and makes another. Requires
-// engine.js, local-id.js, blobs/chunked.js and errors.js only — node:sqlite is required
+// where INSERT OR REPLACE deletes the row and makes another. Several
+// instances write one database at once (`capabilities.concurrent`): the
+// handles of this engine and of every other connection to the file — another
+// engine, another process — each through a slot (`open(path, { slot })`: the
+// log its own, every other store the path's). A record counts its writes
+// (`rev`), a set lands only where every rev it was based on and every value it
+// claims still is — checked inside its `BEGIN IMMEDIATE`, the file's one
+// writer at a time, before any statement (ALX_ERR_WRITE_CONFLICT otherwise) —
+// a log group carries the rest of its landing (`append(…, { with })`) in its
+// transaction, and a slot's set is noted in `changes`, which the other
+// handles read where `PRAGMA data_version` moved (`db.changes`). Requires
+// engine.js, local-id.js, blobs/chunked.js, errors.js, shape.js and random.js only — node:sqlite is required
 // inside the factory, when no driver is given.
 //
 //   table    primary key        holds
 //   kv       (p, ns, key)       value — the small named texts (node.json, schema.json, the keys, the lock…)
-//   records  id, (p, sid)       text — the record's JSON as the engine was handed it (an object stringified once);
-//                               id the rowid, the record's `_id`, and (p, sid) unique
+//   records  id, (p, sid)       text, rev — the record's JSON as the engine was handed it (an object stringified once),
+//                               its count of writes; id the rowid, the record's `_id`, and (p, sid) unique
 //   pieces   (p, sid, name)     text — the runs of a large block, by the name the record's meta holds
 //   copies   (p, tag, sid)      text — a tag's copies of records
-//   log      (p, seq)           first, entry — an entry of the op log (JSON) and the first seq of its group
-//   meta     (p, key)           value — the log's index and sealed segments, the catalog's indexes and stamp
+//   log      (p, s, seq)        first, entry — an entry of the op log (JSON) of the slot `s` ('' without one) and the
+//                               first seq of its group
+//   meta     (p, key)           value — the log's index and sealed segments (`index:<slot>`, `segments:<slot>` with a
+//                               slot), the catalog's indexes and stamp
 //   catalog  (p, sid)           row — the catalog's row of a record (JSON), a row at a time
 //   blobs    (p, digest)        id, size, count — a blob's head: the id of its parts, its bytes, how many parts
 //   blob_parts (p, id, n)       bytes — a part of a blob, a megabyte but the last (a table with rowids)
 //   uniques  (p, entity, key, value)  sid — a unique key's reservation: the record that holds the value
+//   changes  (p, n)             w, sids, at — a slot's write set: the writer's token, the sids it wrote or removed,
+//                               when; `n` one up from the path's last, so a row missing past a reader is a trim
 
 const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
-const { isCountedId } = require('../local-id.js');
+const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
+const { isRecordSid } = require('../shape.js');
+const { randomText } = require('../random.js');
 
 const MEMORY = ':memory:';
-const TABLES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalog', 'blobs', 'blob_parts', 'uniques'];
+const TABLES = [
+  'kv',
+  'records',
+  'pieces',
+  'copies',
+  'log',
+  'meta',
+  'catalog',
+  'blobs',
+  'blob_parts',
+  'uniques',
+  'changes',
+];
 // A blob's part: a row of `blob_parts`, and what a stream of a blob holds in hand at a time.
 const BLOB_PART = 1024 * 1024;
+// How often a reader of the others' changes asks whether another connection moved the file (`PRAGMA data_version`),
+// in ms: the most a write of another process waits to be heard. A set of this connection's is read at once.
+const POLL = 50;
+// A change row is kept a minute — a reader that did not read for as long reads every record again (the row it
+// needed trimmed: ALX_ERR_FOLLOW_LOST) — and trimmed by a handle at its first note and every 256th after.
+const CHANGES_KEEP = 60 * 1000;
+const TRIM_EVERY = 256;
+// The change rows a reader reads in one statement.
+const CHANGES_PAGE = 500;
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS kv (p TEXT NOT NULL, ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, ns, key)) WITHOUT ROWID',
   // A table with rowids: the rowid is the record's `_id` — AUTOINCREMENT, so a record removed and made again, or the
   // newest one removed, never gets back an `_id` handed out before (a plain rowid is the largest one plus one).
-  'CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, p TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, UNIQUE (p, sid))',
+  // `rev` the record's count of writes: 1 at its insert, one up at every UPDATE.
+  'CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY AUTOINCREMENT, p TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, rev INTEGER NOT NULL DEFAULT 1, UNIQUE (p, sid))',
   'CREATE TABLE IF NOT EXISTS pieces (p TEXT NOT NULL, sid TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, sid, name)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS copies (p TEXT NOT NULL, tag TEXT NOT NULL, sid TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (p, tag, sid)) WITHOUT ROWID',
-  'CREATE TABLE IF NOT EXISTS log (p TEXT NOT NULL, seq INTEGER NOT NULL, first INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (p, seq)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS log (p TEXT NOT NULL, s TEXT NOT NULL, seq INTEGER NOT NULL, first INTEGER NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (p, s, seq)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS meta (p TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, key)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS catalog (p TEXT NOT NULL, sid TEXT NOT NULL, row TEXT NOT NULL, PRIMARY KEY (p, sid)) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS blobs (p TEXT NOT NULL, digest TEXT NOT NULL, id TEXT NOT NULL, size INTEGER NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (p, digest)) WITHOUT ROWID',
@@ -55,6 +93,7 @@ const SCHEMA = [
   // key's own tree — 64 MiB of parts read in 53 ms there against 12 here, and written a third slower (measured).
   'CREATE TABLE IF NOT EXISTS blob_parts (p TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (p, id, n))',
   'CREATE TABLE IF NOT EXISTS uniques (p TEXT NOT NULL, entity TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (p, entity, key, value)) WITHOUT ROWID',
+  'CREATE TABLE IF NOT EXISTS changes (p TEXT NOT NULL, n INTEGER NOT NULL, w TEXT NOT NULL, sids TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (p, n)) WITHOUT ROWID',
 ];
 const SQL = {
   kvGet: 'SELECT value FROM kv WHERE p = ? AND ns = ? AND key = ?',
@@ -62,14 +101,15 @@ const SQL = {
   kvPut: 'INSERT OR REPLACE INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvInsert: 'INSERT INTO kv (p, ns, key, value) VALUES (?, ?, ?, ?)',
   kvRemove: 'DELETE FROM kv WHERE p = ? AND ns = ? AND key = ?',
-  recordGet: 'SELECT id, text FROM records WHERE p = ? AND sid = ?',
+  recordGet: 'SELECT id, rev, text FROM records WHERE p = ? AND sid = ?',
   recordHas: 'SELECT 1 AS found FROM records WHERE p = ? AND sid = ?',
-  recordMany: 'SELECT sid, id, text FROM records WHERE p = ? AND sid IN (SELECT value FROM json_each(?))',
+  recordMany: 'SELECT sid, id, rev, text FROM records WHERE p = ? AND sid IN (SELECT value FROM json_each(?))',
+  recordRevs: 'SELECT sid, rev FROM records WHERE p = ? AND sid IN (SELECT value FROM json_each(?))',
   recordSids: 'SELECT sid FROM records WHERE p = ? AND sid > ? ORDER BY sid LIMIT ?',
-  // A record written: an UPDATE where the row is there (its rowid kept), an INSERT where it is not (a rowid made) —
-  // each answers the rowid of the row it wrote, and none where it wrote none.
-  recordUpdate: 'UPDATE records SET text = ? WHERE p = ? AND sid = ? RETURNING id',
-  recordInsert: 'INSERT INTO records (p, sid, text) VALUES (?, ?, ?) ON CONFLICT (p, sid) DO NOTHING RETURNING id',
+  // A record written: an UPDATE where the row is there (its rowid kept, its rev one up), an INSERT where it is not (a
+  // rowid made, rev 1) — each answers the rowid and the rev of the row it wrote, and none where it wrote none.
+  recordUpdate: 'UPDATE records SET text = ?, rev = rev + 1 WHERE p = ? AND sid = ? RETURNING id, rev',
+  recordInsert: 'INSERT INTO records (p, sid, text) VALUES (?, ?, ?) ON CONFLICT (p, sid) DO NOTHING RETURNING id, rev',
   recordRemove: 'DELETE FROM records WHERE p = ? AND sid = ?',
   pieceGet: 'SELECT text FROM pieces WHERE p = ? AND sid = ? AND name = ?',
   pieceAll: 'SELECT name, text FROM pieces WHERE p = ? AND sid = ?',
@@ -90,9 +130,9 @@ const SQL = {
   blobPartIds: 'SELECT DISTINCT id FROM blob_parts WHERE p = ?',
   pageCount: 'PRAGMA page_count',
   pageSize: 'PRAGMA page_size',
-  logAll: 'SELECT seq, first, entry FROM log WHERE p = ? ORDER BY seq',
-  logPut: 'INSERT OR REPLACE INTO log (p, seq, first, entry) VALUES (?, ?, ?, ?)',
-  logDrop: 'DELETE FROM log WHERE p = ? AND seq >= ? AND seq <= ?',
+  logAll: 'SELECT seq, first, entry FROM log WHERE p = ? AND s = ? ORDER BY seq',
+  logPut: 'INSERT OR REPLACE INTO log (p, s, seq, first, entry) VALUES (?, ?, ?, ?, ?)',
+  logDrop: 'DELETE FROM log WHERE p = ? AND s = ? AND seq >= ? AND seq <= ?',
   metaGet: 'SELECT value FROM meta WHERE p = ? AND key = ?',
   metaPut: 'INSERT OR REPLACE INTO meta (p, key, value) VALUES (?, ?, ?)',
   catalogAll: 'SELECT sid, row FROM catalog WHERE p = ?',
@@ -107,6 +147,14 @@ const SQL = {
   uniquePut: 'INSERT OR REPLACE INTO uniques (p, entity, key, value, sid) VALUES (?, ?, ?, ?, ?)',
   uniqueRemove: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ?',
   uniqueDrop: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ?',
+  // A slot's set noted: one up from the path's last row (the set holds the file's write lock: no other is counting).
+  changeAdd:
+    'INSERT INTO changes (p, n, w, sids, at) SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM changes WHERE p = ?',
+  changeHead: 'SELECT COALESCE(MAX(n), 0) AS n FROM changes WHERE p = ?',
+  changesAfter: 'SELECT n, w, sids FROM changes WHERE p = ? AND n > ? ORDER BY n LIMIT ?',
+  // The rows older than the window, the path's last kept: the next row is counted from it, never from 1 again.
+  changeTrim: 'DELETE FROM changes WHERE p = ? AND at < ? AND n < (SELECT MAX(n) FROM changes WHERE p = ?)',
+  dataVersion: 'PRAGMA data_version',
 };
 const BEGIN = 'BEGIN IMMEDIATE';
 const COMMIT = 'COMMIT';
@@ -130,18 +178,235 @@ const parsed = (sid, text) => {
 // A driver's row for "none": `undefined` (node:sqlite, better-sqlite3) or `null`.
 const isMissingRow = (row) => row === undefined || row === null;
 
-// A record's row read back: its text parsed, the rowid beside it as its `_id` (a number, whatever the driver
-// answered an integer as) — the medium's, over anything the text says.
+// A record's row read back: its text parsed, the rowid beside it as its `_id` and its count of writes as its `rev`
+// (numbers, whatever the driver answered an integer as) — the medium's, over anything the text says.
 const recordOf = (sid, row) => {
   const stored = parsed(sid, row.text);
   stored._id = Number(row.id);
+  stored.rev = Number(row.rev);
   return stored;
 };
 
+// The busy timeout first: another connection — another process — may hold the file while this one turns WAL on.
 const pragmas = (file, full) => {
-  const lines = [`PRAGMA synchronous = ${full ? 'FULL' : 'NORMAL'}`, 'PRAGMA busy_timeout = 5000'];
-  if (file !== MEMORY) lines.unshift('PRAGMA journal_mode = WAL');
+  const lines = ['PRAGMA busy_timeout = 5000'];
+  if (file !== MEMORY) lines.push('PRAGMA journal_mode = WAL');
+  lines.push(`PRAGMA synchronous = ${full ? 'FULL' : 'NORMAL'}`);
   return lines;
+};
+
+// A write set that found a record or a reservation moved by another writer since it was made: nothing of it landed.
+// `sids` the records whose rev is not the one a row was based on, `uniques` the claims another sid holds the value of.
+const writeConflict = (sids, uniques) =>
+  new SyncomError('A write set was based on what another writer moved since: nothing of it landed', {
+    code: 'ALX_ERR_WRITE_CONFLICT',
+    sids,
+    uniques,
+  });
+
+// A reader of the changes whose next row was trimmed before it read it: what landed there is not known.
+const changesLost = (path) =>
+  new SyncomError(`The changes of ${path} were trimmed past this reader`, {
+    code: 'ALX_ERR_FOLLOW_LOST',
+    path,
+    reason: 'trimmed',
+  });
+
+// The rows of a set based on a rev (sid → rev), checked before its transaction begins; null where none is.
+const basedOf = (rows) => {
+  let based = null;
+  for (let i = 0; i < rows.length; i++) {
+    const rev = rows[i].rev;
+    if (rev === undefined) continue;
+    if (!Number.isSafeInteger(rev) || rev < 0) {
+      throw new ArgumentError(`write(): record ${rows[i].sid}: rev is a count`);
+    }
+    based ??= new Map();
+    based.set(rows[i].sid, rev);
+  }
+  return based;
+};
+
+// The sids a set writes or removes: what its change row names.
+const changedSids = (batch) => {
+  const sids = [];
+  const rows = batch.records;
+  if (rows !== undefined) {
+    for (let i = 0; i < rows.length; i++) sids.push(rows[i].sid);
+  }
+  const removed = batch.remove;
+  if (removed !== undefined) {
+    for (let i = 0; i < removed.length; i++) sids.push(removed[i]);
+  }
+  return sids;
+};
+
+// The sids a change row names, added to `sids`: false where the row reads as no list.
+const addNamed = (sids, text) => {
+  let named = null;
+  try {
+    named = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(named)) return false;
+  for (let i = 0; i < named.length; i++) {
+    if (typeof named[i] === 'string') sids.add(named[i]);
+  }
+  return true;
+};
+
+// A listener of the changes told: its failure is its own.
+const tell = (subscription, message) => {
+  try {
+    subscription.listener(message);
+  } catch {
+    // Nothing of the engine's waits on it.
+  }
+};
+
+// The change rows past a subscription's cursor, in order, its cursor moved over them: the sids the others' sets
+// name, or null where a row is missing (a trim the reader fell behind) or does not read.
+const readPast = async (statement, subscription) => {
+  const sids = new Set();
+  for (;;) {
+    const rows = await (await statement(SQL.changesAfter)).all(subscription.path, subscription.cursor, CHANGES_PAGE);
+    for (let i = 0; i < rows.length; i++) {
+      const position = Number(rows[i].n);
+      if (position !== subscription.cursor + 1) return null;
+      subscription.cursor = position;
+      if (rows[i].w !== subscription.writer && !addNamed(sids, rows[i].sids)) return null;
+    }
+    if (rows.length < CHANGES_PAGE) return sids;
+  }
+};
+
+// What one poll read: every subscription whose cursor is set, with the sids past it (null: it fell behind).
+const readEvery = async (statement, listening) => {
+  const out = [];
+  for (const subscription of listening) {
+    if (subscription.cursor !== null) out.push([subscription, await readPast(statement, subscription)]);
+  }
+  return out;
+};
+
+// What one poll read, told to the subscriptions still listening: a reader behind a trim ended (`end`), the sids
+// another writer's sets named in one message.
+const tellEvery = (found, listening, end) => {
+  for (let i = 0; i < found.length; i++) {
+    const subscription = found[i][0];
+    const sids = found[i][1];
+    if (!listening.has(subscription)) continue;
+    if (sids === null) end(subscription, changesLost(subscription.path));
+    else if (sids.size > 0) tell(subscription, { p: subscription.path, records: [...sids] });
+  }
+};
+
+// Every engine over one file in this process runs its statements on ONE lane: node:sqlite answers at once, so a
+// BEGIN IMMEDIATE of one connection behind another's open transaction would sleep out its busy_timeout on the very
+// thread the other needs to commit. A file's lane lasts the process (an entry per file name opened); `:memory:` and
+// a connection given have one of their own.
+const LANES = new Map();
+const laneOf = (file, isGiven) => {
+  if (file === MEMORY || isGiven) return { tail: Promise.resolve() };
+  let lane = LANES.get(file);
+  if (lane === undefined) LANES.set(file, (lane = { tail: Promise.resolve() }));
+  return lane;
+};
+
+// The changes another handle landed, heard by polling: every `poll` ms, where `PRAGMA data_version` moved (another
+// connection committed) or a set of this connection's noted one (`kick`), a subscription reads the rows of `changes`
+// past its cursor — one step of the lane — and hears the sids of every row another writer's token wrote, in one
+// message, `{ p, records }`. A row missing past the cursor is a trim the reader fell behind (`{ error }`,
+// ALX_ERR_FOLLOW_LOST), and so is a poll that fails: the subscription is over. One timer an engine, unref'd, while
+// anything listens.
+const changesHub = ({ serial, statement, poll }) => {
+  const listening = new Set();
+  let timer = null;
+  let version = null;
+  let isMoved = false;
+  let isPolling = false;
+  let isAgain = false;
+
+  const stopIfIdle = () => {
+    if (listening.size > 0 || timer === null) return;
+    clearInterval(timer);
+    timer = null;
+    version = null;
+  };
+  // A subscription over: its listener hears `{ error }` once, and nothing after.
+  const end = (subscription, error) => {
+    if (!listening.delete(subscription)) return;
+    stopIfIdle();
+    tell(subscription, { p: subscription.path, error });
+  };
+  // One poll: read on the lane, told after it.
+  const pollOnce = async () => {
+    const found = await serial(async () => {
+      const out = [];
+      if (listening.size === 0) return out;
+      const row = await (await statement(SQL.dataVersion)).get();
+      const now = isMissingRow(row) ? null : Number(row.data_version);
+      const isNews = isMoved || now === null || now !== version;
+      isMoved = false;
+      version = now;
+      return isNews ? readEvery(statement, listening) : out;
+    });
+    tellEvery(found, listening, end);
+  };
+  // A poll that failed ends every subscription (the readers subscribe again and read whole); one asked for while a
+  // poll ran runs after it.
+  const settled = (error) => {
+    isPolling = false;
+    if (error !== null) {
+      version = null;
+      const ended = [...listening];
+      for (let i = 0; i < ended.length; i++) end(ended[i], error);
+    }
+    if (!isAgain) return;
+    isAgain = false;
+    tick();
+  };
+  const tick = () => {
+    if (listening.size === 0) return;
+    // A poll asked for while one runs: run once more after it.
+    isAgain = isPolling;
+    if (isPolling) return;
+    isPolling = true;
+    pollOnce().then(() => settled(null), settled);
+  };
+
+  return {
+    // A subscription of `writer`'s handle over `path`, its cursor the path's last row — taken on the lane at once,
+    // ahead of anything the subscriber reads after it.
+    follow(path, writer, listener) {
+      const subscription = { path, writer, listener, cursor: null };
+      listening.add(subscription);
+      serial(async () => {
+        const row = await (await statement(SQL.changeHead)).get(path);
+        subscription.cursor = isMissingRow(row) ? 0 : Number(row.n);
+      }).catch((error) => end(subscription, error));
+      if (timer === null) {
+        timer = setInterval(tick, poll);
+        timer.unref?.();
+      }
+      return subscription;
+    },
+    stop(subscription) {
+      listening.delete(subscription);
+      stopIfIdle();
+    },
+    // A set of this connection's noted a change: data_version does not move for it, so the poll is asked for now.
+    kick() {
+      if (listening.size === 0) return;
+      isMoved = true;
+      queueMicrotask(tick);
+    },
+    close() {
+      listening.clear();
+      stopIfIdle();
+    },
+  };
 };
 
 // The statements a new connection runs first: the engine's pragmas, or — a connection given — `durable` alone.
@@ -159,19 +424,23 @@ const sortedColumn = (rows, column) => {
 };
 
 /**
- * `sqliteEngine({ file, database, driver, durable })` — the engine over SQLite:
+ * `sqliteEngine({ file, database, driver, durable, poll })` — the engine over SQLite:
  * `file` (`':memory:'` by default) is opened lazily through `node:sqlite`, or
  * through `driver.open(file)`; `database` is an open connection the caller
  * owns (the engine never closes it). `close()` closes a connection the engine
  * opened — the next call opens it again (a `:memory:` database starts over);
- * `destroy()` closes and deletes the file.
+ * `destroy()` closes and deletes the file. `poll` is how often, in ms, a slot's
+ * handle asks whether another connection wrote the file (several writers).
  */
-const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable = false } = {}) => {
+const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable = false, poll = POLL } = {}) => {
   if (typeof file !== 'string' || file.length === 0) {
     throw new ArgumentError('sqliteEngine: file is a path or ":memory:"');
   }
   if (driver !== null && typeof driver?.open !== 'function') {
     throw new ArgumentError('sqliteEngine: driver has no open()');
+  }
+  if (typeof poll !== 'number' || !Number.isFinite(poll) || poll <= 0) {
+    throw new ArgumentError('sqliteEngine: poll is a number of milliseconds');
   }
   const capabilities = capabilitiesOf({
     atomicBatch: true,
@@ -180,12 +449,15 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     blobs: true,
     localId: true,
     uniques: true,
+    // Several writers: the handles of this engine and every other connection to the file — for `:memory:`, this
+    // engine's alone (its one connection is the database).
+    concurrent: true,
   });
   let connection = null;
   let opening = null;
   let statements = new Map();
   let full = durable;
-  let tail = Promise.resolve();
+  const lane = laneOf(file, database !== null);
 
   const openConnection = () => {
     if (database !== null) return database;
@@ -227,11 +499,12 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     return prepared;
   };
 
-  // The lane every statement goes through: a transaction's statements are
+  // The lane every statement goes through — the file's, shared by every
+  // engine of this process over it (`laneOf`): a transaction's statements are
   // awaited one by one, and nothing else runs on the connection between them.
   const serial = (fn) => {
-    const run = tail.then(fn);
-    tail = run.then(noop, noop);
+    const run = lane.tail.then(fn);
+    lane.tail = run.then(noop, noop);
     return run;
   };
   // `params` is a short fixed list of a statement's own arguments, never a data array.
@@ -270,8 +543,19 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     });
   const transaction = (fn) => over(fn, true);
   const read = (fn) => over(fn, false);
+  const hub = changesHub({ serial, statement, poll });
 
-  const openDb = (path, logger) => {
+  // `slot` (a text of the sid class, or null): the handle's log is the slot's own — its rows carry `s`, its index and
+  // segments are the meta keys `index:<slot>` and `segments:<slot>` — and every other store the path's. A slot's
+  // handle notes every set that writes or removes a record in `changes` under its token (`writer`), which is how the
+  // others' `db.changes` tell its sets from theirs; a handle without one notes nothing and has no `changes`.
+  const openDb = (path, logger, slot) => {
+    const logSlot = slot ?? '';
+    const indexKey = slot === null ? 'index' : `index:${slot}`;
+    const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
+    const writer = slot === null ? null : randomText(16);
+    const following = new Set();
+    let noted = 0;
     const kv = {
       get: async (ns, key) => {
         const row = await get(SQL.kvGet, [path, ns, key]);
@@ -366,7 +650,8 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         return pairs;
       },
     };
-    // A set's reservations, in its transaction: every row of a key dropped, a value's row removed, a holder put.
+    // A set's reservations, in its transaction: every row of a key dropped, a value's row removed, a holder put, a
+    // claim's holder the same (checked before: `conflictsOf`).
     const landUniques = async (tx, member) => {
       const dropped = member.drop;
       if (dropped !== undefined) {
@@ -378,8 +663,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           await tx.run(SQL.uniqueRemove, [path, removed[i][0], removed[i][1], removed[i][2]]);
         }
       }
-      const puts = member.put;
-      if (puts !== undefined) {
+      const members = [member.put, member.claim];
+      for (let k = 0; k < members.length; k++) {
+        const puts = members[k];
+        if (puts === undefined) continue;
         for (let i = 0; i < puts.length; i++) {
           await tx.run(SQL.uniquePut, [path, puts[i][0], puts[i][1], puts[i][2], puts[i][3]]);
         }
@@ -439,8 +726,9 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       }
     };
 
-    // The op log's medium: a row per entry with the first seq of its group,
-    // the index and the sealed segments in the meta table.
+    // The op log's medium — the slot's: a row per entry with the first seq of
+    // its group, the index and the sealed segments in the meta table under the
+    // slot's keys.
     const log = (() => {
       let groups = [];
       let segments = [];
@@ -449,16 +737,16 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       let isLost = false;
       const firstOf = new Map();
       const sealedTo = () => (segments.length > 0 ? segments[segments.length - 1].to : null);
-      const saveSegments = (tx, list) => tx.run(SQL.metaPut, [path, 'segments', JSON.stringify(list)]);
+      const saveSegments = (tx, list) => tx.run(SQL.metaPut, [path, segmentsKey, JSON.stringify(list)]);
       return {
         journaled: false,
         // A read outside a transaction: nothing else runs on the lane between its statements.
         load: () =>
           read(async (tx) => {
-            const index = await meta(tx, 'index');
-            const saved = await meta(tx, 'segments');
+            const index = await meta(tx, indexKey);
+            const saved = await meta(tx, segmentsKey);
             segments = Array.isArray(saved) ? saved : [];
-            const rows = await tx.all(SQL.logAll, [path]);
+            const rows = await tx.all(SQL.logAll, [path, logSlot]);
             const entries = [];
             const byFirst = new Map();
             for (let i = 0; i < rows.length; i++) {
@@ -511,12 +799,24 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         get health() {
           return { journaled: false, open: groups.length, torn: 0, lost: isLost };
         },
-        async append(entries, _headers, { first, last, onFail }) {
+        // `with` is the rest of the group's landing, a write set (several
+        // writers: the records the group made, their reservations, the chain's
+        // block) checked and landed in the group's transaction, ahead of its
+        // rows: the two land whole or not at all, and a set that finds a record
+        // or a value moved fails the group (ALX_ERR_WRITE_CONFLICT to
+        // `onFail`). Answers the set's `{ assigned, revs }` where it carried
+        // one, true where it did not; false once `onFail` heard why.
+        async append(entries, _headers, { first, last, onFail, with: landing }) {
+          const isLanding = landing !== undefined && landing !== null;
+          let set = null;
           try {
-            await transaction(async (tx) => {
+            const based = isLanding && landing.records !== undefined ? basedOf(landing.records) : null;
+            set = await transaction(async (tx) => {
+              const made = isLanding ? await landSet(tx, landing, based) : null;
               for (let i = 0; i < entries.length; i++) {
-                await tx.run(SQL.logPut, [path, entries[i].seq, first, JSON.stringify(entries[i])]);
+                await tx.run(SQL.logPut, [path, logSlot, entries[i].seq, first, JSON.stringify(entries[i])]);
               }
+              return made;
             });
           } catch (error) {
             onFail(error);
@@ -524,7 +824,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           }
           for (let i = 0; i < entries.length; i++) firstOf.set(entries[i].seq, first);
           groups.push({ first, last });
-          return true;
+          return set === null ? true : landed(landing, set);
         },
         // The list in memory moves once the medium has it: a seal or a drop that fails leaves it as it was.
         async seal(entries, from, to) {
@@ -543,13 +843,13 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           if (segments[0] !== segment) throw new ArgumentError('drop(segment): the oldest segment goes first');
           const rest = segments.slice(1);
           await transaction(async (tx) => {
-            await tx.run(SQL.logDrop, [path, segment.from, segment.to]);
+            await tx.run(SQL.logDrop, [path, logSlot, segment.from, segment.to]);
             await saveSegments(tx, rest);
           });
           segments = rest;
           for (let seq = segment.from; seq <= segment.to; seq++) firstOf.delete(seq);
         },
-        saveIndex: (index) => run(SQL.metaPut, [path, 'index', JSON.stringify(index)]),
+        saveIndex: (index) => run(SQL.metaPut, [path, indexKey, JSON.stringify(index)]),
         // The rows at `seqs` written again as the entries are now (a scrub stripped them).
         async scrub(seqs, { entriesBetween }) {
           if (seqs.length === 0) return;
@@ -557,7 +857,8 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             for (let i = 0; i < seqs.length; i++) {
               const held = entriesBetween(seqs[i], seqs[i]);
               if (held.length === 1) {
-                await tx.run(SQL.logPut, [path, seqs[i], firstOf.get(seqs[i]) ?? seqs[i], JSON.stringify(held[0])]);
+                const firstSeq = firstOf.get(seqs[i]) ?? seqs[i];
+                await tx.run(SQL.logPut, [path, logSlot, seqs[i], firstSeq, JSON.stringify(held[0])]);
               }
             }
           });
@@ -567,23 +868,125 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
 
     // A record's row written, its rowid kept where it is there: the statement the row says is likelier first — an
     // UPDATE where the row names the `_id` the core read, an INSERT where it names none — and the other where the
-    // first wrote nothing. The rowid the INSERT made is the `_id` the set assigned.
-    const putRecord = async (tx, row, assigned) => {
-      const text = row.stored !== undefined ? JSON.stringify(row.stored) : row.text;
+    // first wrote nothing. The rowid the INSERT made is the `_id` the set assigned; the rev either answered, the one
+    // the record holds now. A stored object's own `_id` and `rev` (one read back) are not written: the row's are the
+    // medium's.
+    const putRecord = async (tx, row, assigned, revs) => {
+      const text = row.stored !== undefined ? JSON.stringify(withoutLocalId(row.stored)) : row.text;
       if (isCountedId(row._id)) {
-        if (!isMissingRow(await tx.get(SQL.recordUpdate, [text, path, row.sid]))) return;
+        const updated = await tx.get(SQL.recordUpdate, [text, path, row.sid]);
+        if (!isMissingRow(updated)) return void revs.set(row.sid, Number(updated.rev));
       }
       const made = await tx.get(SQL.recordInsert, [path, row.sid, text]);
       if (!isMissingRow(made)) {
         assigned.set(row.sid, Number(made.id));
+        revs.set(row.sid, Number(made.rev));
         return;
       }
-      await tx.get(SQL.recordUpdate, [text, path, row.sid]);
+      const updated = await tx.get(SQL.recordUpdate, [text, path, row.sid]);
+      if (!isMissingRow(updated)) revs.set(row.sid, Number(updated.rev));
     };
 
-    // One write set, one transaction: whole or not at all.
-    const write = async (batch) => {
+    // What another writer moved since the set was made, read inside its transaction — which holds the file's write
+    // lock from its BEGIN IMMEDIATE — before any statement: every record whose rev is not the one its row was based
+    // on (absent: 0), every value of a claim another sid holds. ALX_ERR_WRITE_CONFLICT with them all.
+    const conflictsOf = async (tx, based, claims) => {
+      const sids = [];
+      if (based !== null) {
+        const rows = await tx.all(SQL.recordRevs, [path, JSON.stringify([...based.keys()])]);
+        const held = new Map();
+        for (let i = 0; i < rows.length; i++) held.set(rows[i].sid, Number(rows[i].rev));
+        for (const pair of based) {
+          if ((held.get(pair[0]) ?? 0) !== pair[1]) sids.push(pair[0]);
+        }
+      }
+      const refused = [];
+      if (claims !== undefined) {
+        for (let i = 0; i < claims.length; i++) {
+          const claim = claims[i];
+          const row = await tx.get(SQL.uniqueGet, [path, claim[0], claim[1], claim[2]]);
+          if (!isMissingRow(row) && row.sid !== claim[3]) refused.push([claim[0], claim[1], claim[2], row.sid]);
+        }
+      }
+      if (sids.length > 0 || refused.length > 0) throw writeConflict(sids, refused);
+    };
+
+    // A slot's set noted for the other handles: a row of `changes` naming what it wrote and removed, in its
+    // transaction — the rows older than the window trimmed first at the handle's first note and every TRIM_EVERY.
+    const noteChange = async (tx, batch) => {
+      if (writer === null) return false;
+      const sids = changedSids(batch);
+      if (sids.length === 0) return false;
+      const at = Date.now();
+      if (noted++ % TRIM_EVERY === 0) await tx.run(SQL.changeTrim, [path, at - CHANGES_KEEP, path]);
+      await tx.run(SQL.changeAdd, [path, writer, JSON.stringify(sids), at, path]);
+      return true;
+    };
+
+    // One write set's checks and statements inside its transaction: the conflicts first, then the reservations, kv
+    // puts, the records with the pieces each makes and drops, removals, copies, kv removals, the change noted.
+    const landSet = async (tx, batch, based) => {
+      await conflictsOf(tx, based, batch.uniques?.claim);
       const assigned = new Map();
+      const revs = new Map();
+      if (batch.uniques !== undefined) await landUniques(tx, batch.uniques);
+      const puts = batch.kv?.put;
+      if (puts !== undefined) {
+        for (let i = 0; i < puts.length; i++) {
+          await tx.run(SQL.kvPut, [path, puts[i][0], puts[i][1], `${puts[i][2]}`]);
+        }
+      }
+      const rows = batch.records;
+      if (rows !== undefined) {
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          const made = row.pieces?.put;
+          if (made !== undefined) {
+            for (let k = 0; k < made.length; k++) await tx.run(SQL.piecePut, [path, row.sid, made[k][0], made[k][1]]);
+          }
+          await putRecord(tx, row, assigned, revs);
+          const dropped = row.pieces?.remove;
+          if (dropped !== undefined) {
+            for (let k = 0; k < dropped.length; k++) await tx.run(SQL.pieceRemove, [path, row.sid, dropped[k]]);
+          }
+        }
+      }
+      const removed = batch.remove;
+      if (removed !== undefined) {
+        for (let i = 0; i < removed.length; i++) await tx.run(SQL.recordRemove, [path, removed[i]]);
+      }
+      const copied = batch.copies?.put;
+      if (copied !== undefined) {
+        for (let i = 0; i < copied.length; i++) {
+          await tx.run(SQL.copyPut, [path, copied[i][0], copied[i][1], copied[i][2]]);
+        }
+      }
+      const removals = batch.kv?.remove;
+      if (removals !== undefined) {
+        for (let i = 0; i < removals.length; i++) await tx.run(SQL.kvRemove, [path, removals[i][0], removals[i][1]]);
+      }
+      const isNoted = await noteChange(tx, batch);
+      return { assigned, revs, isNoted };
+    };
+
+    // What a set answers once committed: a record it made and then removed holds no `_id` and no rev; a change it
+    // noted is read by the engine's other handles at once (no data_version moves for this connection's own).
+    const landed = (batch, set) => {
+      const removed = batch.remove;
+      if (removed !== undefined) {
+        for (let i = 0; i < removed.length; i++) {
+          set.assigned.delete(removed[i]);
+          set.revs.delete(removed[i]);
+        }
+      }
+      if (set.isNoted) hub.kick();
+      return { assigned: set.assigned, revs: set.revs };
+    };
+
+    // One write set, one transaction: whole or not at all. Resolves `{ assigned, revs }`: sid → the rowid of every
+    // record it made, and sid → the rev of every record it wrote. A row based on a rev, a claim: a set that finds one
+    // moved writes nothing and rejects ALX_ERR_WRITE_CONFLICT.
+    const write = async (batch) => {
       if (
         batch.kv === undefined &&
         batch.records === undefined &&
@@ -591,47 +994,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         batch.copies === undefined &&
         batch.uniques === undefined
       ) {
-        return { assigned };
+        return { assigned: new Map(), revs: new Map() };
       }
-      await transaction(async (tx) => {
-        if (batch.uniques !== undefined) await landUniques(tx, batch.uniques);
-        const puts = batch.kv?.put;
-        if (puts !== undefined) {
-          for (let i = 0; i < puts.length; i++) {
-            await tx.run(SQL.kvPut, [path, puts[i][0], puts[i][1], `${puts[i][2]}`]);
-          }
-        }
-        const rows = batch.records;
-        if (rows !== undefined) {
-          for (let i = 0; i < rows.length; i++) {
-            const row = rows[i];
-            const made = row.pieces?.put;
-            if (made !== undefined) {
-              for (let k = 0; k < made.length; k++) await tx.run(SQL.piecePut, [path, row.sid, made[k][0], made[k][1]]);
-            }
-            await putRecord(tx, row, assigned);
-            const dropped = row.pieces?.remove;
-            if (dropped !== undefined) {
-              for (let k = 0; k < dropped.length; k++) await tx.run(SQL.pieceRemove, [path, row.sid, dropped[k]]);
-            }
-          }
-        }
-        const removed = batch.remove;
-        if (removed !== undefined) {
-          for (let i = 0; i < removed.length; i++) await tx.run(SQL.recordRemove, [path, removed[i]]);
-        }
-        const copied = batch.copies?.put;
-        if (copied !== undefined) {
-          for (let i = 0; i < copied.length; i++) {
-            await tx.run(SQL.copyPut, [path, copied[i][0], copied[i][1], copied[i][2]]);
-          }
-        }
-        const removals = batch.kv?.remove;
-        if (removals !== undefined) {
-          for (let i = 0; i < removals.length; i++) await tx.run(SQL.kvRemove, [path, removals[i][0], removals[i][1]]);
-        }
-      });
-      return { assigned };
+      const based = batch.records === undefined ? null : basedOf(batch.records);
+      return landed(batch, await transaction((tx) => landSet(tx, batch, based)));
     };
 
     // The catalog's rows, a row of the catalog table each — a save writes the rows
@@ -698,7 +1064,20 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       return { usage, quota };
     };
 
-    return Object.freeze({
+    // What the others' slots land — `{ p, records }` a poll, this handle's own sets left out by its token — where
+    // this handle is a slot's; `{ error }` once where the reader fell behind a trim or a poll failed.
+    const changes = {
+      subscribe(listener) {
+        const subscription = hub.follow(path, writer, listener);
+        following.add(subscription);
+        return () => {
+          following.delete(subscription);
+          hub.stop(subscription);
+        };
+      },
+    };
+
+    const engineDb = {
       path,
       capabilities,
       kv,
@@ -711,8 +1090,14 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       blobs,
       write,
       estimate,
-      close: async () => {},
-    });
+      // The handle's subscriptions end with it.
+      close: async () => {
+        for (const subscription of following) hub.stop(subscription);
+        following.clear();
+      },
+    };
+    if (writer !== null) engineDb.changes = changes;
+    return Object.freeze(engineDb);
   };
 
   return Object.freeze({
@@ -720,28 +1105,37 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     capabilities,
     /** The file every database opened through the engine lives in. */
     file,
-    async open(path, { durable: wanted = false, logger = null } = {}) {
+    /** The database at `path`; `slot` names the instance's own log where several write it at once. */
+    async open(path, { durable: wanted = false, logger = null, slot = null } = {}) {
+      if (slot !== null && !isRecordSid(slot)) {
+        throw new ArgumentError("sqliteEngine().open(): a slot is a text of a record sid's class");
+      }
       // `durable: true` on any database makes every write of the connection wait for the disk.
       if (wanted && !full) {
         full = true;
         if (connection !== null) await serial(() => connection.exec('PRAGMA synchronous = FULL'));
       }
-      return openDb(path, logger);
+      return openDb(path, logger, slot);
     },
     /** Every row of the database at `path`, in every table, in one transaction. */
     remove: (path) =>
       transaction(async (tx) => {
         for (let i = 0; i < TABLES.length; i++) await tx.run(`DELETE FROM ${TABLES[i]} WHERE p = ?`, [path]);
       }),
-    /** Closes a connection the engine opened; the next call opens the file again. */
-    close: () =>
-      serial(async () => {
+    /**
+     * Closes a connection the engine opened; the next call opens the file again. Every subscription to the changes
+     * ends here, unheard: a poll would open the file again (close the databases over the engine first).
+     */
+    close: () => {
+      hub.close();
+      return serial(async () => {
         const closing = connection;
         connection = null;
         statements = new Map();
         if (closing === null || closing === database) return;
         if (typeof closing.close === 'function') await closing.close();
-      }),
+      });
+    },
     /** Closes, then deletes the file (and its WAL) — nothing for `:memory:` or a connection given. */
     async destroy() {
       await this.close();

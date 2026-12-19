@@ -74,7 +74,7 @@ src/registry.js           openAt, hold, forget — the writers of this process b
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
                           (pid, host, start) or by its beat; acquireKey, the lease over any key; isLockKey — requires errors.js,
                           engine.js, random.js, runtime.js only
-src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`slot.<name>`, a named lock) an instance's node,
+src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
                           its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared) — requires named-lock.js, errors.js only
 src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `maintenance` lock with
                           several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires

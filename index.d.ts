@@ -86,7 +86,8 @@ export interface EngineCapabilities {
    * Several instances write the database at once, each through a slot (`open(path, { slot })`: its own log): a record
    * read answers its `rev`, a write set's row may be based on one and `uniques.claim` a value, and the log store lands
    * a write set with its group (`append(…, { with })`) — ALX_ERR_WRITE_CONFLICT where another writer moved first.
-   * MongoDB with `transactions` and `changes`; false elsewhere, under `atRest()` and over a port.
+   * MongoDB with `transactions` and `changes`, SQLite, IndexedDB with a channel; false elsewhere, under `atRest()` and
+   * over a port.
    */
   readonly concurrent: boolean;
 }
@@ -2207,7 +2208,8 @@ export interface StorageOptions<S extends Schema = Schema> {
    * insert's absence, the validator and the unique keys decided again), `retries` times, then
    * `ALX_ERR_WRITE_CONFLICT`. Every unique key is checked by the storage (a reservation claimed in the set), every
    * write lands at once (`defer: 0`), and the others' writes are heard through the engine's change stream. Needs an
-   * engine with `capabilities.concurrent` (MongoDB with `transactions` and `changes`); the versions plugin, `drop()`
+   * engine with `capabilities.concurrent` (MongoDB with `transactions` and `changes`, SQLite, IndexedDB with a
+   * channel); the versions plugin, `drop()`
    * and a follower are refused (`ALX_ERR_MANY_WRITERS`, `TypeError`).
    */
   writers?: 'one' | 'many' | { mode?: 'one' | 'many'; instance?: string; slots?: number; retries?: number };
@@ -3860,7 +3862,7 @@ export interface LockRequestOptions {
 export interface Locks {
   /**
    * Holds `name` while `fn` runs and answers what `fn` answers; the lock is let go of once `fn` settles. A name is
-   * letters, digits, `_ @ - .` (128 at most, no leading `.`). The requests of one name queue in one instance; a
+   * letters, digits, `_ @ - .` (128 at most, no leading `.`, and no leading `@`: syncom's own locks). The requests of one name queue in one instance; a
    * request of a name from inside its own `fn` is an `ArgumentError` (Node). Rejects with `ALX_ERR_LOCK_LOST` (or
    * `ALX_ERR_CLOSED`) where the lock was lost before `fn` settled, whatever `fn` answered.
    */

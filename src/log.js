@@ -763,9 +763,20 @@ class OpLog {
   // heads put back to before the first of them, so the seqs are handed out
   // again and the next op of a stream chains to what is durable.
   #fail(group, error) {
-    this.#appendFailures++;
-    this.#otel.recordAppendFailure();
-    this.#log?.error?.({ event: 'log.append.failed', from: group.from, ops: group.entries.length, err: error });
+    // Several writers: another instance moved a record the group's landing was based on — no failure of the medium,
+    // the write is made again (src/commit.js); said at debug, never counted.
+    if (error?.code === 'ALX_ERR_WRITE_CONFLICT') {
+      this.#log?.debug?.({
+        event: 'log.append.conflict',
+        from: group.from,
+        ops: group.entries.length,
+        sids: error.sids,
+      });
+    } else {
+      this.#appendFailures++;
+      this.#otel.recordAppendFailure();
+      this.#log?.error?.({ event: 'log.append.failed', from: group.from, ops: group.entries.length, err: error });
+    }
     const later = this.#group;
     this.#group = null;
     this.#next = group.from;

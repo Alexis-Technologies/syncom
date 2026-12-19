@@ -182,7 +182,7 @@ const runLockTests = (make, deps) => {
         assert.strictEqual(await mine.request('inner', () => 2), 2);
       });
     }
-    for (const name of ['', '.hidden', 'a/b', 'a~b', 'x'.repeat(129), 7]) {
+    for (const name of ['', '.hidden', '@slot.0', 'a/b', 'a~b', 'x'.repeat(129), 7]) {
       await assert.rejects(
         mine.request(name, () => 1),
         { name: 'ArgumentError' },

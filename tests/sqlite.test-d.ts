@@ -13,6 +13,10 @@ expectType<Promise<void>>(engine.destroy());
 await createDatabase({ engine });
 
 sqliteEngine({ file: 'app.sqlite', durable: true });
+// Several writers: how often a slot's handle asks whether another connection wrote the file.
+sqliteEngine({ file: 'app.sqlite', poll: 25 });
+expectType<boolean>(engine.capabilities.concurrent);
+await createDatabase({ engine: sqliteEngine({ file: 'app.sqlite' }), writers: 'many' });
 // A driver is duck-typed: exec and prepare, results awaited.
 declare const statement: SqliteStatement;
 const database: SqliteDatabase = {

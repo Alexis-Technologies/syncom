@@ -1,7 +1,7 @@
 'use strict';
 
 // A slot: an instance's own node within a database several instances write at once (`createDatabase({ writers:
-// 'many' })`). Slot `<name>` is held by the named lock `slot.<name>` (src/named-lock.js: the engine's `mutex`, a
+// 'many' })`). Slot `<name>` is held by the named lock `@slot.<name>` (src/named-lock.js: the engine's `mutex`, a
 // lease on the server's clock) — the explicit `instance`, or the first free of `slots` (`0`, `1`, …). What is one
 // NODE's lives under the slot, so each instance has its own identity (`node.json`: its origin, its keys), its own
 // op log (the engine opens the log per slot: `engine.open(path, { slot })`), its own seqs, chain and cursor: the
@@ -84,7 +84,7 @@ const slotView = (db, slot) => {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * A slot of the database at `path`, held: `{ slot, lock }` — `instance` named (its lock `slot.<instance>`), else the
+ * A slot of the database at `path`, held: `{ slot, lock }` — `instance` named (its lock `@slot.<instance>`), else the
  * first free of `slots`. Every slot held: `ALX_ERR_LOCKED` at once under `mode: 'fail'`, tried again every `poll` ms
  * for `timeout` ms under `'wait'`. `onLost(error)` hears once that the slot went (ALX_ERR_LOCK_LOST).
  */
@@ -96,7 +96,15 @@ const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll =
   for (;;) {
     for (let i = 0; i < names.length; i++) {
       try {
-        const lock = await acquireNamed({ db, path, name: `slot.${names[i]}`, mode: 'fail', staleAfter, poll, onLost });
+        const lock = await acquireNamed({
+          db,
+          path,
+          name: `@slot.${names[i]}`,
+          mode: 'fail',
+          staleAfter,
+          poll,
+          onLost,
+        });
         return { slot: names[i], lock };
       } catch (error) {
         if (error?.code !== 'ALX_ERR_LOCKED') throw error;

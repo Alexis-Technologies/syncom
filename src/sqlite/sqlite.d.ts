@@ -37,9 +37,19 @@ export interface SqliteEngineOptions {
   driver?: SqliteDriver;
   /** `PRAGMA synchronous = FULL` from the start (any database opened with `durable: true` sets it too). */
   durable?: boolean;
+  /**
+   * Several writers: how often, in ms, a slot's handle asks whether another connection wrote the file
+   * (`PRAGMA data_version`) and reads the changes it noted; 50 by default. A set of this engine's own is read at once.
+   */
+  poll?: number;
 }
 
-/** The engine over SQLite: six tables keyed by the database's path, one transaction per write set and per log group. */
+/**
+ * The engine over SQLite: eleven tables keyed by the database's path, one transaction per write set and per log
+ * group. It is `capabilities.concurrent`: the handles of this engine and of every other connection to the file write
+ * one database at once (`writers: 'many'`), each through a slot — a record counts its writes (`rev`), a set lands
+ * only where every rev it was based on still is, and a slot's handle hears the others' sets through `db.changes`.
+ */
 export interface SqliteEngine extends Engine {
   readonly name: 'sqlite';
   /** The file given. */

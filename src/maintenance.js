@@ -2,7 +2,7 @@
 
 // The maintenance of a database: what writes for it as a whole — a tombstone cleanup, a pipeline, a connector —
 // runs on one instance. With one writer that is the writer (`alone`); with several (`writers: 'many'`) it is the
-// holder of the named lock `maintenance` (src/named-lock.js), asked for in the background from the first live thing
+// holder of the named lock `@maintenance` (src/named-lock.js), asked for in the background from the first live thing
 // on, held while it can be, asked for again once lost — the same shape a shared database's leader has (`db`,
 // `isLeader()`, `live(make)`), so `cleanup(db, { leader: db.maintenance })`, a pipeline and a connector take it as
 // they take `openShared()`'s: every live thing is made again over the database at every change of the lock, and

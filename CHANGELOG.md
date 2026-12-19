@@ -292,7 +292,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   (50 B), `/dump` 13.4 (45 B), `/signing` 7.4 (38 B), `/chain` 4.3 and `/pipeline` 4.05 (36 B each).
 - **Several writers over one MongoDB.** `createDatabase({ writers: 'many' })` (or `{ mode: 'many', instance, slots,
   retries }`): every instance writes, each through a SLOT of its own — `instance`'s, else the first free of `slots`
-  (64), held by the named lock `slot.<name>` — and a slot is a node: its identity and origin, its op log (the engine
+  (64), held by the named lock `@slot.<name>` — and a slot is a node: its identity and origin, its op log (the engine
   opens the log per slot, `open(path, { slot })`), its keys and its chain's index, under `~<slot>` namespaces of the kv
   (src/slot.js), over the records, reservations, blocks and attachments every instance shares. A local write lands with
   its log group in ONE transaction (src/log.js `land`: the group carries the records its ops made), each record at the
@@ -314,11 +314,40 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   the others' entries (they are in the records already) — its hello answers its relayed vector joined with the shadow,
   no inbox is read — so a client resumes on any instance. `db.maintenance` (`{ db, isLeader(), live(make) }`, a shared
   leader's shape) says where what writes for the whole database runs: the writer with one, the holder of the named lock
-  `maintenance` with several (src/maintenance.js); `cleanup()` and `createPipeline()` take it as their `leader` and are
+  `@maintenance` with several (src/maintenance.js); `cleanup()` and `createPipeline()` take it as their `leader` and are
   a `TypeError` without one under several writers, `replicate()` is `ALX_ERR_MANY_WRITERS`.
   tests/many-writers.mongodb.test.js: three processes over one replica set. Budgets raised by measure: the main entry
   96.15 (96.104 KB, 511 B of it), `/all` 225.95 (608 B), `/connector` 11.35 (88 B), `/sync` 51.3 (75 B), `/pipeline` 4.1
   (65 B).
+- **Several writers over one SQLite file.** `sqliteEngine()` is `capabilities.concurrent`: the handles of the engine and
+  of every other connection to the file — another engine of the process, another process on the host (WAL) — and for
+  `:memory:` the engine's handles alone. A slot's log rows keyed `(p, s, seq)`, its index and segments
+  `index:<slot>`/`segments:<slot>`; a record's `rev` (1 at its INSERT, one up at every UPDATE, both RETURNING it: `revs`
+  for every record a set wrote); a set's revs and claims checked as the first statements of its `BEGIN IMMEDIATE`,
+  refused whole (`ALX_ERR_WRITE_CONFLICT { sids, uniques }`); `log.append(…, { with })`. A slot's handle notes every set
+  that writes or removes a record in a `changes` table (its token, the sids, `n` one up from the path's last), and its
+  `db.changes` reads the rows past its cursor every `poll` ms (`sqliteEngine({ poll })`, 50) where `PRAGMA data_version`
+  moved, or at once after a set of the engine's own — one `{ p, records }` a poll, never its own; a row trimmed past a
+  reader (a minute is kept, the path's last always) is `ALX_ERR_FOLLOW_LOST` `reason: 'trimmed'`. Engines of one process
+  over one file share the file's lane; `busy_timeout` is set before `journal_mode`. A handle without a slot notes
+  nothing. A record's text no longer carries a stored object's own `_id`/`rev`, and a record a set made and removed is
+  not in its `assigned`. tests/many-writers.sqlite.test.js: the suite over a file and `:memory:`, two engines over a
+  file, three processes over one file.
+- **Several writers over IndexedDB.** `idbEngine()` is `concurrent` where there is a channel (`channel: null` refuses
+  `writers: 'many'`: the others would never be heard); a slot's log keyed `[p, s, seq]` with its index and segments
+  under `index:<slot>`/`segments:<slot>` (the log store's key changed at version 1: delete a development database); a
+  record's `rev`, counted at every write of a slot's handle from the row its set reads in its own transaction (a handle
+  without a slot reads what it read before, so a rewrite by `_id` reads back as rev 1); a set based on revs or claims
+  read and checked in its readwrite transaction before any write, refused whole (`ALX_ERR_WRITE_CONFLICT { sids, uniques
+  }`); `uniques.claim`; `log.append(…, { with })` in one transaction; `revs` beside `assigned`, a removed sid in
+  neither; a token per handle, so two instances over one engine in one tab hear each other. Slots and the maintenance
+  lock are Web Locks in a browser. The IndexedDB guide's "Write from several tabs".
+- **syncom's own locks are named apart.** The slots and the maintenance of several writers are the named locks
+  `@slot.<name>` and `@maintenance`, and `db.locks.request()` refuses a name that starts with `@` (`ArgumentError`): a
+  lock of the application's could have been a slot. A group that met another writer's write is `log.append.conflict` at
+  debug — the write is made again — never `log.append.failed` nor counted among the failures. Budgets raised by measure:
+  `/idb` 9.4 (9.387 KB, 881 B of it, its several writers), the main entry 96.2 (96.164 KB, 62 B), `/all` 226.05 (83 B),
+  `/versions` 46 (33 B), `/locks` 6.55 (17 B).
 - **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
   its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
   in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),

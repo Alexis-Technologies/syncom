@@ -21,5 +21,14 @@ const engine = idbEngine({ indexedDB: factory, IDBKeyRange: KeyRange, durability
 expectType<IdbEngine>(engine);
 expectAssignable<Engine>(engine);
 expectType<Promise<void>>(engine.destroy());
+// Several writers where there is a channel: a slot's handle, a record's rev, a set's revs.
+expectType<boolean>(engine.capabilities.concurrent);
+void (async () => {
+  const slotted = await idbEngine({ channel: BroadcastChannel }).open('board', { slot: '0' });
+  expectType<number | undefined>((await slotted.records.get('a'))?.rev);
+  expectType<Map<string, number> | undefined>(
+    (await slotted.write({ records: [{ sid: 'a', text: '{}', rev: 0 }] })).revs,
+  );
+})();
 expectError(idbEngine({ durability: 'fast' }));
 void createDatabase({ engine: idbEngine() });

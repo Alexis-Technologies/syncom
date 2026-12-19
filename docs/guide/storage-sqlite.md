@@ -70,12 +70,35 @@ A database in memory, gone with the connection, is the default when you give no 
 
 <<< @/examples/storage-sqlite.mjs#in-memory
 
+## Write from several instances
+
+<<< @/examples/storage-sqlite.mjs#many
+
+With `writers: 'many'` every instance writes the file, none leads: two databases over one engine, two engines over
+the file, or two processes on the machine, each with its engine. Each instance holds a slot, the first free of a pool
+of 64 or the one its `writers: { instance }` names, through a [named lock](./locks), and a slot is a node of its own:
+its identity and origin, its op log and its chain live under the slot, while the records, the reservations of the
+unique keys and the attachments are the database's. A write lands with its log entries in one SQLite transaction,
+its records at the `rev` it read them at. If another instance wrote one of them first, the transaction lands nothing,
+the records are read again and the write is made again from the start, `retries` times (8 by default), then it
+rejects with `ALX_ERR_WRITE_CONFLICT`.
+
+Each instance hears the others' writes: a write notes the records it changed in the file, and every instance reads
+those notes when SQLite says another connection wrote the file, which it asks every `poll` milliseconds (50 by
+default, an option of the engine). Every write lands at once (`defer: 0`), every unique key is checked by the
+storage, and what one writer alone may do is refused: a tag (`ALX_ERR_MANY_WRITERS`), `drop()` and a
+[connector](./connectors). What writes for the database as a whole runs on the holder of the named lock
+`maintenance`: give `db.maintenance` as the `leader` of a [tombstone cleanup](./cleanup) or a
+[pipeline](./pipeline).
+
+The processes share the file through SQLite's WAL, so they run on one machine: never over a network file system.
+
 ## The options that matter
 
 `durable: true`, on the engine or on any database opened through it, sets `PRAGMA synchronous = FULL`: a write
 resolves once SQLite has synced it. Without it, a file the engine opens runs in WAL mode with
 `synchronous = NORMAL`, which survives a crash of the process and may lose the last writes to a power loss.
-[Engines and backends](../reference/engines#sqlite-engine) lists the nine tables the engine creates and
+[Engines and backends](../reference/engines#sqlite-engine) lists the eleven tables the engine creates and
 every option.
 
 `db.quota()` reports the file's size and the free space on its disk.
@@ -84,7 +107,8 @@ every option.
 
 - **Node.js only.** The subpath is not part of the browser build; use [IndexedDB](./storage-indexeddb) there.
 - **No followers.** One instance holds a database (a second open gets `ALX_ERR_LOCKED`), and SQLite serves no
-  read-only follower in another process. Sync a second process instead.
+  read-only follower in another process: [write from several instances](#write-from-several-instances), or sync
+  a second process instead.
 - **One lane per engine.** Statements of every database on one engine run one after another.
 
 ## Coming from RxDB

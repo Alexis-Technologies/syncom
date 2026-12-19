@@ -22,8 +22,9 @@ the lock once the promise `fn` returns settles, whether it resolves or rejects. 
 The shape is the one of the browser's [Web Locks](https://developer.mozilla.org/docs/Web/API/Web_Locks_API)
 `navigator.locks.request()`, over the database instead of the browser.
 
-A name is letters, digits, `_`, `@`, `-` and `.`, from 1 to 128 characters, not starting with a dot: the same
-characters as a [sid](./glossary#sid). Another name is an `ArgumentError`.
+A name is letters, digits, `_`, `@`, `-` and `.`, from 1 to 128 characters, not starting with a dot: the same characters
+as a [sid](./glossary#sid). A name that starts with `@` is syncom's own, the slots and the maintenance of [several
+writers](./storage-mongodb#write-from-several-instances). Another name is an `ArgumentError`.
 
 The `locks` plugin provides `db.locks`. `@alexify/syncom/all` includes it; with the core alone, add it:
 

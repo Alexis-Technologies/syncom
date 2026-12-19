@@ -166,6 +166,7 @@ alert to key on:
 | Level | `event` | When |
 | --- | --- | --- |
 | error | `log.append.failed` | a group could not be written (`from`, `ops`): its seqs are taken back and its writes, with the group gathered behind it, reject; counted in `stats().log.appendFailures` |
+| debug | `log.append.conflict` | several writers: a group's landing met another instance's write (`from`, `ops`, `sids`): its seqs taken back as a failed group's, the write made again — never counted among the failures |
 | warn | `log.pinned` | the log is at twice its retention because something keeps an old entry (`length`, `retention`, `floor`): an op held for a newer schema version (`schemaInfo.waiting`), or a reader of the past that is not done; once while it lasts |
 | error | `log.roll.failed` | sealing the log failed (a segment or the index not written — the disk full); nothing was lost: the groups stay open and durable, the next append rolls again, and `stats().log.rollFailures` counts it |
 | error | `log.flush.failed`, `internal.error` | a bug: the log's write lane or its bookkeeping after an append threw, or a write made at once could not be announced as its group landed (`name: 'log'`); the writes it held are answered all the same |
@@ -232,7 +233,7 @@ alert to key on:
 | warn | `engines.serve.close.failed` | `serveEngine(engine, port, { logger })`: a port that closed and a database, lock, lease or subscription it held could not be let go of (`err`); every other one was |
 | warn | `locks.release.failed` | a named lock of `db.locks` (`@alexify/syncom/locks`) could not be let go of once its `fn` settled, or at `close()` (`lock`: its name, `err`): the medium failed; the lock is stale once its holder's beats stop, or lapses with its lease (MongoDB), and another instance takes it then |
 | warn | `uniques.sync.failed` | the reservations of a collection `removeCollection()` let go of could not be dropped from the engine (`entity`, `err`): the medium failed; the next open drops them against the marker (`uniques/keys.json`) |
-| warn | `maintenance.ask.failed` | several writers: the named lock `maintenance` could not be asked for (`err`): the medium failed; asked again a second later |
+| warn | `maintenance.ask.failed` | several writers: the named lock `@maintenance` could not be asked for (`err`): the medium failed; asked again a second later |
 | warn | `open.release.failed`, `open.close.failed` | an open that failed could not release its lock or close its engine after it (`err`); the open's own error is the one thrown |
 | warn | `open.duplicate.close.failed` | `closeDuplicates`: the writer of this process open at the same path could not be closed (`err`); the open goes on, its lock decides |
 | warn | `edits.unlogged` | `close()` flushed every open text handle and some could not be logged (`handles`, `edits`); the storage closes all the same |

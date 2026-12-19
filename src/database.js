@@ -203,7 +203,7 @@ class Database extends Emitter {
   // held through (the database's own, apart from the slot's) — and how many times a write is tried again.
   #isMany = false;
   // What writes for the database as a whole runs where this says (`db.maintenance`): this instance with one writer,
-  // the holder of the named lock `maintenance` with several.
+  // the holder of the named lock `@maintenance` with several.
   #maintenance = null;
   // The write sets staged for the groups on their way, by first seq (`#stageLanding`).
   #staging = new Map();
@@ -696,13 +696,13 @@ class Database extends Emitter {
     return this;
   }
 
-  // Several writers: the named lock `maintenance`, waited for as long as it takes (the close cuts it short).
+  // Several writers: the named lock `@maintenance`, waited for as long as it takes (the close cuts it short).
   #askMaintenance(onLost, signal) {
     const lock = this.#lockOptions ?? {};
     return acquireNamed({
       db: this.#slotHandle,
       path: this.#path,
-      name: 'maintenance',
+      name: '@maintenance',
       mode: 'wait',
       staleAfter: lock.staleAfter,
       poll: lock.poll,
@@ -1537,7 +1537,7 @@ class Database extends Emitter {
 
   /**
    * Where what writes for the database as a whole runs — `cleanup(db, { leader: db.maintenance })`, a pipeline, a
-   * connector: this instance with one writer; with several, the holder of the named lock `maintenance` (`db`,
+   * connector: this instance with one writer; with several, the holder of the named lock `@maintenance` (`db`,
    * `isLeader()`, `live(make)`, the shape of a shared database's leader).
    */
   get maintenance() {

@@ -8,13 +8,14 @@ The backend over IndexedDB (a file store) and the engine over it (object stores)
 src/idb/idb.js            @alexify/syncom/idb — createIdbFsi({ name, store, indexedDB }): one object store keyed [dir, name], a transaction
                           per file (the file store a database opened over before the engines), and the engine's export — requires engine.js and argument-errors.js only
 src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, channel }): the engine over object stores — kv [p, ns, key],
-                          records [p, sid] (the object as handed, `id` its `_id` beside), pieces [p, sid, name], copies [p, tag, sid], log
-                          [p, seq] with the group's first seq, meta [p, key] (the log's index and segments, the catalog's rows, `ids` the
-                          last `_id` handed out), blobs [p, digest] (a head),
+                          records [p, sid] (the object as handed, `id` its `_id` and `rev` its count of writes beside), pieces [p, sid, name],
+                          copies [p, tag, sid], log [p, s, seq] (a slot's, '' without one) with the group's first seq, meta [p, key] (the
+                          log's index and segments, a slot's under `index:<slot>`/`segments:<slot>`, the catalog's rows, `ids` the last
+                          `_id` handed out), blobs [p, digest] (a head),
                           blobParts [p, id, n] (its bytes) and uniques [p, entity, key, value] (a unique key's reservation: its sid);
-                          one readwrite transaction per write set and per log group, key ranges for
-                          listings, a BroadcastChannel for another tab — requires engine.js, local-id.js, blobs/chunked.js, errors.js, random.js
-                          only
+                          one readwrite transaction per write set and per log group (the group's landing in it, `with`), key ranges for
+                          listings, a BroadcastChannel for another tab and another handle (a token each); many writers where there is a
+                          channel (`concurrent`) — requires engine.js, local-id.js, blobs/chunked.js, errors.js, random.js only
 ```
 
 ## Rules
@@ -25,18 +26,20 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   array component sorts after every string and number, so `[]` is the ceiling). A write set is one readwrite transaction
   over the stores it touches, every request queued before the first `await` (IndexedDB auto-commits a transaction the
   loop leaves idle), committed explicitly where `commit()` exists — and aborted where a request throws (a value no
-  structured clone takes), so the requests queued before it go with it; the log's group is one transaction over `log`.
+  structured clone takes), so the requests queued before it go with it; the log's group is one transaction over `log`
+  (and the stores of the landing it carries, `with`).
   The segments list in memory moves once the medium has it. Booleans never reach a key (none of the keys holds one).
 - **Objects, not texts.** A record is the structured clone of the object the write set handed in, read back as an
   object; `raw(sid)` stringifies on demand; a text that is no record is kept as `{ text }` and reads as `ALX_ERR_INTEGRITY`.
   The log's entries are clones too (a scrub puts the stripped entries again — `scrub`), and the catalog's rows are one
   meta value. `fake-indexeddb` runs it all under Node (`tests/engine.idb.test.js`, `tests/sync.engine.idb-engine.test.js`).
 - **A record's `_id` is counted in the set's own transaction.** The last `_id` handed out is `meta` `[p, 'ids']`,
-  read and moved inside the readwrite transaction of the write set that makes a record (`idsOf`), so another tab that
+  read and moved inside the readwrite transaction of the write set that makes a record (`readSet`), so another tab that
   writes next counts on from it and a set that aborts takes nothing of it; the `_id` rides on the record's row (`id`,
-  beside `stored` — the object handed in is never touched; a read lays it on the clone it answers). A row that names
-  its `_id` (the one the core read) is taken at its word and costs no read: a set whose every row names one queues
-  its requests at once, as before. A row that names none is looked up in the same transaction (the row it would
+  beside `stored` — the object handed in is never touched, and its own `_id` and `rev`, one read back, are not kept;
+  a read lays the row's on the clone it answers). A row that names its `_id` (the one the core read) is taken at its
+  word and costs no read in a handle without a slot: a set whose every row names one, none based on a rev and
+  nothing claimed, queues its requests at once, as before. A row that names none is looked up in the same transaction (the row it would
   overwrite keeps its `_id`), and the set's requests wait for that read — one round, all of them together.
 - **A blob is a head row and its bytes rows of `blobParts`.** `blobs` is `chunkedBlobs` (src/blobs/chunked.js) over
   the two stores: `blobs` `[p, digest]` → `{ id, size, count }`, `blobParts` `[p, id, n]` → a Uint8Array of
@@ -53,3 +56,23 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   set's `drop` is a range delete over the key, its `remove` a delete, its `put` a put, made in that order (IndexedDB
   runs a transaction's requests as they were made) and aborted with the set. `list` is one `getAll` over the key's
   range, after `after` exclusive, in IndexedDB's order of keys: a text's code units.
+- **Several writers: a slot's log, a record's count, a set checked inside its transaction.** `concurrent` is
+  `canBroadcast`: IndexedDB's transactions make every check atomic, but an instance learns what the others wrote
+  through the channel alone — without one its cache and catalog would never hear of them. `open(path, { slot })` (a
+  record sid's class, `SLOT`, said again here: src/shape.js would ship whole with the subpath; an ArgumentError
+  otherwise) keys the handle's log rows `[p, s, seq]` (`''` without a slot: the log store's key is the slot's from
+  the first version, a development database made before it is deleted) and its index and segments
+  `index:<slot>`/`segments:<slot>`; every other store is the path's. A record's row carries `rev`, its count of
+  writes: one up from the row the set read in its own transaction, 1 at its insert. A slot's handle reads every row
+  it puts (`planOf`: the others compare against its count); a handle without a slot reads what it read before — a
+  row that names no `_id`, a row based on a rev — and puts a rewrite that names its `_id` without a read and without
+  a count, read back as rev 1 (`revOf`): one writer, whom nobody compares against, keeps its write a set of requests
+  queued at once. A set with a row based on a rev or a `uniques.claim` reads those rows and the claims' holders in
+  one round BEFORE any write (`readSet`), and `checkMoved` throws `ALX_ERR_WRITE_CONFLICT { sids, uniques }` naming
+  everything that moved — the transaction aborted, nothing written; IndexedDB runs two readwrite transactions over
+  one store one at a time, across connections and tabs alike, which is the compare-and-set. `log.append`'s `with` is
+  a write set landed in the group's transaction (`landSet`): the answer `{ assigned, revs }` where it was `true`, a
+  conflict to `onFail` as any failed group. `revs` is answered where a row was based on a rev (empty otherwise), a
+  record the set made and removed in neither map. Every message a handle posts carries its own token (`mint`, one
+  per `open`), so two instances over one engine in one tab hear each other and neither hears itself. Slots and the
+  `maintenance` lock are src/named-lock.js's: Web Locks in a browser, the `locks` kv namespace elsewhere.

@@ -55,9 +55,30 @@ writer:
 
 The follower hears each write set over a `BroadcastChannel`, reads the records again and wakes its queries.
 It writes nothing (a write rejects with `ALX_ERR_READ_ONLY`), and it sees a write once the writer has landed its record,
-up to `defer` ms after the write resolved in the first tab. For tabs that all write, use
-[leader election](./leader-election): one tab leads and the others write through it, with a new leader when it
-closes.
+up to `defer` ms after the write resolved in the first tab. For tabs that all write, let each write the database
+itself (the next section), or use [leader election](./leader-election): one tab leads and the others write through
+it, with a new leader when it closes.
+
+## Write from several tabs
+
+<<< @/examples/storage-indexeddb.mjs#many
+
+With `writers: 'many'` every tab writes, none leads. Each one holds a slot, a Web Lock its tab holds until it closes
+(the first free of 64, or the one `writers: { instance }` names), and a slot is a node of its own: its identity, its
+op log and its chain are the slot's, while the records, the reservations of unique keys and the attachments are the
+database's. A write lands with its log entries in one IndexedDB transaction, its records at the `rev` it read them
+at. If another tab wrote one of them first, the transaction lands nothing, the records are read again and the write
+is made again from the start, so `expect`, `swap`, an insert's absence and the unique keys are decided over what the
+records are now. After `retries` tries, 8 by default, it rejects with `ALX_ERR_WRITE_CONFLICT`. Each tab hears the
+others' writes over the `BroadcastChannel` and reads those records again.
+
+It needs the channel: with `channel: null` the engine is not `concurrent` and `writers: 'many'` is refused. Every
+write lands at once (`defer: 0`) and waits for its transaction, so a tab that writes in bursts does more work than a
+single writer that gathers them, and what one writer alone may do is refused: a tag (`ALX_ERR_MANY_WRITERS`),
+`drop()` and a [connector](./connectors). A message over the channel is not durable, so a tab that misses one reads
+the record as it last saw it until it reads it again; a write of that record never lands over the newer one. Pick
+leader election instead when the tabs mostly read and one writer is enough, or when every write should be gathered
+into the `defer` window.
 
 ## Run it in Node.js
 
@@ -88,7 +109,8 @@ engine; the file store is there for code that wants the files layout, for instan
 ## Coming from RxDB
 
 RxDB's own IndexedDB storage is a Premium plugin, and its free option goes through Dexie.js. syncom's engine
-ships in the package, with no dependency. Several tabs are not peers sharing one store here: one writes and the
-others follow it or write through a leader.
+ships in the package, with no dependency. Several tabs share one store either as writers of their own
+(`writers: 'many'`, each through a slot, a write landed at the revision it read) or as one writer that the others
+follow or write through.
 
 <FromRxdb page="rx-storage-indexeddb" :rows="['indexeddb', 'multiTab', 'quotas']" />

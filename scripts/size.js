@@ -288,7 +288,9 @@ const ENTRIES = [
   // 96.15 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
   // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (96.104 KB measured, 511 B of it). 96.15, raised
   // by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 96.15 },
+  // 96.2 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+  // logged at debug (2026-12-19) (96.164 KB measured, 62 B of it). 96.2, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 96.2 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -330,7 +332,9 @@ const ENTRIES = [
   // 8.55 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
   // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (8.526 KB measured, 53 B of it).
   // 8.55, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 8.55 },
+  // 9.4 with several writers over IndexedDB (a slot's log, `rev` and the check of a set in its own transaction,
+  // `uniques.claim`, `with`; 2026-12-19) (9.387 KB measured, 881 B of it). 9.4, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 9.4 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -919,7 +923,9 @@ const ENTRIES = [
   // 225.95 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
   // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (225.927 KB measured, 608 B of it). 225.95,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 225.95 },
+  // 226.05 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+  // logged at debug (2026-12-19) (226.008 KB measured, 83 B of it). 226.05, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 226.05 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1502,7 +1508,9 @@ const ENTRIES = [
     // 45.95 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
     // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (45.922 KB measured, 513 B of it).
     // 45.95, raised by measure.
-    budget: 45.95,
+    // 46 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+    // logged at debug (2026-12-19) (45.954 KB measured, 33 B of it). 46, raised by measure.
+    budget: 46,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1521,7 +1529,9 @@ const ENTRIES = [
   // Named locks over the database's medium: Web Locks, the engine's own (MongoDB's mutex), or the `locks` kv
   // namespace held as the database's lock is — measured with the lock's lease it shares with the core (2026-12-18).
   // 6.453 measured; 6.5.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 6.5 },
+  // 6.55 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
+  // logged at debug (2026-12-19) (6.512 KB measured, 17 B of it). 6.55, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 6.55 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

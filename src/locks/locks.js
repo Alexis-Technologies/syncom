@@ -94,8 +94,11 @@ class Locks {
     const given = typeof options === 'function' ? {} : options;
     const run = typeof options === 'function' ? options : fn;
     try {
-      if (!isLockName(name)) {
-        throw new ArgumentError('locks.request(name): a name is letters, digits, _ @ - . (128 at most, no leading .)');
+      // A name that starts with `@` is syncom's own: a slot of several writers (`@slot.<n>`), the maintenance.
+      if (!isLockName(name) || name.charCodeAt(0) === 64) {
+        throw new ArgumentError(
+          'locks.request(name): a name is letters, digits, _ @ - . (128 at most, no leading . or @)',
+        );
       }
       if (typeof run !== 'function') throw new ArgumentError('locks.request(name, [options], fn): fn is a function');
       return this.#request(name, optionsOf(given ?? {}), run);
