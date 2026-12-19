@@ -81,8 +81,9 @@ its identity and origin, its op log and its chain live under the slot, while the
 reservations and the attachments are the database's. A write lands with its log entries in one transaction, its
 records at the `rev` it read them at. If another instance wrote one of them first, the transaction lands nothing,
 the records are read again and the write is made again from the start: `expect`, `swap`, an insert's absence, the
-validator and the unique keys are decided again over what the records are now. After `retries` tries, 8 by
-default, it rejects with `ALX_ERR_WRITE_CONFLICT`. A peer's ops land the same way, applied again over the records
+validator and the unique keys are decided again over what the records are now. A [transaction](./transactions-conflicts)'s
+function runs again too, so keep what it counts inside it. After `retries` tries, 8 by default, it rejects with
+`ALX_ERR_WRITE_CONFLICT`. A peer's ops land the same way, applied again over the records
 another instance moved. Each instance hears the others' writes through the change stream, as a follower does.
 
 This needs `transactions: true` and change streams (a replica set). Every write lands at once (`defer: 0`), every

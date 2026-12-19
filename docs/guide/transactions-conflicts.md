@@ -49,6 +49,10 @@ each of them lands whole.
 A transaction is local. It makes the ops land together on this node and travel together to the others,
 but each op still merges on its own when it arrives, by the rules below.
 
+With [several writers over one database](./storage-mongodb#write-from-several-instances), another instance may write
+one of the transaction's records while `fn` runs. The transaction then lands nothing and `fn` runs again over the
+records as they are now. Keep what `fn` counts or collects inside it, and leave side effects for after it resolves.
+
 ## Write only if the record still holds what you expect
 
 `swap(sid, changes, expected)` writes only if the fields of `expected` still hold those values, compared

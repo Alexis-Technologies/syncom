@@ -196,11 +196,14 @@ const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
   let since = 0;
   for (const id of core.catalog.sids()) {
     if (!due(await core.entries.load(id))) continue;
+    // The fields laid again, counted by the try that landed: under several writers a conflict runs `fn` again.
+    let laid = null;
     const { result: moved, done } = await core.transact(
       async (tx) => {
+        laid = {};
         const entry = await tx.current(id);
         if (!due(entry)) return false;
-        await migrateRecord(tx, id, entry, { actor }, result);
+        await migrateRecord(tx, id, entry, { actor }, laid);
         return true;
       },
       { actor },
@@ -208,6 +211,7 @@ const migrate = async (core, { entities = null, batch = 100, actor } = {}) => {
     if (done !== null) await done;
     if (!moved) continue;
     result.migrated++;
+    for (const key of Object.keys(laid)) result[key] = (result[key] ?? 0) + laid[key];
     if (++since >= batch) {
       since = 0;
       await new Promise((resolve) => setTimeout(resolve, 0));

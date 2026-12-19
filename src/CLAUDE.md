@@ -77,7 +77,7 @@ src/lock.js               exclusive open: Web Locks or the root namespace's lock
                           engine.js, random.js, runtime.js only
 src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
                           its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared) — requires named-lock.js, errors.js only
-src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `maintenance` lock with
+src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with
                           several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
                           `locks` kv namespace, a fencing token at every grant — requires lock.js, engine.js and errors.js only
@@ -548,7 +548,8 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   does. A local write is landed WITH its log group, one transaction (src/log.js `land` → `#stageLanding`: the
   in-flight entries, each row at the `rev` its entry was made from — `keepRev`, never a later read's), awaited in the
   queue; ALX_ERR_WRITE_CONFLICT fails the group (`#fail`) and src/commit.js reads again and makes the write again from
-  `prepare`. A peer's page lands after its group (`#persistBatch` → `#refold`). No catalog saved; tags, `drop()` refused.
+  `prepare` — a transaction's `fn` runs again, so a caller of `transact` keeps what it counts inside `fn`
+  (`Collection#bulk`, `migrate()`, src/mql/writes.js). A peer's page lands after its group (`#persistBatch` → `#refold`). No catalog saved; tags, `drop()` refused.
 - **A database is called by its name, and held in its process.** `#loadName` reads the root's `name.json` BEFORE
   the api plugins set up (`syncom.db`, a log record's `db`), refuses another (`ALX_ERR_NAME_MISMATCH`); coordination
   stays by `path`. `#checkDuplicate` (src/registry.js) meets a second writer of this process before its engine opens:

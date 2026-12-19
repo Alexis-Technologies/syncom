@@ -348,6 +348,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   debug — the write is made again — never `log.append.failed` nor counted among the failures. Budgets raised by measure:
   `/idb` 9.4 (9.387 KB, 881 B of it, its several writers), the main entry 96.2 (96.164 KB, 62 B), `/all` 226.05 (83 B),
   `/versions` 46 (33 B), `/locks` 6.55 (17 B).
+- **A transaction run again after a conflict tells what it did once.** Under several writers a conflict runs a
+  transaction's `fn` again over the records as they are now; a bulk's verdicts (`bulkInsert`, `bulkUpsert`,
+  `bulkDelete`), the fields `migrate()` laid again and `/mql`'s counts and ids (`matchedCount`, `modifiedCount`,
+  `deletedCount`, `insertMany`'s ids) were gathered outside `fn` and counted every try — `updateOne` answered
+  `matchedCount: 3`. They are the try's that landed now, and `transact()` says that `fn` may run again. MANY-9. Budgets
+  raised by measure: `/all` 242.1 (242.082 KB, 106 B of it), `/mql` 18.45 (18.403 KB, 73 B).
 - **MongoDB driver syntax over the collections (`@alexify/syncom/mql`).** `createDatabase({ plugins: [query, mql] })`
   (in `/all`) puts the driver's methods on every collection: `find()` (a `FindCursor`: `sort`, `skip`, `limit`,
   `project`, `toArray`, `next`, `hasNext`, `tryNext`, `forEach`, `map`, `rewind`, `close`, `clone`, `for await`, read a

@@ -172,10 +172,9 @@ const runManyWriterTests = (medium) => {
     assert.strictEqual(engine.capabilities.concurrent, true);
   });
 
-  it('should make a write again from its prepare after a conflict, and give up after its retries', async (t) => {
-    const inner = medium();
-    // An engine whose landings meet a conflict as many times as `conflicts` says: as if another instance moved the
-    // record between every prepare and its landing.
+  // An engine whose landings meet a conflict as many times as `refuse(n)` says: as if another instance moved the
+  // record between every prepare and its landing. `tried()` counts the landings tried since the last `refuse`.
+  const conflicting = (inner) => {
     let conflicts = 0;
     let tried = 0;
     const engine = {
@@ -198,27 +197,64 @@ const runManyWriterTests = (medium) => {
         return { ...db, log };
       },
     };
+    const refuse = (count) => {
+      conflicts = count;
+      tried = 0;
+    };
+    return { engine, refuse, tried: () => tried };
+  };
+
+  it('should make a write again from its prepare after a conflict, and give up after its retries', async (t) => {
+    const { engine, refuse, tried } = conflicting(medium());
     const db = await createDatabase({ engine, path: `conflict-${++n}`, logger: false, writers: { retries: 3 } });
     t.after(() => db.close());
     const sid = await db.insert({ n: 1 });
-    conflicts = 2;
-    tried = 0;
+    refuse(2);
     await db.update(sid, { n: 2 });
-    assert.strictEqual(tried, 3, 'twice refused, then landed');
+    assert.strictEqual(tried(), 3, 'twice refused, then landed');
     assert.strictEqual((await db.get(sid)).n, 2);
-    conflicts = 5;
-    tried = 0;
+    refuse(5);
     await assert.rejects(db.update(sid, { n: 3 }), (error) => {
       assert.strictEqual(error.code, 'ALX_ERR_WRITE_CONFLICT');
       assert.strictEqual(error.sid, sid);
       assert.strictEqual(error.attempts, 3);
       return true;
     });
-    assert.strictEqual(tried, 3);
+    assert.strictEqual(tried(), 3);
     assert.strictEqual((await db.get(sid)).n, 2, 'nothing of the write landed');
-    conflicts = 0;
+    refuse(0);
     await db.update(sid, { n: 4 });
     assert.strictEqual((await db.get(sid)).n, 4, 'the seqs taken back: the next write goes on');
+  });
+
+  it('should tell what a transaction did once, however often a conflict made it run again', async (t) => {
+    const { engine, refuse, tried } = conflicting(medium());
+    const db = await createDatabase({
+      engine,
+      path: `recount-${++n}`,
+      logger: false,
+      writers: { retries: 3 },
+      schema: { entities: { Task: {} } },
+    });
+    t.after(() => db.close());
+    refuse(2);
+    const bulk = await db.Task.bulkInsert([{ title: 'a' }, { title: 'b' }]);
+    assert.strictEqual(tried(), 3, 'the transaction ran three times');
+    assert.deepStrictEqual([bulk.success.length, bulk.error.length], [2, 0], 'the verdicts of the try that landed');
+    refuse(1);
+    const one = await db.Task.updateOne({ sid: bulk.success[0] }, { $set: { done: true } });
+    assert.deepStrictEqual([one.matchedCount, one.modifiedCount], [1, 1]);
+    refuse(1);
+    const all = await db.Task.updateMany({}, { $set: { seen: true } });
+    assert.deepStrictEqual([all.matchedCount, all.modifiedCount], [2, 2]);
+    refuse(1);
+    const inserted = await db.Task.insertMany([{ title: 'c' }, { title: 'd' }]);
+    assert.strictEqual(inserted.insertedCount, 2);
+    assert.strictEqual(Object.keys(inserted.insertedIds).length, 2);
+    refuse(1);
+    const removed = await db.Task.deleteMany({ title: { $in: ['c', 'd'] } });
+    assert.strictEqual(removed.deletedCount, 2);
+    assert.strictEqual(await db.Task.countDocuments({}), 2);
   });
 };
 

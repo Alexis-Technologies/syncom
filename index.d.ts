@@ -3077,7 +3077,9 @@ export interface Database {
    * durable or none, one chain block, each record's file written once, the
    * `commit` events after; `tx.get()`/`tx.has()` read the records as the
    * transaction left them. A throw from `fn` or a refused write leaves
-   * nothing appended. Resolves to what `fn` returned, once landed.
+   * nothing appended. Resolves to what `fn` returned, once landed. Under
+   * several writers (`writers: 'many'`) a conflict runs `fn` again over the
+   * records as they are now: keep what it counts inside it.
    */
   transact<T>(fn: (tx: Transaction) => T | Promise<T>, options?: TransactOptions): Promise<T>;
   /**

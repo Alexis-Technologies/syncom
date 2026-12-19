@@ -933,7 +933,9 @@ const ENTRIES = [
   // 242 with MongoDB's driver syntax registered (@alexify/syncom/mql: the filter, update and pipeline translated, the
   // cursors, the expressions) and the collection hook (2026-12-19) (241.979 KB measured, 16354 B of it). 242, raised
   // by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 242 },
+  // 242.1 with a transaction run again after a conflict telling what it did once (a bulk's verdicts, migrate()'s
+  // counts, /mql's; 2026-12-19) (242.082 KB measured, 106 B of it). 242.1, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 242.1 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1547,7 +1549,9 @@ const ENTRIES = [
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 18.35 },
+  // 18.45 with its counts and ids those of the try that landed, a conflict having run a transaction again
+  // (2026-12-19) (18.403 KB measured, 73 B of it). 18.45, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 18.45 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

@@ -254,6 +254,9 @@ class Collection extends Emitter {
     try {
       await this.#storage.transact(
         async (tx) => {
+          // Several writers run `fn` again after a conflict: the verdicts are the try's that landed.
+          success.length = 0;
+          error.length = 0;
           for (let i = 0; i < rows.length; i++) {
             let sid = null;
             try {

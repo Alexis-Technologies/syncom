@@ -78,17 +78,23 @@ const insertRows = async (storage, name, docs, indexes, isOrdered, options) => {
   const errors = [];
   for (let from = 0; from < docs.length; from += PAGE) {
     if (isOrdered && errors.length > 0) break;
+    // A page's verdicts are the try's that landed: under several writers a conflict runs `fn` again.
+    const page = { sids: [], errors: [] };
     await storage.transact(async (tx) => {
+      page.sids = [];
+      page.errors = [];
       for (let i = from; i < Math.min(from + PAGE, docs.length); i++) {
         try {
-          sids.push([indexes[i], await tx.insert({ ...docs[i], $type: name }, { actor: options.actor })]);
+          page.sids.push([indexes[i], await tx.insert({ ...docs[i], $type: name }, { actor: options.actor })]);
         } catch (error) {
           if (!isOwnVerdict(error)) throw error;
-          errors.push([indexes[i], error]);
+          page.errors.push([indexes[i], error]);
           if (isOrdered) return;
         }
       }
     }, transactOf(options));
+    for (let i = 0; i < page.sids.length; i++) sids.push(page.sids[i]);
+    for (let i = 0; i < page.errors.length; i++) errors.push(page.errors[i]);
   }
   return { sids, errors };
 };
@@ -133,6 +139,10 @@ const changeIn = async (collection, storage, cursor, sids, change, options) => {
   const matcher = change.update === undefined ? null : matcherOf(collection);
   const out = { matched: 0, modified: 0, last: null };
   await storage.transact(async (tx) => {
+    // Counted by the try that landed: under several writers a conflict runs `fn` again.
+    out.matched = 0;
+    out.modified = 0;
+    out.last = null;
     for (let i = 0; i < sids.length; i++) {
       const before = await tx.get(sids[i]);
       const localId = storage.localIdOf(sids[i]);
@@ -154,6 +164,8 @@ const changeIn = async (collection, storage, cursor, sids, change, options) => {
 const deleteIn = async (storage, cursor, sids, options) => {
   const out = { deleted: 0, last: null };
   await storage.transact(async (tx) => {
+    out.deleted = 0;
+    out.last = null;
     for (let i = 0; i < sids.length; i++) {
       const before = await tx.get(sids[i]);
       const localId = storage.localIdOf(sids[i]);
