@@ -23,7 +23,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | Import | What it is | Registered or called how |
 | --- | --- | --- |
 | `@alexify/syncom` | the core | — |
-| `@alexify/syncom/all` | the core with every shipped plugin registered: `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, ahead of the caller's (a plugin given twice is given once) | `createDatabase()` of `/all` |
+| `@alexify/syncom/all` | the core with every shipped plugin registered: `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `mql`, ahead of the caller's (a plugin given twice is given once) | `createDatabase()` of `/all` |
 | `@alexify/syncom/text` | the `list` and `text` kinds: Fugue runs, marks, cursors, `splice` … `move`, embeds and blocks, `openText()` | `createDatabase({ plugins: [text] })` |
 | `@alexify/syncom/tree` | the `tree` kind: a movable tree per field, `treeMove`, `treeRemove` | `createDatabase({ plugins: [tree] })` |
 | `@alexify/syncom/signing` | the identity as an Ed25519 key, every own op signed, a peer's verified (`sync.signatures`); the key functions | `createDatabase({ plugins: [signing] })` |
@@ -35,6 +35,7 @@ importer sees the same names (`tests/package/esm.test.js`). Types sit beside eve
 | `@alexify/syncom/versions` | the past: `get(sid, { at })`, `history()`, `diff()`, `restore()`, the tags; `applyPatches()` and `compact()` stay in the core | `createDatabase({ plugins: [versions] })` |
 | `@alexify/syncom/local` | local documents: `db.local` and `collection.local`, JSON values beside the records that never become an op | `createDatabase({ plugins: [local] })` |
 | `@alexify/syncom/locks` | named locks: `db.locks.request()` holds a name among every instance over the database's medium (Web Locks in a browser, MongoDB's `mutexes`, else the `locks` kv namespace), a fencing token at every grant | `createDatabase({ plugins: [locks] })` |
+| `@alexify/syncom/mql` | the MongoDB driver's methods on every collection — `find()`, `insertOne()`, `updateMany()`, `bulkWrite()`, `aggregate()` — over syncom's query and write path | `createDatabase({ plugins: [query, mql] })` |
 | `@alexify/syncom/telemetry` | the OpenTelemetry adapter: `{ api }` or `{ tracer, meter }` into the writer the engine records through; `createTelemetry()` | `createDatabase({ plugins: [telemetry], telemetry })` |
 | `@alexify/syncom/attachments` | bytes beside a record in the engine's blobs store, named on it as a register that replicates; fetched from a peer on demand, checked by digest | `createDatabase({ plugins: [attachments({ compression })] })` |
 | `@alexify/syncom/state` | persistent app state by name and path, over a record (replicated, a path a register) or a local document | `createState(db, name)` |
@@ -128,8 +129,8 @@ fails when one passes its budget or when a bare import reaches a browser bundle.
 carries the core modules it stands on, so the rows do not add up: in an app bundle those are counted once,
 and the script checks it (the core and every block bundled together weigh what `/all` weighs, within
 0.3 KB). The editor adapters carry the generic binding under them, and none bundles its editor. The
-numbers below were measured on 2026-12-15 (the editors on 2026-12-17, `/locks` on 2026-12-19); `pnpm size` prints the
-current ones with their budgets.
+numbers below were measured on 2026-12-15 (the editors on 2026-12-17, `/locks` and `/mql` on 2026-12-19); `pnpm size`
+prints the current ones with their budgets.
 
 | Entry | min+gzip | Entry | min+gzip |
 | --- | ---: | --- | ---: |
@@ -158,5 +159,6 @@ current ones with their budgets.
 | `/testing` | 10.2 KB | `/mcp` | 3.1 KB |
 | `/blobs` | 7.0 KB | `/s3` | 8.0 KB |
 | `/quill` | 13.8 KB | `/locks` | 6.4 KB |
+| `/mql` | 18.4 KB | | |
 
 `/sqlite` and `/mongodb` are Node only and carry no browser budget (8.1 KB and 11.7 KB bundled for Node).

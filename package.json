@@ -172,6 +172,10 @@
       "types": "./src/locks/locks.d.ts",
       "default": "./src/locks/locks.js"
     },
+    "./mql": {
+      "types": "./src/mql/mql.d.ts",
+      "default": "./src/mql/mql.js"
+    },
     "./state": {
       "types": "./src/state/state.d.ts",
       "default": "./src/state/state.js"

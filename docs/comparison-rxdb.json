@@ -2139,10 +2139,10 @@
           "detail": "`{ priority: { $gt: '2' } }` over numbers matches nothing (verified). On an array field, any element may match."
         },
         "opSet": {
-          "mark": "⚠️",
-          "text": "`$in`, `$nin`; no `$all` (an `$and` of equalities instead)",
-          "source": "src/query/cursor.js",
-          "detail": "`{ tags: { $all: [...] } }` is `TypeError: select(): unknown operator $all` (verified)."
+          "mark": "✅",
+          "text": "`$in`, `$nin`, `$all`",
+          "source": "src/query/cursor.js; src/mql/filter.js",
+          "detail": "`$all: []` matches every array in syncom's query; `/mql` takes MongoDB's, where an empty `$all` matches nothing."
         },
         "opExistence": {
           "mark": "✅",
@@ -2161,9 +2161,9 @@
         },
         "opLogical": {
           "mark": "✅",
-          "text": "`$and`, `$or`, and `$not` over a whole query; no `$nor`, no field-level `$not`",
-          "source": "src/query/cursor.js",
-          "detail": "`$nor: [a, b]` is written `$not: { $or: [a, b] }`; `{ f: { $not: { $gt: 5 } } }` is `$not: { f: { $gt: 5 } }`. A field-level `$not` is `unknown operator` (verified)."
+          "text": "`$and`, `$or`, `$nor`, and `$not` over a whole query; a field-level `$not` through `/mql`",
+          "source": "src/query/cursor.js; src/mql/filter.js",
+          "detail": "`{ f: { $not: { $gt: 5 } } }` is `$not: { f: { $gt: 5 } }` in syncom's query, and MongoDB's field-level `$not` in `/mql`'s filter (a `$nor` of the condition)."
         },
         "opMod": {
           "mark": "✅",

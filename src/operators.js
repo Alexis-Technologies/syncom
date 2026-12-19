@@ -1,26 +1,43 @@
 'use strict';
 
-// The update operators (`update(sid, { $set, $unset, $inc, $addToSet, $pull,
-// $push, $pop, $min, $max, $rename })`), each laid onto the write API by the
-// kind of the field it names — the op model has a method per kind, and an
-// operator is only ever a name for one of them: `$inc` is `inc()` on a
-// counter (a register refuses it, ALX_ERR_FIELD_KIND), `$addToSet`/`$pull` are
-// `add()`/`remove()` on a set and a last-writer-wins rewrite of an array
-// held by a register, `$push`/`$pop` a `push()`/`splice()` on a list and
-// a rewrite of a register's array, `$min`/`$max` a `set` only where the
-// comparison holds, `$rename` an `unset` and a `set`. A delta is written in
-// operators or in fields, never both. `expand` is pure: the calls, decided
-// over the record as it reads (`view`) and the kind of each field
+// The update operators (`update(sid, { $set, $unset, $inc, $mul, $addToSet,
+// $pull, $push, $pop, $min, $max, $rename })`), each laid onto the write API
+// by the kind of the field it names — the op model has a method per kind,
+// and an operator is only ever a name for one of them: `$inc` is `inc()` on
+// a counter (a register refuses it, ALX_ERR_FIELD_KIND), `$mul` a rewrite of
+// a register's number, `$addToSet`/`$pull` are `add()`/`remove()` on a set
+// and a last-writer-wins rewrite of an array held by a register,
+// `$push`/`$pop` a `push()`/`splice()` on a list and a rewrite of a
+// register's array (`$push`'s `$each`, `$position`, `$slice` and `$sort`
+// MongoDB's, `$sort` a register's alone), `$min`/`$max` a `set` only where
+// the comparison holds, `$rename` an `unset` and a `set`. A delta is written
+// in operators or in fields, never both. `expand` is pure: the calls,
+// decided over the record as it reads (`view`) and the kind of each field
 // (`kindAt`); the caller runs them inside the queue, where both are
-// current. Requires args.js, shape.js, paths.js and argument-errors.js only: it
-// ships to the browser.
+// current. Requires args.js, shape.js, paths.js, sorted.js and
+// argument-errors.js only: it ships to the browser.
 
 const { fieldName, fieldNames, jsonValue } = require('./args.js');
 const { isPlainObject, canonical } = require('./shape.js');
 const { valueAt } = require('./paths.js');
+const { compare } = require('./sorted.js');
 const { ArgumentError } = require('./argument-errors.js');
 
-const OPERATORS = new Set(['$set', '$unset', '$inc', '$addToSet', '$pull', '$push', '$pop', '$min', '$max', '$rename']);
+const OPERATORS = new Set([
+  '$set',
+  '$unset',
+  '$inc',
+  '$mul',
+  '$addToSet',
+  '$pull',
+  '$push',
+  '$pop',
+  '$min',
+  '$max',
+  '$rename',
+]);
+// The modifiers of a `$push` beside `$each` (MongoDB's), which they need.
+const PUSH_MODIFIERS = new Set(['$each', '$position', '$slice', '$sort']);
 
 /**
  * Whether `delta` is written in operators: every key one of them. A delta
@@ -163,6 +180,106 @@ const setOp = (context, op, given) => {
   }
 };
 
+// A `$push` of a field: `{ elements, position, slice, sort }` — one value, or `{ $each, $position, $slice, $sort }`
+// (MongoDB's modifiers, which need `$each`); a modifier absent is undefined. An object with another `$` key is a value.
+const pushOf = (value) => {
+  if (!isPlainObject(value) || !Object.hasOwn(value, '$each')) {
+    if (isPlainObject(value)) {
+      for (const key of Object.keys(value)) {
+        if (PUSH_MODIFIERS.has(key)) throw new ArgumentError(`update(): $push ${key} needs $each`);
+      }
+    }
+    return { elements: [jsonValue('update', value)], position: undefined, slice: undefined, sort: undefined };
+  }
+  for (const key of Object.keys(value)) {
+    if (!PUSH_MODIFIERS.has(key)) {
+      throw new ArgumentError(`update(): $push takes $each, $position, $slice, $sort (${key})`);
+    }
+  }
+  const { $position: position, $slice: slice, $sort: sort } = value;
+  if (position !== undefined && !Number.isSafeInteger(position)) {
+    throw new ArgumentError('update(): $push $position takes an integer');
+  }
+  if (slice !== undefined && !Number.isSafeInteger(slice)) {
+    throw new ArgumentError('update(): $push $slice takes an integer');
+  }
+  if (sort !== undefined && sort !== 1 && sort !== -1 && !isSortSpec(sort)) {
+    throw new ArgumentError('update(): $push $sort takes 1, -1 or { field: 1 | -1 }');
+  }
+  return { elements: elementsOf('$push', value, '$each'), position, slice, sort };
+};
+
+// `{ field: 1 | -1, … }`: a `$push`'s `$sort` of elements by their fields (paths by `/`).
+const isSortSpec = (sort) => {
+  if (!isPlainObject(sort)) return false;
+  const keys = Object.keys(sort);
+  for (let i = 0; i < keys.length; i++) {
+    if (sort[keys[i]] !== 1 && sort[keys[i]] !== -1) return false;
+  }
+  return keys.length > 0;
+};
+
+// Where a `$position` puts the elements in an array of `length`: from the start, or from the end where negative —
+// clamped to the array.
+const positionIn = (position, length) => {
+  if (position === undefined) return length;
+  if (position < 0) return Math.max(0, length + position);
+  return Math.min(position, length);
+};
+
+// What a `$slice` keeps of an array of `length`: `[from, to)` — the first n, the last -n, none for 0.
+const sliceOf = (slice, length) => {
+  if (slice >= 0) return [0, Math.min(slice, length)];
+  return [Math.max(0, length + slice), length];
+};
+
+// A register's array with a `$push` laid in: the elements at their position, the whole sorted, then sliced.
+const pushedInto = (array, push) => {
+  const next = [];
+  const at = positionIn(push.position, array.length);
+  for (let i = 0; i < at; i++) next.push(array[i]);
+  for (let i = 0; i < push.elements.length; i++) next.push(push.elements[i]);
+  for (let i = at; i < array.length; i++) next.push(array[i]);
+  if (push.sort !== undefined) next.sort(sorterOf(push.sort));
+  if (push.slice === undefined) return next;
+  const kept = sliceOf(push.slice, next.length);
+  return next.slice(kept[0], kept[1]);
+};
+
+// The order of a `$push`'s `$sort`: the elements themselves (1, -1), or by the fields a spec names, in the order of
+// values a query sorts by (src/sorted.js compare).
+const sorterOf = (sort) => {
+  if (sort === 1 || sort === -1) return (a, b) => sort * compare(a, b);
+  const keys = Object.keys(sort);
+  return (a, b) => {
+    for (let i = 0; i < keys.length; i++) {
+      const order = compare(valueAt(a, keys[i]), valueAt(b, keys[i]));
+      if (order !== 0) return sort[keys[i]] * order;
+    }
+    return 0;
+  };
+};
+
+// A `$push` on a list: the elements put at their position (a `splice` where it is not the end), then the cut a
+// `$slice` makes of the list they leave — `$sort` is a register's alone: a list keeps the order it was given.
+const pushOnList = (context, field, push) => {
+  if (push.sort !== undefined) {
+    throw new ArgumentError(
+      `update(): $push $sort takes a register's array (${field} holds a list, kept in its order)`,
+    );
+  }
+  const array = context.current(field);
+  const length = Array.isArray(array) ? array.length : 0;
+  const at = positionIn(push.position, length);
+  if (at === length) context.calls.push(['push', field, push.elements]);
+  else context.calls.push(['splice', field, at, 0, push.elements]);
+  if (push.slice === undefined) return;
+  const total = length + push.elements.length;
+  const kept = sliceOf(push.slice, total);
+  if (kept[1] < total) context.calls.push(['splice', field, kept[1], total - kept[1]]);
+  if (kept[0] > 0) context.calls.push(['splice', field, 0, kept[0]]);
+};
+
 // `$min`/`$max`: a set only where the comparison holds.
 const minMax = (context, op, given) => {
   const fields = object(op, given);
@@ -206,7 +323,8 @@ const HANDLERS = {
   $pull(context, given) {
     setOp(context, '$pull', given);
   },
-  // `$push`: `push()` on a list or a text (a string); a register's array, or an absent field, rewritten as an array.
+  // `$push`: `push()` on a list or a text (a string); a register's array, or an absent field, rewritten as an array —
+  // `$each`, `$position`, `$slice` and `$sort` as MongoDB lays them, on a list the first three.
   $push(context, given) {
     const fields = object('$push', given);
     for (const field of Object.keys(fields)) {
@@ -214,17 +332,21 @@ const HANDLERS = {
       context.claim('$push', field);
       const kind = context.kindAt(field);
       const value = fields[field];
-      if (kind === 'text') context.calls.push(['push', field, jsonValue('update', value)]);
-      else {
-        const elements = elementsOf('$push', value, '$each');
-        if (kind === 'list') context.calls.push(['push', field, elements]);
-        else if (kind === 'register' || kind === undefined) {
-          const array = context.current(field);
-          const next = Array.isArray(array) ? array.slice() : [];
-          for (let i = 0; i < elements.length; i++) next.push(elements[i]);
-          context.set(field, next);
-        } else context.calls.push(['push', field, elements]);
+      if (kind === 'text') {
+        if (isPlainObject(value)) throw new ArgumentError(`update(): $push of a text (${field}) takes a string`);
+        context.calls.push(['push', field, jsonValue('update', value)]);
+        continue;
       }
+      const push = pushOf(value);
+      if (kind === 'list') pushOnList(context, field, push);
+      else if (kind === 'register' || kind === undefined) {
+        const array = context.current(field);
+        context.set(field, pushedInto(Array.isArray(array) ? array : [], push));
+      } else if (push.position !== undefined || push.slice !== undefined || push.sort !== undefined) {
+        throw new ArgumentError(
+          `update(): $push modifiers take a list or a register's array (${field} holds a ${kind})`,
+        );
+      } else context.calls.push(['push', field, push.elements]);
     }
   },
   // `$pop`: a `splice()` of a list's end, a register's array rewritten without it.
@@ -239,6 +361,26 @@ const HANDLERS = {
       if (!Array.isArray(array) || array.length === 0) continue;
       if (context.kindAt(field) === 'list') context.calls.push(['splice', field, side === 1 ? array.length - 1 : 0, 1]);
       else context.set(field, side === 1 ? array.slice(0, -1) : array.slice(1));
+    }
+  },
+  // `$mul`: a register's number multiplied, rewritten — nothing there is 0, as MongoDB makes it; a counter, a set or
+  // another kind is no register to rewrite.
+  $mul(context, given) {
+    const fields = object('$mul', given);
+    for (const field of Object.keys(fields)) {
+      fieldName('update', field);
+      context.claim('$mul', field);
+      const factor = fields[field];
+      if (!Number.isFinite(factor)) throw new ArgumentError('update(): $mul takes finite numbers');
+      const kind = context.kindAt(field);
+      if (kind !== undefined && kind !== 'register') {
+        throw new ArgumentError(`update(): $mul takes a register (${field} holds a ${kind})`);
+      }
+      const current = context.current(field);
+      if (typeof current !== 'number' && current !== undefined) {
+        throw new ArgumentError(`update(): $mul takes a number (${field} holds none)`);
+      }
+      context.set(field, current === undefined ? 0 : current * factor);
     }
   },
   $min(context, given) {

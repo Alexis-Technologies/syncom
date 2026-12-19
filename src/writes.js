@@ -1,9 +1,10 @@
 'use strict';
 
 // The facade's write helpers (src/database.js lends them its api): an entity's `methods`/`statics` checked against
-// what a Document and a Collection answer to already (`checkOrm`), a delete's payload (`tombstone`), an operator
-// delta run as the calls it expands to over a transaction's api (`operate`), and `modify(sid, fn)` as the difference
-// `fn` left (`modifyIn`). Requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only.
+// what a Document and a Collection answer to already (`checkOrm`), the methods an api plugin puts on every collection
+// checked the same way (`withCollectionMethods`), a delete's payload (`tombstone`), an operator delta run as the calls
+// it expands to over a transaction's api (`operate`), and `modify(sid, fn)` as the difference `fn` left (`modifyIn`).
+// Requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only.
 
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
@@ -12,20 +13,57 @@ const { missing } = require('./plugin.js');
 const { isPlainObject, asJson, deepEqual } = require('./shape.js');
 const { SyncomError, ArgumentError } = require('./errors.js');
 
+// The collection methods of no plugin: what a database opened without one lays on its collections.
+const NO_COLLECTION_METHODS = Object.freeze({ methods: Object.freeze({}), writers: Object.freeze([]) });
+// Names a method may never take: a thenable collection, a constructor or a prototype swapped.
+const NEVER_METHODS = new Set(['then', 'constructor', '__proto__', 'prototype']);
+
 // An entity's `methods` go on its Documents and its `statics` on its Collection: a name a
-// Document or a Collection answers to already would shadow it, so it is refused where the
-// definition is taken.
-const checkOrm = (def, label) => {
+// Document or a Collection answers to already — a plugin's collection method among them
+// (`methods`, the table `withCollectionMethods` built) — would shadow it, so it is refused where
+// the definition is taken.
+const checkOrm = (def, label, methods = NO_COLLECTION_METHODS.methods) => {
   for (const name of Object.keys(def.methods ?? {})) {
     if (name in Document.prototype || name === 'sid') {
       throw new ArgumentError(`${label}: entity ${def.name}: methods.${name} is a member of every Document already`);
     }
   }
   for (const name of Object.keys(def.statics ?? {})) {
-    if (name in Collection.prototype) {
+    if (name in Collection.prototype || Object.hasOwn(methods, name)) {
       throw new ArgumentError(`${label}: entity ${def.name}: statics.${name} is a member of every Collection already`);
     }
   }
+};
+
+// The table of collection methods with a plugin's `collection` hook laid in — `{ methods: { name: fn }, writers:
+// [name…] }`, the writers the methods among them that write (what a follower of /shared forwards to its leader) —
+// frozen; a hook of another shape, a method named like a member of every Collection or claimed twice is refused at
+// the open, as a plugin's storage method is.
+const withCollectionMethods = (table, hook, plugin) => {
+  const where = `createDatabase(): plugin '${plugin}'`;
+  if (!isPlainObject(hook) || !isPlainObject(hook.methods)) {
+    throw new ArgumentError(`${where}: collection takes { methods, writers }`);
+  }
+  const methods = { ...table.methods };
+  for (const name of Object.keys(hook.methods)) {
+    if (typeof hook.methods[name] !== 'function') {
+      throw new ArgumentError(`${where}: collection method ${name} is not a function`);
+    }
+    if (NEVER_METHODS.has(name) || name in Collection.prototype || Object.hasOwn(methods, name)) {
+      throw new ArgumentError(`${where}: collection method ${name}() is a member of every Collection already`);
+    }
+    methods[name] = hook.methods[name];
+  }
+  const writers = [...table.writers];
+  const given = hook.writers ?? [];
+  if (!Array.isArray(given)) throw new ArgumentError(`${where}: collection writers is an array of method names`);
+  for (let i = 0; i < given.length; i++) {
+    if (!Object.hasOwn(hook.methods, given[i])) {
+      throw new ArgumentError(`${where}: collection writer ${String(given[i])} names none of its methods`);
+    }
+    writers.push(given[i]);
+  }
+  return Object.freeze({ methods: Object.freeze(methods), writers: Object.freeze(writers) });
 };
 
 // A delete's payload: the data the tombstone carries, when given (a plain object).
@@ -53,7 +91,7 @@ const operate = async (api, tx, sid, delta, options, view) => {
     else if (method === 'add' || method === 'remove') await api[method](sid, call[1], call[2], options);
     else if (typeof api[method] !== 'function') throw missing(`${method}()`);
     else if (method === 'push') await api.push(sid, call[1], call[2], options);
-    else await api.splice(sid, call[1], call[2], call[3], undefined, options);
+    else await api.splice(sid, call[1], call[2], call[3], call[4], options);
   }
 };
 
@@ -92,4 +130,4 @@ const modifyIn = async (tx, sid, fn, options) => {
   return changed > 0 || gone.length > 0 ? tx.get(sid) : before;
 };
 
-module.exports = { checkOrm, tombstone, operate, modifyIn };
+module.exports = { NO_COLLECTION_METHODS, checkOrm, withCollectionMethods, tombstone, operate, modifyIn };

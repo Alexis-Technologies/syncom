@@ -55,7 +55,7 @@ const {
   deepEqual,
 } = require('./shape.js');
 const { isOperators } = require('./operators.js');
-const { checkOrm, tombstone, operate, modifyIn } = require('./writes.js');
+const { NO_COLLECTION_METHODS, checkOrm, withCollectionMethods, tombstone, operate, modifyIn } = require('./writes.js');
 const { dropDatabase } = require('./drop.js');
 const { Observers } = require('./observe.js');
 const { DeferredWindow } = require('./defer.js');
@@ -63,7 +63,19 @@ const { fieldName } = require('./args.js');
 const { compose, composeData, decompose } = require('./compose.js');
 const { diffViews } = require('./patch.js');
 
-const { COMMIT, REFRESH, SOURCE, PLUGINS, CURSOR, SIGNER, REWIND, DB, CREATE, LISTEN } = require('./symbols.js');
+const {
+  COMMIT,
+  REFRESH,
+  SOURCE,
+  PLUGINS,
+  CURSOR,
+  SIGNER,
+  REWIND,
+  DB,
+  CREATE,
+  LISTEN,
+  COLLECTION_METHODS,
+} = require('./symbols.js');
 const { missing, HOME } = require('./plugin.js');
 const { SyncomError, isQuotaError, ArgumentError, DataError } = require('./errors.js');
 const { loadIdentity } = require('./identity.js');
@@ -170,6 +182,8 @@ class Database extends Emitter {
   #attachments = null;
   // The named locks (`db.locks`) — the locks plugin's: let go of at the close, before the engine closes.
   #locks = null;
+  // The methods the api plugins put on every collection (`collection: { methods, writers }`, src/writes.js).
+  #collectionMethods = NO_COLLECTION_METHODS;
   #settings;
   #log = null;
   #entries = null;
@@ -591,7 +605,7 @@ class Database extends Emitter {
       if (name in this) {
         throw new ArgumentError(`createDatabase({ schema }): entity name '${name}' is taken by the storage itself`);
       }
-      checkOrm(def, 'createDatabase({ schema })');
+      checkOrm(def, 'createDatabase({ schema })', this.#collectionMethods.methods);
     }
     this.#entities = normalized.entities;
     this.#schema = schema;
@@ -806,6 +820,9 @@ class Database extends Emitter {
       if (hooks.local) this.#local = hooks.local;
       if (hooks.attachments) this.#attachments = hooks.attachments;
       if (hooks.locks) this.#locks = hooks.locks;
+      if (hooks.collection) {
+        this.#collectionMethods = withCollectionMethods(this.#collectionMethods, hooks.collection, mod.name);
+      }
       if (Object.hasOwn(hooks, 'telemetry')) {
         this.#otel = writerOf(hooks.telemetry);
         isAdapted = true;
@@ -1550,6 +1567,12 @@ class Database extends Emitter {
     return this.#locks;
   }
 
+  // The methods the api plugins put on every collection, `{ methods, writers }` (src/writes.js): what a Collection
+  // binds to itself at its making, and a SharedCollection of /shared lays on itself.
+  get [COLLECTION_METHODS]() {
+    return this.#collectionMethods;
+  }
+
   /**
    * Defines collections after the open: `{ [name]: definition }` (or a Map),
    * each as an entity of `createDatabase({ schema })` would be — its validator,
@@ -1575,7 +1598,7 @@ class Database extends Emitter {
         throw new ArgumentError(`addCollections(): collection name '${name}' is taken by the database itself`);
       }
       const defined = this.#schemaHook.define(name, def, this.#entities.keys());
-      checkOrm(defined, 'addCollections()');
+      checkOrm(defined, 'addCollections()', this.#collectionMethods.methods);
       this.#reservedKeys(new Map([[name, defined]]), 'addCollections()');
       // The text index too, before anything is taken: a definition that needs one the database has not is refused whole.
       added.push([defined, this.#textIndexOf(defined)]);

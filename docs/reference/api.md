@@ -70,7 +70,7 @@ opened. The guide is [Database](../guide/database).
 | `hooks` | — | `beforeWrite`, `afterWrite`, `beforeRead`, `afterRead`, `beforeApply`, `afterApply` — see [Database hooks](./events#database-hooks) |
 | `telemetry` | — | Injected OpenTelemetry: `{ api }` or `{ tracer, meter }` — see [Telemetry](../guide/telemetry) and the [telemetry reference](./telemetry) |
 | `maxListeners` | `100` | Listeners per event on the storage and its sync manager; one more throws |
-| `plugins` | `[]` | The plugins this database runs with, registered for it alone — `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `attachments(…)` from their subpaths, or your own; `/all` puts every shipped one ahead of them (see [Plugins](#plugins) and [Entry points](./entry-points)) |
+| `plugins` | `[]` | The plugins this database runs with, registered for it alone — `text`, `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`, `mql`, `attachments(…)` from their subpaths, or your own; `/all` puts every shipped one ahead of them (see [Plugins](#plugins) and [Entry points](./entry-points)) |
 
 ### `Database`
 
@@ -668,6 +668,8 @@ themselves.
 | `ALX_ERR_INVALID_ARGUMENT` | an `ArgumentError` (a `TypeError`) or an `ArgumentRangeError` (a `RangeError`): a wrong argument, option, definition or hook result of any call | — |
 | `ALX_ERR_HOOK_FAILED` | a `HookError` | `hook`, `cause` |
 | `ALX_ERR_VALIDATION_FAILED` | a `ValidationError` | `entity`, `issues`, `cause` |
+| `ALX_ERR_BULK_WRITE` | `insertMany()` and `bulkWrite()` of `@alexify/syncom/mql` where a write was refused on its own account (a sid there, a validator, a unique key, a kind of field, a hook, an `ArgumentError` of its data): once the writes ran — to the first refusal when `ordered` (the default), all of them under `ordered: false` — every refusal in `writeErrors` and what the others did in `result`; a failure of the batch (the engine, the log) is thrown as it is | `writeErrors` (`[{ index, code, message, sid? }]`, JSON), `result` (`insertedCount`, `matchedCount`, `modifiedCount`, `deletedCount`, `upsertedCount`, `insertedIds`, `insertedSids`, `upsertedIds`, `upsertedSids`, by index), `cause` (the first refusal) |
+| `ALX_ERR_STAGE_LIMIT` | `aggregate()` of `@alexify/syncom/mql` where a stage run in memory would hold more than `MAX_STAGE_ROWS` (100 000) rows: a `$sort` (all its rows, or the `$limit` after it), a `$group` (its groups and the values its `$push`/`$addToSet` keep) | `stage`, `max` |
 
 A refusal the host answers on the wire is not a `SyncomError`: it is a plain
 error with the numeric `code` wrpc transports (`400` `BAD_HELLO` or
@@ -1254,6 +1256,15 @@ request with `ALX_ERR_CLOSED`, aborts the signal of every lock held with it, and
 that could not be let go of is the `locks.release.failed` warning, stale once its beats stop or its lease lapses.
 A named lock is the instances' of one medium, never a lock between nodes that replicate.
 
+## MongoDB syntax (subpath)
+
+`@alexify/syncom/mql` — the MongoDB driver's methods on every collection: `createDatabase({ plugins: [query, mql] })`
+puts `find()` (a cursor), `findOne()`, `countDocuments()`, `estimatedDocumentCount()`, `aggregate()`,
+`insertOne()`, `insertMany()`, `updateOne()`, `updateMany()`, `replaceOne()`, `deleteOne()`, `deleteMany()`,
+`findOneAndUpdate()`, `findOneAndReplace()`, `findOneAndDelete()` and `bulkWrite()` beside the collection's own
+methods, a document `{ _id, sid, ...data }`. Every method, option, operator, stage and refusal is in
+[MongoDB syntax](./mql); the guide is [MongoDB syntax](../guide/mongodb-syntax).
+
 ## State (subpath)
 
 `@alexify/syncom/state` — persistent app state: `createState(db, name, { local }?)`, one object a node keeps by
@@ -1680,7 +1691,8 @@ host that lacks one of its own (`ALX_ERR_KINDS_MISMATCH`).
 A plugin that is not a kind sets the core up before the log opens — the
 identity (`signing`), the sealing of records (`encryption`), the chain
 (`chain`), the definitions of `schema`, the writer of `telemetry`, the
-cursor of `query`, the tags of `versions`, the stores of `local`, `attachments` and `locks` — through `setup(ctx)`, where `ctx`
+cursor of `query`, the tags of `versions`, the stores of `local`, `attachments` and `locks`, the methods of every
+collection (`collection: { methods, writers }`, `mql`'s) — through `setup(ctx)`, where `ctx`
 carries `db` (the engine's database: its `kv` namespaces, `copies`), `fsi`
 (the files engine's backend, `null` under a native engine), `path`, `logger`,
 `options`, `settings`, `storage`, `hash` and `catalogOf(name)` — or once it is
@@ -1700,17 +1712,25 @@ installed at `createDatabase()` — `storage.greet(sid, word)` calls `greet(core
 word)` — and a transaction's alike (`tx.greet(…)`, inside it). A method named
 like a member of the storage, or `then`, is a `TypeError` at `createDatabase()`.
 
+A plugin's `collection` hook (`{ methods: { name: function }, writers: [name…] }`, from `setup(ctx)`) puts its
+methods on every collection — bound to it, not enumerable, a collection that `addCollections()` makes too — and on a
+collection of `@alexify/syncom/shared` (`shared.collection(name)`): a reader runs over that instance's collection, a
+writer named in `writers` is forwarded to the leader as the collection's writers are (its arguments as JSON: a RegExp
+as `{ $regex, $options }`). A name a collection answers to already (`distinct`, `select`…), `then`, one another
+plugin claimed, or a writer that names none of its methods is a `TypeError` at `createDatabase()`; so is an entity's
+`statics` named like one.
+
 ## All (subpath)
 
 ```js
-const { createDatabase, Database, applyOp, mergeEntry, text, tree, signing, chain, encryption, sync, schema, telemetry, query, versions, local, locks, PLUGINS } = require('@alexify/syncom/all');
+const { createDatabase, Database, applyOp, mergeEntry, text, tree, signing, chain, encryption, sync, schema, telemetry, query, versions, local, locks, mql, PLUGINS } = require('@alexify/syncom/all');
 ```
 
 Everything the root and the `/signing`, `/chain`, `/encryption` and `/sync` subpaths export, `memory` and
 `memoryEngine` (`/memory`), `layered` (`/layered`), `createTelemetry` (`/telemetry`), plus
-`createDatabase()`/`Database` with the twelve shipped plugins registered ahead of the caller's (`text`,
+`createDatabase()`/`Database` with the thirteen shipped plugins registered ahead of the caller's (`text`,
 `tree`, `signing`, `chain`, `encryption`, `sync`, `schema`, `telemetry`, `query`, `versions`, `local`, `locks`,
-in that order; a plugin given twice is given once), `applyOp`/`mergeEntry` folding under the same registry, the
+`mql`, in that order; a plugin given twice is given once), `applyOp`/`mergeEntry` folding under the same registry, the
 plugins themselves and `PLUGINS`, the list. `matches` stays on `/query`, and `attachments` — a plugin made
 with its options, refused over an engine without blobs — is not among them. The API of the package before it
 was taken apart into blocks: what the tests and the examples open.

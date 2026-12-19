@@ -7,7 +7,7 @@ import { createDatabase } from '@alexify/syncom/all';
 const db = await createDatabase({ path: 'board' });
 console.log(db.plugins);
 // [ 'text', 'tree', 'signing', 'chain', 'encryption', 'sync',
-//   'schema', 'telemetry', 'query', 'versions', 'local', 'locks' ]
+//   'schema', 'telemetry', 'query', 'versions', 'local', 'locks', 'mql' ]
 // #endregion all
 assert.deepEqual(db.plugins, [
   'text',
@@ -22,5 +22,6 @@ assert.deepEqual(db.plugins, [
   'versions',
   'local',
   'locks',
+  'mql',
 ]);
 await db.close();

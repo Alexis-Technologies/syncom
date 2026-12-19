@@ -939,7 +939,9 @@ export type SyncomErrorCode =
   | 'ALX_ERR_OP_REFUSED'
   | 'ALX_ERR_OP_INVALID'
   | 'ALX_ERR_HOOK_FAILED'
-  | 'ALX_ERR_VALIDATION_FAILED';
+  | 'ALX_ERR_VALIDATION_FAILED'
+  | 'ALX_ERR_BULK_WRITE'
+  | 'ALX_ERR_STAGE_LIMIT';
 
 /**
  * The codes a `DataError` carries: a value it refuses that is data or

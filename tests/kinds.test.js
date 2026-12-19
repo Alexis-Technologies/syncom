@@ -122,6 +122,7 @@ describe('kinds as plugins', () => {
       all.versions,
       all.local,
       all.locks,
+      all.mql,
     ]);
     assert.deepStrictEqual(everything.plugins, [
       'text',
@@ -136,6 +137,7 @@ describe('kinds as plugins', () => {
       'versions',
       'local',
       'locks',
+      'mql',
     ]);
     const other = await everything.insert({});
     await everything.treeMove(other, 'outline', 'r');

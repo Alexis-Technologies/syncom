@@ -240,6 +240,7 @@ describe('package consistency', () => {
     check('src/attachments/attachments.js', 'src/attachments/attachments.d.ts');
     check('src/testing/testing.js', 'src/testing/testing.d.ts');
     check('src/mcp/mcp.js', 'src/mcp/mcp.d.ts');
+    check('src/mql/mql.js', 'src/mql/mql.d.ts');
     check('src/query/query.js', 'src/query/query.d.ts');
     check('src/versions/versions.js', 'src/versions/versions.d.ts');
     check('src/local/local.js', 'src/local/local.d.ts');

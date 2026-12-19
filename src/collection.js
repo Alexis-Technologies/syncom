@@ -4,18 +4,20 @@
 // holds for a collection. It writes through the database's public API and
 // the `[SOURCE]`/`[CURSOR]` seams (src/symbols.js) — the sid its data names
 // through `namedSid` (src/schema/entity.js), a bulk as one transaction with
-// a verdict per row — and nothing below them. The Document (a live view of
-// one record) and the Reference live in src/document.js. An emitter
-// (src/emitter.js, the events contained through src/hooks.js `notify`):
-// `change` (`{ sid, action }`), `insert`, `update` and `remove` (`{ sid }`)
-// from the catalog's action stream, told on a microtask after the landing —
-// one listener of the catalog per collection, taken at the first `on()`,
-// let go of with the last listener.
+// a verdict per row — and nothing below them; an api plugin's collection
+// methods (`[COLLECTION_METHODS]`: the MongoDB driver's of /mql) are bound
+// to it at its making. The Document (a live view of one record) and the
+// Reference live in src/document.js. An emitter (src/emitter.js, the events
+// contained through src/hooks.js `notify`): `change` (`{ sid, action }`),
+// `insert`, `update` and `remove` (`{ sid }`) from the catalog's action
+// stream, told on a microtask after the landing — one listener of the
+// catalog per collection, taken at the first `on()`, let go of with the
+// last listener.
 
 const { Emitter } = require('./emitter.js');
 const { notify } = require('./hooks.js');
 const { isPlainObject, MAX_BATCH } = require('./shape.js');
-const { SOURCE, CURSOR } = require('./symbols.js');
+const { SOURCE, CURSOR, COLLECTION_METHODS } = require('./symbols.js');
 const { SyncomError, ArgumentError, DataError } = require('./errors.js');
 const { namedSid, sidReason } = require('./schema/entity.js');
 
@@ -63,7 +65,14 @@ class Collection extends Emitter {
     super();
     this.#storage = storage;
     this.#name = name;
-    // The collection's `statics`, bound to it, hidden from enumeration.
+    // The methods the api plugins put on every collection (`collection: { methods }`, src/writes.js) and the
+    // collection's own `statics`, bound to it, hidden from enumeration.
+    const methods = storage[COLLECTION_METHODS]?.methods ?? null;
+    if (methods !== null) {
+      for (const key of Object.keys(methods)) {
+        Object.defineProperty(this, key, { value: methods[key].bind(this), enumerable: false, configurable: true });
+      }
+    }
     const statics = storage[SOURCE].definition(name)?.statics ?? null;
     if (statics !== null) {
       for (const key of Object.keys(statics)) {
@@ -475,4 +484,4 @@ const COLLECTION_WRITERS = Object.freeze([
   'bulkRemove',
 ]);
 
-module.exports = { Collection, COLLECTION_WRITERS };
+module.exports = { ROW_CODES, Collection, COLLECTION_WRITERS };

@@ -61,9 +61,14 @@ expectType<
     syncom.Plugin,
     syncom.Plugin,
     syncom.Plugin,
+    syncom.Plugin,
   ]
 >(syncom.PLUGINS);
 expectType<syncom.Plugin>(syncom.locks);
+expectType<syncom.Plugin>(syncom.mql);
+// `/all` registers mql: a collection has the driver's methods.
+expectType<Promise<syncom.InsertOneResult>>(typed.Post.insertOne({ title: 'x' }));
+expectType<syncom.FindCursor<syncom.MqlDocument>>(typed.Post.find({ title: { $regex: '^x' } }));
 expectType<syncom.Plugin>(syncom.versions);
 expectType<syncom.Plugin>(syncom.query);
 expectType<syncom.Plugin>(syncom.telemetry);

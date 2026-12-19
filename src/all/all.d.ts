@@ -22,6 +22,27 @@ import type {
   FoldLimits,
 } from '../../index.js';
 import type { SyncApi } from '../sync/sync.js';
+// The driver's methods on every collection (`/mql`'s augmentation of the collection's type), and their types.
+export type {
+  MqlMethods,
+  MqlDocument,
+  MqlFilter,
+  MqlUpdate,
+  MqlSort,
+  MqlProjection,
+  MqlStage,
+  MqlCursor,
+  FindCursor,
+  AggregationCursor,
+  InsertOneResult,
+  InsertManyResult,
+  UpdateResult,
+  DeleteResult,
+  BulkWriteResult,
+  MqlWriteError,
+  ModifyResult,
+  AnyBulkWriteOperation,
+} from '../mql/mql.js';
 
 export * from '../../index.js';
 export * from '../signing/signing.js';
@@ -66,6 +87,8 @@ export declare const versions: Plugin;
 export declare const local: Plugin;
 /** The named locks: `db.locks` (`request`, `query`) — `@alexify/syncom/locks`. */
 export declare const locks: Plugin;
+/** MongoDB's driver methods on every collection (`find`, `insertOne`, `aggregate`…) — `@alexify/syncom/mql`. */
+export declare const mql: Plugin;
 /** The plugins the package ships, in registration order. */
 export declare const PLUGINS: readonly [
   Plugin<TextMethods & TextHandleMethods>,
@@ -74,6 +97,7 @@ export declare const PLUGINS: readonly [
   Plugin,
   Plugin,
   Plugin<SyncApi>,
+  Plugin,
   Plugin,
   Plugin,
   Plugin,

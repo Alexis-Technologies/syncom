@@ -31,6 +31,10 @@
       "link": "/guide/query-builder"
     },
     {
+      "text": "MongoDB syntax",
+      "link": "/guide/mongodb-syntax"
+    },
+    {
       "text": "Fields that merge",
       "link": "/guide/fields"
     }

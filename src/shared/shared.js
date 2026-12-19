@@ -41,6 +41,9 @@ const RAW_BLOBS = Symbol('rawBlobs');
 const RAW_LOCKS = Symbol('rawLocks');
 // What the locks plugin answers for a lock store over another handle of the engine (src/locks/locks.js).
 const LOCKS_OVER = Symbol.for('syncom.locks.over');
+// The methods the api plugins put on every collection, `{ methods, writers }` (src/symbols.js COLLECTION_METHODS):
+// a SharedCollection lays them on itself — a reader run here, a writer forwarded as the collection's writers are.
+const COLLECTION_METHODS = Symbol.for('syncom.collectionMethods');
 
 // The database's writers a follower forwards; `transact` beside them, as a recorded batch.
 const MUTATORS = Object.freeze([
@@ -171,6 +174,23 @@ const notLeader = (path, what, hint = null) =>
   );
 const noCollection = (name) => new ArgumentError(`collection(): no collection ${String(name)}`);
 
+// What a plugin's collection writer is called with, as JSON carries it: a RegExp (a filter's) as the `{ $regex,
+// $options }` a query names it by, the rest as it is — a channel crosses JSON, and a RegExp crosses it as `{}`.
+const portable = (value) => {
+  if (value instanceof RegExp) return { $regex: value.source, $options: value.flags };
+  if (Array.isArray(value)) {
+    const out = [];
+    for (let i = 0; i < value.length; i++) out.push(portable(value[i]));
+    return out;
+  }
+  if (value === null || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return value;
+  const out = {};
+  for (const key of Object.keys(value)) out[key] = portable(value[key]);
+  return out;
+};
+// Whether `method` is a writer a plugin put on every collection of `db` (`[COLLECTION_METHODS].writers`).
+const isPluginWriter = (db, method) => db[COLLECTION_METHODS]?.writers.includes(method) === true;
+
 // The procedures beside the writers, as the leader runs them: a collection's writer by name, a local write, a blob
 // fetched into the shared store — the arguments as the wire carries them, the answer a value that crosses it.
 const collectionWrite = async (db, params) => {
@@ -179,7 +199,9 @@ const collectionWrite = async (db, params) => {
   const args = params[2];
   const collection = db.collections[name];
   if (collection === undefined) throw noCollection(name);
-  if (!COLLECTION_WRITERS.includes(method)) throw new ArgumentError(`collection: ${String(method)} is not a writer`);
+  if (!COLLECTION_WRITERS.includes(method) && !isPluginWriter(db, method)) {
+    throw new ArgumentError(`collection: ${String(method)} is not a writer`);
+  }
   const out = await Reflect.apply(collection[method], collection, Array.isArray(args) ? args : []);
   if (ANSWER_SID.has(method)) return out.sid;
   if (BULK.has(method)) {
@@ -303,6 +325,19 @@ class SharedCollection {
   constructor(shared, name) {
     this.#shared = shared;
     this.#name = name;
+    // A plugin's collection methods (the MongoDB driver's of /mql): a writer forwarded with its arguments as JSON
+    // carries them, a reader run here over the current instance's table — its `this` this facade, whose readers are
+    // the current instance's — hidden from enumeration, as a Collection binds them.
+    const table = shared.db[COLLECTION_METHODS] ?? null;
+    const names = table === null ? [] : Object.keys(table.methods);
+    for (let i = 0; i < names.length; i++) {
+      const method = names[i];
+      if (method in this) continue;
+      const value = table.writers.includes(method)
+        ? (...args) => this.#write(method, portable(args))
+        : (...args) => Reflect.apply(this.#shared.db[COLLECTION_METHODS].methods[method], this, args);
+      Object.defineProperty(this, method, { value, enumerable: false, configurable: true });
+    }
   }
   get name() {
     return this.#name;

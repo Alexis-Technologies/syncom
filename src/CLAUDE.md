@@ -9,13 +9,14 @@ src/<name>/<name>.js      every subpath is a folder under src/ with its entry an
                           A folder is a zone: a module of its zone lives in it even where the core requires it (src/telemetry/writer.js,
                           src/sync/wire.js, src/schema/entity.js), and the root holds the core alone; src/crypto/ is a zone with no subpath
 src/all/all.js            @alexify/syncom/all — the core with every shipped plugin registered (text, tree, signing, chain, encryption,
-                          sync, schema, telemetry, query, versions, local, locks): the API as it was before the blocks
+                          sync, schema, telemetry, query, versions, local, locks, mql): the API as it was before the blocks
 src/chain/chain.js        @alexify/syncom/chain — the chain plugin and Blockchain; SHA-256 through src/crypto/digest.js
 src/plugin.js             createPlugins — the registry one createDatabase() builds: kind modules (ranks, block codes, op types, apply/join/prune/render/resolve/diff/realize/migrate/compact/methods) and API modules; ALX_ERR_PLUGIN_MISSING; PENDING_MAX — requires shape.js, errors.js
 src/contracts/contracts.js the @alexify/syncom/contracts subpath — never back in the barrel
 src/local/local.js        @alexify/syncom/local — the local plugin: db.local over the `local` kv namespace, never an op (its own CLAUDE.md)
 src/locks/locks.js        @alexify/syncom/locks — the locks plugin: db.locks over src/named-lock.js, one holder of a name among the instances
                           over a medium, a name's requests queued in one instance (its own CLAUDE.md)
+src/mql/mql.js            @alexify/syncom/mql — the mql plugin: MongoDB's driver methods on every collection (the `collection` hook) (its own CLAUDE.md)
 src/state/state.js        @alexify/syncom/state — createState(db, name): app state by path over a record or a local document (its own CLAUDE.md)
 src/dump/dump.js          @alexify/syncom/dump — exportJSON/exportPages/exportBlobs/importJSON/migrateStorage: a database as JSON and back, its attachments' bytes beside it (its own CLAUDE.md)
 src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name, source, handler }): a collection's turns handled once, checkpointed (its own CLAUDE.md)
@@ -83,12 +84,12 @@ src/named-lock.js         acquireNamed, isLockName — one named lock of a datab
 src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
 src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
-src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
+src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), withCollectionMethods (a plugin's `collection` hook checked into the table), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
 src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock; a directory holding no database refused — requires engine.js, files/files.js, backend.js, fsi.js, lock.js and argument-errors.js only
 src/defer.js              DeferredWindow — `createDatabase({ defer })`'s slots, timer and landing step — no requires
 src/identity.js           loadIdentity — which node a directory is (the signing key, node.json, getSid); a rotated source's moved.json refused (ALX_ERR_MOVED) — requires errors.js, shape.js only
 src/observe.js            Observers — `observe()`'s registry over the `transaction` event — requires paths.js only
-src/operators.js          the update operators ($set/$unset/$inc/$addToSet/$pull/$push/$pop/$min/$max/$rename) as a pure expansion onto the write API by the kind of each field (isOperators, expand; Database runs it inside the queue, `operate`) — requires args.js, shape.js, paths.js and argument-errors.js only
+src/operators.js          the update operators ($set/$unset/$inc/$mul/$addToSet/$pull/$push and its modifiers/$pop/$min/$max/$rename) as a pure expansion onto the write API by the kind of each field (isOperators, expand; Database runs it inside the queue, `operate`) — requires args.js, shape.js, paths.js, sorted.js and argument-errors.js only
 src/fields.js             the API of the core's kinds beyond registers — inc/add/remove — over the lent core; a plugin's methods come with it; Database keeps a delegate per method
 src/patches.js           reading, applyPatches, compact — the present and its patches, the core's (the undo subpath stands on applyPatches); isAppliedHere lives in log.js
 src/entries.js            EntryStore — record files under data/ (a large block's runs in pieces beside them: `<sid>~<n>.json`), the bounded cache, the catalog row each change leaves, the folded tombstones in the tombstones kv namespace
@@ -136,7 +137,7 @@ src/                      ships as-is — no build step, CommonJS, 'use strict';
   `setup(ctx)` — `{ fsi, db, path, logger, options, settings, storage, hash, catalogOf }`, run in `#open` before the
   log opens, in registration order — and hands back hooks the core takes: `identity` (`{ id,
 sign, verify, signMessage }`, the signing plugin), `seal` (`{ encrypt, decrypt }`, the
-  encryption plugin), `chain` (a Blockchain, the chain plugin), `local`, `attachments` and `locks` (the stores the facade hands out as `db.local`, `db.attachments` and `db.locks`) — and `open(ctx)` — `{ storage,
+  encryption plugin), `chain` (a Blockchain, the chain plugin), `local`, `attachments` and `locks` (the stores the facade hands out as `db.local`, `db.attachments` and `db.locks`), `collection` (`{ methods, writers }`: bound on every Collection at its making, laid on a SharedCollection through `[COLLECTION_METHODS]`; a name a Collection answers to refused — `withCollectionMethods` in src/writes.js; /mql's) — and `open(ctx)` — `{ storage,
 options, settings, logger }`, run after the replay — hands back `sync` (the SyncManager, the
   sync plugin: `storage.sync` is ALX_ERR_PLUGIN_MISSING without it). The core reads them as
   `core.sign`/`core.verify`, `core.seal`, `core.chain`, and `core.hash` is

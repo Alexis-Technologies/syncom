@@ -210,6 +210,7 @@ export default withMermaid({
               { text: 'Entry points', link: '/reference/entry-points' },
               { text: 'Lists, text and trees', link: '/reference/text' },
               { text: 'Versions and tags', link: '/reference/versions' },
+              { text: 'MongoDB syntax', link: '/reference/mql' },
               { text: 'Telemetry', link: '/reference/telemetry' },
               { text: 'Wire format', link: '/reference/wire' },
             ],

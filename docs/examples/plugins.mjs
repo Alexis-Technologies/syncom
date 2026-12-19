@@ -24,7 +24,7 @@ import { createDatabase as createFullDatabase } from '@alexify/syncom/all';
 const everything = await createFullDatabase({ path: 'everything' });
 console.log(everything.plugins);
 // [ 'text', 'tree', 'signing', 'chain', 'encryption', 'sync', 'schema', 'telemetry', 'query', 'versions', 'local',
-//   'locks' ]
+//   'locks', 'mql' ]
 // #endregion all
 assert.deepEqual(
   [...everything.plugins],
@@ -41,6 +41,7 @@ assert.deepEqual(
     'versions',
     'local',
     'locks',
+    'mql',
   ],
 );
 await everything.close();

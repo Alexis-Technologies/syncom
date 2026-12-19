@@ -158,12 +158,14 @@ const typeOf = (value) => {
 };
 
 // `$elemMatch`: a query over an element — an object element matched by a
-// query of its fields, a scalar one by the operators as a field's value.
+// query of its fields (`$and`, `$or`, `$nor` and `$not` among them), a scalar
+// one by the operators as a field's value.
+const LOGICAL = new Set(['$and', '$or', '$nor', '$not']);
 const elemMatch = (condition, depth) => {
   if (!isObject(condition)) throw new ArgumentError('select(): $elemMatch takes a query');
   let operators = 0;
   for (const key of Object.keys(condition)) {
-    if (key.startsWith('$')) operators++;
+    if (key.startsWith('$') && !LOGICAL.has(key)) operators++;
   }
   const sub = operators > 0 ? compileField('', condition, depth + 1) : compileQuery(condition, true, depth + 1);
   const test = operators > 0 ? (element) => sub({ '': element }) : sub;

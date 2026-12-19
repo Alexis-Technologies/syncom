@@ -290,7 +290,10 @@ const ENTRIES = [
   // by measure.
   // 96.2 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
   // logged at debug (2026-12-19) (96.164 KB measured, 62 B of it). 96.2, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 96.2 },
+  // 97.4 with the collection hook (`collection: { methods, writers }`, src/writes.js `withCollectionMethods`, bound on
+  // every Collection), the operators' `$mul` and `$push` modifiers, `sid` narrowed by the catalog's rows (2026-12-19)
+  // (97.393 KB measured, 1258 B of it). 97.4, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 97.4 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -515,7 +518,9 @@ const ENTRIES = [
     // raised by measure.
     // 4.85 with the source of a joined state checked as a stream name (src/shape.js; 2026-12-15) (4.812 KB measured, 19 B
     // of it). 4.85, raised by measure.
-    budget: 4.85,
+    // 4.9 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (4.861 KB
+    // measured, 35 B of it). 4.9, raised by measure.
+    budget: 4.9,
   },
   // The editor binding: deltas composed and transformed, the diff between two readings (the text plugin's Myers
   // comes along, and the vector keys), the binding itself, selections and presence cursors. The plan said 4; the
@@ -925,7 +930,10 @@ const ENTRIES = [
   // raised by measure.
   // 226.05 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
   // logged at debug (2026-12-19) (226.008 KB measured, 83 B of it). 226.05, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 226.05 },
+  // 242 with MongoDB's driver syntax registered (@alexify/syncom/mql: the filter, update and pipeline translated, the
+  // cursors, the expressions) and the collection hook (2026-12-19) (241.979 KB measured, 16354 B of it). 242, raised
+  // by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 242 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1440,7 +1448,9 @@ const ENTRIES = [
   // 18.7 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
   // set, the engines' `uniques` stores, the backfill; 2026-12-19) (18.683 KB measured, 82 B of it). 18.7, raised by
   // measure.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.7 },
+  // 18.8 with `sid` narrowed by the catalog's rows, an `_id` of another collection left out, an `$elemMatch` of
+  // `$and`/`$or`/`$nor` a filter (2026-12-19) (18.765 KB measured, 84 B of it). 18.8, raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 18.8 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.
@@ -1525,13 +1535,19 @@ const ENTRIES = [
   // 3.25 with every record's storage-local `_id` (src/local-id.js, the engines' counters and rowid, the catalog's
   // eighth cell, the cursor's `_id`, `localIdRule`) and MongoDB's own `_id` (2026-12-18) (3.201 KB measured, 3 B of
   // it). 3.25, raised by measure.
-  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.25 },
+  // 3.3 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (3.273 KB
+  // measured, 34 B of it). 3.3, raised by measure.
+  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.3 },
   // Named locks over the database's medium: Web Locks, the engine's own (MongoDB's mutex), or the `locks` kv
   // namespace held as the database's lock is — measured with the lock's lease it shares with the core (2026-12-18).
   // 6.453 measured; 6.5.
   // 6.55 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
   // logged at debug (2026-12-19) (6.512 KB measured, 17 B of it). 6.55, raised by measure.
   { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 6.55 },
+  // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
+  // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
+  // 18.332 measured; 18.35.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 18.35 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).
@@ -1636,7 +1652,9 @@ const ENTRIES = [
     // 11.35 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
     // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (11.336 KB measured, 88 B of it). 11.35,
     // raised by measure.
-    budget: 11.35,
+    // 11.4 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (11.365 KB
+    // measured, 30 B of it). 11.4, raised by measure.
+    budget: 11.4,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },
@@ -1732,7 +1750,9 @@ const ENTRIES = [
     // 131 B of it). 12.1, raised by measure.
     // 12.15 with a sweep that marks what is held for a newer schema version (2026-12-15) (12.117 KB measured, 25 B of
     // it). 12.15, raised by measure.
-    budget: 12.15,
+    // 12.2 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (12.170 KB
+    // measured, 24 B of it). 12.2, raised by measure.
+    budget: 12.2,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
@@ -1775,7 +1795,9 @@ const ENTRIES = [
     // `closeDuplicates`) (2026-12-18) (9.514 KB measured, 32 B of it). 9.55, raised by measure.
     // 9.8 with `shared.locks`: the named locks over a handle of the engine of their own, through a promotion
     // (2026-12-19) (9.761 KB measured, 245 B of it). 9.8, raised by measure.
-    budget: 9.8,
+    // 10.05 with a plugin's collection methods on a SharedCollection: a reader over the current instance, a writer
+    // forwarded with its RegExps portable (2026-12-19) (10.008 KB measured, 253 B of it). 10.05, raised by measure.
+    budget: 10.05,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.
@@ -1825,7 +1847,9 @@ const ENTRIES = [
   // 3.1 with events that never end the process: the presence and undo events contained, syncom's own listeners left by
   // a bare off(), the Emitter's ArgumentErrors (the alexiskills review, E5; 2026-11-28) (3.079 KB measured). 3.1,
   // raised by measure.
-  { label: 'mcp — browser', entry: 'src/mcp/mcp.js', platform: 'browser', budget: 3.1 },
+  // 3.15 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (3.113 KB
+  // measured, 32 B of it). 3.15, raised by measure.
+  { label: 'mcp — browser', entry: 'src/mcp/mcp.js', platform: 'browser', budget: 3.15 },
   // Pipelines: a handler over a collection's turns, checkpointed in the `pipeline` kv namespace (collections plan, C4.7).
   // 3.0 with a replay and a rebuild paged, live turns joined while one is handled (review №6, E5.4; 2026-11-02). 3.25,
   // raised by name.
@@ -1851,7 +1875,9 @@ const ENTRIES = [
     // 4.1 with several writers hosting over the shared log and their maintenance on one instance (src/maintenance.js,
     // `db.maintenance` as a sweep's and a pipeline's leader; 2026-12-19) (4.079 KB measured, 65 B of it). 4.1, raised
     // by measure.
-    budget: 4.1,
+    // 4.15 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (4.109 KB
+    // measured, 31 B of it). 4.15, raised by measure.
+    budget: 4.15,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.
@@ -1925,10 +1951,11 @@ const COMPOSITE = [
   'src/telemetry/telemetry.js',
   'src/query/query.js',
   'src/versions/versions.js',
-  // The local and locks plugins are registered by `/all` too (src/all/all.js PLUGINS); the other side stores
+  // The local, locks and mql plugins are registered by `/all` too (src/all/all.js PLUGINS); the other side stores
   // (state, dump, pipeline, cleanup) are functions over a database, not plugins, and `/all` ships none.
   'src/local/local.js',
   'src/locks/locks.js',
+  'src/mql/mql.js',
   'src/memory/memory.js',
   'src/layered/layered.js',
 ];

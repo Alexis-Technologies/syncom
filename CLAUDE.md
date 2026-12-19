@@ -35,6 +35,7 @@ rule lives in ONE file: the folder of the module it is about, or the nearest fol
 | [src/branch/CLAUDE.md](./src/branch/CLAUDE.md) | Branches: a fork opened through the parent's constructor, a merge as a push |
 | [src/search/CLAUDE.md](./src/search/CLAUDE.md) | Full-text search: `$text` as the catalog's |
 | [src/query/CLAUDE.md](./src/query/CLAUDE.md) | Queries: the cursor over `storage[SOURCE]` |
+| [src/mql/CLAUDE.md](./src/mql/CLAUDE.md) | MongoDB driver syntax: the driver's methods on every collection, a filter, an update and a pipeline translated, a document `{ _id, sid, ...data }`, what is refused |
 | [src/schema/CLAUDE.md](./src/schema/CLAUDE.md) | Schemas: the validator after `applyOp`, the lens |
 | [src/wrpc/CLAUDE.md](./src/wrpc/CLAUDE.md) | The wrpc adapter: WebRTC and wrpc are wrpc's, injected |
 | [src/encryption/CLAUDE.md](./src/encryption/CLAUDE.md) | Encryption: encrypted records are local |
@@ -91,8 +92,7 @@ included; `pnpm docs:build` is the one gate it leaves to CI and the release.
 - **CommonJS everywhere in `src/`.** No `import`, no `type: module`, no build. `package.json` says
   `"type": "commonjs"` and keeps saying it: Deno reads a `.js` file as an ES module without it (the `smoke-deno` job).
 - **No runtime dependencies.** Helpers go in `src/utils.js`. `scripts/size.js` fails at resolve time on any bare
-  import reaching a browser bundle, so a stray `require('some-pkg')` in shared code breaks `pnpm size`, not just the
-  dependency count.
+  import reaching a browser bundle, so a stray `require('some-pkg')` in shared code breaks `pnpm size` as well.
 - **Every error syncom throws on purpose has a `code`, and every code starts with `ALX_ERR_`.** `src/errors.js`:
   - a failure that can happen to correct calling code — given the data, the files or the peers — is
     `new SyncomError(message, { code, cause, ...fields })`, its code in the `SyncomErrorCode` union of `index.d.ts`,

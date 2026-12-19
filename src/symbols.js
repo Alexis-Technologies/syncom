@@ -36,5 +36,22 @@ const CREATE = Symbol.for('syncom.create');
 // application's leaves it, and it counts against no cap. The registry's symbol, so a module that requires nothing
 // of the core (src/observe.js, /shared, /store, the editor adapters) names it too.
 const LISTEN = Symbol.for('syncom.listen');
+// The methods the api plugins put on every collection (`collection: { methods, writers }` from `setup()`, src/writes.js
+// `withCollectionMethods`): `database[COLLECTION_METHODS]` is the table, `{ methods, writers }`. The registry's symbol,
+// so /shared — which requires nothing of the core — lays the same table on its SharedCollection.
+const COLLECTION_METHODS = Symbol.for('syncom.collectionMethods');
 
-module.exports = { COMMIT, REFRESH, SOURCE, CURSOR, PLUGINS, SIGNER, REWIND, ENTRIES, DB, CREATE, LISTEN };
+module.exports = {
+  COMMIT,
+  REFRESH,
+  SOURCE,
+  CURSOR,
+  PLUGINS,
+  SIGNER,
+  REWIND,
+  ENTRIES,
+  DB,
+  CREATE,
+  LISTEN,
+  COLLECTION_METHODS,
+};

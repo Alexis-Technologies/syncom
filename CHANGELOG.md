@@ -348,6 +348,39 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   debug — the write is made again — never `log.append.failed` nor counted among the failures. Budgets raised by measure:
   `/idb` 9.4 (9.387 KB, 881 B of it, its several writers), the main entry 96.2 (96.164 KB, 62 B), `/all` 226.05 (83 B),
   `/versions` 46 (33 B), `/locks` 6.55 (17 B).
+- **MongoDB driver syntax over the collections (`@alexify/syncom/mql`).** `createDatabase({ plugins: [query, mql] })`
+  (in `/all`) puts the driver's methods on every collection: `find()` (a `FindCursor`: `sort`, `skip`, `limit`,
+  `project`, `toArray`, `next`, `hasNext`, `tryNext`, `forEach`, `map`, `rewind`, `close`, `clone`, `for await`, read a
+  page at a time), `findOne()`, `countDocuments()`, `estimatedDocumentCount()`, `aggregate()` (an `AggregationCursor`),
+  `insertOne()`, `insertMany()`, `updateOne()`, `updateMany()`, `replaceOne()`, `deleteOne()`, `deleteMany()`,
+  `findOneAndUpdate()`, `findOneAndReplace()`, `findOneAndDelete()`, `bulkWrite()`. A document is `{ _id, sid, ...data
+  }` — `_id` the storage's own id (an answer waits for the landing that names it: `insertedId`, `upsertedId`, beside
+  `insertedSid`/`upsertedSid`), `sid` the record's; both work in a filter, a sort and a projection, and `_id` given to
+  an insert is an `ArgumentError`. A filter is translated into syncom's query (null as a field not there, BSON `$type`
+  aliases over an array's elements, a field-level `$not`, a RegExp as a value or in `$in`, a Date its ISO text,
+  `$comment` dropped, `$text: { $search }`); `$where`, `$expr`, `$jsonSchema`, the geospatial and bitwise operators are
+  refused by name. An update over a field is syncom's operators by the field's kind; over a path into one (`a.b`,
+  `items.0`) it runs in memory as MongoDB's and sets the field whole; `$setOnInsert`, `$pullAll`, `$currentDate` and a
+  `$pull` by a condition are translated; positional updates refused. Every write is a transaction, the matches read
+  again inside it; an upsert inserts the filter's equalities with the update laid. A bulk that a write of it was
+  refused rejects with the new `ALX_ERR_BULK_WRITE` (`writeErrors`, `result`, JSON). A pipeline's leading `$match`,
+  `$sort`, `$skip`, `$limit` go to the cursor; `$match`, `$project`, `$addFields`/`$set`, `$unset`, `$group` (`$sum`,
+  `$avg`, `$min`, `$max`, `$first`, `$last`, `$push`, `$addToSet`, `$count`), `$sort`, `$skip`, `$limit`, `$count` and
+  `$unwind` run in memory over the stream, a stage holding 100 000 rows at most (the new `ALX_ERR_STAGE_LIMIT`), with
+  the field paths, `$literal`, arithmetic, comparison, boolean, `$cond`, `$ifNull`, `$concat`, `$toLower`, `$toUpper`,
+  `$size`, `$arrayElemAt` and `$in` expressions. `distinct()` stays the collection's own. The core's seam: a plugin's
+  `collection: { methods, writers }` hook (src/writes.js `withCollectionMethods`), bound on every Collection and laid on
+  `/shared`'s SharedCollection through `Symbol.for('syncom.collectionMethods')` — a follower runs the readers over its own
+  instance and forwards the writers to the leader (a RegExp as `{ $regex, $options }`); a name a Collection answers to,
+  or an entity's `statics` named like one, is refused. syncom's own operators take `$mul` and `$push`'s `$position`,
+  `$slice` and `$sort` (a register's array; a list the first two). The catalog answers `{ sid }`/`{ sid: { $in } }` from
+  its rows, and `{ _id }` keeps to the collection asked (a record of another collection came back). An `$elemMatch` of
+  `$and`/`$or`/`$nor`/`$not` is a filter of the element. The MongoDB syntax guide and reference, MQL-1..8,
+  tests/mql.test.js and its lean twin, and tests/mql.mongodb.test.js — the same calls against a real MongoDB under
+  `MONGODB_URL`, the answers compared. Budgets raised by measure: the main entry 97.4 (97.393 KB, 1258 B of it), `/all`
+  242 (16354 B), `/shared` 10.05 (253 B), `/query` 18.8 (84 B), `/presence` 4.9 (35 B), `/local` 3.3 (34 B),
+  `/connector` 11.4 (30 B), `/mcp` 3.15 (32 B), `/attachments` 12.2 (24 B), `/pipeline` 4.15 (31 B); `/mql` 18.35
+  (18.332 KB), new.
 - **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
   its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
   in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),

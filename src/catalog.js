@@ -86,6 +86,14 @@ const canonical = (value) => {
 
 // What `result` and `found` both hold, in `result`'s order (the `$text`
 // ranking rides on it); `found` itself when there is no result yet.
+// The values an equality on one field names: a value, `{ $eq }` or `{ $in: [...] }` — null for another condition.
+const valuesOf = (condition) => {
+  if (typeof condition === 'string' || typeof condition === 'number') return [condition];
+  if (!isObject(condition) || Array.isArray(condition) || Object.keys(condition).length !== 1) return null;
+  if (Object.hasOwn(condition, '$eq')) return [condition.$eq];
+  return Array.isArray(condition.$in) ? condition.$in : null;
+};
+
 const meet = (result, found) => {
   if (result === null) return found;
   const next = new Set();
@@ -1004,29 +1012,44 @@ class Catalog {
     const index = this.#text.get(entity);
     if (index !== undefined && typeof query.$text === 'string') this.#flushText();
     let ranked = index !== undefined && typeof query.$text === 'string' ? this.#ranked(index, query.$text) : null;
-    // `_id` — the storage's id (src/engine.js), one record each — by the map of every row's: an equality or a `$in`.
-    const byLocalId = Object.hasOwn(query, '_id') ? this.#byLocalIdOf(query._id) : null;
+    // `_id` — the storage's id (src/engine.js), one record each — by the map of every row's, and `sid` — the
+    // record's own — by the rows: an equality or a `$in`, the records of this entity alone.
+    const byLocalId = Object.hasOwn(query, '_id') ? this.#byLocalIdOf(entity, query._id) : null;
     if (byLocalId !== null) ranked = ranked === null ? byLocalId : meet(ranked, byLocalId);
+    const bySid = Object.hasOwn(query, 'sid') ? this.#bySidOf(entity, query.sid) : null;
+    if (bySid !== null) ranked = ranked === null ? bySid : meet(ranked, bySid);
     const eq = this.#eq.get(entity);
     if (!eq) return ranked;
     return this.#narrow(eq, query, ranked);
   }
 
-  // The sids a condition on `_id` names: a value, `{ $eq }` or `{ $in: [...] }`; null for another condition.
-  #byLocalIdOf(condition) {
-    let values = null;
-    if (typeof condition === 'string' || typeof condition === 'number') values = [condition];
-    else if (isObject(condition) && Object.keys(condition).length === 1) {
-      if (Object.hasOwn(condition, '$eq')) values = [condition.$eq];
-      else if (Array.isArray(condition.$in)) values = condition.$in;
-    }
+  // The sids of `entity` a condition on `_id` names: a value, `{ $eq }` or `{ $in: [...] }`; null for another
+  // condition. A record of another collection is no candidate: its `_id` matched a query of this one.
+  #byLocalIdOf(entity, condition) {
+    const values = valuesOf(condition);
     if (values === null) return null;
     const found = new Set();
     for (let i = 0; i < values.length; i++) {
       const sid = this.#byLocalId.get(values[i]);
-      if (sid !== undefined) found.add(sid);
+      if (sid !== undefined && this.#isLiveOf(sid, entity)) found.add(sid);
     }
     return found;
+  }
+
+  // The sids of `entity` a condition on `sid` names, as `#byLocalIdOf` reads one on `_id`.
+  #bySidOf(entity, condition) {
+    const values = valuesOf(condition);
+    if (values === null) return null;
+    const found = new Set();
+    for (let i = 0; i < values.length; i++) {
+      if (typeof values[i] === 'string' && this.#isLiveOf(values[i], entity)) found.add(values[i]);
+    }
+    return found;
+  }
+
+  #isLiveOf(sid, entity) {
+    const row = this.#rows.get(sid);
+    return row !== undefined && !row.gone && row.type === entity;
   }
 
   // A fresh Set in the index's order: never the index's own structures.
