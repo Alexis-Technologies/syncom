@@ -351,7 +351,9 @@ const ENTRIES = [
   // it). 104.9, raised by measure.
   // 105.05 with the instance that leads the maintenance sweeps the lock names' counts (105.043 KB measured, 177 B of
   // it). 105.05, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.05 },
+  // 105.1 with the catalog's map of local ids made at its first asking; a projected row copied as it is built
+  // (105.100 KB measured, 58 B of it). 105.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1102,7 +1104,9 @@ const ENTRIES = [
   // 251.4, raised by measure.
   // 251.55 with the instance that leads the maintenance sweeps the lock names' counts (251.535 KB measured, 179 B of
   // it). 251.55, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251.55 },
+  // 251.65 with the catalog's map of local ids made at its first asking; a projected row copied as it is built
+  // (251.626 KB measured, 93 B of it). 251.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1651,7 +1655,9 @@ const ENTRIES = [
   // `$and`/`$or`/`$nor` a filter (2026-12-19) (18.765 KB measured, 84 B of it). 18.8, raised by measure.
   // 19.1 with the catalog's rows ride with the records of several writers: staged rows, the shared open (19.063 KB
   // measured, 281 B of it). 19.1, raised by measure.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 19.1 },
+  // 19.2 with the catalog's map of local ids made at its first asking; a projected row copied as it is built (19.155
+  // KB measured, 86 B of it). 19.2, raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 19.2 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.

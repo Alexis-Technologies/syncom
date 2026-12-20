@@ -88,6 +88,27 @@ const runLocalIdTests = () => {
       await db.close();
     });
 
+    it('should hand a projected row out as a copy built field by field, and answer _id from a map kept in step', async () => {
+      const db = await open({ engine: memoryEngine() });
+      const first = await db.Task.insert({ n: 1, meta: { tags: ['a'] } });
+      // A projection's row is an object of its own: what it holds of a record is a copy, an absent field left out.
+      const query = () => db.Task.select({ n: 1 }).projection(['n', 'meta', 'never']);
+      const [row] = await query().fetch();
+      assert.deepStrictEqual(row, { sid: first.sid, _id: first._id, n: 1, meta: { tags: ['a'] } });
+      row.meta.tags.push('edited');
+      row.n = 9;
+      assert.deepStrictEqual(await query().fetch(), [{ sid: first.sid, _id: first._id, n: 1, meta: { tags: ['a'] } }]);
+      assert.deepStrictEqual((await query().one()).meta, { tags: ['a'] }, 'the cache was not the caller’s to edit');
+      // The map of the ids is made at the first query by one — after records were written — and kept in step.
+      assert.strictEqual((await db.Task.select({ _id: first._id }).one()).sid, first.sid);
+      const second = await db.Task.insert({ n: 2 });
+      assert.strictEqual((await db.Task.select({ _id: second._id }).one()).sid, second.sid, 'one made after it');
+      await db.Task.delete(first.sid);
+      assert.strictEqual(await db.Task.select({ _id: first._id }).one(), null, 'one deleted after it');
+      assert.strictEqual((await db.Task.select({ _id: { $in: [first._id, second._id] } }).fetch()).length, 1);
+      await db.close();
+    });
+
     it('should never put _id in get(), and never write it: a whole record leaves it out, a field write refuses it', async () => {
       const db = await open({ engine: memoryEngine() });
       const doc = await db.Task.insert({ n: 1 });

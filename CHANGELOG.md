@@ -1934,6 +1934,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A tag, an open and a covered select no longer pay for the `_id` nobody asked by.** The whole benchmark at the
+  end of this work showed three rows slower than before it — `tag()` 16 to 19 %, a covered `select` 14 %, the open
+  of 10 000 records in memory 12 % — put down to the `_id` in every catalog row and not looked into. Profiled, the
+  cause was two things. The catalog kept a map of every row's `_id` to its sid, a `Map.set` a row at every load,
+  at every tag and at every open, for the one question a query by `_id` asks: it is made from the rows the first
+  time one is asked and kept in step from then on. And a covered select copied every projected row through JSON
+  and back — nine tenths of its time, a seventh of that the field more: a projection is an object of its own, so
+  it is copied as it is built, a value that is an object alone through JSON. Measured against the commit before
+  this work, the best of five runs: a covered equality over 2 000 rows 37 068 → 349 810 a second (31 483 before
+  the fix), `tag()` + `untag()` over 1 000 records 3 789 → 3 521 (3 174), the open 341 → 325 (289). What is left
+  of the last two is the `_id` written and read with every row — the format, not a map. No format changed.
+  Budgets raised by measure: the main entry 105.1 (105.100 KB, 58 B of it), `/all` 251.65 (251.626 KB, 93 B), `/query`
+  19.2 (19.155 KB, 86 B).
 - **One writer's path is as short as it was, an idle SQLite reader rests, and a MongoDB transaction has a bound.**
   Five things the instances' work had made cost more than they should. (1) A write of one writer made more
   promises than before the lease: the gated view's `log.append` was an async function awaiting nothing, and

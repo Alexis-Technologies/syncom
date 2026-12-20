@@ -594,7 +594,7 @@ class Cursor {
     const out = [];
     for (let i = 0; i < best.rows.length; i++) {
       const { distance: rowDistance, row } = best.rows[i];
-      out.push({ distance: rowDistance, row: JSON.parse(JSON.stringify(this.#project(row))) });
+      out.push({ distance: rowDistance, row: this.#copied(row) });
     }
     return out;
   }
@@ -1010,6 +1010,22 @@ class Cursor {
     return projected;
   }
 
+  // What leaves of one row: a copy (JSON, like everything that crosses the storage's boundary), projected. A
+  // projection is an object of its own, built field by field — only a value that is an object needs a copy of its
+  // own, and a field that is not there is left out, as a JSON copy would leave it. The whole row through JSON and
+  // back was nine tenths of a covered select, and one field more on every row (its `_id`) a seventh of that.
+  #copied(row) {
+    if (this.#projection === null) return JSON.parse(JSON.stringify(row));
+    const projected = { sid: row.sid };
+    if (row._id !== undefined) projected._id = row._id;
+    for (const field of this.#projection) {
+      const value = valueOf(row, field);
+      if (value === undefined) continue;
+      projected[field] = typeof value === 'object' && value !== null ? JSON.parse(JSON.stringify(value)) : value;
+    }
+    return projected;
+  }
+
   // The rows from the top of the result, in its one order — the keys then
   // the sid; a `$text` query without keys in the index's ranking — as many
   // as the window asks (`offset + limit`), raw: what a run of the cursor is.
@@ -1025,7 +1041,7 @@ class Cursor {
   // edits a row must not be editing the cache), projected, populated.
   async #deliver(rows) {
     const out = [];
-    for (let i = 0; i < rows.length; i++) out.push(JSON.parse(JSON.stringify(this.#project(rows[i]))));
+    for (let i = 0; i < rows.length; i++) out.push(this.#copied(rows[i]));
     return this.#populate === null ? out : this.#populated(out);
   }
 
@@ -1183,7 +1199,7 @@ class Cursor {
       top: () => this.#top(needsRows ? this.#limit : Infinity),
       deliver: (rows) => this.#deliver(rows),
       // One row's copy, where nothing is populated: what a live run hands out again while the row stays.
-      deliverOne: this.#populate === null ? (candidate) => JSON.parse(JSON.stringify(this.#project(candidate))) : null,
+      deliverOne: this.#populate === null ? (candidate) => this.#copied(candidate) : null,
       onRows,
     };
   }

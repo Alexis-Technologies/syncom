@@ -286,8 +286,11 @@ class Catalog {
   #sharedKey;
   #version = null;
   #rows = new Map();
-  // The sid of every row by its storage's `_id` (src/engine.js): what `{ _id }` in a query is answered by.
-  #byLocalId = new Map();
+  // The sid of every row by its storage's `_id` (src/engine.js): what `{ _id }` in a query is answered by. Made from
+  // the rows the first time one is asked for (`#localIds`) and kept in step from then on — null until then: a
+  // `Map.set` a row at every load, at every tag and at every open was a tenth of each, for a question most
+  // databases never ask.
+  #byLocalId = null;
   #byType = new Map();
   #eq = new Map();
   #unique = new Map();
@@ -674,7 +677,7 @@ class Catalog {
     const row = this.#rows.get(sid);
     if (!row) return;
     this.#rows.delete(sid);
-    if (row._id !== undefined && this.#byLocalId.get(row._id) === sid) this.#byLocalId.delete(row._id);
+    this.#forgetLocalId(sid, row);
     this.#sorted = null;
     if (row.gone) return;
     this.#sortedSids.delete(row.type);
@@ -738,9 +741,31 @@ class Catalog {
     return keyOf(parts);
   }
 
+  // The map of the rows' `_id`s: made of every row at its first asking, the one kept after it.
+  #localIds() {
+    if (this.#byLocalId !== null) return this.#byLocalId;
+    const sids = new Map();
+    for (const entry of this.#rows) {
+      const row = entry[1];
+      if (row._id !== undefined) sids.set(row._id, entry[0]);
+    }
+    this.#byLocalId = sids;
+    return sids;
+  }
+
+  // A row's `_id` taken out of the map and laid into it — where there is a map: none is made for a write.
+  #forgetLocalId(sid, row) {
+    const sids = this.#byLocalId;
+    if (sids !== null && row._id !== undefined && sids.get(row._id) === sid) sids.delete(row._id);
+  }
+
+  #keepLocalId(sid, row) {
+    if (this.#byLocalId !== null && row._id !== undefined) this.#byLocalId.set(row._id, sid);
+  }
+
   #insert(sid, row) {
     this.#rows.set(sid, row);
-    if (row._id !== undefined) this.#byLocalId.set(row._id, sid);
+    this.#keepLocalId(sid, row);
     this.#sorted = null;
     if (row.gone) return;
     this.#sortedSids.delete(row.type);
@@ -918,8 +943,8 @@ class Catalog {
   #update(sid, was, row, def) {
     this.#rows.set(sid, row);
     if (was._id !== row._id) {
-      if (was._id !== undefined && this.#byLocalId.get(was._id) === sid) this.#byLocalId.delete(was._id);
-      if (row._id !== undefined) this.#byLocalId.set(row._id, sid);
+      this.#forgetLocalId(sid, was);
+      this.#keepLocalId(sid, row);
     }
     const changed = new Set();
     for (const field of Object.keys(was.fields)) {
@@ -1031,9 +1056,9 @@ class Catalog {
       // Keyed by an index over `_id` too: the row taken out and put back under it, as a changed field is.
       this.#update(sid, row, { ...row, fields: { ...row.fields, _id: localId }, _id: localId }, def);
     } else {
-      if (row._id !== undefined && this.#byLocalId.get(row._id) === sid) this.#byLocalId.delete(row._id);
+      this.#forgetLocalId(sid, row);
       row._id = localId;
-      this.#byLocalId.set(localId, sid);
+      this.#keepLocalId(sid, row);
     }
     this.#dirty++;
     this.#changed.set(sid, row);
@@ -1041,7 +1066,7 @@ class Catalog {
 
   /** The sid of the record whose storage `_id` is `localId`, or null. */
   sidOf(localId) {
-    return this.#byLocalId.get(localId) ?? null;
+    return this.#localIds().get(localId) ?? null;
   }
 
   /**
@@ -1117,8 +1142,9 @@ class Catalog {
     const values = valuesOf(condition);
     if (values === null) return null;
     const found = new Set();
+    const sids = this.#localIds();
     for (let i = 0; i < values.length; i++) {
-      const sid = this.#byLocalId.get(values[i]);
+      const sid = sids.get(values[i]);
       if (sid !== undefined && this.#isLiveOf(sid, entity)) found.add(sid);
     }
     return found;
