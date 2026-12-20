@@ -13,6 +13,11 @@ const { randomText } = require('../random.js');
 
 const DEFAULT_LEASE = 30_000;
 const DUPLICATE = 11000;
+// The server's answer to a statement that ran out of its `maxTimeMS`.
+const TIME_EXPIRED = 50;
+// The least a take is given on the server, in ms (a third of the lease where that is less): a try is a round trip,
+// and one cut at the millisecond a wait had left read a free lock as held.
+const TAKE_FLOOR = 1000;
 // A lease's generation at a take, as the server works it out. The database's is a COUNT, one up: every document of
 // its holder carries it (the fence), and its lease document stays as long as the database does. A named lock's is its
 // fencing token, the larger of one up and the server's clock in ms: a name whose document is gone (swept once long
@@ -183,7 +188,14 @@ const createRenewals = () => {
 // insertOne that failed and then a second statement: two round trips a poll of everyone who waits. (The lapse
 // cannot be the filter's: the server refuses `$expr` in the predicate of an upsert — code 224.) `generation` is how
 // the generation of a take is worked out: COUNTED for the database's lease, TIMED for a named lock.
-const take = async (collection, key, mine, staleAfter, generation) => {
+//
+// The statement waits `within` ms at most (`maxTimeMS`: a third of the lease, less where the wait has less left,
+// never under `TAKE_FLOOR`), and one that ran out of it took nothing: held. A slot's
+// holder writes its lease document first in every transaction (the fence), so a holder FROZEN inside one — stopped,
+// swapped out, cut off — keeps the document locked until the server ends its transaction
+// (`transactionLifetimeLimitSeconds`, 60 s by default): a take behind it waited that long whatever its caller's
+// `timeout` said, and an opener that asked to fail at once hung for a minute (measured against a replica set).
+const take = async (collection, key, mine, staleAfter, generation, within) => {
   const lapsed = { $lt: [{ $ifNull: ['$expires', EPOCH] }, '$$NOW'] };
   const taking = {
     owner: { $cond: [lapsed, { $literal: mine }, '$owner'] },
@@ -191,15 +203,16 @@ const take = async (collection, key, mine, staleAfter, generation) => {
     expires: { $cond: [lapsed, { $add: ['$$NOW', staleAfter] }, '$expires'] },
   };
   try {
-    const options = { upsert: true, returnDocument: 'after', includeResultMetadata: false };
+    const options = { upsert: true, returnDocument: 'after', includeResultMetadata: false, maxTimeMS: within };
     const taken = await collection.findOneAndUpdate(key, [{ $set: taking }], options);
     // The document (the driver 6 or later); `{ value }` around it on an older one.
     const doc = taken?.value ?? taken;
     // A number, whatever the driver made of the server's 64-bit integer.
     return doc !== null && doc !== undefined && doc.owner === mine ? { gen: Number(doc.gen) } : null;
   } catch (error) {
-    // Another taker made the document first and the server did not run the upsert again: held.
-    if (isDuplicate(error)) return null;
+    // Another taker made the document first and the server did not run the upsert again: held. And so is a
+    // document a transaction kept the statement from for all of its time.
+    if (isDuplicate(error) || error?.code === TIME_EXPIRED) return null;
     throw error;
   }
 };
@@ -281,7 +294,11 @@ const holdLease = async (engine, collection, key, options, errors) => {
     for (;;) {
       if (signal?.aborted) throw signal.reason;
       const places = line === null ? 0 : await line.ahead();
-      if (places === 0) held = await take(collection, key, mine, staleAfter, isNamed ? TIMED : COUNTED);
+      // One statement waits a third of the lease at most, no longer than the wait has left — and long enough to be
+      // a try (`timeout: 0` is one try, not a statement of no time).
+      const third = Math.ceil(staleAfter / 3);
+      const within = Math.max(Math.min(third, TAKE_FLOOR), Math.min(third, Math.ceil(deadlineMs - Date.now())));
+      if (places === 0) held = await take(collection, key, mine, staleAfter, isNamed ? TIMED : COUNTED, within);
       if (held !== null) break;
       if (mode === 'fail') throw errors.held();
       if (Date.now() >= deadlineMs) throw errors.still(timeout);

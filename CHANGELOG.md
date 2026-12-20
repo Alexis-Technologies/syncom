@@ -2674,6 +2674,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An opener no longer hangs for a minute behind a holder frozen inside a MongoDB transaction (code review №11,
+  12.4: a real `SIGSTOP`).** A slot's holder writes its lease document first in every transaction, which is what
+  keeps a takeover from landing beside it. A holder stopped in the middle of one keeps that document locked until
+  the server ends the transaction (`transactionLifetimeLimitSeconds`: 58 and 85 s measured against a replica set),
+  and the statement that takes a lease waited behind it for as long: an open with `lock: 'fail'` took a minute to
+  say the slot was held, and a wait ran past its `timeout`. The statement is given a third of the lease on the
+  server (`maxTimeMS`) — less where the wait has less left, a second at least — and one that ran out of it is the lock held: the opener
+  is told in 0.6 s. The slot itself is free when the server ends the transaction — said in the guide.
 - **An upload over a link no longer spins a timer every millisecond (code review №11, G-16).** The call that
   carries an attachment's bytes up is bounded by no clock of the link's (a default of seconds failed a long upload
   for good), so it asked for the longest a timer takes, 2^31 − 1 ms. wrpc keeps a call's deadline on a timer of its

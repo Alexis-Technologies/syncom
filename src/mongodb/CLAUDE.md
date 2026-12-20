@@ -111,7 +111,11 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   no document matched is `slotLost` — ALX_ERR_LEASE_LOST with `slot`, nothing written. A write, never a read: a
   takeover is a write to the same document, so the server makes the two conflict (one waits, or runs again) where a
   read would let the takeover land between the transaction's snapshot and its commit. The best-effort wipe after a
-  failed group goes through `fenced` too for such a handle: unfenced, it took the next holder's entries.
+  failed group goes through `fenced` too for such a handle: unfenced, it took the next holder's entries. The price
+  of the write: a holder FROZEN inside a transaction (stopped, swapped out) keeps its lease document locked until
+  the server ends the transaction (`transactionLifetimeLimitSeconds`, 60 s by default — 58 and 85 s measured), so
+  its slot is free then, not at `staleAfter`; `take` waits a third of the lease at most (`maxTimeMS`, less where the wait has less left, `TAKE_FLOOR` at least: one
+  try is a round trip; out of time is the lock held), so an opener that asked to fail is told within it and a wait keeps its `timeout`.
 - **The catalog's rows ride in a set's transaction (`catalogRows`: `transactions && changes`).** `catalogOf` makes the member's operations once the records' bulk write answered (`assigned`): `remove`, then `put` — a row of a record the set INSERTED stored with the `_id` MongoDB gave it, one laid at a rev only where the transaction reads the record at that rev (left out otherwise). Two transactions that write one row conflict on its document, so a row laid for a record read never lands over the one a later write of the record carried. `catalog.rows()` lists the collection whatever the head says; a row that does not parse is no row.
 - **A named lock is the lease over another key, without the fence.** `db.mutex(name, options)` is `hold()` over
   `mutexes` `{ p, name }` — made, or taken once lapsed, with `gen` the larger of one up and the server's clock in ms (`TIMED`: the token of a name whose document is gone never begins at 1 again), renewed on the engine's one tick (a bulk write

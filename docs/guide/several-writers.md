@@ -57,9 +57,30 @@ many tries it took. A function passed to `transact()` runs once per try, and so 
 [hook](./hooks) and a schema validator, which read `ctx.attempt` to tell a retry from a first try.
 
 Conflicts cost time on a record that many instances write constantly: every retry is a read and a pause. A
-counter that every request bumps is the worst case. If you have one, shorten the path instead of raising
-`retries`: give each instance its own record and add them up when you read, or write the hot field from one
-instance.
+counter that every request bumps is the worst case, and it has a ceiling. We ran it against a MongoDB 7 replica
+set on one machine: every instance a process of its own, all incrementing one field of one record for eight
+seconds, with the default settings.
+
+| Instances | Between an instance's writes | Writes landed per second, all instances | Writes given up | Share of the busiest instance |
+| --- | --- | --- | --- | --- |
+| 2 | nothing | 204 | 1.1 % | 99.9 % |
+| 8 | nothing | 158 | 8.8 % | 78 % |
+| 16 | nothing | 134 | 18.3 % | 25 % |
+| 2 | 0 to 40 ms | 57 | 0 % | 53 % |
+| 8 | 0 to 40 ms | 91 | 4.7 % | 16 % |
+| 16 | 0 to 40 ms | 91 | 14.7 % | 10 % |
+
+Three things to take from it. One record takes on the order of a hundred to two hundred writes a second in
+total, and more instances do not raise that; they lower it. Past that rate writes are given up, and the share
+grows with the number of instances. And an instance that writes the record in a tight loop starves the others:
+it always holds the newest version, so its next write lands while theirs are still reading. The count itself
+was exact in every run: every write that resolved is in it, and no write that was given up is.
+
+Longer retries move the failures, not the ceiling. With `retries: 64`, `retryFor: 5000` and
+`backoff: { step: 1, max: 32 }`, eight instances in a tight loop gave up 2.5 % of their writes instead of 8.8 %
+and sixteen 5.2 % instead of 18.3 %, at the same rate, and the slowest write took 1.9 s instead of 0.7 s. If
+you have such a record, shorten the path instead: give each instance its own record and add them up when you
+read, or write the hot field from one instance.
 
 ## Work that only one instance should do
 
@@ -115,6 +136,11 @@ keeps track of.
   lands every remote change, and their landings conflict with each other: eight instances turned 100 incoming
   changes into 832 writes to the storage and 481 conflicts in our measurement. It converges, but it wastes the
   storage. Dial from one instance, or host with a shared log and let clients dial you.
+- **Over MongoDB, a process frozen in the middle of a write keeps its slot for about a minute.** A crashed
+  process frees its slot when its lease runs out. One that is frozen while a write is in flight (stopped by a
+  debugger, swapped out, cut off from the network) holds a MongoDB transaction open, and the slot is free only
+  when the server ends that transaction: after `transactionLifetimeLimitSeconds`, 60 seconds by default, whatever
+  `lock.staleAfter` says. Nothing it had in flight lands when it wakes.
 - **The instances trust each other.** They share one storage and its credentials. This is how you run your
   own servers, not a way to let untrusted parties write.
 

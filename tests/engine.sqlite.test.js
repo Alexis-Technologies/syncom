@@ -1139,6 +1139,9 @@ describe('SQLite engine: several writers, each through a slot', () => {
     }
     await waitUntil(() => heard.length >= 2);
     assert.ok(polls - busy >= 3, `${polls - busy} polls in 60 ms of news: back to every poll`);
+    // Everything the other connection wrote is heard first: its last row read with the next set's would be one
+    // message of two sids (it was, once, on a loaded machine).
+    await waitUntil(() => heard.some((message) => message.records?.includes('theirs-4')));
     // Another handle of the SAME connection is news to it at once: no data_version moves for it, the set kicks.
     const beside = await engine.open('/rest', { slot: 'c' });
     const count = heard.length;
