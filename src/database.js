@@ -84,6 +84,8 @@ const {
   DB,
   CREATE,
   WARM,
+  VIEW,
+  CHANGED,
   LISTEN,
   COLLECTION_METHODS,
   TOPIC,
@@ -3830,6 +3832,7 @@ class Database extends Emitter {
       return tx.current(sid);
     };
     api[WARM] = (sids) => tx.warm(sids);
+    api[CHANGED] = (sid) => tx.changed(sid);
     api.get = async (sid) => patchMethods.reading(tx, sid, await current(sid));
     api.has = async (sid) => {
       const entry = await current(sid);
@@ -3899,7 +3902,8 @@ class Database extends Emitter {
       await tx.commit('set', sid, { data: delta }, { actor: options.actor });
       return undefined;
     }
-    const view = await api.get(sid);
+    // `[VIEW]`: the reading its caller holds of the record, read in this transaction a moment ago (/mql's).
+    const view = options[VIEW] ?? (await api.get(sid));
     if (view === null) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
     // The record's sid laid last: a data field named `sid` is not the record's.
     if (test !== null && !test({ ...view, sid })) return false;

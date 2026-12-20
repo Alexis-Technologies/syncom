@@ -47,6 +47,13 @@ const TOPIC = Symbol('syncom.topic');
 // (`records.getMany`), so the writes after it ask it for none — a bulk of the collection's, /mql's inserts and its
 // writes by filter. A follower's recorded transaction (/shared) has none: its leader's has.
 const WARM = Symbol('syncom.warm');
+// An option of a transaction's `update(sid, delta, { [VIEW]: reading })`: the record as its caller just read it in
+// this transaction, taken as the reading the operators are decided over — no second read of it. And
+// `tx[CHANGED](sid)`: the fields the transaction's ops changed in the record so far with the values they left (a
+// field unset `undefined`), or null where they changed none. /mql's writes by filter count what an update changed
+// of a reading by them; a follower's recorded transaction (/shared) has neither.
+const VIEW = Symbol('syncom.view');
+const CHANGED = Symbol('syncom.changed');
 
 module.exports = {
   COMMIT,
@@ -63,4 +70,6 @@ module.exports = {
   COLLECTION_METHODS,
   TOPIC,
   WARM,
+  VIEW,
+  CHANGED,
 };

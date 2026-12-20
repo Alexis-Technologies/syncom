@@ -10,7 +10,8 @@
 // inserts in a row as one transaction a page; an operation refused on its own account (src/collection.js ROW_CODES,
 // the TypeError family) is a verdict, the rest go on unless `ordered` — and once all ran, `ALX_ERR_BULK_WRITE` says
 // which (`writeErrors`, JSON) and what the others did (`result`); a failure of the batch is thrown as it is.
-// The records a page's writes name are read ahead in ONE read of the engine (`tx[WARM]`, src/symbols.js).
+// The records a page's writes name are read ahead in ONE read of the engine (`tx[WARM]`, src/symbols.js), and an
+// update by operators is held to the fields it touched (`[VIEW]`, `tx[CHANGED]`): no reading copied to compare.
 // Requires filter.js, base.js, update.js, expressions.js, reads.js, shape.js, errors.js and symbols.js only.
 
 const { toQuery, toSort, seedOf } = require('./filter.js');
@@ -20,7 +21,7 @@ const { projectionOf } = require('./expressions.js');
 const { optionsOf, documentFrom, rowFor, landed, matcherOf, selectOf } = require('./reads.js');
 const { deepEqual } = require('../shape.js');
 const { SyncomError } = require('../errors.js');
-const { WARM } = require('../symbols.js');
+const { WARM, VIEW, CHANGED } = require('../symbols.js');
 
 // How many records one transaction of a write by filter takes, and one of an insert of many.
 const PAGE = 500;
@@ -148,8 +149,40 @@ const replacementOf = (change, sid, localId) => {
   return { ...documentOf(doc, change.method), $type: change.name };
 };
 
+// Whether what a transaction's ops changed in a record (`changed`: its fields with the values they left, a field
+// unset `undefined`) moved its reading from `before` — a field laid as it was moved nothing, MongoDB's
+// `modifiedCount`. True or false where every field touched is the record's own, compared one by one; null where
+// one is a path into a field: the record is read again then, and compared whole.
+const movedBy = (before, changed) => {
+  if (changed === null) return false;
+  const fields = Object.keys(changed);
+  let isMoved = false;
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i];
+    if (field.includes('/')) return null;
+    const was = Object.hasOwn(before, field) ? before[field] : undefined;
+    if (!deepEqual(was, changed[field])) isMoved = true;
+  }
+  return isMoved;
+};
+
+// One record of a write by filter, updated by operators over the reading `before` its caller holds — `[VIEW]`: the
+// update reads it no second time — and whether its reading moved, by the fields the transaction says it changed
+// (`tx[CHANGED]`). Null where that cannot say (a path into a field; a follower's recorded transaction, which has
+// neither): the caller reads the record again and compares it whole, as every record once was.
+const updateIn = async (tx, sid, before, delta, options) => {
+  const changedOf = tx[CHANGED];
+  if (changedOf === undefined) {
+    await tx.update(sid, delta, { actor: options.actor });
+    return null;
+  }
+  await tx.update(sid, delta, { actor: options.actor, [VIEW]: before });
+  return movedBy(before, changedOf(sid));
+};
+
 // One change — operators or a replacement — of the records of `sids` that still match, as ONE transaction: each read
-// again inside it, changed, read after. `{ matched, modified, last }`, `last` the record changed last, before and after.
+// again inside it and changed; read after only where what it changed cannot be told by its fields, and the one
+// changed last, which is answered. `{ matched, modified, last }`, `last` that record, before and after.
 const changeIn = async (collection, storage, cursor, sids, change, options) => {
   const matcher = change.update === undefined ? null : matcherOf(collection);
   const out = { matched: 0, modified: 0, last: null };
@@ -164,14 +197,24 @@ const changeIn = async (collection, storage, cursor, sids, change, options) => {
       const localId = storage.localIdOf(sids[i]);
       if (before === null || !cursor.matches(rowFor(sids[i], before, localId))) continue;
       out.matched++;
-      if (change.update !== undefined) {
+      // Whether the reading moved: said by the update, or null — then the record is read again and compared.
+      let isMoved = null;
+      if (change.update === undefined) {
+        await tx.set(sids[i], replacementOf(change, sids[i], localId), { actor: options.actor });
+      } else {
         const delta = deltaOf(change.update, before, matcher);
-        if (delta !== null) await tx.update(sids[i], delta, { actor: options.actor });
-      } else await tx.set(sids[i], replacementOf(change, sids[i], localId), { actor: options.actor });
-      const after = await tx.get(sids[i]);
-      if (!deepEqual(before, after)) out.modified++;
+        isMoved = delta === null ? false : await updateIn(tx, sids[i], before, delta, options);
+      }
+      let after = null;
+      if (isMoved === null) {
+        after = await tx.get(sids[i]);
+        isMoved = !deepEqual(before, after);
+      }
+      if (isMoved) out.modified++;
       out.last = { sid: sids[i], localId: localId ?? null, before, after };
     }
+    // The record changed last is answered as it reads after the change: read once, here, where no compare read it.
+    if (out.last !== null && out.last.after === null) out.last.after = await tx.get(out.last.sid);
   }, transactOf(options));
   return out;
 };

@@ -1367,6 +1367,52 @@ const runMqlTests = () => {
     });
   });
 
+  describe('mql: what an update changed', () => {
+    it('should count as modified the records whose reading an update moved, whatever the operator laid', async (t) => {
+      const db = await people(t);
+      const { User } = db;
+      // `[matched, modified]` of an `updateMany`: a field laid as it was, a counter moved by nothing, a field unset
+      // that was not there, an element a set holds, a pull of nothing — none of them moved a reading.
+      const counts = async (filter, update) => {
+        const done = await User.updateMany(filter, update);
+        return [done.matchedCount, done.modifiedCount];
+      };
+      const steps = [
+        [{}, { $set: { name: 'Ada' } }, [5, 4]],
+        [{}, { $set: { name: 'Ada' } }, [5, 0]],
+        [{}, { $inc: { visits: 0 } }, [5, 5]],
+        [{}, { $inc: { visits: 0 } }, [5, 0]],
+        [{}, { $inc: { visits: 2 } }, [5, 5]],
+        [{}, { $unset: { never: '' } }, [5, 0]],
+        [{}, { $unset: { visits: '' } }, [5, 5]],
+        [{}, { $set: { 'address.city': 'London' } }, [5, 4]],
+        [{}, { $set: { 'address.city': 'London' } }, [5, 0]],
+        [{}, { $addToSet: { tags: 'math' } }, [5, 4]],
+        [{}, { $addToSet: { tags: 'math' } }, [5, 0]],
+        [{ sid: 'bob' }, { $push: { tags: 'x' } }, [1, 1]],
+        [{}, { $pull: { tags: 'never' } }, [5, 0]],
+        [{}, { $min: { age: 30 } }, [5, 3]],
+        [{}, { $min: { age: 30 } }, [5, 0]],
+        [{}, { $rename: { name: 'title' } }, [5, 5]],
+        [{}, { $rename: { name: 'title' } }, [5, 0]],
+        [{}, { $mul: { age: 1 } }, [5, 0]],
+        [{}, { $set: { address: { city: 'London' } } }, [5, 0]],
+        [{}, { $set: { name: 'x' }, $inc: { n: 0 } }, [5, 5]],
+        [{}, { $set: { name: 'x' }, $inc: { n: 0 } }, [5, 0]],
+      ];
+      for (let i = 0; i < steps.length; i++) {
+        const got = await counts(steps[i][0], steps[i][1]);
+        assert.deepStrictEqual(got, steps[i][2], `step ${i}: ${JSON.stringify(steps[i][1])}`);
+      }
+      // The record changed last is answered as it reads after, where the update moved nothing too.
+      const same = await User.findOneAndUpdate({ sid: 'ada' }, { $set: { title: 'Ada' } }, { returnDocument: 'after' });
+      assert.deepStrictEqual([same.sid, same.title, same.age, same.address], ['ada', 'Ada', 30, { city: 'London' }]);
+      const moved = await User.findOneAndUpdate({ sid: 'ada' }, { $inc: { n: 3 } }, { returnDocument: 'after' });
+      assert.strictEqual(moved.n, 3);
+      assert.strictEqual((await User.findOneAndUpdate({ sid: 'ada' }, { $inc: { n: 1 } })).n, 3, 'before, by default');
+    });
+  });
+
   describe('mql: a page of records in one read', () => {
     it('should read the records its documents name in one read of the engine a page, and none a document', async (t) => {
       // The engine's point reads of a record, and its reads of a page of them, counted.

@@ -1346,6 +1346,8 @@ const transactBody = async (core, fn, { actor, source = null, message } = {}, at
     attempt,
     counted,
     current: currentOf,
+    // What the ops made here changed in a record so far, by field (the values they left; unset: undefined), or null.
+    changed: (sid) => deltas.get(sid) ?? null,
     // A page of records read ahead in ONE read of the engine (`core.warm`): what is nowhere is absent here from now
     // on, what is there is in the cache — the writes after it read the engine for none of them.
     warm: async (sids) => {

@@ -1934,6 +1934,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **`updateMany()` of the driver syntax no longer reads every record three times.** To say `modifiedCount`,
+  `/mql` read a record, let the update read it again, read it a third time after and compared the two readings
+  whole. The update takes the reading its caller holds, and the transaction says which fields its ops changed
+  in the record: those are compared, one by one, and the record is read again only where a change is a path
+  into a field — and once for the record a `findOneAndUpdate` answers. `modifiedCount` is what it was, MongoDB's:
+  a field laid as it was, a counter moved by nothing, a pull of nothing modify nothing (twenty-one operators'
+  cases held to their counts, the same before and after). Measured over 2 000 records in memory, the best of five:
+  an `$inc` 74 911 → 93 522 records a second, a `$set` of the value already there 82 408 → 101 879. Two members
+  of the seam between the database and its plugins, by symbols: the public `Transaction` is as it was.
+  Budgets raised by measure: the main entry 105.45 (105.403 KB, 73 B of it), `/all` 252.15 (252.113 KB, 216 B), `/mql`
+  22.35 (22.315 KB, 194 B), `/versions` 46.9 (46.883 KB, 45 B), `/local` 3.4 (3.358 KB, 39 B), `/cleanup` 4 (3.982 KB,
+  38 B), `/dump` 14.6 (14.562 KB, 35 B), `/undo` 9.5 (9.479 KB, 33 B), `/text` 45.6 (45.563 KB, 33 B), `/locks` 9
+  (8.978 KB, 33 B), `/mcp` 3.2 (3.175 KB, 33 B), `/branch` 7.9 (7.876 KB, 31 B), `/presence` 4.95 (4.924 KB, 31 B),
+  `/attachments` 12.3 (12.276 KB, 31 B), `/pipeline` 5.05 (5.008 KB, 30 B), `/sync` 51.75 (51.703 KB, 24 B).
 - **A bulk reads its rows' records in one read of the engine.** `bulkInsert()`, `bulkUpsert()` and `bulkRemove()`,
   and the driver syntax's `insertMany()`, `updateMany()` and `deleteMany()`, each asked the engine for every
   record on its own before writing it — a round trip a row over MongoDB. The transaction reads the records its
