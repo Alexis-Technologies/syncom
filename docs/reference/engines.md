@@ -777,11 +777,12 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
 
 - **Web Locks**, in a browser context (`window` or `self` defined) with `navigator.locks`: a Web Lock named
   `syncom:lock:` followed by `[path, name]` as JSON, released by the browser when its tab or worker goes, never lost.
-  The token is the count `<name>~gen` of the `locks` kv namespace, `{ gen }`, which the holder moves one up once it
-  holds the lock.
+  The token is the count `<name>~gen` of the `locks` kv namespace, `{ gen, at }`, which the holder moves once it
+  holds the lock: one up, or the clock in ms where that is more.
 - **The engine's own** (`db.mutex`, MongoDB). A document of `mutexes` per name, `{ p, name, owner, gen, expires }`,
-  unique by `{ p, name }`: the code of the database's lease over another key — made by `insertOne`, taken once
-  `$$NOW` passed `expires` with `gen` one up, renewed on the server's clock in the engine's one renewal tick, lost
+  unique by `{ p, name }`: the code of the database's lease over another key — made, or taken once `$$NOW` passed
+  `expires`, by the one statement, with `gen` the larger of one up and the server's clock in ms (`$toLong` of
+  `$$NOW`: a name whose document is gone is never granted from 1 again), renewed on the server's clock in the engine's one renewal tick, lost
   where a renewal finds it another owner's (`reason: 'taken'`) or renewals failed for two thirds of `staleAfter`
   (`'late'`), and left lapsed by a release so the count goes on. The token is `gen`. Nothing is fenced by it: a
   named lock guards the application's work, not the engine's documents. `ALX_ERR_LOCKED` with `path` and `lock` while
@@ -792,8 +793,11 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   `<name>~<id>~beat` its holder's beat, `{ at }`, every third of `ttl`; `<name>~takeover~<id>` the claim on the
   incarnation `<id>` of the lock, made by the one opener that takes that stale lock over, or by its holder while it
   takes its own again past two thirds of `ttl` or lets it go; `<name>~gen`
-  the count of grants, `{ gen }`, moved one up by the holder once it holds the lock, and the lock read again after it,
-  so an opener that lost the lock meanwhile hands out no token. Stale and taken as the database's lock is, and lost
+  the token last handed out and when, `{ gen, at }`, moved by the holder once it holds the lock — to the larger of
+  one up and its clock in ms, read a tick past the lock's making, so two grants never count in one millisecond —
+  and the lock read again after it, so an opener that lost the lock meanwhile hands out no token. The kv has no
+  compare-and-set: a holder whose write of the count stalled past its lease lays an old number over newer ones,
+  and the clock is what keeps the next token above them. Stale and taken as the database's lock is, and lost
   where the lock or the claim is another opener's (`reason: 'taken'`) — or `'late'` where the medium failed the
   reclaim: nothing asks a named lock before its holder's work goes on, so it is told lost while the lock is still its
   own, before another opener may take it (a slot's lock is the exception: the medium asks its holder at every write,

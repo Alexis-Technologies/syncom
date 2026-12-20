@@ -130,9 +130,11 @@ describe('Named locks', () => {
       const body = { id: 'dead', pid: process.pid, threadId: 9, host: os.hostname(), started: null, since, ttl: 200 };
       body.space = processInfo().space;
       await raw.kv.create('locks', 'nightly', JSON.stringify(body));
-      await raw.kv.put('locks', 'nightly~gen', JSON.stringify({ gen: 41 }));
+      // A count ahead of this clock (a holder elsewhere whose clock runs fast): counted on from, never below it.
+      const ahead = Date.now() + 3_600_000;
+      await raw.kv.put('locks', 'nightly~gen', JSON.stringify({ gen: ahead, at: since }));
       await raw.kv.put('locks', 'nightly~dead~beat', JSON.stringify({ at: since }));
-      assert.strictEqual(await db.locks.request('nightly', (lock) => lock.token), 42);
+      assert.strictEqual(await db.locks.request('nightly', (lock) => lock.token), ahead + 1);
       assert.strictEqual(await raw.kv.get('locks', 'nightly~dead~beat'), null, 'its beat taken with it');
       // A live holder is waited for, never taken.
       const live = { ...body, id: 'live', since: Date.now(), ttl: 60_000 };
@@ -148,8 +150,10 @@ describe('Named locks', () => {
       const writer = await createDatabase({ engine, path: 'w', plugins: [locks], logger: false, defer: 0 });
       const follower = await createDatabase({ engine, path: 'w', plugins: [locks], logger: false, readOnly: true });
       t.after(() => follower.close());
-      assert.strictEqual(await follower.locks.request('job', (lock) => lock.token), 1, 'the namespace is the medium’s');
-      assert.strictEqual(await writer.locks.request('job', (lock) => lock.token), 2);
+      const asked = Date.now();
+      const first = await follower.locks.request('job', (lock) => lock.token);
+      assert.ok(first >= asked, 'the namespace is the medium’s: a follower counts in it');
+      assert.ok((await writer.locks.request('job', (lock) => lock.token)) > first);
       await writer.insert({ title: 'x' });
       await writer.close();
       await follower.close();
@@ -200,8 +204,9 @@ describe('Named locks', () => {
         message: /still held after 0 ms/,
       });
       await raw.kv.remove('locks', 'job');
+      const counted = JSON.parse(await raw.kv.get('locks', 'job~gen')).gen;
       const held = await acquireNamed({ db: raw, path: 'count', name: 'job', staleAfter: 1000 });
-      assert.ok(held.expiresAt > Date.now() && held.token > 2, 'a number skipped, never one again');
+      assert.ok(held.expiresAt > Date.now() && held.token > counted, 'a number skipped, never one again');
       await held.release();
       assert.strictEqual(held.expiresAt, null);
       // The engine's own: its lease's lapse as it says it.
@@ -264,6 +269,74 @@ describe('Named locks', () => {
       );
     });
 
+    it('should hand a token above every one before though a holder that stalled past its lease lays its old count over the newer ones', async () => {
+      // One kv, a view of it an opener: A's writes stall from its count on (a process stopped, a mount that hangs).
+      const data = new Map();
+      const stalled = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      let isStalled = false;
+      const kvOf = (tag) => ({
+        get: async (ns, key) => data.get(`${ns}/${key}`) ?? null,
+        has: async (ns, key) => data.has(`${ns}/${key}`),
+        list: async () => [],
+        put: async (ns, key, value) => {
+          if (tag === 'a' && (isStalled || key.endsWith('~gen'))) {
+            isStalled = true;
+            stalled.resolve();
+            await resume.promise;
+          }
+          data.set(`${ns}/${key}`, value);
+        },
+        remove: async (ns, key) => void data.delete(`${ns}/${key}`),
+        create: async (ns, key, value) => {
+          if (data.has(`${ns}/${key}`)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
+          data.set(`${ns}/${key}`, value);
+        },
+      });
+      const take = (tag, mode) =>
+        acquireNamed({ db: { kv: kvOf(tag) }, path: 'db', name: 'job', mode, staleAfter: 60, poll: 10, timeout: 3000 });
+      const first = await take('z', 'fail');
+      await first.release();
+      const a = take('a', 'fail');
+      // A made the lock, read the count and laid one of its own — which has not landed, and neither does a beat.
+      await stalled.promise;
+      // Its lease lapses unbeaten: B takes the name over, then C.
+      const b = await take('b', 'wait');
+      assert.ok(b.token > first.token);
+      await b.release();
+      const c = await take('c', 'fail');
+      assert.ok(c.token > b.token);
+      // A's writes land now: its old count over C's. It finds the lock is not its own and hands out nothing.
+      resume.resolve();
+      await assert.rejects(a, { code: 'ALX_ERR_LOCKED', lock: 'job' });
+      const laid = JSON.parse(data.get('locks/job~gen')).gen;
+      assert.ok(laid < c.token, `the count went back: ${laid} under ${c.token}`);
+      await c.release();
+      // A count alone handed D the number C held (6, 7, then 7 again); the clock is past every one of them.
+      const d = await take('d', 'fail');
+      assert.ok(d.token > c.token, `${d.token} above ${c.token}`);
+      await d.release();
+    });
+
+    it('should count a grant a tick of the clock past the making of its lock: two grants never share a millisecond', async (t) => {
+      const raw = await memoryEngine().open('ticks');
+      t.after(() => raw.close());
+      const tokens = [];
+      const counts = [];
+      for (let i = 0; i < 40; i++) {
+        const held = await acquireNamed({ db: raw, path: 'ticks', name: 'fast', mode: 'fail' });
+        tokens.push(held.token);
+        counts.push(JSON.parse(await raw.kv.get('locks', 'fast~gen')).at);
+        await held.release();
+      }
+      for (let i = 1; i < tokens.length; i++) {
+        assert.ok(tokens[i] > tokens[i - 1], `grant ${i}: ${tokens[i]} above ${tokens[i - 1]}`);
+        assert.ok(counts[i] > counts[i - 1], `grant ${i} counted in a millisecond of its own`);
+      }
+      // Each is the clock's reading at its count: a count that was laid back cannot bring one of them again.
+      assert.deepStrictEqual(tokens, counts);
+    });
+
     it('should refuse a named lock over a kv without an exclusive create, naming it', async () => {
       const db = {
         path: 'p',
@@ -287,12 +360,14 @@ describe('Named locks', () => {
       const engine = blobsEngine(mongoEngine({ client }), memoryBlobs());
       const db = await createDatabase({ engine, path: 'b', plugins: [locks], logger: false, defer: 0 });
       t.after(() => db.close());
-      assert.strictEqual(await db.locks.request('job', (lock) => lock.token), 1);
+      const asked = Date.now();
+      const first = await db.locks.request('job', (lock) => lock.token);
+      assert.ok(first >= asked, 'the server’s clock in ms where the name was never leased');
       const doc = await client.db('syncom').collection('mutexes').findOne({ p: 'b', name: 'job' });
-      assert.strictEqual(doc.gen, 1, 'the engine’s document, not the kv');
+      assert.strictEqual(doc.gen, first, 'the engine’s document, not the kv');
       const follower = await createDatabase({ engine, path: 'b', plugins: [locks], logger: false, readOnly: true });
       t.after(() => follower.close());
-      assert.strictEqual(await follower.locks.request('job', (lock) => lock.token), 2);
+      assert.ok((await follower.locks.request('job', (lock) => lock.token)) > first);
     });
 
     it('should hold a lock of shared.locks through the promotion of its instance', async (t) => {
@@ -327,14 +402,15 @@ describe('Named locks', () => {
         return lock.signal.aborted;
       });
       await waitUntil(() => second.locks.query().held.length === 1);
-      assert.deepStrictEqual(second.locks.query().held, [{ name: 'sync', token: 1 }], 'a follower holds one');
+      const [{ name, token }] = second.locks.query().held;
+      assert.ok(name === 'sync' && Number.isSafeInteger(token) && token > 0, 'a follower holds one');
       assert.strictEqual(await first.locks.request('sync', { ifAvailable: true }, (lock) => lock), null);
       port.mount(null);
       await first.close();
       await waitUntil(() => second.leader);
       gate.resolve();
       assert.strictEqual(await holding, false, 'held through the promotion');
-      assert.strictEqual(await second.locks.request('sync', (lock) => lock.token), 2);
+      assert.ok((await second.locks.request('sync', (lock) => lock.token)) > token);
       const store = second.locks;
       await second.close();
       await assert.rejects(

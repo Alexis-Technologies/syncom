@@ -228,7 +228,7 @@ export interface EngineHolder {
 
 /** A named lock an engine holds (`EngineDb.mutex`). */
 export interface EngineMutex {
-  /** The generation of the lock's document: one up at every grant of the name. */
+  /** The generation of the lock's document: above every one before — one up, or the server's clock in ms where that is more. */
   readonly token: number;
   /** Who holds the name, for a handle opened as its holder (`engine.open(path, { slot, holder })`). */
   readonly holder?: EngineHolder;
@@ -391,7 +391,7 @@ export interface EngineDb {
   readonly uniques?: EngineUniques;
   /**
    * A named lock the engine holds itself (MongoDB: a lease over `{ p, name }` on the server's clock): `token` its
-   * generation, one up at every grant — the fencing token `db.locks` hands out. `ALX_ERR_LOCKED` (with `lock`) while
+   * generation, above every one before — the fencing token `db.locks` hands out. `ALX_ERR_LOCKED` (with `lock`) while
    * another instance holds it; `onLost` hears `ALX_ERR_LOCK_LOST` once. No fence on the engine's own documents — the
    * lock guards the application's work — but for a slot's handle, opened with the lock's `holder`. Without it,
    * `db.locks` holds a name in the `locks` kv namespace.
@@ -3967,8 +3967,8 @@ export interface Maintenance {
 export interface HeldLock {
   readonly name: string;
   /**
-   * The fencing token: above every one granted for the name before, among every instance over the medium (one up,
-   * but for a number a count that found the lock taken let go of). Hand it to what the
+   * The fencing token: above every one granted for the name before, among every instance over the medium (the
+   * larger of one up and the clock in ms: its order means something, its distance nothing). Hand it to what the
    * lock guards — a write that carries a token below the newest one seen there is a stale holder's.
    */
   readonly token: number;

@@ -331,7 +331,9 @@ const ENTRIES = [
   // measured, 72 B of it). 102.1, raised by measure.
   // 102.4 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
   // contained (102.366 KB measured, 296 B of it). 102.4, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.4 },
+  // 102.45 with a fencing token is one up or the clock in ms, counted a tick past the lock's making (102.425 KB
+  // measured, 56 B of it). 102.45, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.45 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1684,7 +1686,9 @@ const ENTRIES = [
   // by measure.
   // 7.35 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
   // contained (7.326 KB measured, 307 B of it). 7.35, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.35 },
+  // 7.4 with a fencing token is one up or the clock in ms, counted a tick past the lock's making (7.385 KB measured,
+  // 49 B of it). 7.4, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.4 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

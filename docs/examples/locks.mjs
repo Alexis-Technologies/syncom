@@ -19,12 +19,12 @@ const engine = memoryEngine(); // on a server: mongoEngine({ client }), opened b
 const server = await createDatabase({ engine, path: 'board' });
 
 const sent = await server.locks.request('nightly-report', async (lock) => {
-  console.log(lock.name, lock.token); // nightly-report 1
+  console.log(lock.name, lock.token > 0); // nightly-report true
   return 'sent'; // the lock is let go of once this function settles
 });
 console.log(sent); // sent
 // #endregion request
-assert.deepEqual(log, ['nightly-report 1', 'sent']);
+assert.deepEqual(log, ['nightly-report true', 'sent']);
 log.length = 0;
 
 // #region plugin
@@ -32,10 +32,11 @@ import { createDatabase as createCore } from '@alexify/syncom';
 import { locks } from '@alexify/syncom/locks';
 
 const lean = await createCore({ path: 'lean', plugins: [locks] }); // the files engine, under ./lean
-await lean.locks.request('compaction', (lock) => console.log(lock.token)); // 1
+const earlier = await lean.locks.request('compaction', (lock) => lock.token);
+console.log(Number.isSafeInteger(earlier)); // true
 // #endregion plugin
-assert.deepEqual(log, ['1']);
-assert.equal(await lean.locks.request('compaction', (lock) => lock.token), 2, 'one up at every grant');
+assert.deepEqual(log, ['true']);
+assert.ok((await lean.locks.request('compaction', (lock) => lock.token)) > earlier, 'above every one before');
 await lean.close();
 log.length = 0;
 
@@ -47,16 +48,16 @@ const first = server.locks.request('nightly-report', async (lock) => {
   return lock.token;
 });
 const second = replica.locks.request('nightly-report', (lock) => lock.token); // waits for the first to end
-console.log(await first, await second); // 2 3
+console.log((await first) < (await second)); // true: the later grant holds the higher token
 // #endregion instances
-assert.deepEqual(log, ['2 3']);
+assert.deepEqual(log, ['true']);
 log.length = 0;
 
 // #region fencing
 // What the lock guards keeps the newest token it took, and refuses an older one.
 const mailbox = { newest: 0, sent: [] };
 const sendReport = (token, report) => {
-  if (token < mailbox.newest) throw new Error(`token ${token} is older than ${mailbox.newest}: a stale holder`);
+  if (token < mailbox.newest) throw new Error('an older token than the newest seen: a stale holder');
   mailbox.newest = token;
   mailbox.sent.push(report);
 };
@@ -69,11 +70,12 @@ await replica.locks.request('nightly-report', (lock) => sendReport(lock.token, '
 try {
   sendReport(kept, 'Monday, again');
 } catch (error) {
-  console.log(error.message); // token 4 is older than 5: a stale holder
+  console.log(error.message); // an older token than the newest seen: a stale holder
 }
 // #endregion fencing
-assert.deepEqual(mailbox, { newest: 5, sent: ['Monday', 'Tuesday'] });
-assert.deepEqual(log, ['token 4 is older than 5: a stale holder']);
+assert.deepEqual(mailbox.sent, ['Monday', 'Tuesday']);
+assert.ok(mailbox.newest > kept, 'the newest token is the later holder’s');
+assert.deepEqual(log, ['an older token than the newest seen: a stale holder']);
 log.length = 0;
 
 // #region queue
@@ -85,14 +87,16 @@ const importing = server.locks.request('import', async () => {
 });
 const after = server.locks.request('import', () => order.push('second starts'));
 await pause(10);
-console.log(server.locks.query()); // { held: [ { name: 'import', token: 1 } ], pending: [ { name: 'import' } ] }
+const queue = server.locks.query(); // { held: [{ name: 'import', token: … }], pending: [{ name: 'import' }] }
+console.log(queue.held.length, queue.pending); // 1 [ { name: 'import' } ]
 await Promise.all([importing, after]);
 console.log(order); // [ 'first starts', 'first ends', 'second starts' ]
 // #endregion queue
 assert.deepEqual(log, [
-  JSON.stringify({ held: [{ name: 'import', token: 1 }], pending: [{ name: 'import' }] }),
+  `1 ${JSON.stringify([{ name: 'import' }])}`,
   JSON.stringify(['first starts', 'first ends', 'second starts']),
 ]);
+assert.ok(queue.held[0].name === 'import' && Number.isSafeInteger(queue.held[0].token));
 assert.deepEqual(server.locks.query(), { held: [], pending: [] });
 log.length = 0;
 
@@ -125,7 +129,7 @@ log.length = 0;
 
 // #region lost
 const reindexed = [];
-const reindex = async (batch, token) => reindexed.push(`${batch} under ${token}`); // your work, the token with it
+const reindex = async (batch, token) => reindexed.push({ batch, token }); // your work, the token with it
 
 const outcome = await server.locks
   .request('reindex', async (lock) => {
@@ -142,7 +146,14 @@ const outcome = await server.locks
 console.log(outcome); // reindexed
 // #endregion lost
 assert.deepEqual(log, ['reindexed']);
-assert.deepEqual(reindexed, ['a under 1', 'b under 1', 'c under 1']);
+assert.deepEqual(
+  reindexed.map(({ batch }) => batch),
+  ['a', 'b', 'c'],
+);
+assert.ok(
+  reindexed.every(({ token }) => token === reindexed[0].token && token > 0),
+  'one grant, one token',
+);
 log.length = 0;
 
 // What the page says of a loss, made happen: the lock's key taken away behind the holder's back (another instance
@@ -197,9 +208,9 @@ import { openShared } from '@alexify/syncom/shared';
 
 const tabs = memoryEngine(); // in a browser: idbEngine({ name: 'board' })
 const tab = await openShared({ createDatabase, engine: tabs, path: 'board' }); // shared.locks needs `engine`
-await tab.locks.request('contacts-import', (lock) => console.log(lock.token)); // 1, whichever role the tab has
+await tab.locks.request('contacts-import', (lock) => console.log(lock.name)); // contacts-import, whichever role the tab has
 // #endregion shared
-assert.deepEqual(log, ['1']);
+assert.deepEqual(log, ['contacts-import']);
 await tab.close();
 
 await replica.close();

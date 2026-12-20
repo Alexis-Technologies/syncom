@@ -2,7 +2,7 @@
 
 // The named locks (@alexify/syncom/locks) over one engine: one holder of a name at a time among the instances over
 // one medium — the database's `db.locks` and a second store over another handle of the engine (`[OVER](db)`, what
-// `/shared` opens for itself), which stands for another instance — a token one up at every grant, the requests of
+// `/shared` opens for itself), which stands for another instance — a token above every one before, the requests of
 // one instance in order, `ifAvailable`, `timeout`, `signal`, a loss, `close()`.
 //
 // `make()` → `{ engine, path, steal(raw, name), browser }`: `steal` makes another holder of a held name behind the
@@ -38,7 +38,7 @@ const runLockTests = (make, deps) => {
     return { db, mine: db.locks, other, raw, steal, browser };
   };
 
-  it('should hold a name while fn runs, answer what fn answers and count a token up at every grant', async (t) => {
+  it('should hold a name while fn runs, answer what fn answers and hand a token above every one before', async (t) => {
     const { mine, other } = await open(t);
     const first = await mine.request('nightly', (lock) => {
       assert.strictEqual(lock.name, 'nightly');
@@ -49,16 +49,23 @@ const runLockTests = (make, deps) => {
     const second = await other.request('nightly', async (lock) => lock.token);
     const third = await mine.request('nightly', { timeout: 1000 }, (lock) => lock.token);
     assert.ok(Number.isSafeInteger(first) && first >= 1);
-    assert.deepStrictEqual([second, third], [first + 1, first + 2], 'one up at every grant, whoever holds it');
-    // Another name counts on its own.
-    assert.strictEqual(await mine.request('backup', (lock) => lock.token), 1);
+    assert.ok(
+      second > first && third > second,
+      `above every one before, whoever holds it: ${first} ${second} ${third}`,
+    );
+    // Another name counts on its own — from the clock in ms, never from 1: a name whose count is gone (swept once
+    // long unused) is granted above what it handed out before.
+    // The clock is the medium's where it has one (MongoDB's `$$NOW`): this machine's to minutes, not to the ms.
+    const asked = Date.now() - 300_000;
+    const backup = await mine.request('backup', (lock) => lock.token);
+    assert.ok(Number.isSafeInteger(backup) && backup >= asked, `the clock, or the count above it: ${backup}`);
     await assert.rejects(
       mine.request('nightly', () => {
         throw new Error('the job failed');
       }),
       { message: 'the job failed' },
     );
-    assert.strictEqual(await other.request('nightly', (lock) => lock.token), first + 4, 'let go of after a throw');
+    assert.ok((await other.request('nightly', (lock) => lock.token)) > third, 'let go of after a throw');
   });
 
   it('should queue the requests of one name in one instance, first come first served', async (t) => {

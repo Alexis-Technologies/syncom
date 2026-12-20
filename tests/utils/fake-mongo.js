@@ -9,7 +9,7 @@
 // `writeErrors[0].code`; the result's `upsertedIds` and `insertedIds` by the
 // index of the operation), `deleteMany`, `updateOne` (its `upsertedId`),
 // `findOneAndUpdate` (an update document, or a pipeline of `$set` stages over
-// `$field`, `$$NOW`, `$add`, `$ifNull`), `createIndex` (`{ unique: true }`: a
+// `$field`, `$$NOW`, `$add`, `$ifNull`, `$max`, `$toLong`, `$cond`, `$literal`), `createIndex` (`{ unique: true }`: a
 // compound key refused twice, E11000, as the server's index does), `countDocuments`,
 // `drop`, sessions whose `withTransaction` undoes what the callback wrote when it throws — one transaction at a time
 // per client, so two engines over one client never interleave theirs: a later one reads what an earlier one committed,
@@ -149,6 +149,12 @@ const evaluate = (expr, doc, clock) => {
   const keys = Object.keys(expr);
   if (keys.length !== 1 || !keys[0].startsWith('$')) return clone(expr);
   const [op] = keys;
+  // A literal is never read as an expression; a condition evaluates the branch it takes alone.
+  if (op === '$literal') return clone(expr[op]);
+  if (op === '$cond') {
+    const [test, then, otherwise] = expr[op];
+    return evaluate(evaluate(test, doc, clock) ? then : otherwise, doc, clock);
+  }
   const args = evaluate(expr[op], doc, clock);
   switch (op) {
     case '$add': {
@@ -163,6 +169,13 @@ const evaluate = (expr, doc, clock) => {
     case '$ifNull':
       for (const arg of args) if (arg !== null && arg !== undefined) return arg;
       return null;
+    case '$max': {
+      let most = null;
+      for (const arg of args) if (arg !== null && arg !== undefined && (most === null || arg > most)) most = arg;
+      return most;
+    }
+    case '$toLong':
+      return Math.trunc(instant(args));
     case '$lt':
       return instant(args[0]) < instant(args[1]);
     case '$lte':
@@ -545,6 +558,11 @@ class FakeCollection {
   }
 
   async updateOne(filter, update, options = {}) {
+    // The server's own refusal (7.0): a lease's take once filtered by its lapse and upserted, and only a real
+    // server said so.
+    if (options.upsert && filter.$expr !== undefined) {
+      throw serverError('$expr is not allowed in the query predicate for an upsert', 224, 'QueryFeatureNotAllowed');
+    }
     const found = this.#all(filter);
     if (found.length === 0) {
       if (!options.upsert) return { matchedCount: 0, modifiedCount: 0, upsertedCount: 0, upsertedId: null };

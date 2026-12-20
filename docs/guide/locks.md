@@ -11,7 +11,7 @@ scheduled cleanup, an import from another system: each is work that one instance
 it happens to run. A named lock gives that work a name, and only one instance over the database holds the name at
 a time.
 
-<!-- figure: named-lock — two instances over one medium, the second waiting while the first holds the name, the token one up at the next grant -->
+<!-- figure: named-lock — two instances over one medium, the second waiting while the first holds the name, the token higher at the next grant -->
 
 ## Run work in one instance at a time
 
@@ -63,12 +63,17 @@ stop that write, because it does not see it; what receives the write can:
 
 <<< @/examples/locks.mjs#fencing
 
-`lock.token` is a fencing token: a positive integer that goes up at every grant of the name, counted across every
+`lock.token` is a fencing token: a positive integer that goes up at every grant of the name, across every
 instance over the database. Hand it to whatever the lock guards (a row of your own, a file, a request to another
 service), and have that refuse a token below the newest it has seen. A holder that lost its lock without knowing
-it carries an older token than the one that took it, so its late write is refused. Over MongoDB the token is the
-generation of the lock's document; elsewhere it is a count kept beside the lock, which the holder moves up once it
-holds the name.
+it carries an older token than the one that took it, so its late write is refused.
+
+A token is the larger of two numbers: one above the name's last token, and the clock in milliseconds (MongoDB's
+own clock over MongoDB, the holder's elsewhere). So it is a large number, and only its order means anything: never
+count on the next one being one higher. The clock is there because a count alone can be set back, by a holder whose
+write of it stalled until after its lease ran out, and because the count of a name nobody asked for in a week is
+removed. Tokens stay in order as long as the clocks of the instances agree to within the time between two grants;
+servers that share a database run a time service anyway.
 
 ## Queue the requests of one instance
 
@@ -146,10 +151,13 @@ that work writes tells a current holder from a stale one.
 - **A wait polls.** Outside a browser, a waiting instance looks again every `lock.poll` ms, so it takes the name up
   to that long after the holder let go. Within one instance the queue hands the name on at once.
 - **One machine's clock, outside MongoDB.** A lock kept in the `locks` namespace is judged stale by the age of its
-  holder's last renewal, as the database's lock is: on a filesystem several machines share, coordinate yourself.
-- **The count is the database's.** The tokens start again at 1 in a database that was dropped and made again, or
-  moved to another engine ([`migrateStorage()`](./migration-storage) leaves the locks behind: a lock is its holder's).
-  Reset what remembers the newest token when you move the database, or it refuses every holder after the move.
+  holder's last renewal, as the database's lock is: machines that share a filesystem keep their clocks within a
+  third of the lease of each other, or you coordinate them yourself.
+- **Tokens follow the clock.** A database that was dropped and made again, or moved to another engine
+  ([`migrateStorage()`](./migration-storage) leaves the locks behind: a lock is its holder's), still hands out
+  tokens above the earlier ones, because a token is never below the clock. A clock set back by more than the time
+  since the last grant is what breaks the order: what remembers the newest token then refuses holders until the
+  clock has caught up.
 - **Exclusive only.** No shared mode, no stealing a lock, no request of a name from inside its own `fn`.
 
 ## Coming from RxDB

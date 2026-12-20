@@ -61,12 +61,13 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   that needs the client (sessions are its) and a replica set. `kv.create` is the one `insertOne`: the key's unique
   index refuses a key held (E11000 → `EEXIST`).
 - **The lease is the server's clock and a generation; every document carries the generation (the fence).**
-  `lock()` makes the lease document with `insertOne` (its expiry on the client's clock for the one round trip
-  until `updateOne` sets it to `$$NOW + staleAfter` — the only time the client's clock is trusted), takes a
-  lapsed one through `findOneAndUpdate({ $expr: { $lt: ['$expires', '$$NOW'] } })` with a pipeline that counts
-  `gen` one up, renews with `{ p, owner, gen }` on `$$NOW`, and a release leaves the document lapsed
-  (`expires: new Date(0)`) so the count goes on; `remove(path)` deletes it. No `Date.now()` reaches a filter or
-  a stored expiry. A handle writes with the generation of the lease it holds; one that never locked — opened
+  `lock()` makes or takes the lease document in ONE statement (`take`): `findOneAndUpdate` by the key alone,
+  `upsert`, its pipeline taking a document that lapsed (`$cond` on `expires < $$NOW`; one the upsert just made has
+  none) with `gen` one up (`COUNTED`) and laying a live one back as it is — which writes nothing, so a waiter costs
+  one round trip a poll and no write. The lapse cannot be the FILTER's: the server refuses `$expr` in the predicate
+  of an upsert (224; the fake does too — only a real server said so). It renews with `{ p, owner, gen }` on `$$NOW`,
+  and a release leaves the document lapsed (`expires: new Date(0)`) so the count goes on; `remove(path)` deletes it.
+  No `Date.now()` reaches a filter or a stored expiry. A handle writes with the generation of the lease it holds; one that never locked — opened
   with `lock: false`, or `copyEngine`'s target — writes with the generation the lease document held at its
   open, 0 where none ever did. Every put is
   `updateOne({ <the key's fields>, gen: { $not: { $gt: gen } } }, { $set: { …, gen } }, { upsert: true })`
@@ -109,7 +110,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   failed group goes through `fenced` too for such a handle: unfenced, it took the next holder's entries.
 - **The catalog's rows ride in a set's transaction (`catalogRows`: `transactions && changes`).** `catalogOf` makes the member's operations once the records' bulk write answered (`assigned`): `remove`, then `put` — a row of a record the set INSERTED stored with the `_id` MongoDB gave it, one laid at a rev only where the transaction reads the record at that rev (left out otherwise). Two transactions that write one row conflict on its document, so a row laid for a record read never lands over the one a later write of the record carried. `catalog.rows()` lists the collection whatever the head says; a row that does not parse is no row.
 - **A named lock is the lease over another key, without the fence.** `db.mutex(name, options)` is `hold()` over
-  `mutexes` `{ p, name }` — made, taken once lapsed with `gen` one up, renewed on the engine's one tick (a bulk write
+  `mutexes` `{ p, name }` — made, or taken once lapsed, with `gen` the larger of one up and the server's clock in ms (`TIMED`: the token of a name whose document is gone never begins at 1 again), renewed on the engine's one tick (a bulk write
   per collection), let lapse at a release — and answers `{ token: gen, expiresAt, subscribe, release }`
   (src/named-lock.js hands `token` out as the fencing token), and `holder` — who holds the name, for a handle opened
   as it. Nothing is fenced by it but such a handle (a slot's, the rule above): it guards the application's work, not

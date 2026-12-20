@@ -7,8 +7,9 @@
 // incarnation of it `<name>~takeover~<id>`, a holder's beat `<name>~<id>~beat` — a lease beaten every third of
 // `staleAfter`, stale by its process or by its beat, taken again under the claim on its own incarnation past two
 // thirds, lost only where the lock or that claim is another opener's). Every grant hands a FENCING TOKEN above every one before: the engine's generation, or the
-// count `<name>~gen` the holder bumps once it holds the lock — the lock read again after it, so an opener that paused
-// past its lease since it made the lock hands out nothing. A name is a sid's class (`isLockName`: letters, digits,
+// count `<name>~gen` the holder moves once it holds the lock (`countGrant`: one up, or the clock in ms where that is
+// more) — the lock read again after it, so an opener that paused past its lease since it made the lock hands out
+// nothing. A name is a sid's class (`isLockName`: letters, digits,
 // `_ @ - .`, 128 at most, no leading `.` — a kv key and a file name on every platform, as a sid is): `~` is in none,
 // so the derived keys never meet a name. A grant also names its HOLDER as the medium knows it (`holder`: the engine's
 // own word from `db.mutex`, `{ name, id }` of the kv lease, null under Web Locks, which are never lost): what a slot's
@@ -21,6 +22,7 @@ const {
   LOCKS_NAMESPACE,
   DEFAULT_STALE,
   parseLock,
+  sleep,
   webLocks,
   webLock,
   unsupported,
@@ -63,11 +65,24 @@ const namedErrors = (path, name) => {
   };
 };
 
-// The count of the name's grants, one up: the holder's fencing token. Only a holder writes it.
-const countGrant = async (store, key) => {
+// The holder's fencing token: the larger of one above the name's last and this clock in ms, kept as `{ gen, at }`
+// (`at`: when, for the sweep of names long unused). Only a holder writes it — and the kv has no compare-and-set, so
+// a holder whose write stalled past its lease lays its old number over the newer ones: a count alone then handed the
+// next holder a token handed out before, and began again at 1 where a name's count was gone. The clock is what a
+// stale count cannot take back — read a tick past `made`, when this holder had its lock: every holder before it
+// counted before that, so its clock reads above theirs, never the same millisecond's (a hold, a release and the next
+// grant fit in one over a fast medium). A millisecond at most, at a grant. Under Web Locks nothing is lost and no
+// count is laid late: `made` is 0.
+const countGrant = async (store, key, made, signal) => {
+  while (Date.now() <= made) {
+    if (signal?.aborted) throw signal.reason;
+    await sleep(1, signal);
+  }
   const counted = parseLock(await store.get(key));
-  const token = (Number.isSafeInteger(counted?.gen) && counted.gen > 0 ? counted.gen : 0) + 1;
-  await store.put(key, JSON.stringify({ gen: token }));
+  const last = Number.isSafeInteger(counted?.gen) && counted.gen > 0 ? counted.gen : 0;
+  const at = Date.now();
+  const token = Math.max(last + 1, at);
+  await store.put(key, JSON.stringify({ gen: token, at }));
   return token;
 };
 
@@ -137,8 +152,9 @@ const letGo = async (lease) => {
 /**
  * One named lock of the database at `path`, over `db` (an engine's database): `{ name, token, expiresAt, release() }`.
  * Web Locks in a browser (`syncom:lock:` and `[path, name]` as JSON), the engine's own (`db.mutex`, MongoDB), else
- * the `locks` namespace of its kv as the database's lock is held (an exclusive `create` needed). `token` is one up at
- * every grant of the name (the engine's generation, or the namespace's count): a fencing token. `onLost(error)` hears
+ * the `locks` namespace of its kv as the database's lock is held (an exclusive `create` needed). `token` is above
+ * every one granted of the name before (the engine's generation, or the namespace's count: one up, or the clock in
+ * ms where that is more): a fencing token. `onLost(error)` hears
  * once that a held lock went (ALX_ERR_LOCK_LOST); `mode`, `timeout` and `signal` as the open's. `isGated` says the
  * medium asks the lock's holder before every write of it (a slot): a kv lease whose store fails is then late, never
  * lost — where nothing asks, it is lost before its lock lapses.
@@ -164,7 +180,7 @@ const acquireNamed = async ({
     const lock = await webLock(locks, id, mode, timeout, signal, () => errors.still(timeout));
     if (lock === null) throw errors.held();
     try {
-      const token = await countGrant(store, keys.gen);
+      const token = await countGrant(store, keys.gen, 0, signal);
       return { name, token, holder: null, expiresAt: null, release: () => lock.release() };
     } catch (error) {
       await letGo(lock);
@@ -210,7 +226,7 @@ const acquireNamed = async ({
     });
     let token = 0;
     try {
-      token = await countGrant(store, keys.gen);
+      token = await countGrant(store, keys.gen, Date.now(), signal);
     } catch (error) {
       await letGo(lease);
       throw error;

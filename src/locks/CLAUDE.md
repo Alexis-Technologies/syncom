@@ -20,8 +20,11 @@ src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup ha
   only the request at the head asks the medium; `ifAvailable` answers `fn(null)` where the name is held here or there.
   A wait is bounded by `timeout` (60 s; the poll's sleep never past it) and cut by `signal` and by `close()`.
 - **A token is a fencing token.** Above every one before at every grant of a name among every instance: the engine's
-  generation, or the count `<name>~gen` the holder bumps once it holds the lock, the lock read again after it (a
-  count that found the lock taken hands nothing out: a number skipped, never one again). Hand it to what the
+  generation, or the count `<name>~gen` the holder moves once it holds the lock, the lock read again after it (a
+  count that found the lock taken hands nothing out: a number skipped, never one again). It is the larger of one up
+  and the CLOCK in ms (`countGrant` in src/named-lock.js, read a tick past the lock's making; MongoDB's `$$NOW`): a
+  count alone went back where a holder's write of it stalled past its lease (no compare-and-set in the kv), and
+  began at 1 again where a name's count was gone. Never test a token for "one up". Hand it to what the
   lock guards; the lock itself never fences syncom's writes.
 - **A loss is said, never hidden.** A lock lost while `fn` runs (another instance took it, its renewals gave up)
   aborts `lock.signal` with `ALX_ERR_LOCK_LOST`, and `request()` rejects with it whatever `fn` answered; `close()` —

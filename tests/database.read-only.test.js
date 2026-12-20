@@ -456,6 +456,57 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     await a.close();
   });
 
+  it('should make, take and wait for a lease in one statement each, on the server’s clock alone: a waiter writes nothing', async () => {
+    const client = createFakeMongo();
+    const engine = mongoEngine({ client, name: 'take' });
+    const locks = client.db('take').collection('locks');
+    const calls = { insertOne: 0, findOneAndUpdate: 0 };
+    for (const name of Object.keys(calls)) {
+      const call = locks[name].bind(locks);
+      locks[name] = (...args) => {
+        calls[name]++;
+        return call(...args);
+      };
+    }
+    const first = await engine.open('app');
+    const second = await engine.open('app');
+    // A client whose clock is a day off makes the lease: its expiry is the server's from the start.
+    const real = Date.now;
+    Date.now = () => real() - 86_400_000;
+    let lease = null;
+    try {
+      lease = await first.lock({ staleAfter: 60_000 });
+    } finally {
+      Date.now = real;
+    }
+    const made = await locks.findOne({ p: 'app' });
+    assert.ok(Math.abs(made.expires.getTime() - (real() + 60_000)) < 5000, 'the server’s clock, not the client’s');
+    assert.deepStrictEqual([made.gen, lease.gen], [1, 1], 'the database’s generation is a count');
+    assert.deepStrictEqual(calls, { insertOne: 0, findOneAndUpdate: 1 }, 'made in one statement');
+    // A waiter asks once a poll, and the document it meets is left as it is.
+    await assert.rejects(second.lock({ mode: 'wait', staleAfter: 60_000, poll: 10, timeout: 55 }), {
+      code: 'ALX_ERR_LOCKED',
+    });
+    assert.strictEqual(calls.insertOne, 0, 'never an insert that fails first');
+    assert.ok(calls.findOneAndUpdate >= 4 && calls.findOneAndUpdate <= 9, `${calls.findOneAndUpdate} statements`);
+    assert.deepStrictEqual(await locks.findOne({ p: 'app' }), made, 'a live lease is laid back as it is');
+    // Let go of: the next take is the generation one up, in one statement.
+    await lease.release();
+    const before = calls.findOneAndUpdate;
+    const next = await second.lock({ staleAfter: 60_000 });
+    assert.deepStrictEqual([next.gen, calls.findOneAndUpdate - before], [2, 1]);
+    await next.release();
+    // The server refuses the lapse as an upsert's predicate, and so does the fake: the pipeline decides it.
+    await assert.rejects(
+      locks.findOneAndUpdate({ p: 'x', $expr: { $lt: ['$expires', '$$NOW'] } }, [{ $set: { gen: 1 } }], {
+        upsert: true,
+      }),
+      { code: 224 },
+    );
+    await first.close();
+    await second.close();
+  });
+
   it('should renew on past a listener of the lease that throws: neither late nor lost for it, the others told', async () => {
     const client = createFakeMongo();
     const engine = mongoEngine({ client, name: 'loud' });

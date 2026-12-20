@@ -2600,6 +2600,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A fencing token never comes again: the clock is in it.** `lock.token` of a named lock was a count, one up at
+  every grant — and over the `locks` kv namespace a count can go BACK: the kv has no compare-and-set, so a holder
+  whose write of the count stalled past its lease (a process stopped, a mount that hung) laid its old number over
+  the newer ones, and the next holder was handed a token handed out before (6, 7, then 7 again) — the one thing a
+  fencing token must not do. A token is now the larger of one above the name's last and the clock in milliseconds,
+  the holder's read a tick past the making of its lock (so two grants never count in one millisecond; a millisecond
+  at most, at a grant) and over MongoDB the server's own (`$toLong` of `$$NOW`, in the statement that takes the
+  document). So a token is a large number whose ORDER alone means something: it is no longer `1` at a name's first
+  grant, nor one above the last. The count is kept as `{ gen, at }`. Tokens stay in order while the instances'
+  clocks agree to within the time between two grants. MongoDB's lease and its named locks are made, taken and
+  waited for in ONE statement now (`findOneAndUpdate` by the key, upserted, its pipeline taking a document that
+  lapsed and laying a live one back as it is): it was an `insertOne` that failed and then a second statement — two
+  round trips a poll of everyone who waits — and a new lease's first expiry was on the client's clock for a round
+  trip; no client clock is trusted now. The database's own generation (the fence) stays a count. Held against a
+  real server: it refuses `$expr` in the predicate of an upsert (code 224), which the fake did not say and now
+  does. Budgets raised by measure: the main entry 102.45 (102.425 KB, 56 B of it), `/locks` 7.4 (7.385 KB, 49 B).
 - **Two containers given one host name no longer take each other's live lock.** A lock key is stale at once where
   its process is known gone — another pid of this host that is dead, or this very pid with another start time, "the
   pid's last incarnation". "This host" was `os.hostname()` alone, and a pid is a pid of one pid namespace: two

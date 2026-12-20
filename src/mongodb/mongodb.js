@@ -109,6 +109,14 @@ const leaseErrors = (path) => ({
         })
       : cause,
 });
+// A lease's generation at a take, as the server works it out. The database's is a COUNT, one up: every document of
+// its holder carries it (the fence), and its lease document stays as long as the database does. A named lock's is its
+// fencing token, the larger of one up and the server's clock in ms: a name whose document is gone (swept once long
+// unused) is granted above every token handed out before, never from 1 again.
+const EPOCH = new Date(0);
+const COUNTED = { $add: [{ $ifNull: ['$gen', 0] }, 1] };
+const TIMED = { $max: [COUNTED, { $toLong: '$$NOW' }] };
+
 const mutexErrors = (path, name) => {
   const held = (why) => new SyncomError(`Lock ${name} of ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, lock: name });
   return {
@@ -1267,35 +1275,32 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     };
 
     // The lease document of `key` in `collection` made or taken, on the server's clock: `{ gen }` once it is this
-    // instance's, null while another holds it.
+    // instance's, null while another holds it. ONE statement, whatever it finds, its filter the key alone: the
+    // pipeline takes a document that lapsed — or that the upsert just made, which has no expiry yet — and lays a
+    // live one back as it is, which the server writes nowhere. The expiry is the server's from the start (the
+    // client's clock is trusted nowhere), and two takers of one key are the server's to put in a row: an upsert whose
+    // filter is the unique key's equalities is run again by it where another made the document first. It was an
+    // insertOne that failed and then a second statement: two round trips a poll of everyone who waits. (The lapse
+    // cannot be the filter's: the server refuses `$expr` in the predicate of an upsert — code 224.)
     const take = async (collection, key, mine, staleAfter) => {
+      const lapsed = { $lt: [{ $ifNull: ['$expires', EPOCH] }, '$$NOW'] };
+      const taking = {
+        owner: { $cond: [lapsed, { $literal: mine }, '$owner'] },
+        gen: { $cond: [lapsed, collection === mutexes ? TIMED : COUNTED, '$gen'] },
+        expires: { $cond: [lapsed, { $add: ['$$NOW', staleAfter] }, '$expires'] },
+      };
       try {
-        // A key never leased: the document is made with an expiry on this
-        // clock — the one round trip the client's clock is trusted for — and
-        // set on the server's at once.
-        await collection.insertOne({ ...key, owner: mine, gen: 1, expires: new Date(Date.now() + staleAfter) });
-        await collection.updateOne({ ...key, owner: mine }, [{ $set: { expires: { $add: ['$$NOW', staleAfter] } } }]);
-        return { gen: 1 };
+        const options = { upsert: true, returnDocument: 'after', includeResultMetadata: false };
+        const taken = await collection.findOneAndUpdate(key, [{ $set: taking }], options);
+        // The document (the driver 6 or later); `{ value }` around it on an older one.
+        const doc = taken?.value ?? taken;
+        // A number, whatever the driver made of the server's 64-bit integer.
+        return doc !== null && doc !== undefined && doc.owner === mine ? { gen: Number(doc.gen) } : null;
       } catch (error) {
-        if (!isDuplicate(error)) throw error;
+        // Another taker made the document first and the server did not run the upsert again: held.
+        if (isDuplicate(error)) return null;
+        throw error;
       }
-      // Leased before: taken once the server says it lapsed, the generation one up.
-      const taken = await collection.findOneAndUpdate(
-        { ...key, $expr: { $lt: ['$expires', '$$NOW'] } },
-        [
-          {
-            $set: {
-              owner: mine,
-              gen: { $add: [{ $ifNull: ['$gen', 0] }, 1] },
-              expires: { $add: ['$$NOW', staleAfter] },
-            },
-          },
-        ],
-        { returnDocument: 'after', includeResultMetadata: false },
-      );
-      // The document (the driver 6 or later); `{ value }` around it on an older one.
-      const doc = taken?.value ?? taken;
-      return doc !== null && doc !== undefined && doc.owner === mine ? { gen: doc.gen } : null;
     };
 
     // A lease: one document per key, this instance's while it renews it

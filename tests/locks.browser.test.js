@@ -38,11 +38,12 @@ describe('Named locks (browser halves)', () => {
       assert.ok(globalThis.navigator.locks.held().includes(name), 'the Web Lock of the name');
       return lock.token;
     });
-    assert.strictEqual(held, 1);
+    assert.ok(Number.isSafeInteger(held) && held > 0);
     assert.ok(!globalThis.navigator.locks.held().includes(name), 'let go of with fn');
     const raw = await engine.open('tab');
     t.after(() => raw.close());
-    assert.deepStrictEqual(JSON.parse(await raw.kv.get('locks', 'sync~gen')), { gen: 1 });
+    const counted = JSON.parse(await raw.kv.get('locks', 'sync~gen'));
+    assert.deepStrictEqual([counted.gen, counted.at <= held], [held, true], 'the count, and when it was made');
     assert.deepStrictEqual(await raw.kv.list('locks'), ['sync~gen'], 'no lock key: the Web Lock is the lock');
   });
 
