@@ -106,3 +106,6 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   engine the facade opens for them (`[RAW_LOCKS]`: once, `openShared({ engine })`, closed with the facade before the
   database) through the plugin's `Symbol.for('syncom.locks.over')` — so a lock this instance holds outlives its
   promotion or demotion, and a follower takes one as a leader does; nothing of src/locks/ is required here.
+- **A leader with its followers is one writer.** `openShared({ writers: 'many' })` (or the object form, whose mode
+  is `'many'` unless it says `'one'`) is `ALX_ERR_MANY_WRITERS` (`details.feature: 'shared'`) at the constructor:
+  several writers each open the database themselves, a slot each.

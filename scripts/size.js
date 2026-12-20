@@ -525,7 +525,9 @@ const ENTRIES = [
     // 7.75 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
     // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
     // `closeDuplicates`) (2026-12-18) (7.700 KB measured, 40 B of it). 7.75, raised by measure.
-    budget: 7.75,
+    // 7.85 with `branch()` and `openShared()` refused under several writers (ALX_ERR_MANY_WRITERS; review №11, G-6;
+    // 2026-12-20) (7.817 KB measured, 84 B of it). 7.85, raised by measure.
+    budget: 7.85,
   },
   // Presence: the emitter, the bounds, the signed entries; the identity comes from the storage.
   // 4.5 (over by bytes) with the writer's new record methods it bundles (review №6, E7; 2026-11-02). 4.75, raised by name.
@@ -1848,7 +1850,9 @@ const ENTRIES = [
     // (2026-12-19) (9.761 KB measured, 245 B of it). 9.8, raised by measure.
     // 10.05 with a plugin's collection methods on a SharedCollection: a reader over the current instance, a writer
     // forwarded with its RegExps portable (2026-12-19) (10.008 KB measured, 253 B of it). 10.05, raised by measure.
-    budget: 10.05,
+    // 10.15 with `branch()` and `openShared()` refused under several writers (ALX_ERR_MANY_WRITERS; review №11, G-6;
+    // 2026-12-20) (10.105 KB measured, 100 B of it). 10.15, raised by measure.
+    budget: 10.15,
   },
   // What a test stands on: the in-process link, the mesh and the memory engine it re-exports (3.6 KB of the row) —
   // the plan said 3 KB for the link and the mesh alone; 6.5 measured (sync-parity plan, S6). 7, set by name.

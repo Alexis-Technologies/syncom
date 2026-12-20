@@ -17,6 +17,9 @@ const { versions } = require('../../src/versions/versions.js');
 const { cleanup } = require('../../src/cleanup/cleanup.js');
 const { createPipeline } = require('../../src/pipeline/pipeline.js');
 const { replicate } = require('../../src/connector/connector.js');
+const { branch } = require('../../src/branch/branch.js');
+const { openShared } = require('../../src/shared/shared.js');
+const { exportJSON, importJSON } = require('../../src/dump/dump.js');
 const { waitUntil } = require('../utils/mesh.js');
 
 let n = 0;
@@ -279,6 +282,25 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.deepStrictEqual(logged, ['1:r1', '2:r2', '3:r4']);
   });
 
+  it('should take a dump as any other write: imported by one instance, read by the next', async (t) => {
+    const source = await createDatabase({ engine: memoryEngine(), path: `dumped-${++n}`, logger: false, defer: 0 });
+    t.after(() => source.close().catch(() => {}));
+    await source.set('a', { n: 1 });
+    await source.inc('a', 'hits', 3);
+    await source.set('b', { n: 2 });
+    const dump = await exportJSON(source);
+    const { open } = cluster(t);
+    const first = await open();
+    const second = await open();
+    await importJSON(first, dump);
+    await waitUntil(async () => (await second.get('b')) !== null);
+    assert.deepStrictEqual(await second.get('a'), await source.get('a'));
+    assert.deepStrictEqual(await second.get('b'), { n: 2 });
+    // And it is a write like any other afterwards: the next instance's change lands over it.
+    await second.inc('a', 'hits', 1);
+    await waitUntil(async () => (await first.get('a')).hits === 4);
+  });
+
   it('should cut a wait for a slot short by lock.signal, and wait no longer than its timeout', async (t) => {
     const { open } = cluster(t, { writers: { slots: 1 } });
     await open();
@@ -320,6 +342,18 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await assert.rejects(open({ schema: loose }), { name: 'ArgumentError', message: /check: 'catalog'/ });
     const db = await open();
     await assert.rejects(db.addCollections(loose.entities), { name: 'ArgumentError', message: /check: 'catalog'/ });
+    // A fork is read off one writer's log; a leader with its followers is one writer.
+    await assert.rejects(branch(db, { path: `${path}-fork` }), {
+      code: 'ALX_ERR_MANY_WRITERS',
+      details: { feature: 'branch' },
+    });
+    assert.throws(() => openShared({ createDatabase, engine, path, writers: 'many' }), {
+      code: 'ALX_ERR_MANY_WRITERS',
+      details: { feature: 'shared' },
+    });
+    assert.throws(() => openShared({ createDatabase, engine, path, writers: { slots: 2 } }), {
+      code: 'ALX_ERR_MANY_WRITERS',
+    });
     await assert.rejects(db.drop(), { code: 'ALX_ERR_MANY_WRITERS' });
     // An engine one instance writes: refused, whatever its other gifts.
     const inner = medium();

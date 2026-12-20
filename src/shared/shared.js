@@ -26,7 +26,7 @@
 // hooks.js, election.js, channel.js only.
 
 const { Emitter } = require('../emitter.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 const { elect } = require('./election.js');
 const { isChannel, answerOf, unwrap, describe, revive } = require('./channel.js');
@@ -592,6 +592,14 @@ class Shared extends Emitter {
     }
     if (typeof database.path !== 'string' || database.path.length === 0) {
       throw new ArgumentError('openShared(): path is required');
+    }
+    // One leader writes and the others follow it: several writers each open the database themselves.
+    const { writers } = database;
+    if (writers === 'many' || (typeof writers === 'object' && writers !== null && writers.mode !== 'one')) {
+      throw new DataError("openShared() is one writer's and its followers': writers: 'many' refuses it", {
+        code: 'ALX_ERR_MANY_WRITERS',
+        details: { feature: 'shared' },
+      });
     }
     if (channel !== null && typeof channel !== 'function') {
       throw new ArgumentError('openShared(): channel must be a function answering the channel to the leader');

@@ -2537,6 +2537,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What one writer alone may do is refused under several, as the code now says it is.** `branch()` and
+  `openShared()` opened over `writers: 'many'` — a fork is read off one writer's log and catalog at a point no other
+  instance moves, and a leader with its followers is one writer: both are `ALX_ERR_MANY_WRITERS` now
+  (`details.feature` `'branch'`, `'shared'`), beside `tag()`, a database with tags, `drop()` and `replicate()`. The
+  typings said "the versions plugin, `drop()` and a follower" (the versions plugin's history reads on, a follower is
+  a `TypeError`, a connector was missing). A dump is imported as any other write — held by a test — and
+  `rotateAtRest()` has nothing to rotate: a database sealed at rest is one writer's. Budgets raised by measure:
+  `/shared` 10.15 (10.105 KB, 100 B of it), `/branch` 7.85 (7.817 KB, 84 B).
 - **What several writers are asked is checked at the door.** Options that were taken and then not acted on, or acted
   on wrongly: `writers: 'many'` with `lock: false` opened and `db.stats()` threw a bare `TypeError` (a slot is held by
   a lock whatever is asked — refused now, as is `closeDuplicates`, which closed nothing); `{ mode: 'one', slots, … }`

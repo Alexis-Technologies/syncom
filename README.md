@@ -100,7 +100,7 @@ with every plugin registered (see
 | search — browser (@alexify/syncom/search) | 7.1 KB | 3.0 KB | 1.3 KB | 2.0 KB |
 | order — browser (@alexify/syncom/order) | 6.3 KB | 2.8 KB | 1.2 KB | 1.5 KB |
 | undo — browser (@alexify/syncom/undo) | 58.5 KB | 25.6 KB | 9.3 KB | 9.3 KB |
-| branch — browser (@alexify/syncom/branch) | 40.4 KB | 18.9 KB | 7.7 KB | 7.8 KB |
+| branch — browser (@alexify/syncom/branch) | 40.6 KB | 19.0 KB | 7.8 KB | 7.8 KB |
 | presence — browser (@alexify/syncom/presence) | 29.4 KB | 12.1 KB | 4.9 KB | 4.9 KB |
 | editor — browser (@alexify/syncom/editor) | 33.8 KB | 14.5 KB | 5.4 KB | 6.5 KB |
 | codemirror — browser (@alexify/syncom/codemirror) | 44.0 KB | 18.9 KB | 7.1 KB | 8.0 KB |
@@ -136,7 +136,7 @@ with every plugin registered (see
 | connector/gdrive — browser | 13.7 KB | 6.1 KB | 2.7 KB | 2.7 KB |
 | connector/onedrive — browser | 11.5 KB | 4.9 KB | 2.3 KB | 2.3 KB |
 | attachments — browser (@alexify/syncom/attachments) | 81.2 KB | 31.2 KB | 12.2 KB | 12.2 KB |
-| shared — browser (@alexify/syncom/shared) | 73.5 KB | 28.8 KB | 10.0 KB | 10.1 KB |
+| shared — browser (@alexify/syncom/shared) | 73.9 KB | 29.0 KB | 10.1 KB | 10.2 KB |
 | testing — browser | 71.1 KB | 28.8 KB | 11.0 KB | 11.0 KB |
 | mcp — browser | 14.9 KB | 7.1 KB | 3.1 KB | 3.1 KB |
 | pipeline — browser (@alexify/syncom/pipeline) | 23.9 KB | 9.8 KB | 4.1 KB | 4.2 KB |
