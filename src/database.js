@@ -48,6 +48,7 @@ const { filesEngine } = require('./files/files.js');
 const { acquireLock, peekLock } = require('./lock.js');
 const { WRITERS_FILE, slotFile, readOrigins, isMarkedMany, heldSlots, slotView, acquireSlot } = require('./slot.js');
 const { acquireNamed } = require('./named-lock.js');
+const { reservedKeys, syncReservations } = require('./reservations.js');
 const { Maintenance } = require('./maintenance.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
 const { DISABLED, isWriter, writerOf, traced, now } = require('./telemetry/writer.js');
@@ -169,11 +170,6 @@ const manyWriters = (what, feature) =>
     code: 'ALX_ERR_MANY_WRITERS',
     details: { feature },
   });
-// The reservations of the unique keys the storage checks: the kv namespace of their marker (`keys.json`, the
-// `[entity, key]` pairs reserved), the page a backfill writes them in.
-const UNIQUES = 'uniques';
-const RESERVED_FILE = 'keys.json';
-const RESERVE_PAGE = 500;
 
 const createDatabase = (options) => new Database(options);
 
@@ -567,34 +563,14 @@ class Database extends Emitter {
   // the entity definitions the write path consults: validators, sid fields,
   // indexes) and the core's to apply; without the plugin a schema or a
   // validator given is refused here, naming it, and records are untyped.
-  // The unique keys of `entities` the storage keeps reservations of, by collection — a key's own `check`, else the
-  // database's `unique` — refused (`label`) where the engine keeps none (`capabilities.uniques`).
+  // The unique keys of `entities` the storage keeps reservations of (src/reservations.js).
   #reservedKeys(entities, label) {
-    const byType = new Map();
-    if (entities === null) return byType;
-    for (const def of entities.values()) {
-      const keys = [];
-      for (let k = 0; k < def.unique.length; k++) {
-        // Several writers: a key the catalog alone checks is checked by nobody — each instance has a catalog of its own.
-        if (this.#isMany && def.checks?.[k] === 'catalog') {
-          const key = def.unique[k].join(',');
-          throw new ArgumentError(
-            `${label}: ${def.name}'s unique key ${key} is checked by the storage alone under writers: 'many' (check: 'catalog')`,
-          );
-        }
-        if ((def.checks?.[k] ?? this.#settings.unique) === 'storage') {
-          keys.push({ name: def.unique[k].join(','), fields: def.unique[k] });
-        }
-      }
-      if (keys.length > 0) byType.set(def.name, keys);
-    }
-    if (byType.size > 0 && this.#db.capabilities.uniques !== true) {
-      throw new ArgumentError(
-        `${label}: the ${this.#engine.name} engine keeps no reservations (capabilities.uniques): ` +
-          "a unique key is checked by the catalog over it (check: 'catalog')",
-      );
-    }
-    return byType;
+    return reservedKeys(entities, label, {
+      isMany: this.#isMany,
+      fallback: this.#settings.unique,
+      hasUniques: this.#db.capabilities.uniques === true,
+      engine: this.#engine.name,
+    });
   }
 
   // What EntryStore asks of a collection's reserved keys; null where no key of any collection is reserved.
@@ -614,129 +590,29 @@ class Database extends Emitter {
     await this.#run(() => this.#landing(() => this.#syncReservations(canDrop)));
   }
 
-  // The reservations in step with the keys the storage checks: a key checked now and not in the marker is
-  // BACKFILLED from the catalog, a page a write set — the smallest sid among each value's holders, every other one
-  // told once as `conflict`; a key in the marker no longer checked is dropped; then the marker is written. The
-  // writer's, at the open (after the replay: the catalog is whole) and at a change of the collections.
-  //
-  // Several writers: the marker is the database's, and every instance has a schema of its own while a deploy rolls —
-  // so an open only ADDS keys (`canDrop` false: the marker keeps every key some instance checks; an instance whose
-  // schema lacked a key once dropped every reservation of it, and the next backfilled them all again), a key is
-  // dropped by the maintenance leader alone, at a change of its collections, and one instance at a time moves the
-  // marker (the named lock `@uniques`, taken only where there is something to move).
-  async #syncReservations(canDrop = !this.#isMany) {
-    if (this.#db.capabilities.uniques !== true) return;
-    const moves = await this.#reservationMoves(canDrop);
-    if (moves === null) return;
-    if (!this.#isMany) return void (await this.#moveReservations(moves));
-    const lock = this.#lockOptions ?? {};
-    const held = await acquireNamed({
-      db: this.#slotHandle,
-      path: this.#path,
-      name: '@uniques',
-      mode: 'wait',
-      staleAfter: lock.staleAfter,
-      poll: lock.poll,
-    });
-    try {
-      // Read again under the lock: another instance may have moved the marker while this one waited.
-      const fresh = await this.#reservationMoves(canDrop);
-      if (fresh !== null) await this.#moveReservations(fresh);
-    } finally {
-      await held.release().catch((cause) => this.#logger.warn({ event: 'uniques.sync.failed', err: cause }));
-    }
+  // The reservations put in step with the keys the storage checks (src/reservations.js): at the open, after the
+  // replay, and at a change of the collections. Several writers only add at an open (`canDrop`).
+  #syncReservations(canDrop = !this.#isMany) {
+    return syncReservations(
+      {
+        db: this.#db,
+        root: this.#slotHandle,
+        path: this.#path,
+        isMany: this.#isMany,
+        lock: this.#lockOptions,
+        keys: this.#reservations,
+        catalog: this.#catalog,
+        logger: this.#logger,
+        conflict: (event) => this.#duplicateFound(event),
+      },
+      canDrop,
+    );
   }
 
-  // The marker of the keys reserved, read: `[entity, key]` pairs — a text that is none fails the open with a code
-  // (it was a bare SyntaxError, naming nothing).
-  #markedKeys(raw) {
-    let pairs = null;
-    try {
-      pairs = JSON.parse(raw);
-    } catch (cause) {
-      pairs = cause;
-    }
-    if (Array.isArray(pairs)) return pairs;
-    throw new SyncomError(`Database at ${this.#path}: the marker of its reserved keys does not read`, {
-      code: 'ALX_ERR_CORRUPT',
-      key: `${UNIQUES}/${RESERVED_FILE}`,
-      cause: pairs instanceof Error ? pairs : undefined,
-    });
-  }
-
-  // What the marker lacks of the keys this instance checks (`added`), what it names beyond them (`dropped`, none
-  // where `canDrop` is false) and the keys it is to name; null where it is in step.
-  async #reservationMoves(canDrop) {
-    const marked = new Map();
-    const raw = await kvNamespace(this.#db.kv, UNIQUES).get(RESERVED_FILE);
-    if (raw !== null) {
-      for (const pair of this.#markedKeys(raw)) marked.set(`${pair[0]}\0${pair[1]}`, pair);
-    }
-    const wanted = new Map();
-    for (const type of this.#reservations.keys()) {
-      const keys = this.#reservations.get(type);
-      for (let k = 0; k < keys.length; k++) {
-        wanted.set(`${type}\0${keys[k].name}`, [type, keys[k].name, keys[k].fields]);
-      }
-    }
-    const dropped = [];
-    const reserved = [];
-    for (const id of marked.keys()) {
-      const pair = marked.get(id);
-      if (wanted.has(id)) continue;
-      if (canDrop) dropped.push([pair[0], pair[1]]);
-      else reserved.push([pair[0], pair[1]]);
-    }
-    const added = [];
-    for (const id of wanted.keys()) {
-      if (!marked.has(id)) added.push(wanted.get(id));
-    }
-    if (dropped.length === 0 && added.length === 0) return null;
-    for (const key of wanted.values()) reserved.push([key[0], key[1]]);
-    return { dropped, added, reserved };
-  }
-
-  async #moveReservations({ dropped, added, reserved }) {
-    if (dropped.length > 0) await this.#db.write({ uniques: { drop: dropped } });
-    for (let i = 0; i < added.length; i++) await this.#backfill(added[i][0], added[i][1], added[i][2]);
-    await this.#db.write({ kv: { put: [[UNIQUES, RESERVED_FILE, JSON.stringify(reserved), { atomic: true }]] } });
-  }
-
-  // One key's reservations made from the catalog, a page a write set.
-  async #backfill(type, name, fields) {
-    let put = [];
-    let duplicates = 0;
-    const holdings = this.#catalog.holdings(type, name);
-    for (const value of holdings.keys()) {
-      const holders = holdings.get(value);
-      let least = null;
-      for (const sid of holders) {
-        if (least === null || sid < least) least = sid;
-      }
-      put.push([type, name, value, least]);
-      for (const other of holders) {
-        if (other === least) continue;
-        // Said three ways: no listener can be on the database yet at its open, where most backfills run — the
-        // log record (never the value) and the count are what an operator has of a duplicate found then.
-        duplicates++;
-        this.#logger.warn({ event: 'uniques.duplicate', entity: type, key: name, sid: other, other: least });
-        if (this.#otel.enabled) this.#otel.recordConflict('unique');
-        notify(this, this.#logger, 'conflict', {
-          kind: 'unique',
-          entity: type,
-          fields,
-          sid: other,
-          other: least,
-          op: null,
-        });
-      }
-      if (put.length === RESERVE_PAGE) {
-        await this.#db.write({ uniques: { put } });
-        put = [];
-      }
-    }
-    if (put.length > 0) await this.#db.write({ uniques: { put } });
-    this.#logger.info({ event: 'uniques.backfill', entity: type, key: name, values: holdings.size, duplicates });
+  // A duplicate a backfill found: counted, and told — where anybody listens yet.
+  #duplicateFound(event) {
+    if (this.#otel.enabled) this.#otel.recordConflict('unique');
+    notify(this, this.#logger, 'conflict', event);
   }
 
   #defineSchema(options, search) {

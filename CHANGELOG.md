@@ -4500,7 +4500,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   MongoDB engine's leases — the statement that makes or takes one, the engine's one renewal timer, the line of a
   name's waiters — are `src/mongodb/lease.js` (`src/mongodb/mongodb.js` 1 695 lines to 1 347); the SQLite engine's noting of a
   slot's write set and the hub that polls for the others' are `src/sqlite/changes.js` (`src/sqlite/sqlite.js`
-  1 303 to 1 070).
+  1 303 to 1 070); the upkeep of the unique keys' reservations — which keys are reserved, the marker moved to
+  them, the backfill — is `src/reservations.js`, over what the database hands it (`src/database.js` 4 195 to
+  4 071). Budgets raised by measure: the main entry 104.65 (104.610 KB, 304 B of it), `/all` 250.9 (250.865 KB, 318
+  B).
 - **Every budget of `scripts/size.js` is named in this file, and a guard holds the two together (code review №11,
   G-3, G-4).** The first two commits of this branch raised twelve budgets and said so in their bodies alone; their
   numbers are in their entries now, which moved under the headings they belong to (a database's name and the

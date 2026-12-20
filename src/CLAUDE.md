@@ -82,6 +82,7 @@ src/maintenance.js        Maintenance — `db.maintenance`: where what writes fo
                           several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
                           `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read; sweepCounts, the counts of names long unused taken out — requires lock.js, engine.js and errors.js only
+src/reservations.js       reservedKeys, syncReservations — the unique keys the storage checks and the marker of the keys reserved (`uniques/keys.json`) moved to them: a new key backfilled from the catalog, one named no longer dropped; over what Database hands in — requires engine.js, named-lock.js and errors.js only
 src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
 src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
@@ -508,7 +509,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   record's file must put too, or the catalog lies until the next rebuild. A unique key the storage checks (`unique: 'storage'`, a key's
   `check`) keeps a RESERVATION per value in the engine, written by EntryStore in the landing's write set
   (`#reserve`: the values the row held and holds, the ones a `hold` noted, the smallest sid of the catalog's holders);
-  a rebuild writes none, and `#syncReservations` backfills or drops a key against the `uniques/keys.json` marker — with several writers an open only adds (the marker keeps what any instance checks; a drop is the maintenance leader's, at a change of its collections) and one instance at a time moves it (`@uniques`).
+  a rebuild writes none, and `syncReservations` (src/reservations.js) backfills or drops a key against the `uniques/keys.json` marker — with several writers an open only adds (the marker keeps what any instance checks; a drop is the maintenance leader's, at a change of its collections) and one instance at a time moves it (`@uniques`).
 - **A collection is a definition over the one write path, never a path of its own.** `Collection` (src/collection.js)
   derives the sid its data names through `namedSid` (src/schema/entity.js: the composite sid's fields or the sid field,
   a value with the separator or not a string/number/boolean ALX_ERR_INVALID_SID with `entity`/`field`) and writes through the

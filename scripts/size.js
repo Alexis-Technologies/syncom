@@ -345,7 +345,9 @@ const ENTRIES = [
   // transaction's bound (103.430 KB measured, 67 B of it). 103.45, raised by measure.
   // 104.35 with what the instances do is told: conflicts, locks, the maintenance, the follow (104.313 KB measured,
   // 905 B of it). 104.35, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 104.35 },
+  // 104.65 with the reservations' upkeep moved to a module of its own, src/reservations.js: its wrapper, its
+  // requires and what the facade hands it (104.610 KB measured, 304 B of it). 104.65, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 104.65 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1080,7 +1082,9 @@ const ENTRIES = [
   // 1492 B of it). 250.55, raised by measure.
   // 250.6 with the engines' shared module, src/concurrent.js (/idb), and the bound of an upload's call (/all)
   // (250.555 KB measured, 5 B of it). 250.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.6 },
+  // 250.9 with the reservations' upkeep moved to a module of its own, src/reservations.js: its wrapper, its requires
+  // and what the facade hands it (250.865 KB measured, 318 B of it). 250.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
