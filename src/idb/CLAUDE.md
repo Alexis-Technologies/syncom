@@ -12,7 +12,8 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
                           copies [p, tag, sid], log [p, s, seq] (a slot's, '' without one) with the group's first seq, meta [p, key] (the
                           log's index and segments, a slot's under `index:<slot>`/`segments:<slot>`, the catalog's rows, `ids` the last
                           `_id` handed out), blobs [p, digest] (a head),
-                          blobParts [p, id, n] (its bytes) and uniques [p, entity, key, value] (a unique key's reservation: its sid);
+                          blobParts [p, id, n] (its bytes), uniques [p, entity, key, value] (a unique key's reservation: its sid) and
+                          catalog [p, sid] (a record's catalog row, several writers');
                           one readwrite transaction per write set and per log group (the group's landing in it, `with`), key ranges for
                           listings, a BroadcastChannel for another tab and another handle (a token each); many writers where there is a
                           channel (`concurrent`) — requires engine.js, local-id.js, blobs/chunked.js, errors.js, random.js only
@@ -47,8 +48,8 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   head is laid in ONE transaction with the look for another (`putHead`): never over one, which is what makes the
   first commit of a digest win between two tabs. Each part is a transaction of its own — a blob in one transaction
   would be the blob in memory. `partIds` reads the keys of the path's parts alone, never their bytes.
-- **Nine stores, made at once, at version 1.** `kv`, `records`, `pieces`, `copies`, `log`, `meta`, `blobs`,
-  `blobParts` and `uniques` are made in the one `onupgradeneeded` a new database gets. Nothing is published, so
+- **Ten stores, made at once, at version 1.** `kv`, `records`, `pieces`, `copies`, `log`, `meta`, `blobs`,
+  `blobParts`, `uniques` and `catalog` are made in the one `onupgradeneeded` a new database gets. Nothing is published, so
   there is no older database to upgrade: a store added before the first release joins `STORES` at version 1 and a
   development database is deleted, not upgraded (IndexedDB refuses a database of a higher version). After the first
   release a new store is a new version, never a store made outside the upgrade.
@@ -61,6 +62,7 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   round before any write, `checkMoved` fails a moved record as it fails a moved row, and `landUniques` deletes a
   named holder's row only where the read found it still that sid's (`freed`) — never in a request's callback: the
   transaction is committed as soon as its requests are queued.
+- **The catalog is two things: one writer's value, several writers' rows.** One writer's catalog is ONE value of `meta` (`[p, 'catalog']`: `{ indexes, stamp, rows }`, a structured clone, saved whole). Several writers land a row with every record instead (`capabilities.catalogRows`, `canBroadcast`): the `catalog` store `[p, sid]` → `{ row }`, put in the set's transaction after its records (`landCatalog`) — a row of a record the set made with the `_id` it counted, one laid at a rev only where `readSet` found its record still at it (`standing`, read in the one round before any write: never in a request's callback). `catalog.rows()` reads the head's `indexes` and the store's range; a WHOLE save of one writer's clears the store — its rows are in step with nothing once one writer writes.
 - **A slot's handle writes as the holder of its lock.** `open(path, { slot, holder })` (`{ name, id }` of the kv
   lease, `isHolder`; none under Web Locks, where a lock is never lost): every readwrite transaction of the handle
   (`writing`) joins the `kv` store and reads the lock's row first (`heldBy`) — IndexedDB runs two readwrite

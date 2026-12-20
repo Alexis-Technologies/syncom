@@ -107,6 +107,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   takeover is a write to the same document, so the server makes the two conflict (one waits, or runs again) where a
   read would let the takeover land between the transaction's snapshot and its commit. The best-effort wipe after a
   failed group goes through `fenced` too for such a handle: unfenced, it took the next holder's entries.
+- **The catalog's rows ride in a set's transaction (`catalogRows`: `transactions && changes`).** `catalogOf` makes the member's operations once the records' bulk write answered (`assigned`): `remove`, then `put` — a row of a record the set INSERTED stored with the `_id` MongoDB gave it, one laid at a rev only where the transaction reads the record at that rev (left out otherwise). Two transactions that write one row conflict on its document, so a row laid for a record read never lands over the one a later write of the record carried. `catalog.rows()` lists the collection whatever the head says; a row that does not parse is no row.
 - **A named lock is the lease over another key, without the fence.** `db.mutex(name, options)` is `hold()` over
   `mutexes` `{ p, name }` — made, taken once lapsed with `gen` one up, renewed on the engine's one tick (a bulk write
   per collection), let lapse at a release — and answers `{ token: gen, expiresAt, subscribe, release }`

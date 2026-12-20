@@ -92,8 +92,9 @@ export interface EngineCapabilities {
   readonly concurrent: boolean;
   /**
    * The catalog's rows ride in a write set (`catalog`) and are listed whole by `catalog.rows()`: several writers keep
-   * the rows in step with the records, and an instance opens from them instead of reading every record. SQLite;
-   * false elsewhere (each instance builds its catalog from the records).
+   * the rows in step with the records, and an instance opens from them instead of reading every record. Where the
+   * engine is `concurrent` (SQLite, MongoDB with `transactions` and `changes`, IndexedDB with a channel); false
+   * elsewhere.
    */
   readonly catalogRows: boolean;
 }

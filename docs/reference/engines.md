@@ -66,9 +66,9 @@ What the shipped engines declare:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` | true | true | false | false |
 | `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false | true | true | false | false |
-| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true | where a `BroadcastChannel` | false |
+| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true | where a `BroadcastChannel` | where a `BroadcastChannel` |
 | `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true | true | true | true |
-| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true | true | `transactions` and `changes` | false |
+| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true | true | `transactions` and `changes` | `transactions` and `changes` |
 
 The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the capabilities of the engine they wrap,
 `localId` included; `atRest()` answers `indexes`, `uniques` and `concurrent` false, and an engine over a port
@@ -526,14 +526,16 @@ survives the process.
 | `durability` | `'default'` | The transactions' durability hint: `'default'`, `'relaxed'` or `'strict'` |
 | `channel` | `globalThis.BroadcastChannel` | The constructor another instance's writes are heard through; `null` for none (`changeStream` and `concurrent` false) |
 
-Nine object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
+Ten object stores made at once in the one upgrade a new database gets, at version 1: `kv` `[p, ns, key]`,
 `records` `[p, sid]` (the structured clone of the object handed in, `id` its `_id` and `rev` its count of writes
 beside it; a text that is no record kept as `{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, sid, name]`,
 `copies` `[p, tag, sid]`, `log` `[p, s, seq]` (the entry of a slot's log and its group's first seq), `meta` `[p, key]`
 (the log's index and segments, the catalog's
 rows, `ids` the last `_id` handed out, read and moved in the transaction of the set that makes a record), `blobs`
 `[p, digest]` (a blob's head: the id of its parts, its size, how many parts), `blobParts` `[p, id, n]` (its
-bytes, a mebibyte a row) and `uniques` `[p, entity, key, value]` (a [reservation](#uniques): its sid). A database
+bytes, a mebibyte a row), `uniques` `[p, entity, key, value]` (a [reservation](#uniques): its sid) and `catalog`
+`[p, sid]` (a record's catalog row as [several writers](#many-writers) land it with the record; one writer's catalog
+is the one value of `meta`). A database
 made before a store joined the list is deleted, not upgraded: nothing is published. The blobs store has the [stream members](#the-stream-members): a blob passes the engine
 a part at a time, each part a transaction of its own. Every key begins with the database's path, so a listing is one key range and `remove(path)` a
 range delete per store, in one transaction. A write set is one readwrite transaction over the stores it

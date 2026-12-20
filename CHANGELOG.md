@@ -251,9 +251,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **The catalog's rows ride with the records over MongoDB and IndexedDB too.** `capabilities.catalogRows` is
+  true wherever an engine is `concurrent`: MongoDB under `transactions` with change streams — the rows a set carries
+  are a bulk write of `catalog` in its transaction, made once the records' answered the `_id`s; a row laid at a rev
+  is left out where the transaction reads another — and IndexedDB with a channel: a tenth object store, `catalog`
+  (`[p, sid]`, made at version 1 with the others: a development database is deleted, not upgraded), put in the
+  set's readwrite transaction, a row laid at a rev only where the set's one round of reads found its record at it.
+  One writer's catalog over IndexedDB stays the one value of `meta`; a whole save of it clears the rows. An instance
+  of several writers opens from the rows on every medium that carries them. Budgets raised by measure: `/idb` 10.25
+  (10.239 KB, 328 B of it).
 - **Several writers open from the catalog's rows, which ride with the records (SQLite).** An instance of
   `writers: 'many'` built its catalog from the records at every open — every record read and its row derived. Where
-  the engine says `capabilities.catalogRows` (SQLite here; MongoDB and IndexedDB in the commits that follow), every
+  the engine says `capabilities.catalogRows` (SQLite here; MongoDB and IndexedDB in the entry above), every
   write set that writes, seals or removes a record carries its catalog row (`catalog: { put: [[sid, row, rev?]],
   remove: [sid] }`, landed in the set's transaction — a row of a record the set makes takes the `_id` the engine
   gives it), so the rows in the engine are in step with the records, and an instance opens from them:

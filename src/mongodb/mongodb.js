@@ -307,6 +307,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     uniques: true,
     // Many writers: a set checked and landed whole in a transaction, every other instance's records heard.
     concurrent: transactions && changes,
+    // The catalog's rows ride in a write set, in its transaction: what several writers open from.
+    catalogRows: transactions && changes,
   });
   const collections = {};
   for (let i = 0; i < COLLECTIONS.length; i++) collections[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
@@ -1021,6 +1023,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // sid → the rev a row or a removal was based on; the claims, checked with it.
         based: new Map(),
         claims,
+        // The catalog's rows the set carries (`{ put, remove }`), made operations once its records landed.
+        catalog: batch.catalog ?? null,
         count: 0,
       };
       const puts = batch.kv?.put;
@@ -1057,8 +1061,42 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         plan.made.length +
         plan.recordOps.length +
         plan.dropped.length +
-        plan.kvDrops.length;
+        plan.kvDrops.length +
+        (plan.catalog === null ? 0 : 1);
+      if (plan.catalog !== null && !transactions) {
+        throw new ArgumentError("write(): the catalog's rows ride in a transaction alone");
+      }
       return plan;
+    };
+
+    // The catalog's rows a set carries (`capabilities.catalogRows`) as the operations of one bulk write, made once
+    // its records landed: removed, then put — a row of a record the set INSERTED stored with the `_id` MongoDB gave
+    // it (`assigned`), one laid at a rev (`[sid, row, rev]`) only where the record is at it as the transaction reads
+    // it, left out otherwise. Two transactions that write one row conflict on its document, and the driver runs one
+    // again: a row laid for a record read never lands over the one a later write of the record carried.
+    const catalogOf = async (rows, assigned, session) => {
+      const ops = [];
+      const removed = rows.remove ?? [];
+      for (let i = 0; i < removed.length; i++) ops.push(deleteOf({ p: path, sid: removed[i] }));
+      const puts = rows.put ?? [];
+      const judged = [];
+      for (let i = 0; i < puts.length; i++) {
+        if (puts[i][2] !== undefined) judged.push(puts[i][0]);
+      }
+      const held = new Map();
+      if (judged.length > 0) {
+        const options = { projection: { _id: 0, sid: 1, rev: 1 }, session };
+        const docs = await many(collections.records, { p: path, sid: { $in: judged } }, options);
+        for (let i = 0; i < docs.length; i++) held.set(docs[i].sid, docs[i].rev ?? 0);
+      }
+      for (let i = 0; i < puts.length; i++) {
+        const sid = puts[i][0];
+        if (puts[i][2] !== undefined && held.get(sid) !== puts[i][2]) continue;
+        const id = assigned.get(sid);
+        const row = id === undefined ? puts[i][1] : { ...puts[i][1], _id: id };
+        ops.push(put({ p: path, sid }, { p: path, sid, row: JSON.stringify(row) }));
+      }
+      return ops;
     };
 
     // What another writer moved since the set was made, read inside its transaction before any statement: every
@@ -1125,6 +1163,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       await bulk(collections.pieces, plan.made, session);
       const assigned = new Map();
       assignedBy(await recordsLanded(plan, session), plan.recordSids, assigned);
+      if (plan.catalog !== null) {
+        await bulk(collections.catalog, await catalogOf(plan.catalog, assigned, session), session);
+      }
       await bulk(collections.pieces, plan.dropped, session);
       await bulk(collections.kv, plan.kvDrops, session);
       // Each written record's rev one up from what the check read: the transaction held it since.
@@ -1436,6 +1477,21 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           rows.push([docs[i].sid, row]);
         }
         return { indexes: head.indexes, stamp: head.stamp, rows };
+      },
+      // Every row the collection holds for the path, whatever the head says (`capabilities.catalogRows`: several
+      // writers land a row with its record) — a row that does not read is no row.
+      async rows() {
+        const head = await meta('catalog');
+        const docs = await many(collections.catalog, { p: path }, { projection: { _id: 0, sid: 1, row: 1 } });
+        const rows = [];
+        for (let i = 0; i < docs.length; i++) {
+          try {
+            rows.push([docs[i].sid, JSON.parse(docs[i].row)]);
+          } catch (error) {
+            logger?.warn?.({ event: 'catalog.row.unreadable', sid: docs[i].sid, err: error });
+          }
+        }
+        return { indexes: head?.indexes ?? null, rows };
       },
       save: (indexes, stamp, { all, changed, whole }) =>
         fenced(async (session) => {

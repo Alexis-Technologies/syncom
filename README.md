@@ -91,9 +91,9 @@ with every plugin registered (see
 | main entry — node (@alexify/syncom) | 747.3 KB | 298.7 KB | 101.6 KB | — |
 | wrpc adapter — browser (@alexify/syncom/wrpc) | 6.0 KB | 2.6 KB | 1.0 KB | 2.0 KB |
 | contracts — browser (@alexify/syncom/contracts) | 6.3 KB | 2.9 KB | 1.3 KB | 1.4 KB |
-| idb backend — browser (@alexify/syncom/idb) | 63.3 KB | 26.5 KB | 9.9 KB | 9.9 KB |
+| idb backend — browser (@alexify/syncom/idb) | 66.1 KB | 27.6 KB | 10.2 KB | 10.3 KB |
 | sqlite engine — node (@alexify/syncom/sqlite) | 72.6 KB | 35.3 KB | 12.5 KB | — |
-| mongodb engine — node (@alexify/syncom/mongodb) | 93.8 KB | 43.3 KB | 15.9 KB | — |
+| mongodb engine — node (@alexify/syncom/mongodb) | 96.2 KB | 44.3 KB | 16.2 KB | — |
 | engines — browser (@alexify/syncom/engines) | 99.2 KB | 44.4 KB | 16.2 KB | 16.2 KB |
 | blobs — browser (@alexify/syncom/blobs) | 42.5 KB | 18.5 KB | 7.1 KB | 7.1 KB |
 | s3 — browser (@alexify/syncom/s3) | 43.6 KB | 20.2 KB | 8.0 KB | 8.0 KB |

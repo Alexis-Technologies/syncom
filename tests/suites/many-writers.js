@@ -849,6 +849,9 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     // What it writes rides too: a third reads none of it either.
     const late = await second.insert({ $type: 'Task', status: 'open', i: 99 });
     await second.close();
+    // (The first instance reads what it hears of it: counted once it has — its catalog says so, a `has()` would
+    // read the record itself.)
+    await waitUntil(() => first.hasRecord(late));
     reads.records = 0;
     const third = await open();
     if (inner.capabilities.catalogRows === true) assert.strictEqual(reads.records, 0);

@@ -371,7 +371,9 @@ const ENTRIES = [
   // transaction of the handle; review №11, L-1; 2026-12-20) (9.642 KB measured, 261 B of it). 9.65, raised by measure.
   // 9.95 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review №11,
   // R-3 and R-4; 2026-12-20) (9.914 KB measured, 279 B of it). 9.95, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 9.95 },
+  // 10.25 with the catalog's rows ride in a write set over IndexedDB (a rows store) and MongoDB (10.239 KB measured,
+  // 328 B of it). 10.25, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.25 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },

@@ -48,7 +48,7 @@ const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { randomText } = require('../random.js');
 
-const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts', 'uniques'];
+const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts', 'uniques', 'catalog'];
 const KEYS = {
   kv: ['p', 'ns', 'key'],
   records: ['p', 'sid'],
@@ -59,6 +59,8 @@ const KEYS = {
   blobs: ['p', 'digest'],
   blobParts: ['p', 'id', 'n'],
   uniques: ['p', 'entity', 'key', 'value'],
+  // The catalog's rows several writers land with their records, a row a record (one writer's is one value of `meta`).
+  catalog: ['p', 'sid'],
 };
 // A blob's part: a row of `blobParts`, and what a stream of a blob holds in hand at a time.
 const BLOB_PART = 1024 * 1024;
@@ -170,7 +172,14 @@ const planOf = (batch, isCounting) => {
   for (let i = 0; i < freed.length; i++) {
     if (freed[i].length > 3) released.push(freed[i]);
   }
-  return { rows, wanted, isCounterRead, isBased, judged, released, claims: batch.uniques?.claim ?? [] };
+  // The catalog's rows laid at a rev (`[sid, row, rev]`): their records are read first, and a row lands only where
+  // its record is still at that rev.
+  const laid = [];
+  const carried = batch.catalog?.put ?? [];
+  for (let i = 0; i < carried.length; i++) {
+    if (carried[i][2] !== undefined) laid.push(carried[i]);
+  }
+  return { rows, wanted, isCounterRead, isBased, judged, released, laid, claims: batch.uniques?.claim ?? [] };
 };
 
 // What a set that read nothing may free of the reservations it names a holder for: nothing.
@@ -187,6 +196,11 @@ const storesOf = (batch) => {
   if (batch.records !== undefined) names.push('meta');
   if (batch.copies !== undefined) names.push('copies');
   if (batch.uniques !== undefined) names.push('uniques');
+  if (batch.catalog !== undefined) {
+    names.push('catalog');
+    // A row laid at a rev reads its record, in a set that may write none.
+    if (!names.includes('records')) names.push('records');
+  }
   return names;
 };
 
@@ -259,6 +273,8 @@ const idbEngine = ({
     // Many writers: a set checked and landed whole in its transaction (always), every other instance's records heard
     // — through the channel alone, so none without one: an instance would never learn what the others wrote.
     concurrent: canBroadcast,
+    // The catalog's rows ride in a write set, in its transaction: what several writers open from.
+    catalogRows: canBroadcast,
   });
   let opening = null;
   let bus = null;
@@ -582,11 +598,22 @@ const idbEngine = ({
           'readonly',
           async ({ meta: store }) => (await request(store.get([path, 'catalog'])))?.value ?? null,
         ),
-      save: (indexes, stamp, { all }) =>
-        writing(
-          ['meta'],
-          ({ meta: store }) => void store.put({ p: path, key: 'catalog', value: { indexes, stamp, rows: all() } }),
-        ),
+      // One writer's catalog is the one value; the rows several writers landed a record each are another build's of
+      // it, and a whole save takes them away — they are in step with nothing once one writer writes.
+      save: (indexes, stamp, { all, whole }) =>
+        writing(['meta', 'catalog'], ({ meta: store, catalog: rows }) => {
+          if (whole) rows.delete(under([path]));
+          store.put({ p: path, key: 'catalog', value: { indexes, stamp, rows: all() } });
+        }),
+      // Every row several writers landed with a record (`capabilities.catalogRows`), and the head's `indexes`.
+      rows: () =>
+        transaction(['meta', 'catalog'], 'readonly', async ({ meta: store, catalog: rows }) => {
+          const reads = [request(store.get([path, 'catalog'])), request(rows.getAll(under([path])))];
+          const read = await Promise.all(reads);
+          const out = [];
+          for (let i = 0; i < read[1].length; i++) out.push([read[1][i].sid, read[1][i].row]);
+          return { indexes: read[0]?.value?.indexes ?? null, rows: out };
+        }),
     };
 
     // The op log's medium — the slot's: a row per entry, the group's first seq
@@ -746,6 +773,7 @@ const idbEngine = ({
         const row = plan.released[k];
         reads.push(request(stores.uniques.get([path, row[0], row[1], row[2]])));
       }
+      for (let k = 0; k < plan.laid.length; k++) reads.push(request(stores.records.get([path, plan.laid[k][0]])));
       const read = await Promise.all(reads);
       for (let k = 0; k < plan.wanted.length; k++) olds[plan.wanted[k]] = read[k + 1] ?? null;
       const from = plan.wanted.length + 1;
@@ -758,7 +786,33 @@ const idbEngine = ({
       for (let k = 0; k < plan.released.length; k++) {
         if (read[past + plan.judged.length + k]?.sid === plan.released[k][3]) freed.add(plan.released[k]);
       }
-      return { last: read[0]?.value ?? 0, olds, holders, gone, freed };
+      // The catalog's rows whose record is still at the rev they were laid at: the ones that land.
+      const standing = new Set();
+      const beyond = past + plan.judged.length + plan.released.length;
+      for (let k = 0; k < plan.laid.length; k++) {
+        const record = read[beyond + k];
+        if (record !== undefined && revOf(record) === plan.laid[k][2]) standing.add(plan.laid[k]);
+      }
+      return { last: read[0]?.value ?? 0, olds, holders, gone, freed, standing };
+    };
+
+    // The catalog's rows a set carries (`capabilities.catalogRows`), queued in its transaction after its records:
+    // removed, then put — a row of a record the set made with the `_id` it was given, one laid at a rev only where
+    // the read found its record still at it (`standing`).
+    const landCatalog = (store, member, answer, standing) => {
+      const removed = member.remove;
+      if (removed !== undefined) {
+        for (let i = 0; i < removed.length; i++) store.delete([path, removed[i]]);
+      }
+      const puts = member.put;
+      if (puts === undefined) return;
+      for (let i = 0; i < puts.length; i++) {
+        const carried = puts[i];
+        if (carried[2] !== undefined && !standing.has(carried)) continue;
+        const sid = carried[0];
+        const id = answer.assigned.get(sid);
+        store.put({ p: path, sid, row: id === undefined ? carried[1] : { ...carried[1], _id: id } });
+      }
     };
 
     // A set's reservations, queued in its transaction: every row of a key dropped, a value's row removed, a holder put,
@@ -830,7 +884,11 @@ const idbEngine = ({
     // none is based on a rev, nothing is claimed, no slot counts) every request is queued at once, before any await.
     const landSet = (stores, plan, batch, answer) => {
       const isUnread =
-        plan.wanted.length === 0 && plan.claims.length === 0 && plan.judged.length === 0 && plan.released.length === 0;
+        plan.wanted.length === 0 &&
+        plan.claims.length === 0 &&
+        plan.judged.length === 0 &&
+        plan.released.length === 0 &&
+        plan.laid.length === 0;
       if (isUnread) return writeSet(stores, plan, batch, answer, null);
       return readSet(stores, plan).then((read) => {
         checkMoved(plan, read.olds, read.holders, read.gone);
@@ -861,6 +919,7 @@ const idbEngine = ({
           sids.push(gone);
         }
       }
+      if (batch.catalog !== undefined) landCatalog(stores.catalog, batch.catalog, answer, read?.standing ?? NONE_FREED);
       const copied = batch.copies?.put;
       if (copied !== undefined) {
         for (let i = 0; i < copied.length; i++) {

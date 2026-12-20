@@ -344,7 +344,7 @@ describe('IndexedDB engine: several writers', () => {
   // Every row of every store of the IndexedDB database `name`, read past the engine: what a refused set must leave.
   const dumpOf = async (factory, name) => {
     const all = {};
-    for (const store of ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'uniques']) {
+    for (const store of ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'uniques', 'catalog']) {
       all[store] = await rowsOf(factory, name, store);
     }
     return all;
