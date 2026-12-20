@@ -90,6 +90,8 @@ expectType<Promise<void>>(replication.awaitInSync({ signal: new AbortController(
 expectType<Promise<void>>(replication.reSync());
 expectType<Promise<void>>(replication.cancel());
 expectType<number>(replication.stats().pending);
+expectType<number | null>(replication.stats().lastPull);
+expectType<number | null>(replication.stats().lastPush);
 replication.on('received', ({ documents, applied }) => expectType<number>(documents + applied));
 replication.on('conflict', ({ sid, resolved }) => expectType<string>(sid + String(resolved)));
 replication.on('error', (error) => expectType<'ALX_ERR_REPLICATION_FAILED'>(error.code));

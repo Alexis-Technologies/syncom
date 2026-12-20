@@ -34,11 +34,12 @@
 // rest of the page lands. What goes out follows
 // the `transaction` events of the collection — every turn but a pull of this
 // connector's — pages of `batchSize` rows, in order, one push in flight. The
-// checkpoint text (`{ pull, pushed, known, refused, parked }`: the backend's
-// position, this node's log position pushed through — a frontier before the
-// oldest pending turn — the digest of the backend's state per record, the
-// sids whose state the database refused to land, never learned, and the sids
-// of the rows parked, each with why) lives in the `connector` kv namespace
+// checkpoint text (`{ pull, pushed, known, refused, parked, pulledAt, pushedAt }`:
+// the backend's position, this node's log position pushed through — a frontier
+// before the oldest pending turn — the digest of the backend's state per record,
+// the sids whose state the database refused to land, never learned, the sids of
+// the rows parked, each with why, and when the backend last answered a pull and a
+// push — `stats()`'s `lastPull`/`lastPush`) lives in the `connector` kv namespace
 // under the name: a restart pulls from `pull` and pushes what the log holds
 // since `pushed` — a record known by digest alone as a probe — or every
 // record of the collection once where the log cannot resume; a parked row
@@ -276,6 +277,9 @@ class Replication extends Emitter {
   #errors = [];
   #waiters = new Set();
   #stats = { pulled: 0, applied: 0, pushed: 0, probed: 0, conflicts: 0, refused: 0, pulls: 0, pushes: 0 };
+  // When the backend last answered a pull — a page, or a page of its stream — and a push, in ms; null before the
+  // first. Kept with the checkpoint: a restart says how long the backend has gone unread, before it reads it.
+  #lastAt = { pull: null, push: null };
 
   constructor(db, options) {
     super();
@@ -400,6 +404,8 @@ class Replication extends Emitter {
     }
     return {
       ...this.#stats,
+      lastPull: this.#lastAt.pull,
+      lastPush: this.#lastAt.push,
       pending: this.#pending.size,
       parked,
       active: this.#isActive,
@@ -438,8 +444,15 @@ class Replication extends Emitter {
     // database's close cancels the connector: no timer, no stream, no handler called after it.
     this.#listener = (event) => this.#heard(event);
     this.#db[LISTEN]('transaction', this.#listener);
-    this.#closing = () => this.cancel().catch(NOOP);
-    this.#db[LISTEN]('close', this.#closing);
+    // Canceled as the database closes, AHEAD of its engine (the seam's `closing`): what is in flight ends and the
+    // checkpoint is written while there is an engine to write it to — it once heard `close`, told after the engine
+    // closed, and saved into nothing. A database handed in without that seam is heard by its event, as before.
+    const cancel = () => this.cancel().catch(NOOP);
+    if (typeof this.#seam.closing === 'function') this.#closing = this.#seam.closing(cancel);
+    else {
+      this.#db[LISTEN]('close', cancel);
+      this.#closing = () => this.#db.off('close', cancel);
+    }
     this.#last = this.#db.log.lastEventId;
     if (this.#pull === null) this.#hasInitialPull = true;
     if (this.#push === null) this.#hasInitialPush = true;
@@ -464,7 +477,7 @@ class Replication extends Emitter {
     this.#isActive = false;
     if (this.#listener !== null) this.#db.off('transaction', this.#listener);
     this.#listener = null;
-    if (this.#closing !== null) this.#db.off('close', this.#closing);
+    if (this.#closing !== null) this.#closing();
     this.#closing = null;
     this.#stopFollowing();
     for (const direction of ['pull', 'push']) {
@@ -575,6 +588,9 @@ class Replication extends Emitter {
       pull: text.pull === undefined ? null : text.pull,
       pushed: typeof text.pushed === 'string' ? text.pushed : null,
     };
+    // A time that is none (another build's text, a hand's) is none: never a string in a place of ms.
+    if (Number.isSafeInteger(text.pulledAt) && text.pulledAt > 0) this.#lastAt.pull = text.pulledAt;
+    if (Number.isSafeInteger(text.pushedAt) && text.pushedAt > 0) this.#lastAt.push = text.pushedAt;
     const refused = Array.isArray(text.refused) ? text.refused : [];
     for (let i = 0; i < refused.length; i++) {
       if (isRecordSid(refused[i])) this.#unlanded.add(refused[i]);
@@ -658,7 +674,10 @@ class Replication extends Emitter {
       parked[sid] = reason;
     }
     const { pull, pushed } = this.#checkpoint;
-    const text = JSON.stringify({ pull, pushed, known, refused: [...this.#unlanded], parked });
+    const kept = { pull, pushed, known, refused: [...this.#unlanded], parked };
+    if (this.#lastAt.pull !== null) kept.pulledAt = this.#lastAt.pull;
+    if (this.#lastAt.push !== null) kept.pushedAt = this.#lastAt.push;
+    const text = JSON.stringify(kept);
     try {
       await this.#store.put(this.#name, text, { atomic: true });
     } catch (error) {
@@ -770,6 +789,7 @@ class Replication extends Emitter {
   async #pullPage() {
     const page = await this.#pull.handler(this.#checkpoint.pull, this.#batchSize);
     this.#stats.pulls++;
+    this.#lastAt.pull = Date.now();
     this.#attempts.pull = 0;
     // `reread`, where the handler looks back: how many of the documents, the first ones, it read again.
     const reread = page?.reread;
@@ -1196,6 +1216,7 @@ class Replication extends Emitter {
       try {
         if (this.#isCanceled) return;
         await this.#land(signal.documents, since);
+        this.#lastAt.pull = Date.now();
         await this.#save(true);
       } catch (error) {
         this.#failed('pull', error, () => this.#pullAll());
@@ -1421,6 +1442,7 @@ class Replication extends Emitter {
     for (let i = 0; i < rows.length; i++) this.#inflight.add(rows[i].sid);
     const answers = await this.#push.handler(rows);
     this.#stats.pushes++;
+    this.#lastAt.push = Date.now();
     this.#attempts.push = 0;
     this.#touch(rows);
     await this.#answered(rows, texts, answers);

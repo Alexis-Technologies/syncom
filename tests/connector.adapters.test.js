@@ -203,7 +203,11 @@ const lookbackCase =
     const length = db.log.length;
     received.length = 0;
     await replication.reSync();
-    assert.deepStrictEqual(replication.stats(), { ...prior, pulls: prior.pulls + 1 }, 'a pull that only read again');
+    // Nothing counted but the pull itself, and when: the backend answered again, later.
+    const { lastPull } = replication.stats();
+    assert.ok(lastPull >= prior.lastPull, 'the backend answered a pull again');
+    const again = { ...prior, pulls: prior.pulls + 1, lastPull };
+    assert.deepStrictEqual(replication.stats(), again, 'a pull that only read again');
     assert.deepStrictEqual(received, []);
     await put('later', { n: 10 }, T + 3800);
     await replication.reSync();

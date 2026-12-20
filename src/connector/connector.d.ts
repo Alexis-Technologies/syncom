@@ -165,6 +165,13 @@ export interface ConnectorStats {
   refused: number;
   pulls: number;
   pushes: number;
+  /**
+   * When the backend last answered a pull — a page of the handler's, or a page of its stream that landed — in ms;
+   * `null` before the first. Kept with the checkpoint, so a restart says it before the backend is read again.
+   */
+  lastPull: number | null;
+  /** When the backend last answered a push, in ms; `null` before the first. Kept with the checkpoint. */
+  lastPush: number | null;
   pending: number;
   /**
    * Rows set aside until a turn of theirs or `reSync()`: refused by the backend by name, met with a conflict whose

@@ -69,7 +69,9 @@ assert.equal(replication.stats().applied, 3);
 // A pull that only reads again moves no count and makes no write; the checkpoint stays where it was.
 const before = { stats: replication.stats(), checkpoint: replication.checkpoint.pull, log: board.log.length };
 await replication.reSync();
-assert.deepEqual(replication.stats(), { ...before.stats, pulls: before.stats.pulls + 1 });
+// One pull more and nothing else counted — but when the backend last answered one.
+const { lastPull } = replication.stats();
+assert.deepEqual(replication.stats(), { ...before.stats, pulls: before.stats.pulls + 1, lastPull });
 assert.deepEqual(replication.checkpoint.pull, before.checkpoint);
 assert.equal(board.log.length, before.log);
 await replication.cancel();

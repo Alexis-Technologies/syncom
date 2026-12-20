@@ -291,6 +291,10 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A connector says when its backend last answered.** `replication.stats()` has `lastPull` and `lastPush`: when
+  the backend last answered a pull (a page, or a page of its stream) and a push, in ms, `null` before the first.
+  They are kept with the checkpoint, so a restart says how long the backend has gone unread before it reads it
+  again.
 - **The instance that leads the maintenance sweeps the lock names' counts.** The count a named lock leaves in the
   medium was taken out a week on only by an instance that let go of a lock (at its first release and every 256th),
   so a database whose instances no longer used `db.locks` kept every count it ever made. Whoever leads the
@@ -2738,6 +2742,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A connector's checkpoint is written before its database's engine closes.** A connector was canceled by the
+  database's `close` event, which is told last — after the engine closed — and never waited for: a push that was
+  with the backend when `close()` was called ended afterwards, and its checkpoint was saved into nothing
+  (`connector.checkpoint.failed`, or no word at all), so the next start pushed the rows again. `close()` cancels
+  the connectors first and waits for them — what is in flight ends, the checkpoint is written — and closes the
+  engine after. Budgets raised by measure: the main entry 105.5 (105.451 KB, 49 B of it), `/connector` 11.6 (11.576
+  KB, 139 B), `/all` 252.2 (252.173 KB, 61 B).
 - **A node whose first open was killed between the two files of a key pair opens again (code review №11, 12.7:
   `SIGKILL` after every file the files engine writes).** A new node writes its signing pair and its sealing pair, a
   file a half. A process killed after the public half left a directory that refused every open after

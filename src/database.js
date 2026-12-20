@@ -319,6 +319,10 @@ class Database extends Emitter {
   #uniqueStats = { duplicates: 0, reservations: null, countedAt: null };
   #countAsked = 0;
   #counting = null;
+  // What closes with the database BEFORE it seals (the seam's `closing(fn)`): a block that keeps state of its own
+  // in the engine — a connector's checkpoint — is waited for while the engine is open. The `close` event is told
+  // last, after the engine closed, and an event is never waited for.
+  #closers = new Set();
   // The leader's sweep of the lock names' counts: the timer of the next one, the one under way.
   #namesSweep = { timer: null, running: null };
   // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
@@ -2123,6 +2127,12 @@ class Database extends Emitter {
       // op made. Undefined where the engine keeps none; null once this instance lost its lease — it writes
       // nothing more, a blob neither.
       blobStore: () => (this.#isLeaseLost ? null : this.#rawBlobs),
+      // `fn()` awaited by `close()` ahead of the links, the seal and the engine: a block finishes what it has in
+      // flight and writes what it keeps there. Answers what takes it off again.
+      closing: (fn) => {
+        this.#closers.add(fn);
+        return () => this.#closers.delete(fn);
+      },
       // A plugin's own write (a local document) refused as the queue would refuse a write: closed, or read-only.
       guard: (what) => {
         if (this.#isClosed) throw new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' });
@@ -4139,6 +4149,10 @@ class Database extends Emitter {
         failures.push(error);
       }
     };
+    // The blocks first, while the engine is open and nothing is sealed: each on its own, as every step here.
+    const closers = [...this.#closers];
+    this.#closers.clear();
+    for (let i = 0; i < closers.length; i++) await step(() => closers[i]());
     if (this.#sync !== null) await step(() => this.#sync.close());
     if (this.#locks !== null) await step(() => this.#locks.close());
     if (this.#maintenance !== null) await step(() => this.#maintenance.close());

@@ -357,7 +357,9 @@ const ENTRIES = [
   // 238 B of it). 105.35, raised by measure.
   // 105.45 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (105.403 KB measured, 73 B of
   // it). 105.45, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.45 },
+  // 105.5 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (105.451 KB
+  // measured, 49 B of it). 105.5, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.5 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1120,7 +1122,9 @@ const ENTRIES = [
   // 284 B of it). 251.95, raised by measure.
   // 252.15 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (252.113 KB measured, 216 B of
   // it). 252.15, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 252.15 },
+  // 252.2 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (252.173 KB
+  // measured, 61 B of it). 252.2, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 252.2 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1958,7 +1962,9 @@ const ENTRIES = [
     // measured, 30 B of it). 11.4, raised by measure.
     // 11.45 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (11.407 KB measured,
     // 14 B of it). 11.45, raised by measure.
-    budget: 11.45,
+    // 11.6 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (11.576 KB
+    // measured, 139 B of it). 11.6, raised by measure.
+    budget: 11.6,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },

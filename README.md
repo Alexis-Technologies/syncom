@@ -87,8 +87,8 @@ with every plugin registered (see
 
 | Entry | raw | min | min+gzip | budget |
 | ----- | ---:| ---:| --------:| ------:|
-| main entry — browser (@alexify/syncom) | 810.6 KB | 308.7 KB | 105.4 KB | 105.5 KB |
-| main entry — node (@alexify/syncom) | 776.5 KB | 309.2 KB | 105.5 KB | — |
+| main entry — browser (@alexify/syncom) | 811.5 KB | 308.8 KB | 105.5 KB | 105.5 KB |
+| main entry — node (@alexify/syncom) | 777.3 KB | 309.4 KB | 105.5 KB | — |
 | wrpc adapter — browser (@alexify/syncom/wrpc) | 6.6 KB | 2.7 KB | 1.1 KB | 2.0 KB |
 | contracts — browser (@alexify/syncom/contracts) | 6.3 KB | 2.9 KB | 1.3 KB | 1.4 KB |
 | idb backend — browser (@alexify/syncom/idb) | 68.0 KB | 28.5 KB | 10.6 KB | 10.6 KB |
@@ -108,7 +108,7 @@ with every plugin registered (see
 | prosemirror — browser (@alexify/syncom/prosemirror) | 52.3 KB | 22.3 KB | 8.4 KB | 9.5 KB |
 | store — browser (@alexify/syncom/store) | 8.9 KB | 3.6 KB | 1.5 KB | 1.5 KB |
 | inspect — browser (@alexify/syncom/inspect) | 29.2 KB | 13.3 KB | 5.7 KB | 5.8 KB |
-| all — browser (@alexify/syncom/all) | 1832.4 KB | 732.0 KB | 252.1 KB | 252.2 KB |
+| all — browser (@alexify/syncom/all) | 1833.2 KB | 732.2 KB | 252.2 KB | 252.2 KB |
 | text — browser (@alexify/syncom/text) | 302.0 KB | 129.4 KB | 45.6 KB | 45.6 KB |
 | tree — browser (@alexify/syncom/tree) | 54.3 KB | 24.4 KB | 9.3 KB | 9.3 KB |
 | signing — browser (@alexify/syncom/signing) | 40.7 KB | 18.5 KB | 7.4 KB | 7.5 KB |
@@ -126,7 +126,7 @@ with every plugin registered (see
 | mql — browser (@alexify/syncom/mql) | 146.7 KB | 67.1 KB | 22.3 KB | 22.4 KB |
 | state — browser (@alexify/syncom/state) | 17.3 KB | 8.1 KB | 3.3 KB | 3.4 KB |
 | dump — browser (@alexify/syncom/dump) | 85.5 KB | 38.1 KB | 14.6 KB | 14.6 KB |
-| connector — browser (@alexify/syncom/connector) | 97.5 KB | 33.7 KB | 11.4 KB | 11.4 KB |
+| connector — browser (@alexify/syncom/connector) | 98.5 KB | 34.2 KB | 11.6 KB | 11.6 KB |
 | connector/couchdb — browser | 9.3 KB | 4.0 KB | 1.9 KB | 2.0 KB |
 | connector/graphql — browser | 4.5 KB | 2.3 KB | 1.0 KB | 2.0 KB |
 | connector/mongodb — browser | 8.7 KB | 3.6 KB | 1.7 KB | 2.0 KB |
@@ -141,7 +141,7 @@ with every plugin registered (see
 | mcp — browser | 15.2 KB | 7.2 KB | 3.2 KB | 3.2 KB |
 | pipeline — browser (@alexify/syncom/pipeline) | 30.2 KB | 12.2 KB | 5.0 KB | 5.0 KB |
 | cleanup — browser (@alexify/syncom/cleanup) | 21.2 KB | 9.2 KB | 4.0 KB | 4.0 KB |
-| core + every block, in one bundle (= /all) | — | — | 252.4 KB | 252.1 KB ± 0.3 |
+| core + every block, in one bundle (= /all) | — | — | 252.4 KB | 252.2 KB ± 0.3 |
 
 ## Quick Start
 

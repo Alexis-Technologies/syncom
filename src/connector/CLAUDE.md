@@ -130,7 +130,9 @@ cause)` — the `refused` event, `connector.document.refused`,
   backend) or every record of the collection once where the log cannot
   resume (`connector.rebuild`: each a probe, `#probing`; tombstones not among them). Durably, `#digests` names the
   backend's state per sid (DIGEST_LENGTH of the seam's `digest` of the text; `[SOURCE].digest` is `hashText` so the
-  connector bundles no hasher), saved with the checkpoint as one kv text `{ pull, pushed, known, refused, parked }`
+  connector bundles no hasher), saved with the checkpoint as one kv text `{ pull, pushed, known, refused, parked,
+pulledAt, pushedAt }` — the last two when the backend last answered a pull and a push (`#lastAt`, `stats()`'s
+  `lastPull`/`lastPush`: a time that is no positive integer reads as none) —
   (`#write`; `refused` the sids of `#unlanded`, `parked` the next rule's), loaded into `#digests` alone: a pulled
   document is judged by digest where the text is not in memory (`#assumedText`), and a push of such a record is a
   PROBE (`#assumedOf` → `assumed: undefined`): the handler answers what the backend
@@ -204,8 +206,12 @@ cause)` — the `refused` event, `connector.document.refused`,
   re-reads from there: no gap) and pulls once. With a stream `#safety` pulls every `safetyTime` (0: none); without
   one `#timer` pulls every `retryTime`. The initial replication is `#hasInitialPull && #hasInitialPush`, each set on success
   alone (a run through; a drain without failure). `cancel()` is for good (the stream stopped, the timers cleared,
-  the listeners off — `transaction` and the database's `close`, which cancels the connector — the queue's tail and
-  the push awaited, what is dirty saved, the waiters rejected); `reSync()` pulls and pushes again. Under `/shared`
+  the listener of `transaction` off, the queue's tail and the push awaited, what is dirty saved, the waiters
+  rejected). The database's close cancels the connector AHEAD of its engine — the seam's `closing(fn)`, which
+  `close()` awaits before the links, the seal and the engine: a push that is with the backend ends and the
+  checkpoint is written while there is an engine to write to. Never the `close` event for that: it is told after the
+  engine closed, and an event is never waited for (the checkpoint was once saved into nothing). `reSync()` pulls and
+  pushes again. Under `/shared`
   the leader runs the connector (`leader` is the plan's; not here yet). On a mesh, one connector per backend: two
   nodes each pushing what the other pulled make a conflict of every write.
 - **A turn is the read AND the judgement.** `#exclusive` chains one turn after another: a pull's page (`#pullPage`:

@@ -1294,7 +1294,10 @@ describe('Connectors', () => {
       await waitUntil(() => live.stats().pulls === quiet.pulls + i + 1);
       await live.awaitInSync();
     }
-    assert.deepStrictEqual(live.stats(), { ...quiet, pulls: quiet.pulls + 3 });
+    // Three pulls more and nothing else counted — but when the backend last answered one.
+    const { lastPull } = live.stats();
+    assert.ok(lastPull >= quiet.lastPull);
+    assert.deepStrictEqual(live.stats(), { ...quiet, pulls: quiet.pulls + 3, lastPull });
     assert.strictEqual(told.length, 3);
     assert.strictEqual(events.length, 1);
     assert.strictEqual(malformed.length, 4, 'logged once by the connector started anew, not at every pull');
@@ -1633,6 +1636,80 @@ describe('Connectors', () => {
     }
   });
 
+  it('should be canceled by its database’s close ahead of the engine: the checkpoint written while there is an engine to write to', async (t2) => {
+    // An engine whose handle says what was asked of it after it was closed: a write there went to nothing.
+    const inner = syncom.memoryEngine();
+    const late = [];
+    const closing = {
+      ...inner,
+      open: async (path, options) => {
+        const handle = await inner.open(path, options);
+        let isClosed = false;
+        const put = (ns, key, text, more) => {
+          if (isClosed) late.push(`${ns}/${key}`);
+          return handle.kv.put(ns, key, text, more);
+        };
+        const close = () => {
+          isClosed = true;
+          return handle.close();
+        };
+        return { ...handle, kv: { ...handle.kv, put }, close };
+      },
+    };
+    const warned = [];
+    const logger = { debug() {}, info() {}, warn: (record) => warned.push(record.event), error() {} };
+    const backend = createFakeBackend();
+    const options = { engine: closing, path: 'closing', logger, defer: 0, schema };
+    const a = await syncom.createDatabase(options);
+    // A backend that holds a push until it is let go: the push is with it when the database closes.
+    const handlers = backend.handlers();
+    const reached = Promise.withResolvers();
+    const letGo = Promise.withResolvers();
+    const slow = async (rows) => {
+      reached.resolve();
+      await letGo.promise;
+      return handlers.push.handler(rows);
+    };
+    const held = { handlers: () => ({ ...handlers, push: { ...handlers.push, handler: slow } }) };
+    const first = connect(t2, a, held, { live: false });
+    await first.awaitInitialReplication();
+    const id = await a.insert({ $type: 'Task', title: 'kept' });
+    await reached.promise;
+    // The close waits for the connector: its push ends, its checkpoint is written, and only then the engine closes.
+    let isClosed = false;
+    const closed = a.close().then(() => (isClosed = true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.strictEqual(isClosed, false, 'the close waits for the push that is with the backend');
+    letGo.resolve();
+    await closed;
+    assert.strictEqual(first.canceled, true, 'canceled by the time the close answered');
+    assert.strictEqual(backend.read(id)?.title, 'kept', 'the push that was with the backend ended');
+    assert.deepStrictEqual(late, [], 'nothing written after the engine closed');
+    assert.ok(!warned.includes('connector.checkpoint.failed'), warned.join());
+    const { lastPush } = first.stats();
+    assert.ok(lastPush > 0 && lastPush <= Date.now(), 'the backend answered a push');
+    // A restart reads when the backend last answered, with the checkpoint — before the backend answers again.
+    const again = await syncom.createDatabase(options);
+    t2.after(() => again.close().catch(() => {}));
+    const waited = Promise.withResolvers();
+    const waitedPull = async (...args) => {
+      await waited.promise;
+      return handlers.pull.handler(...args);
+    };
+    const pull = { ...handlers.pull, handler: waitedPull };
+    const second = connect(t2, again, { handlers: () => ({ ...handlers, pull }) }, { live: false });
+    const started = second.start();
+    await waitUntil(() => second.stats().lastPush !== null);
+    assert.deepStrictEqual([second.stats().lastPush, second.stats().lastPull], [lastPush, first.stats().lastPull]);
+    assert.strictEqual(second.stats().pulls, 0, 'said before the backend was read');
+    // Nothing waits to be pushed: what the first connector pushed at the close is in the checkpoint.
+    assert.strictEqual(second.stats().pending, 0);
+    waited.resolve();
+    await started;
+    await second.awaitInitialReplication();
+    assert.ok(second.stats().lastPull >= first.stats().lastPull);
+  });
+
   it('should carry through a restart what the backend was assumed to hold: an offline edit lands through the compare-and-set, a backend that moved meanwhile is a conflict — the digests kept with the checkpoint', async (t2) => {
     const backend = createFakeBackend();
     const a = await open(t2, 'A');
@@ -1643,7 +1720,11 @@ describe('Connectors', () => {
     await first.awaitInSync();
     await first.cancel();
     const saved = JSON.parse(await store.get('main'));
-    assert.deepStrictEqual(Object.keys(saved).sort(), ['known', 'parked', 'pull', 'pushed', 'refused']);
+    const kept = ['known', 'parked', 'pull', 'pulledAt', 'pushed', 'pushedAt', 'refused'];
+    assert.deepStrictEqual(Object.keys(saved).sort(), kept);
+    // When the backend last answered a pull and a push, with the checkpoint: what a restart says before it asks.
+    assert.deepStrictEqual([saved.pulledAt, saved.pushedAt], [first.stats().lastPull, first.stats().lastPush]);
+    assert.ok(saved.pulledAt <= Date.now() && saved.pushedAt <= Date.now() && saved.pushedAt > 0);
     assert.deepStrictEqual(saved.refused, []);
     assert.deepStrictEqual(saved.parked, {});
     assert.match(saved.known[id], /^[A-Za-z0-9_-]{22}$/, 'the digest of what the backend holds, with the checkpoint');
