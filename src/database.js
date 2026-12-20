@@ -84,6 +84,7 @@ const {
   CREATE,
   LISTEN,
   COLLECTION_METHODS,
+  TOPIC,
 } = require('./symbols.js');
 const { missing, HOME } = require('./plugin.js');
 const { SyncomError, isQuotaError, ArgumentError, DataError } = require('./errors.js');
@@ -1937,6 +1938,15 @@ class Database extends Emitter {
       // Folded tombstones taken away with their rows (`cleanup({ drop: true })`): the catalog forgets the sids.
       forgetMany: (sids) => this.#run(() => this.#landing(() => this.#entries.dropMany(sids))),
       nodes: () => (this.#sync === null ? [] : this.#sync.listNodes()),
+      // The hubs' shared log (the sync plugin's SharedHub: `topic`, `cursor`, `turns()`), or null without one — what
+      // a pipeline of several writers follows, since no one instance's log holds every instance's ops.
+      topic: () => (this.#sync === null ? null : this.#sync[TOPIC]()),
+      // Records another instance may have moved, read again from the engine behind what was heard before — every
+      // record for `null` (several writers: what the topic names is in the records before this instance hears of it).
+      refresh: (sids) => {
+        this.#heard = this.#heard.then(() => (sids === null ? this.#catchUp() : this.#rereadHeard(sids)));
+        return this.#heard;
+      },
       // A record as a reader of data sees it: the lensed view, or a sealed record's data as the key here opens
       // it (a copy: registers alone, no meta to compose) — a query over sealed records is answered from the
       // record at the key holder, never from the catalog.

@@ -557,6 +557,110 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.deepStrictEqual(await reader.get(made), { by: 'b', touchedBy: 'a' });
   });
 
+  it("should hand a pipeline every instance's writes from the shared log, and read on from its position under the next leader", async (t) => {
+    const schema = { entities: { Task: {} } };
+    const { open } = cluster(t, { schema, lock: { poll: 20 } });
+    // One instance's log holds its slot's ops alone: a pipeline of several writers follows the log they share.
+    const bare = await open();
+    assert.throws(
+      () => createPipeline(bare, { name: 'audit', source: 'Task', handler: () => {}, leader: bare.maintenance }),
+      { name: 'DataError', code: 'ALX_ERR_MANY_WRITERS', details: { feature: 'pipeline' } },
+    );
+    await bare.close();
+    const log = createMemorySharedLog();
+    const dbs = [await open({ sync: { sharedLog: log } }), await open({ sync: { sharedLog: log } })];
+    const handled = [[], []];
+    const pipes = [];
+    for (let i = 0; i < dbs.length; i++) {
+      const handler = async (batch, tx) => {
+        // The record as the handler reads it: whole, whichever instance made it — this one may not have heard yet.
+        for (const sid of batch.sids) handled[i].push({ sid, by: (await tx.get(sid))?.by, batch });
+      };
+      pipes.push(createPipeline(dbs[i], { name: 'audit', source: 'Task', handler, leader: dbs[i].maintenance }));
+      t.after(() => pipes[i].stop());
+      await pipes[i].start();
+    }
+    await waitUntil(() => dbs[0].maintenance.isLeader() !== dbs[1].maintenance.isLeader());
+    const lead = dbs[0].maintenance.isLeader() ? 0 : 1;
+    const other = 1 - lead;
+    const made = new Map();
+    for (let i = 0; i < 10; i++) {
+      made.set(await dbs[lead].insert({ $type: 'Task', by: 'leader', i }), 'leader');
+      made.set(await dbs[other].insert({ $type: 'Task', by: 'other', i }), 'other');
+    }
+    const sidsOf = (list) => new Set(list.map((entry) => entry.sid));
+    await waitUntil(() => sidsOf(handled[lead]).size === 20, { timeout: 5000 });
+    for (const entry of handled[lead]) {
+      assert.strictEqual(entry.by, made.get(entry.sid), `${entry.sid} read whole`);
+      assert.deepStrictEqual(
+        [entry.batch.changes, entry.batch.replay, entry.batch.rebuilt],
+        [null, false, false],
+        'a turn of the topic names the records, and is no rebuild',
+      );
+    }
+    assert.strictEqual(handled[other].length, 0, 'one instance handles');
+    // The leader goes: the next reads on from the position the database keeps, and is handed what is new alone.
+    await pipes[lead].awaitIdle();
+    pipes[lead].stop();
+    await dbs[lead].close();
+    await waitUntil(() => dbs[other].maintenance.isLeader(), { timeout: 3000 });
+    const late = await dbs[other].insert({ $type: 'Task', by: 'other', i: 99 });
+    await waitUntil(() => handled[other].some((entry) => entry.sid === late), { timeout: 5000 });
+    assert.deepStrictEqual([...sidsOf(handled[other])], [late]);
+    assert.strictEqual(pipes[other].rebuilt, false);
+    assert.strictEqual(pipes[other].stopped, false);
+  });
+
+  it('should hand a pipeline every record once where the shared log no longer has its position', async (t) => {
+    const schema = { entities: { Task: {} } };
+    const { open } = cluster(t, { schema, lock: { poll: 20 } });
+    const log = createMemorySharedLog();
+    const batches = [];
+    const handler = (batch) =>
+      void batches.push({ sids: [...batch.sids], replay: batch.replay, rebuilt: batch.rebuilt });
+    const handledSids = () => new Set(batches.flatMap((batch) => batch.sids));
+    const follow = async (db) => {
+      const pipe = createPipeline(db, { name: 'audit', source: 'Task', handler, leader: db.maintenance });
+      t.after(() => pipe.stop());
+      await pipe.start();
+      await waitUntil(() => db.maintenance.isLeader());
+      return pipe;
+    };
+    const db = await open({ sync: { sharedLog: log } });
+    const pipe = await follow(db);
+    const first = [];
+    for (let i = 0; i < 3; i++) first.push(await db.insert({ $type: 'Task', i }));
+    await waitUntil(() => handledSids().size === 3, { timeout: 5000 });
+    assert.strictEqual(
+      batches.some((batch) => batch.rebuilt),
+      false,
+      'no record to rebuild from at the first start',
+    );
+    await pipe.awaitIdle();
+    assert.strictEqual(typeof pipe.checkpoint, 'string', 'a position of the topic');
+    pipe.stop();
+    // While nobody follows, more is written and the log is trimmed past the position: no entry it can read says
+    // what fell between.
+    const more = [];
+    for (let i = 3; i < 6; i++) more.push(await db.insert({ $type: 'Task', i }));
+    const { topic } = db.sync.shared();
+    await waitUntil(() => log.entries(topic).length >= 6, { timeout: 5000 });
+    await db.close();
+    log.trim(topic, 1);
+    batches.length = 0;
+    // The next instance has the position the database kept, and a log that no longer has it: every record, once.
+    const next = await open({ sync: { sharedLog: log } });
+    const again = await follow(next);
+    await waitUntil(() => handledSids().size === 6, { timeout: 5000 });
+    assert.deepStrictEqual([...handledSids()].sort(), [...first, ...more].sort());
+    assert.strictEqual(again.rebuilt, true);
+    const rebuild = batches.find((batch) => batch.rebuilt);
+    assert.deepStrictEqual([rebuild.replay, rebuild.sids.length], [true, 6]);
+    // And from there on it follows the topic again.
+    const late = await next.insert({ $type: 'Task', i: 6 });
+    await waitUntil(() => handledSids().has(late), { timeout: 5000 });
+  });
+
   it('should refuse what one writer alone may do', async (t) => {
     const { open, engine, path } = cluster(t);
     // A tag's copies are one writer's: a tag is refused (`/all` registers the versions plugin: history reads on).

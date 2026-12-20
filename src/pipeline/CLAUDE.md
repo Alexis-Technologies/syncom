@@ -8,7 +8,8 @@ A handler over every change of a collection, at least once, in order, with a che
 src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name, source, handler, leader }): the `transaction` events of the
                           source's records handed to the handler inside one transaction each, the turn's eventId kept in the
                           `pipeline` kv namespace, a reopen replayed from `log.since(checkpoint)` or rebuilt; a failure stops it
-                          before the turn — requires symbols.js, engine.js, errors.js, hooks.js only
+                          before the turn; with several writers the turns are the shared log's topic, read through the seam —
+                          requires symbols.js, engine.js, errors.js, hooks.js only
 ```
 
 ## Rules
@@ -36,3 +37,21 @@ src/pipeline/pipeline.js  @alexify/syncom/pipeline — createPipeline(db, { name
   between two bindings but the queue (each item carries its binding) and `bound` moves only to the newest. A batch
   of a binding let go of that fails is nobody's to tell (no `ALX_ERR_PIPELINE_FAILED`): the next leader hands the turn over —
   at least once, as after a crash. A started pipeline on a follower is not `stopped`: it waits for the lead.
+- **With several writers the turns are the shared log's, never an instance's own.** A slot's op log holds that
+  instance's ops alone and is another epoch at every leader (it handed the handler a part of the writes, and every
+  record again at each change of leader), so under `writers: 'many'` `createPipeline` asks for `leader`
+  (`db.maintenance`) AND a shared log (the seam's `topic()`: the sync plugin's SharedHub, null without
+  `sync.sharedLog` — ALX_ERR_MANY_WRITERS `pipeline`) and `follow` starts `readTopic` in place of the `transaction`
+  listener: `topic.turns(cursor, signal)` an entry a time (`{ id, node, sids }`), each through `take` — the sids
+  whose row is the source's or not there yet read again from the engine first (the seam's `refresh(sids)`, behind
+  what was heard: the appender landed them before it appended, this instance may not have heard; not for this
+  instance's own entries, `turn.node === binding.origin`), then the ones of the source pushed as
+  `{ sids, changes: null, replay: false }` with the entry's id as `eventId`. The checkpoint is `{ topic, at }`
+  (`positionOf`: one writer's `eventId`, or another topic's, is no position here), saved after a batch that handed
+  something over and every `PASS_EVERY` turns that handed nothing (`isSaved` on the queue's item, counted by turn,
+  never by batch: turns join one batch). No position, or one the topic no longer has (the hub's `gone`), is
+  `rebuildAt`: the position is the hub's `cursor` taken BEFORE `refresh(null)` reads every record again — an
+  instance appends after it landed, so nothing at or behind that position is missing from the reading — never a
+  position taken after it. The reader waits while a full batch waits behind the one handled (`await running`), and
+  never moves the checkpoint itself: only `handle` does, in the queue's order. A purge of a record this instance
+  never read is handed to nobody (no row says its collection).

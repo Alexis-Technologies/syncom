@@ -40,6 +40,9 @@ const LISTEN = Symbol.for('syncom.listen');
 // `withCollectionMethods`): `database[COLLECTION_METHODS]` is the table, `{ methods, writers }`. The registry's symbol,
 // so /shared — which requires nothing of the core — lays the same table on its SharedCollection.
 const COLLECTION_METHODS = Symbol.for('syncom.collectionMethods');
+// The hubs' shared log as the sync manager holds it (`manager[TOPIC]()`: its SharedHub, or null without
+// `sync.sharedLog`) — what the storage's seam hands a pipeline of several writers, whose turns are the topic's.
+const TOPIC = Symbol('syncom.topic');
 
 module.exports = {
   COMMIT,
@@ -54,4 +57,5 @@ module.exports = {
   CREATE,
   LISTEN,
   COLLECTION_METHODS,
+  TOPIC,
 };

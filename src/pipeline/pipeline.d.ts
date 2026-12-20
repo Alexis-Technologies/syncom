@@ -3,7 +3,10 @@
 
 import type { Database, RecordChange, Transaction } from '../../index.js';
 
-/** What a handler gets of one turn: the records of the source that changed, their changes (null on a replay), the turn's log position. */
+/**
+ * What a handler gets of one turn: the records of the source that changed, their changes (null on a replay, and
+ * always with several writers: the handler reads the records), the turn's position.
+ */
 export interface PipelineBatch {
   sids: string[];
   changes: RecordChange[] | null;
@@ -11,7 +14,11 @@ export interface PipelineBatch {
   replay: boolean;
   /** Every record of the source, handed over once: no checkpoint to resume from. */
   rebuilt: boolean;
-  eventId: string;
+  /**
+   * The turn's position: of this database's log — or, with several writers, of the shared log's topic (null on a
+   * rebuild taken before the topic had an entry).
+   */
+  eventId: string | null;
 }
 
 export interface PipelineOptions {
@@ -26,7 +33,10 @@ export interface PipelineOptions {
   /**
    * What `openShared()` answers, its `db` the database given: the pipeline runs on the instance that leads — started
    * from the checkpoint in the shared engine on the instance a failover makes the leader, let go on the one that
-   * loses the lead. Without it, on `db`.
+   * loses the lead. Without it, on `db`. With several writers (`writers: 'many'`) it is `db.maintenance`, and the
+   * turns are the entries of the shared log (`sync.sharedLog`; without one `ALX_ERR_MANY_WRITERS`,
+   * `details.feature: 'pipeline'`): every instance's writes in one order, the checkpoint a position of the topic
+   * the next leader reads on from.
    */
   leader?: LeaderHandle;
 }
@@ -41,7 +51,7 @@ export interface LeaderHandle {
 export interface Pipeline {
   readonly name: string;
   readonly source: string;
-  /** The log position handled last, or null. */
+  /** The position handled last — of the log, or with several writers of the shared log's topic — or null. */
   readonly checkpoint: string | null;
   readonly rebuilt: boolean;
   /** Whether the pipeline follows nothing now: not started, stopped, or a handler that threw (started under `leader` on an instance that follows, it waits for the lead: not stopped). */

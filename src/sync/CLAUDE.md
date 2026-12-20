@@ -166,7 +166,10 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   log's — the codes wrpc's brokers and `mongoSharedLog` answer; a log of another shape must answer them too.
   Under several writers (`writers: 'many'`, `#isMany`) every hub writes, and what another instance appended is in
   the records they share: the topic is SHADOWED as a read-only hub's is, never applied, no inbox is read, and
-  `vector()` answers this hub's relayed vector joined with the shadow.
+  `vector()` answers this hub's relayed vector joined with the shadow. A pipeline there follows the topic through
+  the hub (`manager[TOPIC]()` → the storage's seam `topic()`): `turns(after, signal)` is `#feed`, an entry as its id,
+  its appender and the sids its ops name (a null position reads from the oldest entry; one the log no longer has is
+  `gone`), and `cursor` what the consumer passed last.
 - **A rule never withholds an op; it scrubs it.** `beforeSend` on the dialer (`#outgoing`, a copy of the op) and
   `authorizeWrite` on the host (`refused` in src/apply.js, before `beforeApply`; the manager's rule —
   `sync.authorizeWrite` — is every unit's unless it names its own, and the writer's over the inbox) both end in

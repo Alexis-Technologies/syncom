@@ -24,12 +24,19 @@
 // what `openShared()` answers, duck-typed (`db`, `isLeader()`, `live()`) —
 // runs it on the leading instance alone: followed from the checkpoint in the
 // shared engine's kv on the instance a failover makes the leader, let go on
-// the one that loses the lead. Requires symbols.js, engine.js, errors.js and
+// the one that loses the lead. With several writers (`writers: 'many'`) no
+// instance's log holds every instance's ops, so the turns are the entries of
+// the SHARED LOG's topic (`sync.sharedLog`) — every instance's ops in the one
+// order the medium gave them — read by the holder of `db.maintenance` from a
+// checkpoint that is a position of the topic and the database's: the next
+// leader reads on from it, nothing handed over twice but what was in flight.
+// A batch there names the records and carries no changes (the handler reads
+// them, as on a replay). Requires symbols.js, engine.js, errors.js and
 // hooks.js only.
 
 const { SOURCE, DB, LISTEN } = require('../symbols.js');
 const { kvNamespace } = require('../engine.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { notify } = require('../hooks.js');
 
 const NAMESPACE = 'pipeline';
@@ -38,6 +45,25 @@ const MAX_ERRORS = 20;
 // How many records a replay or a rebuild hands over per batch, and past how many sids a waiting batch takes no more
 // turns.
 const PAGE = 500;
+// Several writers: a turn of the topic that names no record of the source moves the position alone, saved every
+// so many of them — a leader that takes over reads those few again, and hands nothing over for them.
+const PASS_EVERY = 64;
+// A read of the topic that failed waits this long before the next, doubling.
+const READ_BACKOFF = 500;
+const MAX_READ_BACKOFF = 30_000;
+
+// A pause of `ms`, cut short by `signal`.
+const pause = (ms, signal) =>
+  new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener('abort', done, { once: true });
+  });
 
 const isDatabase = (value) =>
   value !== null && typeof value === 'object' && typeof value.transact === 'function' && typeof value.on === 'function';
@@ -53,7 +79,30 @@ const isLeader = (value) =>
 // flight is then nobody's to tell: the next leader hands the turn over).
 const bind = (db) => {
   const seam = db[SOURCE];
-  return { db, seam, store: kvNamespace(db[DB].kv, NAMESPACE), otel: seam.otel, logger: db.logger, listener: null };
+  const store = kvNamespace(db[DB].kv, NAMESPACE);
+  const writers = db.stats?.().writers ?? null;
+  // Several writers: the shared log's topic the turns are read from, the reader's own abort, this instance's node.
+  const topic = writers?.mode === 'many' ? seam.topic() : null;
+  return {
+    db,
+    seam,
+    store,
+    otel: seam.otel,
+    logger: db.logger,
+    listener: null,
+    topic,
+    reading: null,
+    origin: writers?.origin,
+  };
+};
+
+// The checkpoint as it was saved: a log position of one writer's (`eventId`), or with several a position of the
+// topic it names (`at`, null for its oldest entry) — one of another topic, or of one writer's log, is none here.
+const positionOf = (binding, text) => {
+  const saved = JSON.parse(text);
+  if (binding.topic === null) return { at: saved.eventId ?? null, isPositioned: false };
+  const isPositioned = saved.topic === binding.topic.topic;
+  return { at: isPositioned ? (saved.at ?? null) : null, isPositioned };
 };
 
 /**
@@ -78,8 +127,17 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   }
   if (leader !== null && leader.db !== db) throw new ArgumentError('createPipeline(): db is leader.db, its instance');
   // Several writers run a pipeline on one instance: the holder of the maintenance lock.
-  if (leader === null && db.stats?.().writers?.mode === 'many') {
+  const isMany = db.stats?.().writers?.mode === 'many';
+  if (leader === null && isMany) {
     throw new ArgumentError("createPipeline(): writers: 'many' runs it on one instance — { leader: db.maintenance }");
+  }
+  // And reads its turns from the log the instances share: one instance's own log holds its slot's ops alone, so a
+  // pipeline over it handled a part of the writes, and began anew at every change of leader.
+  if (isMany && db[SOURCE].topic() === null) {
+    throw new DataError("createPipeline(): writers: 'many' follows the shared log — sync.sharedLog", {
+      code: 'ALX_ERR_MANY_WRITERS',
+      details: { feature: 'pipeline' },
+    });
   }
   // Without `leader` the database given, bound once; with it the leading instance, bound at every change of it.
   const own = leader === null ? bind(db) : null;
@@ -88,6 +146,10 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   let isStopped = true;
   let checkpoint = null;
   let isRebuilt = false;
+  // Several writers: the turns passed since the position was saved, and whether one is being read into a batch
+  // right now.
+  let passes = 0;
+  let isTaking = false;
   // The binding followed now, or null; the handle's live subscription.
   let bound = null;
   let unsubscribe = null;
@@ -100,12 +162,18 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
 
   // One batch handled: the handler inside a transaction, the checkpoint after it landed — not after a page of a
   // replay or a rebuild before the last: a position reached only once every page is.
-  const handle = async ({ batch, final, binding }) => {
-    await binding.db.transact((tx) => handler(batch, tx));
-    if (binding.otel.enabled) binding.otel.recordPipeline('handled', batch.ts ?? null);
+  const handle = async ({ batch, final, binding, isSaved }) => {
+    if (batch.sids.length > 0) {
+      await binding.db.transact((tx) => handler(batch, tx));
+      if (binding.otel.enabled) binding.otel.recordPipeline('handled', batch.ts ?? null);
+    }
     if (!final) return;
     checkpoint = batch.eventId;
-    await binding.store.put(name, JSON.stringify({ eventId: checkpoint }), { atomic: true });
+    // Turns of the topic that named no record of the source: the position moved, saved every PASS_EVERY of them.
+    if (!isSaved) return;
+    const { topic } = binding;
+    const saved = topic === null ? { eventId: checkpoint } : { topic: topic.topic, at: checkpoint };
+    await binding.store.put(name, JSON.stringify(saved), { atomic: true });
   };
 
   // Following one database stopped: its listener off, its batches queued left for the next start (the checkpoint
@@ -113,6 +181,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   const unfollow = (binding) => {
     if (binding.listener !== null) binding.db.off('transaction', binding.listener);
     binding.listener = null;
+    binding.reading?.abort();
     if (bound === binding) bound = null;
     let kept = 0;
     for (let i = 0; i < queue.length; i++) {
@@ -166,7 +235,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
   };
 
   // A batch queued; a live turn joins the live batch waiting ahead of it while that one holds under a page of sids.
-  const push = (binding, batch, final = true) => {
+  const push = (binding, batch, final = true, isSaved = true) => {
     const tail = queue.length > 0 ? queue[queue.length - 1] : null;
     const last = tail !== null && tail.binding === binding ? tail.batch : null;
     if (last !== null && !batch.replay && !last.replay && last.sids.length < PAGE) {
@@ -176,12 +245,14 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
         seen.add(batch.sids[i]);
         last.sids.push(batch.sids[i]);
       }
-      for (let i = 0; i < batch.changes.length; i++) last.changes.push(batch.changes[i]);
+      // A turn of the topic carries no changes: the records are the handler's to read.
+      if (batch.changes !== null) for (let i = 0; i < batch.changes.length; i++) last.changes.push(batch.changes[i]);
       last.eventId = batch.eventId;
       last.ts = batch.ts;
+      if (isSaved) tail.isSaved = true;
       return;
     }
-    queue.push({ batch, final, binding });
+    queue.push({ batch, final, binding, isSaved });
     if (running === null) running = drain();
   };
 
@@ -237,6 +308,92 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     else if (last !== checkpoint) checkpoint = last;
   };
 
+  // Several writers, no position of the topic to read from (none saved, or the topic no longer has it): every record
+  // of the source once, as the engine holds them — read again first, this instance's catalog trails what the others
+  // landed — from the position the hub had passed BEFORE that reading: an instance appends an entry after it landed
+  // its records, so an entry at or behind the position names nothing the reading lacks, and the ones after it are
+  // handed over as they come (some of them again: at least once).
+  const rebuildAt = async (binding) => {
+    const at = binding.topic.cursor;
+    await binding.seam.refresh(null);
+    isRebuilt = true;
+    const sids = binding.seam.sids(source);
+    binding.logger.info({ event: 'pipeline.rebuild', name, records: sids.length });
+    if (sids.length > 0) paged(binding, sids, true, at);
+    else push(binding, { sids: [], changes: null, replay: true, rebuilt: true, eventId: at });
+    return at;
+  };
+
+  // One entry of the topic: the records of the source it names, as the engine holds them NOW — the instance that
+  // appended it landed them first, and this one may not have heard of them yet. A record of another collection is
+  // left as it is (a record never changes its collection); one this instance knew as the source's is handed over
+  // even where the reading finds it gone (a purge takes the row).
+  const take = async (binding, turn) => {
+    const { seam } = binding;
+    const wanted = [];
+    const known = new Set();
+    for (let i = 0; i < turn.sids.length; i++) {
+      const type = seam.row(turn.sids[i])?.type ?? null;
+      if (type !== null && type !== source) continue;
+      wanted.push(turn.sids[i]);
+      if (type === source) known.add(turn.sids[i]);
+    }
+    const sids = [];
+    if (wanted.length > 0) {
+      if (turn.node !== binding.origin) await seam.refresh(wanted);
+      for (let i = 0; i < wanted.length; i++) {
+        if (known.has(wanted[i]) || seam.row(wanted[i])?.type === source) sids.push(wanted[i]);
+      }
+    }
+    if (binding.reading.signal.aborted) return;
+    const isSaved = sids.length > 0 || ++passes >= PASS_EVERY;
+    if (isSaved) passes = 0;
+    push(binding, { sids, changes: null, replay: false, rebuilt: false, eventId: turn.id }, true, isSaved);
+  };
+
+  // The topic read from the checkpoint on, a turn at a time; read again, backed off, where the read fails or ends.
+  // The reader waits while a full batch waits behind the one handled: the queue holds two, however fast the topic.
+  const readTopic = async (binding, isPositioned) => {
+    const { signal } = binding.reading;
+    let cursor = checkpoint;
+    let hasPosition = isPositioned;
+    let backoff = 0;
+    while (!signal.aborted) {
+      try {
+        if (!hasPosition) {
+          cursor = await rebuildAt(binding);
+          hasPosition = true;
+        }
+        for await (const turn of binding.topic.turns(cursor, signal)) {
+          if (signal.aborted) return;
+          backoff = 0;
+          cursor = turn.id;
+          isTaking = true;
+          try {
+            await take(binding, turn);
+          } finally {
+            isTaking = false;
+          }
+          if (queue.length > 1 && running !== null) await running;
+          else if (pipeline.idle()) settle();
+        }
+        // The read ended without an abort — the log closed, a tail that ends: read again from the cursor.
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (cause?.code === 'ALX_ERR_SHARED_LOG_FAILED' && cause.reason === 'gone') {
+          // Trimmed past the position, or another log: as where a log cannot resume — every record, once.
+          binding.logger.warn({ event: 'pipeline.position.lost', name, cursor, err: cause });
+          hasPosition = false;
+          continue;
+        }
+        if (backoff === 0) binding.logger.warn({ event: 'pipeline.read.failed', name, cursor, err: cause });
+      }
+      if (signal.aborted) return;
+      backoff = backoff === 0 ? READ_BACKOFF : Math.min(backoff * 2, MAX_READ_BACKOFF);
+      await pause(backoff * (0.75 + Math.random() / 2), signal);
+    }
+  };
+
   // Following one database: the checkpoint read, the turns since it replayed (or a rebuild), the live turns heard.
   const follow = async (binding) => {
     bound = binding;
@@ -244,14 +401,24 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     const text = await binding.store.get(name);
     // Stopped, failed or let go of meanwhile: nothing to follow.
     if (bound !== binding) return;
+    let isPositioned = false;
+    if (binding.topic !== null) checkpoint = null;
     if (text !== null) {
       try {
-        checkpoint = JSON.parse(text).eventId ?? null;
+        ({ at: checkpoint, isPositioned } = positionOf(binding, text));
       } catch (cause) {
         // Evidence, not a position: said so, and every record handed over again.
         checkpoint = null;
         binding.logger.warn({ event: 'pipeline.checkpoint.unreadable', name, err: cause });
       }
+    }
+    if (binding.topic !== null) {
+      binding.reading = new AbortController();
+      // The reader is the pipeline's own loop: what it cannot go on from stops the pipeline, as a handler does.
+      readTopic(binding, isPositioned).catch((cause) => {
+        if (!binding.gone && !binding.reading.signal.aborted) fail(binding, cause, checkpoint);
+      });
+      return;
     }
     binding.listener = (event) => {
       const batch = ofSource(binding, event.changes);
@@ -312,7 +479,7 @@ const createPipeline = (db, { name, source, handler, leader = null } = {}) => {
     },
     /** Whether nothing is queued or running. */
     idle() {
-      return queue.length === 0 && running === null;
+      return queue.length === 0 && running === null && !isTaking;
     },
     /** Resolves once nothing is queued or running. */
     awaitIdle() {

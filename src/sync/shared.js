@@ -215,6 +215,20 @@ const parseEntry = (text) => {
 
 // A failure of the shared log as the manager reports it: `reason` names the half.
 // The newest stamp among the ops of an entry, 0 for none.
+// The records the ops of an entry name, each once (`parsed` as `parseEntry` answers: none for a marker or no entry).
+const sidsOf = (parsed) => {
+  const sids = [];
+  if (parsed === null || parsed === undefined) return sids;
+  const seen = new Set();
+  for (let i = 0; i < parsed.ops.length; i++) {
+    const { sid } = parsed.ops[i];
+    if (typeof sid !== 'string' || seen.has(sid)) continue;
+    seen.add(sid);
+    sids.push(sid);
+  }
+  return sids;
+};
+
 const newestTs = (ops) => {
   let newest = 0;
   for (let i = 0; i < ops.length; i++) {
@@ -953,7 +967,9 @@ class SharedHub {
         continue;
       }
       let isCaught = false;
-      for await (const entry of this.#log.read(this.#topic, { after: cursor, signal })) {
+      // No cursor: the topic from its oldest entry (a pipeline that has no position yet).
+      const from = cursor === null ? { from: 'earliest', signal } : { after: cursor, signal };
+      for await (const entry of this.#log.read(this.#topic, from)) {
         if (signal?.aborted) return;
         cursor = entry.id;
         yield entry;
@@ -1002,6 +1018,37 @@ class SharedHub {
    */
   read(after, signal) {
     return { ready: Promise.resolve(), [Symbol.asyncIterator]: () => this.#feed(after, signal) };
+  }
+
+  /** The last entry of the topic this hub's consumer passed, or null: a position nothing landed later sits before. */
+  get cursor() {
+    return this.#cursor.topic;
+  }
+
+  /**
+   * The topic as a pipeline follows it under several writers: from the position `after` (as `turns` yielded it; null
+   * for the oldest entry) on, live, an entry a time as `{ id, node, sids }` — the appender's node id and the records
+   * its ops name, each once; none for a marker, a hole, an entry of no ops or a text that is no entry. A position
+   * that is not the log's rejects ALX_ERR_SHARED_LOG_FAILED `gone`; a read that ends ends the turns, read again from
+   * the last id.
+   */
+  async *turns(after, signal) {
+    const cursor = after === null ? null : this.#log.parseId(after);
+    const gone = (cause) => {
+      const message = `The shared log ${this.#topic} no longer has ${after}`;
+      return failed('gone', message, { topic: this.#topic, cursor: after, cause });
+    };
+    if (after !== null && (cursor === null || cursor === undefined)) throw gone(undefined);
+    try {
+      for await (const entry of this.#feed(cursor, signal)) {
+        const parsed = entry.value === null ? null : parseEntry(entry.value);
+        yield { id: entry.id, node: parsed?.node ?? null, sids: sidsOf(parsed) };
+      }
+    } catch (error) {
+      // Trimmed past, or another log's: the codes wrpc's brokers and `mongoSharedLog` answer.
+      if (error?.code === 410 || error?.code === 400) throw gone(error);
+      throw error;
+    }
   }
 
   /**

@@ -11,7 +11,8 @@ const pipeline: Pipeline = createPipeline(db, {
   handler: async ({ sids, changes, replay, eventId }, tx) => {
     expectType<string[]>(sids);
     expectType<boolean>(replay);
-    expectType<string>(eventId);
+    // A position of the log, or with several writers of the shared log's topic (null before its first entry).
+    expectType<string | null>(eventId);
     if (changes !== null) expectType<string>(changes[0].sid);
     await tx.set('total', { n: sids.length });
   },

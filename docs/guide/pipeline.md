@@ -95,9 +95,25 @@ resumes from the checkpoint the old leader wrote, which lives in the shared stor
 checkpointed before the change is not handed over again. A batch the old leader was in the middle of can come
 again in the new one, as it would after a crash.
 
+## Run it over several writers
+
+With [several instances writing one database](./storage-mongodb#write-from-several-instances) no instance's own log
+holds what the others wrote, so the pipeline reads its turns from the log the instances share. Open every instance
+with the same `sync.sharedLog`, start the pipeline in each of them, and pass `db.maintenance` as `leader`. The
+instance that holds the maintenance runs it; when that instance closes, the next one reads on from the position
+the database keeps, and is handed only what is new.
+
+A batch there names the records and carries no changes: `changes` is `null`, as on a replay, and the handler reads
+each record through `tx.get(sid)`. The records are read from the storage before the handler runs, so it sees a
+record another instance made even when this instance has not heard of it yet. If the shared log was trimmed past
+the pipeline's position, the pipeline hands every record of the source over once (`rebuilt` is `true`) and follows
+the log again from there. Without a shared log `createPipeline()` is refused with `ALX_ERR_MANY_WRITERS`.
+
 ## Limitations
 
 - Without `leader`, every instance that opens the database and starts the pipeline runs it.
+- With several writers a purge of a record the running instance never read is not handed over: nothing says which
+  collection it was of.
 - A batch is one transaction, so a handler that calls a slow service holds that transaction open meanwhile. Fetch
   first, then write.
 - The handler sees only the source collection. To derive from two collections, run two pipelines into the same

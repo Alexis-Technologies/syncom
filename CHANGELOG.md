@@ -2558,6 +2558,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A pipeline of several writers handles every instance's writes, and no longer begins anew at a change of
+  leader.** Under `db.maintenance` it followed the op log of the instance that led — its own slot's ops alone — so
+  the writes of every other instance were never handed to the handler, and each new leader, whose log is another
+  epoch, handed every record of the source over again: a handler with effects outside the database repeated them.
+  With `writers: 'many'` the turns are now the entries of the SHARED LOG's topic (`sync.sharedLog`): every
+  instance's writes in the one order the medium gave them, read by the holder of the maintenance from a checkpoint
+  that is a position of the topic and the database's (`{ topic, at }` in the `pipeline` kv namespace), so the next
+  leader reads on from it. A batch there is `{ sids, changes: null, … }` — the handler reads the records, which are
+  read again from the engine first (the instance that wrote them landed them before it appended the entry; this one
+  may not have heard). Without a shared log `createPipeline()` is `ALX_ERR_MANY_WRITERS`
+  (`details.feature: 'pipeline'`); a position the topic no longer has (trimmed past it: `pipeline.position.lost`) is
+  a rebuild, every record once; a read that fails is read again, backed off (`pipeline.read.failed`).
+  `PipelineBatch.eventId` is `string | null`. Budgets raised by measure: the main entry 100.2 (100.192 KB, 59 B of
+  it), `/pipeline` 5 (4.955 KB, 866 B), `/all` 245.4 (245.382 KB, 313 B), `/sync` 51.6 (51.597 KB, 224 B).
 - **An instance of several writers no longer hosts from its own log.** With `writers: 'many'` an instance's op log
   holds its own slot's ops alone, and `sync.unit()` without `sync.sharedLog` served a feed from it: a client of one
   instance never received a record another instance made, and received an update of such a record without its

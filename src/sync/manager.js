@@ -35,7 +35,7 @@ const { SharedHub, normalizeShared } = require('./shared.js');
 const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape.js');
 const { withholdOp } = require('../header.js');
-const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
+const { SIGNER, REWIND, DB, SOURCE, LISTEN, TOPIC } = require('../symbols.js');
 const { isDigest } = require('../blobs/door.js');
 
 // A page that fails this many times in a row leaves its peer `stuck`.
@@ -2048,6 +2048,11 @@ class SyncManager extends Emitter {
   /** The shared log as this hub stands to it — its cursors, the relay's watermark, the counts — or null without one. */
   shared() {
     return this.#shared === null ? null : this.#shared.stats();
+  }
+
+  // The hub itself, for the storage's seam (a pipeline of several writers follows the topic): never a public door.
+  [TOPIC]() {
+    return this.#shared;
   }
 
   /**

@@ -315,7 +315,9 @@ const ENTRIES = [
   // measure.
   // 100.15 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
   // and retryFor handed on by every write method (100.135 KB measured, 828 B of it). 100.15, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 100.15 },
+  // 100.2 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+  // refresh, the pipeline's reader (100.192 KB measured, 59 B of it). 100.2, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 100.2 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -994,7 +996,9 @@ const ENTRIES = [
   // retryFor handed on by every write method (244.990 KB measured, 960 B of it). 245, raised by measure.
   // 245.1 with sync.unit() refused under several writers without a shared log (245.076 KB measured, 88 B of it).
   // 245.1, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 245.1 },
+  // 245.4 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+  // refresh, the pipeline's reader (245.382 KB measured, 313 B of it). 245.4, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 245.4 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1422,7 +1426,9 @@ const ENTRIES = [
   // by measure.
   // 51.4 with sync.unit() refused under several writers without a shared log (51.378 KB measured, 97 B of it). 51.4,
   // raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.4 },
+  // 51.6 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+  // refresh, the pipeline's reader (51.597 KB measured, 224 B of it). 51.6, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.6 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1962,7 +1968,9 @@ const ENTRIES = [
     // by measure.
     // 4.15 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (4.109 KB
     // measured, 31 B of it). 4.15, raised by measure.
-    budget: 4.15,
+    // 5 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
+    // refresh, the pipeline's reader (4.955 KB measured, 866 B of it). 5, raised by measure.
+    budget: 5,
   },
   // Tombstone cleanup: a tombstone's file folded into its catalog row (collections plan, C4.5–C4.6).
   // 3.0 with a sweep spanned and counted through the writer (review №6, E7; 2026-11-02). 3.25, raised by name.
