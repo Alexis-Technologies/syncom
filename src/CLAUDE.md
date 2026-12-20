@@ -555,7 +555,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   stays by `path`. `#checkDuplicate` (src/registry.js) meets a second writer of this process before its engine opens:
   refused under `'fail'`, waited for under `'wait'`, closed under `closeDuplicates`.
 - **`_id` is the medium's, local and read-only.** Engines answer it on a read and `write()`'s `{ assigned }`
-  (src/engine.js); `EntryStore.localIdOf` (entry, cache, catalog row) feeds a write row and the row; the cursor lays it
+  (src/engine.js); `EntryStore.localIdOf` (entry, cache, catalog row) feeds a write row and the row, and a record `load` read and found absent is said `fresh` on its row (`#absent`, one writer's: the engine looks for no `_id` to keep); the cursor lays it
   after `sid`, the catalog answers `{ _id }`/`$in` by `sidOf`. It is no FIELD, by one rule (`isField`, src/paths.js: a path that is not `_id` nor under it): locally `localIdRule` (src/commit.js) drops it from a whole record and a tombstone and refuses every other op that names it — a set's fields, an unset's names, the `key` of any kind's op — as `fieldName` (src/args.js) does at the method's door; from a peer src/ops.js admits a field by `isField` alone (a write lands without it, a kind's op on it is malformed, `normalizeMeta` drops it from every map, so a joined record's data never carries it);
   `get()` leaves it out (connectors and attachments read it).
 - **The engine is injected.** `createDatabase({ engine })` is the medium of every byte (src/engine.js: stores `kv`, `records`,

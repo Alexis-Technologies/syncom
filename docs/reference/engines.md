@@ -168,7 +168,7 @@ a dump or a snapshot, so another node holds the same sid under another `_id`. On
 | --- | --- |
 | `filesEngine(fsi)` | A positive integer, a counter of the database: the last member of the record's file (`,"_id":7}`), the counter `^ids.json` in the root |
 | `memoryEngine()` | A positive integer, a counter of the database from 1, kept with the record |
-| `idbEngine()` | A positive integer, a counter of the database in `meta` (`ids`), moved in the write set's transaction, kept on the record's row |
+| `idbEngine()` | A positive integer, a counter of the database in `meta` (`ids`), moved in the write set's transaction — a block of 256 at a time by a handle without a slot, which hands them out from memory — kept on the record's row |
 | `sqliteEngine()` | The row's rowid (`AUTOINCREMENT`) |
 | `mongoEngine()` | The document's ObjectId, as its 24 hex digits |
 
@@ -532,7 +532,7 @@ Ten object stores made at once in the one upgrade a new database gets, at versio
 beside it; a text that is no record kept as `{ text }`, read as `ALX_ERR_INTEGRITY`), `pieces` `[p, sid, name]`,
 `copies` `[p, tag, sid]`, `log` `[p, s, seq]` (the entry of a slot's log and its group's first seq), `meta` `[p, key]`
 (the log's index and segments, the catalog's
-rows, `ids` the last `_id` handed out, read and moved in the transaction of the set that makes a record), `blobs`
+rows, `ids` how far the `_id`s were counted, read and moved in the transaction of a set that makes a record — a block of 256 ahead by a handle without a slot, so its next records cost no read and no write of it; a block's rest is skipped, never handed out twice), `blobs`
 `[p, digest]` (a blob's head: the id of its parts, its size, how many parts), `blobParts` `[p, id, n]` (its
 bytes, a mebibyte a row), `uniques` `[p, entity, key, value]` (a [reservation](#uniques): its sid) and `catalog`
 `[p, sid]` (a record's catalog row as [several writers](#many-writers) land it with the record; one writer's catalog

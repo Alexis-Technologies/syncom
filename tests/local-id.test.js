@@ -11,6 +11,11 @@ const { memoryEngine } = require('../src/memory/engine.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { createMesh, settle } = require('./utils/mesh.js');
+const { IDBFactory, IDBKeyRange } = require('fake-indexeddb');
+const { idbEngine } = require('../src/idb/idb.js');
+const { filesEngine } = require('../src/files/files.js');
+const { checkWriteSet } = require('../src/write-set.js');
+const { isRecordSid } = require('../src/shape.js');
 
 const schema = { entities: { Task: { index: ['n', '_id'] } } };
 const engines = {
@@ -165,5 +170,129 @@ describe('the storage-local _id of a record', () => {
     const other = await db.insert({ $type: 'Task', '_id/x': 1, n: 3 });
     assert.deepStrictEqual(await db.get(other), { $type: 'Task', n: 3 });
     await db.close();
+  });
+  it('should read an absent record once to make it: the core says the row is fresh, and the engine looks for no _id to keep', async () => {
+    const fsi = memory();
+    const reads = [];
+    const counting = {
+      ...fsi,
+      read: (dir, name) => {
+        if (dir.endsWith('data')) reads.push(name);
+        return fsi.read(dir, name);
+      },
+    };
+    const db = await syncom.createDatabase({ path: 'p', fsi: counting, logger: false, defer: 0, schema });
+    const sid = await db.insert({ $type: 'Task', n: 1 });
+    // The core's own look for the record; the engine's second read of the same absent file is gone.
+    assert.deepStrictEqual(reads, [`${sid}.json`], 'one read of the record that is not there');
+    const first = db.localIdOf(sid);
+    assert.strictEqual(typeof first, 'number');
+    // A record that is there keeps its _id: the row names it, and nothing is read for it.
+    reads.length = 0;
+    await db.update(sid, { n: 2 });
+    assert.deepStrictEqual(reads, []);
+    assert.strictEqual(db.localIdOf(sid), first);
+    // A sid given by name, absent: read once too; made again after a purge, a new _id — never one handed out before.
+    await db.set('named', { $type: 'Task', n: 3 });
+    assert.deepStrictEqual(reads, ['named.json']);
+    const named = db.localIdOf('named');
+    assert.ok(named > first);
+    await db.close();
+    // A reopen with a cold cache: the record is read where it is written, and its file's _id is the one kept.
+    const again = await syncom.createDatabase({ path: 'p', fsi: counting, logger: false, defer: 0, schema });
+    reads.length = 0;
+    await again.update('named', { n: 4 });
+    assert.strictEqual(again.localIdOf('named'), named);
+    const made = await again.insert({ $type: 'Task', n: 5 });
+    assert.ok(again.localIdOf(made) > named, 'counted on past the ids handed out before');
+    await again.close();
+  });
+
+  it('should take a fresh row at its word in the engines that would read for it, and hold the member to the contract', async () => {
+    // The files engine: no read of the record's file for a fresh row; a row that says nothing is read, and keeps its _id.
+    const fsi = memory();
+    let reads = 0;
+    const files = filesEngine({
+      ...fsi,
+      read: (dir, name) => {
+        if (dir.endsWith('data')) reads++;
+        return fsi.read(dir, name);
+      },
+    });
+    const stored = (n) => ({ data: { n }, meta: { clock: {} }, encrypted: false, timestamp: 1, block: null });
+    const db = await files.open('p');
+    const made = await db.write({
+      records: [
+        { sid: 'a', stored: stored(1), fresh: true },
+        { sid: 'b', stored: stored(2) },
+      ],
+    });
+    assert.strictEqual(reads, 1, 'the row that said nothing was read for');
+    assert.deepStrictEqual(
+      [...made.assigned],
+      [
+        ['a', 1],
+        ['b', 2],
+      ],
+      'counted in the rows’ own order',
+    );
+    const again = await db.write({ records: [{ sid: 'b', stored: stored(3) }] });
+    assert.deepStrictEqual([[...again.assigned], (await db.records.get('b'))._id], [[], 2], 'kept from its file');
+    await db.close();
+    // The contract: `fresh` is true or absent, and of a row that names no _id.
+    const row = (more) => ({ records: [{ sid: 'a', stored: stored(1), ...more }] });
+    assert.doesNotThrow(() => checkWriteSet(row({ fresh: true }), isRecordSid, 'write()'));
+    for (const more of [{ fresh: false }, { fresh: 'yes' }, { fresh: 1 }, { fresh: true, _id: 7 }]) {
+      assert.throws(
+        () => checkWriteSet(row(more), isRecordSid, 'write()'),
+        { name: 'ArgumentError', message: /fresh is true/ },
+        JSON.stringify(more),
+      );
+    }
+  });
+
+  it('should count IndexedDB’s new records from a block each handle reserves: no two handles one _id, an aborted set reserves nothing', async () => {
+    const indexedDB = new IDBFactory();
+    const engine = idbEngine({ name: 'blocks', indexedDB, IDBKeyRange });
+    const stored = (n) => ({ data: { n }, meta: { clock: {} }, encrypted: false, timestamp: 1, block: null });
+    const fresh = (sid) => ({ sid, stored: stored(1), fresh: true });
+    const a = await engine.open('p');
+    const b = await engine.open('p');
+    const ids = new Set();
+    const take = async (handle, sids) => {
+      const { assigned } = await handle.write({ records: sids.map(fresh) });
+      assert.strictEqual(assigned.size, sids.length);
+      for (const id of assigned.values()) {
+        assert.ok(!ids.has(id), `_id ${id} handed out twice`);
+        ids.add(id);
+      }
+      return [...assigned.values()];
+    };
+    // Two tabs writing by turns: each counts in a block of its own.
+    const first = await take(a, ['a1', 'a2']);
+    const other = await take(b, ['b1']);
+    assert.deepStrictEqual(first, [1, 2]);
+    assert.ok(other[0] > 2 + 256 - 1, `the second handle counts past the first one's block: ${other[0]}`);
+    assert.deepStrictEqual(await take(a, ['a3']), [3], 'from its block, without asking the counter');
+    // 300 at once outgrow what is left of a block: counted from the counter, a block reserved past them.
+    const many = [];
+    for (let i = 0; i < 300; i++) many.push(`m${i}`);
+    const bulk = await take(a, many);
+    assert.strictEqual(bulk[299] - bulk[0], 299, 'consecutive');
+    // A set that is aborted (a value no structured clone takes) takes no _id for good and reserves no block.
+    const c = await engine.open('p');
+    const odd = { sid: 'odd', stored: { ...stored(1), data: { fn: () => {} } }, fresh: true };
+    await assert.rejects(() => c.write({ records: [odd] }));
+    const after = await take(c, ['c1']);
+    assert.strictEqual(await c.records.get('odd'), null);
+    assert.ok(after[0] > bulk[299]);
+    // A row that says nothing is read for, and keeps the _id its record has.
+    const kept = await a.write({ records: [{ sid: 'a1', stored: stored(9) }] });
+    assert.deepStrictEqual([[...kept.assigned], (await a.records.get('a1'))._id], [[], 1]);
+    // A new handle counts on past every block reserved before it.
+    const later = await engine.open('p');
+    const last = await take(later, ['z']);
+    assert.ok(last[0] > Math.max(...[...ids].filter((id) => id !== last[0])));
+    for (const handle of [a, b, c, later]) await handle.close();
   });
 });

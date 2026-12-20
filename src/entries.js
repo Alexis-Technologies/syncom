@@ -48,6 +48,8 @@ const typeOfGone = (entry) => (typeof entry.data?.$type === 'string' ? entry.dat
 
 // How many of the oldest cached entries one write looks at for one to evict.
 const EVICT_SCAN = 64;
+// How many sids read and found absent are remembered for the engine's sake (`fresh`).
+const ABSENT_MAX = 4096;
 
 // A catalog view with the record's storage `_id` (src/engine.js).
 const withLocalId = (view, localId) => {
@@ -116,6 +118,8 @@ class EntryStore {
   // The folded tombstones: the sids whose entry lives in the `tombstones` kv namespace (derived: listed at open).
   #tombstones;
   #folded = new Set();
+  // The sids read cold and found absent, until their record is staged: what `fresh` is said of.
+  #absent = new Set();
 
   // `pinned(sid)` says whether the application holds a live Record of `sid`
   // (its entry stays cached); `verify(sid, data, block)` checks a cold read
@@ -274,6 +278,13 @@ class EntryStore {
     return entry?._id ?? this.#cache.get(sid)?._id ?? this.#catalog.row(sid)?._id;
   }
 
+  // A sid the medium was read for and held no record of: kept until its record is staged, a bounded few (a read of
+  // a record that is never made leaves its note; past the bound every note goes, and those rows cost their read).
+  #noteAbsent(sid) {
+    if (this.#absent.size >= ABSENT_MAX) this.#absent.clear();
+    this.#absent.add(sid);
+  }
+
   /** The record's file as it is — its text — or null when there is none. */
   async file(sid) {
     const text = await this.#db.records.raw(sid);
@@ -388,6 +399,9 @@ class EntryStore {
         return cached;
       }
       stored = await this.#db.records.get(sid);
+      // Read, and none there: said to the engine where the record is made (`fresh`), so it looks for no `_id` of a
+      // row it would overwrite — an insert once read its absent record twice, here and there.
+      if (stored === null) this.#noteAbsent(sid);
     }
     if (stored === null) return this.#fromTombstone(sid);
     const entry = await this.#fromStored(sid, stored);
@@ -897,6 +911,8 @@ class EntryStore {
       const row = { sid, stored };
       const known = this.localIdOf(sid, entry);
       if (known !== undefined) row._id = known;
+      // The note is this set's alone: whatever comes of it, the next row of the sid says nothing.
+      else if (this.#absent.delete(sid) && !this.#isConcurrent) row.fresh = true;
       // Several writers: the rev the write was made against (0, none in the storage) — another instance's write
       // since fails the set (src/engine.js, ALX_ERR_WRITE_CONFLICT).
       if (this.#isConcurrent) row.rev = entry.rev ?? 0;
@@ -1029,6 +1045,8 @@ class EntryStore {
     const keeping = await this.#changing(sid);
     const stored = { data: record, meta: null, encrypted: true, timestamp: Date.now(), block: blockHash };
     const known = this.localIdOf(sid);
+    // Written past stageMany: whatever was noted of the sid's absence holds no more.
+    this.#absent.delete(sid);
     const batch = { records: [known === undefined ? { sid, stored } : { sid, stored, _id: known }] };
     const unfolding = this.#folded.has(sid) ? [[TOMBSTONES, sid]] : [];
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);

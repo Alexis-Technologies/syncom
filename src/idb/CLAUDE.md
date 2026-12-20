@@ -34,13 +34,19 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   object; `raw(sid)` stringifies on demand; a text that is no record is kept as `{ text }` and reads as `ALX_ERR_INTEGRITY`.
   The log's entries are clones too (a scrub puts the stripped entries again — `scrub`), and the catalog's rows are one
   meta value. `fake-indexeddb` runs it all under Node (`tests/engine.idb.test.js`, `tests/sync.engine.idb-engine.test.js`).
-- **A record's `_id` is counted in the set's own transaction.** The last `_id` handed out is `meta` `[p, 'ids']`,
+- **A record's `_id` is counted in the set's own transaction, or from a block reserved in one.** The counter is `meta` `[p, 'ids']`,
   read and moved inside the readwrite transaction of the write set that makes a record (`readSet`), so another tab that
-  writes next counts on from it and a set that aborts takes nothing of it; the `_id` rides on the record's row (`id`,
+  writes next counts on from it and a set that aborts takes nothing of it. A handle WITHOUT a slot reserves a BLOCK
+  there (`IDS_BLOCK`, 256 past what the set took: `takeIds`, `landRecords`) and hands the `_id`s of the rows the core
+  says are new (`fresh`, src/engine.js) out of it with no read of the counter, of the row, and no write of the
+  counter: an insert of one writer was a read of each and a write a record. The block is taken at the planning (two
+  sets of one turn never share an `_id`), is the handle's only once its set is in the medium (an aborted set
+  reserved nothing), and its rest is skipped where the handle goes — never handed out twice, two tabs' counts
+  never meet. The `_id` rides on the record's row (`id`,
   beside `stored` — the object handed in is never touched, and its own `_id` and `rev`, one read back, are not kept;
   a read lays the row's on the clone it answers). A row that names its `_id` (the one the core read) is taken at its
   word and costs no read in a handle without a slot: a set whose every row names one, none based on a rev and
-  nothing claimed, queues its requests at once, as before. A row that names none is looked up in the same transaction (the row it would
+  nothing claimed, queues its requests at once, as before — and so does a set of fresh rows the block covers. A row that names none and says nothing is looked up in the same transaction (the row it would
   overwrite keeps its `_id`), and the set's requests wait for that read — one round, all of them together.
 - **A blob is a head row and its bytes rows of `blobParts`.** `blobs` is `chunkedBlobs` (src/blobs/chunked.js) over
   the two stores: `blobs` `[p, digest]` → `{ id, size, count }`, `blobParts` `[p, id, n]` → a Uint8Array of

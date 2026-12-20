@@ -104,6 +104,9 @@ const parsed = (text) => {
 const IDS = 'ids';
 // What a set that read nothing knows: no row it overwrites, no holder, the counter untouched.
 const UNREAD = Object.freeze({ last: 0, olds: Object.freeze([]), holders: Object.freeze([]) });
+// How many `_id`s a handle without a slot reserves in the counter at once: the records it makes after cost no read
+// and no write of it — a block's rest is skipped where the handle closes, never handed out twice.
+const IDS_BLOCK = 256;
 // A slot's name: a record sid's class (src/shape.js `isRecordSid`), said again here — shape.js would ship whole with
 // the subpath for one expression.
 const SLOT = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
@@ -147,6 +150,8 @@ const planOf = (batch, isCounting) => {
   const wanted = [];
   let isCounterRead = false;
   let isBased = false;
+  // The rows the core says are new (`fresh`: it read the store and found none): no row to read for the `_id` of.
+  let fresh = 0;
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const rev = row.rev;
@@ -155,8 +160,10 @@ const planOf = (batch, isCounting) => {
       isBased = true;
     }
     const hasId = isCountedId(row._id);
-    if (!hasId) isCounterRead = true;
-    if (isCounting || rev !== undefined || !hasId) wanted.push(i);
+    const isNew = !hasId && row.fresh === true && !isCounting && rev === undefined;
+    if (isNew) fresh++;
+    else if (!hasId) isCounterRead = true;
+    if (isCounting || rev !== undefined || (!hasId && !isNew)) wanted.push(i);
   }
   // The removals at a rev (`[sid, rev]`): the record removed only at the rev it was judged at.
   const judged = [];
@@ -182,7 +189,11 @@ const planOf = (batch, isCounting) => {
   for (let i = 0; i < carried.length; i++) {
     if (carried[i][2] !== undefined) laid.push(carried[i]);
   }
-  return { rows, wanted, isCounterRead, isBased, judged, released, laid, claims: batch.uniques?.claim ?? [] };
+  const claims = batch.uniques?.claim ?? [];
+  // `from`: the first `_id` of the handle's block the new rows take; `isReserving`, `reserved`: a block taken in
+  // this set's transaction (`takeIds`, `landRecords`).
+  const counting = { fresh, from: null, isReserving: false, reserved: null };
+  return { rows, wanted, isCounterRead, isBased, judged, released, laid, claims, ...counting };
 };
 
 // What a set that read nothing may free of the reservations it names a holder for: nothing.
@@ -364,6 +375,8 @@ const idbEngine = ({
     const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
     // A slot's handle counts every write of a record (the others compare against it): it reads every row it puts.
     const isCounting = slot !== null;
+    // The `_id`s this handle may hand out without asking the counter: what is left of the block it reserved there.
+    let block = { next: 1, end: 0 };
     // What this handle tells the others carries its token, so its own subscription leaves it out.
     const writer = mint();
     const heldBy = async (stores, tx, fn) => {
@@ -852,6 +865,7 @@ const idbEngine = ({
     const landRecords = (stores, plan, read, answer, sids) => {
       const rows = plan.rows;
       let last = read.last;
+      let given = plan.from;
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
         const sid = row.sid;
@@ -859,7 +873,8 @@ const idbEngine = ({
         let id = isCountedId(row._id) ? row._id : null;
         if (id === null && isCountedId(old?.id)) id = old.id;
         if (id === null) {
-          id = ++last;
+          // From the handle's block where the set took its `_id`s there, from the counter it read otherwise.
+          id = given === null ? ++last : given++;
           answer.assigned.set(sid, id);
         }
         const made = row.pieces?.put;
@@ -878,7 +893,12 @@ const idbEngine = ({
         }
         sids.push(sid);
       }
-      if (last !== read.last) stores.meta.put({ p: path, key: IDS, value: last });
+      if (last === read.last && !plan.isReserving) return;
+      // The counter moved past what the set took — and, where the handle's block ran out, a block further: its own
+      // once the set is in the medium (`write`).
+      const to = plan.isReserving ? last + IDS_BLOCK : last;
+      stores.meta.put({ p: path, key: IDS, value: to });
+      if (plan.isReserving) plan.reserved = { next: last + 1, end: to };
     };
 
     // One write set's requests in its readwrite transaction (`stores` the ones it touches): what it is based on read
@@ -887,6 +907,7 @@ const idbEngine = ({
     // none is based on a rev, nothing is claimed, no slot counts) every request is queued at once, before any await.
     const landSet = (stores, plan, batch, answer) => {
       const isUnread =
+        !plan.isCounterRead &&
         plan.wanted.length === 0 &&
         plan.claims.length === 0 &&
         plan.judged.length === 0 &&
@@ -940,12 +961,29 @@ const idbEngine = ({
     // sid → the `_id` of every record it made new, and sid → the rev each record it wrote holds now where a row was
     // based on one (empty otherwise). A row based on a rev, a claim: a set that finds one moved writes nothing and
     // rejects ALX_ERR_WRITE_CONFLICT.
+    // The `_id`s the new rows of a set take: from this handle's block where it holds enough of them — taken at
+    // once, so two sets planned in one turn never share one — else from the counter, read in the set's transaction,
+    // with a block reserved past them.
+    const takeIds = (plan) => {
+      if (plan.fresh === 0) return;
+      const left = block.end - block.next + 1;
+      if (!plan.isCounterRead && left >= plan.fresh) {
+        plan.from = block.next;
+        block.next += plan.fresh;
+        return;
+      }
+      plan.isCounterRead = true;
+      plan.isReserving = left < plan.fresh;
+    };
     const write = async (batch) => {
       const plan = planOf(batch, isCounting);
+      takeIds(plan);
       const answer = { assigned: new Map(), revs: new Map() };
       const names = storesOf(batch);
       if (names.length === 0) return answer;
       const sids = await writing(names, (stores) => landSet(stores, plan, batch, answer));
+      // A block reserved by a set that is in the medium is the handle's; one whose set was aborted reserved nothing.
+      if (plan.reserved !== null) block = plan.reserved;
       if (sids.length > 0) post({ p: path, records: sids, token: writer });
       return answer;
     };

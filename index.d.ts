@@ -133,6 +133,11 @@ export interface EngineWriteRecord {
   sid: string;
   /** The record's `_id` as the core knows it: what an engine that does not keep it at hand keeps it by. */
   _id?: LocalId;
+  /**
+   * The core read the medium for the sid and found no record (one writer's word, of a row that names no `_id`): an
+   * engine need not look for the `_id` of a row it would overwrite, and gives the record a new one.
+   */
+  fresh?: true;
   /** The rev the row was based on, where `capabilities.concurrent` (0: the record must not exist). */
   rev?: number;
   stored?: StoredRecord;

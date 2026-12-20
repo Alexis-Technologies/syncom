@@ -69,7 +69,11 @@
 // database). A record row of a write set MAY carry the `_id` the core read; the
 // engine keeps a record's `_id` across writes from its own store where it has it
 // at hand, else from the row — and a stored object's own `_id`, if it has one,
-// is never the medium's. What a local id is, is src/local-id.js (`isLocalId`).
+// is never the medium's. A row that names none MAY say `fresh: true`: the core
+// read the medium for the sid, found no record, and nothing wrote it since (one
+// writer's word: never said beside others) — an engine that would look for the
+// `_id` of the row it overwrites need not, and gives the record a new one. What
+// a local id is, is src/local-id.js (`isLocalId`).
 //
 // The files engine (src/files/files.js) is the one every fsi becomes; a
 // native engine (memory, IndexedDB, SQLite, MongoDB) keeps rows, indexes and

@@ -35,7 +35,7 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   engine carry none); a text row that parses to a record is stringified again (as the other engines read one back:
   the text the `_id` is laid in is always JSON.stringify's), one that is no record is kept as it is and gets none, a
   file written by hand without one reads without one and gets one at its next write. A row that names its `_id` (the one the core read) is taken at its word, with no
-  read; one that names none costs a read of the file it rewrites. The counter is `^ids.json` in the root, `{ "to": n }`:
+  read; one that names none costs a read of the file it rewrites — unless it says `fresh` (src/engine.js: the core read the file and found none), which is taken at its word too: an insert read its absent file twice. The counter is `^ids.json` in the root, `{ "to": n }`:
   `^` then a letter is no spelling `fileName` lays down, so no key is it, `kv.list('')` never lists it (a copy, a
   drop's look for strays, a branch's look for files see nothing of it) and `remove(path)` sweeps it with the root.
   It is written FIRST in a set that makes a record past the instance's block, `IDS_BLOCK` (256) past what the set

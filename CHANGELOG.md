@@ -1877,6 +1877,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **An insert of one writer reads its absent record once again.** A record's `_id` cost an insert a second read of
+  the record that is not there: the core reads the medium for the sid and finds none, and the files engine and
+  IndexedDB then read it again to learn the `_id` of the row they would overwrite — IndexedDB reading and writing
+  its counter beside. A write set's row says `fresh: true` now where the core read and found no record (one
+  writer's word, in the contract and `checkWriteSet`), and an engine takes it at that: the files engine reads
+  nothing more (2.00 reads an insert → 1.00, as before `_id`), and an IndexedDB handle without a slot hands the
+  `_id`s out of a block of 256 it reserved in the counter — no read of the counter or the row and no write of the
+  counter an insert; two tabs count in blocks of their own, an aborted set reserves nothing, a block's rest is
+  skipped and never handed out twice. Measured (best of 5, this machine's disk): IndexedDB (the fake) 4 499 → 5 638
+  inserts a second, 5 662 before `_id`; files with the deferred window 8 941 → 9 500 (9 903 before `_id`), at
+  `defer: 0` within the noise. Budgets raised by measure: the main entry 103.4 (103.364 KB, 108 B of it), `/idb` 10.5
+  (10.456 KB, 204 B), `/all` 249.05 (249.021 KB, 144 B), `/engines` 17.2 (17.163 KB, 35 B).
 - **An instance that waits costs its medium little.** An instance of several writers that did not lead the
   maintenance asked for `@maintenance` ten times a second for as long as another led, and one that waited for a slot
   as often; over MongoDB an ask was two round trips, and a scan for a slot tried every held one on the way (slot K:

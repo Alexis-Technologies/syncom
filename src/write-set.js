@@ -136,6 +136,10 @@ const checkWriteSet = (batch, isSid, label) => {
       if (isTextRow && typeof row.text !== 'string') fail(`record ${row.sid}: text is a text`);
       // The `_id` the core read, where it knows one: a positive integer or an ObjectId's 24 hex digits.
       if (row._id !== undefined && !isLocalId(row._id)) fail(`record ${row.sid}: _id is a local id`);
+      // A record the core read and found none of: no `_id` to keep, so none is named beside it.
+      if (row.fresh !== undefined && (row.fresh !== true || row._id !== undefined)) {
+        fail(`record ${row.sid}: fresh is true, of a row that names no _id`);
+      }
       // The rev the row was based on, where its writer compares (0: the record must not exist).
       if (row.rev !== undefined && !(Number.isSafeInteger(row.rev) && row.rev >= 0)) {
         fail(`record ${row.sid}: rev is a count, 0 or more`);

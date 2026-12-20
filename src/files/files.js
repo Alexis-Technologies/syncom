@@ -515,21 +515,24 @@ const openDb = (fsi, path, capabilities, logger) => {
   };
 
   // Every record row's text and `_id`: the `_id` the row names, else the one its file carries (read where the row
-  // names none), else a new one — the counter moved past them before any file carries one. A text that is no record
-  // gets none. `assigned` holds the new.
+  // names none — unless it says `fresh`: the core read the file and there was none, so there is none to keep), else
+  // a new one — the counter moved past them before any file carries one. A text that is no record gets none.
+  // `assigned` holds the new.
   const textsOf = async (rows, assigned) => {
     const texts = [];
     const ids = [];
     const unknown = [];
+    const fresh = [];
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const text = recordText(row);
       texts.push(text ?? row.text);
       const id = text !== null && isCountedId(row._id) ? row._id : null;
       ids.push(id);
-      if (id === null && text !== null) unknown.push(i);
+      if (id !== null || text === null) continue;
+      if (row.fresh === true) fresh.push(i);
+      else unknown.push(i);
     }
-    const fresh = [];
     for (let from = 0; from < unknown.length; from += WRITES_AT_ONCE) {
       const pending = [];
       for (let k = from; k < unknown.length && k < from + WRITES_AT_ONCE; k++) {
@@ -542,6 +545,8 @@ const openDb = (fsi, path, capabilities, logger) => {
         else ids[unknown[from + k]] = found.id;
       }
     }
+    // The new ones counted in the rows' own order, whichever way each was found new.
+    if (unknown.length > 0 && fresh.length > 1) fresh.sort((a, b) => a - b);
     if (fresh.length > 0) {
       const first = await reserve(fresh.length);
       for (let k = 0; k < fresh.length; k++) {
