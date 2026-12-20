@@ -32,7 +32,7 @@ const { createUnit } = require('./hosting.js');
 const { NodeRegistry } = require('./registry.js');
 const { BlobTransfers } = require('./blobs/transfers.js');
 const { SharedHub, normalizeShared } = require('./shared.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError, ArgumentError, DataError } = require('../errors.js');
 const { isWellFormed, VERDICT, isPlainObject, isStreamName } = require('../shape.js');
 const { withholdOp } = require('../header.js');
 const { SIGNER, REWIND, DB, SOURCE, LISTEN } = require('../symbols.js');
@@ -2011,6 +2011,15 @@ class SyncManager extends Emitter {
         path,
         lease: this.#storage.stats().lock !== null,
         reason: 'hosting',
+      });
+    }
+    // Several writers: an instance's log holds its own slot's ops alone, and a feed served from it would hand a
+    // client one instance's writes as the database — a record another instance made never comes, an update of it
+    // comes without its `write`. Over a shared log every instance appends, and the feed is the log's.
+    if (this.#shared === null && this.#storage.stats().writers?.mode === 'many') {
+      throw new DataError("sync.unit(): writers: 'many' hosts over a shared log alone — sync.sharedLog", {
+        code: 'ALX_ERR_MANY_WRITERS',
+        details: { feature: 'hosting' },
       });
     }
     return createUnit(this, options, {

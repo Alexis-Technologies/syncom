@@ -21,6 +21,8 @@ const { branch } = require('../../src/branch/branch.js');
 const { openShared } = require('../../src/shared/shared.js');
 const { exportJSON, importJSON } = require('../../src/dump/dump.js');
 const { waitUntil } = require('../utils/mesh.js');
+const { MemoryLink } = require('../utils/memory-link.js');
+const { createMemorySharedLog } = require('../utils/shared-log.js');
 
 let n = 0;
 
@@ -521,6 +523,38 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await assert.rejects(open({ lock: { mode: 'wait', poll: 10, timeout: 5000, signal: stop.signal } }), reason);
     assert.ok(Date.now() - startedMs < 1500, `waited ${Date.now() - startedMs} ms past the signal`);
     await assert.rejects(open({ lock: { mode: 'wait', poll: 10, timeout: 60 } }), { code: 'ALX_ERR_LOCKED' });
+  });
+
+  it('should host over a shared log alone: a client reads through one instance what every instance wrote', async (t) => {
+    const { open } = cluster(t);
+    // One slot's log is one instance's writes: a feed served from it would hand a client a part as the database.
+    const bare = await open();
+    assert.throws(() => bare.sync.unit({ access: 'public' }), {
+      name: 'DataError',
+      code: 'ALX_ERR_MANY_WRITERS',
+      details: { feature: 'hosting' },
+    });
+    await bare.close();
+    const log = createMemorySharedLog();
+    const a = await open({ sync: { sharedLog: log } });
+    const b = await open({ sync: { sharedLog: log } });
+    const unit = a.sync.unit({ access: 'public' });
+    const reader = await createDatabase({
+      path: `reader-${++n}`,
+      engine: memoryEngine(),
+      logger: false,
+      defer: 0,
+      sync: { connect: () => new MemoryLink(unit), autoStart: false },
+    });
+    t.after(() => reader.close().catch(() => {}));
+    await reader.sync.addNode({ url: 'mem://a' });
+    await reader.sync.start();
+    // B makes a record, A changes it: the client of A holds the record whole — its making and its change.
+    const made = await b.insert({ by: 'b' });
+    await waitUntil(async () => (await a.get(made)) !== null);
+    await a.update(made, { touchedBy: 'a' });
+    await waitUntil(async () => (await reader.get(made))?.touchedBy === 'a');
+    assert.deepStrictEqual(await reader.get(made), { by: 'b', touchedBy: 'a' });
   });
 
   it('should refuse what one writer alone may do', async (t) => {

@@ -91,7 +91,9 @@ default, an option of the engine). Every write lands at once (`defer: 0`), every
 storage, and what one writer alone may do is refused: a tag (`ALX_ERR_MANY_WRITERS`), `drop()` and a
 [connector](./connectors). What writes for the database as a whole runs on the holder of the named lock
 `maintenance`: give `db.maintenance` as the `leader` of a [tombstone cleanup](./cleanup) or a
-[pipeline](./pipeline).
+[pipeline](./pipeline). To host other nodes, give every instance one shared log as `sync.sharedLog`, a
+[broker's log](./replication-nats) for example: an instance's own log holds its own writes alone, so `sync.unit()`
+without a shared log is refused (`ALX_ERR_MANY_WRITERS`).
 
 The processes share the file through SQLite's WAL, so they run on one machine: never over a network file system.
 

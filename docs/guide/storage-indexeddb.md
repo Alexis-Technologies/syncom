@@ -77,7 +77,8 @@ Each tab hears the others' writes over the `BroadcastChannel` and reads those re
 It needs the channel: with `channel: null` the engine is not `concurrent` and `writers: 'many'` is refused. Every
 write lands at once (`defer: 0`) and waits for its transaction, so a tab that writes in bursts does more work than a
 single writer that gathers them, and what one writer alone may do is refused: a tag (`ALX_ERR_MANY_WRITERS`),
-`drop()` and a [connector](./connectors). A message over the channel is not durable, so a tab that misses one reads
+`drop()`, a [connector](./connectors), and hosting other nodes without a log the tabs share (`sync.sharedLog`). A
+message over the channel is not durable, so a tab that misses one reads
 the record as it last saw it until it reads it again; a write of that record never lands over the newer one. Pick
 leader election instead when the tabs mostly read and one writer is enough, or when every write should be gathered
 into the `defer` window.

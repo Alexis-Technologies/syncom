@@ -120,7 +120,7 @@ src/sync/shared.js        SharedHub — the hubs' shared log (`sync.sharedLog`):
   once per lull, before the wait — which is the dialer's `caughtUp` (`awaitInSync`); a feed over a shared log
   sends it after `IDLE_AFTER` ms of nothing. A page that failed on the dialer bumps `peer.feed` at once
   (`#pageFailed`), stuck or not, so an idle page queued behind it never moves the cursor past it.
-- **The shared log is a bus, never a second log.** What a hub appends to the topic (src/sync/shared.js) is what its
+- **The shared log is a bus, never a second log.** Several writers host over it alone (`unit()` without one is ALX_ERR_MANY_WRITERS `hosting`: a slot's log is one instance's writes). What a hub appends to the topic (src/sync/shared.js) is what its
   own log already holds — every op it accepted, per `#fanOut`, except what came FROM the topic (`via.shared`) — and
   what it applies from the topic goes through `applyRemote` like a push (`via`/`peer` the appending hub, `bound`
   the inbox entry's scopes; `adoptFrom` as the rule of a word above says). The topic's ids are the positions a client resumes by, so a hub

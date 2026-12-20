@@ -92,8 +92,9 @@ unique key is checked by the storage (a value is claimed in the same transaction
 do is refused: a tag (`ALX_ERR_MANY_WRITERS`), `drop()` and a [connector](./connectors). Each instance builds its
 catalog from the records when it opens.
 
-Every instance can host other nodes when they share a log, `mongoSharedLog()` given as `sync.sharedLog`: each one
-appends what it accepts, serves every feed from the log, and reads the others' entries without applying them, since
+Every instance can host other nodes when they share a log, `mongoSharedLog()` given as `sync.sharedLog`; without
+one `sync.unit()` is refused (`ALX_ERR_MANY_WRITERS`), since an instance's own log holds its own writes alone. Each
+instance appends what it accepts, serves every feed from the log, and reads the others' entries without applying them, since
 they are in the records already. A client resumes on any instance from the same position. What writes for the
 database as a whole runs on one instance, the holder of the named lock `@maintenance`: give `db.maintenance` as
 the `leader` of a [tombstone cleanup](./cleanup) or a [pipeline](./pipeline), as you would a shared database's

@@ -2558,6 +2558,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An instance of several writers no longer hosts from its own log.** With `writers: 'many'` an instance's op log
+  holds its own slot's ops alone, and `sync.unit()` without `sync.sharedLog` served a feed from it: a client of one
+  instance never received a record another instance made, and received an update of such a record without its
+  `write` — a partial record, with no error anywhere. Hosting takes the log the instances share now:
+  `sync.unit()` without one is `ALX_ERR_MANY_WRITERS` (`details.feature: 'hosting'`). Over a shared log every
+  instance hosts as before — MongoDB's `mongoSharedLog()`, or any log of wrpc's BrokerLog shape, over SQLite and
+  IndexedDB too (tested there). Budgets raised by measure: `/sync` 51.4 (51.378 KB, 97 B of it), `/all` 245.1 (245.076
+  KB, 88 B).
 - **An open no longer drops the reservations another instance checks (several writers).** The marker of the keys
   the storage reserves is the database's, and it was derived from each opener's own schema: with `writers: 'many'`
   an instance whose schema lacked a unique key — the old build while a deploy rolls — dropped every reservation of
