@@ -461,7 +461,9 @@ const ENTRIES = [
     // contained (16.429 KB measured, 276 B of it). 16.45, raised by measure.
     // 16.95 with a named lock's waiters stand in a line of tickets: first come first served among the instances
     // (16.920 KB measured, 482 B of it). 16.95, raised by measure.
-    budget: 16.95,
+    // 17.15 with a served engine's lease door; a shared channel's unsent call; shared.locks by the facade's lease
+    // (17.129 KB measured, 193 B of it). 17.15, raised by measure.
+    budget: 17.15,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1054,7 +1056,9 @@ const ENTRIES = [
   // (248.630 KB measured, 506 B of it). 248.65, raised by measure.
   // 248.85 with a wait that may last for good asks further and further apart; a slot's scan tries the free ones
   // (248.810 KB measured, 189 B of it). 248.85, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 248.85 },
+  // 248.9 with a served engine's lease door; a shared channel's unsent call; shared.locks by the facade's lease
+  // (248.881 KB measured, 73 B of it). 248.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 248.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1714,7 +1718,9 @@ const ENTRIES = [
   // KB measured, 492 B of it). 8.1, raised by measure.
   // 8.2 with a wait that may last for good asks further and further apart; a slot's scan tries the free ones (8.162
   // KB measured, 85 B of it). 8.2, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.2 },
+  // 8.25 with a served engine's lease door; a shared channel's unsent call; shared.locks by the facade's lease
+  // (8.236 KB measured, 76 B of it). 8.25, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.25 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

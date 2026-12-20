@@ -939,7 +939,8 @@ class Shared extends Emitter {
       throw new ArgumentError('shared.locks needs the engine (openShared({ engine }))');
     }
     const raw = await engine.open(this.#path, { logger: this.#logger() });
-    return { raw, store: locks[LOCKS_OVER](raw) };
+    // The lease the application asked for: this instance's own database has none of it while it follows.
+    return { raw, store: locks[LOCKS_OVER](raw, this.#options.lock) };
   }
   /** The local documents: reads this instance's, `set`/`delete` the leader's. */
   get local() {

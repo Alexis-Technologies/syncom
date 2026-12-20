@@ -48,5 +48,7 @@ src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup ha
   namespace, at the first release here and every 256th (`SWEEP_EVERY`), one sweep at a time, `close()` waiting for
   it; a failure is `locks.sweep.failed` (warn), never a release's. MongoDB's documents go by a TTL index. A count
   taken out too early costs nothing — the next token is the clock's — which is why a sweep needs no lock.
-- **A lock store over another handle** (`[OVER](db)`, `Symbol.for('syncom.locks.over')`) is what `/shared` opens for
+- **A lock store over another handle** (`[OVER](db, lock)`, `Symbol.for('syncom.locks.over')`) is what `/shared` opens for
   `shared.locks`: a handle of the engine of its own, so a lock outlives a promotion of its instance. Its owner closes it.
+  `lock` is the lease the facade was asked for (`openShared({ lock })`, held to numbers a timer takes — `checkedLease`):
+  a follower's own database is opened without a lock, and held its named locks by the default lease whatever was asked.

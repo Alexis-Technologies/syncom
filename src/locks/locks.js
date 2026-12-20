@@ -20,6 +20,8 @@ const { taskScope } = require('../runtime.js');
 const DEFAULT_TIMEOUT = 60_000;
 // How many releases between two sweeps of the counts nobody asked for in a week.
 const SWEEP_EVERY = 256;
+// The longest period a timer takes, in ms.
+const MAX_TIMER = 2 ** 31 - 1;
 const OPTIONS = new Set(['ifAvailable', 'timeout', 'signal']);
 // What `/shared` asks for a lock store over a handle of the engine of its own: `locks[OVER](db)`.
 const OVER = Symbol.for('syncom.locks.over');
@@ -66,6 +68,18 @@ const waitTurn = (prior, deadlineMs, stop, late) =>
 
 // The lease a named lock is held by: the database's own `lock.staleAfter` and `lock.poll`.
 const leaseOf = (lock) => ({ staleAfter: lock?.staleAfter ?? 30_000, poll: lock?.poll ?? 100 });
+
+// The same of a `lock` option nobody checked yet (a shared database's own, where its instance follows): each a
+// number a timer takes.
+const checkedLease = (lock) => {
+  const lease = leaseOf(lock);
+  for (const key of ['staleAfter', 'poll']) {
+    if (!Number.isInteger(lease[key]) || lease[key] < 1 || lease[key] > MAX_TIMER) {
+      throw new ArgumentError(`locks: lock.${key} is a number of ms, 1 to ${MAX_TIMER}`);
+    }
+  }
+  return lease;
+};
 
 class Locks {
   #db;
@@ -139,9 +153,14 @@ class Locks {
     await this.#sweeping;
   }
 
-  /** The same locks over another handle of the engine (`/shared`'s own): a store of its own, closed by its owner. */
-  [OVER](db) {
-    return new Locks({ db, path: this.#path, lease: this.#lease, logger: this.#logger });
+  /**
+   * The same locks over another handle of the engine (`/shared`'s own): a store of its own, closed by its owner.
+   * `lock` is the lease its owner was asked for (`openShared({ lock })`): a follower's own database is opened
+   * without one, and held `shared.locks` by the default lease whatever the application said.
+   */
+  [OVER](db, lock) {
+    const lease = lock === undefined ? this.#lease : checkedLease(lock);
+    return new Locks({ db, path: this.#path, lease, logger: this.#logger });
   }
 
   async #request(name, options, fn) {

@@ -11,7 +11,7 @@ src/engines/remote.js     serveEngine(engine, port, { allow }) answers the contr
                           and connectEngine(port, { timeout }) are the engine on the other side: a message per call, the log store's
                           getters kept from the last answer, change events, a lease's loss and its life (`leaseEvent`) pushed, the
                           port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats(); an engine's
-                          named lock (`mutex`) waited for on this side, a try a call (so in no line of the name's waiters) — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
+                          lease (`lock`) and named lock (`mutex`) waited for on this side, a try a call (so in no line of the name's waiters) — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
 src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock nor the `locks` and `waits`
                           namespaces, nor the `uniques` namespace or store; the identity last),
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
@@ -44,7 +44,7 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   An answer that does not clone crosses as an error. A port that closes or a worker that exits fails every call
   waiting and every call after as `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'closed'`), and the served side lets go of what
   that port held — its leases, subscriptions, databases; a call past `timeout` fails the same (`reason: 'timeout'`).
-  A refusal of the served side is a `TypeError`: the call was wrong, not the data.
+  A refusal of the served side is a `TypeError`: the call was wrong, not the data. A LEASE's options (`lock`, `mutex`) are held to what a lease may be asked (`leaseOptions`: `staleAfter` and `poll` numbers a timer takes — an object there was an expression of the caller's in MongoDB's pipeline, run by the server — and `queue` a boolean), the engine is asked `mode: 'fail'` whatever the message says (a wait is the proxy's, `waited`: a try a call), and a lease granted after the port stopped is released at once (`kept`): one that waited over here took `@slot.0` for a port that had closed, with nobody left to let go of it.
 - **A copy is the node, not a snapshot of it.** `copyEngine` carries the identity, the epoch, the vector and the heads
   (the log's index) with every entry, so the node opens on the new engine as itself and a peer resumes its cursor
   without a bootstrap. A record's `_id` is NOT carried: it is the source medium's own name of the record, so a row

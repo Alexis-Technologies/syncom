@@ -1213,6 +1213,19 @@ describe('Shared database', () => {
     channel.close();
     assert.deepStrictEqual(calls, [['syncom-db/set', ['x', {}]], 'closed']);
     assert.strictEqual(createSharedChannel(client, { unit: 'db' }).client, client);
+    // A call the transport refused at once never left (`sent: false`): wrpc's 503 whose cause is its ClosedError.
+    // One cut by a connection that closed under it — a 503 with no such cause — may have reached the leader.
+    const failing = (failure) => createSharedChannel({ call: async () => Promise.reject(failure), close() {} });
+    const closed = Object.assign(new Error('Not connected'), { name: 'ClosedError' });
+    const refused = Object.assign(new Error('Not connected'), { code: 503, cause: closed });
+    await assert.rejects(failing(refused).call('set', []), (thrown) => thrown === refused && thrown.sent === false);
+    const cut = Object.assign(new Error('Connection closed'), { code: 503 });
+    await assert.rejects(failing(cut).call('set', []), (thrown) => thrown === cut && thrown.sent === undefined);
+    const other = Object.assign(new Error('no'), { code: 403, cause: closed });
+    await assert.rejects(failing(other).call('set', []), (thrown) => thrown === other && !('sent' in thrown));
+    // An error that takes no property is handed on as it is.
+    const frozen = Object.freeze(Object.assign(new Error('Not connected'), { code: 503, cause: closed }));
+    await assert.rejects(failing(frozen).call('set', []), (thrown) => thrown === frozen);
     assert.throws(() => createSharedChannel({}), { name: 'ArgumentError' });
     assert.throws(() => createSharedChannel(client, { unit: '' }), { name: 'ArgumentError' });
     assert.deepStrictEqual(TX_WRITERS.includes('insert'), false);

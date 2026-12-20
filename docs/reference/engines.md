@@ -837,9 +837,14 @@ and a copy's tokens are the clock's. `atRest()` and
 `blobsEngine()` hand `mutex` through as they hand `lock`.
 
 Over a port (`serveEngine`/`remoteEngine`, below) a mutex crosses as `{ h, mutex: { name, options } }` answered
-`{ id, token, expiresAt }`, its loss and its life pushed back as a lease's are. The wait is the calling side's: each
-try is one call that holds the lock or refuses it at once, so a `signal` cuts the wait short on the calling side
-and a wait longer than the port's `timeout` is no `ALX_ERR_ENGINE_UNREACHABLE`.
+`{ id, token, expiresAt }`, its loss and its life pushed back as a lease's are; the engine's own lease crosses the
+same way (`{ h, lock: options }`). The wait is the calling side's, for both: each try is one call that holds or
+refuses at once, so a `signal` cuts the wait short on the calling side, a wait longer than the port's `timeout` is
+no `ALX_ERR_ENGINE_UNREACHABLE`, and a waiter over a port stands in no line. The served side takes of the options
+only what a lease may be asked — `staleAfter` and `poll`, each an integer of ms from 1 to 2 147 483 647, and `queue`
+(a boolean) — and asks its engine `mode: 'fail'` whatever the message says: anything else is a `TypeError` before
+the engine is reached (an object as `staleAfter` was an expression in MongoDB's pipeline, run by the server), and a
+lease its engine grants after the port stopped is let go of at once.
 
 ## Layers
 

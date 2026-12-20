@@ -740,6 +740,45 @@ describe('Named locks', () => {
       assert.ok((await follower.locks.request('job', (lock) => lock.token)) > first);
     });
 
+    it('should hold a follower’s shared.locks by the lease the shared database was asked for', async (t) => {
+      const engine = memoryEngine();
+      const election = { locks: createFakeLocks() };
+      const port = createLeaderPort();
+      const open = async (lock) => {
+        const shared = await openShared({
+          createDatabase,
+          engine,
+          path: 'lease',
+          plugins: [locks],
+          logger: false,
+          defer: 0,
+          channel: port.dial,
+          election,
+          grace: 20,
+          failover: 3000,
+          lock,
+        });
+        if (shared.leader) port.mount(shared.serve());
+        t.after(() => shared.close().catch(() => {}));
+        return shared;
+      };
+      const raw = await engine.open('lease');
+      t.after(() => raw.close());
+      const leader = await open({ staleAfter: 900, poll: 10 });
+      const follower = await open({ staleAfter: 900, poll: 10 });
+      assert.deepStrictEqual([leader.leader, follower.leader], [true, false]);
+      // A follower's own database is opened without a lock: its named locks were held by the default lease (30 s).
+      for (const shared of [leader, follower]) {
+        const ttl = await shared.locks.request('job', async () => JSON.parse(await raw.kv.get('locks', 'job')).ttl);
+        assert.strictEqual(ttl, 900, shared.leader ? 'the leader' : 'a follower');
+      }
+      // A lease no timer takes is refused where the store is made, never beaten every millisecond.
+      const over = leader.db.locks[Symbol.for('syncom.locks.over')];
+      for (const lock of [{ staleAfter: '900' }, { poll: 0 }, { staleAfter: Infinity }]) {
+        assert.throws(() => Reflect.apply(over, leader.db.locks, [raw, lock]), { name: 'ArgumentError' });
+      }
+    });
+
     it('should hold a lock of shared.locks through the promotion of its instance', async (t) => {
       const engine = memoryEngine();
       const election = { locks: createFakeLocks() };

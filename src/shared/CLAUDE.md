@@ -34,7 +34,7 @@ value }` or `{ ok: false, error: describe(error) }`, never a thrown error, so a 
   deduplicated by id: the leader keeps the answers (`ANSWERS_KEPT` per token, `TOKENS_KEPT` tokens, in memory, one
   `serve()`'s) and answers a call tried again from what it kept, in flight or done; a `retry` it never saw is
   `ALX_ERR_CALL_UNKNOWN`, never run, which the follower turns into `ALX_ERR_LEADER_LOST { maybeApplied: true }`. A
-  call that rejected may have reached the leader (`sent`, unless the transport says `sent: false`); a dial that
+  call that rejected may have reached the leader (`sent`, unless the transport says `sent: false` — `createSharedChannel` says it for a call wrpc's transport refused at once); a dial that
   failed, a `ALX_ERR_NOT_LEADER`, `ALX_ERR_LEADER_LOST` or `ALX_ERR_CLOSED` answer marks nothing sent. Every such
   failure drops the channel and tries again — `channel()` dialed anew, one dial for every write waiting — while a
   leader comes within `failover` ms, this instance's own where the election made it so meanwhile; past it,

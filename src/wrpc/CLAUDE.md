@@ -29,6 +29,11 @@ src/wrpc/wrpc.js          the @alexify/syncom/wrpc subpath
   `client.call`: the call that names an upload's stream passes `{ timeout }` the longest a timer holds
   (src/sync/blobs/transfers.js `#streamUp`), since it is answered only once the host kept the last byte and the
   client's `callTimeout` (7 s) once failed every upload longer than that. Dropping the third argument brings it back.
+- **A call that never left is told so.** `createSharedChannel`'s `call` reads wrpc's own word for it — the 503
+  whose `cause` is the transport's `ClosedError` (`isUnsent`: the packet refused at once; wrpc 3.1) — and hands the
+  error on with `sent: false`, which a shared database's follower reads as "nothing reached the leader": a write made
+  after the leader's socket had closed was otherwise ALX_ERR_LEADER_LOST with `maybeApplied`. A 503 without that
+  cause (a call cut by a connection that closed under it) says nothing, and may have landed.
 - **wrpc is injected, never required.** Nothing under `src/` may
   `require('@alexify/wrpc')`; `scripts/size.js` fails on any bare import in a
   browser bundle anyway. `src/wrpc/wrpc.js` duck-types the client it is handed, and

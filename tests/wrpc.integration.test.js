@@ -627,6 +627,38 @@ describe('syncom over wrpc', { skip: wrpc ? false : '@alexify/wrpc unavailable' 
     await waitUntil(() => c.hasRecord(later), { timeout: 10_000 });
   });
 
+  it('should tell a write made over a dead wrpc transport as never sent: tried again, never "may have landed"', async (t2) => {
+    const router = wrpc.defineRouter({
+      'syncom-db': { set: { access: 'public', handler: async () => ({ ok: true, value: null }) } },
+    });
+    const server = new wrpc.Server({ router, host: '127.0.0.1', port: 0, protocol: 'http', logger: false });
+    await server.listen();
+    t2.after(() => server.close().catch(() => {}));
+    const { port1, port2 } = new MessageChannel();
+    port1.addEventListener('message', (event) => {
+      if (event.data?.type === 'wrpc:connect' && event.ports?.[0]) server.rpc.attachPort(event.ports[0]);
+    });
+    port1.start();
+    t2.after(() => {
+      port1.close();
+      port2.close();
+    });
+    const options = { worker: port2, logger: false, heartbeat: false, reconnect: false };
+    const client = await wrpc.WrpcClient.connect('worker://leader', options);
+    const channel = createSharedChannel(client);
+    assert.deepStrictEqual(await channel.call('set', { id: 'a:1', args: ['x', {}], retry: false }), {
+      ok: true,
+      value: null,
+    });
+    // The transport gone: wrpc refuses the packet at once, and the channel says so.
+    await client.close();
+    await assert.rejects(channel.call('set', { id: 'a:2', args: ['x', {}], retry: false }), (error) => {
+      assert.strictEqual(error.code, 503);
+      assert.strictEqual(error.sent, false, 'nothing left this side');
+      return true;
+    });
+  });
+
   it('should read unit({ meta }) in a wrpc onRequest hook: the per-procedure rate-limit recipe', async (t2) => {
     // wrpc ships no limiter. The recipe in docs/guide/server.md is one
     // router-level `onRequest` hook that reads `context.procedure.meta.rateLimit`

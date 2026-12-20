@@ -47,6 +47,8 @@ const LOG_GETTERS = ['journaled', 'sealedTo', 'open', 'segments', 'corrupt', 'he
 const ARGS_MAX = 4;
 
 const refused = (what) => new ArgumentError(`serveEngine(): ${what}`);
+// The longest period a timer takes, in ms.
+const MAX_TIMER = 2 ** 31 - 1;
 // A blob's digest: hex, 64 characters (SHA-256) — the contract's `isDigest`.
 const digest = (value) => {
   if (!isDigest(value)) throw refused(`${JSON.stringify(value)} is not a digest`);
@@ -91,6 +93,27 @@ const pause = (ms, signal) =>
 const plain = (value, what) => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw refused(`${what} is an object`);
   return value;
+};
+// A number of ms a timer takes: 1 to 2^31 − 1.
+const periodOf = (value, what) => {
+  if (!Number.isInteger(value) || value < 1 || value > MAX_TIMER) throw refused(`${what} is a number of ms`);
+  return value;
+};
+// What a lease may be asked over a port: how long it lasts and how often it is asked again, each a number a timer
+// takes — an object there was an expression of the caller's in MongoDB's pipeline, run by the server — and whether
+// it stands in the line of its name's waiters. The engine is asked to hold or to refuse at once, whatever the
+// message says: a wait is the other side's (a try a call), since one that waited here took its lock after its port
+// had closed, with nobody left to let go of it.
+const leaseOptions = (given, label) => {
+  const { staleAfter, poll, queue } = plain(given ?? {}, label);
+  const options = { mode: 'fail' };
+  if (staleAfter !== undefined) options.staleAfter = periodOf(staleAfter, `${label}: staleAfter`);
+  if (poll !== undefined) options.poll = periodOf(poll, `${label}: poll`);
+  if (queue !== undefined) {
+    if (typeof queue !== 'boolean') throw refused(`${label}: queue is a boolean`);
+    options.queue = queue;
+  }
+  return options;
 };
 const pathOf = (value) => {
   if (typeof value !== 'string' || value.length === 0) throw refused('a path is a text');
@@ -371,6 +394,13 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
     });
     leases.set(lockId, stop);
   };
+  // A lease granted for the other side, kept — or, where the port stopped while the engine was asked, let go of at
+  // once: nobody is left to release it (a slot taken so stayed taken until its lease lapsed, renewed by no one).
+  const kept = async (lockId, held) => {
+    if (!isStopped) return void watch(lockId, held);
+    await held.release();
+    throw refused('the port closed while its lease was asked for');
+  };
   // What a message asks of a database opened over this port, by its shape — a store's method otherwise.
   const DATABASE_KINDS = ['subscribe', 'unsubscribe', 'lock', 'mutex', 'release', 'close'];
   const databaseCalls = {
@@ -389,8 +419,8 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
     async lock(message, db) {
       if (typeof db.lock !== 'function') throw refused('the engine has no lease');
       const lockId = next++;
-      const held = await db.lock({ ...plain(message.lock, 'lock options'), onLost: lostOver(lockId) });
-      watch(lockId, held);
+      const held = await db.lock({ ...leaseOptions(message.lock, 'lock options'), onLost: lostOver(lockId) });
+      await kept(lockId, held);
       return { id: lockId, gen: held.gen, expiresAt: held.expiresAt ?? null };
     },
     async mutex(message, db) {
@@ -398,8 +428,8 @@ const serveEngine = (engine, port, { allow = null, logger = null } = {}) => {
       const { name: lockName, options = {} } = plain(message.mutex, 'mutex');
       if (!isRecordSid(lockName)) throw refused(`${JSON.stringify(lockName)} is not a lock's name`);
       const lockId = next++;
-      const held = await db.mutex(lockName, { ...plain(options, 'mutex options'), onLost: lostOver(lockId) });
-      watch(lockId, held);
+      const held = await db.mutex(lockName, { ...leaseOptions(options, 'mutex options'), onLost: lostOver(lockId) });
+      await kept(lockId, held);
       return { id: lockId, token: held.token, expiresAt: held.expiresAt ?? null };
     },
     async release(message) {
@@ -809,39 +839,41 @@ const remoteEngine = (port, { name, capabilities: declared, timeout = DEFAULT_TI
       };
     }
     if (capabilities.lock === 'native') {
-      // A signal is this side's and crosses no port: the wait is cut short here, the lease let go of if it came after.
-      db.lock = async ({ onLost = null, signal = null, ...options }) => {
-        if (signal?.aborted) throw signal.reason;
-        const { id: lockId, gen, expiresAt } = await value({ h: handle, lock: options });
-        return { gen, ...leaseOver(handle, lockId, expiresAt, onLost) };
-      };
-      // A named lock the engine holds itself (MongoDB's), as the lease crosses. Its wait is this side's: every try
-      // is one call that holds or refuses at once (`'fail'` over there), so a signal cuts it short here and a wait
-      // longer than a call's timeout is no unreachable engine.
-      db.mutex = async (
-        lockName,
-        { onLost = null, signal = null, mode = 'fail', timeout: waitMs = Infinity, ...options } = {},
-      ) => {
-        const poll = options.poll ?? 100;
+      // The engine's lease, and a named lock it holds itself (MongoDB's), as they cross. A wait is THIS side's:
+      // every try is one call that holds or refuses at once (the served side asks its engine `'fail'`, whatever it
+      // is sent), so a signal — which crosses no port — cuts it short here, a wait longer than a call's timeout is
+      // no unreachable engine, and nothing is granted over there to a port that closed meanwhile.
+      const waited = async (given, tryOnce, still) => {
+        const { signal = null, mode = 'fail', timeout: waitMs = Infinity, staleAfter, poll, queue } = given;
+        const options = { staleAfter, poll, queue };
         const deadlineMs = Number.isFinite(waitMs) ? Date.now() + waitMs : Infinity;
         for (;;) {
           if (signal?.aborted) throw signal.reason;
           try {
-            const asked = { name: lockName, options: { ...options, mode: 'fail' } };
-            const { id: lockId, token, expiresAt } = await value({ h: handle, mutex: asked });
-            return { token, ...leaseOver(handle, lockId, expiresAt, onLost) };
+            return await tryOnce(options);
           } catch (error) {
             if (mode !== 'wait' || error?.code !== 'ALX_ERR_LOCKED') throw error;
-            if (Date.now() >= deadlineMs) {
-              throw new SyncomError(`Lock ${lockName} of ${path} is still held after ${waitMs} ms`, {
-                code: 'ALX_ERR_LOCKED',
-                path,
-                lock: lockName,
-              });
-            }
-            await pause(Math.min(poll, deadlineMs - Date.now()), signal);
+            if (Date.now() >= deadlineMs) throw still(waitMs);
+            await pause(Math.min(poll ?? 100, deadlineMs - Date.now()), signal);
           }
         }
+      };
+      db.lock = async (given = {}) => {
+        const still = (ms) =>
+          new SyncomError(`Storage at ${path} is still leased after ${ms} ms`, { code: 'ALX_ERR_LOCKED', path });
+        const answer = await waited(given, (options) => value({ h: handle, lock: options }), still);
+        return { gen: answer.gen, ...leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null) };
+      };
+      db.mutex = async (lockName, given = {}) => {
+        const still = (ms) =>
+          new SyncomError(`Lock ${lockName} of ${path} is still held after ${ms} ms`, {
+            code: 'ALX_ERR_LOCKED',
+            path,
+            lock: lockName,
+          });
+        const tryOnce = (options) => value({ h: handle, mutex: { name: lockName, options } });
+        const answer = await waited(given, tryOnce, still);
+        return { token: answer.token, ...leaseOver(handle, answer.id, answer.expiresAt, given.onLost ?? null) };
       };
     }
     return Object.freeze(db);

@@ -600,6 +600,144 @@ describe('an engine over a message port', () => {
     }
   });
 
+  it('should take of a lease’s options over the port only what a lease may be asked: numbers a timer takes, never a wait', async () => {
+    const client = createFakeMongo();
+    const inner = mongoEngine({ client, name: 'door' });
+    const direct = await inner.open('/shop');
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(inner, port1);
+    const answers = new Map();
+    port2.on('message', (message) => answers.get(message.id)?.(message));
+    let next = 1;
+    const ask = (message) =>
+      new Promise((resolve) => {
+        const id = next++;
+        answers.set(id, resolve);
+        port2.postMessage({ id, ...message });
+      });
+    const h = (await ask({ open: '/shop' })).ok;
+    // What reaches the engine's collections from here on.
+    const reached = [];
+    for (const name of ['locks', 'mutexes', 'waits']) {
+      const collection = client.db('door').collection(name);
+      for (const method of ['findOneAndUpdate', 'updateOne', 'countDocuments', 'insertOne']) {
+        const call = collection[method].bind(collection);
+        collection[method] = (...args) => {
+          reached.push(`${name}.${method}`);
+          return call(...args);
+        };
+      }
+    }
+    // An object as `staleAfter` was an expression of the caller's in the lease's pipeline, run by the server.
+    const script = { $function: { body: 'function(){ return 86400000 }', args: [], lang: 'js' } };
+    for (const odd of [script, '1000', Infinity, 0, 0.5, 2 ** 31, null]) {
+      for (const option of ['staleAfter', 'poll']) {
+        const options = { mode: 'fail', [option]: odd };
+        const mutex = await ask({ h, mutex: { name: 'job', options } });
+        const lock = await ask({ h, lock: options });
+        for (const answer of [mutex, lock]) {
+          assert.strictEqual(answer.error?.name, 'ArgumentError', `${option}: ${JSON.stringify(odd)}`);
+          assert.match(answer.error.message, new RegExp(`${option} is a number of ms`));
+        }
+      }
+    }
+    assert.strictEqual(
+      (await ask({ h, mutex: { name: 'job', options: { queue: 'no' } } })).error?.name,
+      'ArgumentError',
+    );
+    assert.strictEqual((await ask({ h, lock: [] })).error?.name, 'ArgumentError');
+    assert.deepStrictEqual(reached, [], 'refused at the door: nothing reached the engine');
+    // A wait is never the served side's: a name held answers at once, whatever the message asks.
+    const mine = await direct.mutex('@slot.0', { mode: 'fail', staleAfter: 300 });
+    const started = Date.now();
+    const waiting = await ask({ h, mutex: { name: '@slot.0', options: { mode: 'wait', timeout: 5000, poll: 1 } } });
+    assert.strictEqual(waiting.error?.code, 'ALX_ERR_LOCKED');
+    assert.ok(Date.now() - started < 1000, 'answered at once');
+    const leased = await direct.lock({ staleAfter: 60_000 });
+    assert.strictEqual((await ask({ h, lock: { mode: 'wait', timeout: 5000 } })).error?.code, 'ALX_ERR_LOCKED');
+    await leased.release();
+    // So the port's close leaves nothing waiting over there to take the name later.
+    await server.close();
+    port2.close();
+    await mine.release();
+    await settle(60);
+    const again = await direct.mutex('@slot.0', { mode: 'fail', staleAfter: 300 });
+    await again.release();
+    await direct.close();
+  });
+
+  it('should let go at once of a lease the engine granted after its port had stopped', async () => {
+    const inner = mongoEngine({ client: createFakeMongo(), name: 'late' });
+    // An engine whose named lock answers late: the port closes while it is asked.
+    const asked = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    const released = [];
+    const slow = {
+      ...inner,
+      open: async (...args) => {
+        const db = await inner.open(...args);
+        const mutex = async (name, options) => {
+          asked.resolve();
+          await answer.promise;
+          const held = await db.mutex(name, options);
+          const release = () => {
+            released.push(name);
+            return held.release();
+          };
+          return { ...held, release };
+        };
+        return { ...db, mutex };
+      },
+    };
+    const { port1, port2 } = new MessageChannel();
+    const server = serveEngine(slow, port1);
+    const answers = [];
+    port2.on('message', (message) => answers.push(message));
+    port2.postMessage({ id: 1, open: '/shop' });
+    await settle();
+    port2.postMessage({ id: 2, h: answers[0].ok, mutex: { name: '@slot.0', options: { staleAfter: 60_000 } } });
+    await asked.promise;
+    const closing = server.close();
+    answer.resolve();
+    await closing;
+    await settle();
+    assert.deepStrictEqual(released, ['@slot.0'], 'nobody is left to release it: the served side does');
+    // Free for the next instance at once, not after its lease.
+    const direct = await inner.open('/shop');
+    const taken = await direct.mutex('@slot.0', { mode: 'fail', staleAfter: 60_000 });
+    await taken.release();
+    await direct.close();
+    port2.close();
+  });
+
+  it('should wait for the engine’s lease on this side of the port: a try a call, cut by its signal, given up at its timeout', async () => {
+    const inner = mongoEngine({ client: createFakeMongo(), name: 'wait', changes: false });
+    const { server, engine } = served(inner);
+    const db = await engine.open('/leased', {});
+    const direct = await inner.open('/leased');
+    const holder = await direct.lock({ staleAfter: 60_000 });
+    await assert.rejects(() => db.lock({ mode: 'fail', staleAfter: 60_000 }), { code: 'ALX_ERR_LOCKED' });
+    await assert.rejects(() => db.lock({ mode: 'wait', poll: 10, timeout: 60, staleAfter: 60_000 }), {
+      code: 'ALX_ERR_LOCKED',
+      path: '/leased',
+      message: /still leased after 60 ms/,
+    });
+    const stop = new AbortController();
+    const cut = db.lock({ mode: 'wait', poll: 10, timeout: 20_000, signal: stop.signal });
+    setTimeout(() => stop.abort(new Error('shutting down')), 30);
+    await assert.rejects(cut, /shutting down/);
+    const waiting = db.lock({ mode: 'wait', poll: 10, timeout: 20_000, staleAfter: 60_000 });
+    await settle(40);
+    await holder.release();
+    const lease = await waiting;
+    assert.strictEqual(typeof lease.gen, 'number');
+    await lease.release();
+    await direct.close();
+    await db.close();
+    await engine.close();
+    await server.close();
+  });
+
   it('should carry an answer that does not clone across as an error', async () => {
     const inner = memoryEngine();
     const odd = {

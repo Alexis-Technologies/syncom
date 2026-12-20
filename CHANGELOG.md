@@ -2612,6 +2612,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A follower's `shared.locks` is held by the lease the shared database was asked for, and a write over a dead
+  wrpc transport is told as never sent.** Two things of `/shared`. A follower's own database is opened without a
+  lock, and `shared.locks` took its lease from that database: `openShared({ lock: { staleAfter, poll } })` was
+  ignored on a follower, whose named locks lived 30 s and polled every 100 ms whatever was asked; the lock store
+  takes the facade's `lock` now (held to numbers a timer takes). And `createSharedChannel()` never said
+  `sent: false`: wrpc answers a call on a dead transport with a 503 and no such word, so a follower's write made
+  after the leader's socket had closed — which went nowhere — rejected `ALX_ERR_LEADER_LOST` with
+  `maybeApplied: true`. The channel reads wrpc's own mark of a packet its transport refused at once (the 503 whose
+  cause is the transport's `ClosedError`) and says `sent: false`, so the write is tried again at the next leader; a
+  call cut by a connection that closed under it still says nothing, and is never run twice.
 - **A named lock goes to the instance that came first.** Among instances a name had no order: whoever polled first
   after a release took it, so of ten instances waiting for one name the one that had waited longest could wait for
   good (0 of 12 rounds granted in the order asked; every waiter polling the lock, 657 reads in a third of a second
@@ -4101,6 +4111,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A served engine takes of a lease's options only what a lease may be asked.** `serveEngine()` handed the
+  options of a `lock` and a `mutex` call to its engine as the port sent them. An object as `staleAfter` became an
+  expression in MongoDB's lease pipeline: against a real server (7.0) a `{ $function }` there ran the caller's
+  JavaScript on the server and set the lease's expiry (86 400 s in the probe). And `mode: 'wait'` was run over
+  there: a request that waited took `@slot.0` after its port had closed, with nobody left to release it, and held
+  the slot until its lease lapsed. The served side takes `staleAfter` and `poll` — each an integer of ms a timer
+  takes — and `queue`, a boolean; anything else is a `TypeError` before the engine is reached (0 statements reached
+  the server in the same probe), and it asks its engine to hold or refuse at once whatever the message says. The
+  wait is the proxy's for the engine's lease as it was for a named lock: `createDatabase({ lock: 'wait' })` over a
+  `remoteEngine` is a try a call, cut by `lock.signal` on its own side. A lease the engine grants after the port
+  stopped is let go of at once. (MongoDB's own door, `hold()`, has refused a `staleAfter` that is no number since
+  the options' commit.) Budgets raised by measure: `/engines` 17.15 (17.129 KB, 193 B of it), `/locks` 8.25 (8.236 KB,
+  76 B), `/all` 248.9 (248.881 KB, 73 B).
 - **`_id` is no field of a record, on any path.** A record's `_id` is the storage's own id of it — answered beside
   the data, used by `{ _id }` queries, never replicated — and only `set`, a whole write and `unset` kept it out of
   the data. Locally `inc(sid, '_id', 5)`, `add`, `push`, a list's, a text's and a tree's methods and the update
