@@ -27,17 +27,41 @@ const { processInfo } = require('./runtime.js');
 // event loop, a laptop that slept, a clock that jumped, which `check()` tells
 // before every write — is a beat no longer safe to lay plainly (an opener may
 // be taking the lock over this very moment), so the holder takes its lock
-// again under the takeover's guard, which is the exclusive step a taker needs
-// too: the lock and its beat still its own, it beats there and goes on (the
-// writes waited); the guard or the lock another opener's, the lease is lost,
-// once. The lease is keyed (`acquireKey`): the database's lock is it over the
-// root's `lock.json`, a named lock (src/named-lock.js) over a key of the
-// `locks` namespace. Requires errors.js, engine.js, random.js and runtime.js
-// only: shared code.
+// again under the CLAIM on its own incarnation, which is the exclusive step a
+// taker needs too: the lock and its beat still its own, it beats there and
+// goes on (the writes waited); the claim or the lock another opener's, the
+// lease is lost, once. A store that fails meanwhile is no loss where every write
+// of the holder asks first (`isGated`: the database's lock through `leasedDb`,
+// a slot through the medium's own check of its holder): the lease is `late`,
+// its writes are refused with the store's error, and the lock is asked for again
+// every `poll`. Where nothing asks (a named lock: its holder's work runs on) it
+// is lost, `late`, while the lock is still its own on the medium — before another
+// opener may take it.
+//
+// A claim is the right to move ONE incarnation of a lock: `lock.json.takeover.
+// <id>`, the id the lock named, made exclusively — two openers that judged one
+// lock stale cannot both make it, and one made for an incarnation that is gone
+// moves nothing (the lock is read again under it). The takeover's guard was one
+// key for every incarnation, and a stale one was taken by a read, a remove and
+// a create: two openers that met a stale lock AND a stale guard (an opener died
+// mid-takeover) both removed it, both made it, and both held the database. A
+// claim an opener died holding is stale like a lock and is moved the same way,
+// under a claim on ITS incarnation (`…takeover.<id>.takeover.<id>`), to a depth.
+// A lock or a claim that does not read has no id: it is claimed under a mark.
+// The lease is keyed (`acquireKey`): the database's lock is it over the root's
+// `lock.json`, a named lock (src/named-lock.js) over a key of the `locks`
+// namespace. Requires errors.js, engine.js, random.js and runtime.js only:
+// shared code.
 
 const LOCK_FILE = 'lock.json';
-// The one opener taking a stale lock over holds this key while it does (made exclusively, stale like a lock).
-const TAKEOVER_FILE = 'lock.json.takeover';
+// A claim on an incarnation of the lock: this, then the id the lock named (`claimKeyOf`).
+const TAKEOVER_PREFIX = 'lock.json.takeover.';
+// What a lock or a claim that does not read is claimed under: no id is this.
+const UNREADABLE = '-';
+// An id as a claim's key may hold it: what `random()` draws, and nothing a name could not be.
+const ID = /^[A-Za-z0-9]{1,64}$/;
+// How deep a claim on a claim on a claim goes before an opener gives the try up.
+const MAX_CLAIM_DEPTH = 3;
 const BEAT_PREFIX = 'lock.';
 const BEAT_SUFFIX = '.beat';
 const DEFAULT_STALE = 30 * 1000;
@@ -50,12 +74,16 @@ const STARTED_SLACK = 1000;
 /** The key a holder of the database's lock beats under. */
 const beatKeyOf = (id) => `${BEAT_PREFIX}${id}${BEAT_SUFFIX}`;
 
-// The keys of the database's lock, in the root namespace.
-const ROOT_KEYS = Object.freeze({ lock: LOCK_FILE, guard: TAKEOVER_FILE, beat: beatKeyOf });
+/** The key of the claim on incarnation `id` of the database's lock. */
+const claimKeyOf = (id) => `${TAKEOVER_PREFIX}${id}`;
 
-/** Whether `key` of the root namespace is the lock's: the lock, the takeover's guard, a holder's beat. */
+// The keys of the database's lock, in the root namespace: `claimOf(key, id)` the claim on incarnation `id` of what
+// `key` holds — the lock, or a claim.
+const ROOT_KEYS = Object.freeze({ lock: LOCK_FILE, claimOf: (key, id) => `${key}.takeover.${id}`, beat: beatKeyOf });
+
+/** Whether `key` of the root namespace is the lock's: the lock, a claim on it (or on a claim), a holder's beat. */
 const isLockKey = (key) =>
-  key === LOCK_FILE || key === TAKEOVER_FILE || (key.startsWith(BEAT_PREFIX) && key.endsWith(BEAT_SUFFIX));
+  key === LOCK_FILE || key.startsWith(TAKEOVER_PREFIX) || (key.startsWith(BEAT_PREFIX) && key.endsWith(BEAT_SUFFIX));
 
 const locked = (path, why = 'is locked by another instance') =>
   new SyncomError(`Storage at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
@@ -89,7 +117,7 @@ const alive = (pid) => {
 
 const isPositive = (value) => typeof value === 'number' && value > 0;
 
-// Whether a lock (or the takeover's guard) is stale, judged by `me` — this process: `{ pid, host, started }` —
+// Whether a lock (or a claim on one) is stale, judged by `me` — this process: `{ pid, host, started }` —
 // with `beat` the holder's last beat as read (null for none) and `staleAfter` the opener's own lease where the lock
 // names none. A lock of another host is judged by its beat alone: its pid says nothing here.
 const stale = (lock, beat, staleAfter, me) => {
@@ -175,25 +203,61 @@ const createKey = async (store, key, body) => {
   }
 };
 
-// The takeover's guard, made exclusively; one an opener left as it died mid-takeover is stale like a lock (its
-// process gone, or past its `ttl`), removed if it is still the same and tried once more.
-const takeGuard = async (store, key, body, staleAfter, me) => {
-  if (await createKey(store, key, body)) return true;
-  const raw = await store.get(key);
-  const guard = parseLock(raw);
-  if (guard !== null && !stale(guard, null, staleAfter, me)) return false;
-  if (raw !== null && (await store.get(key)) === raw) await store.remove(key);
-  return createKey(store, key, body);
+// The incarnation a lock or a claim as read names: its id, or the mark of one that does not read.
+const incarnationOf = (held) => (typeof held?.id === 'string' && ID.test(held.id) ? held.id : UNREADABLE);
+
+// A claim let go of. One that cannot be removed (the store failed) is left: stale in time, and of an incarnation
+// that is gone by then.
+const dropClaim = async (store, claimKey) => {
+  try {
+    await store.remove(claimKey);
+  } catch {
+    // The medium's failure is the next call's to tell.
+  }
+};
+
+// A claim on one incarnation of a key's value, made exclusively at `claimKey`: its key while this opener holds it,
+// null where another does. A claim an opener died holding is stale like a lock — its process gone, or past its
+// `ttl` — and is moved under a claim on ITS incarnation, the same way, `depth` deep at most: read again there (still
+// the one judged), removed, and made anew exclusively — an opener that came between makes it first, and this one
+// yields. Never a remove and a create of one key by a judgment two openers share.
+const takeClaim = async (store, keys, claimKey, me, ttl, depth) => {
+  const body = JSON.stringify({
+    id: random(),
+    pid: me.pid,
+    host: me.host,
+    started: me.started,
+    since: Date.now(),
+    ttl,
+  });
+  if (await createKey(store, claimKey, body)) return claimKey;
+  const raw = await store.get(claimKey);
+  // Let go of meanwhile: one more exclusive try.
+  if (raw === null) return (await createKey(store, claimKey, body)) ? claimKey : null;
+  const held = parseLock(raw);
+  if (held !== null && !stale(held, null, ttl, me)) return null;
+  if (depth >= MAX_CLAIM_DEPTH) return null;
+  const inner = await takeClaim(store, keys, keys.claimOf(claimKey, incarnationOf(held)), me, ttl, depth + 1);
+  if (inner === null) return null;
+  try {
+    if ((await store.get(claimKey)) !== raw) return null;
+    await store.remove(claimKey);
+    return (await createKey(store, claimKey, body)) ? claimKey : null;
+  } finally {
+    await dropClaim(store, inner);
+  }
 };
 
 // One try at a lock that is free or stale (`seen` the lock as read): whether this opener holds it now. A free lock
 // is an exclusive create, which one opener alone wins. A stale or unreadable one is taken over by one opener at a
-// time, under the guard: two that read the same stale lock once both "removed it" — the second removing the lock
-// the first had just made — and both held the database. Under the guard the lock is removed only if it and its
-// holder's beat are still the ones read (a beat that landed since says its holder lives), with that beat, then made.
+// time, under the claim on the incarnation it read: two that read the same stale lock once both "removed it" — the
+// second removing the lock the first had just made — and both held the database. Under the claim the lock is
+// removed only if it and its holder's beat are still the ones read (a beat that landed since says its holder lives,
+// another id that the incarnation claimed is gone), with that beat, then made.
 const claimLock = async (store, keys, seen, body, staleAfter, me) => {
   if (seen.raw === null) return createKey(store, keys.lock, body);
-  if (!(await takeGuard(store, keys.guard, body, staleAfter, me))) return false;
+  const claim = await takeClaim(store, keys, keys.claimOf(keys.lock, incarnationOf(seen.lock)), me, staleAfter, 0);
+  if (claim === null) return false;
   try {
     const now = await readState(store, keys);
     if (now.raw !== seen.raw || now.beatRaw !== seen.beatRaw) return false;
@@ -201,7 +265,7 @@ const claimLock = async (store, keys, seen, body, staleAfter, me) => {
     if (typeof seen.lock?.id === 'string') await store.remove(keys.beat(seen.lock.id)).catch(() => {});
     return await createKey(store, keys.lock, body);
   } finally {
-    await store.remove(keys.guard);
+    await dropClaim(store, claim);
   }
 };
 
@@ -241,8 +305,9 @@ const peekLock = async ({ store, path, staleAfter = DEFAULT_STALE }) => {
 
 // The lease over the `keys` of `store` — the database's lock, or a named one: polled while another holds it under
 // 'wait', its holder's lease once this opener made it. `errors` says what the lock is: `held()`, `still(timeout)`,
-// `lost(path, reason, cause)`.
-const acquireKey = async ({ store, keys, path, mode, staleAfter, poll, timeout, signal, onLost, errors }) => {
+// `lost(path, reason, cause)`; `isGated` whether every write of its holder asks the lease (or the medium) first.
+const acquireKey = async (given) => {
+  const { store, keys, path, mode, staleAfter, poll, timeout, signal, onLost, errors, isGated = false } = given;
   const id = random();
   const info = processInfo();
   const me = { pid: globalThis.process?.pid ?? null, host: info.host, started: info.started };
@@ -261,7 +326,8 @@ const acquireKey = async ({ store, keys, path, mode, staleAfter, poll, timeout, 
         ttl: staleAfter,
       });
       if (await claimLock(store, keys, seen, body, staleAfter, me)) {
-        return new KvLease({ store, keys, lostOf: errors.lost, path, id, ttl: staleAfter, poll, onLost, me });
+        const held = { store, keys, lostOf: errors.lost, path, id, ttl: staleAfter, poll, onLost, me, isGated };
+        return new KvLease(held);
       }
     } else if (mode === 'fail') {
       throw errors.held();
@@ -273,10 +339,12 @@ const acquireKey = async ({ store, keys, path, mode, staleAfter, poll, timeout, 
 };
 
 // The lease this opener holds once it made the lock: beaten every third of `ttl` on a timer that keeps no process
-// alive; `check()` is whether it may write now — `true`, `false` once lost (taken, or a reclaim that failed: told to
-// `onLost` once), or a promise of the answer while it takes the lock again past the fence; `subscribe` hears every
-// beat (`renewed`) and the first failure of a run (`late`), `expiresAt` when the lock lapses unless beaten again,
-// `halt()` stops the beats and keeps the lock.
+// alive; `check()` is whether it may write now — `true`, `false` once lost (the lock or the claim on it another
+// opener's, or a store that failed a lease nothing asks: told to `onLost` once), or a promise of the answer while it
+// takes the lock again past the fence, which rejects with the store's error where the store failed a gated lease (it
+// stays, late); `subscribe` hears every beat
+// (`renewed`) and the first failure of a run (`late`), a listener that throws contained; `expiresAt` when the lock
+// lapses unless beaten again, `halt()` stops the beats and keeps the lock.
 class KvLease {
   #store;
   #keys;
@@ -287,6 +355,7 @@ class KvLease {
   #poll;
   #onLost;
   #me;
+  #isGated;
   #fence;
   #listeners = new Set();
   #lastRenewed = Date.now();
@@ -294,11 +363,12 @@ class KvLease {
   #isLate = false;
   // The beat on its way, awaited by `halt()`: a beat that lands after a sweep would make the directory again.
   #inflight = null;
-  // The lock taken again under the guard, past the fence: what every write waits for meanwhile.
+  // The lock taken again under the claim on its own incarnation, past the fence: what every write waits for meanwhile.
   #reclaiming = null;
   #timer = null;
 
-  constructor({ store, keys, lostOf, path, id, ttl, poll, onLost, me }) {
+  constructor({ store, keys, lostOf, path, id, ttl, poll, onLost, me, isGated }) {
+    this.#isGated = isGated;
     this.#store = store;
     this.#keys = keys;
     this.#lostOf = lostOf;
@@ -331,7 +401,16 @@ class KvLease {
   async halt() {
     this.#stop();
     await this.#inflight;
-    await this.#reclaiming;
+    await this.#settled();
+  }
+
+  // The lock being taken again, done one way or the other: a store's failure of it is its asker's to hear.
+  async #settled() {
+    try {
+      await this.#reclaiming;
+    } catch {
+      // Told where it was asked for (`check()`), and tried again by the timer.
+    }
   }
 
   subscribe(listener) {
@@ -339,24 +418,43 @@ class KvLease {
     return () => this.#listeners.delete(listener);
   }
 
+  // The lock let go of under the claim on its own incarnation — the step a taker needs too: read and removed in two
+  // calls with nothing between them held, a lock an opener took over in that gap was removed as this one's. A taker
+  // that holds the claim is moving the lock already: it is the taker's to remove.
   async release() {
     const wasHolding = this.#isHolding;
     this.#stop();
     await this.#inflight;
-    await this.#reclaiming;
+    await this.#settled();
     this.#listeners.clear();
-    const current = parseLock(await this.#store.get(this.#keys.lock));
-    const isOurs = current?.id === this.#id;
-    if (isOurs) await this.#store.remove(this.#keys.lock);
-    if (wasHolding || isOurs) await this.#store.remove(this.#keys.beat(this.#id)).catch(() => {});
+    const { lock, claimOf, beat } = this.#keys;
+    const claim = await takeClaim(this.#store, this.#keys, claimOf(lock, this.#id), this.#me, this.#ttl, 0);
+    let isOurs = false;
+    if (claim !== null) {
+      try {
+        isOurs = parseLock(await this.#store.get(lock))?.id === this.#id;
+        if (isOurs) await this.#store.remove(lock);
+      } finally {
+        await dropClaim(this.#store, claim);
+      }
+    }
+    if (wasHolding || isOurs) await this.#store.remove(beat(this.#id)).catch(() => {});
   }
 
   #interval() {
     return Math.max(1, Math.floor(this.#ttl / 3));
   }
 
+  // A listener is its owner's code: one that throws is its own failure, never the beat's — a logger that threw
+  // here once ended the beats, and the lease lapsed unsaid.
   #tell(event) {
-    for (const listener of this.#listeners) listener(event);
+    for (const listener of this.#listeners) {
+      try {
+        listener(event);
+      } catch {
+        // Nothing of the lease's to say it with: the next event reaches the others all the same.
+      }
+    }
   }
 
   #stop() {
@@ -381,7 +479,7 @@ class KvLease {
   #beat() {
     this.#timer = null;
     if (!this.#isHolding || this.#inflight !== null || this.#reclaiming !== null) return;
-    if (Date.now() - this.#lastRenewed > this.#fence) return void this.#reclaim();
+    if (Date.now() - this.#lastRenewed > this.#fence) return void this.#reclaimUnasked();
     this.#inflight = this.#beatOnce().finally(() => {
       this.#inflight = null;
     });
@@ -410,15 +508,28 @@ class KvLease {
   // A beat that failed: tried again every `poll` ms, the first of a run told as `late`; past the fence, taken again.
   #failed(error) {
     if (!this.#isHolding) return;
-    if (!this.#isLate) {
-      this.#isLate = true;
-      this.#tell({ state: 'late', error });
-    }
-    if (Date.now() - this.#lastRenewed > this.#fence) return void this.#reclaim();
+    this.#late(error);
+    if (Date.now() - this.#lastRenewed > this.#fence) return void this.#reclaimUnasked();
     this.#schedule(this.#poll);
   }
 
-  // Past the fence: the lock taken again under the guard, once, whoever asks meanwhile waiting for the answer.
+  // The first failure of a run, told.
+  #late(error) {
+    if (this.#isLate) return;
+    this.#isLate = true;
+    this.#tell({ state: 'late', error });
+  }
+
+  // Past the fence: the lock taken again under its claim, once, whoever asks meanwhile waiting for the answer.
+  // The timer's own asking: a store's failure of it is told as `late` and tried again, never thrown at a timer.
+  async #reclaimUnasked() {
+    try {
+      await this.#reclaim();
+    } catch {
+      // Told (`late`) and scheduled again where it failed.
+    }
+  }
+
   #reclaim() {
     if (this.#reclaiming !== null) return this.#reclaiming;
     if (this.#timer !== null) clearTimeout(this.#timer);
@@ -432,32 +543,44 @@ class KvLease {
     return this.#reclaiming;
   }
 
+  // The lock taken again: under the claim on this holder's own incarnation — a taker that judged the lock stale
+  // needs the same claim, and whoever makes it first decides. The claim another opener's, or the lock no longer
+  // this id's: lost, taken. A STORE that fails is neither: the medium is down, not another opener in — a gated
+  // lease is late, the write that asked is refused with the store's error, and the lock is asked for again in
+  // `poll` ms (it was lost at the first failed call, with `lock.json` still naming this holder and nobody else in).
+  // A lease nothing asks is lost there, `late`: its holder's work would run on past a lock it cannot say it holds.
   async #reclaimOnce() {
-    const me = this.#me;
-    const guard = JSON.stringify({ id: this.#id, pid: me.pid, host: me.host, started: me.started, since: Date.now() });
+    const { lock, claimOf, beat } = this.#keys;
     try {
-      // A taker that judged this lock stale needs the guard too: whoever makes it first decides.
-      if (!(await takeGuard(this.#store, this.#keys.guard, guard, this.#ttl, me))) {
+      const claim = await takeClaim(this.#store, this.#keys, claimOf(lock, this.#id), this.#me, this.#ttl, 0);
+      if (claim === null) {
         this.#lost('taken', null);
         return false;
       }
       try {
-        const current = parseLock(await this.#store.get(this.#keys.lock));
+        const current = parseLock(await this.#store.get(lock));
         if (current?.id !== this.#id) {
           this.#lost('taken', null);
           return false;
         }
         const at = Date.now();
-        await this.#store.put(this.#keys.beat(this.#id), JSON.stringify({ at }));
+        await this.#store.put(beat(this.#id), JSON.stringify({ at }));
         if (!this.#isHolding) return false;
         this.#renewed(at);
         return true;
       } finally {
-        await this.#store.remove(this.#keys.guard);
+        await dropClaim(this.#store, claim);
       }
     } catch (error) {
-      this.#lost('late', error);
-      return false;
+      if (!this.#isGated) {
+        this.#lost('late', error);
+        return false;
+      }
+      if (this.#isHolding) {
+        this.#late(error);
+        this.#schedule(this.#poll);
+      }
+      throw error;
     }
   }
 }
@@ -510,15 +633,16 @@ const acquireLock = async ({
     signal,
     onLost,
     errors,
+    isGated: true,
   });
 };
 
 module.exports = {
   LOCK_FILE,
-  TAKEOVER_FILE,
   DEFAULT_STALE,
   LOCKS_NAMESPACE,
   beatKeyOf,
+  claimKeyOf,
   isLockKey,
   parseLock,
   sleep,

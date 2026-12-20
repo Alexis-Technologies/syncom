@@ -143,7 +143,7 @@ const rethrow = (error) => {
   throw error;
 };
 
-// The kv texts of `ns`, as puts: the lock's keys (the lock, its guard, a holder's beat) are the holder's, the identity
+// The kv texts of `ns`, as puts: the lock's keys (the lock, a claim on it, a holder's beat) are the holder's, the identity
 // is kept for last.
 const kvPuts = async (source, ns, { identity }) => {
   const puts = [];

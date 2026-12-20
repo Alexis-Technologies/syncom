@@ -532,15 +532,15 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   make a test pass — two instances minting the same seq is the bug the lock exists for. `acquireLock` takes Web Locks
   in a browser (never Node's `navigator.locks`: it is one thread's) and otherwise needs the store's exclusive `create`:
   a backend without it is `ALX_ERR_LOCK_UNSUPPORTED` (it once wrote the lock and read it back, and two openers each read
-  their own); a stale lock is taken over by one opener at a time, under the exclusive `lock.json.takeover`, and only if
+  their own); a stale lock is taken over under a CLAIM on the incarnation read (`takeClaim`: `lock.json.takeover.<id>`, exclusive; a stale claim moved the same way, under its own — never a read, a remove and a create), and only if
   the lock and its holder's beat are still the ones judged; `'wait'` gives up after `timeout` (60 s by default; Web
   Locks through the request's signal). `createDatabase({ lock: { ... } })` is the object form (`normalizeLock`). The lock
   key is a LEASE: `lock.json` is made once and never written again; its holder beats under `lock.<id>.beat` (nobody
   else writes it: the kv has no compare-and-set) every third of its `ttl` (30 s); a lock is stale by its process (another
   pid of the host dead, this pid of another `started`) or by a beat older than the HOLDER's `ttl`. `leasedDb` asks
   `check()` before every write; past two thirds of `ttl` a plain beat is the two-writers bug, so the lease takes its lock
-  again under `lock.json.takeover` (writes wait), and is lost (`#lostLease`) only where the lock or the guard is another
-  opener's. `close()` halts the beats before a sweep. A NAMED lock (src/named-lock.js, `/locks`) is the same lease over
+  again under the claim on its own id (writes wait), and is lost (`#lostLease`) only where the lock or the claim is another
+  opener's: a STORE that fails is no loss where writes are gated (`isGated`: this lock, a slot) — late, the write refused with the store's error, asked again every `poll`; a named lock nothing asks is lost there, `late`. `release()` lets go under the same claim; `#tell` contains a listener. `close()` halts the beats before a sweep. A NAMED lock (src/named-lock.js, `/locks`) is the same lease over
   a key of the `locks` namespace (or Web Locks, or the engine's `mutex`): the medium's, not a write of the database —
   `readOnlyDb`/`leasedDb` let it through, `copyEngine` never copies it.
 - **Several writers (`writers: 'many'`) are slots over shared records.** `#initMany` holds a slot (src/slot.js), opens

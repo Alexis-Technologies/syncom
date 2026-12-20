@@ -3,10 +3,10 @@
 // A named lock of a database (src/locks/locks.js, and the core's own once it needs one): one holder of a name at a
 // time among every instance over the medium — Web Locks in a browser (`syncom:lock:` and `[path, name]` as JSON,
 // never lost), the engine's own where it has one (`db.mutex`, MongoDB's lease over `{ p, name }`), else the `locks`
-// kv namespace held as the database's lock is (src/lock.js `acquireKey`: the lock `<name>`, its guard
-// `<name>~takeover`, a holder's beat `<name>~<id>~beat` — a lease beaten every third of `staleAfter`, stale by its
-// process or by its beat, taken again under the guard past two thirds, lost only where the lock or the guard is
-// another opener's). Every grant hands a FENCING TOKEN above every one before: the engine's generation, or the
+// kv namespace held as the database's lock is (src/lock.js `acquireKey`: the lock `<name>`, a claim on one
+// incarnation of it `<name>~takeover~<id>`, a holder's beat `<name>~<id>~beat` — a lease beaten every third of
+// `staleAfter`, stale by its process or by its beat, taken again under the claim on its own incarnation past two
+// thirds, lost only where the lock or that claim is another opener's). Every grant hands a FENCING TOKEN above every one before: the engine's generation, or the
 // count `<name>~gen` the holder bumps once it holds the lock — the lock read again after it, so an opener that paused
 // past its lease since it made the lock hands out nothing. A name is a sid's class (`isLockName`: letters, digits,
 // `_ @ - .`, 128 at most, no leading `.` — a kv key and a file name on every platform, as a sid is): `~` is in none,
@@ -40,7 +40,7 @@ const isLockName = (value) => typeof value === 'string' && LOCK_NAME.test(value)
 // A named lock's keys in the `locks` namespace: the lock by its name, the rest after a `~`, which no name holds.
 const namedKeys = (name) => ({
   lock: name,
-  guard: `${name}~takeover`,
+  claimOf: (key, id) => `${key}~takeover~${id}`,
   beat: (id) => `${name}~${id}~beat`,
   gen: `${name}~gen`,
 });
@@ -139,7 +139,9 @@ const letGo = async (lease) => {
  * Web Locks in a browser (`syncom:lock:` and `[path, name]` as JSON), the engine's own (`db.mutex`, MongoDB), else
  * the `locks` namespace of its kv as the database's lock is held (an exclusive `create` needed). `token` is one up at
  * every grant of the name (the engine's generation, or the namespace's count): a fencing token. `onLost(error)` hears
- * once that a held lock went (ALX_ERR_LOCK_LOST); `mode`, `timeout` and `signal` as the open's.
+ * once that a held lock went (ALX_ERR_LOCK_LOST); `mode`, `timeout` and `signal` as the open's. `isGated` says the
+ * medium asks the lock's holder before every write of it (a slot): a kv lease whose store fails is then late, never
+ * lost — where nothing asks, it is lost before its lock lapses.
  */
 const acquireNamed = async ({
   db,
@@ -151,6 +153,7 @@ const acquireNamed = async ({
   timeout = Infinity,
   signal = null,
   onLost = null,
+  isGated = false,
 }) => {
   const errors = namedErrors(path, name);
   const store = kvNamespace(db.kv, LOCKS_NAMESPACE);
@@ -203,6 +206,7 @@ const acquireNamed = async ({
       signal,
       onLost,
       errors: asked,
+      isGated,
     });
     let token = 0;
     try {

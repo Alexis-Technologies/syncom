@@ -24,6 +24,7 @@ const { serveEngine, remoteEngine, copyEngine } = require('../src/engines/engine
 const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { openShared } = require('../src/shared/shared.js');
 const { acquireNamed } = require('../src/named-lock.js');
+const { acquireSlot } = require('../src/slot.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { createLeaderPort } = require('./utils/fake-port.js');
@@ -208,6 +209,57 @@ describe('Named locks', () => {
       assert.ok(mutex.expiresAt > Date.now());
       await mutex.release();
       assert.strictEqual(mutex.expiresAt, null);
+    });
+
+    it("should tell a named lock lost, late, where its medium fails past the fence — and keep a slot's until the medium answers", async (t) => {
+      const raw = await memoryEngine().open('down');
+      t.after(() => raw.close());
+      let isDown = false;
+      const failing =
+        (name) =>
+        async (...args) => {
+          if (isDown) throw Object.assign(new Error('the medium is down'), { code: 'EIO' });
+          return raw.kv[name](...args);
+        };
+      const kv = { ...raw.kv };
+      for (const name of ['get', 'put', 'create', 'remove']) kv[name] = failing(name);
+      const db = { ...raw, kv };
+      const lost = { job: [], slot: [] };
+      const lease = { staleAfter: 90, poll: 10 };
+      const job = await acquireNamed({
+        db,
+        path: 'down',
+        name: 'job',
+        ...lease,
+        onLost: (error) => lost.job.push(error),
+      });
+      const held = await acquireSlot({
+        db,
+        path: 'down',
+        instance: null,
+        slots: 4,
+        mode: 'fail',
+        ...lease,
+        onLost: (error) => lost.slot.push(error),
+      });
+      isDown = true;
+      await waitUntil(() => lost.job.length === 1, { timeout: 2000 });
+      // Nothing asks a named lock before its holder's work goes on: told lost while the lock is still its own.
+      const { code, reason, cause } = lost.job[0];
+      assert.deepStrictEqual([code, reason, cause.code], ['ALX_ERR_LOCK_LOST', 'late', 'EIO']);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      assert.deepStrictEqual(lost.slot, [], 'the medium asks a slot’s holder at every write: late, never lost');
+      isDown = false;
+      await waitUntil(() => held.lock.expiresAt > Date.now(), { timeout: 2000 });
+      assert.deepStrictEqual(lost.slot, [], 'beaten again once the medium answers');
+      assert.strictEqual(lost.job.length, 1, 'told once');
+      await held.lock.release();
+      await job.release();
+      assert.deepStrictEqual(
+        (await raw.kv.list('locks')).filter((key) => !key.endsWith('~gen')),
+        [],
+        'no lock, beat or claim left',
+      );
     });
 
     it('should refuse a named lock over a kv without an exclusive create, naming it', async () => {

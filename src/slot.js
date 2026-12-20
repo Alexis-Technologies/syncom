@@ -162,6 +162,8 @@ const acquireSlot = async (given) => {
           poll,
           signal,
           onLost,
+          // The medium asks the slot's holder at every write (`open(path, { slot, holder })`).
+          isGated: true,
         });
         return { slot: names[i], lock };
       } catch (error) {

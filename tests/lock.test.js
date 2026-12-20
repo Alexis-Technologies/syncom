@@ -161,7 +161,7 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
     assert.strictEqual(await fsi.exists('store', LOCK_FILE), false);
   });
 
-  it('should let exactly one of the openers racing for a stale lock take it over, under the takeover guard', async () => {
+  it('should let exactly one of the openers racing for a stale lock take it over, under the claim on what it read', async () => {
     const fsi = memory();
     // A lock whose process is gone (no such pid) is stale; six openers read it at once.
     for (let round = 0; round < 5; round++) {
@@ -171,13 +171,18 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
       );
       const won = results.filter((r) => r.status === 'fulfilled');
       assert.strictEqual(won.length, 1, `round ${round}: one holder`);
-      assert.strictEqual(await fsi.exists('stale', 'lock.json.takeover'), false, 'the guard is let go of');
+      assert.strictEqual(await fsi.exists('stale', 'lock.json.takeover.gone'), false, 'the claim is let go of');
       await won[0].value.release();
     }
-    // A guard an opener left as it died mid-takeover is stale too: taken over in turn.
+    // A claim an opener left as it died mid-takeover is stale too: moved in turn, under a claim of its own.
     await fsi.write('stale', LOCK_FILE, JSON.stringify({ pid: 2 ** 30, id: 'gone', since: 1 }));
-    await fsi.write('stale', 'lock.json.takeover', JSON.stringify({ pid: 2 ** 30 + 1, id: 'dead', since: 1 }));
+    await fsi.write('stale', 'lock.json.takeover.gone', JSON.stringify({ pid: 2 ** 30 + 1, id: 'dead', since: 1 }));
     const holder = await acquireLock({ fsi, path: 'stale', mode: 'fail' });
+    assert.deepStrictEqual(
+      (await fsi.list('stale')).filter((name) => name.includes('.takeover.')),
+      [],
+      'neither claim left',
+    );
     await holder.release();
   });
 
@@ -274,7 +279,9 @@ describe('Exclusive open: the lock key is a lease', () => {
   const { Worker } = require('node:worker_threads');
   const { memory } = require('../src/memory/memory.js');
   const { processInfo } = require('../src/runtime.js');
-  const { beatKeyOf, isLockKey, TAKEOVER_FILE } = require('../src/lock.js');
+  const { beatKeyOf, claimKeyOf, isLockKey } = require('../src/lock.js');
+  // The claims on the lock (or on a claim) a directory holds now.
+  const claimsIn = async (fsi, dir) => (await fsi.list(dir)).filter((name) => name.startsWith('lock.json.takeover.'));
   const me = processInfo();
   const bodyOf = (fields) => JSON.stringify({ id: 'other', host: me.host, since: Date.now(), ttl: 60_000, ...fields });
   const waitFor = async (check, ms = 3000) => {
@@ -311,7 +318,10 @@ describe('Exclusive open: the lock key is a lease', () => {
     await waitFor(() => events.includes('renewed'));
     await db.close();
     await assert.rejects(() => fs.stat(beat), { code: 'ENOENT' }, 'the beat goes with the lock');
-    assert.ok(isLockKey(LOCK_FILE) && isLockKey(TAKEOVER_FILE) && isLockKey(beatKeyOf('x')) && !isLockKey('node.json'));
+    assert.ok(
+      isLockKey(LOCK_FILE) && isLockKey(claimKeyOf('x')) && isLockKey(beatKeyOf('x')) && !isLockKey('node.json'),
+    );
+    assert.ok(isLockKey(`${claimKeyOf('x')}.takeover.y`), 'a claim on a claim is the lock’s key too');
   });
 
   it('should free the lock a terminated worker thread held, once its lease lapsed', async (t2) => {
@@ -365,7 +375,7 @@ describe('Exclusive open: the lock key is a lease', () => {
     });
   });
 
-  it('should take its lock again under the guard once it could not beat in time, and write on: a blocked event loop, a clock that jumped', async () => {
+  it('should take its lock again under its claim once it could not beat in time, and write on: a blocked event loop, a clock that jumped', async () => {
     const fsi = memory();
     const db = await syncom.createDatabase({
       path: 'blocked',
@@ -389,7 +399,7 @@ describe('Exclusive open: the lock key is a lease', () => {
     }
     assert.deepStrictEqual(errors, [], 'nobody took the lock: nothing lost');
     assert.strictEqual(db.stats().lock.lost, false);
-    assert.strictEqual(await fsi.exists('blocked', TAKEOVER_FILE), false, 'the guard let go of');
+    assert.deepStrictEqual(await claimsIn(fsi, 'blocked'), [], 'the claim let go of');
     assert.strictEqual((await db.list()).length, 3);
     await db.close();
   });
@@ -424,8 +434,50 @@ describe('Exclusive open: the lock key is a lease', () => {
     await db.close();
   });
 
-  it("should lose the lease at its reclaim when the lock or the guard is another opener's", async () => {
-    for (const taker of ['lock', 'guard']) {
+  it("should refuse a write with the store's error while it cannot take its lock again, and write on once the store answers: no lease lost", async () => {
+    const fsi = memory();
+    let isDown = false;
+    const down = () => {
+      throw Object.assign(new Error('the disk said no'), { code: 'EIO' });
+    };
+    // The lock's own keys alone fail: the claim cannot be made, the beat cannot be laid.
+    const flaky = {
+      ...fsi,
+      create: async (dir, name, text) => (isDown && name.startsWith('lock.') ? down() : fsi.create(dir, name, text)),
+      write: async (dir, name, text) => (isDown && name.startsWith('lock.') ? down() : fsi.write(dir, name, text)),
+    };
+    const db = await syncom.createDatabase({
+      path: 'down',
+      fsi: flaky,
+      logger: false,
+      defer: 0,
+      lock: { staleAfter: 300, poll: 20 },
+    });
+    const errors = [];
+    const states = [];
+    db.on('error', (error) => errors.push(error));
+    db.on('lease', (event) => states.push(event.state));
+    await db.insert({ n: 1 });
+    const real = Date.now;
+    Date.now = () => real() + 31_000;
+    try {
+      isDown = true;
+      await assert.rejects(() => db.insert({ n: 2 }), { code: 'EIO' }, 'the write hears the store');
+      assert.strictEqual(db.readOnly, false, 'nobody took the lock');
+      isDown = false;
+      await db.insert({ n: 3 });
+    } finally {
+      Date.now = real;
+    }
+    assert.deepStrictEqual(errors, [], 'a store that failed is no lost lease');
+    assert.strictEqual(db.stats().lock.lost, false);
+    assert.ok(states.includes('late') && !states.includes('lost'), states.join(','));
+    assert.strictEqual((await db.list()).length, 2);
+    await db.close();
+  });
+
+  it("should lose the lease at its reclaim when the lock or the claim on it is another opener's", async () => {
+    for (const taker of ['lock', 'claim']) {
       const fsi = memory();
       const db = await syncom.createDatabase({
         path: 'reclaim',
@@ -440,7 +492,11 @@ describe('Exclusive open: the lock key is a lease', () => {
       if (taker === 'lock') {
         await fsi.remove('reclaim', LOCK_FILE);
         await fsi.write('reclaim', LOCK_FILE, theirs);
-      } else await fsi.write('reclaim', TAKEOVER_FILE, theirs);
+      } else {
+        // A taker that judged this holder's lock stale holds the claim on its incarnation.
+        const { id } = JSON.parse(await fsi.read('reclaim', LOCK_FILE));
+        await fsi.write('reclaim', claimKeyOf(id), theirs);
+      }
       const real = Date.now;
       Date.now = () => real() + 31_000;
       try {

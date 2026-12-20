@@ -329,7 +329,9 @@ const ENTRIES = [
   // refusal names the plugin (102.007 KB measured, 129 B of it). 102.05, raised by measure.
   // 102.1 with _id is no field on any path: isField in the op model, every kind's key refused locally (102.077 KB
   // measured, 72 B of it). 102.1, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.1 },
+  // 102.4 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (102.366 KB measured, 296 B of it). 102.4, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.4 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -445,7 +447,9 @@ const ENTRIES = [
     // 16.05, raised by measure.
     // 16.2 with the catalog's rows ride with the records of several writers: staged rows, the shared open (16.159 KB
     // measured, 144 B of it). 16.2, raised by measure.
-    budget: 16.2,
+    // 16.45 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+    // contained (16.429 KB measured, 276 B of it). 16.45, raised by measure.
+    budget: 16.45,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1030,7 +1034,9 @@ const ENTRIES = [
   // of it). 247.45, raised by measure.
   // 247.6 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
   // refusal names the plugin (247.559 KB measured, 253 B of it). 247.6, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.6 },
+  // 247.95 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (247.913 KB measured, 340 B of it). 247.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1215,7 +1221,9 @@ const ENTRIES = [
     // 16.7 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
     // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (16.666 KB measured, 197 B of it).
     // 16.7, raised by measure.
-    budget: 16.7,
+    // 17 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+    // contained (16.950 KB measured, 285 B of it). 17, raised by measure.
+    budget: 17,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1673,7 +1681,9 @@ const ENTRIES = [
   // with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length a
   // timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (7.007 KB measured, 7 B of it). 7.05, raised
   // by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.05 },
+  // 7.35 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (7.326 KB measured, 307 B of it). 7.35, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.35 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.
@@ -1751,7 +1761,9 @@ const ENTRIES = [
   // measure.
   // 13.65 with the catalog's rows ride with the records of several writers: staged rows, the shared open (13.602 KB
   // measured, 8 B of it). 13.65, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.65 },
+  // 13.9 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
+  // contained (13.868 KB measured, 273 B of it). 13.9, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.9 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

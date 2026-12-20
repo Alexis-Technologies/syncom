@@ -1340,8 +1340,16 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       // The third kept back: a renewal that keeps failing is given up while the lease is still live.
       const margin = Math.floor(staleAfter / 3);
       const listeners = new Set();
+      // A listener is its owner's: one that throws fails neither the renewal it heard of (a `renewed` that threw
+      // was read as a renewal that failed) nor the listeners after it.
       const tell = (event) => {
-        for (const listener of listeners) listener(event);
+        for (const listener of listeners) {
+          try {
+            listener(event);
+          } catch {
+            // Nothing of the lease's to say it with.
+          }
+        }
       };
       const lost = (error) => {
         if (!isHolding) return;

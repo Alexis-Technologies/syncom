@@ -456,6 +456,27 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     await a.close();
   });
 
+  it('should renew on past a listener of the lease that throws: neither late nor lost for it, the others told', async () => {
+    const client = createFakeMongo();
+    const engine = mongoEngine({ client, name: 'loud' });
+    const handle = await engine.open('app');
+    const lost = [];
+    const lease = await handle.lock({ staleAfter: 90, poll: 10, onLost: (error) => lost.push(error.code) });
+    const heard = [];
+    lease.subscribe(() => {
+      throw new Error('a logger that throws');
+    });
+    lease.subscribe((event) => heard.push(event.state));
+    await settle(160);
+    // A `renewed` that threw was read as a renewal that failed: late, then lost while the server held the lease.
+    assert.ok(heard.length >= 3, `${heard.length} renewals heard past the listener`);
+    assert.ok(!heard.includes('late'), 'a renewal that landed is not late for its listener');
+    assert.deepStrictEqual(lost, []);
+    assert.ok(lease.expiresAt > Date.now());
+    await lease.release();
+    await handle.close();
+  });
+
   it('should make the holder of a lease taken by another instance read-only: LEASE_LOST once, READ_ONLY after', async () => {
     const client = createFakeMongo();
     const engine = mongoEngine({ client, name: 'lost' });

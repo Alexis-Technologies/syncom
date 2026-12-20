@@ -125,7 +125,7 @@ sweeps):
 | `shared` | `cursor.json`, a hub's cursor in a shared log |
 | `connector` | `<name>` per connector checkpoint |
 | `uniques` | `keys.json`, the core's marker of the unique keys the storage reserves (`[entity, key]` pairs); under the files engine a key's [reservations](#uniques) too, a file each named by 64 hex digits, which `kv.list('uniques')` lists beside it. Never copied: the target of a copy reserves again at its open |
-| `locks` | the [named locks](#named-locks) held here, a lock its holder's and never copied: `<name>` the lock, `<name>~takeover` its guard while one opener takes it over, `<name>~<id>~beat` its holder's beat, `<name>~gen` the count of its grants |
+| `locks` | the [named locks](#named-locks) held here, a lock its holder's and never copied: `<name>` the lock, `<name>~takeover~<id>` the claim on one incarnation of it while one opener takes it over, `<name>~<id>~beat` its holder's beat, `<name>~gen` the count of its grants |
 | `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, sid, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
 | `tags/<tag>/index` | `catalog.json`, a tag's catalog |
 
@@ -720,14 +720,20 @@ it reads anything, with one of two mechanisms:
   pid with another `started`, the pid's earlier incarnation, as when a container restarts under the same pid), or
   once it was not beaten for `ttl` (a worker thread that died or was terminated, a pid another process took,
   another host, whose pids say nothing here). Two openers racing for a free lock lose deterministically; a stale one
-  is taken over by one opener at a time under `lock.json.takeover`, and only if the lock and its beat are still the
-  ones it judged. The holder fences itself: a beat that failed is `late` and tried again every `poll` ms, and two
+  is taken over by one opener at a time, under a claim on the incarnation it read — `lock.json.takeover.<id>`, the
+  id that lock named, made by `kv.create` — and only if the lock and its beat are still the ones it judged. A claim
+  is the right to move ONE incarnation: two openers that judged one lock stale cannot both make it, and one made for
+  an incarnation that is gone moves nothing. A claim an opener died holding is stale like a lock, and is moved the
+  same way under a claim on its own incarnation (`…takeover.<id>.takeover.<id>`, three deep at most) — never by a
+  read, a remove and a create, which two openers could each do. The holder fences itself: a beat that failed is `late` and tried again every `poll` ms, and two
   thirds of `ttl` without one that landed — a blocked event loop, a laptop that slept, a clock that jumped, which
   every write asks before it reaches the medium — is a beat no longer safe to lay plainly, so the holder takes its
-  lock again under `lock.json.takeover`, the exclusive step a taker needs too, while the writes wait: the lock still
-  its own, it beats there and writes on; the guard or the lock another opener's, the lock is lost
-  (`ALX_ERR_LEASE_LOST`, `reason: 'taken'`; `'late'` when the medium failed the reclaim), and the database is
-  read-only from there. `close()` releases it; a crash leaves
+  lock again under the claim on its own incarnation, the exclusive step a taker needs too, while the writes wait:
+  the lock still its own, it beats there and writes on; the claim or the lock another opener's, the lock is lost
+  (`ALX_ERR_LEASE_LOST`, `reason: 'taken'`), and the database is read-only from there. A medium that fails meanwhile
+  is no lost lease — nobody else is in: the write that asked is refused with the medium's error, the lease is `late`
+  and asks for its lock again every `poll`, and the database writes on once it answers. `close()` releases the lock
+  under the same claim (one an opener took over meanwhile is never removed); a crash leaves
   a lock the next open takes over once it is stale. Clocks are compared only on one machine: on a shared network
   filesystem, coordinate yourself and pass `lock: false`.
 - **The engine's lease** (`capabilities.lock: 'native'`, MongoDB). A document per path in `locks`,
@@ -779,11 +785,15 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   once. A name is a text; `remove(path)` deletes the path's mutexes.
 - **The `locks` kv namespace**, everywhere else: the [lock key's lease](#one-instance-per-database) over the
   name's own keys. `<name>` is the lock, `{ id, pid, threadId, host, started, since, ttl }`, made once by `kv.create`;
-  `<name>~<id>~beat` its holder's beat, `{ at }`, every third of `ttl`; `<name>~takeover` the guard one opener makes
-  while it takes a stale lock over, or while the holder takes its own again past two thirds of `ttl`; `<name>~gen`
+  `<name>~<id>~beat` its holder's beat, `{ at }`, every third of `ttl`; `<name>~takeover~<id>` the claim on the
+  incarnation `<id>` of the lock, made by the one opener that takes that stale lock over, or by its holder while it
+  takes its own again past two thirds of `ttl` or lets it go; `<name>~gen`
   the count of grants, `{ gen }`, moved one up by the holder once it holds the lock, and the lock read again after it,
-  so an opener that lost the lock meanwhile hands out no token. Stale, taken and lost as the database's lock is
-  (`reason: 'taken'`, or `'late'` where the medium failed the reclaim). A kv without `create` holds none:
+  so an opener that lost the lock meanwhile hands out no token. Stale and taken as the database's lock is, and lost
+  where the lock or the claim is another opener's (`reason: 'taken'`) — or `'late'` where the medium failed the
+  reclaim: nothing asks a named lock before its holder's work goes on, so it is told lost while the lock is still its
+  own, before another opener may take it (a slot's lock is the exception: the medium asks its holder at every write,
+  so it stays, late, and asks again). A kv without `create` holds none:
   `ALX_ERR_LOCK_UNSUPPORTED` with `details: { path, lock }`.
 
 A name is a sid's class (letters, digits, `_ @ - .`, 128 at most, no leading `.`), a kv key and a file name on every

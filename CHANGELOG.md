@@ -97,9 +97,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   pid could not be checked). A lock is stale once its process is known gone (another pid of the host, dead; this pid
   of an earlier start) or once it was not beaten for its holder's lease. The holder fences itself: two thirds of the
   lease without a beat that landed (a blocked event loop, a laptop that slept, a clock that jumped) is no longer safe
-  to beat plainly, so it takes its lock again under `lock.json.takeover` while its writes wait, and goes on where
-  nobody took it; where the lock or the guard is another opener's it is `ALX_ERR_LEASE_LOST` (`reason: 'taken'`, or
-  `'late'` when the medium failed), and the database is read-only from there.
+  to beat plainly, so it takes its lock again under an exclusive claim on its own incarnation
+  (`lock.json.takeover.<id>`) while its writes wait, and goes on where nobody took it; where the lock or the claim is
+  another opener's it is `ALX_ERR_LEASE_LOST` (`reason: 'taken'`), and the database is read-only from there.
   `stats().lock.expiresAt` and the `lease` event now speak of the lock key too. Node.js's `navigator.locks` is one
   thread's (a worker's lock is not seen by another thread), so it is still never used for the lock.
 
@@ -173,8 +173,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   each read their own and both hold the database — minting the same seqs, which is what the lock exists to prevent.
   A backend without `create` and without Web Locks is now `ALX_ERR_LOCK_UNSUPPORTED` (a `DataError`; `lock: false`
   opens it), and the IndexedDB file store (`createIdbFsi`) has an exclusive `create` through `add()`. A stale lock is
-  taken over by one opener at a time, under the exclusive `lock.json.takeover`: two that read the same stale lock
-  once both removed it, the second removing the first's new one. `lock: 'wait'` gives up after 60 seconds by default
+  taken over by one opener at a time, under an exclusive claim on the incarnation it read
+  (`lock.json.takeover.<id>`): two that read the same stale lock once both removed it, the second removing the
+  first's new one. `lock: 'wait'` gives up after 60 seconds by default
   (`timeout: Infinity` waits for good), and under Web Locks too, through the request's signal: it ignored `timeout`
   there and waited forever. The poll is jittered and the owner id comes from `crypto.getRandomValues`.
 
@@ -2599,6 +2600,30 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A stale lock is taken over under a claim on the lock that was read, a store that fails loses no lease, and a
+  listener that throws ends no beat.** Three things of the lock key's lease (the database's `lock.json`, a named
+  lock of the `locks` namespace, a slot). (1) The takeover's guard was ONE key for every incarnation of the lock,
+  and a stale guard — its opener died mid-takeover — was taken by a read, a remove and a create, which two openers
+  could each do: both then held the database (20 of 400 seeded orders of three openers' calls, 6 of 400 of two's).
+  The right to move a lock is now a CLAIM on the incarnation that was read, `lock.json.takeover.<id>` (a named
+  lock's `<name>~takeover~<id>`), made exclusively: two openers that judged one lock stale cannot both make it, one
+  made for an incarnation that is gone moves nothing, and a claim an opener died holding is moved the same way,
+  under a claim on its own incarnation (three deep at most). `isLockKey` takes the claims by their prefix. A holder
+  lets go under the claim on its own id too: `release()` read the lock and removed it in two calls with nothing held
+  between, and removed the lock an opener had just taken over (6 of 400 orders). (2) A holder past two thirds of its
+  lease takes its lock again, and a STORE that failed there was a lost lease after one call — the database read-only
+  for good (`ALX_ERR_READ_ONLY`) with `lock.json` still naming it and nobody else in. A store's failure is no other
+  opener: the lease stays `late`, the write that asked is refused with the store's error, the lock is asked for
+  again every `lock.poll` ms, and the database writes on once the store answers; `ALX_ERR_LEASE_LOST` is `reason:
+  'taken'` alone for the lock key (`'late'` stays the engine's lease's, MongoDB's). A slot's lock, whose holder the
+  medium asks at every write, does the same. A named lock of `/locks` does not — nothing asks it before its holder's
+  work goes on — and is still told lost there (`ALX_ERR_LOCK_LOST`, `reason: 'late'`), while the lock is its own.
+  (3) A listener of the lease was called bare: one that threw ended the kv lease's beats (the lease lapsed unsaid,
+  `stats().lock.lost` false), and over MongoDB a `renewed` that threw was read as a renewal that failed — late, then
+  lost, with the server holding the lease. Each listener is contained. Nothing is published: a `lock.json.takeover`
+  an earlier build left is no key of the lock any more and is removed by hand. Budgets raised by measure: the main
+  entry 102.4 (102.366 KB, 296 B of it), `/all` 247.95 (247.913 KB, 340 B), `/locks` 7.35 (7.326 KB, 307 B),
+  `/encryption` 17 (16.950 KB, 285 B), `/engines` 16.45 (16.429 KB, 276 B), `/dump` 13.9 (13.868 KB, 273 B).
 - **A wait for a named lock that is given up says the time that was asked for.** `ALX_ERR_LOCKED` of a
   `db.locks.request(name, { timeout })` over the `locks` kv namespace said "still held after 39 ms" for a timeout of
   40: the message was made from what was left of the time when the key was asked for, a millisecond or more short.
