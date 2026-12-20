@@ -519,7 +519,9 @@ const ENTRIES = [
   // kept (src/proofs.js) (2026-12-15) (9.260 KB measured, 17 B of it). 9.3, raised by measure.
   // 9.35 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
   // and retryFor handed on by every write method (9.329 KB measured, 35 B of it). 9.35, raised by measure.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.35 },
+  // 9.4 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
+  // of a value's and an expression's depth (9.354 KB measured, 6 B of it). 9.4, raised by measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.4 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1014,7 +1016,9 @@ const ENTRIES = [
   // after a pause (245.902 KB measured, 422 B of it). 245.95, raised by measure.
   // 246.8 with the catalog's rows ride with the records of several writers: staged rows, the shared open (246.798 KB
   // measured, 917 B of it). 246.8, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 246.8 },
+  // 247.3 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
+  // of a value's and an expression's depth (247.268 KB measured, 481 B of it). 247.3, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1476,7 +1480,9 @@ const ENTRIES = [
     // 9.2 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
     // set, the engines' `uniques` stores, the backfill; 2026-12-19) (9.173 KB measured, 208 B of it). 9.2, raised by
     // measure.
-    budget: 9.2,
+    // 9.25 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill
+    // and of a value's and an expression's depth (9.206 KB measured, 7 B of it). 9.25, raised by measure.
+    budget: 9.25,
   },
   // The OpenTelemetry adapter: the tracer and meter resolved, the instruments, the gauges.
   // 4.1 with nine instruments more — the query cache, live changes, plans, bulk rows, pipeline turns and lag, cleanup, dumps, named inserts (review №6, E7; 2026-11-02). 4.5, raised by name.
@@ -1614,7 +1620,9 @@ const ENTRIES = [
     // logged at debug (2026-12-19) (45.954 KB measured, 33 B of it). 46, raised by measure.
     // 46.35 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
     // and retryFor handed on by every write method (46.318 KB measured, 329 B of it). 46.35, raised by measure.
-    budget: 46.35,
+    // 46.4 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill
+    // and of a value's and an expression's depth (46.353 KB measured, 12 B of it). 46.4, raised by measure.
+    budget: 46.4,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1653,7 +1661,9 @@ const ENTRIES = [
   // 18.332 measured; 18.35.
   // 18.45 with its counts and ids those of the try that landed, a conflict having run a transaction again
   // (2026-12-19) (18.403 KB measured, 73 B of it). 18.45, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 18.45 },
+  // 19.1 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
+  // of a value's and an expression's depth (19.074 KB measured, 661 B of it). 19.1, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 19.1 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

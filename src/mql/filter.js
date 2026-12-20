@@ -8,9 +8,10 @@
 // text syncom stores, `$comment` is dropped and `$text: { $search }` is the catalog's `$text`. What has no meaning
 // over JSON records — `$where`, `$expr`, `$jsonSchema`, the geospatial and bitwise operators — is an ArgumentError
 // naming it. A dotted path reads into objects (and an array by an index), as a query of syncom's does. `seedOf` is
-// the document an upsert starts from: the filter's equalities, nested by their paths. Requires argument-errors.js
-// only.
+// the document an upsert starts from: the filter's equalities, nested by their paths. Requires names.js and
+// argument-errors.js only.
 
+const { isName, isDotted, isOwnKey } = require('./names.js');
 const { ArgumentError } = require('../argument-errors.js');
 
 const REFUSED = Object.freeze({
@@ -100,20 +101,29 @@ const isDate = (value) => value instanceof Date;
 
 const refuse = (what) => new ArgumentError(`mql: ${what}`);
 
+// How deep a value may nest: the core's bound of a local write (src/shape.js MAX_JSON_DEPTH), said again here — the
+// write path refuses a deeper one, and one nested by the thousand ended the copy below as a RangeError with no code.
+const MAX_VALUE_DEPTH = 64;
+
 // A value as a query compares it: a Date the ISO text syncom stores it as, an array's and an object's members too.
-const valueOf = (value) => {
+const valueOf = (value, depth = 0) => {
   if (isDate(value)) {
     if (Number.isNaN(value.getTime())) throw refuse('an invalid Date');
     return value.toISOString();
   }
-  if (Array.isArray(value)) {
+  const isList = Array.isArray(value);
+  if (!isList && !isPlainObject(value)) return value;
+  if (depth >= MAX_VALUE_DEPTH) throw refuse(`a value nests past ${MAX_VALUE_DEPTH} levels`);
+  if (isList) {
     const out = [];
-    for (let i = 0; i < value.length; i++) out.push(valueOf(value[i]));
+    for (let i = 0; i < value.length; i++) out.push(valueOf(value[i], depth + 1));
     return out;
   }
-  if (!isPlainObject(value)) return value;
   const out = {};
-  for (const key of Object.keys(value)) out[key] = valueOf(value[key]);
+  for (const key of Object.keys(value)) {
+    if (!isOwnKey(key)) throw refuse('a value has no __proto__ key');
+    out[key] = valueOf(value[key], depth + 1);
+  }
   return out;
 };
 
@@ -308,6 +318,8 @@ const checkPath = (path) => {
   if (path.length === 0) throw refuse('a field path is not empty');
   for (const segment of path.split('.')) {
     if (segment.length === 0 || segment.startsWith('$')) throw refuse(`${path} is no field path (positional: refused)`);
+    // The zone's one rule of a name (./names.js): never `__proto__`.
+    if (!isName(segment)) throw refuse(`${path} is no field path`);
   }
 };
 
@@ -393,12 +405,14 @@ const sortKey = (field, direction) => {
   throw refuse(`sort ${field}: a direction is 1 or -1`);
 };
 
-// `value` laid at a dotted `path` of `doc`, the objects on the way made.
+// `value` laid at a dotted `path` of `doc`, the objects on the way made — its own keys alone read on the way, every
+// segment a field's name (an upsert's filter is seeded before anything else checked its paths).
 const layAt = (doc, path, value) => {
+  if (!isDotted(path)) throw refuse(`${path} is no field path`);
   const parts = path.split('.');
   let at = doc;
   for (let i = 0; i < parts.length - 1; i++) {
-    if (!isPlainObject(at[parts[i]])) at[parts[i]] = {};
+    if (!Object.hasOwn(at, parts[i]) || !isPlainObject(at[parts[i]])) at[parts[i]] = {};
     at = at[parts[i]];
   }
   at[parts[parts.length - 1]] = value;

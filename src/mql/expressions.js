@@ -8,9 +8,10 @@
 // `$concat`, `$toLower`, `$toUpper`, `$size`, `$arrayElemAt`, `$in` — anything else an ArgumentError naming it, as
 // is an operator over a value of the wrong type. Values compare in the order a query sorts by (src/sorted.js
 // `compare`: nothing, booleans, numbers, strings, then the rest) and are equal as JSON is (src/shape.js
-// `deepEqual`). Requires shape.js, sorted.js and argument-errors.js only.
+// `deepEqual`). Requires names.js, shape.js, sorted.js and argument-errors.js only.
 
-const { canonical, deepEqual } = require('../shape.js');
+const { isName, isDotted } = require('./names.js');
+const { canonical, deepEqual, nestsWithin } = require('../shape.js');
 const { compare } = require('../sorted.js');
 const { ArgumentError } = require('../argument-errors.js');
 
@@ -42,6 +43,9 @@ const OPERATORS = new Set([
 ]);
 // What `$$REMOVE` evaluates to: a field a projection leaves out.
 const REMOVE = Symbol('mql.remove');
+// How deep an expression may nest: `evaluate` walks one by recursion, and an expression nested by the thousand
+// ended it as a RangeError with no code.
+const MAX_EXPRESSION_DEPTH = 64;
 
 const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const refuse = (what) => new ArgumentError(`mql: ${what}`);
@@ -247,10 +251,19 @@ const evaluate = (expression, doc) => {
   const out = {};
   for (let i = 0; i < keys.length; i++) {
     if (keys[i].startsWith('$')) throw refuse(`${keys[i]}: an expression object names one operator, or fields`);
+    if (!isName(keys[i])) throw refuse(`${JSON.stringify(keys[i])} is no field name`);
     const value = evaluate(expression[keys[i]], doc);
     if (value !== undefined && value !== REMOVE) out[keys[i]] = value;
   }
   return out;
+};
+
+/** `expression` as given, held to its depth before a row is run through it (`what` names it in the refusal). */
+const checkExpression = (expression, what) => {
+  if (!nestsWithin(expression, MAX_EXPRESSION_DEPTH)) {
+    throw refuse(`${what}: an expression nests past ${MAX_EXPRESSION_DEPTH} levels`);
+  }
+  return expression;
 };
 
 // A projection's spec as a tree of what it does by path: `true` kept, `false` dropped, `{ expression }` computed,
@@ -283,7 +296,7 @@ const leafOf = (path, value, matcherOf) => {
     if (keys.length === 1 && keys[0] === '$meta') throw refuse(`projection ${path}: $meta is not supported`);
   }
   if (typeof value === 'number' || typeof value === 'boolean') return isTruthy(value);
-  return { expression: value };
+  return { expression: checkExpression(value, `projection ${path}`) };
 };
 
 // `$slice: n` (the first n, the last -n) or `[skip, n]` (from the end where skip is negative): `{ skip, count }`,
@@ -360,8 +373,10 @@ const compute = (out, doc, tree) => {
   for (const key of Object.keys(tree)) {
     const node = tree[key];
     if (isTree(node)) {
-      if (!isPlainObject(out[key])) {
-        if (out[key] !== undefined || !hasComputed(node)) continue;
+      // An own key of `out` alone: what it inherits is not the document's.
+      const held = Object.hasOwn(out, key) ? out[key] : undefined;
+      if (!isPlainObject(held)) {
+        if (held !== undefined || !hasComputed(node)) continue;
         out[key] = {};
       }
       compute(out[key], doc, node);
@@ -397,6 +412,7 @@ const projectionOf = (spec, matcherOf = null) => {
     if (path.length === 0 || path.startsWith('$') || path.includes('.$')) {
       throw refuse(`projection: ${path} is not supported (positional and $ fields refused)`);
     }
+    if (!isDotted(path)) throw refuse(`projection: ${path} is no field path`);
     const leaf = leafOf(path, spec[path], matcherOf);
     lay(tree, path, leaf);
     // `_id` stays unless dropped: kept alone, it makes an inclusion; dropped, neither.
@@ -429,4 +445,4 @@ const hasArrayLeaves = (tree) => {
   return false;
 };
 
-module.exports = { REMOVE, fieldValue, keyOf, evaluate, projectionOf };
+module.exports = { REMOVE, fieldValue, keyOf, evaluate, checkExpression, projectionOf };

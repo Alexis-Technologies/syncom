@@ -3965,6 +3965,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **A filter, an update, a projection or a pipeline of `/mql` can no longer write `Object.prototype` or end the
+  process.** Two ways into `Object.prototype` from a caller's input: a projection that computed a field under
+  `__proto__` (`find`, `findOne`, `$project`, a `findOneAnd…` projection — `compute` read `out['__proto__']`, which is
+  the prototype of every object, and wrote into it), and an upsert's filter (`{ "__proto__.x": … }`, alone, under
+  `$eq`, under `$and`, in a `bulkWrite` — `layAt` walked to it the same way). One `findOne` copied a field of a
+  record onto every object of the process. Every name is held to one rule now (src/mql/names.js: a segment of the
+  core's — non-empty, no control character, never `__proto__` — and no operator) wherever one is taken: a path of a
+  filter, a sort, a projection, an update, `$unset`, `$unwind` and its `includeArrayIndex`, `$group`'s fields,
+  `$count`, `$addFields`/`$set`, a key of an expression's object; a key `__proto__` of a document or a value is
+  refused; and the walks that make a property on the way read own keys alone. And one update ended the process:
+  `{ $set: { "tags.16000000": "x" } }` padded the array with nulls up to the index — and stored and replicated them
+  — until the heap ran out; an index more than 1 000 past the array's end is an `ArgumentError` now. A value or an
+  expression nested by the thousand ended the recursion that walks it as a bare `RangeError`: a value nests 64
+  levels (the bound of every write) and an expression 64, each an `ArgumentError`. Budgets raised by measure: `/mql`
+  19.1 (19.074 KB, 661 B of it), `/all` 247.3 (247.268 KB, 481 B), `/versions` 46.4 (46.353 KB, 12 B), `/schema` 9.25
+  (9.206 KB, 7 B), `/undo` 9.4 (9.354 KB, 6 B).
 - **A peer is told of no scope it was not granted.** `hello` answered the host's whole vector, so a client of one scope
   learned the name of every other, who writes there and how many ops; a host that had joined a state said each of them
   twice. The vector at `hello` and beside a snapshot holds the global streams, those of the scopes granted and the

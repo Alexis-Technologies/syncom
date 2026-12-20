@@ -233,6 +233,23 @@ collection, the writers are forwarded to the leader as the `collection` procedur
 `RegExp` as `{ $regex, $options }` — and answered as the leader's own: `insertedId` the leader's landing names,
 `ALX_ERR_BULK_WRITE` with its `writeErrors` and `result` made again.
 
+## Names and bounds
+
+A filter, an update, a projection and a pipeline often come from the caller of a request, so every name in them is
+held to one rule before it is used, and no number in them sizes what the process holds:
+
+| What | Rule |
+| --- | --- |
+| A field name: a segment of a dotted path, an output field of a stage, a key of an expression's object | Non-empty, no `$` first, no control character, never `__proto__`; anything else is an `ArgumentError` before a record is read or written |
+| A key of a document or of a value (an insert, a replacement, an operator's value) | Never `__proto__` (`JSON.parse` makes it an own key): an `ArgumentError` |
+| An array index in an update path (`items.5`) | At most 1 000 past the array's end: the elements between are laid as `null`, stored and replicated. Farther is an `ArgumentError` naming the path. A number under a field that holds no array is a key of an object |
+| How deep a value nests | 64 levels, the bound of every write; deeper is an `ArgumentError` |
+| How deep an expression nests | 64 levels, checked once where the projection or the stage is parsed; deeper is an `ArgumentError` |
+| How deep a filter nests | 32 levels of `$and`, `$or`, `$nor`, `$not`, `$elemMatch` |
+
+A `$regex` from a caller is run as it is, and a stage holds up to 100 000 rows: put a limit of your own in front of
+input you do not trust (see [Security](https://github.com/Alexis-Technologies/syncom/blob/main/SECURITY.md)).
+
 ## Not supported
 
 `watch()` as a change stream (`select().watch()` is syncom's), `createIndex()`, `listCollections()`,

@@ -9,9 +9,10 @@
 // memory as MongoDB runs it (`applyTo`) and sets the field whole; `$setOnInsert` is left for an insert. An upsert that
 // inserts lays the equalities of its filter, `$setOnInsert`, `$set` and `$currentDate` as the new record (`upsertOf`)
 // and runs the rest over it as an update of the record, but what names a field of the record it starts as: that runs
-// here, in memory, too. Requires filter.js, shape.js, sorted.js and argument-errors.js only.
+// here, in memory, too. Requires filter.js, names.js, shape.js, sorted.js and argument-errors.js only.
 
 const { isPlainObject, valueOf } = require('./filter.js');
+const { isName } = require('./names.js');
 const { deepEqual } = require('../shape.js');
 const { compare } = require('../sorted.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -48,7 +49,8 @@ const checkPath = (path, op) => {
     if (parts[i] === '$' || parts[i].startsWith('$[')) {
       throw refuse(`${op} ${path}: positional updates are not supported`);
     }
-    if (parts[i].length === 0 || parts[i].startsWith('$')) throw refuse(`${op} ${path} is no field path`);
+    // The zone's one rule of a name (./names.js): no operator, never `__proto__`.
+    if (!isName(parts[i])) throw refuse(`${op} ${path} is no field path`);
   }
   if (parts[0] === '_id') throw refuse(`${op} ${path}: _id is the storage's, never written`);
   if (parts[0] === 'sid') throw refuse(`${op} ${path}: sid names the record, never written`);
@@ -277,6 +279,8 @@ const upsertOf = (seed, update, matcherOf) => {
 };
 
 const INDEX = /^(?:0|[1-9]\d*)$/;
+// How far past an array's end an update may lay an element, the gap filled with nulls.
+const MAX_BACKFILL = 1000;
 
 // What a segment of a path names in `at`: an object's key, an array's index (a key that is no index refused).
 const keyIn = (at, segment, path) => {
@@ -298,15 +302,20 @@ const holderOf = (doc, parts, isMade, path) => {
     }
     if (next !== undefined && next !== null) throw refuse(`${path}: ${parts[i]} holds no fields to reach into`);
     if (!isMade) return null;
-    layIn(at, key, {});
+    layIn(at, key, {}, path);
     at = at[key];
   }
   return at;
 };
 
-// A value laid in an object by key, or in an array by index — the elements before it, where there are none, null.
-const layIn = (holder, key, value) => {
+// A value laid in an object by key, or in an array by index — the elements before it, where there are none, null:
+// every one of them stored and replicated, so an index more than MAX_BACKFILL past the array's end is refused (one
+// update of `tags.16000000` ended the process, out of memory).
+const layIn = (holder, key, value, path) => {
   if (Array.isArray(holder)) {
+    if (key > holder.length + MAX_BACKFILL) {
+      throw refuse(`${path}: element ${key} is more than ${MAX_BACKFILL} past the array's end`);
+    }
     while (holder.length < key) holder.push(null);
   }
   holder[key] = value;
@@ -354,18 +363,18 @@ const applyTo = (doc, op, path, value, matcherOf) => {
   if (holder === null) return;
   const last = keyIn(holder, parts[parts.length - 1], path);
   const current = Object.hasOwn(holder, last) ? holder[last] : undefined;
-  if (op === '$set') layIn(holder, last, valueOf(value));
+  if (op === '$set') layIn(holder, last, valueOf(value), path);
   else if (op === '$unset') {
     // An array keeps its length: its element is null, as MongoDB leaves it.
     if (Array.isArray(holder)) {
       if (current !== undefined) holder[last] = null;
     } else delete holder[last];
-  } else if (op === '$inc') layIn(holder, last, (numberAt(op, path, current) ?? 0) + value);
-  else if (op === '$mul') layIn(holder, last, (numberAt(op, path, current) ?? 0) * value);
+  } else if (op === '$inc') layIn(holder, last, (numberAt(op, path, current) ?? 0) + value, path);
+  else if (op === '$mul') layIn(holder, last, (numberAt(op, path, current) ?? 0) * value, path);
   else if (op === '$min' || op === '$max') {
     const given = valueOf(value);
     const order = current === undefined ? 0 : compare(given, current);
-    if (current === undefined || (op === '$min' ? order < 0 : order > 0)) layIn(holder, last, given);
+    if (current === undefined || (op === '$min' ? order < 0 : order > 0)) layIn(holder, last, given, path);
   } else if (op === '$rename') {
     if (current === undefined) return;
     delete holder[last];
@@ -374,7 +383,7 @@ const applyTo = (doc, op, path, value, matcherOf) => {
     if (current !== undefined && !Array.isArray(current)) {
       throw refuse(`${op} ${path} takes a field that holds an array`);
     }
-    layIn(holder, last, op === '$push' ? pushInto(current ?? [], value) : addedTo(current ?? [], value));
+    layIn(holder, last, op === '$push' ? pushInto(current ?? [], value) : addedTo(current ?? [], value), path);
   } else if (Array.isArray(current)) holder[last] = shrunk(op, current, value, matcherOf);
 };
 

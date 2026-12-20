@@ -62,7 +62,7 @@ src/header.js             what names an op, the core's: the header (v1, `prev` l
                           (`digest`), the fingerprint (SHA-256 of the header) — requires digest.js and shape.js only (the signing subpath
                           ships it); `link` in src/commit.js sets an op's `prev` from the op before it in its stream
 src/shape.js              isPlainObject, own, asJson, isRecordSid, isStreamName, isWellFormed — what enters is checked here
-src/paths.js              field paths: isPath, ancestorsOf, isUnder, valueAt, MAX_PATHS — no requires
+src/paths.js              field paths: isSegment, isPath, ancestorsOf, isUnder, valueAt, MAX_PATHS — no requires
 src/compose.js            compose (the paths nested for a reader), decompose (a reading back to the fields) — requires paths.js
 src/args.js               spliceArgs, treeArgs, markArgs, setElements, jsonValue, isNodeId — the write API’s argument checks, shared by Database and realize() in patch.js; triesIn, what a write method hands on of its options — requires paths.js and argument-errors.js only
 src/order/order.js        the @alexify/syncom/order subpath — fractional indexes over a 62-letter alphabet (Loro's rule, MIT), as strings, for ordering records — requires argument-errors.js only; the tree plugin uses it for a node's place

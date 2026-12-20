@@ -16,20 +16,34 @@ src/mql/reads.js          findOf, countOf, aggregateOf; a record as a document (
 src/mql/writes.js         writersOf: insertOne/Many, updateOne/Many, replaceOne, deleteOne/Many, findOneAnd…, bulkWrite as
                           transactions of the database's; ROW_CODES — requires filter.js, update.js, expressions.js, reads.js,
                           shape.js and errors.js only
+src/mql/names.js          isName, isDotted, isOwnKey — the zone's one rule of a name from outside before it is a property's: a
+                          path's segment of the core's (never `__proto__`), and no operator — requires paths.js only
 src/mql/filter.js         toQuery (a filter of MongoDB's as syncom's query), toSort, seedOf (an upsert's equalities) — requires
-                          argument-errors.js only
+                          names.js and argument-errors.js only
 src/mql/update.js         updateOf (checked), deltaOf (syncom's operators over a field, a path into one in memory), upsertOf,
-                          applyTo (one operator in memory, MongoDB's walk), documentOf — requires filter.js, shape.js, sorted.js
-                          and argument-errors.js only
-src/mql/expressions.js    evaluate (an aggregation expression), projectionOf, fieldValue — requires shape.js, sorted.js and
-                          argument-errors.js only
+                          applyTo (one operator in memory, MongoDB's walk), documentOf — requires filter.js, names.js, shape.js,
+                          sorted.js and argument-errors.js only
+src/mql/expressions.js    evaluate (an aggregation expression), checkExpression, projectionOf, fieldValue — requires names.js,
+                          shape.js, sorted.js and argument-errors.js only
 src/mql/aggregate.js      planOf (what the cursor answers of a pipeline), runStages (the rest in memory), MAX_STAGE_ROWS — requires
-                          filter.js, expressions.js, sorted.js and errors.js only
+                          filter.js, names.js, expressions.js, sorted.js and errors.js only
 src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the driver's cursor shapes — requires argument-errors.js only
 ```
 
 ## Rules
 
+- **A name from outside is held to one rule before it is a property's, and nothing of the input sizes the process.** A
+  filter, an update, a projection and a pipeline come from a request's caller as often as from code. Every name they
+  bring — a path's segment, an output field of a stage, a key of an expression's object, of a document, of a value —
+  goes through ./names.js (`isName`, `isDotted`: the core's segment, never `__proto__`, no operator; `isOwnKey` for a
+  key copied) where it is PARSED, and every walk that makes or reads a property on the way reads own keys alone
+  (`Object.hasOwn` in `layAt`, `compute`, `withValue`, the update's `holderOf`): `out['__proto__']` read is
+  `Object.prototype`, and a write under it was every object's of the process. A new place that takes a name checks it
+  there; a new walker reads own keys. An update lays an array's element at most `MAX_BACKFILL` (1 000) past its end
+  (`layIn`: the nulls between are stored and replicated — `tags.16000000` ended the process), a value nests
+  `MAX_VALUE_DEPTH` (64, the core's of a local write) and an expression `MAX_EXPRESSION_DEPTH` (64), the first held
+  by `valueOf`'s own count and the second ONCE where the expression is parsed (`checkExpression`, the core's
+  iterative `nestsWithin`) — never by the recursion that would walk it: a RangeError of the stack has no code.
 - **A plugin's method never shadows a Collection's.** The `collection` hook (src/writes.js `withCollectionMethods`)
   refuses a name a Collection answers to, so `distinct()` is the collection's own — syncom's query, an array one value,
   a record without the field `null` — and `/mql` has no `distinct` of its own. A method is bound to its collection; a

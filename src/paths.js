@@ -63,4 +63,4 @@ const valueAt = (view, path) => {
   return at;
 };
 
-module.exports = { MAX_PATH_DEPTH, MAX_PATH, MAX_PATHS, isPath, ancestorsOf, isUnder, valueAt };
+module.exports = { MAX_PATH_DEPTH, MAX_PATH, MAX_PATHS, isSegment, isPath, ancestorsOf, isUnder, valueAt };

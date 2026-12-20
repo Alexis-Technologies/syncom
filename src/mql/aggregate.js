@@ -7,10 +7,11 @@
 // `$count`), `$sort`, `$skip`, `$limit`, `$count`, `$unwind`, the expressions `expressions.js` evaluates. A stage
 // that holds rows — `$group`'s groups and the values its `$push`/`$addToSet` keep, a `$sort` (all its rows, or as
 // many as the `$limit` after it) — holds MAX_STAGE_ROWS of them at most, `ALX_ERR_STAGE_LIMIT` past it; any other
-// stage is an ArgumentError naming it. Requires filter.js, expressions.js, sorted.js and errors.js only.
+// stage is an ArgumentError naming it. Requires filter.js, names.js, expressions.js, sorted.js and errors.js only.
 
 const { toQuery, toSort } = require('./filter.js');
-const { evaluate, fieldValue, keyOf, projectionOf, REMOVE } = require('./expressions.js');
+const { isName, isDotted } = require('./names.js');
+const { evaluate, fieldValue, keyOf, projectionOf, checkExpression, REMOVE } = require('./expressions.js');
 const { compare } = require('../sorted.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 
@@ -90,6 +91,11 @@ const checked = (stage) => {
   if (name === '$group') return { name, spec: groupOf(spec) };
   if (name === '$unwind') return { name, spec: unwindOf(spec) };
   if (!isPlainObject(spec)) throw refuse(`${name} takes an object of fields`);
+  // `$addFields` / `$set`: every field it lays is a path of names.
+  for (const path of Object.keys(spec)) {
+    if (!isDotted(path)) throw refuse(`${name}: ${path} is no field path`);
+    checkExpression(spec[path], `${name} ${path}`);
+  }
   return stage;
 };
 
@@ -97,16 +103,14 @@ const unsetSpec = (spec) => {
   const fields = Array.isArray(spec) ? spec : [spec];
   const out = {};
   for (let i = 0; i < fields.length; i++) {
-    if (typeof fields[i] !== 'string') throw refuse('$unset takes a field path or an array of them');
+    if (!isDotted(fields[i])) throw refuse('$unset takes a field path or an array of them');
     out[fields[i]] = 0;
   }
   return out;
 };
 
 const countName = (spec) => {
-  if (typeof spec !== 'string' || spec.length === 0 || spec.startsWith('$') || spec.includes('.')) {
-    throw refuse('$count takes a field name');
-  }
+  if (!isName(spec) || spec.includes('.')) throw refuse('$count takes a field name');
   return spec;
 };
 
@@ -117,16 +121,16 @@ const groupOf = (spec) => {
   const fields = [];
   for (const field of Object.keys(spec)) {
     if (field === '_id') continue;
-    if (field.includes('.') || field.startsWith('$')) throw refuse(`$group: ${field} is no field name`);
+    if (field.includes('.') || !isName(field)) throw refuse(`$group: ${field} is no field name`);
     const accumulator = spec[field];
     if (!isPlainObject(accumulator) || Object.keys(accumulator).length !== 1) {
       throw refuse(`$group ${field} takes { $accumulator: expression }`);
     }
     const op = Object.keys(accumulator)[0];
     if (!ACCUMULATORS.has(op)) throw refuse(`$group ${field}: accumulator ${op} is not supported`);
-    fields.push({ field, op, expression: accumulator[op] });
+    fields.push({ field, op, expression: checkExpression(accumulator[op], `$group ${field}`) });
   }
-  return { id: spec._id, fields };
+  return { id: checkExpression(spec._id, '$group _id'), fields };
 };
 
 const unwindOf = (spec) => {
@@ -134,10 +138,9 @@ const unwindOf = (spec) => {
   if (!isPlainObject(given) || typeof given.path !== 'string' || !given.path.startsWith('$') || given.path.length < 2) {
     throw refuse('$unwind takes a field path ($field) or { path, includeArrayIndex, preserveNullAndEmptyArrays }');
   }
+  if (!isDotted(given.path.slice(1))) throw refuse(`$unwind: ${given.path} is no field path`);
   const index = given.includeArrayIndex;
-  if (index !== undefined && (typeof index !== 'string' || index.startsWith('$'))) {
-    throw refuse('$unwind includeArrayIndex takes a field name');
-  }
+  if (index !== undefined && !isDotted(index)) throw refuse('$unwind includeArrayIndex takes a field name');
   return { path: given.path.slice(1), index: index ?? null, isKept: given.preserveNullAndEmptyArrays === true };
 };
 
@@ -147,7 +150,9 @@ const withValue = (doc, path, value) => {
   const out = { ...doc };
   let at = out;
   for (let i = 0; i < parts.length - 1; i++) {
-    at[parts[i]] = isPlainObject(at[parts[i]]) ? { ...at[parts[i]] } : {};
+    // An own key alone: what `at` inherits is not the document's to copy.
+    const held = Object.hasOwn(at, parts[i]) ? at[parts[i]] : undefined;
+    at[parts[i]] = isPlainObject(held) ? { ...held } : {};
     at = at[parts[i]];
   }
   const last = parts[parts.length - 1];

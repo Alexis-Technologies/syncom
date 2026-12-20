@@ -1295,3 +1295,119 @@ describe('mql: the corners', () => {
     await assert.rejects(other.User.bulkWrite([{ deleteOne: { filter: { sid: 'x' } } }]), RangeError);
   });
 });
+
+// A filter, an update, a projection and a pipeline come from a request's caller as often as from code: a name is
+// held to one rule before it is a property's, and nothing of it sizes what the process holds.
+describe('mql: what comes from outside', () => {
+  // A body as a request brings it: JSON.parse makes `__proto__` an own key.
+  const body = (text) => JSON.parse(text);
+  const KEYS = ['polluted', 'pp2', 'pp3', 'pp4', 'pp5', 'pp6'];
+
+  it('should refuse __proto__ as a field name wherever a name is taken, and leave Object.prototype as it was', async (t) => {
+    const db = await people(t);
+    const { User } = db;
+    const calls = {
+      'a find projection': () =>
+        User.find({}, { projection: body('{"__proto__.polluted": {"$literal": "yes"}}') }).toArray(),
+      'a findOne projection': () =>
+        User.findOne({ sid: 'ada' }, { projection: body('{"name":1,"__proto__.polluted":"$name"}') }),
+      'a $project stage': () => User.aggregate([{ $project: body('{"__proto__.pp2": {"$literal": 1}}') }]).toArray(),
+      'an $addFields stage': () =>
+        User.aggregate([{ $addFields: body('{"__proto__.pp3": {"$literal": 1}}') }]).toArray(),
+      'a $set stage': () => User.aggregate([{ $set: body('{"a.__proto__.pp3": 1}') }]).toArray(),
+      'an $unset stage': () => User.aggregate([{ $unset: '__proto__.pp3' }]).toArray(),
+      'a $group field': () => User.aggregate([{ $group: body('{"_id": null, "__proto__": {"$sum": 1}}') }]).toArray(),
+      'a $count name': () => User.aggregate([{ $count: '__proto__' }]).toArray(),
+      'an $unwind path': () => User.aggregate([{ $unwind: '$__proto__.pp6' }]).toArray(),
+      'an $unwind index': () =>
+        User.aggregate([{ $unwind: { path: '$tags', includeArrayIndex: '__proto__.pp6' } }]).toArray(),
+      'an expression object': () =>
+        User.aggregate([{ $project: { made: body('{"__proto__": {"pp2": 1}}') } }]).toArray(),
+      'an upsert filter': () =>
+        User.updateOne(body('{"__proto__.pp4": "yes", "sid": "zed"}'), { $set: { name: 'Z' } }, { upsert: true }),
+      'an upsert filter $eq': () =>
+        User.updateOne(body('{"__proto__.pp4": {"$eq": "yes"}}'), { $set: { name: 'Z' } }, { upsert: true }),
+      'an upsert filter under $and': () =>
+        User.findOneAndUpdate(body('{"$and":[{"__proto__.pp4": 7}]}'), { $set: { name: 'Z' } }, { upsert: true }),
+      'a bulkWrite upsert': () =>
+        User.bulkWrite([
+          { updateOne: { filter: body('{"__proto__.pp4": 1}'), update: { $set: { n: 1 } }, upsert: true } },
+        ]),
+      'a $set path': () => User.updateOne({ sid: 'ada' }, { $set: body('{"address.__proto__.pp5": 1}') }),
+      'a $rename target': () => User.updateOne({ sid: 'ada' }, { $rename: { name: '__proto__.pp6' } }),
+      'a sort key': () => User.find({}, { sort: body('{"__proto__.pp6": 1}') }).toArray(),
+      'a filter path': () => User.find(body('{"__proto__.pp6": 1}')).toArray(),
+      'a document key': () => User.insertOne(body('{"sid":"h1","__proto__":{"pp6":1}}')),
+      'a value key': () => User.updateOne({ sid: 'ada' }, { $set: { address: body('{"__proto__":{"pp6":1}}') } }),
+      'a findOneAndUpdate projection': () =>
+        User.findOneAndUpdate(
+          { sid: 'ada' },
+          { $set: { name: 'Ada2' } },
+          { projection: body('{"__proto__.polluted": true}') },
+        ),
+    };
+    for (const name of Object.keys(calls)) {
+      await assert.rejects(async () => calls[name](), INVALID_ARGUMENT, name);
+      for (const key of KEYS) assert.strictEqual({}[key], undefined, `${name} wrote Object.prototype.${key}`);
+    }
+    // A control character is no name either; `constructor` and `prototype` are plain names of own keys.
+    await assert.rejects(async () => User.find({}, { projection: { 'a\u0000b': 1 } }).toArray(), INVALID_ARGUMENT);
+    await User.updateOne({ sid: 'ada' }, { $set: { 'constructor.prototype.pp6': 1 } });
+    assert.strictEqual({}.pp6, undefined);
+    assert.deepStrictEqual((await User.findOne({ sid: 'ada' })).constructor, { prototype: { pp6: 1 } });
+    // The record the refused calls named is as it was but for that.
+    assert.strictEqual((await User.findOne({ sid: 'ada' })).name, 'Ada');
+    assert.strictEqual(await User.findOne({ sid: 'zed' }), null);
+  });
+
+  it('should refuse an array index far past the end, and a value or an expression nested past its bound, as arguments', async (t) => {
+    const db = await people(t);
+    const { User } = db;
+    // An update pads an array with nulls up to the index it names — every one stored and replicated.
+    for (const index of [1_000_000, 16_000_000]) {
+      const update = body(`{"$set": {"tags.${index}": "x"}}`);
+      await assert.rejects(User.updateOne({ sid: 'ed' }, update), {
+        ...INVALID_ARGUMENT,
+        message: /past the array's end/,
+      });
+    }
+    await assert.rejects(User.updateOne({ sid: 'ed' }, { $set: { 'tags.1001': 'x' } }), INVALID_ARGUMENT);
+    assert.deepStrictEqual((await User.findOne({ sid: 'ed' })).tags, [], 'nothing written');
+    // Where no array is there, a number names a key of an object made on the way: nothing is padded.
+    await User.updateOne({ sid: 'ed' }, { $inc: { 'grid.5000.n': 1 } });
+    assert.deepStrictEqual((await User.findOne({ sid: 'ed' })).grid, { 5000: { n: 1 } });
+    await User.updateOne({ sid: 'ed' }, { $set: { 'tags.3': 'x' } });
+    assert.deepStrictEqual((await User.findOne({ sid: 'ed' })).tags, [null, null, null, 'x']);
+    await User.updateOne({ sid: 'ed' }, { $set: { 'tags.1003': 'far' } });
+    assert.strictEqual((await User.findOne({ sid: 'ed' })).tags.length, 1004, 'a thousand past the end is the bound');
+    // A value and an expression are walked by recursion: nested by the thousand, each is an argument refused —
+    // never a RangeError of the stack, which has no code.
+    const nested = (depth, leaf, wrap) => {
+      let value = leaf;
+      for (let i = 0; i < depth; i++) value = wrap(value);
+      return value;
+    };
+    const deep = nested(20_000, 1, (inner) => ({ a: inner }));
+    const lists = nested(20_000, 1, (inner) => [inner]);
+    const expression = nested(20_000, '$age', (inner) => ({ $add: [inner, 1] }));
+    const refusedDeep = (call, what) =>
+      assert.rejects(async () => call(), { ...INVALID_ARGUMENT, message: /nests past/ }, what);
+    await refusedDeep(() => User.updateOne({ sid: 'ada' }, { $set: { deep } }), 'a value of an update');
+    await refusedDeep(() => User.updateOne({ sid: 'ada' }, { $set: { 'address.deep': lists } }), 'a value at a path');
+    await refusedDeep(() => User.find({ deep }).toArray(), 'a value of a filter');
+    await refusedDeep(() => User.insertOne({ sid: 'deep', deep }), 'a document');
+    await refusedDeep(() => User.find({}, { projection: { sum: expression } }).toArray(), 'a projection');
+    await refusedDeep(() => User.aggregate([{ $addFields: { sum: expression } }]).toArray(), 'a stage');
+    await refusedDeep(() => User.aggregate([{ $group: { _id: expression } }]).toArray(), 'a group key');
+    await refusedDeep(
+      () => User.aggregate([{ $group: { _id: null, n: { $sum: expression } } }]).toArray(),
+      'an accumulator',
+    );
+    // Under the bound it is taken as ever.
+    const shallow = nested(40, 1, (inner) => ({ a: inner }));
+    await User.updateOne({ sid: 'ada' }, { $set: { shallow } });
+    assert.deepStrictEqual((await User.findOne({ sid: 'ada' })).shallow, shallow);
+    const sum = nested(30, '$age', (inner) => ({ $add: [inner, 1] }));
+    assert.strictEqual((await User.findOne({ sid: 'ada' }, { projection: { sum } })).sum, 66);
+  });
+});
