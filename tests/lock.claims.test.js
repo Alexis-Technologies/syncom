@@ -10,6 +10,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os');
 const { acquireKey, beatKeyOf, claimKeyOf, LOCK_FILE } = require('../src/lock.js');
+const { waitUntil } = require('./utils/mesh.js');
 
 const KEYS = Object.freeze({ lock: LOCK_FILE, claimOf: (key, id) => `${key}.takeover.${id}`, beat: beatKeyOf });
 const coded = (message, code) => Object.assign(new Error(message), { code });
@@ -223,14 +224,13 @@ describe('the lock key: a holder past its fence', () => {
     const gated = { isGated: true, staleAfter: 90, poll: 10, onLost: (error) => lost.push(error.reason) };
     const lease = await open(store, gated);
     state.down = true;
-    // Past the lease with nothing asked: the timer alone tries, and tries again.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.ok(state.failed >= 3, `${state.failed} tries while the medium was down`);
+    // Past the lease with nothing asked: the timer alone tries, and tries again — waited for, not slept for.
+    await waitUntil(() => state.failed >= 3, { timeout: 5000 });
     assert.deepStrictEqual(lost, []);
     // Another opener takes the lapsed lock meanwhile (its own store is up): now it IS lost.
     data.set(LOCK_FILE, JSON.stringify({ ...dead('theirs'), pid: process.pid, since: Date.now() }));
     state.down = false;
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await waitUntil(() => lost.length > 0, { timeout: 5000 });
     assert.deepStrictEqual(lost, ['taken']);
     assert.strictEqual(lease.check(), false);
   });
@@ -241,7 +241,9 @@ describe('the lock key: a holder past its fence', () => {
     // A named lock's: its holder's work runs on, so a lock it cannot take again is told lost before it lapses.
     const lease = await open(store, { staleAfter: 90, poll: 10, onLost: (error) => lost.push(error) });
     state.down = true;
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await waitUntil(() => lost.length > 0, { timeout: 5000 });
+    // Told once: the timer that told it is not armed again.
+    await new Promise((resolve) => setTimeout(resolve, 40));
     assert.strictEqual(lost.length, 1, 'told once');
     assert.deepStrictEqual([lost[0].code, lost[0].reason, lost[0].cause.code], ['ALX_ERR_LEASE_LOST', 'late', 'EIO']);
     assert.strictEqual(lease.check(), false);
@@ -259,11 +261,8 @@ describe('the lock key: a holder past its fence', () => {
       throw new Error('a logger that throws');
     });
     lease.subscribe((event) => heard.push(event.state));
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    assert.ok(
-      heard.filter((state) => state === 'renewed').length >= 3,
-      `${heard.length} beats heard past the listener`,
-    );
+    const beats = () => heard.filter((state) => state === 'renewed').length;
+    await waitUntil(() => beats() >= 3, { timeout: 5000 });
     assert.strictEqual(lease.check(), true);
     assert.ok(Date.now() - JSON.parse(data.get(beatKeyOf(lease.id))).at < 60);
     await lease.release();

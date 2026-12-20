@@ -9,6 +9,7 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { serviceSkip } = require('./utils/services.js');
+const { waitUntil } = require('./utils/mesh.js');
 const { createDatabase, memoryEngine } = require('../src/all/all.js');
 const { outbound } = require('../index.js');
 const { mongoEngine } = require('../src/mongodb/mongodb.js');
@@ -1527,12 +1528,9 @@ describe('MongoDB engine (the driver)', { skip: serviceSkip('MONGODB_URL') }, ()
     assert.deepStrictEqual((await again.at('v1').get(id)).title, 'Draft');
     assert.strictEqual(await again.validate(), true);
     await again.close();
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // The change stream's word is waited for: half a second was the guess of a quiet machine.
+    await waitUntil(() => heard.some((message) => message.records?.[0] === id), { timeout: 10_000 });
     stop();
-    assert.ok(
-      heard.some((message) => message.records?.[0] === id),
-      'the follower heard the record',
-    );
     assert.ok(
       heard.every((message) => message.log === undefined && message.error === undefined),
       'the records alone, and no error',

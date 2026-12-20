@@ -278,6 +278,9 @@ describe('createTelemetry: what enables it', () => {
     assert.strictEqual(await countOf('syncom.dump.pages', 'syncom.kind', 'import'), 2, 'a page a mode');
     const { cleanup } = require('../src/cleanup/cleanup.js');
     await storage.Post.delete('p1');
+    // A tombstone is folded once it is older than the clock reads — and its stamp may be a few ms ahead of the clock,
+    // where the writes above came faster than a millisecond each (it was swept the very ms it was made, and skipped).
+    while (Date.now() <= storage.stats().log.latestTs) await new Promise((resolve) => setTimeout(resolve, 1));
     const sweeper = cleanup(storage, { minimumDeletedTime: 0, awaitSync: false });
     assert.deepStrictEqual(await sweeper.run(), { folded: 1, dropped: 0, skipped: 0 });
     assert.strictEqual(await countOf('syncom.cleanup.tombstones', 'syncom.result', 'folded'), 1);
