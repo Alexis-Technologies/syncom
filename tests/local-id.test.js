@@ -120,4 +120,50 @@ describe('the storage-local _id of a record', () => {
     const page = await a.snapshot({ limit: 10 });
     assert.ok(!JSON.stringify(page).includes('"_id"'));
   });
+
+  it('should refuse _id as a field in every method that writes one, whatever the kind of the op', async () => {
+    const db = await open({ engine: memoryEngine() });
+    const doc = await db.Task.insert({ n: 1, tags: ['a'] });
+    const { sid } = doc;
+    const before = await db.get(sid);
+    const calls = {
+      inc: () => db.inc(sid, '_id', 5),
+      'inc under it': () => db.inc(sid, '_id/x', 5),
+      add: () => db.add(sid, '_id', ['x']),
+      remove: () => db.remove(sid, '_id', ['x']),
+      unset: () => db.unset(sid, ['n', '_id']),
+      splice: () => db.splice(sid, '_id', 0, 0, 'text'),
+      push: () => db.push(sid, '_id', [1]),
+      setAt: () => db.setAt(sid, '_id', 0, 1),
+      move: () => db.move(sid, '_id', 0, 1),
+      updateText: () => db.updateText(sid, '_id', 'text'),
+      mark: () => db.mark(sid, '_id', 0, 1, 'bold', true),
+      treeMove: () => db.treeMove(sid, '_id', 'n1'),
+      treeRemove: () => db.treeRemove(sid, '_id', 'n1'),
+      $inc: () => db.update(sid, { $inc: { _id: 1 } }),
+      $push: () => db.update(sid, { $push: { _id: 1 } }),
+      $addToSet: () => db.update(sid, { $addToSet: { _id: 1 } }),
+      $unset: () => db.update(sid, { $unset: { _id: '' } }),
+      $rename: () => db.update(sid, { $rename: { n: '_id' } }),
+      swap: () => db.swap(sid, { _id: 2 }, { n: 1 }),
+      modify: () => db.modify(sid, (data) => ({ ...data, _id: 3 })),
+      transact: () => db.transact((tx) => tx.inc(sid, '_id', 1)),
+      'a patch': () => db.applyPatches(sid, [{ action: 'put', field: '_id', value: 1 }]),
+      'a patch of a counter': () => db.applyPatches(sid, [{ action: 'inc', field: '_id', value: 1 }]),
+      'a document': async () => {
+        const held = await db.Task.document(sid);
+        return held.inc('_id', 1);
+      },
+    };
+    for (const name of Object.keys(calls)) {
+      await assert.rejects(async () => calls[name](), { name: 'ArgumentError' }, name);
+      assert.deepStrictEqual(await db.get(sid), before, `${name} wrote nothing`);
+    }
+    assert.strictEqual(typeof db.localIdOf(sid), 'number', 'the storage’s id is as it was');
+    // What a whole record and a tombstone carry of it is left out, as a row read back and written whole is.
+    await db.delete(sid, { data: { _id: 7, reason: 'gone' } });
+    const other = await db.insert({ $type: 'Task', '_id/x': 1, n: 3 });
+    assert.deepStrictEqual(await db.get(other), { $type: 'Task', n: 3 });
+    await db.close();
+  });
 });

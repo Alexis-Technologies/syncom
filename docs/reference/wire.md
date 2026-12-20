@@ -56,7 +56,12 @@ stream. A stamp more than `sync.maxSkew` (24 hours) ahead of the receiver's
 clock — the op's `ts`, or any stamp a `merge`'s `meta` holds — is refused the
 same way (`ALX_ERR_SKEW`). The payload fields are checked where they land: an op the
 engine does not admit changes nothing, is reported as `ALX_ERR_OP_REFUSED` with
-`reason: 'malformed'`, and is still logged and relayed.
+`reason: 'malformed'`, and is still logged and relayed. A field is a path that is not `_id` nor under it (`isField`
+in `src/paths.js`): `_id` is each node's own storage id of the record, answered beside its data and never part of
+it. A `write`'s or a `set`'s data that names it lands without that field, an `unset` of it does nothing, an op of
+another kind whose `key` is it (`inc`, `add`, `remove`, `splice`, `assign`, `move`, `mark`, `tree`) is `malformed`
+as above, and a record joined as state loses it from every map of its `meta` — so from its data. The same on
+every node: the op is logged and relayed as it came.
 
 ### Types and payloads
 

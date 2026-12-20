@@ -47,7 +47,7 @@
 
 const { deepEqual, isPlainObject, own } = require('./shape.js');
 const { isJsonValue, jsonValue, fieldNames, setElements } = require('./args.js');
-const { isPath } = require('./paths.js');
+const { isField } = require('./paths.js');
 const { EMPTY, HOME, missing } = require('./plugin.js');
 const { ArgumentError } = require('./argument-errors.js');
 
@@ -157,7 +157,6 @@ const diffViews = (from, fromKinds, to, toKinds, options = {}) => {
   return unsets.length === 0 ? patches : unsets.concat(patches);
 };
 
-const isField = (value) => isPath(value);
 // The actions the core realizes itself; a plugin's (`splice`, `mark`,
 // `treeMove`, `treeRemove`) come from the registry.
 const ACTIONS = new Set(['put', 'unset', 'write', 'inc', 'add', 'remove', 'delete', 'purge']);

@@ -118,7 +118,7 @@ const { deepEqual, OP_TYPES, asJson, isPlainObject, own, hasAny } = require('./s
 const { packOps, unpackOps } = require('./sync/wire.js');
 const { lazyField, putLazy, copyData } = require('./lazy.js');
 const { limitsOf, HOME, EMPTY: NO_PLUGINS } = require('./plugin.js');
-const { isPath, ancestorsOf, isUnder, MAX_PATHS } = require('./paths.js');
+const { isField, ancestorsOf, isUnder, MAX_PATHS } = require('./paths.js');
 
 const createEntry = () => ({
   data: {},
@@ -448,7 +448,7 @@ const normalizeOnce = (meta, bounds, dropped) => {
     for (const field of Object.keys(map)) {
       if (fields.has(field)) continue;
       fields.add(field);
-      if (isPath(field)) kept.push(field);
+      if (isField(field)) kept.push(field);
     }
   }
   if (kept.length < fields.size || kept.length > MAX_PATHS) {
@@ -743,7 +743,7 @@ const applyUnset = (entry, fields, stamp, delta, plugins) => {
   const { meta } = entry;
   for (let i = 0; i < fields.length; i++) {
     const field = fields[i];
-    if (!isPath(field)) continue;
+    if (!isField(field)) continue;
     if (compareClock(stamp, meta.base) < 0) continue;
     if (compareClock(own(meta.gone, field), stamp) >= 0) continue;
     meta.gone[field] = stamp;
@@ -766,7 +766,7 @@ const applyFields = (entry, fields, stamp, delta, rejected, plugins, changes = n
   // prototype chain nothing here should walk. The clock is read the same
   // way, or a field called `constructor` would meet Object's.
   for (const field of Object.keys(fields)) {
-    if (!isPath(field)) continue;
+    if (!isField(field)) continue;
     if (roomFor(entry, field, 'register', stamp, delta, rejected, plugins) !== null) continue;
     const held = own(meta.clock, field);
     const order = compareClock(held, stamp);
@@ -878,7 +878,7 @@ const SET_STEPS = 32;
 const applySet = (entry, op, stamp, delta, rejected, plugins, changes) => {
   const { meta } = entry;
   const { key: field } = op;
-  if (!isPath(field) || !isKey(op.origin) || !Array.isArray(op.value)) {
+  if (!isField(field) || !isKey(op.origin) || !Array.isArray(op.value)) {
     return void malformed(field, rejected);
   }
   if (roomFor(entry, field, 'set', stamp, delta, rejected, plugins) !== null) return;
@@ -944,7 +944,7 @@ const applySet = (entry, op, stamp, delta, rejected, plugins, changes) => {
 const applyBlock = (entry, op, stamp, delta, rejected, mod, limits, changes) => {
   const { meta } = entry;
   const { key: field, value: payload } = op;
-  if (!isPath(field) || !isKey(op.origin) || !isPlainObject(payload)) {
+  if (!isField(field) || !isKey(op.origin) || !isPlainObject(payload)) {
     return void malformed(field, rejected);
   }
   const kind = mod.kindOfOp(op);
@@ -1205,7 +1205,7 @@ const applyOp = (previous, op, limits = null, lost = null) => {
     return outcome(false, true);
   } else if (op.type === 'inc') {
     const { key: field, value } = op;
-    if (!isPath(field) || !isKey(op.origin) || !Number.isFinite(value)) {
+    if (!isField(field) || !isKey(op.origin) || !Number.isFinite(value)) {
       malformed(field, rejected);
     } else if (roomFor(entry, field, 'counter', stamp, delta, rejected, plugins) === null) {
       if (compareClock(stamp, floorOf(meta, field)) >= 0) landInc(entry, op, delta, rejected, plugins, changes);

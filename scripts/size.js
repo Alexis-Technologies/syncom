@@ -327,7 +327,9 @@ const ENTRIES = [
   // of it). 101.9, raised by measure.
   // 102.05 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
   // refusal names the plugin (102.007 KB measured, 129 B of it). 102.05, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.05 },
+  // 102.1 with _id is no field on any path: isField in the op model, every kind's key refused locally (102.077 KB
+  // measured, 72 B of it). 102.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -525,7 +527,9 @@ const ENTRIES = [
   // and retryFor handed on by every write method (9.329 KB measured, 35 B of it). 9.35, raised by measure.
   // 9.4 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
   // of a value's and an expression's depth (9.354 KB measured, 6 B of it). 9.4, raised by measure.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.4 },
+  // 9.45 with _id is no field on any path: isField in the op model, every kind's key refused locally (9.432 KB
+  // measured, 79 B of it). 9.45, raised by measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.45 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1080,7 +1084,9 @@ const ENTRIES = [
   // 45.45 with one rule of what a word tells (src/vector.js `newsOf`, `wordsOf`), said a scope at a time, taken
   // whenever its own node says it and said again to a host that names the pusher only now (2026-12-15) (45.440 KB
   // measured, 287 B of it). 45.45, raised by measure.
-  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.45 },
+  // 45.55 with _id is no field on any path: isField in the op model, every kind's key refused locally (45.517 KB
+  // measured, 108 B of it). 45.55, raised by measure.
+  { label: 'text — browser (@alexify/syncom/text)', entry: 'src/text/text.js', platform: 'browser', budget: 45.55 },
   // The tree kind alone, with the fractional indexes a place is made of and
   // the argument checks it shares with the core (5.1 measured).
   // 5.5 with the field-name check unset shares with it (src/args.js).
@@ -1632,7 +1638,9 @@ const ENTRIES = [
     // and of a value's and an expression's depth (46.353 KB measured, 12 B of it). 46.4, raised by measure.
     // 46.45 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
     // refusal names the plugin (46.428 KB measured, 77 B of it). 46.45, raised by measure.
-    budget: 46.45,
+    // 46.5 with _id is no field on any path: isField in the op model, every kind's key refused locally (46.482 KB
+    // measured, 56 B of it). 46.5, raised by measure.
+    budget: 46.5,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1677,7 +1685,9 @@ const ENTRIES = [
   // KB measured, 2649 B of it). 21.7, raised by measure.
   // 21.75 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
   // refusal names the plugin (21.719 KB measured, 59 B of it). 21.75, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 21.75 },
+  // 21.85 with _id is no field on any path: isField in the op model, every kind's key refused locally (21.809 KB
+  // measured, 92 B of it). 21.85, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 21.85 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

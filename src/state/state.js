@@ -11,7 +11,7 @@
 // takes a state. Requires paths.js, shape.js, symbols.js and
 // argument-errors.js only: it ships to the browser.
 
-const { valueAt, isPath } = require('../paths.js');
+const { valueAt, isField } = require('../paths.js');
 const { isPlainObject } = require('../shape.js');
 const { CREATE } = require('../symbols.js');
 const { ArgumentError } = require('../argument-errors.js');
@@ -20,7 +20,7 @@ const PREFIX = 'state.';
 
 const pathArg = (method, path) => {
   if (path === undefined || path === null) return null;
-  if (!isPath(path)) throw new ArgumentError(`${method}() takes a path (segments joined by '/')`);
+  if (!isField(path)) throw new ArgumentError(`${method}() takes a path (segments joined by '/', never _id)`);
   return path;
 };
 
@@ -145,7 +145,7 @@ const createState = (db, name, { local = false } = {}) => {
     get: async (path) => inner.get(pathArg('get', path)),
     set: async (path, value) => {
       // `set(value)`: the whole state.
-      if (value === undefined && (typeof path !== 'string' || !isPath(path))) return inner.set(null, path);
+      if (value === undefined && (typeof path !== 'string' || !isField(path))) return inner.set(null, path);
       return inner.set(pathArg('set', path), value);
     },
     delete: async (path) => inner.delete(pathArg('delete', path)),

@@ -983,6 +983,49 @@ const runSyncEngineTests = (assert, createStorage) => {
     await assert.rejects(() => solo.sync.start(), /connect/);
   });
 
+  it("should take no _id from a peer as a field: a write lands without it, an op of a kind on it is malformed, a snapshot's record loses it", async (t2) => {
+    const a = await createStorage(t2, 'A');
+    const honest = await a.insert({ name: 'honest' });
+    const errors = [];
+    a.on('error', (error) => errors.push(`${error.code}:${error.rejected?.[0]?.reason ?? ''}`));
+    let seq = 0;
+    const from = (more) => ({ origin: 'peer', seq: ++seq, ts: Date.now() + seq, ...more });
+    // A whole record that names the storage's id of another, a set of the field and of a path under it, and the
+    // ops of the other kinds on it.
+    const page = [
+      from({ type: 'write', sid: 'evil', data: { name: 'evil', _id: 1, '_id/x': 2 } }),
+      from({ type: 'set', sid: 'evil', data: { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', '_id/y': 1, name: 'evil2' } }),
+      from({ type: 'inc', sid: 'evil', key: '_id', value: 5 }),
+      from({ type: 'add', sid: 'evil', key: '_id/set', value: ['x'] }),
+      from({ type: 'unset', sid: 'evil', value: ['_id'] }),
+    ];
+    const result = await a.applyRemote(page);
+    // Every op is the stream's — logged, none a gap — and what names `_id` alone changes nothing.
+    assert.strictEqual(result.gaps, 0);
+    assert.deepStrictEqual(await a.get('evil'), { name: 'evil2' });
+    assert.strictEqual(
+      Object.keys((await a.snapshot()).records.find((record) => record.sid === 'evil').meta.clock).join(),
+      'name',
+    );
+    assert.deepStrictEqual(
+      errors.filter((line) => line.startsWith('ALX_ERR_OP_REFUSED')),
+      ['ALX_ERR_OP_REFUSED:malformed', 'ALX_ERR_OP_REFUSED:malformed'],
+      'the counter’s and the set’s op on it',
+    );
+    assert.strictEqual(a.vector.peer, 5, 'the stream went on past them');
+    // A record joined as state: its meta's maps lose the field, so its data never comes along.
+    const record = JSON.parse(JSON.stringify((await a.snapshot()).records.find((entry) => entry.sid === honest)));
+    const stamp = [Date.now() + 100, 'peer'];
+    record.sid = 'joined';
+    record.data = { name: 'joined', _id: 7 };
+    record.meta.clock = { name: stamp, _id: stamp, '_id/z': stamp };
+    record.meta.counters = { _id: { peer: [5, 5, 0] } };
+    await a.mergeSnapshot([record]);
+    assert.deepStrictEqual(await a.get('joined'), { name: 'joined' });
+    // And the owner is never left with a field it cannot take off: there is none.
+    await assert.rejects(a.unset('evil', '_id'), { name: 'ArgumentError' });
+  });
+
   it('should refuse a merge op whose meta is stamped beyond maxSkew as SKEW, the clock staying below the horizon', async (t2) => {
     const a = await createStorage(t2, 'A');
     const errors = [];

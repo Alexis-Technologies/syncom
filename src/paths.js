@@ -27,6 +27,12 @@ const hasControl = (value) => {
 // `__proto__` (a key assigned under it would replace a prototype).
 const isSegment = (value) => value.length > 0 && value !== '__proto__' && !hasControl(value);
 
+// The storage's own id of a record (src/engine.js `_id`): read beside the record's data, never a field of it.
+const LOCAL_ID = '_id';
+
+/** Whether a path is the storage's own id of the record, or under it: what names no field. */
+const isUnderLocalId = (key) => key === LOCAL_ID || key.startsWith('_id/');
+
 /** Whether `key` is a field path: segments of at most MAX_PATH_DEPTH, MAX_PATH characters in all. */
 const isPath = (key) => {
   if (typeof key !== 'string' || key.length === 0 || key.length > MAX_PATH) return false;
@@ -38,6 +44,14 @@ const isPath = (key) => {
   }
   return true;
 };
+
+/**
+ * Whether `key` names a FIELD of a record: a path, and not the storage's own id (`_id`, or a path under it) — which
+ * every medium answers beside the data and none stores in it. The op model admits a field by this alone: a peer's
+ * `write` that names `_id` lands without it, an op of a kind on it is malformed, a snapshot's meta loses it — a
+ * record that held `_id` in its data read as another record's storage id, and its owner could not take it off.
+ */
+const isField = (key) => isPath(key) && !isUnderLocalId(key);
 
 /** The proper prefixes of `path`, shortest first: `a`, `a/b` for `a/b/c`; none for a plain name. */
 const ancestorsOf = (path) => {
@@ -63,4 +77,15 @@ const valueAt = (view, path) => {
   return at;
 };
 
-module.exports = { MAX_PATH_DEPTH, MAX_PATH, MAX_PATHS, isSegment, isPath, ancestorsOf, isUnder, valueAt };
+module.exports = {
+  MAX_PATH_DEPTH,
+  MAX_PATH,
+  MAX_PATHS,
+  isSegment,
+  isUnderLocalId,
+  isPath,
+  isField,
+  ancestorsOf,
+  isUnder,
+  valueAt,
+};

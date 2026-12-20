@@ -7,7 +7,7 @@
 // anything itself): patch.js and the undo subpath ship with them, without the
 // op model.
 
-const { isPath, MAX_PATH_DEPTH, MAX_PATH } = require('./paths.js');
+const { isPath, isUnderLocalId, MAX_PATH_DEPTH, MAX_PATH } = require('./paths.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 const MAX_NODE_ID = 128;
@@ -44,6 +44,7 @@ const fieldName = (method, key) => {
       `${method}() takes a field name or a path of them (${shown}): segments of at most ${MAX_PATH_DEPTH}, ${MAX_PATH} characters in all, none empty or __proto__`,
     );
   }
+  if (isUnderLocalId(key)) throw new ArgumentError(`${method}(): _id is the storage's own id of the record, read-only`);
 };
 
 // What unset() takes: a field name, or a non-empty array of them, each a

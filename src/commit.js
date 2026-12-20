@@ -24,7 +24,7 @@ const { ENTRIES } = require('./symbols.js');
 const { keepRev } = require('./local-id.js');
 const { isPlainObject, asJson, VALIDATED, MAX_MESSAGE, isRecordSid, invalidSid } = require('./shape.js');
 const { nestsWithin, MAX_JSON_DEPTH, MAX_WIRE_DEPTH } = require('./shape.js');
-const { ancestorsOf } = require('./paths.js');
+const { ancestorsOf, isUnderLocalId } = require('./paths.js');
 const { compose } = require('./compose.js');
 
 // What a commit came to: an op, `null` for a write that changed nothing,
@@ -662,20 +662,26 @@ const shallow = (payload) => {
 // primitive value): only an object is copied, into one new payload.
 const isObject = (value) => value !== null && typeof value === 'object';
 
-// `_id` is the record's storage id (src/engine.js), the medium's and read-only: a whole record written leaves it out
-// — a row read back and written whole carries it — and a write of fields, an unset or a path under it is refused.
-const LOCAL_ID = '_id';
-const isUnderLocalId = (field) => field === LOCAL_ID || field.startsWith(`${LOCAL_ID}/`);
+// `_id` is the record's storage id (src/engine.js), the medium's and read-only: a whole record written — and what a
+// tombstone carries — leaves it out (a row read back and written whole carries it), and every other op that names
+// it, or a path under it, is refused whatever its type: a set's fields, an unset's names, and the `key` of a
+// counter's, a set's, a list's, a text's and a tree's op (`inc(sid, '_id', 5)` once made the field, which read as
+// the storage's id of another record). src/paths.js says what is under it; src/ops.js holds a peer to the same.
 const localIdRule = (type, payload) => {
-  const { data, value } = payload;
-  if (type === 'write' && isObject(data) && Object.hasOwn(data, LOCAL_ID)) {
+  const { data, value, key } = payload;
+  if ((type === 'write' || type === 'delete') && isObject(data)) {
+    let isCarrying = false;
+    for (const field of Object.keys(data)) {
+      if (isUnderLocalId(field)) isCarrying = true;
+    }
+    if (!isCarrying) return payload;
     const rest = {};
-    for (const key of Object.keys(data)) {
-      if (key !== LOCAL_ID) rest[key] = data[key];
+    for (const field of Object.keys(data)) {
+      if (!isUnderLocalId(field)) rest[field] = data[field];
     }
     return { ...payload, data: rest };
   }
-  let isNaming = false;
+  let isNaming = typeof key === 'string' && isUnderLocalId(key);
   if (type === 'set' && isObject(data)) {
     for (const field of Object.keys(data)) {
       if (isUnderLocalId(field)) isNaming = true;

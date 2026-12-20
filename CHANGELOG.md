@@ -4008,6 +4008,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Security
 
+- **`_id` is no field of a record, on any path.** A record's `_id` is the storage's own id of it — answered beside
+  the data, used by `{ _id }` queries, never replicated — and only `set`, a whole write and `unset` kept it out of
+  the data. Locally `inc(sid, '_id', 5)`, `add`, `push`, a list's, a text's and a tree's methods and the update
+  operators made a field `_id`, which became an op and replicated; and a PEER's op or a snapshot's record could
+  carry one whatever the local rule said: `get()` of such a record answered another record's storage id, the log
+  relayed it, and its owner could not take it off (`unset(['_id'])` was refused). One rule now (`isField`,
+  src/paths.js: a path that is not `_id` nor under it). Locally every method that writes a field refuses it, the
+  kinds' and the patches' too, and a whole record or a tombstone's data that carries it is written without it.
+  From a peer a `write` or a `set` lands without the field, an op of another kind on it is `malformed`
+  (`ALX_ERR_OP_REFUSED`, logged and relayed: no gap), and a record joined as state loses it from every map of its
+  meta, so from its data. An app state's path may not be `_id` either. Budgets raised by measure: the main entry 102.1
+  (102.077 KB, 72 B of it), `/text` 45.55 (45.517 KB, 108 B), `/mql` 21.85 (21.809 KB, 92 B), `/undo` 9.45 (9.432 KB,
+  79 B), `/versions` 46.5 (46.482 KB, 56 B).
 - **A filter, an update, a projection or a pipeline of `/mql` can no longer write `Object.prototype` or end the
   process.** Two ways into `Object.prototype` from a caller's input: a projection that computed a field under
   `__proto__` (`find`, `findOne`, `$project`, a `findOneAnd…` projection — `compute` read `out['__proto__']`, which is
