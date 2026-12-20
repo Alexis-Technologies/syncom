@@ -58,16 +58,17 @@ database asks nothing a medium lacks.
 | `localId` | `false` | A record read answers its `_id`, the medium's own name of the record, and `write()` the ones it made (see [records](#records)) |
 | `uniques` | `false` | A `uniques` store keeps a unique key's reservations, and a write set's `uniques` member lands with the rest (see [uniques](#uniques)) |
 | `concurrent` | `false` | Several instances write the database at once, each through a slot of its own (see [Many writers](#many-writers)) |
+| `catalogRows` | `false` | The catalog's rows ride in a write set (`catalog`) and `catalog.rows()` lists them whole: several writers keep them in step with the records and open from them (see [Many writers](#many-writers)) |
 
 What the shipped engines declare:
 
-| Engine | `atomicBatch` | `indexes` | `changeStream` | `exclusiveCreate` | `lock` | `shared` | `blobs` | `append` | `localId` | `uniques` | `concurrent` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` | true | true | false |
-| `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false | true | true | false |
-| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true | where a `BroadcastChannel` |
-| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true | true | true |
-| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true | true | `transactions` and `changes` |
+| Engine | `atomicBatch` | `indexes` | `changeStream` | `exclusiveCreate` | `lock` | `shared` | `blobs` | `append` | `localId` | `uniques` | `concurrent` | `catalogRows` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `filesEngine(fsi)` | false | false | false | where `fsi.create` | `'kv'` | false | true | where `fsi.append` | true | true | false | false |
+| `memoryEngine()` | true | true | true | true | `'kv'` | true | true | false | true | true | false | false |
+| `idbEngine()` | true | true | where a `BroadcastChannel` | true | `'kv'` | true | true | false | true | true | where a `BroadcastChannel` | false |
+| `sqliteEngine()` | true | true | false | true | `'kv'` | false | true | false | true | true | true | true |
+| `mongoEngine()` | `transactions` | true | `changes` | true | `'native'` | true | true | false | true | true | `transactions` and `changes` | false |
 
 The wrappers (`atRest()`, `blobsEngine()`, an engine over a port) answer the capabilities of the engine they wrap,
 `localId` included; `atRest()` answers `indexes`, `uniques` and `concurrent` false, and an engine over a port
@@ -284,7 +285,10 @@ the same way, the list filtered to digests; `atRest(store)` does not. A read-onl
 
 `catalog.load()` → `{ indexes, stamp, rows }` or `null`; `catalog.save(indexes, stamp, { all, changed, whole })`
 writes what changed (`changed`: the sids put since the last save, `null` for a row removed; `whole` when the
-store holds none of this catalog's rows and `all()` is every row).
+store holds none of this catalog's rows and `all()` is every row). Where `capabilities.catalogRows`,
+`catalog.rows()` → `{ indexes, rows: [[sid, row]…] }` lists every row the store holds, whatever its head says
+(`indexes`: the head's, or `null`): what an instance of several writers opens from — the rows landed with the
+records, by their write sets, and no save.
 
 `changes.subscribe(listener)` → the unsubscribe. The listener hears `{ p, records: sids }` per write set of
 another instance (IndexedDB also `{ p, log: [first, last] }` per log group, and tells two handles of one engine
@@ -334,6 +338,10 @@ chain's block and tail ride in it as kv puts.
     drop?: [entity, key][], put?: [entity, key, value, sid][],
     remove?: ([entity, key, value] | [entity, key, value, sid])[],  // with a sid: only where it still holds the value
     claim?: [entity, key, value, sid][],       // where capabilities.concurrent: a put only where no other sid holds it
+  },
+  catalog?: {                                  // where capabilities.catalogRows: the catalog's rows, with the records
+    put?: ([sid, row] | [sid, row, rev])[],    // with a rev: only where the record is at that rev now
+    remove?: sid[],
   },
 }
 ```
@@ -410,6 +418,17 @@ instances write one database at once (`createDatabase({ writers: 'many' })`), ea
 - **A set answers the revs it made.** `{ assigned, revs }`: `revs` a `Map` of sid → the rev each record the set
   wrote (not removed) holds now — MongoDB's for a set where any row is based on a rev, empty for one where none is
   (no rev is read for nobody's comparison); SQLite's for every set, its statements answering the rev they wrote.
+- **The catalog's rows ride with the records**, where `capabilities.catalogRows`. A write set's `catalog` member is
+  landed in the set's transaction, after its records: `remove` (a sid) first, then `put` — `[sid, row]`, a row an
+  object stored as the engine stores a catalog row. A row put for a record the SAME set makes is stored with the
+  `_id` the engine gave the record (`row._id`); `[sid, row, rev]` lands only where the record is at `rev` as the
+  transaction reads it, and is skipped otherwise — never a conflict: it is how an instance lays the row of a record
+  it read, without taking over one another instance wrote since. The core stamps every such row with what it was
+  derived under (`row.h`: the collections' definitions and the schema version) and writes the head `'~rows'` once
+  (`catalog.save('~rows', '', …)`), which is no index key of any build: one writer that opens over such a store
+  rebuilds its catalog. At its open an instance of several writers takes the rows of its own build, LISTS the
+  records' sids, reads the records that have no such row and lays theirs at the rev read, and drops a row whose
+  record is gone (a folded tombstone keeps its row).
 
 A rev, a claim or `with` needs the engine's transactions: without them each is an `ArgumentError`.
 

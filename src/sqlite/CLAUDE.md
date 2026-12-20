@@ -98,6 +98,7 @@ synchronous = FULL` for the connection; a connection the engine opened gets `jou
   the lock's row of `kv` first (`holds`), under the file's write lock, and an id that is not the holder's is
   `slotLost`: ALX_ERR_LEASE_LOST with `slot`, nothing written. A handle without a holder pays nothing (`writing` is
   `transaction`, `put` is `run`). A blob's rows are not asked: content-addressed, laid never over another.
+- **The catalog's rows ride in a set (`catalogRows`).** `landCatalog` runs in the set's transaction after its records: `remove`, then `put` — a row of a record the set INSERTED stored with its rowid as `_id` (`assigned`), one laid at a rev only where `recordRevs` reads that rev under the write lock (skipped otherwise). `catalog.rows()` lists the table whatever the head says; a row that does not parse is no row (`catalog.row.unreadable`), never the whole listing's failure. A set of rows alone notes no change (no record moved).
 - **A slot's set is noted; the others poll for it.** A handle opened with a slot draws a writer's token
   (`randomText`) and notes every set that writes or removes a record as a row of `changes` in the set's transaction:
   `n` one up from the path's last (`MAX(n) + 1` under the write lock, so a path's rows are consecutive — never

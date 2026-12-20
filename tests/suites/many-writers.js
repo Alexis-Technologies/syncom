@@ -803,6 +803,121 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.deepStrictEqual(errors, ['ALX_ERR_FOLLOW_LOST', 'ALX_ERR_FOLLOW_LOST']);
   });
 
+  it("should open from the rows the records carry where the engine lands them: no record read, another build's rows read again", async (t) => {
+    const inner = medium();
+    // What an opening instance reads of the records: its pages of whole records.
+    const reads = { records: 0 };
+    const counted = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const getMany = (sids) => {
+          reads.records += sids.length;
+          return db.records.getMany(sids);
+        };
+        return { ...db, records: { ...db.records, getMany } };
+      },
+    };
+    const path = `rows-${process.pid}-${++n}`;
+    const schema = { entities: { Task: { index: ['status'] } } };
+    const open = async (options = {}) => {
+      const db = await createDatabase({ engine: counted, path, logger: false, writers: 'many', schema, ...options });
+      t.after(() => db.close().catch(() => {}));
+      return db;
+    };
+    const first = await open();
+    const sids = [];
+    for (let i = 0; i < 30; i++) {
+      sids.push(await first.insert({ $type: 'Task', status: i % 3 === 0 ? 'open' : 'done', i }));
+    }
+    await first.update(sids[1], { status: 'open' });
+    await first.delete(sids[0]);
+    await first.purge(sids[3]);
+    const opened = async (db) => (await db.Task.select({ status: 'open' }).fetch()).map((task) => task.i);
+    const expected = await opened(first);
+    assert.strictEqual(expected.length, 9, 'ten open at first, one more, two gone');
+    // One more instance: its catalog is the rows the writes landed — queries answered, the storage's ids known — and
+    // where the engine carries the rows no record is read for them.
+    reads.records = 0;
+    const second = await open();
+    if (inner.capabilities.catalogRows === true) assert.strictEqual(reads.records, 0, 'opened from the rows');
+    assert.deepStrictEqual((await opened(second)).sort(), [...expected].sort());
+    assert.strictEqual(await second.has(sids[0]), false, 'a tombstone is a row too');
+    assert.strictEqual(await second.has(sids[3]), false);
+    assert.strictEqual(second.localIdOf(sids[5]), first.localIdOf(sids[5]));
+    assert.strictEqual(await second.Task.count({}), 28);
+    // What it writes rides too: a third reads none of it either.
+    const late = await second.insert({ $type: 'Task', status: 'open', i: 99 });
+    await second.close();
+    reads.records = 0;
+    const third = await open();
+    if (inner.capabilities.catalogRows === true) assert.strictEqual(reads.records, 0);
+    assert.strictEqual((await opened(third)).includes(99), true);
+    assert.strictEqual(third.localIdOf(late) !== undefined, true);
+    await third.close();
+    // An instance of another build — an index more — takes no row made under the other definitions: it reads the
+    // records, and answers by its own index.
+    const wider = { entities: { Task: { index: ['status', 'i'] } } };
+    reads.records = 0;
+    const other = await open({ schema: wider });
+    assert.ok(reads.records >= 29, `another build read ${reads.records} records`);
+    assert.deepStrictEqual(
+      (await other.Task.select({ i: 99 }).fetch()).map((task) => task.status),
+      ['open'],
+    );
+    assert.deepStrictEqual((await opened(other)).sort(), [...expected, 99].sort());
+  });
+
+  it('should lay the rows of what one writer wrote at the first open of several, and leave one writer a catalog to rebuild', async (t) => {
+    const inner = medium();
+    const reads = { records: 0 };
+    const counted = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const getMany = (sids) => {
+          reads.records += sids.length;
+          return db.records.getMany(sids);
+        };
+        return { ...db, records: { ...db.records, getMany } };
+      },
+    };
+    const path = `laid-${process.pid}-${++n}`;
+    const schema = { entities: { Task: { index: ['status'] } } };
+    const open = async (writers) => {
+      const db = await createDatabase({ engine: counted, path, logger: false, schema, defer: 0, writers });
+      t.after(() => db.close().catch(() => {}));
+      return db;
+    };
+    const isRiding = inner.capabilities.catalogRows === true;
+    // One writer's catalog is one as of a log position, saved now and then: its rows are not the records' own.
+    const alone = await open('one');
+    const sids = [];
+    for (let i = 0; i < 20; i++) sids.push(await alone.insert({ $type: 'Task', status: i < 5 ? 'open' : 'done', i }));
+    await alone.close();
+    // The first instance of several reads the records — none has a row it can take — and lays their rows.
+    reads.records = 0;
+    const first = await open('many');
+    assert.ok(reads.records >= 20, `the first of several read ${reads.records} records`);
+    assert.strictEqual((await first.Task.select({ status: 'open' }).fetch()).length, 5);
+    await first.update(sids[0], { status: 'done' });
+    // The next opens from them.
+    reads.records = 0;
+    const second = await open('many');
+    if (isRiding) assert.strictEqual(reads.records, 0, 'the rows were laid');
+    assert.strictEqual((await second.Task.select({ status: 'open' }).fetch()).length, 4);
+    await first.close();
+    await second.close();
+    // One writer again, by name: the rows several wrote are no catalog as of its log — it builds its own, and reads
+    // what they left.
+    const back = await open('one');
+    assert.deepStrictEqual(
+      (await back.Task.select({ status: 'open' }).fetch()).map((task) => task.i).sort(),
+      [1, 2, 3, 4],
+    );
+    assert.strictEqual(await back.Task.count({}), 20);
+  });
+
   it('should refuse what one writer alone may do', async (t) => {
     const { open, engine, path } = cluster(t);
     // A tag's copies are one writer's: a tag is refused (`/all` registers the versions plugin: history reads on).

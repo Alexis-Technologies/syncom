@@ -154,6 +154,9 @@ const VERIFIED_RECORDS = 16_384;
 // against the chain and without the entry kept — a read of the record verifies it, as any cold read. One writer's
 // rebuild (no catalog to read back: the rare path) checks every record still, and leaves out one that fails.
 const BARE = Object.freeze({ verify: false });
+// The head of a catalog store whose rows several writers land with their records: no index key of any build, so one
+// writer that opens over it rebuilds (its catalog is one as of a log position, which these rows are not).
+const SHARED_ROWS = '~rows';
 
 // The root namespace's key that says what the database is called (src/database.js #loadName).
 const NAME_FILE = 'name.json';
@@ -744,7 +747,8 @@ class Database extends Emitter {
     // Persisted through the engine's catalog store where it has one (a native
     // engine keeps the rows as they are), else as catalog.json in the `index` namespace.
     const where = this.#db.catalog ? { rows: this.#db.catalog } : { store: kvNamespace(this.#db.kv, 'index') };
-    this.#catalog = new Catalog({ ...where, entities: normalized.entities, text, logger });
+    const version = schema === null ? null : normalized.version;
+    this.#catalog = new Catalog({ ...where, entities: normalized.entities, text, logger, version });
     // A node with a schema stamps its version on every op it makes; one
     // without stamps nothing, and nothing in hello says what it runs.
     if (schema === null) return;
@@ -1078,6 +1082,7 @@ class Database extends Emitter {
       measure: (ms, ok) => this.#engineWrote(ms, ok),
       reserved: this.#reservedOf(),
       concurrent: this.#isMany,
+      rows: this.#isCarryingRows(),
     });
     await this.#loadIdentity();
     if (this.#isMany) await this.#joinSlots();
@@ -1297,7 +1302,84 @@ class Database extends Emitter {
   // saved (those records are re-read), rebuilt from a scan of the records and
   // the `tombstones` namespace otherwise — a first open, a stamp from another
   // epoch or below the floor, other indexes.
+  // Several writers over an engine that lands the catalog's rows with a write set (`capabilities.catalogRows`, and
+  // a catalog store that lists them): every set that moves a record carries its row, and an instance opens from
+  // the rows. Elsewhere each instance builds its catalog from the records.
+  #isCarryingRows() {
+    if (!this.#isMany || this.#isReadOnly) return false;
+    return this.#engine.capabilities.catalogRows === true && typeof this.#db.catalog?.rows === 'function';
+  }
+
+  // Several writers, the rows in the engine: taken where they were derived under this build's definitions and
+  // schema version, then the records LISTED (their sids alone) — one that has no such row (written before the rows
+  // rode with the records, or by another build) is read for it, and its row laid where the record still is at the
+  // rev read; a row whose record is gone (and is no folded tombstone) is taken off. One writer's head is
+  // overwritten once: a catalog several wrote is no catalog as of a log position, and one writer rebuilds it.
+  async #loadShared() {
+    const store = this.#db.catalog;
+    const kept = await store.rows();
+    const taken = this.#catalog.adoptShared(kept.rows);
+    if (kept.indexes !== SHARED_ROWS) {
+      await store.save(SHARED_ROWS, '', { all: () => [], changed: new Map(), whole: false });
+    }
+    const folded = new Set(this.#entries.foldedSids());
+    const seen = new Set();
+    const page = 500;
+    let after = null;
+    let count = taken.size;
+    for (;;) {
+      const sids = await this.#db.records.sids({ after, limit: page });
+      if (sids.length === 0) break;
+      const rowless = [];
+      for (let i = 0; i < sids.length; i++) {
+        seen.add(sids[i]);
+        if (!taken.has(sids[i])) rowless.push(sids[i]);
+      }
+      if (rowless.length > 0) count += await this.#deriveRows(rowless);
+      if (sids.length < page) break;
+      after = sids[sids.length - 1];
+    }
+    const gone = [];
+    for (const sid of taken) {
+      if (!seen.has(sid) && !folded.has(sid)) gone.push(sid);
+    }
+    for (let i = 0; i < gone.length; i++) this.#catalog.put(gone[i], null);
+    for (const sid of folded) {
+      if (this.#catalog.row(sid) === null) await this.#entries.index(sid);
+    }
+    return count;
+  }
+
+  // The rows of records that had none to take: derived from the records, read in one call, and laid in the engine
+  // at the rev each was read at — a record another instance moved meanwhile carries its own row.
+  async #deriveRows(sids) {
+    const found = await this.#db.records.getMany(sids);
+    const puts = [];
+    for (let i = 0; i < sids.length; i++) {
+      const stored = found.get(sids[i]) ?? null;
+      await this.#entries.index(sids[i], stored, BARE);
+      const row = stored === null ? null : this.#catalog.shared(sids[i]);
+      if (row !== null && typeof stored.rev === 'number') puts.push([sids[i], row, stored.rev]);
+    }
+    if (puts.length > 0) {
+      try {
+        await this.#db.write({ catalog: { put: puts } });
+      } catch (error) {
+        // The rows are this instance's all the same; the next open reads these records again.
+        this.#logger.warn({ event: 'catalog.rows.unsaved', records: puts.length, err: error });
+      }
+    }
+    return sids.length;
+  }
+
   async #loadCatalog() {
+    if (this.#isCarryingRows()) {
+      const load = () => this.#loadShared();
+      const otel = this.#otel;
+      if (!otel.enabled) return void (await load());
+      await traced(otel, 'syncom.catalog.rebuild', {}, load, (count) => ({ 'syncom.records': count }));
+      return;
+    }
     // Several writers: every instance's catalog is its own reading of the shared records, built at its open — a row
     // saved by one instance may be stale for another, so none is saved and none read.
     const saved = this.#isMany ? null : await this.#catalog.load();

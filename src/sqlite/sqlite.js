@@ -476,6 +476,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     blobs: true,
     localId: true,
     uniques: true,
+    catalogRows: true,
     // Several writers: the handles of this engine and every other connection to the file — for `:memory:`, this
     // engine's alone (its one connection is the database).
     concurrent: true,
@@ -976,8 +977,37 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       return true;
     };
 
+    // The catalog's rows a set carries (`capabilities.catalogRows`): removed, then put — a row of a record the set
+    // made takes the rowid the record was given, one laid at a rev (`[sid, row, rev]`) lands only where the record
+    // is at it now (read under the transaction's write lock; skipped otherwise).
+    const landCatalog = async (tx, rows, assigned) => {
+      const removed = rows.remove;
+      if (removed !== undefined) {
+        for (let i = 0; i < removed.length; i++) await tx.run(SQL.catalogRemove, [path, removed[i]]);
+      }
+      const puts = rows.put;
+      if (puts === undefined) return;
+      const judged = [];
+      for (let i = 0; i < puts.length; i++) {
+        if (puts[i][2] !== undefined) judged.push(puts[i][0]);
+      }
+      const held = new Map();
+      if (judged.length > 0) {
+        const found = await tx.all(SQL.recordRevs, [path, JSON.stringify(judged)]);
+        for (let i = 0; i < found.length; i++) held.set(found[i].sid, Number(found[i].rev));
+      }
+      for (let i = 0; i < puts.length; i++) {
+        const sid = puts[i][0];
+        if (puts[i][2] !== undefined && held.get(sid) !== puts[i][2]) continue;
+        const id = assigned.get(sid);
+        const row = id === undefined ? puts[i][1] : { ...puts[i][1], _id: id };
+        await tx.run(SQL.catalogPut, [path, sid, JSON.stringify(row)]);
+      }
+    };
+
     // One write set's checks and statements inside its transaction: the conflicts first, then the reservations, kv
-    // puts, the records with the pieces each makes and drops, removals, copies, kv removals, the change noted.
+    // puts, the records with the pieces each makes and drops, removals, the catalog's rows, copies, kv removals, the
+    // change noted.
     const landSet = async (tx, batch, based) => {
       await conflictsOf(tx, based, batch.uniques?.claim);
       const assigned = new Map();
@@ -1008,6 +1038,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       if (removed !== undefined) {
         for (let i = 0; i < removed.length; i++) await tx.run(SQL.recordRemove, [path, sidOfRemoval(removed[i])]);
       }
+      if (batch.catalog !== undefined) await landCatalog(tx, batch.catalog, assigned);
       const copied = batch.copies?.put;
       if (copied !== undefined) {
         for (let i = 0; i < copied.length; i++) {
@@ -1045,7 +1076,8 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         batch.records === undefined &&
         batch.remove === undefined &&
         batch.copies === undefined &&
-        batch.uniques === undefined
+        batch.uniques === undefined &&
+        batch.catalog === undefined
       ) {
         return { assigned: new Map(), revs: new Map() };
       }
@@ -1075,6 +1107,22 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
             out.push([rows[i].sid, row]);
           }
           return { indexes: head.indexes, stamp: head.stamp, rows: out };
+        }),
+      // Every row the table holds for the path, whatever the head says (`capabilities.catalogRows`: several writers
+      // land a row with its record, and no save ever says a stamp) — a row that does not read is no row.
+      rows: () =>
+        read(async (tx) => {
+          const head = await meta(tx, 'catalog');
+          const rows = await tx.all(SQL.catalogAll, [path]);
+          const out = [];
+          for (let i = 0; i < rows.length; i++) {
+            try {
+              out.push([rows[i].sid, JSON.parse(rows[i].row)]);
+            } catch (error) {
+              logger?.warn?.({ event: 'catalog.row.unreadable', sid: rows[i].sid, err: error });
+            }
+          }
+          return { indexes: head?.indexes ?? null, rows: out };
         }),
       save: (indexes, stamp, { all: allRows, changed, whole }) =>
         writing(async (tx) => {

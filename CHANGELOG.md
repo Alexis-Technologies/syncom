@@ -251,6 +251,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **Several writers open from the catalog's rows, which ride with the records (SQLite).** An instance of
+  `writers: 'many'` built its catalog from the records at every open — every record read and its row derived. Where
+  the engine says `capabilities.catalogRows` (SQLite here; MongoDB and IndexedDB in the commits that follow), every
+  write set that writes, seals or removes a record carries its catalog row (`catalog: { put: [[sid, row, rev?]],
+  remove: [sid] }`, landed in the set's transaction — a row of a record the set makes takes the `_id` the engine
+  gives it), so the rows in the engine are in step with the records, and an instance opens from them:
+  `catalog.rows()`, then the records' sids LISTED — a record whose row is of another build (a row is stamped with
+  the definitions and the schema version it was derived under) or that has none (what one writer wrote) is read,
+  and its row laid at the rev read, never over one another instance wrote since. One more instance over 50 000
+  records opens in 68 ms where it took 224 (one writer reopens in 64); over 10 000, 13 ms where it took 41. One
+  writer that opens after several rebuilds its catalog (the head several write, `'~rows'`, is no index key).
+  Budgets raised by measure: the main entry 101.7 (101.672 KB, 885 B of it), `/all` 246.8 (246.798 KB, 917 B),
+  `/query` 19.1 (19.063 KB, 281 B), `/engines` 16.2 (16.159 KB, 144 B), `/local` 3.35 (3.304 KB, 9 B), `/dump` 13.65
+  (13.602 KB, 8 B).
 - **How a write is made again after a conflict is the application's to say (several writers).** With
   `writers: 'many'` a write another instance moved first was made again 8 times at most (`writers.retries`), after a
   pause fixed in the code, and a transaction's `fn` always ran again. Four levers now, the defaults as they were:

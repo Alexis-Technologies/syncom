@@ -797,6 +797,54 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       }
     }
   });
+
+  // The catalog's rows in a write set (`capabilities.catalogRows`): what several writers keep in step with the
+  // records, and an instance opens from.
+  it('should land the catalog’s rows with a set where the engine says so: put with the record, laid at a rev, removed, listed', async () => {
+    const { engine, db, done } = await open();
+    try {
+      assert.strictEqual(typeof engine.capabilities.catalogRows, 'boolean');
+      if (!engine.capabilities.catalogRows) return;
+      const row = (title) => ({ type: 'Task', v: null, encrypted: false, fields: { title }, h: 'k' });
+      const listed = async () => (await db.catalog.rows()).rows.toSorted((one, other) => (one[0] < other[0] ? -1 : 1));
+      assert.deepStrictEqual(await listed(), []);
+      // A row rides with the record its set makes, and takes the `_id` the engine gives the record.
+      const made = await db.write({
+        records: [{ sid: 'a', stored: stored({ title: 'a' }) }],
+        catalog: { put: [['a', row('a')]] },
+      });
+      const id = made.assigned.get('a');
+      assert.ok(isLocalId(id));
+      assert.deepStrictEqual(await listed(), [['a', { ...row('a'), _id: id }]]);
+      // A row that names its `_id` keeps it; one of a record the set does not make is put as it is.
+      await db.write({
+        records: [{ sid: 'a', stored: stored({ title: 'a2' }), _id: id }],
+        catalog: { put: [['a', { ...row('a2'), _id: id }]] },
+      });
+      assert.deepStrictEqual(await listed(), [['a', { ...row('a2'), _id: id }]]);
+      // Laid at a rev: only where the record is at it now — skipped otherwise, and no failure of the set.
+      const { rev } = await db.records.get('a');
+      if (typeof rev === 'number') {
+        await db.write({ catalog: { put: [['a', { ...row('stale'), _id: id }, rev + 5]] } });
+        assert.deepStrictEqual(await listed(), [['a', { ...row('a2'), _id: id }]], 'another rev: not laid');
+        await db.write({ catalog: { put: [['a', { ...row('laid'), _id: id }, rev]] } });
+        assert.deepStrictEqual(await listed(), [['a', { ...row('laid'), _id: id }]]);
+        await db.write({ catalog: { put: [['never', row('none'), 1]] } });
+        assert.strictEqual((await listed()).length, 1, 'no record: no row');
+      }
+      // Removed with the record, in one set; a set of rows alone moves no record.
+      await db.write({ records: [{ sid: 'b', stored: stored({ title: 'b' }) }], catalog: { put: [['b', row('b')]] } });
+      await db.write({ remove: ['a'], catalog: { remove: ['a'] } });
+      const rows = await listed();
+      assert.deepStrictEqual(
+        rows.map((pair) => [pair[0], pair[1].fields.title]),
+        [['b', 'b']],
+      );
+      assert.strictEqual(await db.records.has('b'), true);
+    } finally {
+      await done();
+    }
+  });
 };
 
 module.exports = { runEngineTests, stored, withoutId };

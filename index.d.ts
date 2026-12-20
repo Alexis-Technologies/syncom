@@ -90,6 +90,12 @@ export interface EngineCapabilities {
    * over a port.
    */
   readonly concurrent: boolean;
+  /**
+   * The catalog's rows ride in a write set (`catalog`) and are listed whole by `catalog.rows()`: several writers keep
+   * the rows in step with the records, and an instance opens from them instead of reading every record. SQLite;
+   * false elsewhere (each instance builds its catalog from the records).
+   */
+  readonly catalogRows: boolean;
 }
 
 /** A record's storage id (`_id`): MongoDB's ObjectId as 24 hex, another engine's positive integer; local, never replicated. */
@@ -150,6 +156,15 @@ export interface EngineWriteSet {
   copies?: {
     put?: ReadonlyArray<readonly [tag: string, sid: string, text: string]>;
     remove?: ReadonlyArray<readonly [tag: string, sid: string]>;
+  };
+  /**
+   * The catalog's rows, where `capabilities.catalogRows`: removed, then put, with the records of the set. A row put
+   * for a record the set MAKES takes the `_id` the engine gives the record; one that names a `rev` lands only where
+   * the record is at that rev now — skipped otherwise, never a conflict.
+   */
+  catalog?: {
+    put?: ReadonlyArray<readonly [sid: string, row: object] | readonly [sid: string, row: object, rev: number]>;
+    remove?: readonly string[];
   };
   /** The unique keys' reservations, where `capabilities.uniques`: dropped, removed, then put. */
   uniques?: {
@@ -398,6 +413,8 @@ export interface EngineDb {
       stamp: unknown,
       rows: { all(): Array<[string, unknown]>; changed: Map<string, unknown>; whole: boolean },
     ): Promise<void>;
+    /** Where `capabilities.catalogRows`: every row the store holds, whatever its head says (`indexes`, or null). */
+    rows?(): Promise<{ indexes: unknown; rows: Array<[sid: string, row: unknown]> }>;
   };
   /**
    * What another instance wrote over the same database, where `capabilities.changeStream` — `{ records: sids }`

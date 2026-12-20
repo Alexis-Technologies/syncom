@@ -111,6 +111,12 @@ const CAPABILITIES = Object.freeze({
   // answers its `rev`, a write set's row checks the one it was based on and `uniques.claim` the values it takes, the
   // log store lands a write set with its group (`append(…, { with })`) — ALX_ERR_WRITE_CONFLICT where another moved first.
   concurrent: false,
+  // The catalog's rows ride in a write set (`catalog: { put: [[sid, row, rev?]…], remove: [sid…] }`, landed with the
+  // records it writes: removed, then put) and are listed whole by `catalog.rows()` → `{ indexes, rows: [[sid,
+  // row]…] }`: several writers keep the rows in step with the records, so an instance opens from them. A row put for
+  // a record the same set MAKES takes the `_id` the engine gives the record (`row._id`); one that names a `rev` lands
+  // only where the record is at that rev now — skipped otherwise, never a conflict (a row laid for a record read).
+  catalogRows: false,
 });
 
 // The name of the first member an engine lacks, or null.

@@ -279,6 +279,10 @@ class Catalog {
   #rowStore;
   #defs = new Map();
   #indexKey;
+  // What a row several writers land with its record says it was derived under: the definitions AND the schema
+  // version — an instance of another build reads the record instead of taking the row.
+  #sharedKey;
+  #version = null;
   #rows = new Map();
   // The sid of every row by its storage's `_id` (src/engine.js): what `{ _id }` in a query is answered by.
   #byLocalId = new Map();
@@ -317,7 +321,16 @@ class Catalog {
   // Moved by every definition (`define`): what a cursor's plan, and a cached result's key, are made under.
   #defGeneration = 0;
 
-  constructor({ store = null, rows = null, fsi = null, path = null, entities, text = new Map(), logger = null }) {
+  constructor({
+    store = null,
+    rows = null,
+    fsi = null,
+    path = null,
+    entities,
+    text = new Map(),
+    logger = null,
+    version = null,
+  }) {
     // A text store given (a kv namespace), a rows store (a native engine's:
     // `load()` → `{ indexes, stamp, rows }` | null, `save(indexes, stamp, { all,
     // changed, whole })` — the rows kept as they are, or a row at a time: `all()`
@@ -327,6 +340,9 @@ class Catalog {
     this.#store = store ?? (rows === null ? fsiNamespace(fsi, `${path}/index`) : null);
     this.#text = text;
     this.#logger = logger;
+    // The schema version the rows are derived under (a row is a reading through the lens): part of what a row
+    // several writers share was made with (`#sharedKey`).
+    this.#version = version;
     for (const entry of entities) {
       const name = entry[0];
       const def = entry[1];
@@ -346,6 +362,7 @@ class Catalog {
     }
     // The format rides in the key: rows saved in another shape are not reused, by a file or a row store.
     this.#indexKey = keyOf([FORMAT, shape]);
+    this.#sharedKey = keyOf([FORMAT, shape, this.#version]);
   }
 
   /** The declared indexes of a collection — the keys as field lists, the sorted indexes kept. Shared: read it, do not edit it. */
@@ -773,30 +790,7 @@ class Catalog {
     // may read as another where the row does not say.
     if (before !== null) this.#bump(before);
     if (type !== null && type !== before) this.#bump(type);
-    let row = null;
-    if (view !== null) {
-      row = { type, v: view.v ?? null, encrypted: view.encrypted === true, fields: {} };
-      // The storage's own id of the record, where the engine says one (src/engine.js `localId`); kept by a put that
-      // does not know it — a record written before it landed, a tombstone — from the row before.
-      const localId = view._id ?? was?._id;
-      if (localId !== undefined) row._id = localId;
-      if (isGone) {
-        row.gone = true;
-        if (Array.isArray(view.deleted)) row.deleted = view.deleted;
-      }
-      const def = type === null || isGone ? undefined : this.#defs.get(type);
-      if (def && !row.encrypted) {
-        for (const field of def.fields) {
-          // `_id` is the row's, never the data's: an index over it (`index: ['_id']`) keys the storage's id.
-          const value = field === '_id' ? row._id : valueOf(view.data, field);
-          if (value !== undefined) row.fields[field] = value;
-        }
-        if (def.search.length > 0) {
-          const text = textOf(view.data, def.search);
-          if (text.length > 0) row.text = text;
-        }
-      }
-    }
+    const row = view === null ? null : this.#rowFrom(view, was, type);
     // The row the catalog holds already: nothing to post again, nothing to
     // sort or save — but a watcher reads more than the row, so it hears of
     // the change (`false`: the row stayed; a covered cursor need not run).
@@ -822,6 +816,98 @@ class Catalog {
     if (before !== null) this.#wake(before, true, sid, !isGone && type === before ? 'update' : 'remove');
     if (!isGone && type !== null && type !== before) this.#wake(type, true, sid, 'insert');
     if (row !== null) this.#insert(sid, row);
+  }
+
+  // The row a view is kept as: its collection (`type`, decided by the caller: a tombstone keeps the one it had), its
+  // version, the values of the declared fields, the text of the search fields — and the storage's own id of the
+  // record where the engine says one (src/engine.js `localId`), kept by a put that does not know it — a record
+  // written before it landed, a tombstone — from the row before.
+  #rowFrom(view, was, type) {
+    const isGone = view.gone === true;
+    const row = { type, v: view.v ?? null, encrypted: view.encrypted === true, fields: {} };
+    const localId = view._id ?? was?._id;
+    if (localId !== undefined) row._id = localId;
+    if (isGone) {
+      row.gone = true;
+      if (Array.isArray(view.deleted)) row.deleted = view.deleted;
+    }
+    const def = type === null || isGone ? undefined : this.#defs.get(type);
+    if (def && !row.encrypted) {
+      for (const field of def.fields) {
+        // `_id` is the row's, never the data's: an index over it (`index: ['_id']`) keys the storage's id.
+        const value = field === '_id' ? row._id : valueOf(view.data, field);
+        if (value !== undefined) row.fields[field] = value;
+      }
+      if (def.search.length > 0) {
+        const text = textOf(view.data, def.search);
+        if (text.length > 0) row.text = text;
+      }
+    }
+    return row;
+  }
+
+  /**
+   * The row `put(sid, view)` will keep, as several writers land it WITH the record (a write set's `catalog` member,
+   * src/engine.js): stamped with what it was derived under (`h`), so an instance of another build reads the record
+   * instead of taking it. Nothing of the catalog moves: the put comes once the set landed.
+   */
+  staged(sid, view) {
+    const was = this.#rows.get(sid);
+    const isGone = view.gone === true;
+    const kept = isGone && view.purged !== true && was !== undefined ? was.type : null;
+    const type = typeof view.type === 'string' ? view.type : kept;
+    return { ...this.#rowFrom(view, was, type), h: this.#sharedKey };
+  }
+
+  /** The row held of `sid` as `staged` stamps one — what an opener lays for a record that had none — or null. */
+  shared(sid) {
+    const row = this.#rows.get(sid);
+    return row === undefined ? null : { ...row, h: this.#sharedKey };
+  }
+
+  /**
+   * Takes the rows several writers landed with their records (`[sid, row]` as the engine kept them) where they were
+   * derived under this catalog's definitions and schema version; answers the sids taken. A row of another build, or
+   * one that is no row, is left for its record to be read.
+   */
+  adoptShared(pairs) {
+    const taken = new Set();
+    this.#isLoaded = false;
+    this.#floor = ++this.#generation;
+    this.#beginBulk();
+    for (let i = 0; i < pairs.length; i++) {
+      const sid = pairs[i][0];
+      const kept = pairs[i][1];
+      if (!isObject(kept) || kept.h !== this.#sharedKey) continue;
+      const type = typeof kept.type === 'string' ? kept.type : null;
+      const row = { type, v: kept.v ?? null, encrypted: kept.encrypted === true, fields: {} };
+      if (isObject(kept.fields)) row.fields = kept.fields;
+      if (typeof kept._id === 'string' || typeof kept._id === 'number') row._id = kept._id;
+      if (kept.gone === true) {
+        row.gone = true;
+        if (Array.isArray(kept.deleted)) row.deleted = kept.deleted;
+      } else if (typeof kept.text === 'string') row.text = kept.text;
+      // A row landed with the record's making was derived before the engine gave it its `_id`: an index over the
+      // id is keyed here.
+      if (row._id !== undefined && !row.gone && !row.encrypted && this.#idIndexed(type)) row.fields._id = row._id;
+      this.#remove(sid);
+      this.#insert(sid, row);
+      taken.add(sid);
+    }
+    this.#endBulk();
+    this.#dirty = 0;
+    this.#changed.clear();
+    return taken;
+  }
+
+  // Whether a collection declares an index over the storage's own id of its records.
+  #idIndexed(type) {
+    const fields = type === null ? undefined : this.#defs.get(type)?.fields;
+    if (fields === undefined) return false;
+    for (const field of fields) {
+      if (field === '_id') return true;
+    }
+    return false;
   }
 
   // A live row changed within its collection: the fields whose values moved, and what reads them — a posting

@@ -73,6 +73,29 @@ const checkUniques = (uniques, isSid, fail) => {
   }
 };
 
+// The catalog's rows of a set (`capabilities.catalogRows`): `{ put: [[sid, row]…] or [[sid, row, rev]…], remove:
+// [sid…] }`, either optional — a row an object, the rev it is laid at a count.
+const checkCatalog = (catalog, isSid, fail) => {
+  if (catalog === null || typeof catalog !== 'object' || Array.isArray(catalog)) fail('catalog is an object');
+  const puts = catalog.put;
+  if (puts !== undefined) {
+    if (!Array.isArray(puts)) fail('catalog.put is a list');
+    for (let i = 0; i < puts.length; i++) {
+      const put = puts[i];
+      const isRow = Array.isArray(put) && isSid(put[0]) && put[1] !== null && typeof put[1] === 'object';
+      if (!isRow || Array.isArray(put[1])) fail('catalog.put: a row is [sid, row] or [sid, row, rev]');
+      if (put[2] !== undefined && !(Number.isSafeInteger(put[2]) && put[2] >= 0)) fail('catalog.put: rev is a count');
+    }
+  }
+  const removed = catalog.remove;
+  if (removed !== undefined) {
+    if (!Array.isArray(removed)) fail('catalog.remove is a list');
+    for (let i = 0; i < removed.length; i++) {
+      if (!isSid(removed[i])) fail(`catalog.remove: ${JSON.stringify(removed[i])} is not a record sid`);
+    }
+  }
+};
+
 const checkWriteSet = (batch, isSid, label) => {
   const fail = (what) => {
     throw new ArgumentError(`${label}: ${what}`);
@@ -147,6 +170,7 @@ const checkWriteSet = (batch, isSid, label) => {
     }
   }
   if (batch.uniques !== undefined) checkUniques(batch.uniques, isSid, fail);
+  if (batch.catalog !== undefined) checkCatalog(batch.catalog, isSid, fail);
   return batch;
 };
 

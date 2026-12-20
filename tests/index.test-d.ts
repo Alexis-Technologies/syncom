@@ -1240,6 +1240,19 @@ storage.document<Post>('id').then((record) => {
   expectAssignable<syncom.EngineWriteSet>({ records: [{ sid: 'a', text: '{}' }], kv: { put: [['', 'k', 'v']] } });
   // Several writers: a slot's handle, a row based on a rev, a claim, the revs answered.
   expectType<boolean>(engine.capabilities.concurrent);
+  // The catalog's rows in a write set, listed whole: what several writers open from.
+  expectType<boolean>(engine.capabilities.catalogRows);
+  expectAssignable<syncom.EngineWriteSet>({
+    catalog: {
+      put: [
+        ['a', { type: 'Task' }],
+        ['b', {}, 3],
+      ],
+      remove: ['c'],
+    },
+  });
+  expectError<syncom.EngineWriteSet>({ catalog: { put: [['a']] } });
+  if (db.catalog?.rows !== undefined) expectType<Array<[sid: string, row: unknown]>>((await db.catalog.rows()).rows);
   expectType<Promise<syncom.EngineDb>>(engine.open('app', { slot: '0' }));
   // A slot's handle opened as the holder of the slot's lock: the medium refuses its writes once the slot is another's.
   expectType<Promise<syncom.EngineDb>>(engine.open('app', { slot: '0', holder: { name: '@slot.0', id: 'x' } }));

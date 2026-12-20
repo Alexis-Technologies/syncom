@@ -102,6 +102,9 @@ class EntryStore {
   // Several writers: every entry carries the rev of the record it was read as or made from (src/engine.js `rev`,
   // src/local-id.js `keepRev`) — a write set's row is based on it.
   #isConcurrent = false;
+  // Several writers over an engine that lands the catalog's rows with a set (`capabilities.catalogRows`): every
+  // set that moves a record carries its row, so the rows in the engine are in step with the records.
+  #isCarryingRows = false;
   // Per record in pieces: the counter of its piece files and the names its
   // file holds now — what a write keeps or removes.
   #parts = new Map();
@@ -133,6 +136,7 @@ class EntryStore {
     measure = null,
     reserved = null,
     concurrent = false,
+    rows = false,
   }) {
     this.#db = db;
     this.#tombstones = kvNamespace(db.kv, 'tombstones');
@@ -148,6 +152,7 @@ class EntryStore {
     this.#measure = measure;
     this.#reserved = reserved;
     this.#isConcurrent = concurrent;
+    this.#isCarryingRows = rows;
   }
 
   /** The unique keys the storage keeps reservations of, from here on: `(type) => [{ name, fields }]`, or null. */
@@ -490,7 +495,13 @@ class EntryStore {
       if (this.#folded.has(sids[i])) removals.push([TOMBSTONES, sids[i]]);
     }
     if (removals.length === 0) return 0;
-    await this.#write({ kv: { remove: removals } });
+    const batch = { kv: { remove: removals } };
+    if (this.#isCarryingRows && !keepRows) {
+      const gone = [];
+      for (let i = 0; i < removals.length; i++) gone.push(removals[i][1]);
+      batch.catalog = { remove: gone };
+    }
+    await this.#write(batch);
     for (let i = 0; i < removals.length; i++) {
       const sid = removals[i][1];
       this.#folded.delete(sid);
@@ -860,13 +871,16 @@ class EntryStore {
     const after = [];
     const copies = [];
     const marks = [];
-    // The rows the reservations were read off, put once the set landed; the values each record held and holds.
-    const nextRows = this.#reserved === null ? null : new Map();
+    // The rows the reservations were read off — and, where the rows ride with the records, the ones the set
+    // carries — put once the set landed; the values each record held and holds.
+    const nextRows = this.#reserved === null && !this.#isCarryingRows ? null : new Map();
     const changes = [];
+    const riding = [];
     for (const pair of touched) {
       const sid = pair[0];
       const entry = pair[1];
-      if (nextRows !== null) await this.#changesOf(sid, entry, nextRows, changes);
+      if (this.#reserved !== null) await this.#changesOf(sid, entry, nextRows, changes);
+      if (this.#isCarryingRows) riding.push([sid, await this.#ridingRow(sid, entry, nextRows)]);
       const keeping = await this.#changing(sid);
       if (keeping !== null) {
         copies.push(keeping.copy);
@@ -907,8 +921,9 @@ class EntryStore {
     if (kv !== null || unfolding.length > 0) batch.kv = withRemovals(kv, unfolding);
     if (copies.length > 0) batch.copies = { put: copies };
     // The reservations the set moves ride in it: atomic with the records where the engine has transactions.
-    const reserving = nextRows === null ? null : this.#reserve(changes, claiming);
+    const reserving = this.#reserved === null ? null : this.#reserve(changes, claiming);
     if (reserving !== null) batch.uniques = reserving.uniques;
+    if (riding.length > 0) batch.catalog = { put: riding };
     const finish = (answer) => this.#finish(answer, { rows, after, unfolding, marks, reserving, nextRows, blockHash });
     return { batch, finish };
   }
@@ -965,6 +980,18 @@ class EntryStore {
     if (was.size > 0 || next.size > 0) changes.push({ sid, was, next });
   }
 
+  // The catalog's row a record's landing carries in its set (several writers): the view read once — kept in
+  // `nextRows` for the put after the landing — as the catalog will keep it, stamped with what it was derived under.
+  // A record the set makes has no `_id` yet: the engine lays the one it gives the record.
+  async #ridingRow(sid, entry, nextRows) {
+    let view = nextRows.get(sid);
+    if (view === undefined) {
+      view = await this.row(sid, entry);
+      nextRows.set(sid, view);
+    }
+    return this.#catalog.staged(sid, view);
+  }
+
   // The row a landing puts: the one the reservations were read off, given its `_id`, else read now.
   #landedRow(sid, cached, nextRows, localId) {
     const row = nextRows?.get(sid);
@@ -1014,6 +1041,10 @@ class EntryStore {
       reserving = this.#reserve(was.size === 0 ? [] : [{ sid, was, next: new Map() }]);
       if (reserving !== null) batch.uniques = reserving.uniques;
     }
+    if (this.#isCarryingRows) {
+      const sealed = { type: data?.$type, v: null, encrypted: true, _id: known };
+      batch.catalog = { put: [[sid, this.#catalog.staged(sid, sealed)]] };
+    }
     const localId = (await this.#write(batch))?.assigned?.get(sid) ?? known;
     this.#landed(reserving);
     this.#folded.delete(sid);
@@ -1031,6 +1062,7 @@ class EntryStore {
     const batch = { remove: [sid] };
     if (this.#folded.has(sid)) batch.kv = { remove: [[TOMBSTONES, sid]] };
     if (keeping !== null) batch.copies = { put: [keeping.copy] };
+    if (this.#isCarryingRows) batch.catalog = { remove: [sid] };
     await this.#write(batch);
     this.#folded.delete(sid);
     keeping?.done();
