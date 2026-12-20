@@ -13,7 +13,11 @@ src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, 
                           `transactions: true`; change streams as `db.changes`; many writers (`concurrent`): a slot's log, a
                           record's `rev`, a set checked and landed in its transaction, a group's `with`; the subpath also exports
                           mongoSharedLog — requires engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js, shared-log.js,
-                          random.js only
+                          lease.js only
+src/mongodb/lease.js      createLeases({ mutexes, waits, ensure }) → `hold(collection, key, options, errors)`: the engine's leases — the
+                          database's and a named lock's made or taken in one statement on the server's clock (`take`), renewed on one
+                          timer an engine (`createRenewals`), a name's waiters in line (`lineOf`); what a lease says of itself
+                          (`leaseErrors`, `mutexErrors`), `isDuplicate`, `isPeriod`, `token` — requires errors.js, random.js only
 src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention: { maxEntries, topics }, logger }):
                           a shared log (wrpc's BrokerLog shape) over two collections — a topic's entries (unique `{ topic, n }`) numbered by its head
                           document (`<collection>_heads`, unique `topic`: epoch, next, first) in one findOneAndUpdate; a read a range by `n` (the head once a

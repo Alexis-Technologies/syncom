@@ -4496,6 +4496,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The largest modules give up what stands alone (code review №11, M-12).** Moves, no behaviour changed: the
+  MongoDB engine's leases — the statement that makes or takes one, the engine's one renewal timer, the line of a
+  name's waiters — are `src/mongodb/lease.js` (`src/mongodb/mongodb.js` 1 695 lines to 1 347).
 - **Every budget of `scripts/size.js` is named in this file, and a guard holds the two together (code review №11,
   G-3, G-4).** The first two commits of this branch raised twelve budgets and said so in their bodies alone; their
   numbers are in their entries now, which moved under the headings they belong to (a database's name and the
