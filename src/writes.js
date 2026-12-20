@@ -14,23 +14,34 @@ const { isPlainObject, asJson, deepEqual } = require('./shape.js');
 const { SyncomError, ArgumentError } = require('./errors.js');
 
 // The collection methods of no plugin: what a database opened without one lays on its collections.
-const NO_COLLECTION_METHODS = Object.freeze({ methods: Object.freeze({}), writers: Object.freeze([]) });
+const NO_COLLECTION_METHODS = Object.freeze({
+  methods: Object.freeze({}),
+  writers: Object.freeze([]),
+  owners: Object.freeze({}),
+});
 // Names a method may never take: a thenable collection, a constructor or a prototype swapped.
 const NEVER_METHODS = new Set(['then', 'constructor', '__proto__', 'prototype']);
 
 // An entity's `methods` go on its Documents and its `statics` on its Collection: a name a
 // Document or a Collection answers to already — a plugin's collection method among them
-// (`methods`, the table `withCollectionMethods` built) — would shadow it, so it is refused where
-// the definition is taken.
-const checkOrm = (def, label, methods = NO_COLLECTION_METHODS.methods) => {
+// (the table `withCollectionMethods` built: its `methods`, and `owners`, the plugin each came with) — would shadow
+// it, so it is refused where the definition is taken, the plugin named: `/all` registers plugins the schema's author
+// never listed, and a static that worked without one stops the open with it.
+const checkOrm = (def, label, table = NO_COLLECTION_METHODS) => {
   for (const name of Object.keys(def.methods ?? {})) {
     if (name in Document.prototype || name === 'sid') {
       throw new ArgumentError(`${label}: entity ${def.name}: methods.${name} is a member of every Document already`);
     }
   }
   for (const name of Object.keys(def.statics ?? {})) {
-    if (name in Collection.prototype || Object.hasOwn(methods, name)) {
+    if (name in Collection.prototype) {
       throw new ArgumentError(`${label}: entity ${def.name}: statics.${name} is a member of every Collection already`);
+    }
+    if (Object.hasOwn(table.methods, name)) {
+      const plugin = table.owners[name];
+      throw new ArgumentError(
+        `${label}: entity ${def.name}: statics.${name} is the collection method ${name}() of the '${plugin}' plugin — rename the static, or open without the plugin`,
+      );
     }
   }
 };
@@ -45,6 +56,7 @@ const withCollectionMethods = (table, hook, plugin) => {
     throw new ArgumentError(`${where}: collection takes { methods, writers }`);
   }
   const methods = { ...table.methods };
+  const owners = { ...table.owners };
   for (const name of Object.keys(hook.methods)) {
     if (typeof hook.methods[name] !== 'function') {
       throw new ArgumentError(`${where}: collection method ${name} is not a function`);
@@ -53,6 +65,7 @@ const withCollectionMethods = (table, hook, plugin) => {
       throw new ArgumentError(`${where}: collection method ${name}() is a member of every Collection already`);
     }
     methods[name] = hook.methods[name];
+    owners[name] = plugin;
   }
   const writers = [...table.writers];
   const given = hook.writers ?? [];
@@ -63,7 +76,11 @@ const withCollectionMethods = (table, hook, plugin) => {
     }
     writers.push(given[i]);
   }
-  return Object.freeze({ methods: Object.freeze(methods), writers: Object.freeze(writers) });
+  return Object.freeze({
+    methods: Object.freeze(methods),
+    writers: Object.freeze(writers),
+    owners: Object.freeze(owners),
+  });
 };
 
 // A delete's payload: the data the tombstone carries, when given (a plain object).

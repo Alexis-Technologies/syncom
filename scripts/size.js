@@ -325,7 +325,9 @@ const ENTRIES = [
   // measured, 885 B of it). 101.7, raised by measure.
   // 101.9 with a live thing of the maintenance contained and said; stats().maintenance (101.851 KB measured, 182 B
   // of it). 101.9, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 101.9 },
+  // 102.05 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+  // refusal names the plugin (102.007 KB measured, 129 B of it). 102.05, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.05 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1022,7 +1024,9 @@ const ENTRIES = [
   // of a value's and an expression's depth (247.268 KB measured, 481 B of it). 247.3, raised by measure.
   // 247.45 with a live thing of the maintenance contained and said; stats().maintenance (247.425 KB measured, 161 B
   // of it). 247.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.45 },
+  // 247.6 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+  // refusal names the plugin (247.559 KB measured, 253 B of it). 247.6, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.6 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1626,7 +1630,9 @@ const ENTRIES = [
     // and retryFor handed on by every write method (46.318 KB measured, 329 B of it). 46.35, raised by measure.
     // 46.4 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill
     // and of a value's and an expression's depth (46.353 KB measured, 12 B of it). 46.4, raised by measure.
-    budget: 46.4,
+    // 46.45 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+    // refusal names the plugin (46.428 KB measured, 77 B of it). 46.45, raised by measure.
+    budget: 46.45,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1669,7 +1675,9 @@ const ENTRIES = [
   // of a value's and an expression's depth (19.074 KB measured, 661 B of it). 19.1, raised by measure.
   // 21.7 with mql: one base module of the zone; $push, $min and $max over a path by the core's own functions (21.661
   // KB measured, 2649 B of it). 21.7, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 21.7 },
+  // 21.75 with mql: a large top-k gathered and sorted; a transaction reads a record's absence once; a static's
+  // refusal names the plugin (21.719 KB measured, 59 B of it). 21.75, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 21.75 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

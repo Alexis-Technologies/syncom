@@ -84,6 +84,10 @@ $options }`, which the filter takes). A reader reads through `this.select` alone
   `$limit`; the rest streams through ./aggregate.js. A `$sort` with a `$limit` after it keeps the limit (a TopK), a
   `$group` counts its groups and the values it keeps; past the bound, `ALX_ERR_STAGE_LIMIT`. Values sort as syncom's
   catalog sorts them (src/sorted.js `compare`), so a stage sorts as the cursor would.
+- **MongoDB's is read as a specification, never copied.** The methods, the operators, the stages and the result
+  shapes are written from the MongoDB manual and the Node.js driver's documented signatures (driver Apache-2.0,
+  server SSPL: `THIRD_PARTY_NOTICES.md` says so); no code, no test and no message of theirs is taken. A behaviour
+  the manual does not settle is settled by `tests/mql.mongodb.test.js` against a real server, and written here.
 - **What is out of scope is refused by name:** `watch()` as a change stream, `createIndex`, `listCollections`,
   `db.collection()`, `$out`, `$merge`, `$lookup`, `$graphLookup`, `$facet`, window functions, positional updates and
   `arrayFilters`, sessions, collations, BSON types (the numeric aliases are one `number`, the rest match nothing).

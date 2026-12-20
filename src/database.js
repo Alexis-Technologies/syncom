@@ -730,7 +730,7 @@ class Database extends Emitter {
       if (name in this) {
         throw new ArgumentError(`createDatabase({ schema }): entity name '${name}' is taken by the storage itself`);
       }
-      checkOrm(def, 'createDatabase({ schema })', this.#collectionMethods.methods);
+      checkOrm(def, 'createDatabase({ schema })', this.#collectionMethods);
     }
     this.#entities = normalized.entities;
     this.#schema = schema;
@@ -1975,7 +1975,7 @@ class Database extends Emitter {
         throw new ArgumentError(`addCollections(): collection name '${name}' is taken by the database itself`);
       }
       const defined = this.#schemaHook.define(name, def, this.#entities.keys());
-      checkOrm(defined, 'addCollections()', this.#collectionMethods.methods);
+      checkOrm(defined, 'addCollections()', this.#collectionMethods);
       this.#reservedKeys(new Map([[name, defined]]), 'addCollections()');
       // The text index too, before anything is taken: a definition that needs one the database has not is refused whole.
       added.push([defined, this.#textIndexOf(defined)]);

@@ -1279,9 +1279,23 @@ const transactOnce = async (core, fn, { actor, source = null, message } = {}) =>
     }
     if (pairs.length > 0) uniquesOf.set(sid, pairs);
   };
+  // A record read as absent here stays so until an op of the transaction makes it — the queue is the transaction's
+  // — so its absence is read once: a named insert asked the engine twice, for its absence and for its prepare.
+  const absent = new Set();
+  const noted = (sid) => (found) => {
+    if (found === null) absent.add(sid);
+    return found;
+  };
+  const currentOf = (sid) => {
+    if (touched.has(sid)) return touched.get(sid);
+    if (absent.has(sid)) return null;
+    const found = core.current(sid);
+    if (found === null) absent.add(sid);
+    return found !== null && typeof found.then === 'function' ? found.then(noted(sid)) : found;
+  };
   const tx = {
     ...core,
-    current: (sid) => (touched.has(sid) ? touched.get(sid) : core.current(sid)),
+    current: currentOf,
     // A stream's seq counts the ops made here and not yet appended.
     seqOf: (key) => Math.max(core.seqOf(key), reserved.get(key) ?? 0),
     run: (task) => task(),

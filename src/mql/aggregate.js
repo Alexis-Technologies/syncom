@@ -30,6 +30,8 @@ const STAGES = new Set([
   '$count',
   '$unwind',
 ]);
+// How many rows a `$sort` with a `$limit` after it keeps in order as they come; past it, gathered and sorted.
+const SORTED_LIMIT = 1024;
 const ACCUMULATORS = new Set(['$sum', '$avg', '$min', '$max', '$first', '$last', '$push', '$addToSet', '$count']);
 
 const limited = (stage) =>
@@ -210,13 +212,30 @@ const countStage = async function* (rows, name) {
 };
 
 // `$sort`: every row held and sorted (`limit` 0), or — a `$limit` after it — the first `limit` kept as they come.
+// A small limit keeps them in order, each row put in its place (a shift of the rows after it); past SORTED_LIMIT
+// rows that shift is the cost — 20 000 of 50 000 kept so took three times the scan — so the rows are gathered to
+// twice the limit (MAX_STAGE_ROWS at most), sorted and cut back to it, and a row no better than the worst kept is
+// passed by: the same rows in the same order, never more held than a stage may hold.
 const sortStage = async function* (rows, keys, limit) {
   const order = byKeys(keys);
   const held = [];
+  const isGathered = limit > SORTED_LIMIT;
+  const room = Math.min(limit * 2, MAX_STAGE_ROWS);
+  let worst = null;
   for await (const row of rows) {
     if (limit === 0) {
       if (held.length >= MAX_STAGE_ROWS) throw limited('$sort');
       held.push(row);
+      continue;
+    }
+    if (isGathered) {
+      if (worst !== null && order(row, worst) >= 0) continue;
+      held.push(row);
+      if (held.length > room && held.length > limit) {
+        held.sort(order);
+        held.length = limit;
+        worst = held[limit - 1];
+      } else if (held.length > MAX_STAGE_ROWS) throw limited('$sort');
       continue;
     }
     if (held.length === limit && order(row, held[held.length - 1]) >= 0) continue;
@@ -231,7 +250,8 @@ const sortStage = async function* (rows, keys, limit) {
     if (held.length > limit) held.pop();
     if (held.length > MAX_STAGE_ROWS) throw limited('$sort');
   }
-  if (limit === 0) held.sort(order);
+  if (limit === 0 || isGathered) held.sort(order);
+  if (isGathered && held.length > limit) held.length = limit;
   for (let i = 0; i < held.length; i++) yield held[i];
 };
 

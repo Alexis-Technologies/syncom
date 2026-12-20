@@ -95,11 +95,39 @@ describe('mql: the collection hook', () => {
     await refused([plugin('a', { methods: { x() {} }, writers: ['y'] })], /writer y names none/);
     await refused([plugin('a', { methods: { x() {} }, writers: 'x' })], /writers is an array/);
     await refused([plugin('a', [])], /collection takes \{ methods, writers \}/);
-    // An entity's static named like a plugin's collection method is a member of every Collection too.
+    // An entity's static named like a plugin's collection method is refused too, the plugin named.
     await assert.rejects(open(t, { schema: { entities: { User: { statics: { find() {} } } } } }), {
       ...INVALID_ARGUMENT,
-      message: /statics\.find is a member of every Collection/,
+      message: /statics\.find is the collection method find\(\) of the 'mql' plugin/,
     });
+  });
+
+  it('should refuse a static named like a plugin’s collection method, naming the plugin, and take it without the plugin', async (t) => {
+    const statics = { find: () => 'the application’s own' };
+    const schema = { entities: { User: { statics } } };
+    const base = { engine: syncom.memoryEngine(), logger: false, defer: 0, schema };
+    // /all registers mql: the sixteen names of the driver's methods are every collection's.
+    await assert.rejects(syncom.createDatabase({ ...base, path: 'shadow-1' }), {
+      ...INVALID_ARGUMENT,
+      message: /statics\.find is the collection method find\(\) of the 'mql' plugin — rename the static/,
+    });
+    const db = await open(t);
+    await assert.rejects(db.addCollections({ Post2: { statics: { bulkWrite() {} } } }), {
+      ...INVALID_ARGUMENT,
+      message: /statics\.bulkWrite is the collection method bulkWrite\(\) of the 'mql' plugin/,
+    });
+    // A name the core's own Collection answers to says so, as before.
+    await assert.rejects(
+      db.addCollections({ Post3: { statics: { select() {} } } }),
+      /member of every Collection already/,
+    );
+    // Without the plugin the name is the application's.
+    const core = require('../index.js');
+    const { schema: schemaPlugin } = require('../src/schema/schema.js');
+    const plain = { ...base, path: 'shadow-2', engine: syncom.memoryEngine(), plugins: [schemaPlugin] };
+    const lean = await core.createDatabase(plain);
+    t.after(() => lean.close().catch(() => {}));
+    assert.strictEqual(lean.User.find(), 'the application’s own');
   });
 
   it('should register mql in /all after query, its writers the ones a follower forwards, its verdicts the collection’s', async (t) => {
@@ -948,6 +976,22 @@ describe('mql: aggregate', () => {
     // A $sort with a $limit after it holds the limit alone.
     const [first] = await db.User.aggregate([{ $unwind: '$many' }, { $sort: { many: -1 } }, { $limit: 1 }]).toArray();
     assert.strictEqual(first.many, MAX_STAGE_ROWS);
+    // A large limit too — gathered to twice the limit and cut back, never the stage's bound of rows held — and the
+    // same rows in the same order as a small one keeps: ties in the order they came.
+    const keyed = [{ $unwind: '$many' }, { $addFields: { half: { $subtract: ['$many', { $mod: ['$many', 2] }] } } }];
+    const top = async (limit) => {
+      const rows = await db.User.aggregate([...keyed, { $sort: { half: -1 } }, { $limit: limit }]).toArray();
+      return rows.map((row) => row.many);
+    };
+    const large = await top(3000);
+    assert.strictEqual(large.length, 3000);
+    assert.deepStrictEqual(large.slice(0, 4), [
+      MAX_STAGE_ROWS,
+      MAX_STAGE_ROWS - 2,
+      MAX_STAGE_ROWS - 1,
+      MAX_STAGE_ROWS - 4,
+    ]);
+    assert.deepStrictEqual(large.slice(0, 1000), await top(1000), 'as the small limit keeps them');
   });
 });
 

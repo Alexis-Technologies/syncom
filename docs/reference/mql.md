@@ -234,6 +234,14 @@ collection, the writers are forwarded to the leader as the `collection` procedur
 `RegExp` as `{ $regex, $options }` — and answered as the leader's own: `insertedId` the leader's landing names,
 `ALX_ERR_BULK_WRITE` with its `writeErrors` and `result` made again.
 
+## Reserved names
+
+The plugin puts sixteen methods on every collection: `find`, `findOne`, `countDocuments`,
+`estimatedDocumentCount`, `aggregate`, `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`,
+`deleteOne`, `deleteMany`, `findOneAndUpdate`, `findOneAndReplace`, `findOneAndDelete` and `bulkWrite`. An entity
+whose `statics` name one of them is refused at the open (an `ArgumentError` naming the static and the `mql`
+plugin): rename the static, or open without the plugin — `@alexify/syncom/all` registers it.
+
 ## Names and bounds
 
 A filter, an update, a projection and a pipeline often come from the caller of a request, so every name in them is

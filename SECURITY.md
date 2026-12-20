@@ -198,6 +198,18 @@ These are the areas where a report matters most, roughly in order:
   as many uploads at once as its peers start, each holding a part's buffers
   of the store — so a host open to untrusted peers sets both; that it does
   not by default is documented behaviour.
+- A filter, an update, a projection or a pipeline of the driver syntax (`@alexify/syncom/mql`) built from an
+  untrusted caller's input. `/mql` is an API for the application's own code, as a collection's `select()` is: a
+  name in it cannot reach `Object.prototype`, an array index or a nested value cannot exhaust the process (those
+  are in scope: report one that can), but WHAT it reads and writes is the caller's to say — a filter matches any
+  record of the collection, an update writes any field, a `$regex` is run as given (a pattern that backtracks
+  costs the event loop: `/mcp` and a sync host's `query` gate patterns, `/mql` does not), and a pipeline may hold
+  100 000 rows a stage. An application that takes these from a request authorizes, shapes and bounds them first.
+- Several instances over one medium (`writers: 'many'`, a follower, a shared database's tabs) are ONE trust
+  domain: each holds the medium's credentials and may write every record. A slot's lock, the `@maintenance` lock
+  and a named lock of `/locks` coordinate instances that cooperate — a named lock is advisory, its fencing token
+  is for the application's own resource to check — and none of them is a boundary against an instance that does
+  not.
 - Record sids and peer urls on telemetry spans while
   `telemetry.includeIdentity` is on (the default): documented behaviour.
 - Anything requiring an attacker to already have write access to the storage

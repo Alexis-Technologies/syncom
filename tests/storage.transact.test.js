@@ -326,4 +326,44 @@ describe('transactions', () => {
     assert.ok(held < 20e6, `${(held / 1e6).toFixed(1)} MB held by the transaction`);
     assert.strictEqual((await storage.get(id)).outline.length, 1);
   });
+
+  it('should read a record that is not there once a transaction, whatever asks: a named insert, its prepare', async (t2) => {
+    // The engine's point reads of a record, counted.
+    const inner = syncom.memoryEngine();
+    let reads = 0;
+    const engine = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const get = (sid) => {
+          reads++;
+          return db.records.get(sid);
+        };
+        return { ...db, records: { ...db.records, get } };
+      },
+    };
+    const schema = { entities: { User: { sidField: 'code' } } };
+    const storage = await syncom.createDatabase({ path: 'absent', engine, logger: false, defer: 0, schema });
+    t2.after(() => storage.close().catch(() => {}));
+    const rows = [];
+    for (let i = 0; i < 100; i++) rows.push({ code: `u${i}`, n: i });
+    reads = 0;
+    const { success } = await storage.User.bulkInsert(rows);
+    assert.strictEqual(success.length, 100);
+    // A named insert asks for the record's absence, then prepares its write over the record: one read of the engine
+    // a record, where each asked for itself.
+    assert.ok(reads <= 100, `${reads} point reads for 100 inserts`);
+    // What the transaction makes of it is the record from then on, and what is there is read as ever.
+    reads = 0;
+    await storage.transact(async (tx) => {
+      assert.strictEqual(await tx.has('fresh'), false);
+      assert.strictEqual(await tx.get('fresh'), null);
+      await tx.set('fresh', { $type: 'User', n: 1 });
+      assert.deepStrictEqual(await tx.get('fresh'), { $type: 'User', n: 1 });
+      assert.strictEqual((await tx.get('u5')).n, 5);
+    });
+    assert.ok(reads <= 1, `${reads} point reads of a record that was not there`);
+    assert.strictEqual((await storage.get('fresh')).n, 1);
+    await assert.rejects(storage.User.insert({ code: 'u5', n: 0 }), { code: 'ALX_ERR_EXISTS' });
+  });
 });

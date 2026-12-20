@@ -57,6 +57,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **Sixteen names are no longer free for an entity's `statics` under `/all`.** `@alexify/syncom/all` registers the
+  `mql` plugin, which puts MongoDB's driver methods on every collection: `find`, `findOne`, `countDocuments`,
+  `estimatedDocumentCount`, `aggregate`, `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`,
+  `deleteOne`, `deleteMany`, `findOneAndUpdate`, `findOneAndReplace`, `findOneAndDelete`, `bulkWrite`. An entity that
+  declares a static under one of them — `statics: { find() { … } }` opened as it was before the plugin — is refused
+  at `createDatabase()` and at `addCollections()`: a static never shadows a collection's method. The refusal names
+  the plugin now (`statics.find is the collection method find() of the 'mql' plugin — rename the static, or open
+  without the plugin`), where it said "a member of every Collection already" of a name no Collection of the core
+  has. Rename the static, or open through the core with the plugins listed by hand, `mql` left out.
 - **The record id is `sid`, everywhere.** The id of one record was `id` in a row, on a `Document`, in an op and in
   every format that holds one, beside a node's id, a list element's, a mark's, a tree node's, a blob's and an event's;
   it is `sid` now, the one name for it, and the others keep theirs. A row reads `{ ...data, sid }` — a cursor's,
@@ -1867,6 +1876,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **`/mql` is quicker where it was measurably slow.** A `$sort` with a `$limit` after it kept the first `limit`
+  rows in order as they came, each put in its place by a shift of the rows after it — O(n·k): 20 000 of 50 000 kept
+  took 771 ms where the scan takes 235. Past 1 024 rows kept, the rows are gathered to twice the limit (100 000 at
+  most), sorted and cut back, a row no better than the worst kept passed by: 327 ms, the same rows in the same
+  order, never more held than a stage may hold. And an insert inside a transaction read the engine twice for its own
+  record — its absence, then its prepare — so `insertMany`, a collection's bulk and any `transact()` of N named
+  inserts made 2N point reads: a record read as absent stays so for the transaction until one of its ops makes it
+  (N reads). Budgets raised by measure: the main entry 102.05 (102.007 KB, 129 B of it), `/all` 247.6 (247.559 KB, 253
+  B), `/versions` 46.45 (46.428 KB, 77 B), `/mql` 21.75 (21.719 KB, 59 B).
 - **A small blob costs fewer asks and less memory (code review №8, P-6, P-7, P-8, P-9).** Four small things on
   the path of every small attachment. A write session's buffer is as long as the blob was said to be
   (`write({ length })`), where it was a whole part — a mebibyte, four over MongoDB, for a blob of a kilobyte:
