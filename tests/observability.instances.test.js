@@ -38,6 +38,23 @@ const recording = () => {
   };
   return { telemetry, told };
 };
+// A tracer that keeps its spans: the name, the attributes a span began and ended with, whether it failed and ended.
+const tracing = () => {
+  const spans = [];
+  const tracer = {
+    startSpan: (name, options) => {
+      const span = { name, attributes: { ...options?.attributes }, isFailed: false, isEnded: false };
+      spans.push(span);
+      return {
+        setAttribute: (key, value) => void (span.attributes[key] = value),
+        setStatus: () => void (span.isFailed = true),
+        recordException() {},
+        end: () => void (span.isEnded = true),
+      };
+    },
+  };
+  return { tracer, named: (name) => spans.filter((span) => span.name === name) };
+};
 
 describe('what the instances say of themselves', () => {
   it('should name who holds the lock that refuses an open, and whose stale lock an open took over', async () => {
@@ -255,5 +272,66 @@ describe('what the instances say of themselves', () => {
       const named = seen.concat(spans).filter((attributes) => attributes?.['syncom.db'] === 'tenant-7').length;
       assert.strictEqual(named > 0, includeIdentity, `includeIdentity ${includeIdentity}: ${named} named`);
     }
+  });
+
+  it('should span a named lock while it is held: its name an identity key, how it ended its result, the writes under it its children', async () => {
+    for (const includeIdentity of [true, false]) {
+      const { tracer, named } = tracing();
+      const engine = memoryEngine();
+      const options = { engine, path: 'spanned', logger: false, telemetry: { tracer, includeIdentity } };
+      const db = await createDatabase({ ...options, lock: { poll: 10 } });
+      const token = await db.locks.request('order-41', async (lock) => {
+        await db.insert({ title: 'under the lock' });
+        return lock.token;
+      });
+      const [held] = named('syncom.lock');
+      assert.deepStrictEqual([held.isEnded, held.isFailed], [true, false]);
+      assert.strictEqual(held.attributes['syncom.result'], 'released');
+      assert.strictEqual(held.attributes['syncom.lock.token'], token);
+      // The name is the application's — an order's id here: on the span, and off it where identity is left out.
+      assert.strictEqual(held.attributes['syncom.lock.name'], includeIdentity ? 'order-41' : undefined);
+      assert.strictEqual(named('syncom.commit').length, 1, 'the write made under the lock is spanned as any');
+      // What fn throws fails the span, and the lock is still let go of.
+      await assert.rejects(
+        db.locks.request('order-42', () => Promise.reject(new Error('the job failed'))),
+        { message: 'the job failed' },
+      );
+      const failed = named('syncom.lock')[1];
+      assert.deepStrictEqual(
+        [failed.isEnded, failed.isFailed, failed.attributes['syncom.result']],
+        [true, true, 'released'],
+      );
+      // A request that never held the name has no span: its wait is the histogram's.
+      assert.strictEqual(await db.locks.request('order-41', { ifAvailable: true }, (lock) => lock?.name), 'order-41');
+      assert.strictEqual(named('syncom.lock').length, 3);
+      await db.close();
+    }
+  });
+
+  it('should say on every span which of several writers made it, and nothing of a slot with one writer', async () => {
+    require('./utils/quiet-sqlite.js');
+    const several = tracing();
+    const engine = sqliteEngine({ poll: 10 });
+    const options = { engine, path: 'slots', logger: false, writers: 'many' };
+    const a = await createDatabase({ ...options, telemetry: { tracer: several.tracer } });
+    const b = await createDatabase({ ...options, telemetry: { tracer: several.tracer } });
+    await a.insert({ by: 'a' });
+    await b.insert({ by: 'b' });
+    const slots = several.named('syncom.commit').map((span) => span.attributes['syncom.slot']);
+    assert.deepStrictEqual(slots.sort(), [a.stats().writers.slot, b.stats().writers.slot].sort());
+    assert.notStrictEqual(slots[0], slots[1], 'a slot each');
+    await a.close();
+    await b.close();
+    await engine.close();
+    const one = tracing();
+    const alone = await createDatabase({
+      engine: memoryEngine(),
+      path: 'one',
+      logger: false,
+      telemetry: { tracer: one.tracer },
+    });
+    await alone.insert({ by: 'one' });
+    assert.strictEqual('syncom.slot' in one.named('syncom.commit')[0].attributes, false);
+    await alone.close();
   });
 });

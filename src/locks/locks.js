@@ -268,9 +268,28 @@ class Locks {
     if (otel?.enabled) otel.recordLock(phase, elapsed, result);
   }
 
+  // The lock held as a span where the database has telemetry — `syncom.lock`, from the grant to the release, what
+  // `fn` writes its children — its name an identity key (off under `includeIdentity: false`), how it ended its result.
+  #run(record, fn) {
+    const otel = this.#otel();
+    if (!otel?.enabled) return this.#hold(record, fn);
+    const attributes = { 'syncom.lock.name': record.name, 'syncom.lock.token': record.token };
+    return otel.withSpan('syncom.lock', attributes, async (handle) => {
+      try {
+        const value = await this.#hold(record, fn);
+        otel.endSpan(handle, { 'syncom.result': 'released' });
+        return value;
+      } catch (error) {
+        otel.recordError(handle, error);
+        otel.endSpan(handle, { 'syncom.result': record.lost === null ? 'released' : 'lost' });
+        throw error;
+      }
+    });
+  }
+
   // `fn` under the lock, in the name's async context; the lock let go of once it settled, and its loss said over
   // whatever `fn` answered.
-  async #run(record, fn) {
+  async #hold(record, fn) {
     const lock = Object.freeze({ name: record.name, token: record.token, signal: record.controller.signal });
     let value;
     let failure = null;

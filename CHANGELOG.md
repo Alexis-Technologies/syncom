@@ -291,6 +291,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A named lock held is a span, and a span says its slot.** `db.locks.request()` holds its name under a span,
+  `syncom.lock`, from the grant to the release — the writes `fn` makes are its children — with the fencing token,
+  how it ended (`released` / `lost`) and the lock's name, an identity key now (`syncom.lock.name`: off under
+  `includeIdentity: false`, as a record's sid is). With several writers every span carries `syncom.slot`, the slot
+  of the instance that made it: on spans and log records alone, never a metric's label. A plugin's `setup(ctx)` is
+  handed `slot`. Budgets raised by measure: `/all` 251.4 (251.360 KB, 118 B of it), `/locks` 8.95 (8.928 KB, 108 B),
+  `/versions` 46.8 (46.757 KB, 7 B).
 - **`stats().uniques`, and the engines count their reservations.** `db.stats().uniques` is `{ storage, catalog,
   duplicates, reservations, countedAt }`: how many unique keys the storage checks and how many the catalog alone,
   the duplicates a backfill found since the open, and how many reservations the storage held at `countedAt`. The

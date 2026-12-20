@@ -164,7 +164,7 @@ const recordTo = (instrument, value, attributes) => {
  * Builds the writer once from the `telemetry` option. Idempotent on a writer:
  * Storage builds its own and hands that same object to OpLog and SyncManager.
  */
-const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
+const createTelemetry = (telemetry, { name: dbName = null, slot = null } = {}) => {
   if (!telemetry || typeof telemetry !== 'object') return DISABLED;
   if (isWriter(telemetry)) return writerOf(telemetry);
 
@@ -515,6 +515,8 @@ const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
         for (const key of IDENTITY_KEYS) delete attributes[key];
       }
       if (dbAttributes !== null) attributes['syncom.db'] = dbAttributes['syncom.db'];
+      // Which of several writers made it — on a span alone: a slot a metric would be a series an instance.
+      if (slot !== null) attributes['syncom.slot'] = slot;
       return startSpanWith(tracer, name, { attributes }, handle, fn);
     },
 
@@ -764,8 +766,8 @@ const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
 /** The plugin: the writer built from `createDatabase({ telemetry })`, handed to the core. */
 const telemetry = Object.freeze({
   name: 'telemetry',
-  setup({ options, storage }) {
-    return { telemetry: createTelemetry(options.telemetry, { name: storage?.name ?? null }) };
+  setup({ options, storage, slot }) {
+    return { telemetry: createTelemetry(options.telemetry, { name: storage?.name ?? null, slot: slot ?? null }) };
   },
 });
 

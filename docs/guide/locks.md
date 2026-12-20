@@ -84,7 +84,9 @@ were made, as Web Locks queue in a tab. `db.locks.query()` says what this instan
 were granted, and what it waits for, in the order it asked. A held lock says when it was granted (`since`) and
 when its lease lapses unless it is renewed (`expiresAt`, `null` in a browser, where a lock is never lost); a waiting
 request says when it was made. It knows nothing of the other instances. `db.stats().locks` is the two counts alone,
-`{ held, pending }`: what `stats()` says is often logged, and a lock's name may carry an identifier.
+`{ held, pending }`: what `stats()` says is often logged, and a lock's name may carry an identifier. With
+[telemetry](./telemetry), a lock held is a span, `syncom.lock`, from its grant to its release, and what `fn` writes
+are its children; the lock's name is on it unless `includeIdentity` is `false`.
 
 Across instances the name is granted in the order the instances came for it, too. An instance that has to wait
 leaves a ticket in the database, and the name goes to the oldest ticket whose instance is still there; a server

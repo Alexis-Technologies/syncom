@@ -101,7 +101,8 @@ when it crashes, within its lease. For work of your own that one instance at a t
 `db.stats()` says which slot the instance holds (`writers`), how many conflicts its writes met and how many
 were given up (`conflicts`), and how many records the others wrote that it has not read yet
 (`follow.waiting`). The same numbers are [metrics](../reference/telemetry) when you give the database a
-telemetry writer.
+telemetry writer. Its spans and its log records carry the slot (`syncom.slot`, `slot`), so a
+trace or a line says which instance made it; the metrics do not — a slot a label would be a series an instance.
 
 ## What you can tune
 

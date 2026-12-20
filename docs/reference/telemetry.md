@@ -36,8 +36,13 @@ wrpc's spans around the actual calls.
 | `syncom.attachments.sweep` | one `db.attachments.sweep()`: the store listed, the live registers and the tags' copies marked, the rest removed (`dryRun` removes none) | `syncom.attachments.blobs`, `syncom.attachments.marked`, `syncom.attachments.removed`, `syncom.attachments.sessions` |
 | `syncom.blobs.carry` | the attachments' bytes an import, a branch or a merge lacks, brought ahead of a page of its records | `syncom.blobs.lacked` |
 | `syncom.blob.upload`, `syncom.blob.download` | one transfer of a blob's bytes to or from a peer this node dials (an upload; a `fetchBlob`, a `fetchBytes`), from its start to its end — what the [`transfer`](./events) event tells. A transfer made again (the next peer, the link after a URL) is another span | `syncom.blob.size`, `syncom.via` (`link`, `direct`), and at its end `syncom.result` (`ok`, `failed`: the span is marked failed, with the error) |
+| `syncom.lock` | a named lock held (`db.locks.request()`), from its grant to its release: what `fn` writes are its children; a request that never held the name has no span (its wait is `syncom.locks.wait`) | `syncom.lock.name`†, `syncom.lock.token` (the fencing token of the grant), `syncom.result` (`released` / `lost`); an error `fn` threw, or the loss, fails it |
 
 † off the span when `includeIdentity` is false (so is `syncom.scope`).
+
+With several writers (`writers: 'many'`) every span also carries `syncom.slot`, the slot its instance writes
+through — which of the instances over the medium made it. It is on spans and in the log records alone, never a
+label of a metric: a slot a series would be a series an instance. One writer's spans carry none.
 
 Every span and every metric point also carries `syncom.db`, the database's [name](./api#createdatabase-options)
 (its path where it was given none), so the instances of one process tell apart on one tracer and one meter. It is

@@ -1096,7 +1096,9 @@ const ENTRIES = [
   // raised by measure.
   // 251.25 with the engines count their reservations (uniques.count), stats().uniques (251.245 KB measured, 270 B of
   // it). 251.25, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251.25 },
+  // 251.4 with a named lock held is a span (syncom.lock), a span says its slot (251.360 KB measured, 118 B of it).
+  // 251.4, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251.4 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1725,7 +1727,9 @@ const ENTRIES = [
     // measured, 56 B of it). 46.5, raised by measure.
     // 46.75 with what the instances do is told: conflicts, locks, the maintenance, the follow (46.750 KB measured,
     // 274 B of it). 46.75, raised by measure.
-    budget: 46.75,
+    // 46.8 with a named lock held is a span (syncom.lock), a span says its slot (46.757 KB measured, 7 B of it).
+    // 46.8, raised by measure.
+    budget: 46.8,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1774,7 +1778,9 @@ const ENTRIES = [
   // of it). 8.8, raised by measure.
   // 8.85 with db.locks.query() says since and expiresAt, stats().locks counts (8.822 KB measured, 47 B of it). 8.85,
   // raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.85 },
+  // 8.95 with a named lock held is a span (syncom.lock), a span says its slot (8.928 KB measured, 108 B of it).
+  // 8.95, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.95 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

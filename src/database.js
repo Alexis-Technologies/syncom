@@ -950,6 +950,8 @@ class Database extends Emitter {
       options: this.#options,
       settings: this.#settings,
       storage: this,
+      // The slot this instance writes through, with several writers (a span's `syncom.slot`); null with one.
+      slot: this.#slot,
       // SHA-256 of a value's JSON (src/crypto/digest.js), the core's: a plugin
       // hashes with it rather than bundle a digest of its own.
       hash: sha256,
