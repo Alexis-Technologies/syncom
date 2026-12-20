@@ -136,6 +136,11 @@ keeps track of.
   lands every remote change, and their landings conflict with each other: eight instances turned 100 incoming
   changes into 832 writes to the storage and 481 conflicts in our measurement. It converges, but it wastes the
   storage. Dial from one instance, or host with a shared log and let clients dial you.
+- **Over SQLite, one process at a time writes the file.** A write waits up to five seconds for the file while
+  another process holds it, then rejects with `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'busy'`); nothing of it was
+  written. SQLite does not hand the file out in turn, so a process that writes in a tight loop keeps it: in a
+  ten-second run of three such processes one made 99.9 % of 4 229 writes. No write was lost and no unique value
+  was taken twice, but the other two waited.
 - **Over MongoDB, a process frozen in the middle of a write keeps its slot for about a minute.** A crashed
   process frees its slot when its lease runs out. One that is frozen while a write is in flight (stopped by a
   debugger, swapped out, cut off from the network) holds a MongoDB transaction open, and the slot is free only

@@ -2674,6 +2674,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A SQLite file held by another connection is said with a code (code review №11, 12.5: three processes over one
+  file).** A write that waited `busy_timeout` (5 s) for the file's write lock — another process in a long
+  transaction, a backup — rejected with the driver's bare `database is locked`. It rejects with
+  `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'busy'`, `ms`, SQLite's failure as `cause`): nothing of it landed, and the
+  instance writes on. A lock held for less is waited out, as before.
 - **An opener no longer hangs for a minute behind a holder frozen inside a MongoDB transaction (code review №11,
   12.4: a real `SIGSTOP`).** A slot's holder writes its lease document first in every transaction, which is what
   keeps a takeover from landing beside it. A holder stopped in the middle of one keeps that document locked until

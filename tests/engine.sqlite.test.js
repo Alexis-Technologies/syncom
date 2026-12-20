@@ -233,6 +233,56 @@ describe('SQLite engine', () => {
     await engine.close();
   });
 
+  it('should say a file another connection holds past busy_timeout with a code, land nothing of the write and serve the next', async () => {
+    // What a driver throws where the file's write lock was not had in time: node:sqlite by SQLite's result code,
+    // better-sqlite3 by its name. Thrown here on demand — a real one takes busy_timeout, five seconds of the thread.
+    const busy = { now: null };
+    const driver = {
+      open(file) {
+        const conn = new DatabaseSync(file);
+        return {
+          exec(sql) {
+            if (sql.startsWith('BEGIN') && busy.now !== null) {
+              const error = busy.now;
+              busy.now = null;
+              throw error;
+            }
+            return conn.exec(sql);
+          },
+          prepare: (sql) => conn.prepare(sql),
+          close: () => conn.close(),
+        };
+      },
+    };
+    const engine = sqliteEngine({ driver });
+    const db = await engine.open('/busy');
+    const set = (value) => ({ records: [{ sid: 'r', stored: stored({ n: value }) }] });
+    for (const thrown of [
+      Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 }),
+      Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 517 }),
+      Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' }),
+    ]) {
+      busy.now = thrown;
+      await assert.rejects(db.write(set(1)), (error) => {
+        assert.strictEqual(error.name, 'SyncomError');
+        assert.strictEqual(error.code, 'ALX_ERR_ENGINE_UNREACHABLE');
+        assert.strictEqual(error.reason, 'busy');
+        assert.strictEqual(error.ms, 5000);
+        assert.strictEqual(error.cause, thrown);
+        return true;
+      });
+      assert.strictEqual(await db.records.get('r'), null, 'nothing of the set landed');
+    }
+    // Any other failure of the file is handed on as it is.
+    const full = Object.assign(new Error('database or disk is full'), { code: 'ERR_SQLITE_ERROR', errcode: 13 });
+    busy.now = full;
+    await assert.rejects(db.write(set(1)), (error) => error === full);
+    // The connection serves the next set.
+    await db.write(set(2));
+    assert.strictEqual((await db.records.get('r')).data.n, 2);
+    await engine.close();
+  });
+
   it('should roll the write set back whole when a statement throws, the connection serving the next', async () => {
     const { driver } = counting({ failing: 'INSERT OR REPLACE INTO copies' });
     const engine = sqliteEngine({ driver });

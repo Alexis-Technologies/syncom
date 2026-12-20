@@ -33,7 +33,10 @@ src/sqlite/changes.js     noteSet(tx, path, writer, sids, count): a slot's write
   (a driver may answer with promises), and nothing else may run on the connection between `BEGIN IMMEDIATE` and
   `COMMIT` — a read outside the lane would see the set before it is committed, a second write set would nest. A write
   set that throws is rolled back whole and the connection serves the next — a `COMMIT` that fails (BUSY, FULL, an I/O
-  error) is rolled back the same, or the connection would hold an open transaction for good. `log.load` is a `read`:
+  error) is rolled back the same, or the connection would hold an open transaction for good. A file another connection
+  holds past `busy_timeout` (`BUSY_TIMEOUT`, 5 s: another process in a long transaction) is said with a code
+  (`fileBusy`: ALX_ERR_ENGINE_UNREACHABLE `reason: 'busy'`, SQLite's error its `cause`) — it was the driver's bare
+  "database is locked"; any other failure of the file is handed on as it is. `log.load` is a `read`:
   the lane alone, no transaction (nothing of this connection runs between its statements). A log row that does not
   parse at open is counted `corrupt`, left out and said (`log.row.unreadable`, `health.lost`); a meta row that does
   not is none (`log.meta.unreadable`). The segments list in memory moves once the medium has it. Every engine of the

@@ -150,6 +150,27 @@ const COMMIT = 'COMMIT';
 const ROLLBACK = 'ROLLBACK';
 
 const noop = () => {};
+// SQLite's own word for a file another connection holds (SQLITE_BUSY, 5, in the low byte of the result code).
+const SQLITE_BUSY = 5;
+// How long a statement waits for the file's write lock before it is refused (`PRAGMA busy_timeout`), in ms.
+const BUSY_TIMEOUT = 5000;
+
+// A failure of a statement as its caller reads it: the file held by another connection for longer than
+// `busy_timeout` — another process in a long transaction, a backup — has a code, since several processes over one
+// file is how the engine is used; nothing of the statement landed. Anything else is handed on as it is. The driver
+// says it by SQLite's result code (node:sqlite: `errcode`) or its name (better-sqlite3: `code`).
+const fileBusy = (error) => {
+  const isBusy =
+    (typeof error?.errcode === 'number' && (error.errcode & 0xff) === SQLITE_BUSY) ||
+    (typeof error?.code === 'string' && error.code.startsWith('SQLITE_BUSY'));
+  if (!isBusy) return error;
+  return new SyncomError(`SQLite: the file was held by another connection for more than ${BUSY_TIMEOUT} ms`, {
+    code: 'ALX_ERR_ENGINE_UNREACHABLE',
+    reason: 'busy',
+    ms: BUSY_TIMEOUT,
+    cause: error,
+  });
+};
 const unreadable = (sid, cause = null) => unreadableRecord(SyncomError, sid, cause);
 
 // A record's text read back: the object it parses to, or ALX_ERR_INTEGRITY.
@@ -175,7 +196,7 @@ const recordOf = (sid, row) => {
 
 // The busy timeout first: another connection — another process — may hold the file while this one turns WAL on.
 const pragmas = (file, full) => {
-  const lines = ['PRAGMA busy_timeout = 5000'];
+  const lines = [`PRAGMA busy_timeout = ${BUSY_TIMEOUT}`];
   if (file !== MEMORY) lines.push('PRAGMA journal_mode = WAL');
   lines.push(`PRAGMA synchronous = ${full ? 'FULL' : 'NORMAL'}`);
   return lines;
@@ -355,7 +376,11 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   const all = (sql, params) => serial(async () => (await statement(sql)).all(...params));
   const run = (sql, params) =>
     serial(async () => {
-      await (await statement(sql)).run(...params);
+      try {
+        await (await statement(sql)).run(...params);
+      } catch (error) {
+        throw fileBusy(error);
+      }
     });
   // `fn(tx)` runs its statements through `tx` on the lane: in one transaction,
   // whole or not at all — a COMMIT that fails (BUSY, FULL, an I/O error) is
@@ -370,7 +395,12 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         all: async (sql, params) => (await statement(sql)).all(...params),
       };
       if (!atomic) return fn(tx);
-      await current.exec(BEGIN);
+      try {
+        await current.exec(BEGIN);
+      } catch (error) {
+        // The write lock not had within busy_timeout: no transaction began, nothing to roll back.
+        throw fileBusy(error);
+      }
       try {
         const value = await fn(tx);
         await current.exec(COMMIT);
@@ -381,7 +411,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         } catch {
           // The failure that got here is the one to report.
         }
-        throw error;
+        throw fileBusy(error);
       }
     });
   const transaction = (fn) => over(fn, true);
