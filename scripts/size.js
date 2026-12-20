@@ -479,7 +479,9 @@ const ENTRIES = [
     // measured, 35 B of it). 17.2, raised by measure.
     // 17.3 with what the instances do is told: conflicts, locks, the maintenance, the follow (17.282 KB measured,
     // 122 B of it). 17.3, raised by measure.
-    budget: 17.3,
+    // 17.35 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+    // again (17.326 KB measured, 45 B of it). 17.35, raised by measure.
+    budget: 17.35,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1084,7 +1086,9 @@ const ENTRIES = [
   // (250.555 KB measured, 5 B of it). 250.6, raised by measure.
   // 250.9 with the reservations' upkeep moved to a module of its own, src/reservations.js: its wrapper, its requires
   // and what the facade hands it (250.865 KB measured, 318 B of it). 250.9, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.9 },
+  // 250.95 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+  // again (250.918 KB measured, 54 B of it). 250.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1186,7 +1190,9 @@ const ENTRIES = [
     // 7.4 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
     // set, the engines' `uniques` stores, the backfill; 2026-12-19) (7.359 KB measured, 38 B of it). 7.4, raised by
     // measure.
-    budget: 7.4,
+    // 7.45 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+    // again (7.430 KB measured, 51 B of it). 7.45, raised by measure.
+    budget: 7.45,
   },
   // The chain: the blocks, SHA-256 through Web Crypto, the plugin. 2.9 with the digest module's SHA-256 in JavaScript,
   // which the chain does not call (a browser split of its own was not worth 0.4 KB). 3, raised by name.
@@ -1277,7 +1283,9 @@ const ENTRIES = [
     // (17.460 KB measured, 23 B of it). 17.5, raised by measure.
     // 17.6 with what the instances do is told: conflicts, locks, the maintenance, the follow (17.598 KB measured,
     // 141 B of it). 17.6, raised by measure.
-    budget: 17.6,
+    // 17.65 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+    // again (17.637 KB measured, 40 B of it). 17.65, raised by measure.
+    budget: 17.65,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1840,7 +1848,9 @@ const ENTRIES = [
   // (14.332 KB measured, 450 B of it). 14.35, raised by measure.
   // 14.5 with what the instances do is told: conflicts, locks, the maintenance, the follow (14.468 KB measured, 123
   // B of it). 14.5, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.5 },
+  // 14.55 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
+  // again (14.511 KB measured, 44 B of it). 14.55, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.55 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

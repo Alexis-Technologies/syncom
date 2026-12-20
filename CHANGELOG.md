@@ -2674,6 +2674,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A node whose first open was killed between the two files of a key pair opens again (code review №11, 12.7:
+  `SIGKILL` after every file the files engine writes).** A new node writes its signing pair and its sealing pair, a
+  file a half. A process killed after the public half left a directory that refused every open after
+  (`ALX_ERR_KEYS_INCOMPLETE`): half a pair is never replaced, since a private key lost must not be hidden behind a
+  new one. A pair being made is marked now (`<public file>.making`, put before the first half and removed after the
+  second): under the mark, what is there of the pair was never used — the open that made it did not finish — and
+  the pair is made again. Half a pair with no mark is refused as before. Budgets raised by measure: `/all` 250.95
+  (250.918 KB, 54 B of it), `/signing` 7.45 (7.430 KB, 51 B), `/engines` 17.35 (17.326 KB, 45 B), `/dump` 14.55
+  (14.511 KB, 44 B), `/encryption` 17.65 (17.637 KB, 40 B).
 - **A SQLite file held by another connection is said with a code (code review №11, 12.5: three processes over one
   file).** A write that waited `busy_timeout` (5 s) for the file's write lock — another process in a long
   transaction, a backup — rejected with the driver's bare `database is locked`. It rejects with
