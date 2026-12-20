@@ -81,7 +81,10 @@ servers that share a database run a time service anyway.
 
 Within one instance, the requests of a name queue: the second runs once the first has let go, in the order they
 were made, as Web Locks queue in a tab. `db.locks.query()` says what this instance holds, in the order the locks
-were granted, and what it waits for, in the order it asked. It knows nothing of the other instances.
+were granted, and what it waits for, in the order it asked. A held lock says when it was granted (`since`) and
+when its lease lapses unless it is renewed (`expiresAt`, `null` in a browser, where a lock is never lost); a waiting
+request says when it was made. It knows nothing of the other instances. `db.stats().locks` is the two counts alone,
+`{ held, pending }`: what `stats()` says is often logged, and a lock's name may carry an identifier.
 
 Across instances the name is granted in the order the instances came for it, too. An instance that has to wait
 leaves a ticket in the database, and the name goes to the oldest ticket whose instance is still there; a server

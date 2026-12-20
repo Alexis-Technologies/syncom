@@ -24,7 +24,9 @@ expectError(db.locks.request('nightly', { wait: true }, () => 1));
 declare const maybe: boolean;
 expectType<Promise<boolean>>(db.locks.request('nightly', { ifAvailable: maybe }, (lock) => lock === null));
 expectType<LocksSnapshot>(db.locks.query());
-expectType<Array<{ name: string; token: number }>>(db.locks.query().held);
+expectType<Array<{ name: string; token: number; since: number; expiresAt: number | null }>>(db.locks.query().held);
+expectType<Array<{ name: string; since: number }>>(db.locks.query().pending);
+expectType<{ held: number; pending: number } | null>(db.stats().locks);
 
 // An engine that holds named locks itself.
 declare const engineDb: EngineDb;

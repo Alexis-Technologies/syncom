@@ -87,16 +87,21 @@ const importing = server.locks.request('import', async () => {
 });
 const after = server.locks.request('import', () => order.push('second starts'));
 await pause(10);
-const queue = server.locks.query(); // { held: [{ name: 'import', token: … }], pending: [{ name: 'import' }] }
-console.log(queue.held.length, queue.pending); // 1 [ { name: 'import' } ]
+// { held: [{ name: 'import', token: …, since: …, expiresAt: … }], pending: [{ name: 'import', since: … }] }
+const queue = server.locks.query();
+const waiting = queue.pending.map((request) => request.name);
+console.log(queue.held.length, waiting); // 1 [ 'import' ]
 await Promise.all([importing, after]);
 console.log(order); // [ 'first starts', 'first ends', 'second starts' ]
 // #endregion queue
 assert.deepEqual(log, [
-  `1 ${JSON.stringify([{ name: 'import' }])}`,
+  `1 ${JSON.stringify(['import'])}`,
   JSON.stringify(['first starts', 'first ends', 'second starts']),
 ]);
 assert.ok(queue.held[0].name === 'import' && Number.isSafeInteger(queue.held[0].token));
+// Since when the lock is held and the request waits, and when the lease lapses unless renewed.
+assert.ok(queue.held[0].since <= Date.now() && queue.pending[0].since <= Date.now());
+assert.ok(queue.held[0].expiresAt > queue.held[0].since);
 assert.deepEqual(server.locks.query(), { held: [], pending: [] });
 log.length = 0;
 

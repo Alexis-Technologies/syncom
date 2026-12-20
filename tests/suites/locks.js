@@ -279,8 +279,10 @@ const runLockTests = (make, deps) => {
   });
 
   it('should say what it holds and what waits in query(): held as granted, waiting as asked', async (t) => {
-    const { mine } = await open(t);
+    const { db, mine } = await open(t);
     assert.deepStrictEqual(mine.query(), { held: [], pending: [] });
+    assert.deepStrictEqual(db.stats().locks, { held: 0, pending: 0 });
+    const asked = Date.now();
     const gates = [Promise.withResolvers(), Promise.withResolvers()];
     const first = mine.request('a', () => gates[0].promise);
     const second = mine.request('b', () => gates[1].promise);
@@ -289,11 +291,30 @@ const runLockTests = (make, deps) => {
     const snapshot = mine.query();
     assert.deepStrictEqual(snapshot.held.map((lock) => lock.name).sort(), ['a', 'b']);
     assert.ok(snapshot.held.every((lock) => Number.isSafeInteger(lock.token)));
-    assert.deepStrictEqual(snapshot.pending, [{ name: 'a' }]);
+    assert.deepStrictEqual(Object.keys(snapshot.held[0]), ['name', 'token', 'since', 'expiresAt']);
+    const now = Date.now();
+    for (const lock of snapshot.held) {
+      assert.ok(lock.since >= asked && lock.since <= now, 'since: when the lock was granted');
+      // A lease lapses later unless renewed; a lock that is never lost (Web Locks) says null.
+      assert.ok(lock.expiresAt === null || lock.expiresAt > lock.since, `expiresAt: ${lock.expiresAt}`);
+    }
+    assert.strictEqual(snapshot.pending.length, 1);
+    assert.deepStrictEqual(Object.keys(snapshot.pending[0]), ['name', 'since']);
+    assert.strictEqual(snapshot.pending[0].name, 'a');
+    assert.ok(snapshot.pending[0].since >= asked && snapshot.pending[0].since <= now, 'since: when it was asked');
+    assert.deepStrictEqual(db.stats().locks, { held: 2, pending: 1 }, 'the counts of stats(), never a name');
     gates[0].resolve();
     gates[1].resolve();
     await Promise.all([first, second, third]);
     assert.deepStrictEqual(mine.query(), { held: [], pending: [] });
+    assert.deepStrictEqual(db.stats().locks, { held: 0, pending: 0 });
+  });
+
+  it('should say when a lease lapses where a lock is one, and null where a lock is never lost', async (t) => {
+    const { mine, browser } = await open(t);
+    const expiresAt = await mine.request('leased', () => mine.query().held[0].expiresAt);
+    if (browser) return void assert.strictEqual(expiresAt, null, 'Web Locks: held until let go of');
+    assert.ok(Number.isSafeInteger(expiresAt) && expiresAt > Date.now(), `a lease still running: ${expiresAt}`);
   });
 };
 

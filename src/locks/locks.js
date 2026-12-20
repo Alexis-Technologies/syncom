@@ -133,13 +133,25 @@ class Locks {
     }
   }
 
-  /** What this instance holds (`{ name, token }`, in the order granted) and waits for (`{ name }`, as asked). */
+  /**
+   * What this instance holds (`{ name, token, since, expiresAt }`, in the order granted: `since` when, `expiresAt`
+   * when its lease lapses unless renewed — null where a lock is never lost, Web Locks) and waits for
+   * (`{ name, since }`, as asked: `since` when).
+   */
   query() {
     const held = [];
-    for (const record of this.#held.values()) held.push({ name: record.name, token: record.token });
+    for (const record of this.#held.values()) {
+      const expiresAt = record.lease.expiresAt ?? null;
+      held.push({ name: record.name, token: record.token, since: record.since, expiresAt });
+    }
     const pending = [];
-    for (const waiting of this.#pending) pending.push({ name: waiting.name });
+    for (const waiting of this.#pending) pending.push({ name: waiting.name, since: waiting.since });
     return { held, pending };
+  }
+
+  /** How many names this instance holds and how many requests wait — `db.stats().locks`: numbers, never a name. */
+  stats() {
+    return { held: this.#held.size, pending: this.#pending.size };
   }
 
   /** Every request waiting rejected ALX_ERR_CLOSED, every lock held aborted with it and let go of. */
@@ -179,7 +191,7 @@ class Locks {
     const turn = Promise.withResolvers();
     const lane = prior === undefined ? turn.promise : prior.then(() => turn.promise);
     this.#lanes.set(name, lane);
-    const waiting = { name };
+    const waiting = { name, since: Date.now() };
     this.#pending.add(waiting);
     let record = null;
     try {

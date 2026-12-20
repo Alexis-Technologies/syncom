@@ -291,6 +291,11 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A named lock says since when, and `stats()` counts them.** `db.locks.query()` answers `since` and `expiresAt`
+  for a lock held — when it was granted, when its lease lapses unless renewed (`null` under Web Locks, where a lock
+  is never lost) — and `since` for a request that waits; `db.stats().locks` is `{ held, pending }`, the two counts
+  and never a name (`null` without the plugin). Budgets raised by measure: `/all` 251 (250.981 KB, 65 B of it),
+  `/locks` 8.85 (8.822 KB, 47 B).
 - **What the instances over one medium do is told.** Several writers, their leases and their named locks were
   nearly silent; an operator could not tell a conflict storm from an idle fleet, who held a lock that refused an
   open, or how far behind an instance was. New, all of it off the hot path of one writer:

@@ -2460,6 +2460,9 @@ class Database extends Emitter {
       conflicts: this.#isMany ? { ...this.#conflictStats } : null,
       // Where what writes for the whole database runs: whether here, how often the lock changed hands, what follows it.
       maintenance: this.#maintenance === null ? null : this.#maintenance.stats(),
+      // The named locks of this instance (`db.locks`): how many it holds, how many requests wait — null without the
+      // plugin. Numbers: a name may carry an identifier, and what `stats()` says is logged.
+      locks: this.#locks === null ? null : this.#locks.stats(),
       // The engine and what its write sets cost so far.
       engine: {
         name: this.#engine.name,

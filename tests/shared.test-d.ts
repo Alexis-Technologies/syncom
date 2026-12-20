@@ -74,7 +74,8 @@ expectType<number>((await shared.attachments.sweep()).removed);
 expectType<SharedLocal>(shared.local);
 // The named locks over a handle of the engine of their own.
 expectType<Promise<number>>(shared.locks.request('nightly', (lock) => lock.token));
-expectType<{ held: Array<{ name: string; token: number }>; pending: Array<{ name: string }> }>(shared.locks.query());
+expectType<Array<{ name: string; token: number; since: number; expiresAt: number | null }>>(shared.locks.query().held);
+expectType<Array<{ name: string; since: number }>>(shared.locks.query().pending);
 expectType<SharedLocal>(shared.local.scoped('Task'));
 await shared.local.set('k', { v: 1 });
 expectType<readonly string[]>(PROCEDURES);

@@ -1088,7 +1088,9 @@ const ENTRIES = [
   // and what the facade hands it (250.865 KB measured, 318 B of it). 250.9, raised by measure.
   // 250.95 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
   // again (250.918 KB measured, 54 B of it). 250.95, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.95 },
+  // 251 with db.locks.query() says since and expiresAt, stats().locks counts (250.981 KB measured, 65 B of it). 251,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1764,7 +1766,9 @@ const ENTRIES = [
   // (8.236 KB measured, 76 B of it). 8.25, raised by measure.
   // 8.8 with what the instances do is told: conflicts, locks, the maintenance, the follow (8.776 KB measured, 553 B
   // of it). 8.8, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.8 },
+  // 8.85 with db.locks.query() says since and expiresAt, stats().locks counts (8.822 KB measured, 47 B of it). 8.85,
+  // raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.85 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

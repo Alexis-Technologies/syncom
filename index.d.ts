@@ -2132,6 +2132,11 @@ export interface StorageStats {
    * open is done.
    */
   maintenance: { leader: boolean; changes: number; live: number } | null;
+  /**
+   * The named locks of this instance (`db.locks`): how many it holds and how many requests wait — the names are
+   * `db.locks.query()`'s. `null` without the locks plugin.
+   */
+  locks: { held: number; pending: number } | null;
   /** The plugins this storage was opened with, by name, in registration order. */
   plugins: string[];
   /** Writes waiting on, or running in, the mutation queue. */
@@ -4058,8 +4063,13 @@ export interface Locks {
 }
 
 export interface LocksSnapshot {
-  held: Array<{ name: string; token: number }>;
-  pending: Array<{ name: string }>;
+  /**
+   * What this instance holds, in the order granted: `since` when the lock was granted (ms), `expiresAt` when its
+   * lease lapses unless renewed (ms) — `null` where a lock is never lost (Web Locks).
+   */
+  held: Array<{ name: string; token: number; since: number; expiresAt: number | null }>;
+  /** What it waits for, in the order asked: `since` when the request was made (ms). */
+  pending: Array<{ name: string; since: number }>;
 }
 
 /** What a collection emits: what the catalog decided of a record of its own, once per landing. */

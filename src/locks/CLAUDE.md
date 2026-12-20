@@ -7,7 +7,7 @@ One holder of a name at a time among the instances over one medium. The rules of
 
 ```
 src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup hands the core `db.locks` (the `locks` hook), a Locks
-                          over the engine's database: request(name, [options], fn), query(), close(), [OVER](db) — requires
+                          over the engine's database: request(name, [options], fn), query(), stats(), close(), [OVER](db) — requires
                           named-lock.js, errors.js, runtime.js and symbols.js only
 ```
 
