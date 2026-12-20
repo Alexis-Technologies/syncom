@@ -47,7 +47,7 @@ const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock, peekLock } = require('./lock.js');
 const { WRITERS_FILE, slotFile, readOrigins, isMarkedMany, heldSlots, slotView, acquireSlot } = require('./slot.js');
-const { acquireNamed } = require('./named-lock.js');
+const { acquireNamed, sweepCounts } = require('./named-lock.js');
 const { reservedKeys, syncReservations } = require('./reservations.js');
 const { Maintenance } = require('./maintenance.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
@@ -153,6 +153,8 @@ const MAX_FOLLOW_BACKOFF = 30_000;
 const VERIFIED_RECORDS = 16_384;
 // How old the count of the reservations `stats().uniques` answers may be before the engine is asked again, in ms.
 const RECOUNT_EVERY = 60_000;
+// How far apart the instance that leads the maintenance sweeps the counts of the lock names long unused, in ms.
+const NAMES_SWEEP_EVERY = 24 * 60 * 60 * 1000;
 // What a rebuild of several writers asks of `EntryStore.index`: the row of a record a page read, without its check
 // against the chain and without the entry kept — a read of the record verifies it, as any cold read. One writer's
 // rebuild (no catalog to read back: the rare path) checks every record still, and leaves out one that fails.
@@ -314,6 +316,8 @@ class Database extends Emitter {
   #uniqueStats = { duplicates: 0, reservations: null, countedAt: null };
   #countAsked = 0;
   #counting = null;
+  // The leader's sweep of the lock names' counts: the timer of the next one, the one under way.
+  #namesSweep = { timer: null, running: null };
   // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
   // to subscribe again, the timer of the next, and whether a reading of every record is queued or running.
   #lost = { since: null, count: 0, tries: 0, timer: null, isReading: false };
@@ -622,6 +626,33 @@ class Database extends Emitter {
     this.#uniqueStats.duplicates++;
     if (this.#otel.enabled) this.#otel.recordConflict('unique');
     notify(this, this.#logger, 'conflict', event);
+  }
+
+  // Whoever leads the maintenance takes the counts of the lock names nobody asked for in a week out of the medium
+  // (`sweepCounts`, src/named-lock.js): once it comes to lead — one writer at its open — and a day apart while it
+  // does. The locks plugin sweeps by its releases alone, so a database whose instances let go of no lock any more
+  // kept every count it ever made. In the background, one sweep at a time; never a follower's, never past a close.
+  #sweepNames() {
+    const sweep = this.#namesSweep;
+    if (sweep.timer !== null) clearTimeout(sweep.timer);
+    sweep.timer = null;
+    if (this.#isClosed || this.#isReadOnly || sweep.running !== null || !this.#maintenance.isLeader()) return;
+    sweep.running = this.#sweepNamesOnce();
+  }
+
+  async #sweepNamesOnce() {
+    const sweep = this.#namesSweep;
+    try {
+      await sweepCounts({ db: this.#rootDb() });
+    } catch (error) {
+      this.#logger.warn({ event: 'locks.sweep.failed', err: error });
+    } finally {
+      sweep.running = null;
+      if (!this.#isClosed && !this.#isReadOnly && this.#maintenance.isLeader()) {
+        sweep.timer = setTimeout(() => this.#sweepNames(), NAMES_SWEEP_EVERY);
+        sweep.timer.unref?.();
+      }
+    }
   }
 
   // What `stats()` says of the unique keys: how many the storage checks and how many the catalog alone, the
@@ -1095,8 +1126,11 @@ class Database extends Emitter {
       this.#logger,
       (isLeader) => {
         if (this.#otel.enabled) this.#otel.recordMaintenance(isLeader);
+        this.#sweepNames();
       },
     );
+    // One writer leads from its open on: no change of the lock tells it so.
+    if (!this.#isMany) this.#sweepNames();
     // A follower's collections are up: what the change stream brought while
     // the open ran is read now, in order, and what comes next as it comes.
     if (this.#unhear !== null) {
@@ -4107,6 +4141,9 @@ class Database extends Emitter {
     } else await step(() => this.#lock?.release());
     // A count of the reservations under way reads the medium closed next.
     await this.#counting;
+    if (this.#namesSweep.timer !== null) clearTimeout(this.#namesSweep.timer);
+    this.#namesSweep.timer = null;
+    await this.#namesSweep.running;
     await step(() => this.#db.close());
     // Several writers: the handle the slot's lock was held through.
     if (this.#slotHandle !== null) await step(() => this.#slotHandle.close());

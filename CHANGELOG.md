@@ -291,6 +291,13 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **The instance that leads the maintenance sweeps the lock names' counts.** The count a named lock leaves in the
+  medium was taken out a week on only by an instance that let go of a lock (at its first release and every 256th),
+  so a database whose instances no longer used `db.locks` kept every count it ever made. Whoever leads the
+  maintenance sweeps them too — one writer at its open, an instance of several once the `@maintenance` lock is its
+  own — and a day apart while it leads, in the background, with or without the locks plugin. The maintenance is
+  still asked for only from the first live thing on: an instance nothing asked to lead sweeps nothing. Budgets
+  raised by measure: the main entry 105.05 (105.043 KB, 177 B of it), `/all` 251.55 (251.535 KB, 179 B).
 - **A named lock held is a span, and a span says its slot.** `db.locks.request()` holds its name under a span,
   `syncom.lock`, from the grant to the release — the writes `fn` makes are its children — with the fencing token,
   how it ended (`released` / `lost`) and the lock's name, an identity key now (`syncom.lock.name`: off under

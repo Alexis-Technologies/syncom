@@ -371,6 +371,45 @@ describe('Named locks', () => {
       assert.strictEqual(await sweepCounts({ db: mongo }), 0);
     });
 
+    it('should have the instance that leads the maintenance sweep the counts, whether it lets go of a lock or not', async (t) => {
+      const week = 7 * 24 * 60 * 60 * 1000;
+      const old = () => JSON.stringify({ gen: 1, at: Date.now() - week - 1000 });
+      // One writer leads from its open: the count a process before it left goes — no locks plugin, no release.
+      const engine = memoryEngine();
+      const raw = await engine.open('led');
+      t.after(() => raw.close());
+      await raw.kv.put('locks', 'left~gen', old());
+      await raw.kv.put('locks', 'late~gen', JSON.stringify({ gen: 2, at: Date.now() }));
+      const one = await createDatabase({ engine, path: 'led', logger: false, defer: 0 });
+      t.after(() => one.close().catch(() => {}));
+      await waitUntil(async () => (await raw.kv.get('locks', 'left~gen')) === null);
+      assert.notStrictEqual(await raw.kv.get('locks', 'late~gen'), null, 'a count asked for lately stays');
+      // A follower writes nothing: what it finds stays for the writer.
+      await raw.kv.put('locks', 'left~gen', old());
+      const follower = await createDatabase({ engine, path: 'led', logger: false, readOnly: true });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await follower.close();
+      assert.notStrictEqual(await raw.kv.get('locks', 'left~gen'), null, 'never a follower’s sweep');
+      await one.close();
+      // Several writers: an instance sweeps once it leads, and the maintenance is asked for from the first live
+      // thing on — an instance nothing asked to lead sweeps nothing.
+      const medium = sqliteEngine({ poll: 10 });
+      t.after(() => medium.close());
+      const fleet = { engine: medium, path: 'fleet', logger: false, writers: 'many' };
+      await (await createDatabase(fleet)).close();
+      const root = await medium.open('fleet');
+      t.after(() => root.close());
+      await root.kv.put('locks', 'left~gen', old());
+      const instance = await createDatabase(fleet);
+      t.after(() => instance.close().catch(() => {}));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.notStrictEqual(await root.kv.get('locks', 'left~gen'), null, 'nobody leads yet: nothing swept');
+      const stop = instance.maintenance.live(() => () => {});
+      await waitUntil(() => instance.maintenance.isLeader());
+      await waitUntil(async () => (await root.kv.get('locks', 'left~gen')) === null);
+      stop();
+    });
+
     it('should sweep at an instance’s first release and every 256th, and keep nothing of a name it let go of', async (t) => {
       const engine = memoryEngine();
       const raw = await engine.open('many');
