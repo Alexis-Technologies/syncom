@@ -18,6 +18,16 @@ const holders = async (raw, entity, key) => {
   return sids;
 };
 
+// Waited for by polling a number of times, not until a time: a count lands in the background, and a test here moves
+// the clock for a moment.
+const settled = async (check, what) => {
+  for (let i = 0; i < 600; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`timed out: ${what}`);
+};
+
 const runUniqueStorageTests = (make, deps) => {
   // The database and a handle of the engine of its own, to read the reservations through; both closed after.
   const open = async (t, options = {}) => {
@@ -95,12 +105,34 @@ const runUniqueStorageTests = (make, deps) => {
     await db.addCollections({ Member: { unique: ['email'] } });
     assert.deepStrictEqual(await holders(raw, 'Member', 'email'), [a]);
     assert.deepStrictEqual(conflicts.length, 1);
+    assert.strictEqual(db.stats().uniques.duplicates, 1, 'counted, whoever listens');
     assert.deepStrictEqual(
       { kind: conflicts[0].kind, entity: conflicts[0].entity, sid: conflicts[0].sid, other: conflicts[0].other },
       { kind: 'unique', entity: 'Member', sid: b, other: a },
     );
     await db.delete(a);
     assert.deepStrictEqual(await holders(raw, 'Member', 'email'), [b], 'the next holder by sid');
+  });
+
+  it('should say in stats() who checks the unique keys and how many reservations the storage holds, counted a minute apart', async (t) => {
+    const { db } = await open(t, { unique: 'storage', schema: { entities: users } });
+    // Asked for the first time: nothing counted yet — the count is started, in the background.
+    const first = { storage: 1, catalog: 1, duplicates: 0, reservations: null, countedAt: null };
+    assert.deepStrictEqual(db.stats().uniques, first);
+    await settled(() => db.stats().uniques.reservations === 0, 'the first count');
+    const counted = db.stats().uniques.countedAt;
+    assert.ok(Number.isSafeInteger(counted) && counted <= Date.now(), `when it was counted: ${counted}`);
+    await db.insert({ $type: 'User', email: 'ann@x', org: 'a', handle: 'ann' });
+    await db.insert({ $type: 'User', email: 'bob@x', org: 'a', handle: 'bob' });
+    // Within the minute the number is the one counted: stats() reads memory, the medium is not asked again.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepStrictEqual([db.stats().uniques.reservations, db.stats().uniques.countedAt], [0, counted]);
+    // A minute on — the clock moved for the one call that reads it — the count is asked for again.
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 61_000 });
+    db.stats();
+    t.mock.timers.reset();
+    await settled(() => db.stats().uniques.reservations === 2, 'the count a minute on');
+    assert.ok(db.stats().uniques.countedAt >= counted);
   });
 
   it('should backfill a key that came to be checked by the storage, and drop one that no longer is', async (t) => {
@@ -145,6 +177,11 @@ const runUniqueStorageTests = (make, deps) => {
     );
     // A key the catalog checks opens there as before.
     const db = await deps.createDatabase({ engine: keepsNone, path, logger: false, schema: { entities: users } });
+    // Nothing kept, nothing counted: the engine is not asked, whatever store it has.
+    const none = { storage: 0, catalog: 2, duplicates: 0, reservations: null, countedAt: null };
+    assert.deepStrictEqual(db.stats().uniques, none);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepStrictEqual(db.stats().uniques, none);
     await db.close();
   });
 };

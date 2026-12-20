@@ -61,8 +61,9 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   release a new store is a new version, never a store made outside the upgrade.
 - **A reservation is a row of `uniques`, queued in the set's transaction.** `[p, entity, key, value]` → `{ sid }`: a
   set's `drop` is a range delete over the key, its `remove` a delete, its `put` a put, made in that order (IndexedDB
-  runs a transaction's requests as they were made) and aborted with the set. `list` is one `getAll` over the key's
-  range, after `after` exclusive, in IndexedDB's order of keys: a text's code units.
+  runs a transaction's requests as they were made) and aborted with the set. `count` is one `count()` over the
+  path's range, no row read; `list` is one `getAll` over the key's range, after `after` exclusive, in IndexedDB's
+  order of keys: a text's code units.
 - **What a removal judged is read with what the set is based on.** `planOf` keeps the removals at a rev (`judged`,
   `[sid, rev]`) and the reservations removed from a named holder (`released`); `readSet` reads their rows in the one
   round before any write, `checkMoved` fails a moved record as it fails a moved row, and `landUniques` deletes a

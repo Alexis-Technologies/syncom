@@ -151,6 +151,9 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual(refused.length, 1);
     assert.strictEqual(refused[0].reason.name, 'ValidationError');
     assert.strictEqual(refused[0].reason.issues[0].code, 'unique');
+    // What stats() says of the keys is each instance's own; the reservations are the medium's, whoever wrote them.
+    assert.strictEqual(a.stats().uniques.storage, 1);
+    await waitUntil(() => b.stats().uniques.reservations === 1);
   });
 
   it('should take a slot by its instance name, refuse a second holder of it, and free it at close', async (t) => {

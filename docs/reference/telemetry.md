@@ -254,6 +254,7 @@ alert to key on:
 | warn | `uniques.duplicate` | the backfill of a unique key found a value two records hold: the smallest sid keeps the reservation (`entity`, `key`, `sid` — the record without it, `other` — its holder; never the value). Also a `conflict` event, which nobody can hear yet at an open, and `syncom.conflicts` (`unique`) |
 | info | `open.duplicate.closed` | `closeDuplicates`: the writer of this process open at the same path was closed for this one (`path`) |
 | warn | `name.unreadable` | `name.json` of a database does not parse (`path`, `err`): read as no name, written again by the writer |
+| warn | `uniques.count.failed` | the engine's count of the reservations behind `stats().uniques.reservations` failed (`err`): the number stays what it was, and the engine is asked again a minute on |
 | warn | `uniques.sync.failed` | the reservations of a collection `removeCollection()` let go of could not be dropped from the engine (`entity`, `err`): the medium failed; the next open drops them against the marker (`uniques/keys.json`) |
 | warn | `maintenance.ask.failed` | several writers: the named lock `@maintenance` could not be asked for (`err`): the medium failed; asked again a second later |
 | warn | `maintenance.live.failed`, `maintenance.stop.failed` | several writers: a live thing of the maintenance (`db.maintenance.live(make)`: a pipeline, a cleanup's timer, the application's own) threw as it was made again at a change of the lock, or the stop it had answered threw (`err`); the others are made and stopped as ever |

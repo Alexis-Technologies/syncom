@@ -141,6 +141,7 @@ const gatedDb = (db, refuse, check) => {
     wrapped.uniques = {
       get: (entity, key, value) => db.uniques.get(entity, key, value),
       list: (entity, key, options) => db.uniques.list(entity, key, options),
+      count: () => db.uniques.count(),
     };
   }
   return Object.freeze(wrapped);

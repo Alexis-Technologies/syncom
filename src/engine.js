@@ -24,8 +24,8 @@
 //   uniques  where `capabilities.uniques`: a unique key's reservations, `(entity, key,
 //            value)` → the sid that holds the value — `get(entity, key, value)` that
 //            sid or null, `list(entity, key, { after, limit })` `[[value, sid]…]`
-//            in the medium's order of the values, after `after`; written by the
-//            write set alone
+//            in the medium's order of the values, after `after`, `count()` how
+//            many the database holds, of every key; written by the write set alone
 //   log      the op log's medium (src/log.js owns the log itself)
 //   write    one write set — records (each with the pieces it makes and drops),
 //            kv puts and removals, copies, reservations (`uniques`: `drop` every

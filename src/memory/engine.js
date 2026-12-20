@@ -336,6 +336,14 @@ const openDb = (path) => {
       for (let i = low; i < values.length && out.length < limit; i++) out.push([values[i], slot.held.get(values[i])]);
       return out;
     },
+    // Every key's, added up: a map's size each.
+    async count() {
+      let held = 0;
+      for (const keys of reservations.values()) {
+        for (const slot of keys.values()) held += slot.held.size;
+      }
+      return held;
+    },
   };
   // A set's reservations: every row of a key dropped, then a value's row removed, then a holder put over it.
   const landUniques = (uniques) => {

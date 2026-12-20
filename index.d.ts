@@ -203,6 +203,8 @@ export interface EngineUniques {
     key: string,
     options?: { after?: string | null; limit?: number },
   ): Promise<Array<[value: string, sid: string]>>;
+  /** How many reservations the database holds, of every key: what `db.stats().uniques.reservations` is counted by. */
+  count(): Promise<number>;
 }
 
 /**
@@ -2137,6 +2139,20 @@ export interface StorageStats {
    * `db.locks.query()`'s. `null` without the locks plugin.
    */
   locks: { held: number; pending: number } | null;
+  /**
+   * The unique keys: how many the storage checks (it keeps their reservations) and how many the catalog alone, the
+   * duplicates a backfill found since the open, and how many reservations the storage held at `countedAt` (ms) —
+   * counted by the engine (`uniques.count()`) in the background, when `stats()` is asked and the number is a minute
+   * old: both `null` until the first count is in, and where the engine keeps none. With several writers it is what
+   * the medium held then, the other instances' writes included.
+   */
+  uniques: {
+    storage: number;
+    catalog: number;
+    duplicates: number;
+    reservations: number | null;
+    countedAt: number | null;
+  };
   /** The plugins this storage was opened with, by name, in registration order. */
   plugins: string[];
   /** Writes waiting on, or running in, the mutation queue. */

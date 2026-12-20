@@ -746,6 +746,14 @@ expectType<{
 } | null>(storage.stats().follow);
 expectType<{ retried: number; exhausted: number } | null>(storage.stats().conflicts);
 expectType<{ leader: boolean; changes: number; live: number } | null>(storage.stats().maintenance);
+expectType<{ held: number; pending: number } | null>(storage.stats().locks);
+expectType<{
+  storage: number;
+  catalog: number;
+  duplicates: number;
+  reservations: number | null;
+  countedAt: number | null;
+}>(storage.stats().uniques);
 expectType<number>(storage.stats().engine.writes);
 expectType<boolean>(storage.stats().engine.capabilities.atomicBatch);
 expectType<boolean>(storage.stats().readOnly);
@@ -1335,6 +1343,7 @@ storage.document<Post>('id').then((record) => {
     expectType<Promise<Array<[value: string, sid: string]>>>(
       db.uniques.list('User', 'email', { after: null, limit: 10 }),
     );
+    expectType<Promise<number>>(db.uniques.count());
   }
   expectError(engine.open(42));
   const viaEngine = await syncom.createDatabase({ engine });

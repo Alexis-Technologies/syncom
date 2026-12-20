@@ -516,6 +516,8 @@ const mongoEngine = (given = {}) => {
         for (let i = 0; i < docs.length; i++) pairs.push([docs[i].value, docs[i].sid]);
         return pairs;
       },
+      // Every key's documents of the path, counted by the server over the index's prefix.
+      count: () => collections.uniques.countDocuments({ p: path }),
     };
 
     const copies = {

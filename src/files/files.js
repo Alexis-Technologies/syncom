@@ -451,6 +451,15 @@ const openDb = (fsi, path, capabilities, logger) => {
       });
       return Number.isFinite(limit) ? pairs.slice(0, limit) : pairs;
     },
+    /** How many reservations the database holds, of every key: the namespace listed, no file read. */
+    async count() {
+      const files = await fsi.list(uniquesDir);
+      let held = 0;
+      for (let i = 0; i < files.length; i++) {
+        if (RESERVATION.test(files[i])) held++;
+      }
+      return held;
+    },
   };
   // The sid a reservation's file names; null for none, or one that does not read.
   const reservationHolder = async (file) => {

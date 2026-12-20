@@ -581,6 +581,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       assert.deepStrictEqual(await db.uniques.list('Task', 'email'), []);
       // The core's own keys of the namespace (the marker of the keys reserved) are no reservation.
       await db.kv.put('uniques', 'keys.json', '[["Task","email"]]');
+      assert.strictEqual(await db.uniques.count(), 0, 'none yet, the marker counted as none');
       await db.write({
         uniques: {
           put: [
@@ -593,6 +594,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
           ],
         },
       });
+      assert.strictEqual(await db.uniques.count(), 6, 'every key’s, of every collection');
       assert.strictEqual(await db.uniques.get('Task', 'email', '"a@x"'), 'r1');
       assert.strictEqual(await db.uniques.get('Task', 'title', '"a@x"'), 'r9', 'a key’s values are its own');
       assert.strictEqual(await db.uniques.get('User', 'email', '"a@x"'), 'u1', 'an entity’s keys are its own');
@@ -613,6 +615,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       // A put over a value held is the new holder; a removal takes the value's row, an absent one is nothing.
       await db.write({ uniques: { put: [['Task', 'email', '"a@x"', 'r0']], remove: [['Task', 'email', '"z@x"']] } });
       assert.strictEqual(await db.uniques.get('Task', 'email', '"a@x"'), 'r0', 'an upsert of the holder');
+      assert.strictEqual(await db.uniques.count(), 6, 'a holder put over a value held is no row more');
       await db.write({ uniques: { remove: [['Task', 'email', '"b@x"']] } });
       assert.strictEqual(await db.uniques.get('Task', 'email', '"b@x"'), null);
       assert.deepStrictEqual(await db.uniques.list('Task', 'email'), [
@@ -639,6 +642,7 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
       assert.strictEqual(await db.uniques.get('Task', 'title', '"a@x"'), 'r9');
       assert.strictEqual(await db.uniques.get('User', 'email', '"a@x"'), 'u1');
       assert.strictEqual(await db.kv.get('uniques', 'keys.json'), '[["Task","email"]]', 'the core’s keys stay');
+      assert.strictEqual(await db.uniques.count(), 3, 'what the removals and the drop left');
       await db.write({ uniques: { drop: [['Task', 'never']] } });
     } finally {
       await done();

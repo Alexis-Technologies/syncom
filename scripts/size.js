@@ -347,7 +347,9 @@ const ENTRIES = [
   // 905 B of it). 104.35, raised by measure.
   // 104.65 with the reservations' upkeep moved to a module of its own, src/reservations.js: its wrapper, its
   // requires and what the facade hands it (104.610 KB measured, 304 B of it). 104.65, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 104.65 },
+  // 104.9 with the engines count their reservations (uniques.count), stats().uniques (104.866 KB measured, 253 B of
+  // it). 104.9, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 104.9 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -403,7 +405,9 @@ const ENTRIES = [
   // 204 B of it). 10.5, raised by measure.
   // 10.55 with the engines' shared module, src/concurrent.js (/idb), and the bound of an upload's call (/all)
   // (10.548 KB measured, 94 B of it). 10.55, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.55 },
+  // 10.6 with the engines count their reservations (uniques.count), stats().uniques (10.570 KB measured, 23 B of
+  // it). 10.6, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.6 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -1090,7 +1094,9 @@ const ENTRIES = [
   // again (250.918 KB measured, 54 B of it). 250.95, raised by measure.
   // 251 with db.locks.query() says since and expiresAt, stats().locks counts (250.981 KB measured, 65 B of it). 251,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251 },
+  // 251.25 with the engines count their reservations (uniques.count), stats().uniques (251.245 KB measured, 270 B of
+  // it). 251.25, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251.25 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -2089,7 +2095,9 @@ const ENTRIES = [
   // 11 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed with
   // its log group, the tries again from prepare, the rev carried; 2026-12-19) (10.951 KB measured, 57 B of it). 11,
   // raised by measure.
-  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11 },
+  // 11.05 with the engines count their reservations (uniques.count), stats().uniques (11.003 KB measured, 18 B of
+  // it). 11.05, raised by measure.
+  { label: 'testing — browser', entry: 'src/testing/testing.js', platform: 'browser', budget: 11.05 },
   // Agent tools: the definitions per collection and the argument check — the plan said 2 KB (sync-parity plan, S6).
   // 2.7 with `$regex` refused at the door, the `tools` allowlist, `annotations` on every tool and `changes` paged by
   // `limit` through `log.read` (review №7, E5.4; 2026-11-07). 2.75, raised by name — the plan's cap.

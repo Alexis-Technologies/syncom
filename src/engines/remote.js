@@ -232,6 +232,7 @@ const CHECKS = Object.freeze({
         throw refused('limit is a positive number');
       }
     },
+    count: () => {},
   }),
   copies: Object.freeze({
     get: copyKey,
@@ -735,7 +736,7 @@ const remoteEngine = (port, { name, capabilities: declared, timeout = DEFAULT_TI
       drop: method('copies', 'drop'),
     };
     const uniques = capabilities.uniques
-      ? { get: method('uniques', 'get'), list: method('uniques', 'list') }
+      ? { get: method('uniques', 'get'), list: method('uniques', 'list'), count: method('uniques', 'count') }
       : undefined;
     const blobs = capabilities.blobs
       ? {

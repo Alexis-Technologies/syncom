@@ -51,7 +51,7 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   any length, a file name is not — and its text `{ entity, key, value, sid }`, written `atomic` (a file is the reservation
   or nothing; a set's puts `WRITES_AT_ONCE` at a time, a backfill being a file a value), read back as `ALX_ERR_CORRUPT` (`key` the file) where it is none, never as a value nobody holds. The
   core keeps its own keys there too (`keys.json`, the keys reserved): `list` and `drop` take a name of 64 hex digits
-  alone, and read the namespace whole — a name says nothing of its key. `kv.list('uniques')` lists both. Over a sealed
+  alone, and read the namespace whole — a name says nothing of its key; `count` lists those names and reads no file. `kv.list('uniques')` lists both. Over a sealed
   backend (`atRest(fsi)` says `sealed: true`) the engine keeps none (`uniques: false`): a name is an unsalted digest of
   a value, which would confirm a guessed one.
 - **A name is a file of its own on every file system.** macOS and Windows fold case by default: `Abc` and `abc` were one file,

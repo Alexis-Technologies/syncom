@@ -291,6 +291,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **`stats().uniques`, and the engines count their reservations.** `db.stats().uniques` is `{ storage, catalog,
+  duplicates, reservations, countedAt }`: how many unique keys the storage checks and how many the catalog alone,
+  the duplicates a backfill found since the open, and how many reservations the storage held at `countedAt`. The
+  number is the engine's — a new member of the contract, `uniques.count()`, every reservation of the database: one
+  indexed count over SQLite, IndexedDB and MongoDB, one listing of the namespace over the files engine (no file
+  read), carried over a port — asked for in the background when `stats()` is asked and the number is a minute old,
+  so `stats()` itself still reads memory alone; `null` until the first count is in and where the engine keeps no
+  reservations. A count that fails is `uniques.count.failed` (warn). Budgets raised by measure: the main entry 104.9
+  (104.866 KB, 253 B of it), `/all` 251.25 (251.245 KB, 270 B), `/idb` 10.6 (10.570 KB, 23 B), `/testing` 11.05
+  (11.003 KB, 18 B).
 - **A named lock says since when, and `stats()` counts them.** `db.locks.query()` answers `since` and `expiresAt`
   for a lock held — when it was granted, when its lease lapses unless renewed (`null` under Web Locks, where a lock
   is never lost) — and `since` for a request that waits; `db.stats().locks` is `{ held, pending }`, the two counts

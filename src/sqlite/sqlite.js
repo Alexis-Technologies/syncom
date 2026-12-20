@@ -144,6 +144,7 @@ const SQL = {
   uniqueRemove: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ?',
   uniqueRemoveHeld: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ? AND sid = ?',
   uniqueDrop: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ?',
+  uniqueCount: 'SELECT COUNT(*) AS held FROM uniques WHERE p = ?',
 };
 const BEGIN = 'BEGIN IMMEDIATE';
 const COMMIT = 'COMMIT';
@@ -544,6 +545,8 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         for (let i = 0; i < rows.length; i++) pairs.push([rows[i].value, rows[i].sid]);
         return pairs;
       },
+      // Every key's rows of the path: one statement over the primary key's prefix.
+      count: async () => Number((await get(SQL.uniqueCount, [path])).held),
     };
     // A set's reservations, in its transaction: every row of a key dropped, a value's row removed, a holder put, a
     // claim's holder the same (checked before: `conflictsOf`).

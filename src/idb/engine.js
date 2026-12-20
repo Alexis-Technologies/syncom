@@ -537,6 +537,8 @@ const idbEngine = ({
           for (let i = 0; i < rows.length; i++) pairs.push([rows[i].value, rows[i].sid]);
           return pairs;
         }),
+      // Every key's rows of the path: one count over its range, no row read.
+      count: () => transaction(['uniques'], 'readonly', ({ uniques: store }) => request(store.count(under([path])))),
     };
 
     // Attachments' bytes: a head a row of `blobs` by digest, the bytes in rows of `blobParts` under the head's id

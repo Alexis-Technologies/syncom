@@ -151,6 +151,8 @@ const MAX_FOLLOW_BACKOFF = 30_000;
 // named between them: a block of a batch names hundreds, a block of several writers one — eight blocks whatever
 // they held was a miss a record for a scan in sid order over blocks laid in write order.
 const VERIFIED_RECORDS = 16_384;
+// How old the count of the reservations `stats().uniques` answers may be before the engine is asked again, in ms.
+const RECOUNT_EVERY = 60_000;
 // What a rebuild of several writers asks of `EntryStore.index`: the row of a record a page read, without its check
 // against the chain and without the entry kept — a read of the record verifies it, as any cold read. One writer's
 // rebuild (no catalog to read back: the rare path) checks every record still, and leaves out one that fails.
@@ -306,6 +308,12 @@ class Database extends Emitter {
   #followStats = { heard: 0, failed: 0, caughtUp: 0, lost: 0, recovered: 0 };
   // Several writers: the conflicts their writes met — made again, and given up.
   #conflictStats = { retried: 0, exhausted: 0 };
+  // The unique keys' side of `stats()`: the duplicates a backfill found since the open, and how many reservations
+  // the storage held when the engine last counted them (`countedAt`; null until it did, and where it keeps none) —
+  // when a count was last asked for, and the one under way.
+  #uniqueStats = { duplicates: 0, reservations: null, countedAt: null };
+  #countAsked = 0;
+  #counting = null;
   // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
   // to subscribe again, the timer of the next, and whether a reading of every record is queued or running.
   #lost = { since: null, count: 0, tries: 0, timer: null, isReading: false };
@@ -611,8 +619,45 @@ class Database extends Emitter {
 
   // A duplicate a backfill found: counted, and told — where anybody listens yet.
   #duplicateFound(event) {
+    this.#uniqueStats.duplicates++;
     if (this.#otel.enabled) this.#otel.recordConflict('unique');
     notify(this, this.#logger, 'conflict', event);
+  }
+
+  // What `stats()` says of the unique keys: how many the storage checks and how many the catalog alone, the
+  // duplicates found, the reservations counted. From memory — and the count asked for again where it is old.
+  #uniquesNow() {
+    let storage = 0;
+    for (const keys of this.#reservations.values()) storage += keys.length;
+    let keys = 0;
+    for (const def of this.#entities.values()) keys += def.unique.length;
+    this.#recount();
+    const { duplicates, reservations, countedAt } = this.#uniqueStats;
+    return { storage, catalog: keys - storage, duplicates, reservations, countedAt };
+  }
+
+  // The reservations counted in the engine, in the background, where the number is a minute old: `stats()` reads
+  // memory alone, and a medium asked on every call of it would be asked by every scrape. One count at a time.
+  #recount() {
+    // Where the engine says it keeps them: a store beside a capability that says no is nobody's to ask.
+    const store = this.#db.capabilities.uniques === true ? this.#db.uniques : undefined;
+    if (store === undefined || this.#isClosed || this.#counting !== null) return;
+    const asked = Date.now();
+    if (asked - this.#countAsked < RECOUNT_EVERY) return;
+    this.#countAsked = asked;
+    this.#counting = this.#countReservations(store);
+  }
+
+  async #countReservations(store) {
+    try {
+      this.#uniqueStats.reservations = await store.count();
+      this.#uniqueStats.countedAt = Date.now();
+    } catch (error) {
+      // The number stays what it was: a medium that fails is asked again a minute on.
+      this.#logger.warn({ event: 'uniques.count.failed', err: error });
+    } finally {
+      this.#counting = null;
+    }
   }
 
   #defineSchema(options, search) {
@@ -2463,6 +2508,9 @@ class Database extends Emitter {
       // The named locks of this instance (`db.locks`): how many it holds, how many requests wait — null without the
       // plugin. Numbers: a name may carry an identifier, and what `stats()` says is logged.
       locks: this.#locks === null ? null : this.#locks.stats(),
+      // The unique keys by who checks them, the duplicates a backfill found, the reservations the storage held when
+      // last counted (in the background, a minute apart at most, while this is asked).
+      uniques: this.#uniquesNow(),
       // The engine and what its write sets cost so far.
       engine: {
         name: this.#engine.name,
@@ -4055,6 +4103,8 @@ class Database extends Emitter {
       await step(() => this.#engine.remove(this.#path));
       await this.#lock?.release().catch(NOOP);
     } else await step(() => this.#lock?.release());
+    // A count of the reservations under way reads the medium closed next.
+    await this.#counting;
     await step(() => this.#db.close());
     // Several writers: the handle the slot's lock was held through.
     if (this.#slotHandle !== null) await step(() => this.#slotHandle.close());

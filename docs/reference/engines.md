@@ -199,12 +199,13 @@ of any length). `get(entity, key, value)` → the holder's sid or `null`; `list(
 `[[value, sid]…]` of the key, after `after` (exclusive), at most `limit`, in the medium's order of the values: their
 code units in memory, the files engine and IndexedDB, their UTF-8 bytes in SQLite and MongoDB — the same order
 except where one value holds a character past U+FFFF and the other one of U+E000 to U+FFFF at the same place.
-Reservations are written only through `write(batch)`, kept by the core in the write set that lands the records
+`count()` → how many reservations the database holds, of every key: what `db.stats().uniques.reservations` is
+counted by, at most once a minute. Reservations are written only through `write(batch)`, kept by the core in the write set that lands the records
 they name; `copyEngine` never copies them.
 
 | Engine | A reservation |
 | --- | --- |
-| `filesEngine(fsi)` | `<path>/uniques/<hex>`: the 64 hex digits of the SHA-256 of `[entity, key, value]`'s JSON, its text `{ entity, key, value, sid }`, written whole; a file that does not read is `ALX_ERR_CORRUPT` (`key`). `list` and a drop read the namespace whole |
+| `filesEngine(fsi)` | `<path>/uniques/<hex>`: the 64 hex digits of the SHA-256 of `[entity, key, value]`'s JSON, its text `{ entity, key, value, sid }`, written whole; a file that does not read is `ALX_ERR_CORRUPT` (`key`). `list` and a drop read the namespace whole; `count` lists its names and reads no file |
 | `memoryEngine()` | A `Map` of a key's values, sorted once per change |
 | `idbEngine()` | A row of the `uniques` store, `[p, entity, key, value]` → `{ sid }` |
 | `sqliteEngine()` | A row of the `uniques` table, `(p, entity, key, value)` → `sid` |
