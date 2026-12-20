@@ -4,7 +4,7 @@
 // shape over the database's medium — `request(name, [options], fn)` holds the name while `fn` runs, `query()` says
 // what this instance holds and waits for. One lock of a name at a time among every instance over the medium: Web
 // Locks in a browser, the engine's own where it has one (MongoDB's `mutex`), else the `locks` kv namespace, held as
-// the database's lock is (src/lock.js `acquireNamed`: a lease beaten by its holder, stale by its process or by its
+// the database's lock is (src/named-lock.js `acquireNamed`: a lease beaten by its holder, stale by its process or by its
 // beat). Every grant hands a fencing token above every one before. In one instance, the requests of a name queue
 // (FIFO), as Web Locks' do; a request from inside `fn` of the same name would wait for itself, and is an
 // ArgumentError where there is an async context (Node). A lock lost while held aborts `lock.signal`, and `request()`

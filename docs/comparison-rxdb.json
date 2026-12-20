@@ -1694,7 +1694,7 @@
         },
         "mongodbStorage": {
           "mark": "✅",
-          "text": "`mongoEngine({ client })`, the driver injected: nine collections and a lease document keyed by the database's path, a bulk write per collection per write set (one session transaction on a replica set), change streams for followers, a lease per database; an attachment's bytes in parts of 4 MiB, or out of MongoDB in a store of their own",
+          "text": "`mongoEngine({ client })`, the driver injected: ten collections, a lease document keyed by the database's path and the named locks with their waiters beside them, a bulk write per collection per write set (one session transaction on a replica set), change streams for followers, a lease per database; an attachment's bytes in parts of 4 MiB, or out of MongoDB in a store of their own",
           "source": "src/mongodb/mongodb.js; src/blobs/engine.js; docs/reference/engines.md"
         },
         "foundationdb": {

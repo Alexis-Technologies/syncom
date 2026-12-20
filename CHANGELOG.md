@@ -88,6 +88,34 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   development database of an earlier build is deleted, not migrated. The longer name costs bytes, the budgets raised
   by measure: the main entry 88.1 (88.098 KB, 43 B of it, and 6 B the name's registry check left over the budget of
   the commit before), `/all` 215.45 (215.429 KB, 58 B), `/query` 18.15 (18.108 KB, 8 B).
+- **A database has a name.** `createDatabase({ name })` was an alias of `path`; it is now what the database is called
+  — its path where it is given none, and the path its name where that is absent. Every log record carries it as
+  `db`, every span and metric as `syncom.db`, the `lease` event and the shared facade's events as `name`, the messages
+  of its errors (`Database 'inbox' at tenant-7/inbox …`) and `stats().name`; `db.name` reads it. It is kept with the
+  database at its first open (`name.json` of its root namespace): an open that names none takes it, a follower reads
+  its writer's, and one that names another rejects with `ALX_ERR_NAME_MISMATCH` (`DataError`, `{ name, stored, path }`).
+  A branch is called `<parent's name>:<path>` unless named. Budgets raised by measure: the main entry 88.05 (88.036
+  KB, 772 B of it), `/all` 215.4 (215.353 KB, 960 B), `/telemetry` 5.55 (5.529 KB, 160 B), `/sync` 51.15 (51.130 KB,
+  73 B), `/testing` 10.3 (10.294 KB, 72 B), `/branch` 7.75 (7.700 KB, 40 B), `/shared` 9.55 (9.514 KB, 32 B).
+- **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
+  its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
+  in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),
+  so do `doc._id` and `db.localIdOf(sid)`; it is queryable and sortable (`select({ _id })`, `{ _id: { $in } }`,
+  `order('_id')`, `index: ['_id']`), answered from the catalog (its row's eighth cell). `get()` leaves it out — what
+  feeds a connector or an attachment never carries it — and it is read-only: a whole record written leaves an `_id`
+  key out, a field write, an operator or an unset naming it is an `ArgumentError`. The engine contract answers it on
+  every read and `write()` resolves `{ assigned }` for the records a set made (`capabilities.localId`). SQLite's
+  `records` table keys by `id INTEGER PRIMARY KEY AUTOINCREMENT` (a record made again never gets an id back), the files
+  engine reserves its counter ahead in `^ids.json`, IndexedDB counts in its meta store, and `atRest()` stores a record
+  as `{ sealed }` so the inner engine keeps its own `_id` in the clear. Budgets raised by measure: the main entry 89.65
+  (89.624 KB, 1563 B of it), `/all` 217.25 (1852 B), `/query` 18.65 (504 B), `/idb` 8.25 (326 B), `/encryption` 16.05
+  (204 B), `/versions` 45.45 (197 B), `/testing` 10.5 (182 B), `/engines` 14.75 (180 B), `/memory` 6.4 (177 B), `/dump`
+  13.05 (105 B), `/local` 3.25 and `/connector` 11.25 (3 B each).
+- **MongoDB's `_id` is MongoDB's.** Every collection's documents keep the ObjectId the driver gives them; syncom's
+  key is a unique compound index over the flat fields (`{ p, sid }`, `{ p, ns, key }`, `{ p, seq }`…, the lease
+  `{ p }`, the shared log's `{ topic, n }`), its fence the same E11000 on that index. A follower hears a deletion by
+  its pre-image (`changeStreamPreAndPostImages` on `records`), so change streams need MongoDB 6.0 or later — an older
+  server is an `ArgumentError` at the first open unless `changes: false`.
 
 - **The lock key is a lease that frees itself.** A `lock.json` was held for as long as its pid was alive, whatever
   its age: a worker thread that crashed or was `terminate()`d without `close()`, a container restarted under the same
@@ -101,7 +129,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   (`lock.json.takeover.<id>`) while its writes wait, and goes on where nobody took it; where the lock or the claim is
   another opener's it is `ALX_ERR_LEASE_LOST` (`reason: 'taken'`), and the database is read-only from there.
   `stats().lock.expiresAt` and the `lease` event now speak of the lock key too. Node.js's `navigator.locks` is one
-  thread's (a worker's lock is not seen by another thread), so it is still never used for the lock.
+  thread's (a worker's lock is not seen by another thread), so it is still never used for the lock. Budgets raised
+  by measure: the main entry 87.3 (87.282 KB, 1557 B of it), `/all` 214.45 (214.415 KB, 1590 B), `/engines` 14.55
+  (14.542 KB, 1112 B), `/encryption` 15.85 (15.812 KB, 1119 B), `/dump` 12.95 (12.911 KB, 1109 B).
 
 - **`branchInfo().missing` is `{ count, sample }`.** It listed every digest a branch was made without: a fork with
   `attachments: false` of a store of 5 000 files wrote 335 KB of them into `branch.json`, read whole at every
@@ -432,12 +462,6 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   debug — the write is made again — never `log.append.failed` nor counted among the failures. Budgets raised by measure:
   `/idb` 9.4 (9.387 KB, 881 B of it, its several writers), the main entry 96.2 (96.164 KB, 62 B), `/all` 226.05 (83 B),
   `/versions` 46 (33 B), `/locks` 6.55 (17 B).
-- **A transaction run again after a conflict tells what it did once.** Under several writers a conflict runs a
-  transaction's `fn` again over the records as they are now; a bulk's verdicts (`bulkInsert`, `bulkUpsert`,
-  `bulkDelete`), the fields `migrate()` laid again and `/mql`'s counts and ids (`matchedCount`, `modifiedCount`,
-  `deletedCount`, `insertMany`'s ids) were gathered outside `fn` and counted every try — `updateOne` answered
-  `matchedCount: 3`. They are the try's that landed now, and `transact()` says that `fn` may run again. MANY-9. Budgets
-  raised by measure: `/all` 242.1 (242.082 KB, 106 B of it), `/mql` 18.45 (18.403 KB, 73 B).
 - **MongoDB driver syntax over the collections (`@alexify/syncom/mql`).** `createDatabase({ plugins: [query, mql] })`
   (in `/all`) puts the driver's methods on every collection: `find()` (a `FindCursor`: `sort`, `skip`, `limit`,
   `project`, `toArray`, `next`, `hasNext`, `tryNext`, `forEach`, `map`, `rewind`, `close`, `clone`, `for await`, read a
@@ -471,33 +495,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   242 (16354 B), `/shared` 10.05 (253 B), `/query` 18.8 (84 B), `/presence` 4.9 (35 B), `/local` 3.3 (34 B),
   `/connector` 11.4 (30 B), `/mcp` 3.15 (32 B), `/attachments` 12.2 (24 B), `/pipeline` 4.15 (31 B); `/mql` 18.35
   (18.332 KB), new.
-- **Every record has a storage-local `_id`.** The medium's own id of the record's document: MongoDB's ObjectId (as
-  its 24-hex string), SQLite's rowid, a counter of the IndexedDB, memory and files engines — never replicated, never
-  in an op, a snapshot or a dump, stable while the document lives. A query's rows carry it (`{ ...data, sid, _id }`),
-  so do `doc._id` and `db.localIdOf(sid)`; it is queryable and sortable (`select({ _id })`, `{ _id: { $in } }`,
-  `order('_id')`, `index: ['_id']`), answered from the catalog (its row's eighth cell). `get()` leaves it out — what
-  feeds a connector or an attachment never carries it — and it is read-only: a whole record written leaves an `_id`
-  key out, a field write, an operator or an unset naming it is an `ArgumentError`. The engine contract answers it on
-  every read and `write()` resolves `{ assigned }` for the records a set made (`capabilities.localId`). SQLite's
-  `records` table keys by `id INTEGER PRIMARY KEY AUTOINCREMENT` (a record made again never gets an id back), the files
-  engine reserves its counter ahead in `^ids.json`, IndexedDB counts in its meta store, and `atRest()` stores a record
-  as `{ sealed }` so the inner engine keeps its own `_id` in the clear. Budgets raised by measure: the main entry 89.65
-  (89.624 KB, 1563 B of it), `/all` 217.25 (1852 B), `/query` 18.65 (504 B), `/idb` 8.25 (326 B), `/encryption` 16.05
-  (204 B), `/versions` 45.45 (197 B), `/testing` 10.5 (182 B), `/engines` 14.75 (180 B), `/memory` 6.4 (177 B), `/dump`
-  13.05 (105 B), `/local` 3.25 and `/connector` 11.25 (3 B each).
-- **MongoDB's `_id` is MongoDB's.** Every collection's documents keep the ObjectId the driver gives them; syncom's
-  key is a unique compound index over the flat fields (`{ p, sid }`, `{ p, ns, key }`, `{ p, seq }`…, the lease
-  `{ p }`, the shared log's `{ topic, n }`), its fence the same E11000 on that index. A follower hears a deletion by
-  its pre-image (`changeStreamPreAndPostImages` on `records`), so change streams need MongoDB 6.0 or later — an older
-  server is an `ArgumentError` at the first open unless `changes: false`.
 
-- **A database has a name.** `createDatabase({ name })` was an alias of `path`; it is now what the database is called
-  — its path where it is given none, and the path its name where that is absent. Every log record carries it as
-  `db`, every span and metric as `syncom.db`, the `lease` event and the shared facade's events as `name`, the messages
-  of its errors (`Database 'inbox' at tenant-7/inbox …`) and `stats().name`; `db.name` reads it. It is kept with the
-  database at its first open (`name.json` of its root namespace): an open that names none takes it, a follower reads
-  its writer's, and one that names another rejects with `ALX_ERR_NAME_MISMATCH` (`DataError`, `{ name, stored, path }`).
-  A branch is called `<parent's name>:<path>` unless named.
 - **A second writer of one database in a process is met before its engine opens.** The writers of a process are held
   by their engine (or the files engine's backend) and path (src/registry.js): a second one is `ALX_ERR_LOCKED` at once
   under `lock: 'fail'` (`is open in this process already`), waits for the first under `'wait'`, and
@@ -2676,6 +2674,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An upload over a link no longer spins a timer every millisecond (code review №11, G-16).** The call that
+  carries an attachment's bytes up is bounded by no clock of the link's (a default of seconds failed a long upload
+  for good), so it asked for the longest a timer takes, 2^31 − 1 ms. wrpc keeps a call's deadline on a timer of its
+  own and rounds it up by a thirty-second: past 2^31 − 1 Node.js sets a timer to 1 ms, and it fired — and warned
+  (`TimeoutOverflowWarning`, 4 000 of them in one run of the suite) — every millisecond for as long as the upload
+  lasted. The call asks for 2^30 ms, twelve days.
 - **A follower's `shared.locks` is held by the lease the shared database was asked for, and a write over a dead
   wrpc transport is told as never sent.** Two things of `/shared`. A follower's own database is opened without a
   lock, and `shared.locks` took its lease from that database: `openShared({ lock: { staleAfter, poll } })` was
@@ -2770,6 +2774,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   `db.locks.request(name, { timeout })` over the `locks` kv namespace said "still held after 39 ms" for a timeout of
   40: the message was made from what was left of the time when the key was asked for, a millisecond or more short.
   It names the timeout its caller gave.
+- **A transaction run again after a conflict tells what it did once.** Under several writers a conflict runs a
+  transaction's `fn` again over the records as they are now; a bulk's verdicts (`bulkInsert`, `bulkUpsert`,
+  `bulkDelete`), the fields `migrate()` laid again and `/mql`'s counts and ids (`matchedCount`, `modifiedCount`,
+  `deletedCount`, `insertMany`'s ids) were gathered outside `fn` and counted every try — `updateOne` answered
+  `matchedCount: 3`. They are the try's that landed now, and `transact()` says that `fn` may run again. MANY-9. Budgets
+  raised by measure: `/all` 242.1 (242.082 KB, 106 B of it), `/mql` 18.45 (18.403 KB, 73 B).
 - **An update operator of `/mql` gives one verdict, over a field and over a path into one; a Date in an expression
   is a Date.** The driver syntax ran an operator over a field (`count`) through syncom's own operators and over a
   path into a field (`o.count`) through a second implementation of them, written anew — and the two had parted in
@@ -4448,6 +4458,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **A guide page for several writers, and the pages that were a branch behind (code review №11, G-15).**
+  [Several writers](docs/guide/several-writers.md): how to open one database from every process, how to name the
+  instances and size the pool of slots, what happens when two instances write one record and the four levers over
+  it (`retries`, `retryFor`, `backoff`, `onConflict`), `db.maintenance`, what `stats()` tells and what several
+  writers may not do; its example runs in the suite. The README's table has rows for several writers and named
+  locks; the install page links the README's size table instead of two numbers that were 26 and 69 KB behind; the
+  filesystem page lists `locks/`, `waits/` and `uniques/`; the MongoDB engine's collections are counted as they
+  are (ten, the leases, the named locks and their waiters). In the types: `stats().lock.kind` may be `'slot'`, an
+  object given for `writers` is several writers', `revs` is said as each engine answers it, the `lease` event and
+  `ALX_ERR_LEASE_LOST` are the lock key's and a slot's as well as MongoDB's; the header of `src/engine.js` names
+  the members a medium has beyond its stores (`lock`, `mutex`, `held`, `changes`, `catalog`, `blobs`).
 - **Three places described a blob's seal as it was before it was sealed in segments (code review №8, G-1).**
   ATTACH-4 of INVARIANTS.md ("the seal's 28 bytes", and a register's `length` "within 64 MiB": it is no cap), the
   title of the test it cites, and the blobs contract of the engines' reference. The seal adds 1 084 bytes to a blob
@@ -4475,6 +4496,27 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **Every budget of `scripts/size.js` is named in this file, and a guard holds the two together (code review №11,
+  G-3, G-4).** The first two commits of this branch raised twelve budgets and said so in their bodies alone; their
+  numbers are in their entries now, which moved under the headings they belong to (a database's name and the
+  storage's `_id` under "Changed (breaking)", the transaction told once under "Fixed").
+  `tests/package/consistency.test.js` holds every budget an entry is held to today to a mention in this section
+  beside the entry's name, so a raise without a word here fails. The budgets set before the rule and never said
+  here, as they stand (KB, minified and gzipped): `/wrpc` 2, `/contracts` 1.35, `/search` 2, `/order` 1.5,
+  `/editor` 6.5, `/codemirror` 8, `/prosemirror` 9.5, `/store` 1.5, `/inspect` 5.75, `/tree` 9.35, `/layered` 1.7,
+  `/state` 3.4, `/cleanup` 3.95, and the connectors' — connector/couchdb 2, connector/graphql 2, connector/mongodb
+  2, connector/supabase 2, connector/firestore 2.25, connector/appwrite 2.05, connector/gdrive 2.7,
+  connector/onedrive 2.3.
+- **One spelling of what the engines of several writers share, and of the sid class (code review №11, M-11).**
+  `writeConflict`, a slot's name and the meta keys of its log (`index:<slot>`, `segments:<slot>` — a stored format)
+  were written three times, in the MongoDB, SQLite and IndexedDB engines; they are `src/concurrent.js`. The class of
+  characters that names a record, a slot, an instance and a lock is said in four modules that cannot share one
+  require without shipping it to every bundle: `tests/package/sid-class.test.js` holds each copy to the one of
+  `src/shape.js`. The comparison's syncom adapter asked `/all` for an `open` that the rename took
+  (`bench/compare/adapters/syncom.js`). The SQLite and MongoDB engines no longer bundle `src/shape.js` for
+  one expression (1.1 KB less each); the IndexedDB one pays the shared module's wrapper, and `/all` the bound of an
+  upload's call (the fix below). Budgets raised by measure: `/idb` 10.55 (10.548 KB, 94 B of it), `/all` 250.6
+  (250.555 KB, 5 B).
 - **The suite no longer needs port 8222, and says what several writers hold.** The leader-election example of
   the docs listened on 8221–8223, and 8222 is the port a NATS server's monitor answers on: the package gate was red
   on every machine that ran one. It listens on 8231–8233, and `tests/package/docs-ports.test.js` holds the examples

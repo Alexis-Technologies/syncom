@@ -43,7 +43,7 @@ const builds = {
     const { sync } = src('sync/sync.js');
     return (options) => createDatabase({ ...options, plugins: [text, sync] });
   },
-  secure: () => src('all/all.js').open,
+  secure: () => src('all/all.js').createDatabase,
 };
 const memoryFsi = () => src('memory/memory.js').memory();
 const memoryLink = (unit) => {

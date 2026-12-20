@@ -26,7 +26,7 @@
 // log group carries the rest of its landing (`append(…, { with })`) in one
 // transaction. Nothing here opens or closes a connection: the client is the
 // caller's. The subpath also exports `mongoSharedLog` (./shared-log.js).
-// Requires engine.js, local-id.js, errors.js, shape.js, shared-log.js, blobs/chunked.js and random.js only.
+// Requires engine.js, local-id.js, errors.js, concurrent.js, shared-log.js, blobs/chunked.js and random.js only.
 //
 //   collection  its key (unique)  the other fields
 //   kv          p, ns, key        v, gen — the small named texts (node.json, schema.json, the keys, the lock…)
@@ -56,7 +56,7 @@ const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { isRecordSid } = require('../shape.js');
+const { isSlot, slotKeys, writeConflict } = require('../concurrent.js');
 const { mongoSharedLog, closeQuietly } = require('./shared-log.js');
 const { randomText } = require('../random.js');
 
@@ -197,16 +197,6 @@ const withId = (value, doc) => {
   value.rev = doc.rev;
   return value;
 };
-
-// A write set that found a record or a reservation moved by another writer since it was made: nothing of it landed.
-// `sids` the records whose rev is not the one a row was based on, `uniques` the claims another sid holds the value of.
-const writeConflict = (sids, uniques, cause = undefined) =>
-  new SyncomError('A write set was based on what another writer moved since: nothing of it landed', {
-    code: 'ALX_ERR_WRITE_CONFLICT',
-    sids,
-    uniques,
-    cause,
-  });
 
 // The index of the statement an ordered bulk write stopped at: the driver's first write error (one, or a list).
 const failedAt = (error) => {
@@ -513,8 +503,7 @@ const mongoEngine = (given = {}) => {
   const openDb = async (path, logger, slot, holder) => {
     await ensure();
     const logSlot = slot ?? '';
-    const indexKey = slot === null ? 'index' : `index:${slot}`;
-    const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
+    const { indexKey, segmentsKey } = slotKeys(slot);
     // The fence: every document this handle writes carries `gen`, the
     // generation of the lease — the one `lock()` takes, until then the one
     // the lease document holds (a handle that never locks writes as the
@@ -1545,7 +1534,7 @@ const mongoEngine = (given = {}) => {
       };
     };
 
-    // A named lock of the path (src/lock.js `acquireNamed`): the lease over `{ p, name }`, its generation the token
+    // A named lock of the path (src/named-lock.js `acquireNamed`): the lease over `{ p, name }`, its generation the token
     // handed to what the lock guards. No fence: it guards the application's work, not this handle's documents.
     const mutex = async (lockName, options = {}) => {
       if (typeof lockName !== 'string' || lockName.length === 0) {
@@ -1671,7 +1660,7 @@ const mongoEngine = (given = {}) => {
      * the slot (what `mutex()` answered for its lock): a write of the handle lands only while the slot is that holder's.
      */
     open: async (path, { logger = null, slot = null, holder = null } = {}) => {
-      if (slot !== null && !isRecordSid(slot)) {
+      if (slot !== null && !isSlot(slot)) {
         throw new ArgumentError("mongoEngine().open(): a slot is a text of a record sid's class");
       }
       if (holder !== null && !isHolder(holder)) {

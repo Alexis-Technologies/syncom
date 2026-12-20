@@ -159,6 +159,32 @@ describe('package consistency', () => {
     assert.deepStrictEqual(wrong, []);
   });
 
+  // A budget is raised by measure and said (the owner's rule): in scripts/size.js, in the commit and in the changelog.
+  // The first two commits of a branch raised twelve and said so in their bodies alone. So every budget an entry is
+  // held to today is named in `[Unreleased]` beside its entry — `/locks` 8.8, the main entry 104.35 — and a raise
+  // that changes the number without a word there fails here.
+  it('should name in the changelog every budget scripts/size.js holds an entry to, beside the entry', () => {
+    const source = readFileSync(path.join(ROOT, 'scripts', 'size.js'), 'utf8');
+    const changelog = readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8');
+    const from = changelog.indexOf('## [Unreleased]');
+    assert.ok(from !== -1, 'CHANGELOG.md has an [Unreleased] section');
+    const unreleased = changelog.slice(from).replace(/\s+/g, ' ');
+    const unnamed = [];
+    let checked = 0;
+    for (const match of source.matchAll(/label: '([^']+)',[^}]*?budget: ([0-9.]+)/g)) {
+      checked++;
+      const subpath = /\(@alexify\/syncom(\/[a-z0-9/-]+)?\)/.exec(match[1]);
+      const name = subpath === null ? match[1].split(' — ')[0] : (subpath[1] ?? 'main entry');
+      const budget = String(Number(match[2]));
+      const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+      // The entry's name, then its number within the clause: no sentence's end between the two.
+      const named = new RegExp(`${escaped(name)}(?![a-z0-9/-])[^.;]{0,60}?[^0-9.]${escaped(budget)}(?![0-9]|\\.[0-9])`);
+      if (!named.test(unreleased)) unnamed.push(`${name} ${budget}`);
+    }
+    assert.ok(checked > 40, `${checked} budgets checked`);
+    assert.deepStrictEqual(unnamed, [], 'a budget of scripts/size.js the changelog does not name beside its entry');
+  });
+
   it('should have a row in scripts/size.js for every exports entry point', () => {
     const source = readFileSync(path.join(ROOT, 'scripts', 'size.js'), 'utf8');
     const measured = new Set([...source.matchAll(/entry: '([^']+)'/g)].map(([, entry]) => entry));

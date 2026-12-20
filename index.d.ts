@@ -124,7 +124,10 @@ export type StoredRecordRead = StoredRecord & {
 /** What `write()` answers: the `_id` of every record the set made, by sid (an empty Map where it made none). */
 export interface EngineWriteResult {
   assigned: Map<string, LocalId>;
-  /** Where `capabilities.concurrent`: the rev each record the set wrote holds now (a set whose rows name one). */
+  /**
+   * Where `capabilities.concurrent`: the rev a record the set wrote holds now — of every record it wrote (SQLite),
+   * or of the rows that were based on one alone (MongoDB, IndexedDB).
+   */
   revs?: Map<string, number>;
 }
 
@@ -2191,10 +2194,11 @@ export interface StorageStats {
   observers: number;
   chain: { tail: string } | null;
   /**
-   * How the database is held — through a lock key or the engine's own lease — when the lease lapses unless
-   * renewed (`null` for a lock key, or once lost) and whether it was lost; `null` for a follower or `lock: false`.
+   * How the database is held — through a lock key (`'kv'`), the engine's own lease (`'native'`) or, with several
+   * writers, a slot (`'slot'`) — when the lease lapses unless renewed (`null` under Web Locks, or once lost) and
+   * whether it was lost; `null` for a follower or `lock: false`.
    */
-  lock: { kind: 'kv' | 'native'; mode: 'fail' | 'wait'; expiresAt: number | null; lost: boolean } | null;
+  lock: { kind: 'kv' | 'native' | 'slot'; mode: 'fail' | 'wait'; expiresAt: number | null; lost: boolean } | null;
   /** The engine the database stores through, and what its write sets cost so far: how many, how many failed, their time in ms. */
   engine: { name: string; capabilities: EngineCapabilities; writes: number; failures: number; ms: number };
 }
@@ -2429,6 +2433,7 @@ export interface WriteConflictInfo {
 
 /** `createDatabase({ writers })` in full: who writes the database and, with several writers, how a write is made again after a conflict. */
 export interface WritersOptions {
+  /** `'many'` where left out: an object given is several writers' (`{ mode: 'one' }` alone is one writer by name, and takes nothing else). */
   mode?: 'one' | 'many';
   /** The slot this instance writes through, by name (a sid's characters): its node across restarts. Default: the first free of `slots`. */
   instance?: string;
@@ -2751,8 +2756,9 @@ export interface StorageEvents {
   /** The log sealed a segment (and maybe dropped old ones): `floor` is where a resume is still possible. */
   log: (event: { kind: 'roll'; sealed: number; dropped: number; floor: number; segments: number }) => void;
   /**
-   * The engine's lease on the database (MongoDB): renewed; a renewal failed and is being retried (`late`, once
-   * per run of failures); gone to another instance or given up (`lost` — with the `error` event `ALX_ERR_LEASE_LOST`).
+   * The lease this instance holds the database by — the lock key's, a slot's (several writers), or the engine's own
+   * (MongoDB): renewed; a renewal or a beat failed and is being retried (`late`, once per run of failures); gone to
+   * another instance or given up (`lost` — with the `error` event `ALX_ERR_LEASE_LOST`).
    */
   lease: (event: { state: 'renewed' | 'late' | 'lost'; path: string; name: string }) => void;
   /**
@@ -2795,9 +2801,9 @@ export interface StorageEvents {
         })
       /** Records logged but not written — held in memory until they land (see Health). */
       | (SyncomError & { code: 'ALX_ERR_UNPERSISTED'; sids: string[]; quota?: true })
-      /** The engine's lease went to another instance: read-only from here on. */
+      /** The lease (the lock key's, a slot's, the engine's) went to another instance: read-only from here on. */
       | (SyncomError & { code: 'ALX_ERR_LEASE_LOST'; path: string; cause?: unknown })
-      /** A follower's change stream ended: subscribed again, every record read again. */
+      /** The change stream of a follower, or of an instance of several writers, ended: subscribed again, every record read again. */
       | (SyncomError & { code: 'ALX_ERR_FOLLOW_LOST'; path: string; cause?: unknown }),
   ) => void;
   /** A peer's batch is durable. */

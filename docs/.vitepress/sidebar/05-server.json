@@ -9,6 +9,10 @@
     {
       "text": "Scaling",
       "link": "/guide/server-scaling"
+    },
+    {
+      "text": "Several writers",
+      "link": "/guide/several-writers"
     }
   ]
 }

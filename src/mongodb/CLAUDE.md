@@ -12,7 +12,7 @@ src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, 
                           fields over a unique compound index per collection; a bulk write per collection per write set, in a session transaction under
                           `transactions: true`; change streams as `db.changes`; many writers (`concurrent`): a slot's log, a
                           record's `rev`, a set checked and landed in its transaction, a group's `with`; the subpath also exports
-                          mongoSharedLog — requires engine.js, local-id.js, blobs/chunked.js, errors.js, shape.js, shared-log.js,
+                          mongoSharedLog — requires engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js, shared-log.js,
                           random.js only
 src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes, poll, gapTimeout, retention: { maxEntries, topics }, logger }):
                           a shared log (wrpc's BrokerLog shape) over two collections — a topic's entries (unique `{ topic, n }`) numbered by its head
@@ -82,7 +82,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   not yet noticed and the next on the same path are two); a tick that lands short or fails hands each lease its own
   renewal, which tells the lost one from the rest and keeps its retry (`late`, then lost) as it is.
 - **Many writers: a slot's log, a record's count, a set checked inside its transaction.** `concurrent` is
-  `transactions && changes`. `open(path, { slot })` (`isRecordSid`, an ArgumentError otherwise) keys the handle's log
+  `transactions && changes`. `open(path, { slot })` (`isSlot`, an ArgumentError otherwise) keys the handle's log
   by the slot — every log document carries `s` (`''` without one; one without `s`, an earlier build's, is read by no
   slot: the first version), every filter of the log names it, the index and segments are `index:<slot>`/`segments:<slot>` — and
   leaves every other store the path's. A record document carries `rev`, `$inc` at every put (1 at the insert);

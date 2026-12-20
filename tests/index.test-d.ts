@@ -758,7 +758,7 @@ expectType<number | undefined>(lease.gen);
 expectType<number | null | undefined>(lease.expiresAt);
 expectType<(() => void) | undefined>(lease.subscribe?.((event) => expectType<'renewed' | 'late'>(event.state)));
 expectType<Promise<void>>(lease.release());
-expectType<{ kind: 'kv' | 'native'; mode: 'fail' | 'wait'; expiresAt: number | null; lost: boolean } | null>(
+expectType<{ kind: 'kv' | 'native' | 'slot'; mode: 'fail' | 'wait'; expiresAt: number | null; lost: boolean } | null>(
   storage.stats().lock,
 );
 storage.on('lease', (event) => {

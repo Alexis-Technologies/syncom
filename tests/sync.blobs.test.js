@@ -405,6 +405,35 @@ describe('what a page names is owed from the moment the host may have the page',
     await waitUntil(async () => (await dialer[DB].kv.list('uploads')).length === 0);
   });
 
+  it('should bound an upload’s call by what a link’s own timer takes, its rounding included: never a timer past 2^31 − 1 ms', async (t) => {
+    const host = await open(t, syncom.memoryEngine());
+    const unit = host.sync.unit({ access: 'public' });
+    const timeouts = [];
+    const connect = () => {
+      const link = new MemoryLink(unit, { streams: true });
+      const { call } = link;
+      link.call = (name, args, options) => {
+        if (name === 'syncom/blobPut' && args.stream !== undefined) timeouts.push(options?.timeout);
+        return call.call(link, name, args, options);
+      };
+      return link;
+    };
+    const dialer = await open(t, syncom.memoryEngine(), { sync: { connect, autoStart: false } });
+    await dialer.sync.addNode({ url: 'mem://host' });
+    await dialer.sync.start();
+    await dialer.sync.awaitInitialReplication();
+    const id = await dialer.insert({ title: 'a film' });
+    const entry = await dialer.attachments.put(id, 'film.bin', pattern(100_000, 3));
+    await waitUntil(() => host[DB].blobs.has(entry.digest));
+    assert.strictEqual(timeouts.length, 1, 'the bytes went up as a stream');
+    const [timeout] = timeouts;
+    // No clock of the link's bounds an upload (a default of seconds failed a long one for good) — and a transport
+    // that keeps a call's deadline on a timer of its own may round it up: wrpc by a thirty-second. A timer past
+    // 2^31 − 1 ms is one of 1 ms, which fired every millisecond for as long as the upload lasted.
+    assert.ok(Number.isSafeInteger(timeout) && timeout >= 24 * 60 * 60 * 1000, 'longer than any upload');
+    assert.ok(Math.ceil((timeout * 33) / 32) <= 2 ** 31 - 1, 'a timer takes it, rounded up');
+  });
+
   it('should ask the host for nothing a page named until the host answered for the page: a push on its way, or one that never arrived, is no refusal of its bytes', async (t) => {
     const host = await open(t, syncom.memoryEngine());
     const unit = host.sync.unit({ access: 'public' });

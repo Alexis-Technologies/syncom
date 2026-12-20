@@ -93,6 +93,7 @@ is no conflict handler. One API in Node.js and the browser.
 
 - [Hosting a node](https://syncomjs.vercel.app/guide/server): Turn any syncom database into the node other nodes dial, then decide who may connect, what they may write, how fast, and what thin clients may read.
 - [Scaling](https://syncomjs.vercel.app/guide/server-scaling): Grow from one hub to hubs that dial each other, hubs that share a broker's log, and read-only hubs over one MongoDB, and what each step costs.
+- [Several writers](https://syncomjs.vercel.app/guide/several-writers): Let several server processes write one database at once over MongoDB, SQLite or IndexedDB, and choose what happens when two of them write the same record.
 
 ## How syncom works
 

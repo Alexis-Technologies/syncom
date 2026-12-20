@@ -59,6 +59,24 @@
 //   estimate optional: `{ usage, quota }` in bytes, what the medium can say of
 //            the room (`db.quota()` asks it; the files engine asks its volume)
 //
+// What a medium has beyond the stores, each named by a capability:
+//
+//   lock     where `capabilities.lock` is 'native': the engine's own lease on the
+//            database (`lock(options)` → `{ release, gen?, expiresAt?, subscribe? }`),
+//            every write of a lease another instance took since ALX_ERR_LEASE_LOST;
+//            the core holds a lock key of `kv` otherwise (src/lock.js)
+//   mutex    a named lock the engine holds itself (`mutex(name, options)` → `{ token,
+//            release, holder }`), and `held(prefix)`, what is leased now, read and
+//            never taken; src/named-lock.js holds a key of the `locks` namespace
+//            where an engine has neither
+//   changes  where `capabilities.changeStream`: `subscribe(listener)` hears what
+//            another instance wrote (`{ records: sids }`; `{ error }` once, at its end)
+//   catalog  where `capabilities.indexes`: the catalog's rows kept by the engine
+//            (`load`, `save`; `rows()` where `capabilities.catalogRows`: the rows a
+//            write set lands with its records)
+//   blobs    where `capabilities.blobs`: attachments' bytes by their SHA-256
+//            (src/blobs/door.js is the door of every such store)
+//
 // A record's `_id` is the medium's own, local name of the record's document —
 // never replicated, never in an op, a meta, the log, a dump or a snapshot:
 // another node holds the same sid under another `_id`. It is stable while the
@@ -105,7 +123,8 @@ const CAPABILITIES = Object.freeze({
   blobs: false,
   // The log's medium appends a line to a journal (a file per group otherwise).
   append: false,
-  // A record read answers its `_id`, the medium's own, and a write set the ones it made (`assigned`).
+  // A record read answers its `_id`, the medium's own, and a write set the ones it made (`assigned`). What an
+  // application asks: the core takes an `_id` wherever one is answered and branches on nothing here.
   localId: false,
   // A `uniques` store of a unique key's reservations — `(entity, key, value)` → the sid that holds the value — and a
   // write set's `uniques` member landed with the rest (atomic where `atomicBatch`): what keeps a key unique in the

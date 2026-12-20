@@ -399,7 +399,9 @@ const ENTRIES = [
   // KB measured, 18 B of it). 10.3, raised by measure.
   // 10.5 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (10.456 KB measured,
   // 204 B of it). 10.5, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.5 },
+  // 10.55 with the engines' shared module, src/concurrent.js (/idb), and the bound of an upload's call (/all)
+  // (10.548 KB measured, 94 B of it). 10.55, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.55 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -1076,7 +1078,9 @@ const ENTRIES = [
   // transaction's bound (249.093 KB measured, 73 B of it). 249.1, raised by measure.
   // 250.55 with what the instances do is told: conflicts, locks, the maintenance, the follow (250.550 KB measured,
   // 1492 B of it). 250.55, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.55 },
+  // 250.6 with the engines' shared module, src/concurrent.js (/idb), and the bound of an upload's call (/all)
+  // (250.555 KB measured, 5 B of it). 250.6, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.6 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

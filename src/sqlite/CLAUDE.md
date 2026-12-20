@@ -13,7 +13,7 @@ src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, databa
                           value) a unique key's reservation, changes (p, n) a slot's write set for the others to hear; one transaction per
                           write set and per log group, a statement per listing, every statement through the file's one lane; many writers
                           (`concurrent`): a slot's log, a set checked in its BEGIN IMMEDIATE, a group's `with`, `db.changes` polled by
-                          `PRAGMA data_version` — requires engine.js, local-id.js, blobs/chunked.js, errors.js, shape.js, random.js only
+                          `PRAGMA data_version` — requires engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js, random.js only
 ```
 
 ## Rules
@@ -79,7 +79,7 @@ synchronous = FULL` for the connection; a connection the engine opened gets `jou
   true for every SQLite engine: the instances of a database are the handles of this engine and of every other
   connection to the file — another engine of the process, another process (WAL, the `busy_timeout` the engine sets
   FIRST, before `journal_mode`, since another process may hold the file) — and for `:memory:` this engine's handles
-  alone. `open(path, { slot })` (`isRecordSid`, an ArgumentError otherwise) keys the handle's log by the slot (`s`,
+  alone. `open(path, { slot })` (`isSlot`, an ArgumentError otherwise) keys the handle's log by the slot (`s`,
   `''` without one; every log statement names it; the index and segments are `index:<slot>`/`segments:<slot>`) and
   leaves every other store the path's. A record row carries `rev`, 1 at its INSERT and `rev + 1` at every UPDATE,
   both RETURNING it: `get`/`getMany` answer it beside `_id` (never in the text: a stored object read back is written

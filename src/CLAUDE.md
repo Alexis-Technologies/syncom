@@ -31,7 +31,8 @@ src/store/store.js        the @alexify/syncom/store subpath — toStore/fromEven
 src/inspect/inspect.js    the @alexify/syncom/inspect subpath — a record's anatomy (through the [SOURCE] seam's raw `entry`) and anonymize (64 bits of SHA-256 under the salt); requires compose, shape, symbols, crypto/sha256.js and argument-errors.js only
 src/backend.js            the fsi contract (isFsi/checkFsi; sync, create and append optional), withSync — requires argument-errors.js only
 src/engine.js             the engine contract (isEngine/checkEngine/checkEngineDb, capabilitiesOf, kvNamespace/fsiNamespace) — requires argument-errors.js only
-src/local-id.js           isCountedId, isLocalId, withoutLocalId — a record's `_id` as a medium names it (a positive integer, or an ObjectId's 24 hex digits): the engines' and the write set's, apart from engine.js, which every block bundles — no requires
+src/concurrent.js         isSlot, slotKeys, writeConflict — what the engines of several writers say one way: a slot's name, its log's meta keys (`index:<slot>`), ALX_ERR_WRITE_CONFLICT — requires errors.js only
+src/local-id.js           isCountedId, isLocalId, withoutLocalId — a record's `_id` as a medium names it (a positive integer, or an ObjectId's 24 hex digits): the engines' and the write set's, apart from engine.js, which every block bundles; keepRev, the `_id` and `rev` an entry made from another keeps — no requires
 src/blobs/blobs.js        @alexify/syncom/blobs — blobsEngine(engine, store): a database's blobs in a store of their own; the door of every blobs store, door.js (its own CLAUDE.md)
 src/write-set.js          checkWriteSet — a write set as the contract shapes it: every name a key, every sid admitted, a row's `_id` a local id,
                           a reservation's entity and key non-empty texts and its value a text — requires engine.js, local-id.js and argument-errors.js only

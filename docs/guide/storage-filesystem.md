@@ -57,7 +57,9 @@ board/
 ├── remote/          <url>.json per node registered with sync.addNode()
 ├── local/           <key> per local document, never replicated
 ├── blobs/           <digest> per attachment's bytes
-└── …                pipeline/, connector/, shared/ and tombstones/ once those features write
+├── locks/           <name> per named lock held, <name>~gen its count of grants; waits/ holds a ticket per instance waiting for one
+├── uniques/         a file per value of a unique key the storage checks, named by its hash
+└── …                pipeline/, connector/, shared/, uploads/, proofs/ and tombstones/ once those features write
 ```
 
 A record file holds `{ data, meta, encrypted, timestamp, block }`: the value, the merge bookkeeping (a clock per

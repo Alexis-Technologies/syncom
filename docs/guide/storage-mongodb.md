@@ -139,7 +139,7 @@ records stay here and the two collections stay empty.
 - **Change streams need MongoDB 6.0 or later.** With `changes` on, the engine refuses an older server at its first
   open (an `ArgumentError`); pass `changes: false` there.
 - **One MongoDB database per engine.** Every syncom database of the engine shares its ten collections (plus
-  `locks`, the leases, and `mutexes`, the [named locks](./locks)), separated by path; `uniques` holds the reservations
+  `locks`, the leases, `mutexes`, the [named locks](./locks), and `waits`, those who wait for one), separated by path; `uniques` holds the reservations
   of the [unique keys](../reference/engines#uniques) the storage checks. `engine.destroy()` drops the MongoDB database
   with all of them.
 - **No size report.** `db.quota()` answers nulls: the server's disk is the server's.

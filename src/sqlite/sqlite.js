@@ -25,7 +25,7 @@
 // a log group carries the rest of its landing (`append(…, { with })`) in its
 // transaction, and a slot's set is noted in `changes`, which the other
 // handles read where `PRAGMA data_version` moved (`db.changes`). Requires
-// engine.js, local-id.js, blobs/chunked.js, errors.js, shape.js and random.js only — node:sqlite is required
+// engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js and random.js only — node:sqlite is required
 // inside the factory, when no driver is given.
 //
 //   table    primary key        holds
@@ -49,7 +49,7 @@ const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { isRecordSid } = require('../shape.js');
+const { isSlot, slotKeys, writeConflict } = require('../concurrent.js');
 const { randomText } = require('../random.js');
 
 const MEMORY = ':memory:';
@@ -199,15 +199,6 @@ const pragmas = (file, full) => {
   lines.push(`PRAGMA synchronous = ${full ? 'FULL' : 'NORMAL'}`);
   return lines;
 };
-
-// A write set that found a record or a reservation moved by another writer since it was made: nothing of it landed.
-// `sids` the records whose rev is not the one a row was based on, `uniques` the claims another sid holds the value of.
-const writeConflict = (sids, uniques) =>
-  new SyncomError('A write set was based on what another writer moved since: nothing of it landed', {
-    code: 'ALX_ERR_WRITE_CONFLICT',
-    sids,
-    uniques,
-  });
 
 // A slot's handle whose slot is another holder's now: nothing of its write landed.
 const slotLost = (path, slot) =>
@@ -638,8 +629,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   // lock's own keys (the `locks` namespace) are the medium's: written whoever holds the slot.
   const openDb = (path, logger, slot, holder) => {
     const logSlot = slot ?? '';
-    const indexKey = slot === null ? 'index' : `index:${slot}`;
-    const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
+    const { indexKey, segmentsKey } = slotKeys(slot);
     const writer = slot === null ? null : randomText(16);
     const following = new Set();
     let noted = 0;
@@ -1267,7 +1257,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
      * names that holder.
      */
     async open(path, { durable: wanted = false, logger = null, slot = null, holder = null } = {}) {
-      if (slot !== null && !isRecordSid(slot)) {
+      if (slot !== null && !isSlot(slot)) {
         throw new ArgumentError("sqliteEngine().open(): a slot is a text of a record sid's class");
       }
       if (holder !== null && !isHolder(holder)) {

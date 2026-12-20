@@ -261,4 +261,4 @@ const directPut = async ({ fetch: fetcher, origins, timeout }, put, reading, sen
   return true;
 };
 
-module.exports = { MAX_TIMER, directFailed, dialerDirect, urlOf, directGet, directPut };
+module.exports = { directFailed, dialerDirect, urlOf, directGet, directPut };

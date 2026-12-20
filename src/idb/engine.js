@@ -9,7 +9,7 @@
 // transaction over the `log` store, and a listing or a range is one
 // `getAll`/`getAllKeys` over a key range — where the file store
 // (`createIdbFsi`) spent a transaction per file and the catalog a rewrite
-// of one whole file. No requires beyond engine.js, local-id.js, blobs/chunked.js, random.js and errors.js: it ships
+// of one whole file. No requires beyond engine.js, local-id.js, blobs/chunked.js, random.js, concurrent.js and errors.js: it ships
 // to the browser on its own.
 //
 //   store     keyPath            holds
@@ -46,6 +46,7 @@ const { capabilitiesOf, unreadableRecord, eexist } = require('../engine.js');
 const { isCountedId, withoutLocalId } = require('../local-id.js');
 const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
+const { isSlot, slotKeys, writeConflict } = require('../concurrent.js');
 const { randomText } = require('../random.js');
 
 const STORES = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'blobs', 'blobParts', 'uniques', 'catalog'];
@@ -107,10 +108,6 @@ const UNREAD = Object.freeze({ last: 0, olds: Object.freeze([]), holders: Object
 // How many `_id`s a handle without a slot reserves in the counter at once: the records it makes after cost no read
 // and no write of it — a block's rest is skipped where the handle closes, never handed out twice.
 const IDS_BLOCK = 256;
-// A slot's name: a record sid's class (src/shape.js `isRecordSid`), said again here — shape.js would ship whole with
-// the subpath for one expression.
-const SLOT = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
-const isSlot = (value) => typeof value === 'string' && SLOT.test(value);
 
 // A stored record's count of writes. A row put by a handle without a slot that read nothing of it (a rewrite that
 // names its `_id`: one writer, whom nobody compares against) holds none, and counts as 1.
@@ -132,15 +129,6 @@ const WAITS = 'waits';
 const isMediums = (ns) => ns === LOCKS || ns === WAITS;
 const isHolder = (value) =>
   typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.id === 'string';
-
-// A write set that found a record or a reservation moved by another writer since it was made: nothing of it landed.
-// `sids` the records whose rev is not the one a row was based on, `uniques` the claims another sid holds the value of.
-const writeConflict = (sids, uniques) =>
-  new SyncomError('A write set was based on what another writer moved since: nothing of it landed', {
-    code: 'ALX_ERR_WRITE_CONFLICT',
-    sids,
-    uniques,
-  });
 
 // What a set reads before it writes, decided before its transaction opens (a rev that is no count refused at once):
 // the rows it is based on (`rev`), the rows that name no `_id` (the one they overwrite keeps its own, else the
@@ -371,8 +359,7 @@ const idbEngine = ({
   // named lock's own keys (the `locks` namespace) are the medium's: written whoever holds the slot.
   const openDb = (path, slot, holder) => {
     const logSlot = slot ?? '';
-    const indexKey = slot === null ? 'index' : `index:${slot}`;
-    const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
+    const { indexKey, segmentsKey } = slotKeys(slot);
     // A slot's handle counts every write of a record (the others compare against it): it reads every row it puts.
     const isCounting = slot !== null;
     // The `_id`s this handle may hand out without asking the counter: what is left of the block it reserved there.

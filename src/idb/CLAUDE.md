@@ -16,7 +16,7 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
                           catalog [p, sid] (a record's catalog row, several writers');
                           one readwrite transaction per write set and per log group (the group's landing in it, `with`), key ranges for
                           listings, a BroadcastChannel for another tab and another handle (a token each); many writers where there is a
-                          channel (`concurrent`) — requires engine.js, local-id.js, blobs/chunked.js, errors.js, random.js only
+                          channel (`concurrent`) — requires engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js, random.js only
 ```
 
 ## Rules
@@ -77,7 +77,7 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
 - **Several writers: a slot's log, a record's count, a set checked inside its transaction.** `concurrent` is
   `canBroadcast`: IndexedDB's transactions make every check atomic, but an instance learns what the others wrote
   through the channel alone — without one its cache and catalog would never hear of them. `open(path, { slot })` (a
-  record sid's class, `SLOT`, said again here: src/shape.js would ship whole with the subpath; an ArgumentError
+  record sid's class, `isSlot` of src/concurrent.js: src/shape.js would ship whole with the subpath; an ArgumentError
   otherwise) keys the handle's log rows `[p, s, seq]` (`''` without a slot: the log store's key is the slot's from
   the first version, a development database made before it is deleted) and its index and segments
   `index:<slot>`/`segments:<slot>`; every other store is the path's. A record's row carries `rev`, its count of

@@ -10,7 +10,7 @@
 // Requires direct.js, host.js, uploads.js, chunks.js, hooks.js, shape.js, symbols.js, errors.js, digest.js, pem.js,
 // door.js, response.js, stream.js, bounds.js and pipe.js only.
 
-const { MAX_TIMER, directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
+const { directFailed, dialerDirect, urlOf, directGet, directPut } = require('./direct.js');
 const { namedBlobs, MAX_INLINE_BLOB } = require('./host.js');
 const { UploadQueue } = require('./uploads.js');
 const { pump, drain, collect } = require('../chunks.js');
@@ -55,6 +55,10 @@ const FETCHES_AT_ONCE = 6;
 // closing, or whose store failed (503): no word on the blob. How often one peer is asked again for one blob.
 const WAIT = new Set([429, HOST_BUSY]);
 const MAX_ASKS = 4;
+// The longest an upload's call may last (12 days): half of what a timer takes, 2^31 − 1 ms. Not the whole of it: a
+// link keeps a call's deadline on a timer of its own and may round it up (wrpc: by a thirty-second), and a timer
+// past 2^31 − 1 is one of 1 ms — it fired every millisecond for as long as an upload lasted.
+const MAX_CALL = 2 ** 30;
 // A peer that says the blob is not there, or not served to this node: no failure of the fetch, and nothing to say.
 const ABSENT = new Set([403, 404]);
 
@@ -637,14 +641,14 @@ class BlobTransfers {
   // the stream is let go of and the read's error is what is thrown — whatever the host makes of a stream cut short.
   // The call is answered once the last byte is kept, so it lasts as long as the bytes take: no clock of the link's
   // bounds it (wrpc's `callTimeout` is 7 s, and an upload that took longer failed with 408 and went up again whole,
-  // for good), the longest a timer holds does. The stream bounds it instead: wrpc ends one that stands still, and the
+  // for good), `MAX_CALL` does. The stream bounds it instead: wrpc ends one that stands still, and the
   // host answers that it stalled; past the last byte the answer is the host's store committing, bounded by its own.
   async #streamUp(link, args, reading) {
     const stream = link.createStream('syncom/blobPut', reading.size);
     const taking = link.call(
       'syncom/blobPut',
       { ...args, stream: stream.id, size: reading.size },
-      { timeout: MAX_TIMER },
+      { timeout: MAX_CALL },
     );
     // Awaited once the bytes went: a refusal that comes first is no unhandled rejection meanwhile.
     taking.catch(() => {});
