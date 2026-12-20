@@ -20,6 +20,9 @@ const LOCK_KEYS = ['staleAfter', 'poll', 'timeout'];
 // holder that never lets go once kept an open waiting forever.
 const DEFAULT_LOCK_WAIT = 60 * 1000;
 const LOCK_KNOWN = new Set(LOCK_KEYS);
+// The least a lease's length and a waiter's poll may be, in ms, and the most a timer takes.
+const LOCK_FLOORS = { staleAfter: 30, poll: 1 };
+const MAX_TIMER = 2 ** 31 - 1;
 
 // `createDatabase({ lock })`: `'fail'` (the default), `'wait'`, `false`, or an object
 // `{ mode, staleAfter, poll, timeout }` for the lockfile's knobs. `null`
@@ -41,6 +44,12 @@ const normalizeLock = (lock) => {
     if (value === undefined) continue;
     if (typeof value !== 'number' || !(value > 0)) {
       throw new ArgumentError(`createDatabase({ lock }): lock.${key} must be a positive number`);
+    }
+    // `staleAfter` and `poll` are timers' periods: the lease beats every third of the one, a waiter asks again
+    // every other — a number no timer takes (Infinity, past 2^31 − 1) or too small to be a period beat every ms.
+    const floor = LOCK_FLOORS[key];
+    if (floor !== undefined && !(value >= floor && value <= MAX_TIMER)) {
+      throw new ArgumentError(`createDatabase({ lock }): lock.${key} must be ${floor} to ${MAX_TIMER} ms`);
     }
     options[key] = value;
   }
@@ -104,8 +113,16 @@ const normalizeWriters = (writers) => {
     if (!WRITER_KEYS.has(key)) throw new ArgumentError(`createDatabase({ writers }): unknown key '${key}'`);
   }
   const { mode = 'many', instance = null, slots = DEFAULT_SLOTS, retries = DEFAULT_RETRIES } = writers;
-  if (mode === 'one') return { mode: 'one', isGiven: true };
-  if (mode !== 'many') throw new ArgumentError("createDatabase({ writers }): writers.mode must be 'one' or 'many'");
+  if (mode !== 'one' && mode !== 'many') {
+    throw new ArgumentError("createDatabase({ writers }): writers.mode must be 'one' or 'many'");
+  }
+  if (mode === 'one') {
+    // One writer has no slot and makes no write again: what would be read by nobody is refused, not ignored.
+    for (const key of Object.keys(writers)) {
+      if (key !== 'mode') throw new ArgumentError(`createDatabase({ writers }): writers.${key} is several writers'`);
+    }
+    return { mode: 'one', isGiven: true };
+  }
   if (instance !== null && (typeof instance !== 'string' || !INSTANCE.test(instance))) {
     throw new ArgumentError('createDatabase({ writers }): writers.instance is a name of letters, digits, _ @ - .');
   }
@@ -161,6 +178,16 @@ const normalizeStorageOptions = (options) => {
   }
   if (isMany && options.readOnly === true) {
     throw new ArgumentError("createDatabase({ readOnly }): a follower reads; writers: 'many' writes");
+  }
+  // A slot is held by a lock whatever is asked, and a second instance of the process over the path is another
+  // slot's, never a duplicate to close: what several writers would not act on is refused.
+  if (isMany && options.lock === false) {
+    throw new ArgumentError(
+      "createDatabase({ lock }): writers: 'many' holds its slot by a lock — lock: false has none",
+    );
+  }
+  if (isMany && options.closeDuplicates === true) {
+    throw new ArgumentError("createDatabase({ closeDuplicates }): writers: 'many' opens beside its other instances");
   }
   const { integrity = 'verify' } = options;
   if (integrity !== 'verify' && integrity !== 'lazy') {

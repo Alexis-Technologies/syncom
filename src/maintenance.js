@@ -102,6 +102,9 @@ class Maintenance {
     if (this.#retry !== null) clearTimeout(this.#retry);
     for (const entry of this.#lives) stopOf(entry.stop);
     this.#lives.clear();
+    // An ask on its way is cut short by the abort: waited for, so nothing of it outlives the close — a lock it was
+    // granted meanwhile is let go of by `#granted`.
+    await this.#asking;
     const held = this.#held;
     this.#held = null;
     if (held !== null) await held.release();

@@ -76,7 +76,7 @@ src/lock.js               exclusive open: Web Locks or the root namespace's lock
                           (pid, host, start) or by its beat; acquireKey, the lease over any key; peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js,
                           engine.js, random.js, runtime.js only
 src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
-                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); isMarkedMany, heldSlots — the root's `writers.json` mark and the slots held now; slotFile, readOrigins — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, errors.js only
+                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); isMarkedMany, heldSlots — the root's `writers.json` mark and the slots held now; slotFile, readOrigins — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, errors.js only
 src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with
                           several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the

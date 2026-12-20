@@ -2022,14 +2022,17 @@ export interface LockOptions {
   /**
    * The lease's length in ms (default 30 000): the lock key's holder beats every third of it and is lost after two
    * thirds without a beat that landed; a lock key not beaten for its holder's lease is stale. An engine's lease
-   * (MongoDB) lapses after it unless renewed.
+   * (MongoDB) lapses after it unless renewed. A timer's period: 30 to 2 147 483 647, a `TypeError` otherwise.
    */
   staleAfter?: number;
-  /** How often `'wait'` looks again, in ms (default 100); how often a failed beat or renewal of a lease is tried again. */
+  /**
+   * How often `'wait'` looks again, in ms (default 100); how often a failed beat or renewal of a lease is tried again.
+   * A timer's period: 1 to 2 147 483 647.
+   */
   poll?: number;
   /** How long `'wait'` waits before `ALX_ERR_LOCKED`, in ms (default 60 000; `Infinity` for good). */
   timeout?: number;
-  /** Cuts a `'wait'` short: the open rejects with `signal.reason`. */
+  /** Cuts a `'wait'` short — for the lock, and for a slot of several writers: the open rejects with `signal.reason`. */
   signal?: AbortSignal;
 }
 

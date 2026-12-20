@@ -521,6 +521,7 @@ module.exports = {
   beatKeyOf,
   isLockKey,
   parseLock,
+  sleep,
   webLock,
   webLocks,
   unsupported,

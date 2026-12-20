@@ -279,6 +279,18 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.deepStrictEqual(logged, ['1:r1', '2:r2', '3:r4']);
   });
 
+  it('should cut a wait for a slot short by lock.signal, and wait no longer than its timeout', async (t) => {
+    const { open } = cluster(t, { writers: { slots: 1 } });
+    await open();
+    const stop = new AbortController();
+    const reason = new Error('stop');
+    setTimeout(() => stop.abort(reason), 40);
+    const startedMs = Date.now();
+    await assert.rejects(open({ lock: { mode: 'wait', poll: 10, timeout: 5000, signal: stop.signal } }), reason);
+    assert.ok(Date.now() - startedMs < 1500, `waited ${Date.now() - startedMs} ms past the signal`);
+    await assert.rejects(open({ lock: { mode: 'wait', poll: 10, timeout: 60 } }), { code: 'ALX_ERR_LOCKED' });
+  });
+
   it('should refuse what one writer alone may do', async (t) => {
     const { open, engine, path } = cluster(t);
     // A tag's copies are one writer's: a tag is refused (`/all` registers the versions plugin: history reads on).
@@ -292,7 +304,22 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await assert.rejects(open({ defer: 16 }), { name: 'ArgumentError', message: /defer: 0/ });
     await assert.rejects(open({ unique: 'catalog' }), { name: 'ArgumentError' });
     await assert.rejects(open({ readOnly: true }), { name: 'ArgumentError' });
+    // What several writers would not act on is refused, not ignored: no lock (a slot is held by one), a duplicate
+    // to close (another instance of the process is another slot's), a slot's options with one writer.
+    await assert.rejects(open({ lock: false }), { name: 'ArgumentError', message: /lock: false/ });
+    await assert.rejects(open({ closeDuplicates: true }), { name: 'ArgumentError', message: /closeDuplicates/ });
+    for (const writers of [
+      { mode: 'one', slots: 2 },
+      { mode: 'one', instance: 'a' },
+      { mode: 'one', retries: 3 },
+    ]) {
+      await assert.rejects(open({ writers }), { name: 'ArgumentError', message: /several writers'/ });
+    }
+    // A unique key the catalog alone would check is checked by nobody: each instance has a catalog of its own.
+    const loose = { entities: { Claim: { unique: [{ fields: ['value'], check: 'catalog' }] } } };
+    await assert.rejects(open({ schema: loose }), { name: 'ArgumentError', message: /check: 'catalog'/ });
     const db = await open();
+    await assert.rejects(db.addCollections(loose.entities), { name: 'ArgumentError', message: /check: 'catalog'/ });
     await assert.rejects(db.drop(), { code: 'ALX_ERR_MANY_WRITERS' });
     // An engine one instance writes: refused, whatever its other gifts.
     const inner = medium();

@@ -12,9 +12,10 @@
 // checkpoints, uploads, blobs. The slot's handle is opened with the lock's `holder` (`open(path, { slot, holder })`):
 // the MEDIUM refuses a write of a holder it no longer knows (ALX_ERR_LEASE_LOST) — a holder that paused past its
 // lease would otherwise write on under the origin the next holder has, one op over the other in the slot's log.
-// Requires named-lock.js and errors.js only.
+// Requires named-lock.js, lock.js and errors.js only.
 
 const { acquireNamed, heldNames } = require('./named-lock.js');
+const { sleep } = require('./lock.js');
 const { SyncomError } = require('./errors.js');
 
 // The named lock a slot is held by: `@slot.<name>`.
@@ -136,19 +137,20 @@ const slotView = (db, slot) => {
   return Object.freeze(view);
 };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
  * A slot of the database at `path`, held: `{ slot, lock }` — `instance` named (its lock `@slot.<instance>`), else the
  * first free of `slots`. Every slot held: `ALX_ERR_LOCKED` at once under `mode: 'fail'`, tried again every `poll` ms
- * for `timeout` ms under `'wait'`. `onLost(error)` hears once that the slot went (ALX_ERR_LOCK_LOST).
+ * for `timeout` ms under `'wait'` — a wait `signal` cuts short with its reason. `onLost(error)` hears once that the
+ * slot went (ALX_ERR_LOCK_LOST).
  */
-const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll = 100, timeout = Infinity, onLost }) => {
+const acquireSlot = async (given) => {
+  const { db, path, instance, slots, mode, staleAfter, poll = 100, timeout = Infinity, signal = null, onLost } = given;
   const names = [];
   if (instance !== null) names.push(instance);
   else for (let k = 0; k < slots; k++) names.push(`${k}`);
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
   for (;;) {
+    if (signal?.aborted) throw signal.reason;
     for (let i = 0; i < names.length; i++) {
       try {
         const lock = await acquireNamed({
@@ -158,6 +160,7 @@ const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll =
           mode: 'fail',
           staleAfter,
           poll,
+          signal,
           onLost,
         });
         return { slot: names[i], lock };
@@ -169,7 +172,8 @@ const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll =
       const which = instance === null ? `every one of its ${slots} slots` : `slot ${instance}`;
       throw new SyncomError(`Database at ${path}: ${which} held by another instance`, { code: 'ALX_ERR_LOCKED', path });
     }
-    await sleep(Math.min(poll, deadlineMs - Date.now()));
+    // Jittered, so instances waiting for a slot do not ask in step; never past the deadline, cut short by the signal.
+    await sleep(Math.min(poll * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
   }
 };
 

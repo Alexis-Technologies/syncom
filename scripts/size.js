@@ -302,7 +302,11 @@ const ENTRIES = [
   // 98.85 with the slots' origins the database's own (`slot.<name>.json` in the root, `core.siblings`,
   // `core.learnOrigins`) and one name across slots (review №11, S-5 and L-7; 2026-12-20) (98.830 KB measured, 368 B
   // of it). 98.85, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 98.85 },
+  // 99.05 with what several writers are asked checked at the door (`lock: false`, `closeDuplicates`, a slot's option
+  // with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length a
+  // timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (99.036 KB measured, 211 B of it). 99.05,
+  // raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.05 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -960,7 +964,11 @@ const ENTRIES = [
   // 243.5 with the slots' origins the database's own (`slot.<name>.json` in the root, `core.siblings`,
   // `core.learnOrigins`) and one name across slots (review №11, S-5 and L-7; 2026-12-20) (243.483 KB measured, 360 B
   // of it). 243.5, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.5 },
+  // 243.75 with what several writers are asked checked at the door (`lock: false`, `closeDuplicates`, a slot's
+  // option with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length
+  // a timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (243.721 KB measured, 243 B of it). 243.75,
+  // raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.75 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1577,7 +1585,11 @@ const ENTRIES = [
   // (6.559 KB measured, 48 B of it). 6.6, raised by measure.
   // 7 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`, a
   // lock read and never taken; review №11, M-1; 2026-12-20) (7.000 KB measured, 452 B of it). 7, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7 },
+  // 7.05 with what several writers are asked checked at the door (`lock: false`, `closeDuplicates`, a slot's option
+  // with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length a
+  // timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (7.007 KB measured, 7 B of it). 7.05, raised
+  // by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.05 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

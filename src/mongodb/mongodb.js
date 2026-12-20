@@ -126,7 +126,23 @@ const mutexErrors = (path, name) => {
     },
   };
 };
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A pause a signal cuts short, its timer and listener let go of either way.
+const sleep = (ms, signal = null) =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return void resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
+// A lease's length and a waiter's poll are timers' periods, and the length an operand of the server's clock: a
+// number of ms a timer takes, never an object (which the server would read as an expression of its own).
+const MAX_TIMER = 2 ** 31 - 1;
+const isPeriod = (value) => typeof value === 'number' && value >= 1 && value <= MAX_TIMER;
 
 // Who holds a named lock, as `mutex()` answers it: the name, its holder's token and the lease's generation.
 const isHolder = (value) =>
@@ -1233,17 +1249,21 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       { mode = 'fail', staleAfter = DEFAULT_LEASE, poll = 100, timeout = Infinity, onLost = null, signal = null },
       errors,
     ) => {
+      if (!isPeriod(staleAfter) || !isPeriod(poll)) {
+        throw new ArgumentError(`A lease's staleAfter and poll are numbers of ms, 1 to ${MAX_TIMER}`);
+      }
       await ensure();
       const mine = token();
       const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
       let held = null;
       for (;;) {
+        if (signal?.aborted) throw signal.reason;
         held = await take(collection, key, mine, staleAfter);
         if (held !== null) break;
         if (mode === 'fail') throw errors.held();
         if (Date.now() >= deadlineMs) throw errors.still(timeout);
-        if (signal?.aborted) throw signal.reason;
-        await sleep(Math.min(poll, deadlineMs - Date.now()));
+        // Jittered, so instances waiting for one lease do not ask in step; cut short by the signal.
+        await sleep(Math.min(poll * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
       }
       const generation = held.gen;
       const match = { ...key, owner: mine, gen: generation };

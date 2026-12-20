@@ -256,6 +256,17 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
     for (const lock of [{ mode: 'maybe' }, { poll: -1 }, { timeout: 'soon' }, { nope: 1 }, 'later', 1]) {
       assert.throws(() => syncom.createDatabase({ path: dir, logger: false, lock }), TypeError, JSON.stringify(lock));
     }
+    // The lease's length and the poll are timers' periods: what no timer takes, or what would beat every ms, is
+    // refused at the door — it once beat the lock a thousand times a second with a warning for each.
+    for (const lock of [{ staleAfter: Infinity }, { staleAfter: 2 ** 33 }, { staleAfter: 0.5 }, { poll: 2 ** 31 }]) {
+      assert.throws(
+        () => syncom.createDatabase({ path: dir, logger: false, lock }),
+        { name: 'ArgumentError', message: /must be \d+ to 2147483647 ms/ },
+        JSON.stringify(lock),
+      );
+    }
+    const waited = await createDatabase({ lock: { mode: 'wait', timeout: Infinity, staleAfter: 30, poll: 1 } });
+    await waited.close();
   });
 });
 

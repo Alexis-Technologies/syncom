@@ -2537,6 +2537,19 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What several writers are asked is checked at the door.** Options that were taken and then not acted on, or acted
+  on wrongly: `writers: 'many'` with `lock: false` opened and `db.stats()` threw a bare `TypeError` (a slot is held by
+  a lock whatever is asked — refused now, as is `closeDuplicates`, which closed nothing); `{ mode: 'one', slots, … }`
+  was returned before its other keys were read (a slot's option with one writer is a `TypeError`); a unique key's own
+  `check: 'catalog'` passed under several writers, where each instance has a catalog of its own, so two instances
+  took one value (refused at the open and at `addCollections()`); `lock.signal` cut a wait for the lock and not one
+  for a slot (`acquireSlot` and MongoDB's lease wait take it now, sleep a jittered `poll`, and read the signal before
+  every try; `db.maintenance`'s close waits for its ask). And `lock.staleAfter`, which became a timer's period with
+  the lease, took any positive number: `Infinity`, `2 ** 33` or `0.5` beat the lock every millisecond with a
+  `TimeoutOverflowWarning` each — `staleAfter` is 30 to 2 147 483 647 ms now and `poll` 1 to 2 147 483 647, and
+  MongoDB's lease refuses a length that is no number before the server hears of it (it is an operand of the server's
+  clock). Budgets raised by measure: the main entry 99.05 (99.036 KB, 211 B of it), `/all` 243.75 (243.721 KB, 243 B),
+  `/locks` 7.05 (7.007 KB, 7 B).
 - **A database several instances write is one database: its slots' origins its own, one name.** Each slot is a node,
   and a slot knew its own origin alone: a peer's op that named a SIBLING slot's origin was applied and logged by
   another slot — two different ops under one `(origin, seq)`, which every reader of the feed then refused as an

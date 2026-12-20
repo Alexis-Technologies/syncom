@@ -114,7 +114,10 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   nothing — `{ lock, names }`: whether the database's lease is live, the live mutexes whose name begins with
   `prefix` — for an opener that must not take a lease to look (several writers of one writer's; one writer of the
   slots: taking the lease is what would fence them). `ALX_ERR_LOCKED { path, lock }` while held, `onLost` hears `ALX_ERR_LOCK_LOST` once;
-  `remove(path)` deletes the path's mutexes. A wait never sleeps past its deadline.
+  `remove(path)` deletes the path's mutexes. A wait never sleeps past its deadline, sleeps a jittered `poll` its
+  `signal` cuts short (`sleep(ms, signal)`), and reads the signal before every take. A lease's `staleAfter` and `poll`
+  are numbers a timer takes (`isPeriod`, an ArgumentError before the server is asked): `staleAfter` is an operand of
+  the server's `$add` on `$$NOW`, and an object there would be an expression of the caller's.
 - **The shared log numbers in the head, tells a hole, and is not the engine's log.** `mongoSharedLog` keeps a
   topic's entries apart from the engine's `log` collection (a follower never reads the writer's op log — it hosts
   from the shared log, src/sync/shared.js) — an entry unique by `{ topic, n }`, a head by `topic`, `_id` MongoDB's

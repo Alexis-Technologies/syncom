@@ -34,6 +34,20 @@ const lapse = async (engine, path, slot) => {
   return matchedCount === 1;
 };
 
+// A lease's length is an operand of the server's clock: a number, or the engine refuses it before it asks the server.
+const runLeaseTests = () => {
+  it('should refuse a lease whose length or poll is no number of ms a timer takes, before the server hears of it', async () => {
+    const engine = medium();
+    const db = await engine.open(`lease-${process.pid}-${++n}`);
+    const asked = [{ staleAfter: { $function: {} } }, { staleAfter: Infinity }, { staleAfter: 0 }, { poll: '10' }];
+    for (const options of asked) {
+      await assert.rejects(db.mutex('nightly', options), { name: 'ArgumentError' }, JSON.stringify(options));
+      await assert.rejects(db.lock({ mode: 'fail', ...options }), { name: 'ArgumentError' }, JSON.stringify(options));
+    }
+    assert.deepStrictEqual(await db.held(''), { lock: false, names: [] }, 'nothing was leased');
+  });
+};
+
 // What only MongoDB has here: the shared log every instance hosts over.
 const runMongoTests = () => {
   it('should host from every instance over the shared log: a client reads what both wrote, and resumes on the other', async (t) => {
@@ -89,6 +103,7 @@ const runMongoTests = () => {
 describe('Several writers (MongoDB, the fake)', () => {
   runManyWriterTests(medium, { lapse });
   runMongoTests();
+  runLeaseTests();
 });
 
 describe('Several writers (MongoDB, the driver)', { skip: serviceSkip('MONGODB_URL') }, () => {
@@ -106,4 +121,5 @@ describe('Several writers (MongoDB, the driver)', { skip: serviceSkip('MONGODB_U
   });
   runManyWriterTests(medium, { lapse });
   runMongoTests();
+  runLeaseTests();
 });

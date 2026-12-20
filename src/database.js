@@ -531,6 +531,13 @@ class Database extends Emitter {
     for (const def of entities.values()) {
       const keys = [];
       for (let k = 0; k < def.unique.length; k++) {
+        // Several writers: a key the catalog alone checks is checked by nobody — each instance has a catalog of its own.
+        if (this.#isMany && def.checks?.[k] === 'catalog') {
+          const key = def.unique[k].join(',');
+          throw new ArgumentError(
+            `${label}: ${def.name}'s unique key ${key} is checked by the storage alone under writers: 'many' (check: 'catalog')`,
+          );
+        }
         if ((def.checks?.[k] ?? this.#settings.unique) === 'storage') {
           keys.push({ name: def.unique[k].join(','), fields: def.unique[k] });
         }
@@ -850,6 +857,7 @@ class Database extends Emitter {
         staleAfter: lock.staleAfter,
         poll: lock.poll,
         timeout: lock.timeout,
+        signal: lock.signal ?? null,
         onLost: (error) => this.#lostLease(error),
       });
       this.#slot = held.slot;
