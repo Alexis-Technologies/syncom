@@ -138,6 +138,14 @@ const NOOP = () => {};
 
 // How many records a collection defined after the open indexes at a time, inside the queue.
 const REINDEX_PAGE = 500;
+// The records another instance changed are read again a page at a time — what was heard while a page was read
+// joins the next, each sid once — and past HEARD_MAX waiting every record is read again instead (`#catchUp`).
+const HEARD_PAGE = 500;
+const HEARD_MAX = 50_000;
+// A change stream that ends again while its loss is being made good is asked for again after this long, doubled at
+// every try, jittered, MAX_FOLLOW_BACKOFF at most.
+const FOLLOW_BACKOFF = 250;
+const MAX_FOLLOW_BACKOFF = 30_000;
 // The chain blocks cold reads verified are kept parsed, the least lately used let go of past this many RECORDS
 // named between them: a block of a batch names hundreds, a block of several writers one — eight blocks whatever
 // they held was a miss a record for a scan in sid order over blocks laid in write order.
@@ -258,6 +266,10 @@ class Database extends Emitter {
   // follower): read one message after another; what came before the
   // collections were up waits.
   #heard = Promise.resolve();
+  // The records heard of and not read again yet (each once), and whether their reader is queued or running.
+  #heardSids = new Set();
+  #isRereading = false;
+  #hearTimer = null;
   #unhear = null;
   #isHearing = false;
   #heardEarly = [];
@@ -292,7 +304,10 @@ class Database extends Emitter {
   // The engine's write sets: how many, how many failed, the time they took (ms) — `stats().engine`.
   #engineStats = { writes: 0, failures: 0, ms: 0 };
   // A follower's: the records heard through the change stream, the re-reads that failed, the catch-ups run.
-  #followStats = { heard: 0, failed: 0, caughtUp: 0 };
+  #followStats = { heard: 0, failed: 0, caughtUp: 0, lost: 0, recovered: 0 };
+  // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
+  // to subscribe again, the timer of the next, and whether a reading of every record is queued or running.
+  #lost = { since: null, count: 0, tries: 0, timer: null, isReading: false };
   #options;
   #nodeId = null;
   #clock = new Clock();
@@ -1442,7 +1457,37 @@ class Database extends Emitter {
     if (!Array.isArray(message.records)) return;
     const sids = message.records;
     this.#followStats.heard += sids.length;
-    this.#heard = this.#heard.then(() => this.#rereadHeard(sids));
+    for (let i = 0; i < sids.length; i++) this.#heardSids.add(sids[i]);
+    // One reader at a time: what is heard while it reads waits in the set for its next page. It begins on the next
+    // turn of the event loop — the messages of one write set come in one turn, and read then they are one page.
+    if (this.#isRereading) return;
+    this.#isRereading = true;
+    this.#hearTimer = setTimeout(() => {
+      this.#hearTimer = null;
+      this.#heard = this.#heard.then(() => this.#rereadWaiting());
+    }, 0);
+  }
+
+  // The records heard and not read yet, a page a read of the engine: a change stream tells of one document a
+  // message (MongoDB's), so a transaction of a thousand records was a thousand reads, one after another, on every
+  // instance that heard it — two pages now. Past HEARD_MAX waiting the set is let go of for a read of every record.
+  async #rereadWaiting() {
+    const waiting = this.#heardSids;
+    while (waiting.size > 0 && !this.#isClosed) {
+      if (waiting.size > HEARD_MAX) {
+        waiting.clear();
+        await this.#catchUp();
+        continue;
+      }
+      const sids = [];
+      for (const sid of waiting) {
+        sids.push(sid);
+        if (sids.length >= HEARD_PAGE) break;
+      }
+      for (let i = 0; i < sids.length; i++) waiting.delete(sids[i]);
+      await this.#rereadHeard(sids);
+    }
+    this.#isRereading = false;
   }
 
   // Several writers, a write that met another instance's: the records it named and the holders of the values it
@@ -1504,11 +1549,22 @@ class Database extends Emitter {
   // The change stream ended — an error, a close — and what the writer landed
   // meanwhile was not heard: the application is told once (ALX_ERR_FOLLOW_LOST),
   // the stream is subscribed again FIRST (so nothing landed from here on is
-  // missed), and every record is read again, after what was heard before.
+  // missed), and every record is read again, after what was heard before. A
+  // stream that ends AGAIN before that reading is done is the same loss — a
+  // medium that is down ends every stream it is asked for, and each end was an
+  // `error`, a subscription and a reading of every record, hundreds a second:
+  // not told again, subscribed again after a pause that grows (`#followLater`),
+  // no second reading queued while one waits. The loss is over when a reading
+  // finishes over a stream that is still up: `follow.recovered`.
   #followLost(cause) {
     if (this.#isClosed) return;
     this.#unhear?.();
     this.#unhear = null;
+    const lost = this.#lost;
+    lost.count++;
+    this.#followStats.lost++;
+    if (lost.since !== null) return void this.#followLater();
+    lost.since = Date.now();
     this.#logger.warn({ event: 'follow.lost', path: this.#path, err: cause });
     const message = `Database ${this.#where()} lost the writer's change stream: every record is read again`;
     notify(
@@ -1517,13 +1573,63 @@ class Database extends Emitter {
       'error',
       new SyncomError(message, { code: 'ALX_ERR_FOLLOW_LOST', path: this.#path, cause }),
     );
+    this.#followAgain();
+  }
+
+  // The stream asked for again, and every record read again behind it. No stream to be had: asked for again after
+  // the pause, the records read as of now meanwhile.
+  #followAgain() {
+    if (this.#isClosed) return;
     try {
       this.#subscribeChanges();
     } catch (error) {
-      // No stream to be had: the follower reads as of this catch-up.
+      this.#unhear = null;
       this.#logger.warn({ event: 'follow.lost', path: this.#path, err: error });
+      this.#followLater();
     }
-    this.#heard = this.#heard.then(() => this.#catchUp());
+    this.#readAllAgain();
+  }
+
+  // The stream asked for again after a pause — FOLLOW_BACKOFF doubled at every try of the loss, jittered,
+  // MAX_FOLLOW_BACKOFF at most — on a timer `close()` clears; one such timer at a time.
+  #followLater() {
+    const lost = this.#lost;
+    if (lost.timer !== null) return;
+    const ceiling = Math.min(MAX_FOLLOW_BACKOFF, FOLLOW_BACKOFF * 2 ** Math.min(lost.tries, 16));
+    lost.tries++;
+    lost.timer = setTimeout(
+      () => {
+        lost.timer = null;
+        this.#followAgain();
+      },
+      ceiling * (0.75 + Math.random() / 2),
+    );
+    lost.timer.unref?.();
+  }
+
+  // Every record read again behind what was heard — one such reading queued or running at a time. One that
+  // finishes over a stream lost meanwhile saw nothing of what landed since: read once more, behind the stream as
+  // it is subscribed again (now, or by the timer that will). One that finishes over a stream still up ends the loss.
+  #readAllAgain() {
+    const lost = this.#lost;
+    if (lost.isReading) return;
+    lost.isReading = true;
+    const at = lost.count;
+    this.#heard = this.#heard.then(() => this.#readAll(at));
+  }
+
+  // The reading itself, `at` the losses counted when it was queued.
+  async #readAll(at) {
+    const lost = this.#lost;
+    await this.#catchUp();
+    lost.isReading = false;
+    if (this.#isClosed || this.#unhear === null) return;
+    if (lost.count !== at) return void this.#readAllAgain();
+    const ms = Date.now() - lost.since;
+    lost.since = null;
+    lost.tries = 0;
+    this.#followStats.recovered++;
+    this.#logger.info({ event: 'follow.recovered', path: this.#path, ms });
   }
 
   // Every record read again, a page of sids at a time — the loop a catalog
@@ -3891,6 +3997,11 @@ class Database extends Emitter {
     this.#queue = done.catch(() => {});
     await step(() => done);
     this.#unhear?.();
+    // What was heard and not read yet is nobody's to read now, and no stream is asked for again.
+    if (this.#hearTimer !== null) clearTimeout(this.#hearTimer);
+    this.#hearTimer = null;
+    if (this.#lost.timer !== null) clearTimeout(this.#lost.timer);
+    this.#lost.timer = null;
     await step(() => this.#heard);
     this.#unleash?.();
     if (sweep) {

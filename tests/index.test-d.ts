@@ -735,7 +735,9 @@ expectType<Promise<syncom.Database>>(syncom.createDatabase({ name: 'board', clos
 expectType<number>(storage.stats().tombstones);
 expectType<{ cache: { entries: number; rows: number }; live: number } | null>(storage.stats().query);
 expectType<string>(storage.stats().engine.name);
-expectType<{ heard: number; failed: number; caughtUp: number } | null>(storage.stats().follow);
+expectType<{ heard: number; failed: number; caughtUp: number; lost: number; recovered: number } | null>(
+  storage.stats().follow,
+);
 expectType<number>(storage.stats().engine.writes);
 expectType<boolean>(storage.stats().engine.capabilities.atomicBatch);
 expectType<boolean>(storage.stats().readOnly);

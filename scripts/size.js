@@ -319,7 +319,9 @@ const ENTRIES = [
   // refresh, the pipeline's reader (100.192 KB measured, 59 B of it). 100.2, raised by measure.
   // 100.35 with several writers' rebuild of the catalog putting rows without the chain check, and the verified blocks
   // kept by the records they name (100.350 KB measured, 161 B of it). 100.35, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 100.35 },
+  // 100.85 with heard changes read again in pages; a change stream that keeps ending is one loss, asked for again
+  // after a pause (100.808 KB measured, 469 B of it). 100.85, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 100.85 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1002,7 +1004,9 @@ const ENTRIES = [
   // refresh, the pipeline's reader (245.382 KB measured, 313 B of it). 245.4, raised by measure.
   // 245.5 with several writers' rebuild of the catalog putting rows without the chain check, and the verified blocks
   // kept by the records they name (245.490 KB measured, 111 B of it). 245.5, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 245.5 },
+  // 245.95 with heard changes read again in pages; a change stream that keeps ending is one loss, asked for again
+  // after a pause (245.902 KB measured, 422 B of it). 245.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 245.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

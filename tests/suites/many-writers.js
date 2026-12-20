@@ -450,6 +450,8 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     let claimed = null;
     steps.beforeReread = () => c.update(first, { email: 'other@x' });
     steps.beforeRepair = async () => {
+      // B claims it once it has heard that C let it go: until then its own catalog would refuse the value.
+      await waitUntil(async () => (await b.get(first))?.email === 'other@x');
       claimed = await b.insert({ $type: 'User', email: 'ann@x', by: 'b' });
     };
     await assert.rejects(a.insert({ $type: 'User', email: 'ann@x', by: 'a' }), { name: 'ValidationError' });
@@ -702,6 +704,103 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     const third = await open();
     assert.strictEqual((await third.get(sids[0])).i, 0);
     await assert.rejects(third.get(sids[7]), { code: 'ALX_ERR_INTEGRITY' });
+  });
+
+  it('should read what another instance wrote a page at a time, not a record a read', async (t) => {
+    const inner = medium();
+    // The reads of records the hearing instance makes, each with how many it asked for.
+    const reads = [];
+    let isCounting = false;
+    const counted = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const getMany = (sids) => {
+          if (isCounting) reads.push(sids.length);
+          return db.records.getMany(sids);
+        };
+        return { ...db, records: { ...db.records, getMany } };
+      },
+    };
+    const path = `heard-${process.pid}-${++n}`;
+    const writer = await createDatabase({ engine: inner, path, logger: false, writers: 'many' });
+    t.after(() => writer.close().catch(() => {}));
+    const hearer = await createDatabase({ engine: counted, path, logger: false, writers: 'many' });
+    t.after(() => hearer.close().catch(() => {}));
+    isCounting = true;
+    const sids = [];
+    await writer.transact(async (tx) => {
+      for (let i = 0; i < 1000; i++) sids.push(await tx.insert({ i }));
+    });
+    await waitUntil(async () => (await hearer.has(sids[0])) && (await hearer.has(sids[999])), { timeout: 10_000 });
+    await waitUntil(() => reads.reduce((sum, count) => sum + count, 0) >= 1000, { timeout: 10_000 });
+    isCounting = false;
+    // A medium may tell of one record a message: the thousand are read in pages all the same.
+    assert.ok(reads.length <= 4, `${reads.length} reads for a transaction of 1000 records`);
+    assert.strictEqual((await hearer.get(sids[500])).i, 500);
+  });
+
+  it('should tell of a change stream that keeps ending once, ask for it again after a pause, and say when it follows again', async (t) => {
+    const inner = medium();
+    // The hearing instance's stream, in the test's hands: `end()` ends the one it has, `failing` ends the next ones
+    // as soon as they are asked for — a medium that is down.
+    const streams = { asked: 0, failing: 0, end: null };
+    const reads = { pages: 0 };
+    const faulty = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const subscribe = (listener) => {
+          streams.asked++;
+          streams.end = () => listener({ error: new Error('the stream ended') });
+          if (streams.failing > 0) {
+            streams.failing--;
+            queueMicrotask(streams.end);
+          }
+          return db.changes.subscribe(listener);
+        };
+        const sids = (range) => {
+          reads.pages++;
+          return db.records.sids(range);
+        };
+        return { ...db, changes: { ...db.changes, subscribe }, records: { ...db.records, sids } };
+      },
+    };
+    const path = `lost-${process.pid}-${++n}`;
+    const events = [];
+    const say = (record) => void events.push(record.event);
+    const logger = { debug() {}, info: say, warn: say, error: say };
+    const writer = await createDatabase({ engine: inner, path, logger: false, writers: 'many' });
+    t.after(() => writer.close().catch(() => {}));
+    const hearer = await createDatabase({ engine: faulty, path, logger, writers: 'many' });
+    t.after(() => hearer.close().catch(() => {}));
+    const errors = [];
+    hearer.on('error', (error) => errors.push(error.code));
+    const before = await writer.insert({ n: 1 });
+    await waitUntil(() => hearer.has(before));
+    // The stream ends, and the two asked for after it end at once: one loss, told once.
+    streams.asked = 0;
+    reads.pages = 0;
+    events.length = 0;
+    streams.failing = 2;
+    streams.end();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepStrictEqual(errors, ['ALX_ERR_FOLLOW_LOST']);
+    assert.strictEqual(streams.asked, 1, 'asked for again at once, then after a pause — not in a loop');
+    assert.ok(reads.pages <= 2, `every record read again ${reads.pages} times in 100 ms`);
+    // What lands while it is deaf is read once it follows again, and the recovery is said with how long it took.
+    const during = await writer.insert({ n: 2 });
+    await waitUntil(() => events.includes('follow.recovered'), { timeout: 5000 });
+    assert.strictEqual(streams.asked, 3);
+    assert.deepStrictEqual(errors, ['ALX_ERR_FOLLOW_LOST'], 'still told once');
+    assert.strictEqual(events.filter((event) => event === 'follow.lost').length, 1);
+    assert.strictEqual(await hearer.has(during), true);
+    const after = await writer.insert({ n: 3 });
+    await waitUntil(() => hearer.has(after));
+    // A stream that ends after that is another loss.
+    streams.end();
+    await waitUntil(() => events.filter((event) => event === 'follow.recovered').length === 2, { timeout: 5000 });
+    assert.deepStrictEqual(errors, ['ALX_ERR_FOLLOW_LOST', 'ALX_ERR_FOLLOW_LOST']);
   });
 
   it('should refuse what one writer alone may do', async (t) => {

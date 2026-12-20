@@ -545,7 +545,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   `readOnlyDb`/`leasedDb` let it through, `copyEngine` never copies it.
 - **Several writers (`writers: 'many'`) are slots over shared records.** `#initMany` holds a slot (src/slot.js), opens
   the engine per slot as the lock's `holder` (`open(path, { slot, holder })`: its own op log, written only while the MEDIUM knows that holder — its ALX_ERR_LEASE_LOST is `#lostLease` at once, `#groupFailed`) and hears the others through `db.changes` as a follower
-  does. A local write is landed WITH its log group, one transaction (src/log.js `land` → `#stageLanding`: the
+  does (the sids heard wait as a set, read a page a read from the next turn on — `#rereadWaiting`; a stream that ends is one loss until a reading finished over a stream still up: `#followLost` tells once, `#followLater` asks again after a pause, `#readAllAgain` queues one reading). A local write is landed WITH its log group, one transaction (src/log.js `land` → `#stageLanding`: the
   in-flight entries, each row at the `rev` its entry was made from — `keepRev`, never a later read's), awaited in the
   queue; ALX_ERR_WRITE_CONFLICT fails the group (`#fail`) and src/commit.js reads again and makes the write again from
   `prepare` — a transaction's `fn` runs again, so a caller of `transact` keeps what it counts inside `fn`

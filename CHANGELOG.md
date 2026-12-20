@@ -2558,6 +2558,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What another instance wrote is read again in pages, and a change stream that keeps ending is one loss.** A
+  follower, and every instance of several writers, read each change it heard with a read of its own, one after
+  another: MongoDB's change stream tells of one document a message, so a transaction of a thousand records was a
+  thousand reads on every instance that heard it. The records heard wait as a set now — each once — and are read
+  a page of 500 a read, from the next turn of the event loop on (the messages of one write set come in one turn);
+  past 50 000 waiting, every record is read again instead. And a stream that ENDED was subscribed again at once,
+  told (`ALX_ERR_FOLLOW_LOST`) and followed by a reading of every record, each time: over a medium that is down —
+  every stream it is asked for ends — that was 720 events, subscriptions and readings in 300 ms. A loss is told
+  once now: the stream is asked for again at once, then after a pause (0.25 s doubled at every try, jittered, 30 s
+  at most; a timer `close()` clears), one reading of every record is queued at a time, and `follow.recovered`
+  (`ms`) says when it follows again — a reading finished over a stream still up. Where no stream is to be had when
+  it is asked for, it is asked for again after the pause (it was never asked for again). `stats().follow` counts
+  `lost` and `recovered`. Budgets raised by measure: the main entry 100.85 (100.808 KB, 469 B of it), `/all` 245.95
+  (245.902 KB, 422 B).
 - **An instance of several writers no longer checks every record against the chain at its open.** Such an
   instance builds its catalog from the records at EVERY open (none saves one), and it verified each record against
   its chain block on the way: a block read and two hashes a record — a block a record there — through a cache of

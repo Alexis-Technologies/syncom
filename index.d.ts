@@ -2061,8 +2061,12 @@ export interface StorageStats {
   writers: { mode: 'one' } | { mode: 'many'; slot: string; origin: string };
   /** Opened with `readOnly: true`, or a writer whose lease was lost. */
   readOnly: boolean;
-  /** A follower's count of what it heard through the engine's change stream: records heard, re-reads that failed, catch-ups run (`null` on a writer). */
-  follow: { heard: number; failed: number; caughtUp: number } | null;
+  /**
+   * A follower's count of what it heard through the engine's change stream: records heard, re-reads that failed,
+   * catch-ups run (every record read again), how often the stream ended (`lost`) and how many losses were made good
+   * (`recovered`); `null` on a writer.
+   */
+  follow: { heard: number; failed: number; caughtUp: number; lost: number; recovered: number } | null;
   /** The plugins this storage was opened with, by name, in registration order. */
   plugins: string[];
   /** Writes waiting on, or running in, the mutation queue. */
