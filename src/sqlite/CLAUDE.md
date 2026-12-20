@@ -13,7 +13,11 @@ src/sqlite/sqlite.js      @alexify/syncom/sqlite — sqliteEngine({ file, databa
                           value) a unique key's reservation, changes (p, n) a slot's write set for the others to hear; one transaction per
                           write set and per log group, a statement per listing, every statement through the file's one lane; many writers
                           (`concurrent`): a slot's log, a set checked in its BEGIN IMMEDIATE, a group's `with`, `db.changes` polled by
-                          `PRAGMA data_version` — requires engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js, random.js only
+                          `PRAGMA data_version` — requires engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js, random.js, changes.js only
+src/sqlite/changes.js     noteSet(tx, path, writer, sids, count): a slot's write set noted as a row of `changes` in its transaction, the
+                          old rows trimmed; changesHub({ serial, statement, poll }): the rows read for every subscription of an engine
+                          where `PRAGMA data_version` moved or a set of this connection's kicked, on one timer that rests; the
+                          statements of the `changes` table, isMissingRow — requires errors.js only
 ```
 
 ## Rules

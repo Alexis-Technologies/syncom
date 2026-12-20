@@ -25,8 +25,8 @@
 // a log group carries the rest of its landing (`append(…, { with })`) in its
 // transaction, and a slot's set is noted in `changes`, which the other
 // handles read where `PRAGMA data_version` moved (`db.changes`). Requires
-// engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js and random.js only — node:sqlite is required
-// inside the factory, when no driver is given.
+// engine.js, local-id.js, blobs/chunked.js, errors.js, concurrent.js, random.js and changes.js only — node:sqlite
+// is required inside the factory, when no driver is given.
 //
 //   table    primary key        holds
 //   kv       (p, ns, key)       value — the small named texts (node.json, schema.json, the keys, the lock…)
@@ -51,6 +51,7 @@ const { chunkedBlobs } = require('../blobs/chunked.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { isSlot, slotKeys, writeConflict } = require('../concurrent.js');
 const { randomText } = require('../random.js');
+const { isMissingRow, noteSet, changesHub } = require('./changes.js');
 
 const MEMORY = ':memory:';
 const TABLES = [
@@ -72,15 +73,6 @@ const BLOB_PART = 1024 * 1024;
 // in ms, while there is news: the most a write of another process waits to be heard among writes. A set of this
 // connection's is read at once.
 const POLL = 50;
-// How many polls apart an idle reader comes to ask (twice as far after every poll that found nothing): the most a
-// write of another process waits to be heard after a quiet spell, ten polls — half a second.
-const IDLE_POLLS = 10;
-// A change row is kept a minute — a reader that did not read for as long reads every record again (the row it
-// needed trimmed: ALX_ERR_FOLLOW_LOST) — and trimmed by a handle at its first note and every 256th after.
-const CHANGES_KEEP = 60 * 1000;
-const TRIM_EVERY = 256;
-// The change rows a reader reads in one statement.
-const CHANGES_PAGE = 500;
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS kv (p TEXT NOT NULL, ns TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (p, ns, key)) WITHOUT ROWID',
   // A table with rowids: the rowid is the record's `_id` — AUTOINCREMENT, so a record removed and made again, or the
@@ -152,14 +144,6 @@ const SQL = {
   uniqueRemove: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ?',
   uniqueRemoveHeld: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ? AND sid = ?',
   uniqueDrop: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ?',
-  // A slot's set noted: one up from the path's last row (the set holds the file's write lock: no other is counting).
-  changeAdd:
-    'INSERT INTO changes (p, n, w, sids, at) SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM changes WHERE p = ?',
-  changeHead: 'SELECT COALESCE(MAX(n), 0) AS n FROM changes WHERE p = ?',
-  changesAfter: 'SELECT n, w, sids FROM changes WHERE p = ? AND n > ? ORDER BY n LIMIT ?',
-  // The rows older than the window, the path's last kept: the next row is counted from it, never from 1 again.
-  changeTrim: 'DELETE FROM changes WHERE p = ? AND at < ? AND n < (SELECT MAX(n) FROM changes WHERE p = ?)',
-  dataVersion: 'PRAGMA data_version',
 };
 const BEGIN = 'BEGIN IMMEDIATE';
 const COMMIT = 'COMMIT';
@@ -179,9 +163,6 @@ const parsed = (sid, text) => {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unreadable(sid);
   return value;
 };
-
-// A driver's row for "none": `undefined` (node:sqlite, better-sqlite3) or `null`.
-const isMissingRow = (row) => row === undefined || row === null;
 
 // A record's row read back: its text parsed, the rowid beside it as its `_id` and its count of writes as its `rev`
 // (numbers, whatever the driver answered an integer as) — the medium's, over anything the text says.
@@ -216,14 +197,6 @@ const WAITS = 'waits';
 const isMediums = (ns) => ns === LOCKS || ns === WAITS;
 const isHolder = (value) =>
   typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.id === 'string';
-
-// A reader of the changes whose next row was trimmed before it read it: what landed there is not known.
-const changesLost = (path) =>
-  new SyncomError(`The changes of ${path} were trimmed past this reader`, {
-    code: 'ALX_ERR_FOLLOW_LOST',
-    path,
-    reason: 'trimmed',
-  });
 
 // A removal of a set: a sid, or `[sid, rev]` — the record removed only at the rev it was judged at.
 const sidOfRemoval = (removal) => (typeof removal === 'string' ? removal : removal[0]);
@@ -266,67 +239,6 @@ const changedSids = (batch) => {
   return sids;
 };
 
-// The sids a change row names, added to `sids`: false where the row reads as no list.
-const addNamed = (sids, text) => {
-  let named = null;
-  try {
-    named = JSON.parse(text);
-  } catch {
-    return false;
-  }
-  if (!Array.isArray(named)) return false;
-  for (let i = 0; i < named.length; i++) {
-    if (typeof named[i] === 'string') sids.add(named[i]);
-  }
-  return true;
-};
-
-// A listener of the changes told: its failure is its own.
-const tell = (subscription, message) => {
-  try {
-    subscription.listener(message);
-  } catch {
-    // Nothing of the engine's waits on it.
-  }
-};
-
-// The change rows past a subscription's cursor, in order, its cursor moved over them: the sids the others' sets
-// name, or null where a row is missing (a trim the reader fell behind) or does not read.
-const readPast = async (statement, subscription) => {
-  const sids = new Set();
-  for (;;) {
-    const rows = await (await statement(SQL.changesAfter)).all(subscription.path, subscription.cursor, CHANGES_PAGE);
-    for (let i = 0; i < rows.length; i++) {
-      const position = Number(rows[i].n);
-      if (position !== subscription.cursor + 1) return null;
-      subscription.cursor = position;
-      if (rows[i].w !== subscription.writer && !addNamed(sids, rows[i].sids)) return null;
-    }
-    if (rows.length < CHANGES_PAGE) return sids;
-  }
-};
-
-// What one poll read: every subscription whose cursor is set, with the sids past it (null: it fell behind).
-const readEvery = async (statement, listening) => {
-  const out = [];
-  for (const subscription of listening) {
-    if (subscription.cursor !== null) out.push([subscription, await readPast(statement, subscription)]);
-  }
-  return out;
-};
-
-// What one poll read, told to the subscriptions still listening: a reader behind a trim ended (`end`), the sids
-// another writer's sets named in one message.
-const tellEvery = (found, listening, end) => {
-  for (let i = 0; i < found.length; i++) {
-    const subscription = found[i][0];
-    const sids = found[i][1];
-    if (!listening.has(subscription)) continue;
-    if (sids === null) end(subscription, changesLost(subscription.path));
-    else if (sids.size > 0) tell(subscription, { p: subscription.path, records: [...sids] });
-  }
-};
-
 // Every engine over one file in this process runs its statements on ONE lane: node:sqlite answers at once, so a
 // BEGIN IMMEDIATE of one connection behind another's open transaction would sleep out its busy_timeout on the very
 // thread the other needs to commit. A file's lane lasts the process (an entry per file name opened); `:memory:` and
@@ -337,149 +249,6 @@ const laneOf = (file, isGiven) => {
   let lane = LANES.get(file);
   if (lane === undefined) LANES.set(file, (lane = { tail: Promise.resolve() }));
   return lane;
-};
-
-// Where a subscription's cursor begins: the path's last row of `changes`.
-const cursorOf = async (statement, subscription) => {
-  const row = await (await statement(SQL.changeHead)).get(subscription.path);
-  subscription.cursor = isMissingRow(row) ? 0 : Number(row.n);
-};
-
-// Whether a handle other than `writer`'s listens: the only ones a set of `writer`'s is news to.
-const isHeardBeside = (listening, writer) => {
-  for (const subscription of listening) {
-    if (subscription.writer !== writer) return true;
-  }
-  return false;
-};
-
-// A timer that rests: `run` every `poll` ms while there is news, twice as far apart after every turn that found
-// none, up to `IDLE_POLLS` polls; unref'd, armed by its owner.
-const restingTimer = (poll, run) => {
-  let timer = null;
-  let apart = poll;
-  const disarm = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-  };
-  return {
-    disarm,
-    // Stopped, and as quick as at first when it is armed again.
-    reset() {
-      disarm();
-      apart = poll;
-    },
-    arm() {
-      disarm();
-      timer = setTimeout(run, apart);
-      timer.unref?.();
-    },
-    paced(isNews) {
-      apart = isNews ? poll : Math.min(apart * 2, poll * IDLE_POLLS);
-    },
-  };
-};
-
-// The changes another handle landed, heard by polling: where `PRAGMA data_version` moved (another connection
-// committed) or a set of this connection's noted one (`kick`), a subscription reads the rows of `changes` past its
-// cursor — one step of the lane — and hears the sids of every row another writer's token wrote, in one message,
-// `{ p, records }`. A row missing past the cursor is a trim the reader fell behind (`{ error }`,
-// ALX_ERR_FOLLOW_LOST), and so is a poll that fails: the subscription is over. One timer an engine, unref'd, while
-// anything listens — and one that RESTS: `poll` ms apart while there is news, twice as far after every poll that
-// found none, up to `IDLE_POLLS` polls (an engine nobody wrote beside asked the file twenty times a second for
-// good), back to `poll` at the first news.
-const changesHub = ({ serial, statement, poll }) => {
-  const listening = new Set();
-  let version = null;
-  let isMoved = false;
-  let isPolling = false;
-  let isAgain = false;
-  const pace = restingTimer(poll, () => tick());
-
-  const stopIfIdle = () => {
-    if (listening.size > 0) return;
-    pace.reset();
-    version = null;
-  };
-  // A subscription over: its listener hears `{ error }` once, and nothing after.
-  const end = (subscription, error) => {
-    if (!listening.delete(subscription)) return;
-    stopIfIdle();
-    tell(subscription, { p: subscription.path, error });
-  };
-  // One poll: read on the lane, told after it. Answers whether there was news.
-  const pollOnce = async () => {
-    let isNews = false;
-    const found = await serial(async () => {
-      const out = [];
-      if (listening.size === 0) return out;
-      const row = await (await statement(SQL.dataVersion)).get();
-      const now = isMissingRow(row) ? null : Number(row.data_version);
-      isNews = isMoved || now === null || now !== version;
-      isMoved = false;
-      version = now;
-      return isNews ? readEvery(statement, listening) : out;
-    });
-    tellEvery(found, listening, end);
-    return isNews;
-  };
-  // A poll that failed ends every subscription (the readers subscribe again and read whole); one asked for while a
-  // poll ran runs after it; the next is as far away as the news says.
-  const settled = (error, isNews) => {
-    isPolling = false;
-    if (error !== null) {
-      version = null;
-      const ended = [...listening];
-      for (let i = 0; i < ended.length; i++) end(ended[i], error);
-    }
-    pace.paced(isNews);
-    const isAsked = isAgain;
-    isAgain = false;
-    if (isAsked) tick();
-    else if (listening.size > 0) pace.arm();
-  };
-  const failed = (error) => settled(error, false);
-  const polled = (isNews) => settled(null, isNews);
-  const tick = () => {
-    if (listening.size === 0) return;
-    // A poll asked for while one runs: run once more after it.
-    isAgain = isPolling;
-    if (isPolling) return;
-    isPolling = true;
-    pace.disarm();
-    pollOnce().then(polled, failed);
-  };
-
-  return {
-    // A subscription of `writer`'s handle over `path`, its cursor the path's last row — taken on the lane at once,
-    // ahead of anything the subscriber reads after it.
-    follow(path, writer, listener) {
-      const subscription = { path, writer, listener, cursor: null };
-      listening.add(subscription);
-      serial(() => cursorOf(statement, subscription)).catch((error) => end(subscription, error));
-      // A new listener is asked for soon, however far apart the polls had grown.
-      pace.paced(true);
-      if (!isPolling) pace.arm();
-      return subscription;
-    },
-    stop(subscription) {
-      listening.delete(subscription);
-      stopIfIdle();
-    },
-    // A set of `writer`'s handle noted a change: data_version does not move for this connection's own, so the poll
-    // is asked for now — where another handle of the engine listens. A handle's own rows are passed over by its
-    // own subscription: a writer alone on its connection once read its own row back at every write.
-    kick(writer) {
-      if (!isHeardBeside(listening, writer)) return;
-      isMoved = true;
-      pace.paced(true);
-      queueMicrotask(tick);
-    },
-    close() {
-      listening.clear();
-      stopIfIdle();
-    },
-  };
 };
 
 // The statements a new connection runs first: the engine's pragmas, or — a connection given — `durable` alone.
@@ -1016,9 +785,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       if (writer === null) return false;
       const sids = changedSids(batch);
       if (sids.length === 0) return false;
-      const at = Date.now();
-      if (noted++ % TRIM_EVERY === 0) await tx.run(SQL.changeTrim, [path, at - CHANGES_KEEP, path]);
-      await tx.run(SQL.changeAdd, [path, writer, JSON.stringify(sids), at, path]);
+      await noteSet(tx, path, writer, sids, noted++);
       return true;
     };
 
