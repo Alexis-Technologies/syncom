@@ -214,6 +214,31 @@ const webLocks = () => {
 
 const unsupported = (message, details) => new DataError(message, { code: 'ALX_ERR_LOCK_UNSUPPORTED', details });
 
+// Whether the lease over `keys` of `store` is a live holder's now: read, never taken — what an opener that must not
+// take the lock asks (several writers of one writer's lock, one writer of the slots).
+const peekKey = async ({ store, keys, staleAfter = DEFAULT_STALE }) => {
+  const info = processInfo();
+  const me = { pid: globalThis.process?.pid ?? null, host: info.host, started: info.started };
+  const seen = await readState(store, keys);
+  return seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me);
+};
+
+/** The names Web Locks holds now (`locks.query()`); none where the platform does not say. */
+const webHeld = async (locks) => {
+  const names = [];
+  if (typeof locks.query !== 'function') return names;
+  const { held = [] } = await locks.query();
+  for (let i = 0; i < held.length; i++) names.push(held[i].name);
+  return names;
+};
+
+/** Whether the database at `path` is held by one writer now: its lock read (Web Locks asked), never taken. */
+const peekLock = async ({ store, path, staleAfter = DEFAULT_STALE }) => {
+  const locks = webLocks();
+  if (locks === null) return peekKey({ store, keys: ROOT_KEYS, staleAfter });
+  return (await webHeld(locks)).indexOf(`syncom:${path}`) !== -1;
+};
+
 // The lease over the `keys` of `store` — the database's lock, or a named one: polled while another holds it under
 // 'wait', its holder's lease once this opener made it. `errors` says what the lock is: `held()`, `still(timeout)`,
 // `lost(path, reason, cause)`.
@@ -499,6 +524,9 @@ module.exports = {
   webLock,
   webLocks,
   unsupported,
+  peekKey,
+  webHeld,
+  peekLock,
   acquireKey,
   acquireLock,
 };

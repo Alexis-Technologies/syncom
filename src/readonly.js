@@ -121,6 +121,7 @@ const gatedDb = (db, refuse, check) => {
   if (db.fsi !== undefined) wrapped.fsi = db.fsi;
   // A named lock the engine holds itself (MongoDB's): the medium's, as the `locks` namespace is.
   if (typeof db.mutex === 'function') wrapped.mutex = (name, options) => db.mutex(name, options);
+  if (typeof db.held === 'function') wrapped.held = (prefix) => db.held(prefix);
   if (db.catalog !== undefined) {
     const save = isReadOnly ? NOTHING : write(db.catalog, 'save', 'catalog.save');
     wrapped.catalog = { load: () => db.catalog.load(), save };

@@ -106,7 +106,8 @@ const requireBrowserAll = () => {
 };
 
 // A Web Locks API on the mock navigator: exclusive, by name, with the
-// `ifAvailable` answer of `null` — what src/lock.js reads of the real one.
+// `ifAvailable` answer of `null` and `query()`'s snapshot of what is held —
+// what src/lock.js reads of the real one.
 const installMockLocks = () => {
   const held = new Map();
   const request = async (name, options, callback) => {
@@ -135,7 +136,12 @@ const installMockLocks = () => {
     }
   };
   const previous = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
-  globalThis.navigator.locks = { request, held: () => [...held.keys()] };
+  const query = async () => {
+    const snapshot = { held: [], pending: [] };
+    for (const name of held.keys()) snapshot.held.push({ name, mode: 'exclusive' });
+    return snapshot;
+  };
+  globalThis.navigator.locks = { request, query, held: () => [...held.keys()] };
   // What tells src/lock.js it is in a browser (Node has navigator.locks too).
   const hadSelf = Object.hasOwn(globalThis, 'self');
   if (!hadSelf) {

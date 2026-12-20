@@ -17,7 +17,20 @@
 
 const { SyncomError } = require('./errors.js');
 const { kvNamespace } = require('./engine.js');
-const { LOCKS_NAMESPACE, DEFAULT_STALE, parseLock, webLocks, webLock, unsupported, acquireKey } = require('./lock.js');
+const {
+  LOCKS_NAMESPACE,
+  DEFAULT_STALE,
+  parseLock,
+  webLocks,
+  webLock,
+  unsupported,
+  peekKey,
+  webHeld,
+  acquireKey,
+} = require('./lock.js');
+
+// The Web Locks name of a named lock: `syncom:lock:` and `[path, name]` as JSON.
+const WEB_PREFIX = 'syncom:lock:';
 
 const LOCK_NAME = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 
@@ -69,6 +82,50 @@ const kvGrant = (name, token, lease) => ({
   release: () => lease.release(),
 });
 
+// The named locks of `path` Web Locks holds whose name begins with `prefix`.
+const webNames = async (locks, path, prefix) => {
+  const names = [];
+  const held = await webHeld(locks);
+  for (let i = 0; i < held.length; i++) {
+    if (!held[i].startsWith(WEB_PREFIX)) continue;
+    let pair = null;
+    try {
+      pair = JSON.parse(held[i].slice(WEB_PREFIX.length));
+    } catch {
+      continue;
+    }
+    if (Array.isArray(pair) && pair[0] === path && typeof pair[1] === 'string' && pair[1].startsWith(prefix)) {
+      names.push(pair[1]);
+    }
+  }
+  return names;
+};
+
+/**
+ * The named locks of the database at `path` a live holder holds now whose name begins with `prefix` — read, none
+ * taken: Web Locks asked in a browser, the engine's own word where it holds named locks itself (`db.held`), else the
+ * `locks` kv namespace, each lock judged as an opener would judge it. An engine that holds named locks and cannot
+ * say which is refused (ALX_ERR_LOCK_UNSUPPORTED): none read is not none held.
+ */
+const heldNames = async ({ db, path, prefix, staleAfter = DEFAULT_STALE }) => {
+  const locks = webLocks();
+  if (locks !== null) return webNames(locks, path, prefix);
+  if (typeof db.held === 'function') return (await db.held(prefix)).names;
+  if (typeof db.mutex === 'function') {
+    throw unsupported(`Database at ${path}: its engine holds named locks and cannot say which are held`, { path });
+  }
+  const store = kvNamespace(db.kv, LOCKS_NAMESPACE);
+  const keys = await store.list();
+  const names = [];
+  for (let i = 0; i < keys.length; i++) {
+    const name = keys[i];
+    // A derived key (`<name>~…`) is a lock's own; a name holds no `~`.
+    if (name.indexOf('~') !== -1 || !name.startsWith(prefix)) continue;
+    if (await peekKey({ store, keys: namedKeys(name), staleAfter })) names.push(name);
+  }
+  return names;
+};
+
 const letGo = async (lease) => {
   try {
     await lease.release();
@@ -100,7 +157,7 @@ const acquireNamed = async ({
   const keys = namedKeys(name);
   const locks = webLocks();
   if (locks !== null) {
-    const id = `syncom:lock:${JSON.stringify([path, name])}`;
+    const id = `${WEB_PREFIX}${JSON.stringify([path, name])}`;
     const lock = await webLock(locks, id, mode, timeout, signal, () => errors.still(timeout));
     if (lock === null) throw errors.held();
     try {
@@ -159,4 +216,4 @@ const acquireNamed = async ({
   }
 };
 
-module.exports = { isLockName, namedErrors, acquireNamed };
+module.exports = { isLockName, namedErrors, heldNames, acquireNamed };

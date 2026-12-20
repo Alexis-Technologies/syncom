@@ -94,7 +94,8 @@ const INSTANCE = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 // `writers`: `'one'` (the database held by one instance — the lock, or the engine's lease) or `'many'` (each
 // instance through a slot of its own), or the object form: `{ mode, instance, slots, retries }`.
 const normalizeWriters = (writers) => {
-  if (writers === undefined || writers === 'one') return { mode: 'one' };
+  // `isGiven`: one writer asked for by name — what makes a database several instances wrote one writer's again.
+  if (writers === undefined || writers === 'one') return { mode: 'one', isGiven: writers === 'one' };
   if (writers === 'many') return { mode: 'many', instance: null, slots: DEFAULT_SLOTS, retries: DEFAULT_RETRIES };
   if (!isPlainObject(writers)) {
     throw new ArgumentError("createDatabase({ writers }): writers must be 'one', 'many' or an object");
@@ -103,7 +104,7 @@ const normalizeWriters = (writers) => {
     if (!WRITER_KEYS.has(key)) throw new ArgumentError(`createDatabase({ writers }): unknown key '${key}'`);
   }
   const { mode = 'many', instance = null, slots = DEFAULT_SLOTS, retries = DEFAULT_RETRIES } = writers;
-  if (mode === 'one') return { mode: 'one' };
+  if (mode === 'one') return { mode: 'one', isGiven: true };
   if (mode !== 'many') throw new ArgumentError("createDatabase({ writers }): writers.mode must be 'one' or 'many'");
   if (instance !== null && (typeof instance !== 'string' || !INSTANCE.test(instance))) {
     throw new ArgumentError('createDatabase({ writers }): writers.instance is a name of letters, digits, _ @ - .');

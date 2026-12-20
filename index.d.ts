@@ -372,6 +372,11 @@ export interface EngineDb {
    */
   mutex?(name: string, options?: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineMutex>;
   /**
+   * What is leased of the database now, read and never taken (an engine that holds leases itself): whether the
+   * database's lease is a live holder's, and the live named locks whose name begins with `prefix`.
+   */
+  held?(prefix?: string): Promise<{ lock: boolean; names: string[] }>;
+  /**
    * The catalog's rows kept by a native engine — as they are (memory, IndexedDB) or a row at a time (SQLite: `changed`
    * the sids put since the last save, `null` a row removed; `whole` when the store holds none of this catalog's rows and
    * `all()` is every row); the core saves to `kv` otherwise.
@@ -2232,7 +2237,10 @@ export interface StorageOptions<S extends Schema = Schema> {
    * write lands at once (`defer: 0`), and the others' writes are heard through the engine's change stream. Needs an
    * engine with `capabilities.concurrent` (MongoDB with `transactions` and `changes`, SQLite, IndexedDB with a
    * channel); the versions plugin, `drop()`
-   * and a follower are refused (`ALX_ERR_MANY_WRITERS`, `TypeError`).
+   * and a follower are refused (`ALX_ERR_MANY_WRITERS`, `TypeError`). One writer and several never write one database
+   * at once: the first `'many'` open marks the database, an open without `writers: 'many'` is refused from then on
+   * (`ALX_ERR_MANY_WRITERS`, `details.feature: 'one'`), and `'one'` given by name makes it one writer's again once no
+   * slot is held (`ALX_ERR_LOCKED` while one is).
    */
   writers?: 'one' | 'many' | { mode?: 'one' | 'many'; instance?: string; slots?: number; retries?: number };
   /** The listener cap of the storage and its sync manager (default 100); exceeding it throws. */

@@ -113,7 +113,7 @@ sweeps):
 
 | Namespace | Keys |
 | --- | --- |
-| `''` | `node.json`, `name.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json` (and its holder's `lock.<id>.beat`), `revoked.json`, `moved.json`, `copy.json` |
+| `''` | `node.json`, `name.json`, `writers.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json` (and its holder's `lock.<id>.beat`), `revoked.json`, `moved.json`, `copy.json` |
 | `keys` | `public.pem`, `private.pem` (RSA, the encryption plugin), `sign-public.pem`, `sign-private.pem` (Ed25519, the signing plugin) |
 | `blockchain` | `<hash>.json` per block, `.blockchain.json` the tail |
 | `index` | `catalog.json` |
@@ -137,6 +137,7 @@ What the root namespace's keys hold:
 | `tags.json` | `{ format: 1, tags: [{ name, eventId, seq, ts, vector, createdAt }] }`, oldest first; `tags.corrupt.json` once it could not be read (see [Tags](./versions#tags)) |
 | `branch.json` | `{ format: 1, parent, forkedAt, createdAt }`, in a branch only (see [Branches](./versions#branches)) |
 | `name.json` | `{ name }`: what the database is called, written by its first writer (see the [`name` option](./api#createdatabase-options)) |
+| `writers.json` | `{ mode: 'many' }`: the database is several instances' (`writers: 'many'`), written before its first slot is taken and kept. An open without `writers: 'many'` is refused while it is there (`ALX_ERR_MANY_WRITERS`); `writers: 'one'` given by name takes it off once no slot is held |
 | `lock.json` | `{ id, pid, threadId, host, started, since, ttl }` while an instance holds the database through the lock key outside a browser, never written again; its holder beats under `lock.<id>.beat` (`{ at }`) (see [One instance per database](#one-instance-per-database)) |
 | `revoked.json` | `{ v: 1, nodes: { [node]: scopes } }`: the scopes a host took back, per peer |
 | `moved.json` | `{ to: { path, engine }, at }`: where `rotateAtRest()` copied the database; the directory opens nowhere until `dropDatabase()` (`ALX_ERR_MOVED`) |
@@ -379,6 +380,12 @@ instances write one database at once (`createDatabase({ writers: 'many' })`), ea
   transaction's own write lock) and lands nothing where it is not: `ALX_ERR_LEASE_LOST` with `slot`. A holder that
   was away past its lease — a process stopped, an event loop blocked — would otherwise write on under the origin
   the next holder has, one op over the other in the slot's log.
+- **`db.held(prefix)`**, where the engine holds leases itself (`lock`, `mutex`): `{ lock, names }` — whether the
+  database's lease is a live holder's now, and the live named locks whose name begins with `prefix` — read on the
+  server's clock, nothing taken. The core asks it where it must not take a lease to look: several writers of one
+  writer's lease before they mark the database and take a slot, one writer of the slots before it takes its lease
+  (which would fence every slot). Without it the core reads the lock keys of the kv; an engine that has `mutex` and
+  no `held` cannot be made one writer's again (`ALX_ERR_LOCK_UNSUPPORTED`).
 - **A record counts its writes.** A stored record answers `rev` beside `_id`: a positive integer, 1 at its insert,
   one up at every write; a record removed and made again counts from 1. It is never in the record's text.
 - **A row is based on a rev.** A record row of a write set MAY carry `rev`, the rev it was prepared against — `0`

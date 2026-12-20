@@ -12,7 +12,7 @@
 
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createDatabase } = require('../../src/all/all.js');
+const { createDatabase, dropDatabase } = require('../../src/all/all.js');
 const { versions } = require('../../src/versions/versions.js');
 const { cleanup } = require('../../src/cleanup/cleanup.js');
 const { createPipeline } = require('../../src/pipeline/pipeline.js');
@@ -160,6 +160,42 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     const pooled = await open({ writers: { slots: 1 } });
     await assert.rejects(open({ writers: { slots: 1 } }), { code: 'ALX_ERR_LOCKED' });
     await pooled.close();
+  });
+
+  it('should keep one writer and several apart over one database: a mark, and each reading the other', async (t) => {
+    const { engine, path, open } = cluster(t);
+    const many = await open();
+    await many.set('r', { by: 'many' });
+    // A default open — a script, a tool — over a database several instances write: refused before it takes anything.
+    const plain = { engine, path, logger: false };
+    await assert.rejects(createDatabase(plain), (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_MANY_WRITERS');
+      assert.deepStrictEqual(error.details, { feature: 'one', path });
+      return true;
+    });
+    // One writer by name, while a slot is held: refused too, and the instance writes on.
+    await assert.rejects(createDatabase({ ...plain, writers: 'one' }), { code: 'ALX_ERR_LOCKED' });
+    await assert.rejects(dropDatabase(path, { engine }), { code: 'ALX_ERR_LOCKED' });
+    await many.set('r', { by: 'many', n: 2 });
+    await many.close();
+    // Closed, the mark stays: a default open is refused still, one writer by name makes it one writer's again.
+    await assert.rejects(createDatabase(plain), { code: 'ALX_ERR_MANY_WRITERS' });
+    const one = await createDatabase({ ...plain, writers: 'one' });
+    t.after(() => one.close().catch(() => {}));
+    assert.deepStrictEqual(await one.get('r'), { by: 'many', n: 2 });
+    // And several are refused while one writer holds it: nothing marked, nothing taken.
+    await assert.rejects(open(), { code: 'ALX_ERR_LOCKED' });
+    await one.set('r', { by: 'one' });
+    await one.close();
+    const again = await createDatabase(plain);
+    t.after(() => again.close().catch(() => {}));
+    assert.deepStrictEqual(await again.get('r'), { by: 'one' });
+    await again.close();
+    // Several once more, then dropped while none is open.
+    await (await open()).close();
+    await dropDatabase(path, { engine });
+    const fresh = await open();
+    assert.strictEqual(await fresh.get('r'), null);
   });
 
   it("should refuse a write of a slot's former holder where it lands: the log keeps the next holder's ops", async (t) => {

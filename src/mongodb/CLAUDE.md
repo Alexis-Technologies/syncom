@@ -110,7 +110,10 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   per collection), let lapse at a release — and answers `{ token: gen, expiresAt, subscribe, release }`
   (src/named-lock.js hands `token` out as the fencing token), and `holder` — who holds the name, for a handle opened
   as it. Nothing is fenced by it but such a handle (a slot's, the rule above): it guards the application's work, not
-  this handle's documents. `ALX_ERR_LOCKED { path, lock }` while held, `onLost` hears `ALX_ERR_LOCK_LOST` once;
+  this handle's documents. `db.held(prefix)` reads what is leased now on the server's clock (`$$NOW`) and takes
+  nothing — `{ lock, names }`: whether the database's lease is live, the live mutexes whose name begins with
+  `prefix` — for an opener that must not take a lease to look (several writers of one writer's; one writer of the
+  slots: taking the lease is what would fence them). `ALX_ERR_LOCKED { path, lock }` while held, `onLost` hears `ALX_ERR_LOCK_LOST` once;
   `remove(path)` deletes the path's mutexes. A wait never sleeps past its deadline.
 - **The shared log numbers in the head, tells a hole, and is not the engine's log.** `mongoSharedLog` keeps a
   topic's entries apart from the engine's `log` collection (a follower never reads the writer's op log — it hosts

@@ -14,8 +14,34 @@
 // lease would otherwise write on under the origin the next holder has, one op over the other in the slot's log.
 // Requires named-lock.js and errors.js only.
 
-const { acquireNamed } = require('./named-lock.js');
+const { acquireNamed, heldNames } = require('./named-lock.js');
 const { SyncomError } = require('./errors.js');
+
+// The named lock a slot is held by: `@slot.<name>`.
+const SLOT_LOCKS = '@slot.';
+// The key of the database's root namespace that marks it as several instances' (`{ mode: 'many' }`): written before
+// the first slot is taken and kept — one writer over such a database would write beside them, so a default open is
+// refused while it is there, and `writers: 'one'` given by name takes it off once no slot is held.
+const WRITERS_FILE = 'writers.json';
+
+/** Whether the database is marked as several instances' (`writers.json` of its root namespace). */
+const isMarkedMany = async (db) => {
+  const text = await db.kv.get('', WRITERS_FILE);
+  if (text === null) return false;
+  try {
+    return JSON.parse(text)?.mode === 'many';
+  } catch {
+    return false;
+  }
+};
+
+/** The slots of the database at `path` a live instance holds now, by name — read, none taken (`heldNames`). */
+const heldSlots = async ({ db, path, staleAfter }) => {
+  const names = await heldNames({ db, path, prefix: SLOT_LOCKS, staleAfter });
+  const slots = [];
+  for (let i = 0; i < names.length; i++) slots.push(names[i].slice(SLOT_LOCKS.length));
+  return slots;
+};
 
 // The kv namespaces that are a node's: its identity and name (the root), its keys, the proofs of its log, its
 // shared log's cursor, its local documents, the peers it knows.
@@ -102,7 +128,7 @@ const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll =
         const lock = await acquireNamed({
           db,
           path,
-          name: `@slot.${names[i]}`,
+          name: `${SLOT_LOCKS}${names[i]}`,
           mode: 'fail',
           staleAfter,
           poll,
@@ -121,4 +147,4 @@ const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll =
   }
 };
 
-module.exports = { NODE_NAMESPACES, nodeNamespace, slotView, acquireSlot };
+module.exports = { WRITERS_FILE, isMarkedMany, heldSlots, NODE_NAMESPACES, nodeNamespace, slotView, acquireSlot };

@@ -1358,6 +1358,21 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       };
     };
 
+    // What is leased of the path now, on the server's clock — read, nothing taken: whether the database's lease is
+    // live, and the live named locks whose name begins with `prefix`. What an opener that must not take a lease
+    // asks: several writers of one writer's, one writer of the slots.
+    const held = async (prefix = '') => {
+      await ensure();
+      const live = { p: path, $expr: { $gt: ['$expires', '$$NOW'] } };
+      const lease = await locks.findOne(live, { projection: { _id: 1 } });
+      const docs = await many(mutexes, live, { projection: { _id: 0, name: 1 } });
+      const names = [];
+      for (let i = 0; i < docs.length; i++) {
+        if (docs[i].name.startsWith(prefix)) names.push(docs[i].name);
+      }
+      return { lock: lease !== null, names };
+    };
+
     // The catalog's rows, a document of the `catalog` collection per record (`row`, its JSON): a save writes
     // the rows that changed — never the catalog as one document, which 16 MiB would end.
     const catalog = {
@@ -1418,6 +1433,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       write,
       lock,
       mutex,
+      held,
       close: async () => {},
     };
     if (changes) engineDb.changes = { subscribe };

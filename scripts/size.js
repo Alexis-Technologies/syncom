@@ -296,7 +296,10 @@ const ENTRIES = [
   // 97.5 with a slot's holder handed to its handle (`holder` of a named lock's grant, `open(path, { slot, holder })`)
   // and a medium's ALX_ERR_LEASE_LOST read-only at once (review №11, L-1; 2026-12-20) (97.490 KB measured, 94 B of
   // it). 97.5, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 97.5 },
+  // 98.5 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
+  // a lock read and never taken; review №11, M-1; 2026-12-20) (98.471 KB measured, 1004 B of it). 98.5, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 98.5 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -403,7 +406,10 @@ const ENTRIES = [
     // 15.85 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
     // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (15.846 KB measured, 85 B of it).
     // 15.85, raised by measure.
-    budget: 15.85,
+    // 16.05 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
+    // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (16.002 KB measured, 160 B of it).
+    // 16.05, raised by measure.
+    budget: 16.05,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -437,7 +443,10 @@ const ENTRIES = [
   // 7.05 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
   // set, the engines' `uniques` stores, the backfill; 2026-12-19) (7.039 KB measured, 50 B of it). 7.05, raised by
   // measure.
-  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.05 },
+  // 7.1 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
+  // a lock read and never taken; review №11, M-1; 2026-12-20) (7.063 KB measured, 15 B of it). 7.1, raised by
+  // measure.
+  { label: 'blobs — browser (@alexify/syncom/blobs)', entry: 'src/blobs/blobs.js', platform: 'browser', budget: 7.1 },
   // The blobs store over S3, through an AWS SDK v3 client handed in: the keys, the five commands, a body read within
   // a bound, the store's failure — with errors.js for its code (3.246 KB measured, 2026-12-12). No signer and no
   // HTTP of its own: the client's.
@@ -942,7 +951,10 @@ const ENTRIES = [
   // counts, /mql's; 2026-12-19) (242.082 KB measured, 106 B of it). 242.1, raised by measure.
   // 242.2 with a slot's holder handed to its handle (review №11, L-1; 2026-12-20) (242.177 KB measured, 97 B of it).
   // 242.2, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 242.2 },
+  // 243.15 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
+  // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (243.132 KB measured, 978 B of it).
+  // 243.15, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.15 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1122,7 +1134,10 @@ const ENTRIES = [
     // 16.5 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
     // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (16.474 KB measured, 58 B of it).
     // 16.5, raised by measure.
-    budget: 16.5,
+    // 16.7 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
+    // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (16.666 KB measured, 197 B of it).
+    // 16.7, raised by measure.
+    budget: 16.7,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1554,7 +1569,9 @@ const ENTRIES = [
   // logged at debug (2026-12-19) (6.512 KB measured, 17 B of it). 6.55, raised by measure.
   // 6.6 with a grant naming its holder (`holder`, what a slot's handle is opened with; review №11, L-1; 2026-12-20)
   // (6.559 KB measured, 48 B of it). 6.6, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 6.6 },
+  // 7 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`, a
+  // lock read and never taken; review №11, M-1; 2026-12-20) (7.000 KB measured, 452 B of it). 7, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.
@@ -1619,7 +1636,10 @@ const ENTRIES = [
   // 13.45 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
   // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (13.402 KB measured, 47 B of it).
   // 13.45, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.45 },
+  // 13.6 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
+  // a lock read and never taken; review №11, M-1; 2026-12-20) (13.574 KB measured, 139 B of it). 13.6, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.6 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

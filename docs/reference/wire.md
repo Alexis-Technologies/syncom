@@ -503,7 +503,7 @@ The rest of a directory: `node.json` `{ id, plugins }` (the node's id and
 the kind plugins it was opened with), `keys/sign-public.pem` and
 `keys/sign-private.pem` (the Ed25519 pair the id is), `keys/public.pem` and
 `keys/private.pem` (the RSA pair that seals an encrypted record),
-`schema.json`, `name.json` (`{ name }`), `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
+`schema.json`, `name.json` (`{ name }`), `writers.json` (`{ mode: 'many' }`, several writers), `lock.json`, `index/catalog.json` (`{ format: 1, indexes,
 stamp, rows }` — derived, rebuilt when stale; a row is `[sid, type, v, encrypted, fields, gone, seventh, _id]`, cut
 after its last cell that says something: the seventh a live record's search text, or the stamp of a tombstone's
 delete, the eighth the record's storage `_id` —

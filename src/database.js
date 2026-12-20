@@ -36,8 +36,8 @@ const { readOnlyDb, leasedDb } = require('./readonly.js');
 const { withFields } = require('./logger.js');
 const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
-const { acquireLock } = require('./lock.js');
-const { slotView, acquireSlot } = require('./slot.js');
+const { acquireLock, peekLock } = require('./lock.js');
+const { WRITERS_FILE, isMarkedMany, heldSlots, slotView, acquireSlot } = require('./slot.js');
 const { acquireNamed } = require('./named-lock.js');
 const { Maintenance } = require('./maintenance.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
@@ -678,6 +678,9 @@ class Database extends Emitter {
       // missed for good. What comes while the open runs waits for the
       // collections (`#heardEarly`).
       if (this.#isReadOnly && db.changes !== undefined) this.#subscribeChanges();
+      // A database several instances write is not one writer's to open — asked BEFORE the lock: taking an engine's
+      // lease is what would fence every slot (MongoDB), so the refusal comes first.
+      const isMarked = !this.#isReadOnly && (await this.#refuseBesideMany(db));
       if (lock !== null) {
         // Recorded once the writer is set up (a plugin's, after the lock).
         const startedMs = now();
@@ -698,6 +701,11 @@ class Database extends Emitter {
         this.#lockWaitMs = now() - startedMs;
         this.#register();
       }
+      // Asked again under the lock (an instance may have marked the database or taken a slot since), and the mark
+      // taken off where one writer was asked for by name and no slot is held: one writer's again.
+      if (!this.#isReadOnly && ((await this.#refuseBesideMany(db)) || isMarked)) {
+        await kvNamespace(db.kv, '').remove(WRITERS_FILE);
+      }
       await this.#open();
     } catch (error) {
       // The open's error is the one thrown: a release or a close that fails after it is said, never put in its place.
@@ -708,6 +716,51 @@ class Database extends Emitter {
       throw error;
     }
     return this;
+  }
+
+  // One writer over a database several instances write: refused (ALX_ERR_MANY_WRITERS) unless one writer was asked
+  // for by name (`writers: 'one'`), and then while any slot is held (ALX_ERR_LOCKED). True where the database is
+  // marked and may be made one writer's again.
+  async #refuseBesideMany(db) {
+    if (!(await isMarkedMany(db))) return false;
+    if (!this.#settings.writers.isGiven) {
+      const how = "open it with writers: 'many' — or once with writers: 'one', while no instance holds a slot";
+      throw new DataError(`Database ${this.#where()} is written by several instances: ${how}`, {
+        code: 'ALX_ERR_MANY_WRITERS',
+        details: { feature: 'one', path: this.#path },
+      });
+    }
+    const slots = await heldSlots({ db, path: this.#path, staleAfter: this.#lockOptions?.staleAfter });
+    if (slots.length > 0) {
+      throw new SyncomError(`Database ${this.#where()}: slot ${slots[0]} is held by another instance`, {
+        code: 'ALX_ERR_LOCKED',
+        path: this.#path,
+      });
+    }
+    return true;
+  }
+
+  // Several writers over a database one writer holds: refused (ALX_ERR_LOCKED) — its lock read, never taken: the
+  // engine's own word where the lease is its (`held`), the lock key otherwise.
+  async #refuseBesideOne() {
+    const handle = this.#slotHandle;
+    const staleAfter = this.#lockOptions?.staleAfter;
+    const isNative = handle.capabilities.lock === 'native';
+    let isHeld = false;
+    if (isNative && typeof handle.held === 'function') isHeld = (await handle.held('')).lock;
+    else if (!isNative) isHeld = await peekLock({ store: kvNamespace(handle.kv, ''), path: this.#path, staleAfter });
+    if (!isHeld) return;
+    throw new SyncomError(`Database ${this.#where()} is held by one writer: several write it once it lets go`, {
+      code: 'ALX_ERR_LOCKED',
+      path: this.#path,
+    });
+  }
+
+  // The database marked as several instances': written once, before the first slot is taken, and kept.
+  async #markMany() {
+    if (await isMarkedMany(this.#slotHandle)) return;
+    const store = kvNamespace(this.#slotHandle.kv, '');
+    await store.put(WRITERS_FILE, JSON.stringify({ mode: 'many' }), { atomic: true });
   }
 
   // Several writers: the named lock `@maintenance`, waited for as long as it takes (the close cuts it short).
@@ -741,6 +794,11 @@ class Database extends Emitter {
     const options = { logger: this.#logger, durable: this.#settings.durable };
     this.#slotHandle = checkEngineDb(await engine.open(this.#path, options), 'createDatabase({ engine })');
     try {
+      // One writer and several never write one database at once: the one writer's lock is read (never taken) before
+      // the database is marked several instances', and again once the slot is held — each side takes its own, then
+      // reads the other's, so of two that open at once at least one sees the other.
+      await this.#refuseBesideOne();
+      await this.#markMany();
       const held = await acquireSlot({
         db: this.#slotHandle,
         path: this.#path,
@@ -755,6 +813,7 @@ class Database extends Emitter {
       this.#slot = held.slot;
       this.#lock = held.lock;
       this.#lockKind = 'slot';
+      await this.#refuseBesideOne();
       // The handle carries the slot's holder: the medium refuses its writes once the slot is another's.
       const opened = await engine.open(this.#path, { ...options, slot: held.slot, holder: held.lock.holder ?? null });
       const db = slotView(checkEngineDb(opened, 'createDatabase({ engine })'), held.slot);

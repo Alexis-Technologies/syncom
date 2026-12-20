@@ -73,19 +73,19 @@ src/options.js            normalizeStorageOptions — createDatabase()'s plain o
 src/registry.js           openAt, hold, forget — the writers of this process by their medium (the engine given, else the files engine's
                           backend) and path: a duplicate met before its engine opens, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
-                          (pid, host, start) or by its beat; acquireKey, the lease over any key; isLockKey — requires errors.js,
+                          (pid, host, start) or by its beat; acquireKey, the lease over any key; peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js,
                           engine.js, random.js, runtime.js only
 src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
-                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared) — requires named-lock.js, errors.js only
+                          its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); isMarkedMany, heldSlots — the root's `writers.json` mark and the slots held now — requires named-lock.js, errors.js only
 src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with
                           several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
-                          `locks` kv namespace, a fencing token at every grant — requires lock.js, engine.js and errors.js only
+                          `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read — requires lock.js, engine.js and errors.js only
 src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
 src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`
 src/writes.js             the facade's write helpers: checkOrm (an entity's methods/statics against what a Document and a Collection answer to), withCollectionMethods (a plugin's `collection` hook checked into the table), tombstone (a delete's payload), operate (an operator delta as the calls over a transaction's api), modifyIn (`modify(sid, fn)` as the difference) — requires document.js, collection.js, operators.js, plugin.js, shape.js, errors.js only
-src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock; a directory holding no database refused — requires engine.js, files/files.js, backend.js, fsi.js, lock.js and argument-errors.js only
+src/drop.js               dropDatabase(path, { engine | fsi }) — a closed database taken away under its lock (several instances': while no slot is held); a directory holding no database refused — requires engine.js, files/files.js, backend.js, fsi.js, lock.js, slot.js, named-lock.js and argument-errors.js only
 src/defer.js              DeferredWindow — `createDatabase({ defer })`'s slots, timer and landing step — no requires
 src/identity.js           loadIdentity — which node a directory is (the signing key, node.json, getSid); a rotated source's moved.json refused (ALX_ERR_MOVED) — requires errors.js, shape.js only
 src/observe.js            Observers — `observe()`'s registry over the `transaction` event — requires paths.js only
@@ -549,7 +549,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   in-flight entries, each row at the `rev` its entry was made from — `keepRev`, never a later read's), awaited in the
   queue; ALX_ERR_WRITE_CONFLICT fails the group (`#fail`) and src/commit.js reads again and makes the write again from
   `prepare` — a transaction's `fn` runs again, so a caller of `transact` keeps what it counts inside `fn`
-  (`Collection#bulk`, `migrate()`, src/mql/writes.js). A peer's page lands after its group (`#persistBatch` → `#refold`). No catalog saved; tags, `drop()` refused.
+  (`Collection#bulk`, `migrate()`, src/mql/writes.js). A peer's page lands after its group (`#persistBatch` → `#refold`). No catalog saved; tags, `drop()` refused. One writer and several never share a database: `#markMany` leaves `writers.json` in the ROOT (through `#slotHandle`, not the slot's view) and `#refuseBesideOne` reads one writer's lock before the mark and again with the slot held; `#init` asks `#refuseBesideMany` BEFORE its lock (an engine's lease taken is what fences every slot) and again under it — a default open is ALX_ERR_MANY_WRITERS, `writers: 'one'` by name (`isGiven`) takes the mark off while `heldSlots` is empty.
 - **A database is called by its name, and held in its process.** `#loadName` reads the root's `name.json` BEFORE
   the api plugins set up (`syncom.db`, a log record's `db`), refuses another (`ALX_ERR_NAME_MISMATCH`); coordination
   stays by `path`. `#checkDuplicate` (src/registry.js) meets a second writer of this process before its engine opens:

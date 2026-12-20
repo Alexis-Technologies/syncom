@@ -342,6 +342,7 @@ const atRestEngine = (engine, cipher) => {
     if (db.blobs !== undefined) wrapped.blobs = sealedBlobs(db.blobs, db.path, sealBytes, openBytes);
     if (typeof db.lock === 'function') wrapped.lock = (options) => db.lock(options);
     if (typeof db.mutex === 'function') wrapped.mutex = (name, options) => db.mutex(name, options);
+    if (typeof db.held === 'function') wrapped.held = (prefix) => db.held(prefix);
     return Object.freeze(wrapped);
   };
 

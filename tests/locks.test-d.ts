@@ -33,5 +33,7 @@ if (engineDb.mutex !== undefined) {
   expectType<EngineMutex>(held);
   expectType<number>(held.token);
   expectType<EngineHolder | undefined>(held.holder);
+  // What is leased now, read and never taken.
+  if (engineDb.held !== undefined) expectType<{ lock: boolean; names: string[] }>(await engineDb.held('@slot.'));
   expectType<Promise<void>>(held.release());
 }

@@ -2537,6 +2537,22 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **One writer and several never write one database at once.** The lock of one writer and the slots of several were
+  two exclusions that never asked each other: a default `createDatabase()` — a script, a tool, an instance left on
+  the old option — opened beside live `writers: 'many'` instances. Over SQLite and IndexedDB both wrote, one of them
+  at no `rev` (lost updates); over MongoDB the one writer's lease, a generation up, fenced every slot
+  (`ALX_ERR_LEASE_LOST` on the whole fleet). The first `'many'` open now MARKS the database (`writers.json` of its
+  root namespace, kept) and reads one writer's lock before the mark and again with its slot held
+  (`ALX_ERR_LOCKED` while one writer holds the database); an open without `writers: 'many'` is refused while the mark
+  is there — `ALX_ERR_MANY_WRITERS` with `details.feature: 'one'`, before it takes the lock or the engine's lease —
+  and `writers: 'one'` given by name makes the database one writer's again, refused while any slot is held.
+  `dropDatabase()` knows such a database by its mark (it held no identity in its root and read as "no database") and
+  drops it while no slot is held. A lock is read, never taken, to look: `peekLock()` and `heldNames()`
+  (src/lock.js, src/named-lock.js), Web Locks through `query()`, and an engine that holds leases itself says
+  `db.held(prefix)` → `{ lock, names }` (MongoDB, on the server's clock). Budgets raised by measure: the
+  main entry 98.5 (98.471 KB, 1004 B of it), `/all` 243.15 (243.132 KB, 978 B), `/locks` 7 (7.000 KB, 452 B),
+  `/encryption` 16.7 (16.666 KB, 197 B), `/engines` 16.05 (16.002 KB, 160 B), `/dump` 13.6 (13.574 KB, 139 B),
+  `/blobs` 7.1 (7.063 KB, 15 B).
 - **A slot is its holder's where a write lands (several writers).** A slot of `writers: 'many'` is held by a named
   lock, and nothing asked that lock before a write: an instance away past its lease — a process stopped, an event
   loop blocked, a laptop asleep — came back and wrote on while the next instance held its slot, under the same
