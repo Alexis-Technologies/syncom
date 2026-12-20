@@ -25,7 +25,7 @@ const { withoutLocalId } = require('../local-id.js');
 const { KEY_FILE_MODE } = require('../crypto/keys.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
-const { acquireLock, isLockKey, LOCKS_NAMESPACE } = require('./../lock.js');
+const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('./../lock.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -292,10 +292,10 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
     const tags = await tagNames(source);
     const namespaces = [];
     for (let i = 0; i < KV_NAMESPACES.length; i++) {
-      // A named lock is its holder's, never the copy's (the lock key of the root namespace is left out the same); the
-      // reservations are the records', and the target reserves again what it holds.
+      // A named lock is its holder's and a ticket its waiter's, never the copy's (the lock key of the root namespace
+      // is left out the same); the reservations are the records', and the target reserves again what it holds.
       const ns = KV_NAMESPACES[i];
-      if (ns !== KEYS && ns !== LOCKS_NAMESPACE && ns !== UNIQUES) namespaces.push(ns);
+      if (ns !== KEYS && ns !== LOCKS_NAMESPACE && ns !== WAITS_NAMESPACE && ns !== UNIQUES) namespaces.push(ns);
     }
     for (let i = 0; i < tags.length; i++) namespaces.push(`tags/${tags[i]}/index`);
     for (let i = 0; i < namespaces.length; i++) {

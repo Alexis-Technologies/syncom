@@ -126,6 +126,7 @@ sweeps):
 | `connector` | `<name>` per connector checkpoint |
 | `uniques` | `keys.json`, the core's marker of the unique keys the storage reserves (`[entity, key]` pairs); under the files engine a key's [reservations](#uniques) too, a file each named by 64 hex digits, which `kv.list('uniques')` lists beside it. Never copied: the target of a copy reserves again at its open |
 | `locks` | the [named locks](#named-locks) held here, a lock its holder's and never copied: `<name>` the lock, `<name>~takeover~<id>` the claim on one incarnation of it while one opener takes it over, `<name>~<id>~beat` its holder's beat, `<name>~gen` the count of its grants |
+| `waits` | the tickets of those who wait for a [named lock](#named-locks), a ticket its waiter's and never copied: `<name>~<when, base 36>~<id>`, a body as a lock's, written again every third of the waiter's lease and taken out when it leaves the line |
 | `uploads` | `<digest>.<node>` per attachment a dialed node still waits for the bytes of: `{ v: 1, url, sid, name, at }` — `<node>` 20 characters of the SHA-256 of the node's url, `at` its place in the order noted; written once, removed once the bytes went up (see [`blobPut`](./wire#blobput)) |
 | `tags/<tag>/index` | `catalog.json`, a tag's catalog |
 
@@ -636,8 +637,9 @@ Node only; the driver is the application's, which connects and closes it (`engin
 `engine.destroy()` drops the MongoDB database). Ten collections, `kv`, `records` (the record's JSON),
 `pieces`, `copies`, `log` (a document per entry with its group's first and last seq), `meta`, `catalog` (a
 document per record's row), `blobs`, `blobParts` and `uniques` (a [reservation](#uniques) a document, unique by
-`{ p, entity, key, value }`), plus `locks` (a lease document per path) and `mutexes` (a
-[named lock](#named-locks)'s lease document, unique by `{ p, name }`). A document's `_id` is
+`{ p, entity, key, value }`), plus `locks` (a lease document per path), `mutexes` (a
+[named lock](#named-locks)'s lease document, unique by `{ p, name }`) and `waits` (the ticket of one who waits for
+a named lock, unique by `{ p, name, id }`). A document's `_id` is
 MongoDB's own ObjectId, made by the server at the insert and never set by syncom; syncom's key is the flat fields
 over a unique compound index per collection (`{ p, sid }` for `records`, `{ p, ns, key }` for `kv`, `{ p }` for
 `locks`…), and every read and filter names those fields. A record read answers its document's `_id` as 24 hex
@@ -790,7 +792,13 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   from the server's clock, above every token it handed out. The token is `gen`. Nothing is fenced by it: a
   named lock guards the application's work, not the engine's documents. `ALX_ERR_LOCKED` with `path` and `lock` while
   another holds it (at once under `mode: 'fail'`, past `timeout` under `'wait'`); `onLost` hears `ALX_ERR_LOCK_LOST`
-  once. A name is a text; `remove(path)` deletes the path's mutexes.
+  once. A name is a text; `remove(path)` deletes the path's mutexes. Those who WAIT for a name stand in line, a
+  document of `waits` each, `{ p, name, id, since, seen }`, unique by `{ p, name, id }`: `since` the server's clock
+  when the waiter came, `seen` when it last said so (every third of `staleAfter`), live while `seen` is within the
+  waiter's lease, taken out when it leaves and by a TTL index on `seen` within the hour where it could not. The lock
+  is asked for only by the one with no live ticket before its own (`since`, then `id`) — a newcomer that will not
+  wait passes none — so the head costs one round trip a poll, as a lone waiter does, and the k-th in line counts the
+  tickets ahead of it every k polls. An acquire that meets nobody costs that count and the take: two round trips.
 - **The `locks` kv namespace**, everywhere else: the [lock key's lease](#one-instance-per-database) over the
   name's own keys. `<name>` is the lock, `{ id, pid, threadId, host, started, space, since, ttl }`, made once by `kv.create`;
   `<name>~<id>~beat` its holder's beat, `{ at }`, every third of `ttl`; `<name>~takeover~<id>` the claim on the
@@ -803,7 +811,14 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   and the clock is what keeps the next token above them. A count is all a name leaves once it is let go of, and
   one nobody asked for in a week is taken out (`{ at }` says when it was last counted): every instance sweeps the
   namespace at its first release and every 256th after, skipping a name that is locked now. A count taken out the
-  moment it was laid costs nothing: the next grant is the clock's. Stale and taken as the database's lock is, and lost
+  moment it was laid costs nothing: the next grant is the clock's. Those who WAIT for a name stand
+  in line in the `waits` namespace: a ticket a waiter, `<name>~<when, base 36>~<id>`, its body a lock's
+  (`{ id, pid, host, started, space, since, ttl }`), written again every third of the waiter's lease, stale as a
+  lock is and taken out by whoever meets it so. The keys sort as they were made, and the lock is asked for only by
+  the one with no live ticket before its own; a newcomer without a ticket passes none, `ifAvailable` neither. A
+  waiter reads the namespace's keys and the body of the nearest ticket ahead of it, the k-th in line every k polls;
+  the head, whose place nobody takes, polls the lock alone. The tickets order and the lock's exclusive create
+  excludes: clocks apart cost a place in line, never two holders. Stale and taken as the database's lock is, and lost
   where the lock or the claim is another opener's (`reason: 'taken'`) — or `'late'` where the medium failed the
   reclaim: nothing asks a named lock before its holder's work goes on, so it is told lost while the lock is still its
   own, before another opener may take it (a slot's lock is the exception: the medium asks its holder at every write,
@@ -817,7 +832,8 @@ read-only view a follower opens over (`readOnly: true`) and the leased view of a
 and both hand `mutex` through, so a follower takes named locks and a writer's are not held up while its own lease
 is taken again. The
 files engine sweeps the namespace with the database, `dropDatabase()` takes it, and `copyEngine()` never copies it
-(nor MongoDB's `mutexes`): a lock is its holder's, and a copy's tokens count from 1 again. `atRest()` and
+nor the `waits` namespace (nor MongoDB's `mutexes` and `waits`): a lock is its holder's and a ticket its waiter's,
+and a copy's tokens are the clock's. `atRest()` and
 `blobsEngine()` hand `mutex` through as they hand `lock`.
 
 Over a port (`serveEngine`/`remoteEngine`, below) a mutex crosses as `{ h, mutex: { name, options } }` answered

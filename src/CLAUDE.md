@@ -73,7 +73,7 @@ src/options.js            normalizeStorageOptions — createDatabase()'s plain o
 src/registry.js           openAt, hold, forget — the writers of this process by their medium (the engine given, else the files engine's
                           backend) and path: a duplicate met before its engine opens, `closeDuplicates` — no requires
 src/lock.js               exclusive open: Web Locks or the root namespace's lock.json, a lease beaten under lock.<id>.beat, stale by process
-                          (pid, host, start) or by its beat; acquireKey, the lease over any key; peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js,
+                          (pid, host, start) or by its beat; acquireKey, the lease over any key, its waiters in a line of tickets (`Line`, the `waits` namespace); peekLock/peekKey, a lock read and never taken; isLockKey — requires errors.js,
                           engine.js, random.js, runtime.js only
 src/slot.js               slotView, acquireSlot, nodeNamespace — several writers: a slot (`@slot.<name>`, a named lock) an instance's node,
                           its kv namespaces of a node under `~<slot>` (the chain's index too, its blocks shared); isMarkedMany, heldSlots — the root's `writers.json` mark and the slots held now; slotFile, readOrigins — a slot's node said in the root (`slot.<name>.json`) — requires named-lock.js, lock.js, errors.js only

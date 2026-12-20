@@ -20,6 +20,7 @@ const { SyncomError } = require('./errors.js');
 const { kvNamespace } = require('./engine.js');
 const {
   LOCKS_NAMESPACE,
+  WAITS_NAMESPACE,
   DEFAULT_STALE,
   parseLock,
   sleep,
@@ -188,7 +189,8 @@ const letGo = async (lease) => {
  * ms where that is more): a fencing token. `onLost(error)` hears
  * once that a held lock went (ALX_ERR_LOCK_LOST); `mode`, `timeout` and `signal` as the open's. `isGated` says the
  * medium asks the lock's holder before every write of it (a slot): a kv lease whose store fails is then late, never
- * lost — where nothing asks, it is lost before its lock lapses.
+ * lost — where nothing asks, it is lost before its lock lapses. `isQueued: false` leaves the line of the name's
+ * waiters out (a slot: tried, the next one tried, never waited for in turn).
  */
 const acquireNamed = async ({
   db,
@@ -201,6 +203,7 @@ const acquireNamed = async ({
   signal = null,
   onLost = null,
   isGated = false,
+  isQueued = true,
 }) => {
   const errors = namedErrors(path, name);
   const store = kvNamespace(db.kv, LOCKS_NAMESPACE);
@@ -219,7 +222,7 @@ const acquireNamed = async ({
     }
   }
   if (typeof db.mutex === 'function') {
-    const held = await db.mutex(name, { mode, staleAfter, poll, timeout, signal, onLost });
+    const held = await db.mutex(name, { mode, staleAfter, poll, timeout, signal, onLost, queue: isQueued });
     return {
       name,
       token: held.token,
@@ -254,6 +257,8 @@ const acquireNamed = async ({
       onLost,
       errors: asked,
       isGated,
+      // Those who wait for a name stand in line for it: first come first served among the instances.
+      queue: isQueued ? { store: kvNamespace(db.kv, WAITS_NAMESPACE), name } : null,
     });
     let token = 0;
     try {

@@ -7,7 +7,7 @@ The engine over MongoDB, Node only, the driver injected. The engine contract and
 ```
 src/mongodb/mongodb.js    @alexify/syncom/mongodb — mongoEngine({ client, db, name, transactions, changes }): the engine over one
                           MongoDB database — kv, records (JSON text), pieces, copies, catalog (a document per record's row), log (a document per entry with its group's
-                          first seq), meta, blobs (a head) and blobParts (its bytes), uniques (a unique key's reservations), locks, mutexes;
+                          first seq), meta, blobs (a head) and blobParts (its bytes), uniques (a unique key's reservations), locks, mutexes, waits (a named lock's waiters);
                           `_id` MongoDB's ObjectId, the key the flat
                           fields over a unique compound index per collection; a bulk write per collection per write set, in a session transaction under
                           `transactions: true`; change streams as `db.changes`; many writers (`concurrent`): a slot's log, a
@@ -118,7 +118,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   nothing — `{ lock, names }`: whether the database's lease is live, the live mutexes whose name begins with
   `prefix` — for an opener that must not take a lease to look (several writers of one writer's; one writer of the
   slots: taking the lease is what would fence them). `ALX_ERR_LOCKED { path, lock }` while held, `onLost` hears `ALX_ERR_LOCK_LOST` once;
-  `remove(path)` deletes the path's mutexes. A wait never sleeps past its deadline, sleeps a jittered `poll` its
+  `remove(path)` deletes the path's mutexes and tickets. Those who wait for a NAME stand in line (`lineOf`: a document of `waits` `{ p, name, id }`, `since` and `seen` the server's `$$NOW`, live while `seen` is within the lease, a TTL on `seen`): `take` is asked only by the one with no live ticket before its own, a newcomer passes none, the head asks alone — one round trip a poll — and the k-th counts the tickets ahead every k polls; `queue: false` (a slot) stands in none, nor does the database's lease. A wait never sleeps past its deadline, sleeps a jittered `poll` its
   `signal` cuts short (`sleep(ms, signal)`), and reads the signal before every take. A lease's `staleAfter` and `poll`
   are numbers a timer takes (`isPeriod`, an ArgumentError before the server is asked): `staleAfter` is an operand of
   the server's `$add` on `$$NOW`, and an object there would be an expression of the caller's.

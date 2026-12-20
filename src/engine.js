@@ -217,6 +217,7 @@ const KV_NAMESPACES = Object.freeze([
   'uploads',
   'proofs',
   'locks',
+  'waits',
   'uniques',
 ]);
 

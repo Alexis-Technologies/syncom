@@ -164,6 +164,8 @@ const acquireSlot = async (given) => {
           onLost,
           // The medium asks the slot's holder at every write (`open(path, { slot, holder })`).
           isGated: true,
+          // A slot is tried and the next one after it: nobody stands in line for one.
+          isQueued: false,
         });
         return { slot: names[i], lock };
       } catch (error) {

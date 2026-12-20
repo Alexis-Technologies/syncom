@@ -41,6 +41,7 @@
 //   uniques     p, entity, key, value  sid, gen — a unique key's reservation: the record that holds the value
 //   locks       p                 owner, gen, expires — the lease: its holder's token, its generation, when it lapses (a Date, the server's)
 //   mutexes     p, name           owner, gen, expires — a named lock (`db.mutex`): the lease's fields, no fence
+//   waits       p, name, id       since, seen — the ticket of one who waits for a named lock: when it came, when it last said so (Dates, the server's)
 //
 // `_id` is MongoDB's: the ObjectId the server gives a document at its insert,
 // never set or named by syncom (an upsert's `$set` keeps it). A record's is
@@ -64,6 +65,7 @@ const COLLECTIONS = ['kv', 'records', 'pieces', 'copies', 'log', 'meta', 'catalo
 const LOCKS = 'locks';
 // A named lock of a path (`db.mutex`): `{ p: path, name, owner, gen, expires }`, the lease's rules over another key.
 const MUTEXES = 'mutexes';
+const WAITS = 'waits';
 const DEFAULT_LEASE = 30_000;
 // syncom's key of every collection: a unique compound index over the flat fields, `_id` left to MongoDB.
 const INDEXES = {
@@ -79,6 +81,7 @@ const INDEXES = {
   uniques: { p: 1, entity: 1, key: 1, value: 1 },
   [LOCKS]: { p: 1 },
   [MUTEXES]: { p: 1, name: 1 },
+  [WAITS]: { p: 1, name: 1, id: 1 },
 };
 const UNIQUE = Object.freeze({ unique: true });
 const DUPLICATE = 11000;
@@ -116,6 +119,9 @@ const leaseErrors = (path) => ({
 const EPOCH = new Date(0);
 // How long the document of a named lock nobody asks for is kept, in seconds: a week.
 const MUTEX_KEEP = 7 * 24 * 60 * 60;
+// How long the ticket a waiter left behind is kept past its last word, in seconds: it counts for nothing once its
+// lease went by, and the server takes it within the hour.
+const WAIT_KEEP = 60 * 60;
 const COUNTED = { $add: [{ $ifNull: ['$gen', 0] }, 1] };
 const TIMED = { $max: [COUNTED, { $toLong: '$$NOW' }] };
 
@@ -324,6 +330,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
   for (let i = 0; i < COLLECTIONS.length; i++) collections[COLLECTIONS[i]] = database.collection(COLLECTIONS[i]);
   const locks = database.collection(LOCKS);
   const mutexes = database.collection(MUTEXES);
+  const waits = database.collection(WAITS);
   let indexed = null;
 
   // One renewal timer per engine: every lease this engine holds — by its
@@ -434,6 +441,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         // A name nobody asked for in a week leaves the collection (the server's TTL): a lock an order, a tenant, a
         // day once left a document each for good. Its token is the clock's when it is asked for again (TIMED).
         await mutexes.createIndex({ expires: 1 }, { expireAfterSeconds: MUTEX_KEEP });
+        await waits.createIndex(INDEXES[WAITS], UNIQUE);
+        await waits.createIndex({ seen: 1 }, { expireAfterSeconds: WAIT_KEEP });
       }
     })().catch((error) => {
       indexed = null;
@@ -1310,6 +1319,56 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       }
     };
 
+    // The line of those who wait for one named lock, first come first served among every instance, on the server's
+    // clock: a ticket a waiter in `waits` (`since` when it came, `seen` when it last said so — both `$$NOW`'s), live
+    // while `seen` is within the waiter's lease, and the lock asked for only by the one with no live ticket before
+    // its own — a newcomer without one passes none. A waiter counts the tickets ahead of it, the k-th in line every
+    // k polls, and the head, whose place nobody takes, asks for the lock alone: one round trip a poll, as before.
+    // The tickets order, the lease's document still excludes.
+    const lineOf = (key, mine, staleAfter) => {
+      const live = { $gt: ['$seen', { $add: ['$$NOW', -staleAfter] }] };
+      const filter = { ...key, id: mine };
+      let since = null;
+      let stayed = 0;
+      let isHead = false;
+      return {
+        // How many live tickets stand before this instance's (every live one, where it has none yet): 0 is its turn.
+        async ahead() {
+          if (isHead) return 0;
+          const earlier = {
+            $or: [
+              { $lt: ['$since', since] },
+              { $and: [{ $eq: ['$since', since] }, { $lt: ['$id', { $literal: mine }] }] },
+            ],
+          };
+          const before = since === null ? live : { $and: [live, earlier] };
+          const places = await waits.countDocuments({ ...key, id: { $ne: mine }, $expr: before });
+          isHead = places === 0 && since !== null;
+          return places;
+        },
+        // This instance's ticket: made at its first wait, said again once a third of its lease went by.
+        async stay() {
+          if (since !== null && Date.now() - stayed < staleAfter / 3) return;
+          const saying = [{ $set: { since: { $ifNull: ['$since', '$$NOW'] }, seen: '$$NOW' } }];
+          const options = { upsert: true, returnDocument: 'after', includeResultMetadata: false };
+          const answer = await waits.findOneAndUpdate(filter, saying, options);
+          since = (answer?.value ?? answer).since;
+          stayed = Date.now();
+        },
+        // Out of the line: with the lock, or without it. A ticket that could not be taken out counts for nothing
+        // once its lease went by.
+        async leave() {
+          if (since === null) return;
+          since = null;
+          try {
+            await waits.deleteOne(filter);
+          } catch {
+            // The server's failure is the next call's to tell.
+          }
+        },
+      };
+    };
+
     // A lease: one document per key, this instance's while it renews it
     // every third of `staleAfter` on the server's clock; a lapsed one is
     // taken over, a live one is ALX_ERR_LOCKED (at once, or after `timeout` under
@@ -1319,27 +1378,34 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     // `onLost` hears once, and `lease.subscribe` hears every renewal and the
     // first failure of a run (`late`). `errors` says what the lease is (the
     // database's, a named lock's).
-    const hold = async (
-      collection,
-      key,
-      { mode = 'fail', staleAfter = DEFAULT_LEASE, poll = 100, timeout = Infinity, onLost = null, signal = null },
-      errors,
-    ) => {
+    const hold = async (collection, key, options, errors) => {
+      const { mode = 'fail', staleAfter = DEFAULT_LEASE, poll = 100, timeout = Infinity } = options;
+      const { onLost = null, signal = null, queue = true } = options;
       if (!isPeriod(staleAfter) || !isPeriod(poll)) {
         throw new ArgumentError(`A lease's staleAfter and poll are numbers of ms, 1 to ${MAX_TIMER}`);
       }
       await ensure();
       const mine = token();
+      // Those who wait for a NAME stand in line for it; the database's lease, and a slot, are tried.
+      const line = collection === mutexes && queue ? lineOf(key, mine, staleAfter) : null;
       const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
       let held = null;
-      for (;;) {
-        if (signal?.aborted) throw signal.reason;
-        held = await take(collection, key, mine, staleAfter);
-        if (held !== null) break;
-        if (mode === 'fail') throw errors.held();
-        if (Date.now() >= deadlineMs) throw errors.still(timeout);
-        // Jittered, so instances waiting for one lease do not ask in step; cut short by the signal.
-        await sleep(Math.min(poll * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
+      try {
+        for (;;) {
+          if (signal?.aborted) throw signal.reason;
+          const places = line === null ? 0 : await line.ahead();
+          if (places === 0) held = await take(collection, key, mine, staleAfter);
+          if (held !== null) break;
+          if (mode === 'fail') throw errors.held();
+          if (Date.now() >= deadlineMs) throw errors.still(timeout);
+          if (line !== null) await line.stay();
+          // Jittered, so instances waiting for one lease do not ask in step; the k-th in line every k polls, never
+          // slower than its ticket is kept; cut short by the signal.
+          const pace = Math.min(poll * Math.max(1, places), staleAfter / 3);
+          await sleep(Math.min(pace * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
+        }
+      } finally {
+        if (line !== null) await line.leave();
       }
       const generation = held.gen;
       const match = { ...key, owner: mine, gen: generation };
@@ -1594,6 +1660,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         const options = session === undefined ? {} : { session };
         await locks.deleteOne({ p: path }, options);
         await mutexes.deleteMany({ p: path }, options);
+        await waits.deleteMany({ p: path }, options);
       }),
     /** Nothing to close: the client is the caller's. */
     close: async () => {},

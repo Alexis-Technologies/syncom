@@ -83,6 +83,13 @@ Within one instance, the requests of a name queue: the second runs once the firs
 were made, as Web Locks queue in a tab. `db.locks.query()` says what this instance holds, in the order the locks
 were granted, and what it waits for, in the order it asked. It knows nothing of the other instances.
 
+Across instances the name is granted in the order the instances came for it, too. An instance that has to wait
+leaves a ticket in the database, and the name goes to the oldest ticket whose instance is still there; a server
+that crashed while it waited loses its place within the lease. So the instance that waited longest is the next to
+run, whatever the others do, and a request made with `ifAvailable` never takes the name past one that waits. The
+order is by each instance's own clock when it arrived (MongoDB's clock over MongoDB), so two that arrive within
+the difference of their clocks may swap places.
+
 A request from inside the `fn` of the same name would wait for itself, so in Node.js it is refused with an
 `ArgumentError`. A browser has no way to tell such a request from one made beside it: there it waits for good, as
 Web Locks would. The locks are exclusive; there is no shared mode.
@@ -148,8 +155,9 @@ that work writes tells a current holder from a stale one.
 - **A lease is not a guarantee.** Outside a browser a lock is a lease: a holder that cannot renew it for its length
   loses it, possibly before it notices. The token is what keeps such a holder's late writes out; a lock without it
   only makes the overlap unlikely.
-- **A wait polls.** Outside a browser, a waiting instance looks again every `lock.poll` ms, so it takes the name up
-  to that long after the holder let go. Within one instance the queue hands the name on at once.
+- **A wait polls.** Outside a browser, the instance at the head of the line looks again every `lock.poll` ms, so it
+  takes the name up to that long after the holder let go, and the ones behind it look less often the further back
+  they stand. Within one instance the queue hands the name on at once.
 - **One machine's clock, outside MongoDB.** A lock kept in the `locks` namespace is judged stale by the age of its
   holder's last renewal, as the database's lock is: machines that share a filesystem keep their clocks within a
   third of the lease of each other, or you coordinate them yourself.

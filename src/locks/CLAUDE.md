@@ -19,6 +19,14 @@ src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup ha
   one instance the requests of a name queue FIFO (`#lanes`: a promise per name, a turn resolved whatever `fn` did), and
   only the request at the head asks the medium; `ifAvailable` answers `fn(null)` where the name is held here or there.
   A wait is bounded by `timeout` (60 s; the poll's sleep never past it) and cut by `signal` and by `close()`.
+- **Among instances the name goes to the one that came first.** A waiter of the medium keeps a TICKET (src/lock.js
+  `Line`: `<name>~<when>~<id>` in the `waits` kv namespace, a body as a lock's, written again every third of its
+  lease, stale as a lock is and taken out by whoever meets it so; MongoDB's `lineOf`: a document of `waits`, `since`
+  and `seen` the server's), and the lock is asked for only by the one with no live ticket before its own — a
+  newcomer without a ticket passes none, so `ifAvailable` answers null while another instance waits. The head, whose
+  place nobody takes, polls the lock alone, the k-th in line looks every k polls. The tickets ORDER; the lock's
+  exclusive create (the mutex's document) still excludes. A slot stands in no line (`isQueued: false`), nor does a
+  wait over a port (a try a call).
 - **A token is a fencing token.** Above every one before at every grant of a name among every instance: the engine's
   generation, or the count `<name>~gen` the holder moves once it holds the lock, the lock read again after it (a
   count that found the lock taken hands nothing out: a number skipped, never one again). It is the larger of one up

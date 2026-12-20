@@ -394,9 +394,14 @@ export interface EngineDb {
    * generation, above every one before — the fencing token `db.locks` hands out. `ALX_ERR_LOCKED` (with `lock`) while
    * another instance holds it; `onLost` hears `ALX_ERR_LOCK_LOST` once. No fence on the engine's own documents — the
    * lock guards the application's work — but for a slot's handle, opened with the lock's `holder`. Without it,
-   * `db.locks` holds a name in the `locks` kv namespace.
+   * `db.locks` holds a name in the `locks` kv namespace. Those who wait for a name stand in line, first come first
+   * served among the instances; `queue: false` asks past the line (a slot of several writers: tried, never waited
+   * for in turn).
    */
-  mutex?(name: string, options?: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineMutex>;
+  mutex?(
+    name: string,
+    options?: LockOptions & { onLost?: (error: Error) => void; queue?: boolean },
+  ): Promise<EngineMutex>;
   /**
    * What is leased of the database now, read and never taken (an engine that holds leases itself): whether the
    * database's lease is a live holder's, and the live named locks whose name begins with `prefix`.

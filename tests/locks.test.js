@@ -411,6 +411,209 @@ describe('Named locks', () => {
       await waitUntil(() => warned.some((record) => record.event === 'locks.sweep.failed'));
     });
 
+    // One kv, a view of it an instance, its calls counted.
+    const mediumOf = async (t, at) => {
+      const raw = await memoryEngine().open(at);
+      t.after(() => raw.close());
+      const calls = { get: 0, list: 0, put: 0, create: 0, remove: 0 };
+      const kv = { ...raw.kv };
+      for (const name of Object.keys(calls)) {
+        kv[name] = (...args) => {
+          calls[name]++;
+          return raw.kv[name](...args);
+        };
+      }
+      const ask = (name, options) =>
+        acquireNamed({ db: { ...raw, kv }, path: at, name, poll: 10, staleAfter: 3000, ...options });
+      return { raw, calls, ask };
+    };
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('should grant a name to those who wait for it in the order they came, among every instance over the medium', async (t) => {
+      const { raw, calls, ask } = await mediumOf(t, 'line');
+      const holder = await ask('job', { mode: 'fail' });
+      const order = [];
+      const waiting = [];
+      for (let i = 0; i < 10; i++) {
+        waiting.push(
+          ask('job', { mode: 'wait', timeout: 20_000 }).then(async (held) => {
+            order.push(i);
+            await pause(5);
+            await held.release();
+            return held.token;
+          }),
+        );
+        // A ticket's place is its millisecond: the next comes after it.
+        await pause(3);
+      }
+      await waitUntil(async () => (await raw.kv.list('waits')).length === 10);
+      const tickets = await raw.kv.list('waits');
+      assert.ok(
+        tickets.every((key) => /^job~[0-9a-z]{9}~[0-9a-z]+$/.test(key)),
+        tickets[0],
+      );
+      // While the name is held: the head asks for the lock every poll, the k-th in line looks every k polls.
+      const before = { ...calls };
+      await pause(300);
+      const asked = calls.get - before.get + (calls.list - before.list);
+      assert.ok(asked < 330, `${asked} reads by ten waiters in 300 ms (each one polling: 600)`);
+      await holder.release();
+      const tokens = await Promise.all(waiting);
+      assert.deepStrictEqual(order, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 'first come, first served');
+      for (let i = 1; i < tokens.length; i++) assert.ok(tokens[i] > tokens[i - 1]);
+      assert.deepStrictEqual(await raw.kv.list('waits'), [], 'a ticket leaves with its waiter');
+    });
+
+    it('should pass no live ticket — ifAvailable neither — and take a dead one out of the line', async (t) => {
+      const { raw, ask } = await mediumOf(t, 'tickets');
+      const holder = await ask('job', { mode: 'fail' });
+      const waiter = ask('job', { mode: 'wait', poll: 80, timeout: 20_000 });
+      await waitUntil(async () => (await raw.kv.list('waits')).length === 1);
+      await holder.release();
+      // Free this moment, and one waits for it: a newcomer that will not wait is told held, and takes nothing.
+      await assert.rejects(ask('job', { mode: 'fail' }), { code: 'ALX_ERR_LOCKED', lock: 'job' });
+      assert.strictEqual(await raw.kv.get('locks', 'job'), null, 'not taken past the one that waits');
+      const first = await waiter;
+      // Two tickets nobody stands behind: a process that is gone, and one that stopped writing its own.
+      const { space } = processInfo();
+      const body = {
+        id: 'gone',
+        pid: 2 ** 31 - 1,
+        host: os.hostname(),
+        started: 1,
+        space,
+        since: Date.now(),
+        ttl: 3000,
+      };
+      await raw.kv.put('waits', 'job~000000001~gone', JSON.stringify(body));
+      const aged = { ...body, id: 'aged', pid: process.pid, started: processInfo().started, since: Date.now() - 4000 };
+      await raw.kv.put('waits', 'job~000000002~aged', JSON.stringify(aged));
+      await raw.kv.put('waits', 'job~000000003~torn', 'not json {');
+      const next = ask('job', { mode: 'wait', timeout: 20_000 });
+      await pause(40);
+      await first.release();
+      const second = await next;
+      assert.deepStrictEqual(await raw.kv.list('waits'), [], 'the dead tickets taken out by the one behind them');
+      await second.release();
+      // Another name's tickets are no place in this one's line.
+      await raw.kv.put(
+        'waits',
+        'job-2~000000001~other',
+        JSON.stringify({ ...body, pid: process.pid, started: aged.started }),
+      );
+      const free = await ask('job', { mode: 'fail' });
+      await free.release();
+    });
+
+    it('should take its ticket out when a wait is given up, at its timeout or by its signal, and write it again while it waits', async (t) => {
+      const { raw, ask } = await mediumOf(t, 'leave');
+      const holder = await ask('job', { mode: 'fail' });
+      await assert.rejects(ask('job', { mode: 'wait', timeout: 60 }), { code: 'ALX_ERR_LOCKED' });
+      assert.deepStrictEqual(await raw.kv.list('waits'), []);
+      const stop = new AbortController();
+      const cut = ask('job', { mode: 'wait', timeout: 20_000, signal: stop.signal });
+      await waitUntil(async () => (await raw.kv.list('waits')).length === 1);
+      stop.abort(new Error('shutting down'));
+      await assert.rejects(cut, /shutting down/);
+      assert.deepStrictEqual(await raw.kv.list('waits'), []);
+      // A waiter of a short lease writes its ticket again every third of it: live for as long as it waits.
+      const patient = ask('job', { mode: 'wait', staleAfter: 90, timeout: 20_000 });
+      await waitUntil(async () => (await raw.kv.list('waits')).length === 1);
+      const [key] = await raw.kv.list('waits');
+      const made = JSON.parse(await raw.kv.get('waits', key)).since;
+      await waitUntil(async () => JSON.parse(await raw.kv.get('waits', key)).since > made + 25);
+      // The holder's own lease is three seconds: not stale to the waiter, which goes on waiting.
+      await holder.release();
+      const held = await patient;
+      await held.release();
+      assert.deepStrictEqual(await raw.kv.list('waits'), []);
+    });
+
+    it('should grant an engine’s own named lock in the order its waiters came, a round trip a poll for the head, and pass no live ticket', async (t) => {
+      const client = createFakeMongo();
+      const engine = mongoEngine({ client, name: 'line' });
+      const database = client.db('line');
+      const waits = database.collection('waits');
+      const mutexes = database.collection('mutexes');
+      const handles = [];
+      const open = async () => {
+        const handle = await engine.open('app');
+        handles.push(handle);
+        return handle;
+      };
+      t.after(() => Promise.all(handles.map((handle) => handle.close())));
+      const ask = async (options) =>
+        acquireNamed({ db: await open(), path: 'app', name: 'job', poll: 10, staleAfter: 3000, ...options });
+      const holder = await ask({ mode: 'fail' });
+      const order = [];
+      const waiting = [];
+      for (let i = 0; i < 6; i++) {
+        waiting.push(
+          ask({ mode: 'wait', timeout: 20_000 }).then(async (held) => {
+            order.push(i);
+            await pause(5);
+            await held.release();
+            return held.token;
+          }),
+        );
+        await pause(4);
+      }
+      await waitUntil(async () => (await waits.countDocuments({ p: 'app', name: 'job' })) === 6);
+      // The head asks for the lock, one statement a poll; the others count the tickets ahead, the k-th every k polls.
+      const calls = { take: 0, count: 0 };
+      const take = mutexes.findOneAndUpdate.bind(mutexes);
+      const count = waits.countDocuments.bind(waits);
+      mutexes.findOneAndUpdate = (...args) => {
+        calls.take++;
+        return take(...args);
+      };
+      waits.countDocuments = (...args) => {
+        calls.count++;
+        return count(...args);
+      };
+      await pause(300);
+      assert.ok(calls.take <= 45, `${calls.take} takes in 300 ms: the head's alone (six polling: 180)`);
+      assert.ok(calls.count <= 75, `${calls.count} looks at the line by the five behind it`);
+      // A newcomer that will not wait passes nobody, though the name is free this moment.
+      waits.countDocuments = count;
+      mutexes.findOneAndUpdate = take;
+      await holder.release();
+      await assert.rejects(ask({ mode: 'fail' }), { code: 'ALX_ERR_LOCKED', lock: 'job' });
+      const tokens = await Promise.all(waiting);
+      assert.deepStrictEqual(order, [0, 1, 2, 3, 4, 5], 'first come, first served');
+      for (let i = 1; i < tokens.length; i++) assert.ok(tokens[i] > tokens[i - 1]);
+      assert.strictEqual(await waits.countDocuments({ p: 'app' }), 0, 'a ticket leaves with its waiter');
+      // A ticket its waiter left behind counts for nothing once its lease went by, and the server takes it in the hour.
+      await waits.insertOne({
+        p: 'app',
+        name: 'job',
+        id: 'gone',
+        since: new Date(0),
+        seen: new Date(Date.now() - 4000),
+      });
+      const free = await ask({ mode: 'fail' });
+      await free.release();
+      client.advance(2 * 60 * 60 * 1000);
+      assert.strictEqual(client.expire(), 1);
+      assert.strictEqual(await waits.countDocuments({ p: 'app' }), 0);
+      // A slot is tried, never waited for in turn: no look at the line.
+      waits.countDocuments = () => assert.fail('a slot stands in no line');
+      const slot = await acquireSlot({
+        db: await open(),
+        path: 'app',
+        instance: null,
+        slots: 2,
+        mode: 'fail',
+        staleAfter: 3000,
+      });
+      await slot.lock.release();
+      waits.countDocuments = count;
+      // remove(path) takes the path's tickets with its mutexes.
+      await waits.insertOne({ p: 'app', name: 'job', id: 'left', since: new Date(), seen: new Date() });
+      await engine.remove('app');
+      assert.strictEqual(await waits.countDocuments({ p: 'app' }), 0);
+    });
+
     it('should refuse a named lock over a kv without an exclusive create, naming it', async () => {
       const db = {
         path: 'p',

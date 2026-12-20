@@ -67,7 +67,7 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   lease, `isHolder`; none under Web Locks, where a lock is never lost): every readwrite transaction of the handle
   (`writing`) joins the `kv` store and reads the lock's row first (`heldBy`) — IndexedDB runs two readwrite
   transactions over one store one at a time — and an id that is not the holder's is `slotLost`: ALX_ERR_LEASE_LOST with
-  `slot`, the transaction aborted. A write of the `locks` namespace is the medium's (`plain`); a blob's is not asked.
+  `slot`, the transaction aborted. A write of the `locks` namespace, and of `waits` (the tickets of those who wait for a named lock), is the medium's (`plain`, `isMediums`); a blob's is not asked.
 - **Several writers: a slot's log, a record's count, a set checked inside its transaction.** `concurrent` is
   `canBroadcast`: IndexedDB's transactions make every check atomic, but an instance learns what the others wrote
   through the channel alone — without one its cache and catalog would never hear of them. `open(path, { slot })` (a

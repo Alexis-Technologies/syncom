@@ -12,11 +12,13 @@
 // so its holder fences itself — `check` throws once the lease is gone, and the write is refused before it reaches
 // the medium; it answers a promise while the lease takes its lock again, and the write waits. Reads pass as they
 // are in both — a unique key's reservations among them, which only a write set changes — and so does a kv write in
-// the `locks` namespace (a named lock's). No requires.
+// the `locks` namespace (a named lock's) and in `waits` (the tickets of those who wait for one). No requires.
 
 const NOTHING = async () => {};
-// src/lock.js LOCKS_NAMESPACE, kept here: this module requires nothing.
+// src/lock.js LOCKS_NAMESPACE and WAITS_NAMESPACE, kept here: this module requires nothing.
 const LOCKS_NAMESPACE = 'locks';
+const WAITS_NAMESPACE = 'waits';
+const isMediums = (ns) => ns === LOCKS_NAMESPACE || ns === WAITS_NAMESPACE;
 
 const gatedDb = (db, refuse, check) => {
   const isReadOnly = refuse !== null;
@@ -41,11 +43,12 @@ const gatedDb = (db, refuse, check) => {
   };
   // A write the log keeps for its writer: nothing on a follower.
   const logWrite = (name) => (isReadOnly ? NOTHING : write(db.log, name, `log.${name}`));
-  // A named lock's keys are the medium's, not a write of the database: a follower takes one, and so does a writer
-  // whose lease is being taken again (src/lock.js `acquireNamed`, the `locks` namespace).
+  // A named lock's keys are the medium's, not a write of the database: a follower takes one — and stands in line
+  // for one — and so does a writer whose lease is being taken again (src/named-lock.js `acquireNamed`: the `locks`
+  // namespace, and the `waits` namespace of those who wait).
   const kvWrite = (name) => {
     const gated = write(db.kv, name, `kv.${name}`);
-    return (ns, ...args) => (ns === LOCKS_NAMESPACE ? db.kv[name](ns, ...args) : gated(ns, ...args));
+    return (ns, ...args) => (isMediums(ns) ? db.kv[name](ns, ...args) : gated(ns, ...args));
   };
   const kv = {
     get: (ns, key) => db.kv.get(ns, key),

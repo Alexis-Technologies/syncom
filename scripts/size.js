@@ -335,7 +335,9 @@ const ENTRIES = [
   // measured, 56 B of it). 102.45, raised by measure.
   // 102.6 with a named lock leaves nothing behind: one async scope, the counts of a week swept (102.579 KB measured,
   // 158 B of it). 102.6, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.6 },
+  // 103.1 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+  // (103.088 KB measured, 521 B of it). 103.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 103.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -385,7 +387,9 @@ const ENTRIES = [
   // R-3 and R-4; 2026-12-20) (9.914 KB measured, 279 B of it). 9.95, raised by measure.
   // 10.25 with the catalog's rows ride in a write set over IndexedDB (a rows store) and MongoDB (10.239 KB measured,
   // 328 B of it). 10.25, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.25 },
+  // 10.3 with a named lock's waiters stand in a line of tickets: first come first served among the instances (10.257
+  // KB measured, 18 B of it). 10.3, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.3 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -453,7 +457,9 @@ const ENTRIES = [
     // measured, 144 B of it). 16.2, raised by measure.
     // 16.45 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
     // contained (16.429 KB measured, 276 B of it). 16.45, raised by measure.
-    budget: 16.45,
+    // 16.95 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+    // (16.920 KB measured, 482 B of it). 16.95, raised by measure.
+    budget: 16.95,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1042,7 +1048,9 @@ const ENTRIES = [
   // contained (247.913 KB measured, 340 B of it). 247.95, raised by measure.
   // 248.15 with a named lock leaves nothing behind: one async scope, the counts of a week swept (248.136 KB
   // measured, 211 B of it). 248.15, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 248.15 },
+  // 248.65 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+  // (248.630 KB measured, 506 B of it). 248.65, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 248.65 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1229,7 +1237,9 @@ const ENTRIES = [
     // 16.7, raised by measure.
     // 17 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
     // contained (16.950 KB measured, 285 B of it). 17, raised by measure.
-    budget: 17,
+    // 17.45 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+    // (17.443 KB measured, 482 B of it). 17.45, raised by measure.
+    budget: 17.45,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1694,7 +1704,9 @@ const ENTRIES = [
   // 49 B of it). 7.4, raised by measure.
   // 7.65 with a named lock leaves nothing behind: one async scope, the counts of a week swept (7.603 KB measured,
   // 223 B of it). 7.65, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.65 },
+  // 8.1 with a named lock's waiters stand in a line of tickets: first come first served among the instances (8.083
+  // KB measured, 492 B of it). 8.1, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.1 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.
@@ -1774,7 +1786,9 @@ const ENTRIES = [
   // measured, 8 B of it). 13.65, raised by measure.
   // 13.9 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
   // contained (13.868 KB measured, 273 B of it). 13.9, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 13.9 },
+  // 14.35 with a named lock's waiters stand in a line of tickets: first come first served among the instances
+  // (14.332 KB measured, 450 B of it). 14.35, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.35 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

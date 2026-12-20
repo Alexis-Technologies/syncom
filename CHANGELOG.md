@@ -2600,6 +2600,23 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A named lock goes to the instance that came first.** Among instances a name had no order: whoever polled first
+  after a release took it, so of ten instances waiting for one name the one that had waited longest could wait for
+  good (0 of 12 rounds granted in the order asked; every waiter polling the lock, 657 reads in a third of a second
+  where ten waited). An instance that waits keeps a TICKET in the medium now — `<name>~<when>~<id>` in a new kv
+  namespace `waits`, its body a lock's, written again every third of the waiter's lease, stale as a lock is and
+  taken out by whoever meets it so; over MongoDB a document of a new collection `waits` (`since` and `seen` the
+  server's clock, a TTL on `seen`) — and the lock is asked for only by the one with no live ticket before its own.
+  A newcomer that will not wait passes none: `ifAvailable` answers `fn(null)` while another instance waits for the
+  name, free or not. The head of the line polls the lock alone, as a lone waiter did, and the k-th in line looks
+  every k polls: 12 of 12 rounds in order, 266 reads. The tickets order, the lock's exclusive create still excludes
+  — clocks apart cost a place in line, never two holders. A slot of several writers stands in no line (it is tried,
+  the next one tried), nor does a wait over a port (a try a call). `engine.mutex(name, { queue: false })` asks past
+  the line. Held against a real MongoDB too (six waiters, five rounds: in order). The `waits` namespace is the
+  medium's as `locks` is: a follower writes it, a slot's handle is not asked for it, `copyEngine()` leaves it
+  behind, `remove(path)` sweeps it. Budgets raised by measure: the main entry 103.1 (103.088 KB, 521 B of it), `/all`
+  248.65 (248.630 KB, 506 B), `/locks` 8.1 (8.083 KB, 492 B), `/engines` 16.95 (16.920 KB, 482 B), `/encryption` 17.45
+  (17.443 KB, 482 B), `/dump` 14.35 (14.332 KB, 450 B), `/idb` 10.3 (10.257 KB, 18 B).
 - **A named lock leaves nothing behind for good.** Every name ever asked of `db.locks` stayed: in the instance, an
   async context a name (434 B each, measured over 20 000 names), and in the medium its count — a key of the `locks`
   kv namespace, a file of the files engine, a document of MongoDB's `mutexes` — so a lock an order or a tenant grew

@@ -216,6 +216,9 @@ const slotLost = (path, slot) =>
 // The kv namespace of the named locks (src/lock.js LOCKS_NAMESPACE, said again here: this module requires no lock.js),
 // and who holds one as the kv lease names it (src/named-lock.js `holder`): the lock's name and its owner's id.
 const LOCKS = 'locks';
+// The namespace of the tickets of those who wait for one (WAITS_NAMESPACE): the medium's as well.
+const WAITS = 'waits';
+const isMediums = (ns) => ns === LOCKS || ns === WAITS;
 const isHolder = (value) =>
   typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.id === 'string';
 
@@ -614,11 +617,11 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       },
       has: async (ns, key) => !isMissingRow(await get(SQL.kvGet, [path, ns, key])),
       list: async (ns) => sortedColumn(await all(SQL.kvList, [path, ns]), 'key'),
-      put: (ns, key, value) => (ns === LOCKS ? run : put)(SQL.kvPut, [path, ns, key, `${value}`]),
-      remove: (ns, key) => (ns === LOCKS ? run : put)(SQL.kvRemove, [path, ns, key]),
+      put: (ns, key, value) => (isMediums(ns) ? run : put)(SQL.kvPut, [path, ns, key, `${value}`]),
+      remove: (ns, key) => (isMediums(ns) ? run : put)(SQL.kvRemove, [path, ns, key]),
       // The exclusive create the lock needs: the key read and made in one transaction.
       create: (ns, key, value) =>
-        (ns === LOCKS ? transaction : writing)(async (tx) => {
+        (isMediums(ns) ? transaction : writing)(async (tx) => {
           if (!isMissingRow(await tx.get(SQL.kvGet, [path, ns, key]))) throw eexist(`${ns}/${key}`);
           await tx.run(SQL.kvInsert, [path, ns, key, `${value}`]);
         }),

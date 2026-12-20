@@ -9,7 +9,7 @@
 // `writeErrors[0].code`; the result's `upsertedIds` and `insertedIds` by the
 // index of the operation), `deleteMany`, `updateOne` (its `upsertedId`),
 // `findOneAndUpdate` (an update document, or a pipeline of `$set` stages over
-// `$field`, `$$NOW`, `$add`, `$ifNull`, `$max`, `$toLong`, `$cond`, `$literal`), `createIndex` (`{ unique: true }`: a
+// `$field`, `$$NOW`, `$add`, `$ifNull`, `$max`, `$toLong`, `$cond`, `$literal`, `$and`, `$or`), `createIndex` (`{ unique: true }`: a
 // compound key refused twice, E11000, as the server's index does), `countDocuments`,
 // `drop`, sessions whose `withTransaction` undoes what the callback wrote when it throws — one transaction at a time
 // per client, so two engines over one client never interleave theirs: a later one reads what an earlier one committed,
@@ -169,6 +169,10 @@ const evaluate = (expr, doc, clock) => {
     case '$ifNull':
       for (const arg of args) if (arg !== null && arg !== undefined) return arg;
       return null;
+    case '$and':
+      return args.every(Boolean);
+    case '$or':
+      return args.some(Boolean);
     case '$max': {
       let most = null;
       for (const arg of args) if (arg !== null && arg !== undefined && (most === null || arg > most)) most = arg;

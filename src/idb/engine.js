@@ -124,6 +124,9 @@ const slotLost = (path, slot) =>
 // The kv namespace of the named locks (src/lock.js LOCKS_NAMESPACE, said again here), and who holds one as the kv
 // lease names it (src/named-lock.js `holder`): the lock's name and its owner's id.
 const LOCKS = 'locks';
+// The namespace of the tickets of those who wait for one (WAITS_NAMESPACE): the medium's as well.
+const WAITS = 'waits';
+const isMediums = (ns) => ns === LOCKS || ns === WAITS;
 const isHolder = (value) =>
   typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.id === 'string';
 
@@ -405,15 +408,15 @@ const idbEngine = ({
           return names;
         }),
       put: (ns, key, value) =>
-        (ns === LOCKS ? plain : writing)(
+        (isMediums(ns) ? plain : writing)(
           ['kv'],
           ({ kv: store }) => void store.put({ p: path, ns, key, value: `${value}` }),
         ),
       remove: (ns, key) =>
-        (ns === LOCKS ? plain : writing)(['kv'], ({ kv: store }) => void store.delete([path, ns, key])),
+        (isMediums(ns) ? plain : writing)(['kv'], ({ kv: store }) => void store.delete([path, ns, key])),
       // `add` refuses a key that is there: the exclusive create the lock needs.
       create: (ns, key, value) =>
-        (ns === LOCKS ? plain : writing)(['kv'], async ({ kv: store }) => {
+        (isMediums(ns) ? plain : writing)(['kv'], async ({ kv: store }) => {
           try {
             await request(store.add({ p: path, ns, key, value: `${value}` }));
           } catch (error) {

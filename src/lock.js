@@ -71,6 +71,10 @@ const BEAT_SUFFIX = '.beat';
 const DEFAULT_STALE = 30 * 1000;
 // The namespace of the named locks (src/named-lock.js): a holder's, never copied.
 const LOCKS_NAMESPACE = 'locks';
+// The namespace of the tickets of those who wait for one: a waiter's, never copied.
+const WAITS_NAMESPACE = 'waits';
+// A ticket's time in its key, base 36 at a width that sorts as it counts (until the year 5188).
+const TICKET_WIDTH = 9;
 // Two start times of one process, read in two threads, differ by a rounding at most; two incarnations of a pid by
 // the restart between them, which takes longer than this.
 const STARTED_SLACK = 1000;
@@ -313,40 +317,131 @@ const peekLock = async ({ store, path, staleAfter = DEFAULT_STALE }) => {
   return (await webHeld(locks)).indexOf(`syncom:${path}`) !== -1;
 };
 
+// What a try at a lock answers while a live holder has it (or, to an opener in a line, while others stand before it).
+const TAKEN = Symbol('taken');
+
+// One try at the lock of `keys`: its lease once this opener made it, TAKEN while a live holder has it, null where it
+// was free or stale and another opener was the one to take it.
+const tryKey = async ({ store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated }) => {
+  const seen = await readState(store, keys);
+  if (seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me)) return TAKEN;
+  const body = JSON.stringify({
+    id,
+    pid: me.pid,
+    threadId: me.threadId,
+    host: me.host,
+    started: me.started,
+    space: me.space,
+    since: Date.now(),
+    ttl: staleAfter,
+  });
+  if (!(await claimLock(store, keys, seen, body, staleAfter, me))) return null;
+  return new KvLease({ store, keys, lostOf: errors.lost, path, id, ttl: staleAfter, poll, onLost, me, isGated });
+};
+
 // The lease over the `keys` of `store` — the database's lock, or a named one: polled while another holds it under
 // 'wait', its holder's lease once this opener made it. `errors` says what the lock is: `held()`, `still(timeout)`,
-// `lost(path, reason, cause)`; `isGated` whether every write of its holder asks the lease (or the medium) first.
+// `lost(path, reason, cause)`; `isGated` whether every write of its holder asks the lease (or the medium) first;
+// `queue` (`{ store, name }`) the line its waiters stand in, none for a lock that is tried and never waited for in
+// turn (the database's own, a slot).
 const acquireKey = async (given) => {
-  const { store, keys, path, mode, staleAfter, poll, timeout, signal, onLost, errors, isGated = false } = given;
+  const { store, keys, path, mode, staleAfter, poll, timeout, signal, onLost, errors } = given;
+  const { isGated = false, queue = null } = given;
   const id = random();
   const me = whoAmI();
+  const line = queue === null ? null : new Line(queue, id, me, staleAfter);
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
-  for (;;) {
-    if (signal?.aborted) throw signal.reason;
-    const seen = await readState(store, keys);
-    if (seen.lock === null || stale(seen.lock, seen.beat, staleAfter, me)) {
-      const body = JSON.stringify({
-        id,
-        pid: me.pid,
-        threadId: me.threadId,
-        host: me.host,
-        started: me.started,
-        space: me.space,
-        since: Date.now(),
-        ttl: staleAfter,
-      });
-      if (await claimLock(store, keys, seen, body, staleAfter, me)) {
-        const held = { store, keys, lostOf: errors.lost, path, id, ttl: staleAfter, poll, onLost, me, isGated };
-        return new KvLease(held);
-      }
-    } else if (mode === 'fail') {
-      throw errors.held();
+  try {
+    for (;;) {
+      if (signal?.aborted) throw signal.reason;
+      const places = line === null ? 0 : await line.ahead();
+      const mine = { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated };
+      const found = places === 0 ? await tryKey(mine) : TAKEN;
+      if (found !== TAKEN && found !== null) return found;
+      // Held, or others wait before this one: no lock for an opener that will not wait. (One that found the lock
+      // stale and lost it to another taker asks once more: the other's lock is live by then.)
+      if (mode === 'fail' && found === TAKEN) throw errors.held();
+      if (Date.now() >= deadlineMs) throw errors.still(timeout);
+      if (line !== null) await line.stay();
+      // Jittered, so openers waiting on one lock do not ask in step; the k-th in line every k polls, never slower
+      // than its ticket is kept; never past the deadline.
+      const pace = Math.min(poll * Math.max(1, places), staleAfter / 3);
+      await sleep(Math.min(pace * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
     }
-    if (Date.now() >= deadlineMs) throw errors.still(timeout);
-    // Jittered, so openers waiting on one lock do not poll it in step; never past the deadline.
-    await sleep(Math.min(poll * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
+  } finally {
+    if (line !== null) await line.leave();
   }
 };
+
+// The line of those who wait for one lock, first come first served among every instance over the medium. A lock
+// alone gave no order: whoever polled first after a release took it, and the one that had waited longest could
+// wait for good. A waiter keeps a TICKET — `<name>~<when, base 36>~<id>` in `queue.store` (the `waits` namespace),
+// its body a lock's (`{ id, pid, host, started, space, since, ttl }`), written again every third of its lease,
+// stale as a lock is and taken out by whoever meets it so — and the lock is asked for only by the one with no live
+// ticket before its own: a newcomer without a ticket passes none (`ifAvailable` too). The keys sort as they were
+// made; a waiter reads the namespace's keys and the body of the nearest ticket ahead of it alone, the k-th in line
+// every k polls, and the head, whose place nobody takes, reads nothing more. The tickets ORDER, the lock's exclusive
+// create still excludes: clocks apart, or two that look at once, cost a place in line, never two holders.
+class Line {
+  #store;
+  #prefix;
+  #id;
+  #me;
+  #ttl;
+  #key = null;
+  #since = 0;
+  #isHead = false;
+
+  constructor({ store, name }, id, me, ttl) {
+    this.#store = store;
+    this.#prefix = `${name}~`;
+    this.#id = id;
+    this.#me = me;
+    this.#ttl = ttl;
+  }
+
+  // How many tickets stand before this opener's (every ticket of the name, where it has none yet): 0 is its turn.
+  async ahead() {
+    if (this.#isHead) return 0;
+    const keys = await this.#store.list();
+    const before = [];
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!key.startsWith(this.#prefix) || key === this.#key) continue;
+      if (this.#key === null || key < this.#key) before.push(key);
+    }
+    before.sort();
+    // The nearest live one decides; what a waiter left behind — gone, or past its lease — is taken out on the way.
+    for (let i = before.length - 1; i >= 0; i--) {
+      const ticket = parseLock(await this.#store.get(before[i]));
+      if (ticket !== null && !stale(ticket, null, this.#ttl, this.#me)) return i + 1;
+      await dropClaim(this.#store, before[i]);
+    }
+    this.#isHead = this.#key !== null;
+    return 0;
+  }
+
+  // This opener's ticket: made at its first wait, written again once a third of its lease went by.
+  async stay() {
+    const now = Date.now();
+    if (this.#key === null) this.#key = `${this.#prefix}${now.toString(36).padStart(TICKET_WIDTH, '0')}~${this.#id}`;
+    else if (now - this.#since < this.#ttl / 3) return;
+    this.#since = now;
+    const { pid, host, started, space } = this.#me;
+    await this.#store.put(
+      this.#key,
+      JSON.stringify({ id: this.#id, pid, host, started, space, since: now, ttl: this.#ttl }),
+    );
+  }
+
+  // Out of the line: with the lock, or without it.
+  async leave() {
+    if (this.#key === null) return;
+    await dropClaim(this.#store, this.#key);
+    this.#key = null;
+    this.#isHead = false;
+  }
+}
 
 // The lease this opener holds once it made the lock: beaten every third of `ttl` on a timer that keeps no process
 // alive; `check()` is whether it may write now — `true`, `false` once lost (the lock or the claim on it another
@@ -651,6 +746,7 @@ module.exports = {
   LOCK_FILE,
   DEFAULT_STALE,
   LOCKS_NAMESPACE,
+  WAITS_NAMESPACE,
   beatKeyOf,
   claimKeyOf,
   isLockKey,

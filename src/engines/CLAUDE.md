@@ -11,9 +11,9 @@ src/engines/remote.js     serveEngine(engine, port, { allow }) answers the contr
                           and connectEngine(port, { timeout }) are the engine on the other side: a message per call, the log store's
                           getters kept from the last answer, change events, a lease's loss and its life (`leaseEvent`) pushed, the
                           port's death, its error and a timeout (30 s by default) ALX_ERR_ENGINE_UNREACHABLE, stats(); an engine's
-                          named lock (`mutex`) waited for on this side, a try a call — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
-src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock nor the `locks`
-                          namespace, nor the `uniques` namespace or store; the identity last),
+                          named lock (`mutex`) waited for on this side, a try a call (so in no line of the name's waiters) — requires engine.js, blobs/door.js, write-set.js, shape.js, errors.js, wire-error.js only
+src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the database at a path copied — kv (not the lock nor the `locks` and `waits`
+                          namespaces, nor the `uniques` namespace or store; the identity last),
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
@@ -55,11 +55,11 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
   `node.json` — lands LAST, so a copy cut short is no node of that name, and a copy that fails removes what it wrote
   (`to.remove(path)`: the target was empty). A copy MARKS its target first — `copy.json` `{ from, started }` in the
   root namespace, removed last — so one cut short by a crash (the mark without `node.json`) is taken away by the next
-  copy into that target before it begins; the lock's keys (`isLockKey`: `lock.json`, its guard, a holder's beat), `copy.json` and `moved.json` (a rotated source's fence,
+  copy into that target before it begins; the lock's keys (`isLockKey`: `lock.json`, a claim on it, a holder's beat), `copy.json` and `moved.json` (a rotated source's fence,
   src/identity.js) are never copied. The sealed entries go as one segment, `batch` entries a group: retention
   compacts it as a whole, which it would have done piece by piece. The kv namespaces copied are `KV_NAMESPACES`
-  (src/engine.js) and a tag's — a plugin's namespace of its own is added there — less `locks` (a named lock is its
-  holder's) and `uniques`: a unique key's reservations and the core's marker of the keys reserved are derived from the
+  (src/engine.js) and a tag's — a plugin's namespace of its own is added there — less `locks` and `waits` (a named lock is its
+  holder's, a ticket its waiter's) and `uniques`: a unique key's reservations and the core's marker of the keys reserved are derived from the
   records, so neither the namespace nor the `uniques` store is copied, and the target reserves again at its open.
 - **A copy may land beside its source.** `copyEngine(from, to, { path, targetPath })` opens the target at `targetPath`
   (`path` by default): the at-rest key's rotation copies a database into another path of the same engine, sealed under

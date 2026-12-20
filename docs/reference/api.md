@@ -1255,7 +1255,12 @@ stale by its process or by its beat, taken again under its guard past two thirds
 guard is another opener's — which needs an exclusive `kv.create` (`ALX_ERR_LOCK_UNSUPPORTED`, `details: { path, lock }`,
 otherwise). The lease's length and the poll of a wait are the database's `lock.staleAfter` (30 000 ms) and
 `lock.poll` (100 ms). Within one instance the requests of a name queue, first come first served, and a name is
-held by one of them at a time. `close()` (the database's, before its engine closes) rejects every waiting
+held by one of them at a time. Among instances the name goes to the one that came first as well: an instance that
+waits keeps a ticket in the medium (the `waits` kv namespace, MongoDB's `waits` collection; Web Locks queue by
+themselves), the lock is asked for only by the one with no live ticket before its own, and `ifAvailable` passes
+none — it answers `fn(null)` while another instance waits for the name, free or not. The instance at the head of the
+line polls every `lock.poll` ms, the k-th every k polls; a ticket whose waiter is gone counts for nothing once its
+lease went by. Over a port (`remoteEngine`) a wait is a try a call and stands in no line. `close()` (the database's, before its engine closes) rejects every waiting
 request with `ALX_ERR_CLOSED`, aborts the signal of every lock held with it, and lets the lock go at once; a lock
 that could not be let go of is the `locks.release.failed` warning, stale once its beats stop or its lease lapses.
 A named lock is the instances' of one medium, never a lock between nodes that replicate.

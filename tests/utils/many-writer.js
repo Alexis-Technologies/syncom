@@ -73,8 +73,12 @@ const main = async () => {
       if (error?.name !== 'ValidationError') throw error;
     }
   }
-  // A moment for the others' last writes to be heard.
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // A moment for the others' last writes to be heard — and, where it wrote beside others, until one of theirs was:
+  // a process that held the medium for its whole run (SQLite's busy handler is not fair) hears the others once
+  // they get to write, a poll after that, not 50 ms after its own last write (it failed so twice under coverage).
+  const until = Date.now() + (options.barrier === true ? 5000 : 0);
+  do await new Promise((resolve) => setTimeout(resolve, 50));
+  while (heard.count === 0 && Date.now() < until);
   process.send({ tag, claimed, slot: db.stats().writers.slot, heard: heard.count });
   await db.close();
   await done();
