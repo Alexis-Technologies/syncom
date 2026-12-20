@@ -1,0 +1,101 @@
+'use strict';
+
+// A REAL pause of a process past its lease (SIGSTOP, as a container frozen or a laptop asleep would be): the holder
+// of a slot — a process of its own, tests/utils/paused-writer.js — is stopped, this process takes the slot over once
+// the lease lapsed and writes, and the holder is woken with a write already waiting for it: before a beat of its own
+// could tell it anything, so what refuses the write is the medium's own check of who holds the slot. POSIX signals:
+// the callers skip on Windows.
+
+const path = require('node:path');
+const { fork } = require('node:child_process');
+
+// The lease the holder and its taker ask for: long enough that a loaded machine keeps it while it is held, short
+// enough that a test waits it out.
+const STALE = 1500;
+const INSTANCE = 'web-1';
+
+// The holder, open: `ask(message)` answers what it says back; a holder that exits instead rejects with what it said.
+const hold = async (options) => {
+  const args = [JSON.stringify({ ...options, instance: INSTANCE, staleAfter: STALE })];
+  const child = fork(path.join(__dirname, 'paused-writer.js'), args, { stdio: 'pipe' });
+  let said = '';
+  child.stderr.on('data', (chunk) => (said += chunk));
+  const next = () =>
+    new Promise((resolve, reject) => {
+      const onExit = (code) => reject(new Error(`the holder exited ${code}: ${said}`));
+      child.once('exit', onExit);
+      child.once('message', (message) => {
+        child.off('exit', onExit);
+        if (message?.error === undefined) resolve(message);
+        else reject(new Error(message.error));
+      });
+    });
+  const hello = await next();
+  const ask = (message) => {
+    const answer = next();
+    child.send(message);
+    return answer;
+  };
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  return { child, origin: hello.origin, ask, exited };
+};
+
+// The ops of a log as a walk of it found them: the sids in log order, and how many (origin, scope, seq) came twice.
+const walked = (entries) => {
+  const seen = new Set();
+  const sids = [];
+  let twice = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const { op } = entries[i];
+    const key = `${op.origin}@${op.scope ?? ''}:${op.seq}`;
+    if (seen.has(key)) twice++;
+    seen.add(key);
+    sids.push(op.sid);
+  }
+  return { sids, twice };
+};
+
+/**
+ * Stops the holder of the slot past its lease, takes the slot over here and wakes it. `options` are the holder's
+ * (`{ engine: 'sqlite', file, path }` or `{ url, name, path }`), `open(lock, writers)` opens the same database in
+ * this process. Answers what happened: `{ sameOrigin, before, woken, again, sids, twice, held }` — the holder's
+ * writes before the stop, at its waking and after (`{ ok, code }`), the log's sids in order as a fresh open of the
+ * instance reads it, how many ops it holds twice, and whether the records `before`, `after-1` and `after-2` are there.
+ */
+const pausedPastLease = async (t, { options, open }) => {
+  const lock = { mode: 'wait', staleAfter: STALE, poll: 25, timeout: 60_000 };
+  const writers = { mode: 'many', instance: INSTANCE };
+  const holder = await hold(options);
+  let isStopped = false;
+  t.after(() => {
+    // Never left stopped, whatever failed: a stopped process outlives its parent.
+    if (isStopped) process.kill(holder.child.pid, 'SIGCONT');
+    holder.child.kill('SIGKILL');
+  });
+  const before = (await holder.ask({ write: 'before' })).wrote;
+  process.kill(holder.child.pid, 'SIGSTOP');
+  isStopped = true;
+  // Waited for, not slept: the open returns once the holder's lease lapsed — nothing of the holder runs, no beat.
+  const mine = await open(lock, writers);
+  t.after(() => mine.close().catch(() => {}));
+  const sameOrigin = mine.stats().writers.origin === holder.origin;
+  for (let i = 0; i < 3; i++) await mine.set(`taker-${i}`, { by: 'taker' });
+  // Asked while stopped: the write is what the holder does first when it wakes.
+  const waking = holder.ask({ write: 'after-1' });
+  process.kill(holder.child.pid, 'SIGCONT');
+  isStopped = false;
+  const woken = (await waking).wrote;
+  const again = (await holder.ask({ write: 'after-2' })).wrote;
+  await mine.set('taker-3', { by: 'taker' });
+  holder.child.send({ stop: true });
+  await holder.exited;
+  await mine.close();
+  const fresh = await open(lock, writers);
+  t.after(() => fresh.close().catch(() => {}));
+  const { sids, twice } = walked(fresh.log.since(null) ?? []);
+  const held = {};
+  for (const sid of ['before', 'after-1', 'after-2', 'taker-0', 'taker-3']) held[sid] = (await fresh.get(sid)) !== null;
+  return { sameOrigin, before, woken, again, sids, twice, held };
+};
+
+module.exports = { pausedPastLease };
