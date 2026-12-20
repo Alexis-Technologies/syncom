@@ -237,7 +237,8 @@ class Document extends Emitter {
   async save(options = {}) {
     if (Object.keys(this.#changes).length === 0) return;
     const delta = this.delta();
-    await this.#storage[COMMIT]('set', this.#sid, { data: delta }, { source: this, actor: options.actor });
+    const { actor, retries, retryFor } = options;
+    await this.#storage[COMMIT]('set', this.#sid, { data: delta }, { source: this, actor, retries, retryFor });
     this.#changes = {};
   }
 

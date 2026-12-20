@@ -81,7 +81,9 @@ its identity and origin, its op log and its chain live under the slot, while the
 unique keys and the attachments are the database's. A write lands with its log entries in one SQLite transaction,
 its records at the `rev` it read them at. If another instance wrote one of them first, the transaction lands nothing,
 the records are read again and the write is made again from the start, `retries` times (8 by default), then it
-rejects with `ALX_ERR_WRITE_CONFLICT`.
+rejects with `ALX_ERR_WRITE_CONFLICT`. The tries, the pause between them, a budget of time and your own word on each
+conflict are options of `writers`, and a call takes its own `retries` and `retryFor`:
+[Decide how a write is made again after a conflict](./storage-mongodb#decide-how-a-write-is-made-again-after-a-conflict).
 
 Each instance hears the others' writes: a write notes the records it changed in the file, and every instance reads
 those notes when SQLite says another connection wrote the file, which it asks every `poll` milliseconds (50 by

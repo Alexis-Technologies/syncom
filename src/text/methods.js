@@ -6,7 +6,7 @@
 
 const sequence = require('./sequence.js');
 const { diff: myers } = require('./myers.js');
-const { spliceArgs, markArgs, jsonValue, fieldName, EMBED } = require('../args.js');
+const { spliceArgs, markArgs, jsonValue, fieldName, EMBED, triesIn } = require('../args.js');
 const { isRecordSid, invalidSid } = require('../shape.js');
 const { floorOf } = require('../vector.js');
 const { blockOf, revisionOf, markerAt, markerArgs, wholeCharacters } = require('./kind.js');
@@ -47,11 +47,11 @@ const RESOLVED = Promise.resolve();
  * rejects with `ALX_ERR_OUT_OF_RANGE` past the field's length.
  */
 const splice = (core, sid, key, index, count = 0, content, options) =>
-  core.write('splice', sid, spliceArgs('splice', key, index, count, content), { actor: options?.actor });
+  core.write('splice', sid, spliceArgs('splice', key, index, count, content), triesIn(options));
 
 /** Appends `content` to list or text field `key` — a `splice` at the end. */
 const push = (core, sid, key, content, options) =>
-  core.write('splice', sid, spliceArgs('push', key, null, 0, content), { actor: options?.actor });
+  core.write('splice', sid, spliceArgs('push', key, null, 0, content), triesIn(options));
 
 /**
  * Makes text field `key` read as `text`: the field is diffed against it
@@ -61,7 +61,7 @@ const push = (core, sid, key, content, options) =>
  * ops it took; a difference deeper than a thousand edit steps is one op
  * replacing the middle.
  */
-const updateText = async (core, sid, key, text, { actor } = {}) => {
+const updateText = async (core, sid, key, text, options) => {
   fieldName('updateText', key);
   if (typeof text !== 'string') throw new ArgumentError('updateText() takes a string');
   if (!isRecordSid(sid)) throw invalidSid(sid);
@@ -88,7 +88,7 @@ const updateText = async (core, sid, key, text, { actor } = {}) => {
         const content = entry[2];
         const payload = { key, index, count };
         if (content.length > 0) payload.content = content;
-        const { op, done } = await core.commitNow('splice', sid, payload, { actor });
+        const { op, done } = await core.commitNow('splice', sid, payload, triesIn(options));
         if (op === null) continue;
         ops++;
         landings.push(done);
@@ -110,12 +110,13 @@ const updateText = async (core, sid, key, text, { actor } = {}) => {
  * `{ many: true }` makes a mark stack with every other of its name
  * (comments), removable only by id. Resolves to the mark's id.
  */
-const mark = async (core, sid, key, start, end, name, value, { expand = 'after', many = false, actor } = {}) => {
+const mark = async (core, sid, key, start, end, name, value, options = {}) => {
+  const { expand = 'after', many = false } = options;
   markArgs('mark', key, start, end, name, expand);
   jsonValue('mark', value);
   const payload = { key, start, end, name, value, expand };
   if (many === true) payload.many = true;
-  const op = await core.commit('mark', sid, payload, { actor });
+  const op = await core.commit('mark', sid, payload, triesIn(options));
   return op ? `${op.ts}:${op.origin}` : null;
 };
 
@@ -124,19 +125,21 @@ const mark = async (core, sid, key, start, end, name, value, { expand = 'after',
  * under the reversed expand rule, so the removal grows where the style
  * would not. A `many` mark goes by its id alone (`unmarkById`).
  */
-const unmark = async (core, sid, key, start, end, name, { expand = 'after', actor } = {}) => {
+const unmark = async (core, sid, key, start, end, name, options = {}) => {
+  const { expand = 'after' } = options;
   markArgs('unmark', key, start, end, name, expand);
-  await core.commit('mark', sid, { key, start, end, name, value: null, expand: sequence.REVERSED[expand] }, { actor });
+  const payload = { key, start, end, name, value: null, expand: sequence.REVERSED[expand] };
+  await core.commit('mark', sid, payload, triesIn(options));
 };
 
 /**
  * Switches one mark of text field `key` off by its id — what `mark()`
  * resolved to — the only way for a `many` mark.
  */
-const unmarkById = async (core, sid, key, markId, { actor } = {}) => {
+const unmarkById = async (core, sid, key, markId, options) => {
   fieldName('unmarkById', key);
   if (!sequence.isRunKey(markId)) throw new ArgumentError('unmarkById() takes a mark id');
-  await core.commit('mark', sid, { key, off: markId }, { actor });
+  await core.commit('mark', sid, { key, off: markId }, triesIn(options));
 };
 
 // A sequence field as the record holds it — raw, no lens, no hooks — or null.
@@ -245,10 +248,10 @@ const blocks = async (core, sid, key) => {
  * op carrying `vals`). The field reads the slot as the character; `spans()`
  * reads it as `{ type: 'embed', value, marks }`.
  */
-const insertEmbed = async (core, sid, key, index, embed, { actor } = {}) => {
+const insertEmbed = async (core, sid, key, index, embed, options) => {
   const payload = spliceArgs('insertEmbed', key, index, 0, EMBED, { embeds: true });
   payload.vals = [[0, markerArgs('insertEmbed', embed, true)]];
-  await core.commit('splice', sid, payload, { actor });
+  await core.commit('splice', sid, payload, triesIn(options));
 };
 
 /**
@@ -257,10 +260,10 @@ const insertEmbed = async (core, sid, key, index, embed, { actor } = {}) => {
  * its `parents` — in one slot (U+FFFC), the text after it up to the next
  * marker its content. A `splice` op carrying the marker in `vals`.
  */
-const splitBlock = async (core, sid, key, index, marker, { actor } = {}) => {
+const splitBlock = async (core, sid, key, index, marker, options) => {
   const payload = spliceArgs('splitBlock', key, index, 0, EMBED, { embeds: true });
   payload.vals = [[0, markerArgs('splitBlock', marker, false)]];
-  await core.commit('splice', sid, payload, { actor });
+  await core.commit('splice', sid, payload, triesIn(options));
 };
 
 /**
@@ -268,11 +271,11 @@ const splitBlock = async (core, sid, key, index, marker, { actor } = {}) => {
  * content to the block before (a `splice` cutting the slot); rejects with
  * `ALX_ERR_NOT_FOUND` when the slot there is no marker.
  */
-const joinBlock = async (core, sid, key, index, { actor } = {}) => {
+const joinBlock = async (core, sid, key, index, options) => {
   if (!Number.isInteger(index) || index < 0) throw new ArgumentError('joinBlock() takes a non-negative integer index');
   const payload = spliceArgs('joinBlock', key, index, 1);
   payload.marker = true;
-  await core.commit('splice', sid, payload, { actor });
+  await core.commit('splice', sid, payload, triesIn(options));
 };
 
 /**
@@ -280,12 +283,12 @@ const joinBlock = async (core, sid, key, index, { actor } = {}) => {
  * attrs, isEmbed? }` (an `assign` op: last writer wins); rejects with
  * `ALX_ERR_NOT_FOUND` when the slot there is no marker.
  */
-const updateBlock = async (core, sid, key, index, marker, { actor } = {}) => {
+const updateBlock = async (core, sid, key, index, marker, options) => {
   fieldName('updateBlock', key);
   if (!Number.isInteger(index) || index < 0) {
     throw new ArgumentError('updateBlock() takes a non-negative integer index');
   }
-  await core.commit('assign', sid, { key, index, value: markerArgs('updateBlock', marker) }, { actor });
+  await core.commit('assign', sid, { key, index, value: markerArgs('updateBlock', marker) }, triesIn(options));
 };
 
 /**
@@ -378,7 +381,7 @@ const setAt = (core, sid, key, at, value, options) => {
   fieldName('setAt', key);
   if (!Number.isInteger(at) || at < 0) throw new ArgumentError('setAt() takes a non-negative integer index');
   jsonValue('setAt', value);
-  return core.write('assign', sid, { key, index: at, value }, { actor: options?.actor });
+  return core.write('assign', sid, { key, index: at, value }, triesIn(options));
 };
 
 /**
@@ -393,7 +396,7 @@ const move = (core, sid, key, from, to, options) => {
     throw new ArgumentError('move() takes non-negative integer indices');
   }
   if (from === to) return RESOLVED;
-  return core.write('move', sid, { key, index: from, to }, { actor: options?.actor });
+  return core.write('move', sid, { key, index: from, to }, triesIn(options));
 };
 
 module.exports = {

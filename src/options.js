@@ -96,16 +96,53 @@ const DEFAULT_DEFER = 16;
 // write tried again so many times when another instance moved its records first.
 const DEFAULT_SLOTS = 64;
 const DEFAULT_RETRIES = 8;
-const WRITER_KEYS = new Set(['mode', 'instance', 'slots', 'retries']);
+// The pause between two tries of a write another instance moved first: `step` ms doubled at every try, jittered,
+// `max` at most — long enough for an instance that writes one record over and over to drain its queue.
+const DEFAULT_BACKOFF = Object.freeze({ step: 4, max: 250 });
+const BACKOFF_KEYS = ['step', 'max'];
+const WRITER_KEYS = new Set(['mode', 'instance', 'slots', 'retries', 'backoff', 'retryFor', 'onConflict']);
 // A slot's own name, as a lock's (src/named-lock.js): letters, digits, `_ @ - .`, 128 at most, no leading dot.
 const INSTANCE = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 
+// `writers.backoff`: `{ step, max }`, ms a timer takes (0: no pause), `step` no more than `max`.
+const normalizeBackoff = (backoff) => {
+  if (backoff === undefined) return DEFAULT_BACKOFF;
+  if (!isPlainObject(backoff)) throw new ArgumentError('createDatabase({ writers }): writers.backoff is { step, max }');
+  for (const key of Object.keys(backoff)) {
+    if (key !== 'step' && key !== 'max') {
+      throw new ArgumentError(`createDatabase({ writers }): unknown key 'backoff.${key}'`);
+    }
+  }
+  const { step = DEFAULT_BACKOFF.step, max = DEFAULT_BACKOFF.max } = backoff;
+  const given = { step, max };
+  for (const key of BACKOFF_KEYS) {
+    const value = given[key];
+    if (typeof value !== 'number' || !(value >= 0 && value <= MAX_TIMER)) {
+      throw new ArgumentError(`createDatabase({ writers }): writers.backoff.${key} must be 0 to ${MAX_TIMER} ms`);
+    }
+  }
+  if (step > max) throw new ArgumentError('createDatabase({ writers }): writers.backoff.step is no more than its max');
+  return given;
+};
+
 // `writers`: `'one'` (the database held by one instance — the lock, or the engine's lease) or `'many'` (each
-// instance through a slot of its own), or the object form: `{ mode, instance, slots, retries }`.
+// instance through a slot of its own), or the object form: `{ mode, instance, slots, retries, backoff, retryFor,
+// onConflict }` — the last four say how a write another instance moved first is made again: so many tries, the pause
+// between them, for so long at most, and the application's own word on each (`false` gives the write up).
 const normalizeWriters = (writers) => {
   // `isGiven`: one writer asked for by name — what makes a database several instances wrote one writer's again.
   if (writers === undefined || writers === 'one') return { mode: 'one', isGiven: writers === 'one' };
-  if (writers === 'many') return { mode: 'many', instance: null, slots: DEFAULT_SLOTS, retries: DEFAULT_RETRIES };
+  if (writers === 'many') {
+    return {
+      mode: 'many',
+      instance: null,
+      slots: DEFAULT_SLOTS,
+      retries: DEFAULT_RETRIES,
+      backoff: DEFAULT_BACKOFF,
+      retryFor: Infinity,
+      onConflict: null,
+    };
+  }
   if (!isPlainObject(writers)) {
     throw new ArgumentError("createDatabase({ writers }): writers must be 'one', 'many' or an object");
   }
@@ -128,7 +165,15 @@ const normalizeWriters = (writers) => {
   }
   const slotCount = positiveInteger(slots, 'createDatabase({ writers }): writers.slots must be a positive integer');
   const tries = positiveInteger(retries, 'createDatabase({ writers }): writers.retries must be a positive integer');
-  return { mode: 'many', instance, slots: slotCount, retries: tries };
+  const { retryFor = Infinity, onConflict = null } = writers;
+  if (typeof retryFor !== 'number' || !(retryFor > 0)) {
+    throw new ArgumentError('createDatabase({ writers }): writers.retryFor must be a positive number of ms');
+  }
+  if (onConflict !== null && typeof onConflict !== 'function') {
+    throw new ArgumentError('createDatabase({ writers }): writers.onConflict must be a function');
+  }
+  const backoff = normalizeBackoff(writers.backoff);
+  return { mode: 'many', instance, slots: slotCount, retries: tries, backoff, retryFor, onConflict };
 };
 
 const normalizeStorageOptions = (options) => {

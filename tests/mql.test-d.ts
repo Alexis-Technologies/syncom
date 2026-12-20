@@ -59,6 +59,9 @@ const updated = await db.User.updateOne({ sid: 'ada' }, { $inc: { visits: 1 } },
 expectType<UpdateResult>(updated);
 expectType<string | null>(updated.upsertedSid);
 expectType<Promise<UpdateResult>>(db.User.updateMany({}, { $set: { seen: true } }));
+// Several writers: how often and for how long the method's transaction is made again after a conflict.
+expectType<Promise<UpdateResult>>(db.User.updateMany({}, { $set: { seen: true } }, { retries: 1, retryFor: 200 }));
+expectError(db.User.deleteOne({}, { retries: '1' }));
 expectType<Promise<UpdateResult>>(db.User.replaceOne({ sid: 'ada' }, { name: 'Ada', age: 37 }));
 expectType<Promise<DeleteResult>>(db.User.deleteMany({ age: { $gt: 100 } }));
 expectType<Promise<MqlDocument<User> | null>>(

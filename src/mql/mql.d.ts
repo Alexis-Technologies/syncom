@@ -24,10 +24,15 @@ export type MqlProjection = Record<string, unknown>;
 /** One stage of an aggregation pipeline. */
 export type MqlStage = Record<string, unknown>;
 
-/** What a syncom write carries through: who wrote it, the transaction's message. */
+/**
+ * What a syncom write carries through: who wrote it, the transaction's message, and with several writers how often
+ * and for how long the method's transaction is made again after a conflict (`RetryOptions` of the database's).
+ */
 export interface MqlWriteOptions {
   actor?: string;
   message?: string;
+  retries?: number;
+  retryFor?: number;
   comment?: unknown;
   writeConcern?: unknown;
 }

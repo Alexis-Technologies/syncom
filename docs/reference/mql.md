@@ -69,6 +69,7 @@ index's or none; an order no index sorts is one run of the cursor.
 | `includeResultMetadata` | the `findOneAnd…` | `{ value, ok: 1, lastErrorObject: { n, updatedExisting?, upserted? } }` in place of the document |
 | `ordered` | `insertMany`, `bulkWrite` | `true` (the default): stop at the first refused write |
 | `actor`, `message` | every writer | syncom's: who wrote, the transaction's message |
+| `retries`, `retryFor` | every writer | syncom's, with several writers: how often and for how long the method's transaction is made again after a conflict, over the database's `writers` |
 | `comment`, `batchSize`, `maxTimeMS`, `maxAwaitTimeMS`, `timeoutMS`, `hint`, `allowDiskUse`, `noCursorTimeout`, `allowPartialResults`, `readPreference`, `readConcern`, `writeConcern` | any | Taken and ignored: they change nothing here |
 | `session`, `collation`, `arrayFilters`, `let`, `bypassDocumentValidation` | any | An `ArgumentError` naming why: a transaction is `transact()`'s, values compare as syncom sorts them, positional updates are not supported, variables are not supported, a collection's validator always runs |
 

@@ -34,6 +34,8 @@ const list = (method, rows) => {
 
 // How many records `remove()` takes in one transaction.
 const PAGE = 500;
+// What `remove()` takes: anything else is a query handed to the wrong method.
+const REMOVE_OPTIONS = new Set(['purge', 'actor', 'retries', 'retryFor']);
 
 // A collection with no definition names its records by a `sid` field.
 const LOOSE = Object.freeze({ sid: null, sidField: 'sid' });
@@ -237,7 +239,7 @@ class Collection extends Emitter {
         if (await tx.has(sid)) return;
         await tx.set(sid, record, { actor: options.actor });
       },
-      { actor: options.actor },
+      { actor: options.actor, retries: options.retries, retryFor: options.retryFor },
     );
     return this.document(sid);
   }
@@ -269,7 +271,7 @@ class Collection extends Emitter {
             success.push(sid);
           }
         },
-        { actor: options.actor, message: options.message },
+        { actor: options.actor, message: options.message, retries: options.retries, retryFor: options.retryFor },
       );
     } catch (cause) {
       // An afterWrite hook failed AFTER the rows landed: the verdicts are the caller's (the writes are durable), the
@@ -341,18 +343,22 @@ class Collection extends Emitter {
    * `purge: true` purges scrubbed from the log, every file holding them rewritten once per page — in pages of 500,
    * each page one turn of the queue (an encrypted record, which has no op, is removed on its own); a record written
    * meanwhile stays, one a peer revived is not deleted again. Resolves to how many. The definition stays:
-   * `removeCollection()` forgets it. Takes `{ purge, actor }` and nothing else: `remove({ status: 'old' })` is a
-   * TypeError, not the collection gone — the matches of a query go through `select(query).delete()`.
+   * `removeCollection()` forgets it. Takes `{ purge, actor, retries, retryFor }` and nothing else:
+   * `remove({ status: 'old' })` is a TypeError, not the collection gone — the matches of a query go through
+   * `select(query).delete()`.
    */
   async remove(options = {}) {
-    if (!isPlainObject(options)) throw new ArgumentError('remove() takes an options object: { purge, actor }');
+    if (!isPlainObject(options)) {
+      throw new ArgumentError('remove() takes an options object: { purge, actor, retries, retryFor }');
+    }
     for (const key of Object.keys(options)) {
-      if (key === 'purge' || key === 'actor') continue;
+      if (REMOVE_OPTIONS.has(key)) continue;
       throw new ArgumentError(
-        `remove() takes { purge, actor } and nothing else (${key} given): the matches of a query go through select(query).delete()`,
+        `remove() takes { purge, actor, retries, retryFor } and nothing else (${key} given): the matches of a query go through select(query).delete()`,
       );
     }
-    const { purge = false, actor } = options;
+    const { purge = false, actor, retries, retryFor } = options;
+    const tries = { actor, retries, retryFor };
     const source = this.#storage[SOURCE];
     // The sids as the call begins (the catalog's list, never edited): the pages come from it.
     const live = source.sids(this.#name);
@@ -367,16 +373,13 @@ class Collection extends Emitter {
         if (row.encrypted) sealed.push(live[at]);
         else sids.push(live[at]);
       }
-      for (let i = 0; i < sealed.length; i++) await this.#storage.delete(sealed[i], { actor });
+      for (let i = 0; i < sealed.length; i++) await this.#storage.delete(sealed[i], tries);
       if (sids.length > 0) {
-        if (purge) await source.purgeMany(sids, { actor });
+        if (purge) await source.purgeMany(sids, tries);
         else {
-          await this.#storage.transact(
-            async (tx) => {
-              for (let i = 0; i < sids.length; i++) await tx.delete(sids[i], { actor });
-            },
-            { actor },
-          );
+          await this.#storage.transact(async (tx) => {
+            for (let i = 0; i < sids.length; i++) await tx.delete(sids[i], { actor });
+          }, tries);
         }
       }
       removed += sids.length + sealed.length;

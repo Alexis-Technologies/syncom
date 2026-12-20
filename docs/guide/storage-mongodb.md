@@ -83,7 +83,8 @@ records at the `rev` it read them at. If another instance wrote one of them firs
 the records are read again and the write is made again from the start: `expect`, `swap`, an insert's absence, the
 validator and the unique keys are decided again over what the records are now. A [transaction](./transactions-conflicts)'s
 function runs again too, so keep what it counts inside it. After `retries` tries, 8 by default, it rejects with
-`ALX_ERR_WRITE_CONFLICT`. A peer's ops land the same way, applied again over the records
+`ALX_ERR_WRITE_CONFLICT`; [how often and how long](#decide-how-a-write-is-made-again-after-a-conflict) is yours
+to say. A peer's ops land the same way, applied again over the records
 another instance moved. Each instance hears the others' writes through the change stream, as a follower does.
 
 This needs `transactions: true` and change streams (a replica set). Every write lands at once (`defer: 0`), every
@@ -97,6 +98,26 @@ they are in the records already. A client resumes on any instance from the same 
 database as a whole runs on one instance, the holder of the named lock `@maintenance`: give `db.maintenance` as
 the `leader` of a [tombstone cleanup](./cleanup) or a [pipeline](./pipeline), as you would a shared database's
 leader. Without it either one is refused.
+
+### Decide how a write is made again after a conflict
+
+A write that loses to another instance is made again by default: up to 8 tries, with a random pause before each
+that starts under 4 ms and doubles up to 250 ms. That suits records several instances seldom write at once. When
+many instances write one record, or when a transaction's function must not run twice, say otherwise:
+
+<<< @/examples/storage-mongodb.mjs#retries
+
+`retries` counts the tries of one write, the first included, so `retries: 1` never tries again. `backoff` sets the
+pause, and `{ step: 0, max: 0 }` removes it. `retryFor` is a budget of time in milliseconds: no try starts after
+it, whatever `retries` leaves, which keeps a write inside a request's deadline. `onConflict` is asked before each
+new try with what met the conflict (`kind`, `sid`, `sids`, `uniques`, `attempt`, `elapsed`); answer `false` and
+the write is given up there. It runs inside the write like a [hook](./hooks), so it cannot write to the database.
+
+Every write method takes `retries` and `retryFor` for its own call, over the database's values, and a
+transaction takes them for its function. A write that is given up rejects with `ALX_ERR_WRITE_CONFLICT`, and its
+`reason` says what stopped it: `'retries'`, `'time'` or `'refused'`. Nothing of it was written, so the caller can
+make it again or report it. The same options work over [SQLite](./storage-sqlite#write-from-several-instances)
+and [IndexedDB](./storage-indexeddb#write-from-several-tabs).
 
 ## Where attachments go
 

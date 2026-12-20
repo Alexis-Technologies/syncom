@@ -124,7 +124,8 @@ const isDeltaOp = (op) =>
  * a revision this call or `revision()` handed back for that text, spares
  * the comparison while the field still is at it (O(1) instead of the text).
  */
-const applyDelta = async (core, sid, key, delta, { actor, message, source, expect, revision } = {}) => {
+const applyDelta = async (core, sid, key, delta, options = {}) => {
+  const { actor, message, source, expect, revision, retries, retryFor } = options;
   fieldName('applyDelta', key);
   const shape = 'applyDelta() takes a delta: [{ retain, attributes? } | { insert, attributes? } | { delete }]';
   if (!Array.isArray(delta)) throw new ArgumentError(shape);
@@ -226,7 +227,7 @@ const applyDelta = async (core, sid, key, delta, { actor, message, source, expec
       }
       return { ops, revision: revisionOf(await tx.current(sid), key) };
     },
-    { actor, message, source },
+    { actor, message, source, retries, retryFor },
   );
   if (done !== null) await done;
   return result;

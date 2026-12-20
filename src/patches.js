@@ -44,7 +44,8 @@ const reading = async (core, sid, entry) => {
 // and appended together once all of them are made: a restore lands whole or
 // not at all, a hook or a validator that throws on a later op leaves
 // nothing written. The batch is done when it has landed.
-const runOps = async (core, sid, ops, { actor, source, message }) => {
+const runOps = async (core, sid, ops, options) => {
+  const { actor } = options;
   await rehearse(core, sid, ops);
   const { result: count, done } = await transact(
     core,
@@ -57,7 +58,7 @@ const runOps = async (core, sid, ops, { actor, source, message }) => {
       }
       return made;
     },
-    { actor, source, message },
+    options,
   );
   if (done !== null) await done;
   let isPurged = false;
@@ -76,7 +77,8 @@ const runOps = async (core, sid, ops, { actor, source, message }) => {
   return count;
 };
 
-const applyPatches = async (core, sid, patches, { actor, source = null, message } = {}) => {
+const applyPatches = async (core, sid, patches, options = {}) => {
+  const { actor, source = null, message, retries, retryFor } = options;
   if (!isRecordSid(sid)) throw invalidSid(sid);
   if (!Array.isArray(patches)) throw new ArgumentError('applyPatches() takes an array of patches');
   const ops = [];
@@ -84,7 +86,7 @@ const applyPatches = async (core, sid, patches, { actor, source = null, message 
     // A hole of the caller's list is no patch, as the `map` this loop replaced skipped it.
     if (i in patches) ops.push(realize(patches[i], core.plugins));
   }
-  const apply = () => runOps(core, sid, ops, { actor, source, message });
+  const apply = () => runOps(core, sid, ops, { actor, source, message, retries, retryFor });
   const { otel } = core;
   if (!otel.enabled) return core.run(apply);
   const attributes = { 'syncom.ops.count': ops.length };
@@ -109,7 +111,7 @@ const applyPatches = async (core, sid, patches, { actor, source = null, message 
  * with any whole-record write. Resolves to how many ops it took; `0` for
  * a record that is not there, `ALX_ERR_ENCRYPTED` for an encrypted one.
  */
-const compact = async (core, sid, { actor, source = null, message } = {}) => {
+const compact = async (core, sid, { actor, source = null, message, retries, retryFor } = {}) => {
   if (!isRecordSid(sid)) throw invalidSid(sid);
   const entry = await core.entries.load(sid);
   if (entry?.encrypted) throw sealed(sid);
@@ -152,7 +154,7 @@ const compact = async (core, sid, { actor, source = null, message } = {}) => {
   };
   const rounds = [];
   for (const patch of patches) (rounds[depthOf(patch.field)] ??= []).push(patch);
-  const options = { actor, source, message };
+  const options = { actor, source, message, retries, retryFor };
   return core.run(async () => {
     // [from, to] in the order found; read newest first.
     const renames = [];

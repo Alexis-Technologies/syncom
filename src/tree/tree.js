@@ -12,7 +12,7 @@
 
 const moves = require('./moves.js');
 const { between } = require('../order/order.js');
-const { treeArgs } = require('../args.js');
+const { treeArgs, triesIn } = require('../args.js');
 const { SyncomError } = require('../errors.js');
 
 const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined);
@@ -288,12 +288,13 @@ const compact = () => [];
  * and with `ALX_ERR_NOT_FOUND` for a sibling not under `parent`; a move to where
  * the node already is makes no op.
  */
-const treeMove = async (core, sid, key, node, parent = null, { after, before, actor } = {}) => {
+const treeMove = async (core, sid, key, node, parent = null, options = {}) => {
+  const { after, before } = options;
   treeArgs('treeMove', key, node, parent, { after, before });
   const payload = { key, node, parent };
   if (after !== undefined) payload.after = after;
   if (before !== undefined) payload.before = before;
-  await core.commit('tree', sid, payload, { actor });
+  await core.commit('tree', sid, payload, triesIn(options));
 };
 
 /**
@@ -301,9 +302,9 @@ const treeMove = async (core, sid, key, node, parent = null, { after, before, ac
  * move under the trash, which no reading shows. A node not yet known here
  * is created there, so a creation of it elsewhere lands removed.
  */
-const treeRemove = async (core, sid, key, node, { actor } = {}) => {
+const treeRemove = async (core, sid, key, node, options) => {
   treeArgs('treeRemove', key, node, null);
-  await core.commit('tree', sid, { key, node, parent: moves.TRASH }, { actor });
+  await core.commit('tree', sid, { key, node, parent: moves.TRASH }, triesIn(options));
 };
 
 /** The tree kind: register with `createDatabase({ plugins: [tree] })`. */

@@ -31,10 +31,6 @@ const { compose } = require('./compose.js');
 // `undefined` for an encrypted record (saved locally, no op), and MISMATCH
 // for a swap whose expectation no longer held.
 const MISMATCH = Symbol('syncom.mismatch');
-// The pause between two tries of a write another instance moved first: 4 ms doubled at every try, jittered, 250 ms
-// at most — long enough for an instance that writes one record over and over to drain its queue.
-const BACKOFF_STEP = 4;
-const MAX_BACKOFF = 250;
 // `expect: ABSENT` — a named insert: a live record there already is ALX_ERR_EXISTS, decided inside the queue.
 const ABSENT = Symbol('syncom.absent');
 // An op of the migration a local write to a record of an older version runs first (`commitIn`): not validated
@@ -1040,29 +1036,65 @@ const landNow = (core, made, position) => {
 // validator and the unique keys decided again over what they are now. `core.retries` tries, then the conflict, with
 // the sid and the attempts.
 const isConflict = (error) => error?.code === 'ALX_ERR_WRITE_CONFLICT';
-const exhausted = (sid, attempts, cause) =>
-  new SyncomError(`Record ${sid}: another instance wrote it ${attempts} times in a row`, {
+// Why a write that met a conflict was not made again, said in its error's `reason`.
+const GAVE_UP = {
+  retries: (attempts) => `another instance wrote it ${attempts} times in a row`,
+  time: (attempts, elapsed) => `still in conflict after ${elapsed} ms (${attempts} tries)`,
+  refused: (attempts) => `onConflict gave it up at try ${attempts}`,
+};
+// The conflict a write is given up with: `sid` the record (null for a transaction that names none), how many times
+// it was tried, for how long, and what stopped it — its tries (`retries`), its time (`retryFor`) or the
+// application's `onConflict` (`refused`).
+const exhausted = (sid, attempts, cause, reason, elapsed) =>
+  new SyncomError(`${sid === null ? 'A transaction' : `Record ${sid}`}: ${GAVE_UP[reason](attempts, elapsed)}`, {
     code: 'ALX_ERR_WRITE_CONFLICT',
     sid,
     attempts,
+    elapsed,
+    reason,
     sids: cause.sids ?? [],
     uniques: cause.uniques ?? [],
     cause,
   });
 // A pause that grows with the tries, jittered — two instances writing one record over and over would otherwise
-// meet at every try. What a landing tried again waits too (a local write's, a peer's page: src/database.js).
-const conflictPause = (attempt) =>
+// meet at every try: `backoff.step` ms doubled at every try, `backoff.max` at most (`createDatabase({ writers })`,
+// 4 and 250). What a landing tried again waits too (a local write's, a peer's page: src/database.js).
+const conflictPause = (attempt, backoff) =>
   new Promise((resolve) => {
-    setTimeout(resolve, Math.random() * Math.min(MAX_BACKOFF, BACKOFF_STEP * 2 ** attempt));
+    setTimeout(resolve, Math.random() * Math.min(backoff.max, backoff.step * 2 ** attempt));
   });
 
-// Before the next try: the records read again, and the pause.
-const settleConflict = async (core, error, attempt) => {
+// How long and how often one call is tried again: its own `retries` and `retryFor` where it names them, the
+// database's (`createDatabase({ writers })`) otherwise — checked before the first try.
+const triesOf = (core, options) => {
+  const retries = options?.retries ?? core.retries;
+  const retryFor = options?.retryFor ?? core.retryFor;
+  if (!Number.isSafeInteger(retries) || retries < 1) throw new ArgumentError('retries must be a positive integer');
+  if (typeof retryFor !== 'number' || !(retryFor > 0)) {
+    throw new ArgumentError('retryFor must be a positive number of ms (Infinity: no bound)');
+  }
+  return { retries, retryFor, startedMs: Date.now() };
+};
+
+// A write met a conflict: made again while it has tries and time left and the application's `onConflict` (a hook:
+// inside the queue, contained as one) does not answer `false` — the records read again and the pause taken first;
+// thrown as given up otherwise, saying why.
+const settleConflict = async (core, tries, kind, sid, attempt, error) => {
+  const elapsed = Date.now() - tries.startedMs;
+  let reason = null;
+  if (attempt >= tries.retries) reason = 'retries';
+  else if (elapsed >= tries.retryFor) reason = 'time';
+  else {
+    const info = { kind, sid, sids: error.sids ?? [], uniques: error.uniques ?? [], attempt, elapsed };
+    if ((await core.hook('onConflict', info)) === false) reason = 'refused';
+  }
+  if (reason !== null) throw exhausted(sid, attempt, error, reason, elapsed);
   await core.reread(error.sids ?? [], error.uniques ?? []);
-  await conflictPause(attempt);
+  await conflictPause(attempt, core.backoff);
 };
 
 const commitLocal = async (core, type, sid, payload, options) => {
+  const tries = core.many ? triesOf(core, options) : null;
   for (let attempt = 1; ; attempt++) {
     const made = await prepare(core, type, sid, payload, options);
     const { op } = made;
@@ -1073,8 +1105,7 @@ const commitLocal = async (core, type, sid, payload, options) => {
         await issued.ticket.done;
       } catch (error) {
         if (!isConflict(error)) throw error;
-        if (attempt >= core.retries) throw exhausted(sid, attempt, error);
-        await settleConflict(core, error, attempt);
+        await settleConflict(core, tries, 'write', sid, attempt, error);
         continue;
       }
     }
@@ -1179,13 +1210,13 @@ const tracedPrepare = async (core, type, sid, payload, options) => {
 // more than once there, as an optimistic transaction does), `core.retries` times.
 const transact = async (core, fn, options = {}) => {
   if (!core.many) return transactOnce(core, fn, options);
+  const tries = triesOf(core, options);
   for (let attempt = 1; ; attempt++) {
     try {
       return await transactOnce(core, fn, options);
     } catch (error) {
       if (!isConflict(error) || error.attempts !== undefined) throw error;
-      if (attempt >= core.retries) throw exhausted(error.sids?.[0] ?? '(a transaction)', attempt, error);
-      await settleConflict(core, error, attempt);
+      await settleConflict(core, tries, 'transact', error.sids?.[0] ?? null, attempt, error);
     }
   }
 };

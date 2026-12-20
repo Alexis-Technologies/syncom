@@ -1,6 +1,13 @@
 import { expectAssignable, expectType } from 'tsd';
 import * as browser from '../browser.js';
-import type { CrdtDelta, Database, StorageOptions } from '../browser.js';
+import type {
+  CrdtDelta,
+  Database,
+  RetryOptions,
+  StorageOptions,
+  WriteConflictInfo,
+  WritersOptions,
+} from '../browser.js';
 import { memory } from '../src/memory/memory.js';
 
 // The split is the files layer; the crypto halves are the subpaths' (signing.browser.d.ts).
@@ -33,6 +40,10 @@ expectAssignable<StorageOptions>({
   hooks: { beforeWrite: () => undefined },
   sync: { hooks: { beforeConnect: () => false } },
 });
+// How a write is made again after a conflict (several writers) reaches the browser half too.
+expectAssignable<WritersOptions>({ mode: 'many', backoff: { step: 0, max: 0 }, retryFor: 1000 });
+expectAssignable<RetryOptions>({ retries: 1 });
+expectAssignable<NonNullable<WritersOptions['onConflict']>>((info: WriteConflictInfo) => info.attempt < 2);
 // The types of the CRDT branch reach the browser half too.
 expectAssignable<browser.Patch>({ action: 'put', field: 'n', value: 1 });
 expectAssignable<browser.Version>({ tag: 'v1' });

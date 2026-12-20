@@ -630,6 +630,200 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual((await db.get(sid)).n, 4, 'the seqs taken back: the next write goes on');
   });
 
+  it("should take a call's own tries over the database's: one try for a transaction whose fn must run once", async (t) => {
+    const { engine, refuse, tried } = conflicting(medium());
+    const db = await createDatabase({ engine, path: `tries-${++n}`, logger: false, writers: { retries: 8 } });
+    t.after(() => db.close().catch(() => {}));
+    await db.set('a', { n: 0 });
+    // One try asked of the call: the conflict at once, the database's eight tries not taken.
+    refuse(1);
+    await assert.rejects(db.update('a', { n: 1 }, { retries: 1 }), (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_WRITE_CONFLICT');
+      assert.deepStrictEqual([error.sid, error.attempts, error.reason], ['a', 1, 'retries']);
+      assert.ok(error.elapsed >= 0);
+      return true;
+    });
+    assert.strictEqual(tried(), 1);
+    // More asked of a call than it needs: it lands at its third try — a counter's, a set's, a document's alike.
+    refuse(2);
+    await db.inc('a', 'hits', 1, { retries: 3 });
+    assert.strictEqual(tried(), 3);
+    refuse(1);
+    await db.set('b', { n: 0 }, { retries: 2 });
+    assert.strictEqual(tried(), 2);
+    // A transaction whose function has effects outside it runs once, or not at all.
+    let runs = 0;
+    refuse(1);
+    const once = db.transact(
+      async (tx) => {
+        runs++;
+        await tx.update('a', { n: 2 });
+      },
+      { retries: 1 },
+    );
+    await assert.rejects(once, { code: 'ALX_ERR_WRITE_CONFLICT', reason: 'retries', attempts: 1 });
+    assert.strictEqual(runs, 1);
+    assert.strictEqual((await db.get('a')).n, 0, 'nothing of it landed');
+    await assert.rejects(db.update('a', { n: 1 }, { retries: 0 }), { name: 'ArgumentError' });
+    await assert.rejects(
+      db.transact(() => {}, { retryFor: -1 }),
+      { name: 'ArgumentError' },
+    );
+  });
+
+  it("should give a write up at its time or at onConflict's word, and pause between tries as writers.backoff says", async (t) => {
+    const { engine, refuse, tried } = conflicting(medium());
+    let answer = () => true;
+    const writers = { retries: 50, backoff: { step: 0, max: 0 }, onConflict: (info) => answer(info) };
+    const db = await createDatabase({ engine, path: `levers-${++n}`, logger: false, writers });
+    t.after(() => db.close().catch(() => {}));
+    await db.set('a', { n: 0 });
+    // The application's word on every conflict: what it is told, and `false` gives the write up there.
+    const asked = [];
+    answer = (info) => {
+      asked.push(info);
+      return info.attempt < 2;
+    };
+    refuse(50);
+    await assert.rejects(db.update('a', { n: 1 }), { code: 'ALX_ERR_WRITE_CONFLICT', reason: 'refused', attempts: 2 });
+    const { elapsed, ...first } = asked[0];
+    assert.deepStrictEqual(first, { kind: 'write', sid: 'a', sids: ['a'], uniques: [], attempt: 1 });
+    assert.ok(elapsed >= 0);
+    assert.strictEqual(asked.length, 2);
+    // A transaction is told it is one; a word that throws is the hook's failure, and the next write is as ever.
+    answer = (info) => info.kind !== 'transact';
+    refuse(50);
+    await assert.rejects(
+      db.transact((tx) => tx.update('a', { n: 1 })),
+      { code: 'ALX_ERR_WRITE_CONFLICT', reason: 'refused', attempts: 1 },
+    );
+    answer = () => {
+      throw new Error('no word');
+    };
+    refuse(50);
+    await assert.rejects(db.update('a', { n: 1 }), { code: 'ALX_ERR_HOOK_FAILED', hook: 'onConflict' });
+    // It runs inside the write: a write to the database from it would wait for itself, and is refused.
+    answer = () => db.set('other', { n: 1 });
+    refuse(50);
+    await assert.rejects(db.update('a', { n: 1 }), (error) => {
+      assert.deepStrictEqual(
+        [error.code, error.hook, error.cause.code],
+        ['ALX_ERR_HOOK_FAILED', 'onConflict', 'ALX_ERR_IN_HOOK'],
+      );
+      return true;
+    });
+    assert.strictEqual(await db.get('other'), null);
+    // No pause asked: twenty conflicts in a row cost twenty tries and no time to speak of.
+    answer = () => true;
+    refuse(20);
+    const startedMs = Date.now();
+    await db.update('a', { n: 2 });
+    assert.strictEqual(tried(), 21);
+    assert.ok(Date.now() - startedMs < 1000, `took ${Date.now() - startedMs} ms`);
+    // A time to give up at, the database's or the call's: whichever of the tries and the time comes first.
+    const slow = { retries: 10_000, backoff: { step: 10, max: 10 }, retryFor: 60 };
+    const timed = await createDatabase({ engine, path: `timed-${++n}`, logger: false, writers: slow });
+    t.after(() => timed.close().catch(() => {}));
+    await timed.set('a', { n: 0 });
+    for (const options of [undefined, { retryFor: 30 }]) {
+      refuse(10_000);
+      await assert.rejects(timed.update('a', { n: 1 }, options), (error) => {
+        assert.deepStrictEqual([error.code, error.reason], ['ALX_ERR_WRITE_CONFLICT', 'time']);
+        assert.ok(error.elapsed >= (options?.retryFor ?? 60), `gave up after ${error.elapsed} ms`);
+        assert.ok(error.attempts < 10_000);
+        return true;
+      });
+    }
+    refuse(0);
+    // What the levers may be is checked at the door.
+    const open = (given) => createDatabase({ engine, path: `door-${++n}`, logger: false, writers: given });
+    for (const given of [
+      { backoff: { step: 5, max: 1 } },
+      { backoff: { step: -1 } },
+      { backoff: { nope: 1 } },
+      { backoff: 4 },
+      { retryFor: 0 },
+      { retryFor: '1s' },
+      { onConflict: true },
+      { mode: 'one', retryFor: 10 },
+    ]) {
+      await assert.rejects(async () => open(given), { name: 'ArgumentError' }, JSON.stringify(given));
+    }
+  });
+
+  it("should take a call's own tries in every write method: the kinds', a patch's, a cursor's, a collection's", async (t) => {
+    const { engine, refuse, tried } = conflicting(medium());
+    const schema = { entities: { Note: { sidField: 'code' } } };
+    const writers = { retries: 8, backoff: { step: 0, max: 0 } };
+    const db = await createDatabase({ engine, path: `every-${++n}`, logger: false, schema, writers });
+    t.after(() => db.close().catch(() => {}));
+    await db.set('a', { n: 0, gone: 1 });
+    await db.add('a', 'tags', ['x']);
+    await db.splice('a', 'body', 0, 0, 'hello');
+    await db.push('a', 'items', [1, 2, 3]);
+    await db.treeMove('a', 'outline', 'n1');
+    await db.Note.insert({ code: 'k1', n: 0 });
+    const note = await db.Note.document('k1');
+    const once = { retries: 1 };
+    const calls = {
+      set: () => db.set('a', { n: 1 }, once),
+      insert: () => db.insert({ n: 1 }, once),
+      update: () => db.update('a', { n: 1 }, once),
+      operators: () => db.update('a', { $set: { n: 1 } }, once),
+      swap: () => db.swap('a', { n: 1 }, { n: 0 }, once),
+      modify: () => db.modify('a', (data) => ({ ...data, n: 1 }), once),
+      unset: () => db.unset('a', 'gone', once),
+      inc: () => db.inc('a', 'hits', 1, once),
+      add: () => db.add('a', 'tags', ['y'], once),
+      remove: () => db.remove('a', 'tags', ['x'], once),
+      splice: () => db.splice('a', 'body', 5, 0, '!', once),
+      push: () => db.push('a', 'items', [4], once),
+      setAt: () => db.setAt('a', 'items', 0, 9, once),
+      move: () => db.move('a', 'items', 0, 2, once),
+      updateText: () => db.updateText('a', 'body', 'hello there', once),
+      mark: () => db.mark('a', 'body', 0, 2, 'bold', true, once),
+      unmark: () => db.unmark('a', 'body', 0, 2, 'bold', once),
+      applyDelta: () => db.applyDelta('a', 'body', [{ retain: 5 }, { insert: '?' }], once),
+      treeMove: () => db.treeMove('a', 'outline', 'n2', null, once),
+      treeRemove: () => db.treeRemove('a', 'outline', 'n1', once),
+      applyPatches: () => db.applyPatches('a', [{ action: 'put', field: 'n', value: 5 }], once),
+      compact: () => db.compact('a', once),
+      delete: () => db.delete('a', once),
+      'collection.insert': () => db.Note.insert({ code: 'k2', n: 0 }, once),
+      'collection.upsert': () => db.Note.upsert({ code: 'k1', n: 1 }, once),
+      'collection.insertIfAbsent': () => db.Note.insertIfAbsent({ code: 'k3', n: 0 }, once),
+      'collection.bulkInsert': () => db.Note.bulkInsert([{ code: 'k4', n: 0 }], once),
+      'collection.remove': () => db.Note.remove(once),
+      'cursor.update': () => db.Note.select({}).update({ n: 2 }, once),
+      'cursor.delete': () => db.Note.select({}).delete(once),
+      'document.save': () => {
+        note.n = 3;
+        return note.save(once);
+      },
+      'mql.updateOne': () => db.Note.updateOne({ sid: 'k1' }, { $set: { n: 4 } }, once),
+      'mql.insertMany': () => db.Note.insertMany([{ code: 'k5', n: 0 }], once),
+      'mql.deleteMany': () => db.Note.deleteMany({}, once),
+    };
+    for (const name of Object.keys(calls)) {
+      refuse(1);
+      await assert.rejects(calls[name](), { code: 'ALX_ERR_WRITE_CONFLICT', reason: 'retries', attempts: 1 }, name);
+      assert.strictEqual(tried(), 1, `${name}: tried once`);
+    }
+    // Nothing of them landed, and the same calls without a bound of their own go through at the second try.
+    assert.deepStrictEqual(await db.get('a'), {
+      n: 0,
+      gone: 1,
+      tags: ['x'],
+      body: 'hello',
+      items: [1, 2, 3],
+      outline: [{ id: 'n1', children: [] }],
+    });
+    refuse(1);
+    await db.splice('a', 'body', 5, 0, '!');
+    assert.strictEqual(tried(), 2);
+    assert.strictEqual((await db.get('a')).body, 'hello!');
+  });
+
   it('should tell what a transaction did once, however often a conflict made it run again', async (t) => {
     const { engine, refuse, tried } = conflicting(medium());
     const db = await createDatabase({

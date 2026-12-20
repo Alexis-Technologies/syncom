@@ -8,7 +8,7 @@
 // `methods`); Storage keeps one delegate per method here, and a stub that
 // refuses with ALX_ERR_PLUGIN_MISSING for a plugin's method it was not opened with.
 
-const { fieldName, fieldNames, setElements } = require('./args.js');
+const { fieldName, fieldNames, setElements, triesIn } = require('./args.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 // Each returns the commit's promise as it is (`core.write`, no async frame
@@ -19,7 +19,7 @@ const { ArgumentError } = require('./argument-errors.js');
 const inc = (core, sid, key, value = 1, options) => {
   fieldName('inc', key);
   if (!Number.isFinite(value)) throw new ArgumentError('inc() takes a finite number');
-  return core.write('inc', sid, { key, value }, { actor: options?.actor });
+  return core.write('inc', sid, { key, value }, triesIn(options));
 };
 
 /**
@@ -30,11 +30,11 @@ const inc = (core, sid, key, value = 1, options) => {
  * whole-record write brings one back — src/commit.js prepareOp).
  */
 const add = (core, sid, key, elements, options) =>
-  core.write('add', sid, { key, value: setElements('add', key, elements) }, { actor: options?.actor });
+  core.write('add', sid, { key, value: setElements('add', key, elements) }, triesIn(options));
 
 /** Removes from set field `key` the `elements` this node has seen added; one it never saw is left alone. */
 const remove = (core, sid, key, elements, options) =>
-  core.write('remove', sid, { key, value: setElements('remove', key, elements) }, { actor: options?.actor });
+  core.write('remove', sid, { key, value: setElements('remove', key, elements) }, triesIn(options));
 
 /**
  * Removes fields of record `sid` — one name or an array of them — of any
@@ -42,6 +42,6 @@ const remove = (core, sid, key, elements, options) =>
  * a newer one brings back. Fields the record does not hold are no op.
  */
 const unset = (core, sid, fields, options) =>
-  core.write('unset', sid, { value: fieldNames('unset', fields) }, { actor: options?.actor });
+  core.write('unset', sid, { value: fieldNames('unset', fields) }, triesIn(options));
 
 module.exports = { inc, add, remove, unset };

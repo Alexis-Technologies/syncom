@@ -41,7 +41,13 @@ const BULK_OPS = new Set(['insertOne', 'updateOne', 'updateMany', 'replaceOne', 
 
 const refuse = (what) => new ArgumentError(`mql: ${what}`);
 const isOwnVerdict = (error) => error instanceof TypeError || ROW_CODES.has(error?.code);
-const transactOf = (options) => ({ actor: options.actor, message: options.message });
+// What a method's transaction takes of its options: who and why, and the call's own tries (several writers).
+const transactOf = (options) => ({
+  actor: options.actor,
+  message: options.message,
+  retries: options.retries,
+  retryFor: options.retryFor,
+});
 
 // A verdict as `writeErrors` carries it: JSON, so it crosses a channel (/shared).
 const verdictOf = (index, error) => {

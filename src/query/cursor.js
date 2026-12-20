@@ -1118,7 +1118,13 @@ class Cursor {
           written++;
         }
       },
-      { actor: options.actor, message: options.message, source: options.source },
+      {
+        actor: options.actor,
+        message: options.message,
+        source: options.source,
+        retries: options.retries,
+        retryFor: options.retryFor,
+      },
     );
     return { matched: sids.length, written };
   }

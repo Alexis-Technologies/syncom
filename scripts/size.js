@@ -313,7 +313,9 @@ const ENTRIES = [
   // 99.35 with the marker of the reserved keys only added to at an open under several writers, moved by one instance
   // at a time (`@uniques`; review №11, SC-9; 2026-12-20) (99.326 KB measured, 114 B of it). 99.35, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.35 },
+  // 100.15 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
+  // and retryFor handed on by every write method (100.135 KB measured, 828 B of it). 100.15, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 100.15 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -503,7 +505,9 @@ const ENTRIES = [
   // alexiskills review, E12; 2026-11-28) (9.216 KB measured). 9.25, raised by measure.
   // 9.3 with a word on a joined state taken on proof (src/word.js), and the proofs of the streams the log let go of
   // kept (src/proofs.js) (2026-12-15) (9.260 KB measured, 17 B of it). 9.3, raised by measure.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.3 },
+  // 9.35 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
+  // and retryFor handed on by every write method (9.329 KB measured, 35 B of it). 9.35, raised by measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.35 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -986,7 +990,9 @@ const ENTRIES = [
   // 244.1 with the marker of the reserved keys only added to at an open under several writers, moved by one instance
   // at a time (`@uniques`; review №11, SC-9; 2026-12-20) (244.053 KB measured, 117 B of it). 244.1, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 244.1 },
+  // 245 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries and
+  // retryFor handed on by every write method (244.990 KB measured, 960 B of it). 245, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 245 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1578,7 +1584,9 @@ const ENTRIES = [
     // 45.95, raised by measure.
     // 46 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
     // logged at debug (2026-12-19) (45.954 KB measured, 33 B of it). 46, raised by measure.
-    budget: 46,
+    // 46.35 with the retry levers of several writers: writers.backoff, retryFor and onConflict, a call's own retries
+    // and retryFor handed on by every write method (46.318 KB measured, 329 B of it). 46.35, raised by measure.
+    budget: 46.35,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.

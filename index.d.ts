@@ -2246,7 +2246,8 @@ export interface StorageOptions<S extends Schema = Schema> {
    * local write lands with its log group in ONE transaction, its records at the rev it read them at; where another
    * instance moved one first it is read again and the write made again from its prepare (`ifMatch`, `swap`, an
    * insert's absence, the validator and the unique keys decided again), `retries` times, then
-   * `ALX_ERR_WRITE_CONFLICT`. Every unique key is checked by the storage (a reservation claimed in the set), every
+   * `ALX_ERR_WRITE_CONFLICT` — how often, how long and with what pause is `WritersOptions`' to say, a call's own
+   * `retries` and `retryFor` over it. Every unique key is checked by the storage (a reservation claimed in the set), every
    * write lands at once (`defer: 0`), and the others' writes are heard through the engine's change stream. Needs an
    * engine with `capabilities.concurrent` (MongoDB with `transactions` and `changes`, SQLite, IndexedDB with a
    * channel). What one writer alone may do is refused (`ALX_ERR_MANY_WRITERS`, `details.feature`): `tag()` and a
@@ -2256,7 +2257,7 @@ export interface StorageOptions<S extends Schema = Schema> {
    * (`ALX_ERR_MANY_WRITERS`, `details.feature: 'one'`), and `'one'` given by name makes it one writer's again once no
    * slot is held (`ALX_ERR_LOCKED` while one is).
    */
-  writers?: 'one' | 'many' | { mode?: 'one' | 'many'; instance?: string; slots?: number; retries?: number };
+  writers?: 'one' | 'many' | WritersOptions;
   /** The listener cap of the storage and its sync manager (default 100); exceeding it throws. */
   maxListeners?: number;
   /** The in-memory entry cache: the last `max` records read or written (default 5000); a live Record pins its own. */
@@ -2329,13 +2330,67 @@ export type Collections<S extends Schema> = [EntityNames<S>] extends [never]
   ? {}
   : { readonly [K in EntityNames<S>]: SyncomCollection<EntityOutput<S, K>, EntityInput<S, K>> };
 
-export interface StorageDataOptions {
+/**
+ * How one call is made again where another instance moved its records first (several writers, `writers: 'many'`),
+ * over what `createDatabase({ writers })` says for the database. Every write method takes them, a transaction for
+ * its `fn` (a write made through `tx` is the transaction's: its own are not read). With one writer nothing
+ * conflicts and they are not read.
+ */
+export interface RetryOptions {
+  /** How many times the call is tried, the first included (a positive integer): `1` makes it once — a transaction's `fn` runs once — and a conflict rejects at once. */
+  retries?: number;
+  /** For how long it is tried again, in ms: no try starts past it. Whichever of `retries` and `retryFor` comes first gives the call up. */
+  retryFor?: number;
+}
+
+/** What `writers.onConflict` is told of a write that met a conflict, before it is made again. */
+export interface WriteConflictInfo {
+  /** A write of one record, or a transaction (`transact()`, a bulk, `modify()`, a patch batch). */
+  readonly kind: 'write' | 'transact';
+  /** The record written; of a transaction the first whose rev moved, `null` where none did (a unique value alone). */
+  readonly sid: string | null;
+  /** The records another instance moved first. */
+  readonly sids: readonly string[];
+  /** The unique values another record holds: `[entity, key, value, holder]`. */
+  readonly uniques: readonly (readonly [string, string, string, string])[];
+  /** The try that met the conflict, from 1. */
+  readonly attempt: number;
+  /** Ms since the call's first try. */
+  readonly elapsed: number;
+}
+
+/** `createDatabase({ writers })` in full: who writes the database and, with several writers, how a write is made again after a conflict. */
+export interface WritersOptions {
+  mode?: 'one' | 'many';
+  /** The slot this instance writes through, by name (a sid's characters): its node across restarts. Default: the first free of `slots`. */
+  instance?: string;
+  /** How many slots there are to take where no `instance` is named (default 64). */
+  slots?: number;
+  /** How many times a write is tried, the first included (default 8; `1`: never again). A peer's page is landed again as often. */
+  retries?: number;
+  /**
+   * The pause before a write is made again: a random wait of up to `step` ms doubled at every try, `max` ms at most
+   * (default `{ step: 4, max: 250 }`; `{ step: 0, max: 0 }` no pause at all).
+   */
+  backoff?: { step?: number; max?: number };
+  /** For how long a write is tried again, in ms (default `Infinity`): no try starts past it, whatever `retries` leaves. */
+  retryFor?: number;
+  /**
+   * The application's word on every conflict of a local write or transaction, asked before it is made again (never
+   * past `retries` or `retryFor`, never for a peer's page): `false` gives the write up there
+   * (`ALX_ERR_WRITE_CONFLICT`, `reason: 'refused'`), anything else lets it go on. A hook: it runs inside the
+   * operation, a throw is the write's `HookError`, and a write to the database from it is `ALX_ERR_IN_HOOK`.
+   */
+  onConflict?: (info: WriteConflictInfo) => boolean | void | Promise<boolean | void>;
+}
+
+export interface StorageDataOptions extends RetryOptions {
   encrypted?: boolean;
   /** The actor of this write, over `createDatabase({ actor })`. */
   actor?: string;
 }
 
-export interface WriteOptions {
+export interface WriteOptions extends RetryOptions {
   actor?: string;
 }
 

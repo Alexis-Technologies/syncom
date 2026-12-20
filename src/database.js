@@ -68,7 +68,7 @@ const { NO_COLLECTION_METHODS, checkOrm, withCollectionMethods, tombstone, opera
 const { dropDatabase } = require('./drop.js');
 const { Observers } = require('./observe.js');
 const { DeferredWindow } = require('./defer.js');
-const { fieldName } = require('./args.js');
+const { fieldName, triesIn } = require('./args.js');
 const { compose, composeData, decompose } = require('./compose.js');
 const { diffViews } = require('./patch.js');
 
@@ -403,6 +403,9 @@ class Database extends Emitter {
     this.#otel = DISABLED;
     this.#engine = this.#engineOf(options);
     this.#hooks = normalizeHooks(options.hooks, STORAGE_HOOKS, 'Storage');
+    // Several writers: the application's word on a write that met a conflict runs as a hook — inside the queue,
+    // contained as one (`core.hook('onConflict', info)`, src/commit.js `settleConflict`).
+    this.#hooks.onConflict = this.#isMany ? settings.writers.onConflict : null;
     return this.#init();
   }
 
@@ -1178,6 +1181,9 @@ class Database extends Emitter {
       // another instance moved its records first — so many times, then ALX_ERR_WRITE_CONFLICT.
       many: this.#isMany,
       retries: this.#retries,
+      // For how long a write is made again, and the pause between two tries (`createDatabase({ writers })`).
+      retryFor: this.#isMany ? this.#settings.writers.retryFor : Infinity,
+      backoff: this.#isMany ? this.#settings.writers.backoff : null,
       // The records named read again from the engine: the cache dropped, the catalog's row and a live Document
       // made again (a conflict's, before the write is tried again).
       reread: (sids, uniques) => this.#rereadConflict(sids, uniques),
@@ -2625,14 +2631,17 @@ class Database extends Emitter {
     if (!this.#isMany) return this.#persistOnce(touched, fromSeq, toSeq);
     // Several writers: a record another instance moved since the batch read it is read again, the batch's ops of it
     // applied again over what it is now — an op joins whatever it meets — and the batch landed again.
+    const { retryFor, backoff } = this.#settings.writers;
+    const startedMs = Date.now();
     for (let tries = 1; ; tries++) {
       try {
         return await this.#persistOnce(touched, fromSeq, toSeq);
       } catch (error) {
-        if (error?.code !== 'ALX_ERR_WRITE_CONFLICT' || tries >= this.#retries) throw error;
+        const isOver = tries >= this.#retries || Date.now() - startedMs >= retryFor;
+        if (error?.code !== 'ALX_ERR_WRITE_CONFLICT' || isOver) throw error;
         await this.#refold(touched, error.sids ?? [], fromSeq, toSeq);
         // The pause a local write takes between its tries: eight rounds at once met the same writer eight times.
-        await conflictPause(tries);
+        await conflictPause(tries, backoff);
       }
     }
   }
@@ -2780,8 +2789,8 @@ class Database extends Emitter {
   // Public API
 
   async saveData(sid, data, options = {}) {
-    const { encrypted = this.#encrypted, actor, expect = null } = options;
-    await this[COMMIT]('write', sid, { data }, { encrypted, actor, expect });
+    const { encrypted = this.#encrypted, actor, expect = null, retries, retryFor } = options;
+    await this[COMMIT]('write', sid, { data }, { encrypted, actor, expect, retries, retryFor });
   }
 
   async loadData(sid) {
@@ -3098,20 +3107,21 @@ class Database extends Emitter {
    * tombstone — read by whoever reads it (a `change` of `action: 'delete'`
    * with `data`, a peer's hook), never by `get()`, which answers null.
    */
-  async delete(sid, { actor, data } = {}) {
-    await this[COMMIT]('delete', sid, tombstone(data), { actor });
+  async delete(sid, { actor, data, retries, retryFor } = {}) {
+    await this[COMMIT]('delete', sid, tombstone(data), { actor, retries, retryFor });
     this.#records.delete(sid);
   }
 
   // `purge()` over several sids: the ops as one transaction, the scrubs after.
-  async #purgeMany(sids, { actor } = {}) {
+  async #purgeMany(sids, options) {
+    const tries = triesIn(options);
     const run = () =>
       transact(
         this.#core,
         async (tx) => {
-          for (let i = 0; i < sids.length; i++) await tx.commit('purge', sids[i], {}, { actor });
+          for (let i = 0; i < sids.length; i++) await tx.commit('purge', sids[i], {}, tries);
         },
-        { actor },
+        tries,
       );
     const { done } = await this.#run(run);
     if (done !== null) await done;
@@ -3173,8 +3183,8 @@ class Database extends Emitter {
    * and a scrub of every entry of the sid from this node's log — peers do
    * the same when it reaches them. The chain holds hashes only. Idempotent.
    */
-  async purge(sid, { actor } = {}) {
-    await this[COMMIT]('purge', sid, {}, { actor });
+  async purge(sid, { actor, retries, retryFor } = {}) {
+    await this[COMMIT]('purge', sid, {}, { actor, retries, retryFor });
     await this.#core.scrub([sid]);
     this.#records.delete(sid);
   }
@@ -3198,15 +3208,15 @@ class Database extends Emitter {
       }
       // The operators and a condition are decided inside the queue, over the record as it is: a transaction.
       if (ifMatch !== null || hasOperators) {
-        return this.transact((tx) => tx.update(sid, delta, options), { actor: options?.actor });
+        return this.transact((tx) => tx.update(sid, delta, options), triesIn(options));
       }
       // A record held here and live is there: no file to ask.
       const current = this.#currentNow(sid);
       if (current !== undefined && current !== null && (current.encrypted || isAlive(current))) {
-        return this.#write('set', sid, { data: delta }, { actor: options?.actor });
+        return this.#write('set', sid, { data: delta }, triesIn(options));
       }
     }
-    return this.#update(sid, delta, options?.actor);
+    return this.#update(sid, delta, options);
   }
 
   /**
@@ -3220,15 +3230,15 @@ class Database extends Emitter {
    */
   modify(sid, fn, options = {}) {
     if (typeof fn !== 'function') return Promise.reject(new ArgumentError('modify() takes a function'));
-    const { actor, message, source } = options;
-    return this.transact((tx) => modifyIn(tx, sid, fn, { actor }), { actor, message, source });
+    const { actor, message, source, retries, retryFor } = options;
+    return this.transact((tx) => modifyIn(tx, sid, fn, { actor }), { actor, message, source, retries, retryFor });
   }
 
-  async #update(sid, delta, actor) {
+  async #update(sid, delta, options) {
     if (!isRecordSid(sid)) throw invalidSid(sid);
     if (!(await this.has(sid))) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
     if (!isPlainObject(delta)) throw new ArgumentError('update() takes a plain object');
-    await this[COMMIT]('set', sid, { data: delta }, { actor });
+    await this[COMMIT]('set', sid, { data: delta }, triesIn(options));
   }
 
   // The field kinds beyond registers: counters and sets from src/fields.js,
@@ -3458,9 +3468,9 @@ class Database extends Emitter {
    * record as it reads (the lens applied, the read hooks not run), so two
    * concurrent swaps on one expectation cannot both pass.
    */
-  async swap(sid, changes, prev, { actor } = {}) {
+  async swap(sid, changes, prev, { actor, retries, retryFor } = {}) {
     if (!isPlainObject(changes) || !isPlainObject(prev)) throw new ArgumentError('swap() takes two plain objects');
-    const op = await this[COMMIT]('set', sid, { data: changes }, { actor, expect: prev });
+    const op = await this[COMMIT]('set', sid, { data: changes }, { actor, expect: prev, retries, retryFor });
     return op !== MISMATCH;
   }
 

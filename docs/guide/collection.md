@@ -124,8 +124,9 @@ record of the collection (not the elements of a set, which is the database's `re
 
 <<< @/examples/collection.mjs#runtime
 
-`remove()` takes `{ purge, actor }` and nothing else, so `remove({ done: true })` is a `TypeError` rather
-than an accident: delete the records a query matches with `select(query).delete()`.
+`remove()` takes its own options (`purge`, `actor`, and `retries` and `retryFor` for several writers) and nothing
+else, so `remove({ done: true })` is a `TypeError` rather than an accident: delete the records a query matches
+with `select(query).delete()`.
 
 ## Records outside a collection
 

@@ -84,6 +84,32 @@ console.log(api.stats().writers.slot, worker.stats().writers.slot); // '0' '1'
 await new Promise((resolve) => setTimeout(resolve, 100));
 assert.equal((await api.get(card)).votes, 2);
 assert.notEqual(api.stats().writers.slot, worker.stats().writers.slot);
+
+// #region retries
+// How a write is made again after a conflict is yours to say: for the database, and for one call over it.
+const batch = await createDatabase({
+  engine: shared,
+  path: 'board',
+  writers: {
+    mode: 'many',
+    retries: 12, // the tries of one write, the first included (8 by default)
+    backoff: { step: 2, max: 100 }, // the pause before a try: up to 2 ms, doubled at every try, 100 ms at most
+    retryFor: 2000, // no try starts 2 s after the first
+    onConflict: ({ kind, attempt }) => kind === 'write' || attempt < 3, // false gives the write up there
+  },
+});
+// One call's own bound: this function runs once, and a conflict rejects at once.
+const report = await batch.transact(
+  async (tx) => {
+    await tx.inc(card, 'votes', 1);
+    return 'sent once';
+  },
+  { retries: 1 },
+);
+// #endregion retries
+assert.equal(report, 'sent once');
+assert.equal((await batch.get(card)).votes, 3);
+await batch.close();
 await worker.close();
 await api.close();
 await shared.destroy();

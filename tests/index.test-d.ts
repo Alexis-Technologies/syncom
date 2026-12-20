@@ -1260,8 +1260,39 @@ storage.document<Post>('id').then((record) => {
   expectType<number | undefined>((await db.records.get('a'))?.rev);
   expectType<'one' | 'many'>((await syncom.createDatabase({ writers: 'many' })).stats().writers.mode);
   expectError(syncom.createDatabase({ writers: 'some' }));
+  // How a write is made again after a conflict: the database's levers, and a call's own over them.
+  expectAssignable<syncom.WritersOptions>({ mode: 'many', instance: 'web-1', slots: 8, retries: 4 });
+  expectAssignable<StorageOptions>({
+    writers: {
+      mode: 'many',
+      backoff: { step: 2, max: 100 },
+      retryFor: 5000,
+      onConflict: (info) => {
+        expectType<syncom.WriteConflictInfo>(info);
+        expectType<'write' | 'transact'>(info.kind);
+        expectType<string | null>(info.sid);
+        expectType<readonly string[]>(info.sids);
+        expectType<number>(info.attempt);
+        expectType<number>(info.elapsed);
+        return info.attempt < 3;
+      },
+    },
+  });
+  expectAssignable<syncom.WritersOptions>({ onConflict: async () => {} });
+  expectError<syncom.WritersOptions>({ backoff: 4 });
+  expectError<syncom.WritersOptions>({ backoff: { nope: 1 } });
+  expectError<syncom.WritersOptions>({ onConflict: true });
+  expectAssignable<syncom.RetryOptions>({ retries: 1, retryFor: 200 });
+  expectAssignable<syncom.WriteOptions>({ actor: 'ada', retries: 1 });
+  expectAssignable<syncom.TransactOptions>({ message: 'm', retries: 1, retryFor: 200 });
+  expectAssignable<syncom.StorageDataOptions>({ retries: 2 });
+  expectAssignable<syncom.DeleteOptions>({ retryFor: 50 });
+  expectError<syncom.WriteOptions>({ retries: '1' });
   // Where what writes for the whole database runs.
   const many = await syncom.createDatabase({ writers: 'many' });
+  expectType<Promise<void>>(many.update('a', { n: 1 }, { retries: 1 }));
+  expectType<Promise<void>>(many.inc('a', 'hits', 1, { retries: 2, retryFor: 100 }));
+  expectType<Promise<number>>(many.transact(() => 1, { retries: 1 }));
   expectType<boolean>(many.maintenance.isLeader());
   expectType<() => void>(many.maintenance.live((db) => expectType<syncom.Database>(db)));
   // The unique keys' reservations: a write set's member, a store where the engine keeps them.

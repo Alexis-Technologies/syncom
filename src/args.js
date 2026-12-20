@@ -151,6 +151,10 @@ const setElements = (method, key, elements) => {
   return elements;
 };
 
+// What a write method hands the commit of its caller's options: who made the write, and the call's own tries
+// (`retries`, `retryFor`: how a write another instance moved first is made again, with several writers).
+const triesIn = (options) => ({ actor: options?.actor, retries: options?.retries, retryFor: options?.retryFor });
+
 module.exports = {
   isNodeId,
   isJsonValue,
@@ -162,4 +166,5 @@ module.exports = {
   treeArgs,
   markArgs,
   setElements,
+  triesIn,
 };

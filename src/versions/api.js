@@ -247,9 +247,9 @@ const diff = async (core, sid, from, to) => {
  * applied: new ops that lead back, so the step is a version of its own
  * and merges like any write. Resolves to how many ops it took.
  */
-const restore = async (core, sid, at, { actor, source = null } = {}) => {
+const restore = async (core, sid, at, { actor, source = null, retries, retryFor } = {}) => {
   if (at === undefined) throw new ArgumentError('restore() takes a version');
-  return applyPatches(core, sid, await diff(core, sid, undefined, at), { actor, source });
+  return applyPatches(core, sid, await diff(core, sid, undefined, at), { actor, source, retries, retryFor });
 };
 
 /**

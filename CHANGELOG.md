@@ -251,6 +251,27 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **How a write is made again after a conflict is the application's to say (several writers).** With
+  `writers: 'many'` a write another instance moved first was made again 8 times at most (`writers.retries`), after a
+  pause fixed in the code, and a transaction's `fn` always ran again. Four levers now, the defaults as they were:
+  `writers.backoff: { step, max }` — the pause before a try, a random wait of up to `step` ms doubled at every try,
+  `max` at most (4 and 250; `{ step: 0, max: 0 }` none); `writers.retryFor` — a time in ms no try starts past
+  (`Infinity`), whichever of it and `retries` comes first giving the write up; `writers.onConflict(info)` — the
+  application's word before each new try of a local write or transaction (`{ kind, sid, sids, uniques, attempt,
+  elapsed }`), `false` giving it up there, run as a hook (a throw is the write's `ALX_ERR_HOOK_FAILED`, a write from
+  it `ALX_ERR_IN_HOOK`); and `retries` / `retryFor` on ONE call, over the database's — in the options of every write
+  method (`set`, `insert`, `update`, `swap`, `modify`, `unset`, `inc`, `add`, `remove`, `delete`, `purge`, the list,
+  text and tree methods, `applyDelta`, `applyPatches`, `restore`, `compact`, a Document's `save`, a collection's
+  writes, bulks and `remove()`, a cursor's `update`/`modify`/`delete`, the driver syntax's writers) and of
+  `transact()` for its `fn`: `{ retries: 1 }` runs it once and rejects at a conflict. A write given up says why:
+  `ALX_ERR_WRITE_CONFLICT` carries `reason` (`'retries'`, `'time'`, `'refused'`) and `elapsed` beside `attempts`, and
+  `sid` is `null` for a transaction whose conflict names no record (it was the text `'(a transaction)'`). A peer's page
+  is landed again by `retries`, `backoff` and `retryFor` alone. `{ mode: 'one' }` refuses the new options as it does
+  the others; `collection.remove()` takes `retries` and `retryFor` beside `purge` and `actor`. Types: `WritersOptions`,
+  `RetryOptions` (what `WriteOptions`, `StorageDataOptions` and so `TransactOptions`, `UpdateOptions`, `DeleteOptions`
+  extend), `WriteConflictInfo`, and `retries`/`retryFor` in `MqlWriteOptions`. Budgets raised by measure: the main
+  entry 100.15 (100.135 KB, 828 B of it), `/all` 245 (244.990 KB, 960 B), `/versions` 46.35 (46.318 KB, 329 B),
+  `/undo` 9.35 (9.329 KB, 35 B).
 - **Named locks.** `@alexify/syncom/locks`, in `/all`: `db.locks.request(name, [options], fn)` holds a name for one
   instance at a time among every instance over the database's medium while `fn` runs, and resolves to what `fn` answers
   — Web Locks' shape, with `ifAvailable` (`fn(null)` where the name is held), `timeout` (60 s, then `ALX_ERR_LOCKED`,

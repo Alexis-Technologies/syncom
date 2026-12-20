@@ -831,7 +831,7 @@ const runCollectionTests = (assert, createStorage) => {
     assert.deepStrictEqual(await a.Post.remove(), { removed: 0 });
   });
 
-  it('should scrub with a purge of a page every log file holding it once, and take { purge, actor } and nothing else in remove()', async (t2) => {
+  it('should scrub with a purge of a page every log file holding it once, and take its own options and nothing else in remove()', async (t2) => {
     const fsi = memory();
     const logWrites = [];
     const counted = {
@@ -854,7 +854,10 @@ const runCollectionTests = (assert, createStorage) => {
     for (let i = 0; i < 600; i++) rows.push({ i });
     const inserted = await db.Post.bulkInsert(rows);
     await db.log.flush();
-    await assert.rejects(db.Post.remove({ status: 'old' }), /takes \{ purge, actor \} and nothing else/);
+    await assert.rejects(
+      db.Post.remove({ status: 'old' }),
+      /takes \{ purge, actor, retries, retryFor \} and nothing else/,
+    );
     await assert.rejects(db.Post.remove(5), INVALID_ARGUMENT);
     assert.strictEqual(await db.Post.count(), 600, 'nothing removed by a refused call');
     logWrites.length = 0;

@@ -34,7 +34,7 @@ const IGNORED = new Set([
   'writeConcern',
 ]);
 // What a syncom write carries through (src/database.js transact).
-const WRITE_OPTIONS = new Set(['actor', 'message']);
+const WRITE_OPTIONS = new Set(['actor', 'message', 'retries', 'retryFor']);
 // What the driver's calls take that has no meaning here, and why.
 const REFUSED = Object.freeze({
   session: "a session: a transaction is the database's transact()",

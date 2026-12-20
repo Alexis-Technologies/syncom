@@ -69,8 +69,10 @@ op log and its chain are the slot's, while the records, the reservations of uniq
 database's. A write lands with its log entries in one IndexedDB transaction, its records at the `rev` it read them
 at. If another tab wrote one of them first, the transaction lands nothing, the records are read again and the write
 is made again from the start, so `expect`, `swap`, an insert's absence and the unique keys are decided over what the
-records are now. After `retries` tries, 8 by default, it rejects with `ALX_ERR_WRITE_CONFLICT`. Each tab hears the
-others' writes over the `BroadcastChannel` and reads those records again.
+records are now. After `retries` tries, 8 by default, it rejects with `ALX_ERR_WRITE_CONFLICT`; the tries, the pause
+between them and a budget of time are options of `writers`, and a call takes its own
+([Decide how a write is made again after a conflict](./storage-mongodb#decide-how-a-write-is-made-again-after-a-conflict)).
+Each tab hears the others' writes over the `BroadcastChannel` and reads those records again.
 
 It needs the channel: with `channel: null` the engine is not `concurrent` and `writers: 'many'` is refused. Every
 write lands at once (`defer: 0`) and waits for its transaction, so a tab that writes in bursts does more work than a
