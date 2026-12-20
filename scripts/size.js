@@ -310,7 +310,10 @@ const ENTRIES = [
   // (review №11, R-1; 2026-12-20) (99.081 KB measured, 46 B of it). 99.1, raised by measure.
   // 99.25 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review №11,
   // R-3 and R-4; 2026-12-20) (99.215 KB measured, 137 B of it). 99.25, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.25 },
+  // 99.35 with the marker of the reserved keys only added to at an open under several writers, moved by one instance
+  // at a time (`@uniques`; review №11, SC-9; 2026-12-20) (99.326 KB measured, 114 B of it). 99.35, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.35 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -980,7 +983,10 @@ const ENTRIES = [
   // (review №11, R-1; 2026-12-20) (243.784 KB measured, 65 B of it). 243.8, raised by measure.
   // 243.95 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review
   // №11, R-3 and R-4; 2026-12-20) (243.938 KB measured, 158 B of it). 243.95, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.95 },
+  // 244.1 with the marker of the reserved keys only added to at an open under several writers, moved by one instance
+  // at a time (`@uniques`; review №11, SC-9; 2026-12-20) (244.053 KB measured, 117 B of it). 244.1, raised by
+  // measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 244.1 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

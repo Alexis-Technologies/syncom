@@ -2537,6 +2537,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An open no longer drops the reservations another instance checks (several writers).** The marker of the keys
+  the storage reserves is the database's, and it was derived from each opener's own schema: with `writers: 'many'`
+  an instance whose schema lacked a unique key — the old build while a deploy rolls — dropped every reservation of
+  it, the next instance that named it backfilled them all again, and between the two the values were guarded by the
+  catalogs' pre-checks alone. With several writers an open now only ADDS keys (the marker keeps every key some
+  instance checks), a key is dropped by the instance that holds the maintenance alone, at a change of its
+  collections, and one instance at a time moves the marker (the named lock `@uniques`, taken only where there is
+  something to move, the marker read again under it). Budgets raised by measure: the main entry 99.35 (99.326 KB, 114
+  B of it), `/all` 244.1 (244.053 KB, 117 B).
 - **What a write set removes says what its writer judged (several writers).** Two removals knew nothing of what
   another instance had done since they were decided. A tombstone's fold removed the record by its sid: the
   maintenance leader judged it from a catalog row the change stream updates later, so a record another instance had

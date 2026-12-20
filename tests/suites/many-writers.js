@@ -461,6 +461,37 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     );
   });
 
+  it("should keep the reservations of a key an opening instance's schema does not name: an open only adds", async (t) => {
+    const { engine, path, open } = cluster(t);
+    const keyed = { entities: { User: { unique: ['email'] } } };
+    const first = await open({ schema: keyed });
+    for (let i = 0; i < 5; i++) await first.insert({ $type: 'User', email: `u${i}@x` });
+    const raw = await engine.open(path);
+    assert.strictEqual((await raw.uniques.list('User', 'email')).length, 5);
+    // An instance of a build whose schema has no such key — a deploy rolling — leaves them where they are.
+    const plain = await open({ schema: { entities: { User: {} } } });
+    assert.strictEqual((await raw.uniques.list('User', 'email')).length, 5, 'kept: another instance checks the key');
+    await assert.rejects(first.insert({ $type: 'User', email: 'u0@x' }), { name: 'ValidationError' });
+    // And the next instance that names the key finds it reserved: nothing is backfilled again.
+    let reserved = 0;
+    const counting = {
+      ...engine,
+      open: async (at, options) => {
+        const db = await engine.open(at, options);
+        const write = (batch) => {
+          reserved += batch?.uniques?.put?.length ?? 0;
+          return db.write(batch);
+        };
+        return { ...db, write };
+      },
+    };
+    const third = await createDatabase({ engine: counting, path, logger: false, writers: 'many', schema: keyed });
+    t.after(() => third.close().catch(() => {}));
+    assert.strictEqual(reserved, 0, 'the key is in the marker still');
+    await assert.rejects(third.insert({ $type: 'User', email: 'u1@x' }), { name: 'ValidationError' });
+    await plain.close();
+  });
+
   it('should take a dump as any other write: imported by one instance, read by the next', async (t) => {
     const source = await createDatabase({ engine: memoryEngine(), path: `dumped-${++n}`, logger: false, defer: 0 });
     t.after(() => source.close().catch(() => {}));

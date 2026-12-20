@@ -507,7 +507,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   record's file must put too, or the catalog lies until the next rebuild. A unique key the storage checks (`unique: 'storage'`, a key's
   `check`) keeps a RESERVATION per value in the engine, written by EntryStore in the landing's write set
   (`#reserve`: the values the row held and holds, the ones a `hold` noted, the smallest sid of the catalog's holders);
-  a rebuild writes none, and `#syncReservations` backfills or drops a key against the `uniques/keys.json` marker.
+  a rebuild writes none, and `#syncReservations` backfills or drops a key against the `uniques/keys.json` marker — with several writers an open only adds (the marker keeps what any instance checks; a drop is the maintenance leader's, at a change of its collections) and one instance at a time moves it (`@uniques`).
 - **A collection is a definition over the one write path, never a path of its own.** `Collection` (src/collection.js)
   derives the sid its data names through `namedSid` (src/schema/entity.js: the composite sid's fields or the sid field,
   a value with the separator or not a string/number/boolean ALX_ERR_INVALID_SID with `entity`/`field`) and writes through the

@@ -574,18 +574,49 @@ class Database extends Emitter {
     this.#reservations = this.#reservedKeys(this.#entities, 'addCollections()');
     this.#entries.useReservations(this.#reservedOf());
     if (this.#isReadOnly) return;
-    await this.#run(() => this.#landing(() => this.#syncReservations()));
+    // Several writers: a key this instance's collections no longer name is dropped by the maintenance leader alone.
+    const canDrop = !this.#isMany || this.#maintenance?.isLeader() === true;
+    await this.#run(() => this.#landing(() => this.#syncReservations(canDrop)));
   }
 
   // The reservations in step with the keys the storage checks: a key checked now and not in the marker is
   // BACKFILLED from the catalog, a page a write set — the smallest sid among each value's holders, every other one
   // told once as `conflict`; a key in the marker no longer checked is dropped; then the marker is written. The
   // writer's, at the open (after the replay: the catalog is whole) and at a change of the collections.
-  async #syncReservations() {
+  //
+  // Several writers: the marker is the database's, and every instance has a schema of its own while a deploy rolls —
+  // so an open only ADDS keys (`canDrop` false: the marker keeps every key some instance checks; an instance whose
+  // schema lacked a key once dropped every reservation of it, and the next backfilled them all again), a key is
+  // dropped by the maintenance leader alone, at a change of its collections, and one instance at a time moves the
+  // marker (the named lock `@uniques`, taken only where there is something to move).
+  async #syncReservations(canDrop = !this.#isMany) {
     if (this.#db.capabilities.uniques !== true) return;
-    const store = kvNamespace(this.#db.kv, UNIQUES);
+    const moves = await this.#reservationMoves(canDrop);
+    if (moves === null) return;
+    if (!this.#isMany) return void (await this.#moveReservations(moves));
+    const lock = this.#lockOptions ?? {};
+    const held = await acquireNamed({
+      db: this.#slotHandle,
+      path: this.#path,
+      name: '@uniques',
+      mode: 'wait',
+      staleAfter: lock.staleAfter,
+      poll: lock.poll,
+    });
+    try {
+      // Read again under the lock: another instance may have moved the marker while this one waited.
+      const fresh = await this.#reservationMoves(canDrop);
+      if (fresh !== null) await this.#moveReservations(fresh);
+    } finally {
+      await held.release().catch((cause) => this.#logger.warn({ event: 'uniques.sync.failed', err: cause }));
+    }
+  }
+
+  // What the marker lacks of the keys this instance checks (`added`), what it names beyond them (`dropped`, none
+  // where `canDrop` is false) and the keys it is to name; null where it is in step.
+  async #reservationMoves(canDrop) {
     const marked = new Map();
-    const raw = await store.get(RESERVED_FILE);
+    const raw = await kvNamespace(this.#db.kv, UNIQUES).get(RESERVED_FILE);
     if (raw !== null) {
       for (const pair of JSON.parse(raw)) marked.set(`${pair[0]}\0${pair[1]}`, pair);
     }
@@ -597,19 +628,25 @@ class Database extends Emitter {
       }
     }
     const dropped = [];
+    const reserved = [];
     for (const id of marked.keys()) {
       const pair = marked.get(id);
-      if (!wanted.has(id)) dropped.push([pair[0], pair[1]]);
+      if (wanted.has(id)) continue;
+      if (canDrop) dropped.push([pair[0], pair[1]]);
+      else reserved.push([pair[0], pair[1]]);
     }
     const added = [];
     for (const id of wanted.keys()) {
       if (!marked.has(id)) added.push(wanted.get(id));
     }
-    if (dropped.length === 0 && added.length === 0) return;
+    if (dropped.length === 0 && added.length === 0) return null;
+    for (const key of wanted.values()) reserved.push([key[0], key[1]]);
+    return { dropped, added, reserved };
+  }
+
+  async #moveReservations({ dropped, added, reserved }) {
     if (dropped.length > 0) await this.#db.write({ uniques: { drop: dropped } });
     for (let i = 0; i < added.length; i++) await this.#backfill(added[i][0], added[i][1], added[i][2]);
-    const reserved = [];
-    for (const key of wanted.values()) reserved.push([key[0], key[1]]);
     await this.#db.write({ kv: { put: [[UNIQUES, RESERVED_FILE, JSON.stringify(reserved), { atomic: true }]] } });
   }
 
