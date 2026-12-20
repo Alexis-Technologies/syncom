@@ -237,6 +237,8 @@ alert to key on:
 | warn | `locks.release.failed` | a named lock of `db.locks` (`@alexify/syncom/locks`) could not be let go of once its `fn` settled, or at `close()` (`lock`: its name, `err`): the medium failed; the lock is stale once its holder's beats stop, or lapses with its lease (MongoDB), and another instance takes it then |
 | warn | `uniques.sync.failed` | the reservations of a collection `removeCollection()` let go of could not be dropped from the engine (`entity`, `err`): the medium failed; the next open drops them against the marker (`uniques/keys.json`) |
 | warn | `maintenance.ask.failed` | several writers: the named lock `@maintenance` could not be asked for (`err`): the medium failed; asked again a second later |
+| warn | `maintenance.live.failed`, `maintenance.stop.failed` | several writers: a live thing of the maintenance (`db.maintenance.live(make)`: a pipeline, a cleanup's timer, the application's own) threw as it was made again at a change of the lock, or the stop it had answered threw (`err`); the others are made and stopped as ever |
+| info | `maintenance.leader` | several writers: the named lock `@maintenance` changed hands here — granted (`leader: true`, `token` its fencing token) or lost (`leader: false`) |
 | warn | `open.release.failed`, `open.close.failed` | an open that failed could not release its lock or close its engine after it (`err`); the open's own error is the one thrown |
 | warn | `open.duplicate.close.failed` | `closeDuplicates`: the writer of this process open at the same path could not be closed (`err`); the open goes on, its lock decides |
 | warn | `edits.unlogged` | `close()` flushed every open text handle and some could not be logged (`handles`, `edits`); the storage closes all the same |

@@ -921,6 +921,43 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual(await back.Task.count({}), 20);
   });
 
+  it('should make every live thing again at a change of the maintenance, one that throws said and the rest made', async (t) => {
+    const { open } = cluster(t, { lock: { poll: 20 } });
+    const events = [];
+    const say = (level) => (record) => void events.push(`${level} ${record.event}`);
+    const logger = { debug() {}, info: say('info'), warn: say('warn'), error: say('error') };
+    const a = await open();
+    const b = await open({ logger });
+    a.maintenance.live(() => null);
+    await waitUntil(() => a.maintenance.isLeader());
+    assert.deepStrictEqual(a.stats().maintenance, { leader: true, changes: 1, live: 1 });
+    // Three live things on the instance that will take over: one throws as it is made on the leader, one promises
+    // a stop that fails, one is as it should be.
+    const made = [];
+    b.maintenance.live(() => {
+      if (b.maintenance.isLeader()) throw new Error('task 1 could not start');
+      return () => {
+        throw new Error('task 1 could not stop');
+      };
+    });
+    b.maintenance.live(() => (b.maintenance.isLeader() ? Promise.reject(new Error('task 2 failed late')) : null));
+    b.maintenance.live(() => {
+      made.push(b.maintenance.isLeader());
+      return null;
+    });
+    assert.deepStrictEqual(b.stats().maintenance, { leader: false, changes: 0, live: 3 });
+    events.length = 0;
+    await a.close();
+    await waitUntil(() => b.maintenance.isLeader(), { timeout: 3000 });
+    await waitUntil(() => events.filter((event) => event === 'warn maintenance.live.failed').length === 2);
+    // The one after the two that failed was made on the leader all the same; each failure is said once, and none
+    // of them is the process's (an unhandled rejection fails this test).
+    assert.deepStrictEqual(made, [false, true]);
+    assert.strictEqual(events.filter((event) => event === 'info maintenance.leader').length, 1);
+    assert.strictEqual(events.filter((event) => event === 'warn maintenance.stop.failed').length, 1);
+    assert.deepStrictEqual(b.stats().maintenance, { leader: true, changes: 1, live: 3 });
+  });
+
   it('should refuse what one writer alone may do', async (t) => {
     const { open, engine, path } = cluster(t);
     // A tag's copies are one writer's: a tag is refused (`/all` registers the versions plugin: history reads on).

@@ -2520,6 +2520,8 @@ class Database extends Emitter {
       readOnly: this.#isReadOnly,
       // A follower's count of what it heard; null on a writer.
       follow: this.#isReadOnly ? { ...this.#followStats } : null,
+      // Where what writes for the whole database runs: whether here, how often the lock changed hands, what follows it.
+      maintenance: this.#maintenance === null ? null : this.#maintenance.stats(),
       // The engine and what its write sets cost so far.
       engine: {
         name: this.#engine.name,

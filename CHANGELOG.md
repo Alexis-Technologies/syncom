@@ -2581,6 +2581,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A live thing of the maintenance that throws no longer takes the others, or the process, with it.** With
+  several writers, what writes for the whole database follows the named lock `@maintenance` through
+  `db.maintenance.live(make)`: at every change of the lock each live thing is stopped and made again. One whose
+  `make` threw there ended the walk — every live thing after it was left unmade on the new leader, a pipeline or a
+  cleanup among them, with no word in any log — and the throw went up a promise nobody held: an unhandled rejection,
+  which ends a Node.js process by default. Each live thing is made and stopped on its own now: a `make` that throws,
+  a stop it promised that fails and a stop that throws are said (`maintenance.live.failed`,
+  `maintenance.stop.failed`, warn) and the rest are made as ever. The change of the lock is said too
+  (`maintenance.leader { leader, token }`, info), and `stats().maintenance` answers `{ leader, changes, live }`.
+  Budgets raised by measure: the main entry 101.9 (101.851 KB, 182 B of it), `/all` 247.45 (247.425 KB, 161 B).
 - **What another instance wrote is read again in pages, and a change stream that keeps ending is one loss.** A
   follower, and every instance of several writers, read each change it heard with a read of its own, one after
   another: MongoDB's change stream tells of one document a message, so a transaction of a thousand records was a

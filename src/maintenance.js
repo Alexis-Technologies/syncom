@@ -6,7 +6,10 @@
 // on, held while it can be, asked for again once lost — the same shape a shared database's leader has (`db`,
 // `isLeader()`, `live(make)`), so `cleanup(db, { leader: db.maintenance })`, a pipeline and a connector take it as
 // they take `openShared()`'s: every live thing is made again over the database at every change of the lock, and
-// does its work only while `isLeader()`. No requires.
+// does its work only while `isLeader()`. A live thing is the application's code: one that throws as it is made
+// again, or as it is stopped, is its own failure — said (`maintenance.live.failed`, `maintenance.stop.failed`) and
+// left without a stop, the others made as ever; it once ended the walk, left every live thing after it unmade and
+// went up as an unhandled rejection. No requires.
 
 // How long a failed ask waits before the next, in ms.
 const RETRY = 1000;
@@ -14,10 +17,6 @@ const RETRY = 1000;
 // What `live()`'s `make` answered: a stop function, or a promise of one — called once it is there.
 const callStop = (fn) => (typeof fn === 'function' ? fn() : null);
 const NOOP = () => {};
-const stopOf = (stop) => {
-  if (typeof stop === 'function') return void stop();
-  if (stop !== null && typeof stop?.then === 'function') stop.then(callStop, NOOP);
-};
 
 class Maintenance {
   #db;
@@ -28,6 +27,8 @@ class Maintenance {
   #asking = null;
   #retry = null;
   #isClosed = false;
+  // How often the lock changed hands here: granted, or lost.
+  #changes = 0;
   // Cuts an ask that waits short at the close.
   #stop = new AbortController();
 
@@ -48,14 +49,38 @@ class Maintenance {
     return this.#acquire === null ? !this.#isClosed : this.#held !== null;
   }
 
+  /** Where the maintenance stands: whether this instance leads, how often the lock changed hands here, how many live things follow it. */
+  stats() {
+    return { leader: this.isLeader(), changes: this.#changes, live: this.#lives.size };
+  }
+
   /** `make(db)` now and again at every change of the lock; answers what stops it for good. */
   live(make) {
+    // The first making is its caller's own call: a throw of it is the caller's to hear.
     const entry = { make, stop: make(this.#db) ?? null };
+    this.#heed(entry.stop);
     this.#lives.add(entry);
     this.#ask();
     return () => {
-      if (this.#lives.delete(entry)) stopOf(entry.stop);
+      if (this.#lives.delete(entry)) this.#stopOf(entry.stop);
     };
+  }
+
+  // A stop a making promised: its failure is said now, whoever stops it later.
+  #heed(stop) {
+    if (stop === null || typeof stop.then !== 'function') return;
+    stop.then(NOOP, (error) => this.#logger.warn({ event: 'maintenance.live.failed', err: error }));
+  }
+
+  // What a making answered, called: a stop that throws — at once, or once its promise answered — is said.
+  #stopOf(stop) {
+    const failed = (error) => this.#logger.warn({ event: 'maintenance.stop.failed', err: error });
+    try {
+      if (typeof stop === 'function') stop();
+      else if (stop !== null && typeof stop?.then === 'function') stop.then(callStop, NOOP).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
   }
 
   #ask() {
@@ -76,21 +101,31 @@ class Maintenance {
     this.#asking = null;
     if (this.#isClosed) return void lock.release().catch(NOOP);
     this.#held = lock;
-    this.#changed();
+    this.#changed(lock.token ?? null);
     return undefined;
   }
 
   #lost() {
     this.#held = null;
     if (this.#isClosed) return;
-    this.#changed();
+    this.#changed(null);
     this.#ask();
   }
 
-  #changed() {
+  // The lock changed hands — said (`maintenance.leader`) — and every live thing is stopped and made again over it,
+  // each on its own: one that throws is said and left without a stop, the rest made as ever.
+  #changed(token) {
+    this.#changes++;
+    this.#logger.info({ event: 'maintenance.leader', leader: this.#held !== null, token });
     for (const entry of this.#lives) {
-      stopOf(entry.stop);
-      entry.stop = entry.make(this.#db) ?? null;
+      this.#stopOf(entry.stop);
+      try {
+        entry.stop = entry.make(this.#db) ?? null;
+        this.#heed(entry.stop);
+      } catch (error) {
+        entry.stop = null;
+        this.#logger.warn({ event: 'maintenance.live.failed', err: error });
+      }
     }
   }
 
@@ -100,7 +135,7 @@ class Maintenance {
     this.#isClosed = true;
     this.#stop.abort();
     if (this.#retry !== null) clearTimeout(this.#retry);
-    for (const entry of this.#lives) stopOf(entry.stop);
+    for (const entry of this.#lives) this.#stopOf(entry.stop);
     this.#lives.clear();
     // An ask on its way is cut short by the abort: waited for, so nothing of it outlives the close — a lock it was
     // granted meanwhile is let go of by `#granted`.

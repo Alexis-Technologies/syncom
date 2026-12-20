@@ -2085,6 +2085,12 @@ export interface StorageStats {
    * (`recovered`); `null` on a writer.
    */
   follow: { heard: number; failed: number; caughtUp: number; lost: number; recovered: number } | null;
+  /**
+   * Where what writes for the whole database runs (`db.maintenance`): whether this instance leads, how often the
+   * lock changed hands here (granted or lost; 0 with one writer), how many live things follow it. `null` before the
+   * open is done.
+   */
+  maintenance: { leader: boolean; changes: number; live: number } | null;
   /** The plugins this storage was opened with, by name, in registration order. */
   plugins: string[];
   /** Writes waiting on, or running in, the mutation queue. */

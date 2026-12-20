@@ -738,6 +738,7 @@ expectType<string>(storage.stats().engine.name);
 expectType<{ heard: number; failed: number; caughtUp: number; lost: number; recovered: number } | null>(
   storage.stats().follow,
 );
+expectType<{ leader: boolean; changes: number; live: number } | null>(storage.stats().maintenance);
 expectType<number>(storage.stats().engine.writes);
 expectType<boolean>(storage.stats().engine.capabilities.atomicBatch);
 expectType<boolean>(storage.stats().readOnly);

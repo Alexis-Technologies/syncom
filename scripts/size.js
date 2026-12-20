@@ -323,7 +323,9 @@ const ENTRIES = [
   // after a pause (100.808 KB measured, 469 B of it). 100.85, raised by measure.
   // 101.7 with the catalog's rows ride with the records of several writers: staged rows, the shared open (101.672 KB
   // measured, 885 B of it). 101.7, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 101.7 },
+  // 101.9 with a live thing of the maintenance contained and said; stats().maintenance (101.851 KB measured, 182 B
+  // of it). 101.9, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 101.9 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1018,7 +1020,9 @@ const ENTRIES = [
   // measured, 917 B of it). 246.8, raised by measure.
   // 247.3 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
   // of a value's and an expression's depth (247.268 KB measured, 481 B of it). 247.3, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.3 },
+  // 247.45 with a live thing of the maintenance contained and said; stats().maintenance (247.425 KB measured, 161 B
+  // of it). 247.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
