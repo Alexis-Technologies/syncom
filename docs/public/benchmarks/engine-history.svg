@@ -41,44 +41,44 @@
 <text class="tick" x="676" y="304" text-anchor="middle">10k</text>
 <line class="axis" x1="271" y1="88" x2="271" y2="288"/>
 <g><title>history(id, { limit: 50 }) · a record with 2 000 ops
-801 ops/s
-1.25 ms per operation</title>
+1,102 ops/s
+907 µs per operation</title>
 <text class="label primary" x="20" y="105">history(id, { limit: 50 })</text>
 <text class="sublabel" x="20" y="120">a record with 2 000 ops</text>
-<path class="bar primary" d="M271,101H449.9855845070581A4,4 0 0 1 453.9855845070581,105V111A4,4 0 0 1 449.9855845070581,115H271Z"/>
-<text class="value" x="459.9855845070581" y="114">801</text>
+<path class="bar primary" d="M271,101H478.04177288944265A4,4 0 0 1 482.04177288944265,105V111A4,4 0 0 1 478.04177288944265,115H271Z"/>
+<text class="value" x="488.04177288944265" y="114">1,102</text>
 </g>
 <g><title>history(id, { limit: Infinity }) · every version materialized
-422 ops/s
-2.37 ms per operation</title>
+547 ops/s
+1.83 ms per operation</title>
 <text class="label primary" x="20" y="145">history(id, { limit: Infinity })</text>
 <text class="sublabel" x="20" y="160">every version materialized</text>
-<path class="bar primary" d="M271,141H393.625771319739A4,4 0 0 1 397.625771319739,145V151A4,4 0 0 1 393.625771319739,155H271Z"/>
-<text class="value" x="403.625771319739" y="154">422</text>
+<path class="bar primary" d="M271,141H416.44243358251975A4,4 0 0 1 420.44243358251975,145V151A4,4 0 0 1 416.44243358251975,155H271Z"/>
+<text class="value" x="426.44243358251975" y="154">547</text>
 </g>
 <g><title>get(id, { at: eventId }) · 1 000 ops back
-1,561 ops/s
-641 µs per operation</title>
+2,140 ops/s
+467 µs per operation</title>
 <text class="label primary" x="20" y="185">get(id, { at: eventId })</text>
 <text class="sublabel" x="20" y="200">1 000 ops back</text>
-<path class="bar primary" d="M271,181H508.6640878701396A4,4 0 0 1 512.6640878701396,185V191A4,4 0 0 1 508.6640878701396,195H271Z"/>
-<text class="value" x="518.6640878701396" y="194">1,561</text>
+<path class="bar primary" d="M271,181H536.4087891032111A4,4 0 0 1 540.4087891032111,185V191A4,4 0 0 1 536.4087891032111,195H271Z"/>
+<text class="value" x="546.4087891032111" y="194">2,140</text>
 </g>
 <g><title>get(id, { at: { vector } }) · the present, folded
-830 ops/s
-1.2 ms per operation</title>
+1,077 ops/s
+929 µs per operation</title>
 <text class="label primary" x="20" y="225">get(id, { at: { vector } })</text>
 <text class="sublabel" x="20" y="240">the present, folded</text>
-<path class="bar primary" d="M271,221H453.11331370615494A4,4 0 0 1 457.11331370615494,225V231A4,4 0 0 1 453.11331370615494,235H271Z"/>
-<text class="value" x="463.11331370615494" y="234">830</text>
+<path class="bar primary" d="M271,221H476.02367991784126A4,4 0 0 1 480.02367991784126,225V231A4,4 0 0 1 476.02367991784126,235H271Z"/>
+<text class="value" x="486.02367991784126" y="234">1,077</text>
 </g>
 <g><title>diff(id, at) · against 1 000 ops back
-1,564 ops/s
-639 µs per operation</title>
+2,104 ops/s
+475 µs per operation</title>
 <text class="label primary" x="20" y="265">diff(id, at)</text>
 <text class="sublabel" x="20" y="280">against 1 000 ops back</text>
-<path class="bar primary" d="M271,261H508.83294161657545A4,4 0 0 1 512.8329416165755,265V271A4,4 0 0 1 508.83294161657545,275H271Z"/>
-<text class="value" x="518.8329416165755" y="274">1,564</text>
+<path class="bar primary" d="M271,261H534.9167614350445A4,4 0 0 1 538.9167614350445,265V271A4,4 0 0 1 534.9167614350445,275H271Z"/>
+<text class="value" x="544.9167614350445" y="274">2,104</text>
 </g>
-<text class="caption" x="20" y="329">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<text class="caption" x="20" y="329">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

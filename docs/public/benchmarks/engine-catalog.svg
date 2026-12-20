@@ -44,60 +44,60 @@
 <text class="tick" x="676" y="401" text-anchor="middle">100M</text>
 <line class="axis" x1="372" y1="105" x2="372" y2="385"/>
 <g><title>insert, then remove · a row among 100000, two sorted indexes
-302,469 ops/s
-3.31 µs per operation</title>
+458,902 ops/s
+2.18 µs per operation</title>
 <text class="label primary" x="20" y="122">insert, then remove</text>
 <text class="sublabel" x="20" y="137">a row among 100000, two sorted indexes</text>
-<path class="bar primary" d="M372,118H416.7089948769766A4,4 0 0 1 420.7089948769766,122V128A4,4 0 0 1 416.7089948769766,132H372Z"/>
-<text class="value" x="426.7089948769766" y="131">302k</text>
+<path class="bar primary" d="M372,118H435.0542883126299A4,4 0 0 1 439.0542883126299,122V128A4,4 0 0 1 435.0542883126299,132H372Z"/>
+<text class="value" x="445.0542883126299" y="131">459k</text>
 </g>
 <g><title>put · a field changed, 100000 rows (the index that reads it re-keyed, the other kept)
-1,260,531 ops/s
-793 ns per operation</title>
+2,435,288 ops/s
+411 ns per operation</title>
 <text class="label primary" x="20" y="162">put</text>
 <text class="sublabel" x="20" y="177">a field changed, 100000 rows (the index that reads it re…</text>
-<path class="bar primary" d="M372,158H479.52275777412314A4,4 0 0 1 483.52275777412314,162V168A4,4 0 0 1 479.52275777412314,172H372Z"/>
-<text class="value" x="489.52275777412314" y="171">1.26M</text>
+<path class="bar primary" d="M372,158H508.50376664767475A4,4 0 0 1 512.5037666476748,162V168A4,4 0 0 1 508.50376664767475,172H372Z"/>
+<text class="value" x="518.5037666476748" y="171">2.44M</text>
 </g>
 <g><title>load · 100000 rows, two sorted indexes built once
-540,027 ops/s
-1.85 µs per operation</title>
+721,286 ops/s
+1.39 µs per operation</title>
 <text class="label primary" x="20" y="202">load</text>
 <text class="sublabel" x="20" y="217">100000 rows, two sorted indexes built once</text>
-<path class="bar primary" d="M372,198H442.2181013657603A4,4 0 0 1 446.2181013657603,202V208A4,4 0 0 1 442.2181013657603,212H372Z"/>
-<text class="value" x="452.2181013657603" y="211">540k</text>
+<path class="bar primary" d="M372,198H454.9548936082584A4,4 0 0 1 458.9548936082584,202V208A4,4 0 0 1 454.9548936082584,212H372Z"/>
+<text class="value" x="464.9548936082584" y="211">721k</text>
 </g>
 <g><title>define · 100000 rows under another key (the rows bare, the indexes built once)
-949,736 ops/s
-1.05 µs per operation</title>
+1,303,603 ops/s
+767 ns per operation</title>
 <text class="label primary" x="20" y="242">define</text>
 <text class="sublabel" x="20" y="257">100000 rows under another key (the rows bare, the indexe…</text>
-<path class="bar primary" d="M372,238H467.0637605703888A4,4 0 0 1 471.0637605703888,242V248A4,4 0 0 1 467.0637605703888,252H372Z"/>
-<text class="value" x="477.0637605703888" y="251">950k</text>
+<path class="bar primary" d="M372,238H481.0013955925514A4,4 0 0 1 485.0013955925514,242V248A4,4 0 0 1 481.0013955925514,252H372Z"/>
+<text class="value" x="491.0013955925514" y="251">1.3M</text>
 </g>
 <g><title>scan · 20 rows by prefix, of 100000 (two seeks, the entries pulled)
-11,044,442 ops/s
-90.5 ns per operation</title>
+14,886,980 ops/s
+67.2 ns per operation</title>
 <text class="label primary" x="20" y="282">scan</text>
 <text class="sublabel" x="20" y="297">20 rows by prefix, of 100000 (two seeks, the entries pul…</text>
-<path class="bar primary" d="M372,278H575.0385695887616A4,4 0 0 1 579.0385695887616,282V288A4,4 0 0 1 575.0385695887616,292H372Z"/>
-<text class="value" x="585.0385695887616" y="291">11M</text>
+<path class="bar primary" d="M372,278H588.1777359646214A4,4 0 0 1 592.1777359646214,282V288A4,4 0 0 1 588.1777359646214,292H372Z"/>
+<text class="value" x="598.1777359646214" y="291">14.9M</text>
 </g>
 <g><title>page · 100 rows after the edge of page 100, of 20000 (sought, not filtered)
-2,006,585 ops/s
-498 ns per operation</title>
+2,456,525 ops/s
+407 ns per operation</title>
 <text class="label primary" x="20" y="322">page</text>
 <text class="sublabel" x="20" y="337">100 rows after the edge of page 100, of 20000 (sought, n…</text>
-<path class="bar primary" d="M372,318H499.98236622217723A4,4 0 0 1 503.98236622217723,322V328A4,4 0 0 1 499.98236622217723,332H372Z"/>
-<text class="value" x="509.98236622217723" y="331">2.01M</text>
+<path class="bar primary" d="M372,318H508.8858804142543A4,4 0 0 1 512.8858804142543,322V328A4,4 0 0 1 508.8858804142543,332H372Z"/>
+<text class="value" x="518.8858804142543" y="331">2.46M</text>
 </g>
 <g><title>count · by a prefix and a range, of 20000 (the index's, no record read)
-363,226 ops/s
-2.75 µs per operation</title>
+496,071 ops/s
+2.02 µs per operation</title>
 <text class="label primary" x="20" y="362">count</text>
 <text class="sublabel" x="20" y="377">by a prefix and a range, of 20000 (the index's, no recor…</text>
-<path class="bar primary" d="M372,358H424.7645953806999A4,4 0 0 1 428.7645953806999,362V368A4,4 0 0 1 424.7645953806999,372H372Z"/>
-<text class="value" x="434.7645953806999" y="371">363k</text>
+<path class="bar primary" d="M372,358H438.48177570507494A4,4 0 0 1 442.48177570507494,362V368A4,4 0 0 1 438.48177570507494,372H372Z"/>
+<text class="value" x="448.48177570507494" y="371">496k</text>
 </g>
-<text class="caption" x="20" y="426">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<text class="caption" x="20" y="426">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

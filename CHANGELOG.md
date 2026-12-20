@@ -4480,6 +4480,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **The engine's benchmarks, measured again at the end of this branch (code review №11, 12.9).** The whole
+  `pnpm bench` twice on `main` and twice here (Apple M3 Max, Node.js 24.14.1), compared by the best run of a row:
+  218 of 235 rows within 10 % — `applyOp`, `OpLog.append` and `packOps` among them. Faster: a transaction of 1 000
+  inserts (files +23 %, IndexedDB +22 %, SQLite +38 %: a new record's `_id` from a block reserved once, a row said
+  `fresh` read once), a single insert over SQLite (+15 %), a connector's restart (+37 %). Slower, and what it buys:
+  `tag()` (−16 to −19 %), a covered `select` (−14 %) and an open of 10 000 records in memory (−12 %) — every row of
+  the catalog carries its record's `_id` now, which a tag writes, a covered select answers and an open loads and
+  indexes. The rows that moved in the sequence and tree engines (untouched here) stand as far apart between two
+  runs of one tree as between the trees. New rows: an open of several writers over SQLite with the chain on —
+  10 000 records in 14 ms, 50 000 in 71 ms. The charts and tables of the benchmarks page are from these runs.
 - **A guide page for several writers, and the pages that were a branch behind (code review №11, G-15).**
   [Several writers](docs/guide/several-writers.md): how to open one database from every process, how to name the
   instances and size the pool of slots, what happens when two instances write one record and the four levers over

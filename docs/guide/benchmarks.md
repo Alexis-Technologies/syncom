@@ -288,27 +288,27 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| insert — small record | 5,787 | 173 µs |
-| insert — small record, layered([memory(), node:fs], write: back) | 4,170 | 240 µs |
-| get — cached | 51,579 | 19.4 µs |
-| get — cold (re-verifies the block) | 43 | 23.3 ms |
-| update — one field | 7,987 | 125 µs |
-| history — 50 versions | 10,738 | 93.1 µs |
-| tag | 383 | 2.61 ms |
-| get — at a tag (a copy) | 14,641 | 68.3 µs |
-| get — at an event id (25 ops back) | 13,287 | 75.3 µs |
-| set — whole record | 9,605 | 104 µs |
-| swap — match (writes) | 9,387 | 107 µs |
-| swap — mismatch (reads only) | 51,423 | 19.4 µs |
-| has — existing id | 52,906 | 18.9 µs |
-| document — cached Document instance | 8,302,835 | 120 ns |
-| list — 2000 ids (catalog) | 11,428,040 | 87.5 ns |
-| hasRecord — 2000 ids (catalog) | 6,448,813 | 155 ns |
-| select — covered eq over 2000 | 26,062 | 38.4 µs |
-| select — eq + order + limit over 2000 | 71,663 | 14 µs |
-| select — uncovered filter over 2000 | 16,074 | 62.2 µs |
-| open — catalog caught up from the log (2000 records) | 26 | 38.5 ms |
-| open — catalog rebuilt from a scan (2000 records, integrity lazy) | 26 | 38.5 ms |
+| insert — small record | 8,976 | 111 µs |
+| insert — small record, layered([memory(), node:fs], write: back) | 5,069 | 197 µs |
+| get — cached | 72,141 | 13.9 µs |
+| get — cold (re-verifies the block) | 37 | 27 ms |
+| update — one field | 10,705 | 93.4 µs |
+| history — 50 versions | 15,165 | 65.9 µs |
+| tag | 275 | 3.64 ms |
+| get — at a tag (a copy) | 15,671 | 63.8 µs |
+| get — at an event id (25 ops back) | 17,946 | 55.7 µs |
+| set — whole record | 12,763 | 78.4 µs |
+| swap — match (writes) | 13,389 | 74.7 µs |
+| swap — mismatch (reads only) | 67,797 | 14.7 µs |
+| has — existing id | 70,378 | 14.2 µs |
+| document — cached Document instance | 11,266,894 | 88.8 ns |
+| list — 2000 ids (catalog) | 14,835,310 | 67.4 ns |
+| hasRecord — 2000 ids (catalog) | 8,818,141 | 113 ns |
+| select — covered eq over 2000 | 30,729 | 32.5 µs |
+| select — eq + order + limit over 2000 | 88,282 | 11.3 µs |
+| select — uncovered filter over 2000 | 21,577 | 46.3 µs |
+| open — catalog caught up from the log (2000 records) | 31 | 32.3 ms |
+| open — catalog rebuilt from a scan (2000 records, integrity lazy) | 30 | 33.3 ms |
 
 </details>
 
@@ -317,44 +317,46 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| inc — a counter, awaited, memory() | 148,244 | 6.75 µs |
-| update — one field, awaited, memory() | 130,148 | 7.68 µs |
-| splice — a keystroke at the end of a text, awaited, memory() | 109,419 | 9.14 µs |
-| splice — a keystroke at the start of a text, awaited, memory() | 49,304 | 20.3 µs |
-| splice — a keystroke anywhere in a text (seeded), awaited, memory() | 48,268 | 20.7 µs |
-| splice — keystrokes at the end, pipelined by 1,024, memory() | 285,046 | 3.51 µs |
-| transact — 64 keystrokes at the end as one transaction, memory() | 228,698 | 4.37 µs |
-| push — one element onto a list of 10,000, awaited, memory() | 61,973 | 16.1 µs |
-| inc — a counter, awaited, node:fs | 40,980 | 24.4 µs |
-| splice — a keystroke at the end of a text, awaited, node:fs | 36,348 | 27.5 µs |
+| inc — a counter, awaited, memory() | 202,483 | 4.94 µs |
+| update — one field, awaited, memory() | 173,129 | 5.78 µs |
+| splice — a keystroke at the end of a text, awaited, memory() | 132,585 | 7.54 µs |
+| splice — a keystroke at the start of a text, awaited, memory() | 81,980 | 12.2 µs |
+| splice — a keystroke anywhere in a text (seeded), awaited, memory() | 64,734 | 15.4 µs |
+| splice — keystrokes at the end, pipelined by 1,024, memory() | 361,960 | 2.76 µs |
+| transact — 64 keystrokes at the end as one transaction, memory() | 286,645 | 3.49 µs |
+| push — one element onto a list of 10,000, awaited, memory() | 77,556 | 12.9 µs |
+| inc — a counter, awaited, node:fs | 50,489 | 19.8 µs |
+| splice — a keystroke at the end of a text, awaited, node:fs | 44,395 | 22.5 µs |
 
 </details>
 
 <details>
-<summary>Engines — 20 rows</summary>
+<summary>Engines — 22 rows</summary>
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| insert — files (node:fs) | 7,434 | 135 µs |
-| update — one field — files (node:fs) | 13,307 | 75.1 µs |
-| get — cached — files (node:fs) | 51,850 | 19.3 µs |
-| transact — 1000 inserts — files (node:fs) | 8,804 | 114 µs |
-| open — 10,000 records — files (node:fs) | 40 | 25 ms |
-| insert — memory | 68,247 | 14.7 µs |
-| update — one field — memory | 17,195 | 58.2 µs |
-| get — cached — memory | 53,557 | 18.7 µs |
-| transact — 1000 inserts — memory | 70,784 | 14.1 µs |
-| open — 10,000 records — memory | 214 | 4.67 ms |
-| insert — sqlite (a file) | 15,185 | 65.9 µs |
-| update — one field — sqlite (a file) | 13,859 | 72.2 µs |
-| get — cached — sqlite (a file) | 50,249 | 19.9 µs |
-| transact — 1000 inserts — sqlite (a file) | 15,825 | 63.2 µs |
-| open — 10,000 records — sqlite (a file) | 30 | 33.3 ms |
-| insert — idb (fake-indexeddb) | 7,438 | 134 µs |
-| update — one field — idb (fake-indexeddb) | 10,652 | 93.9 µs |
-| get — cached — idb (fake-indexeddb) | 50,614 | 19.8 µs |
-| transact — 1000 inserts — idb (fake-indexeddb) | 6,707 | 149 µs |
-| open — 10,000 records — idb (fake-indexeddb) | 15 | 66.7 ms |
+| insert — files (node:fs) | 12,652 | 79 µs |
+| update — one field — files (node:fs) | 17,121 | 58.4 µs |
+| get — cached — files (node:fs) | 66,993 | 14.9 µs |
+| transact — 1000 inserts — files (node:fs) | 17,300 | 57.8 µs |
+| open — 10,000 records — files (node:fs) | 51 | 19.6 ms |
+| insert — memory | 86,197 | 11.6 µs |
+| update — one field — memory | 23,545 | 42.5 µs |
+| get — cached — memory | 68,799 | 14.5 µs |
+| transact — 1000 inserts — memory | 80,275 | 12.5 µs |
+| open — 10,000 records — memory | 259 | 3.86 ms |
+| insert — sqlite (a file) | 19,544 | 51.2 µs |
+| update — one field — sqlite (a file) | 16,819 | 59.5 µs |
+| get — cached — sqlite (a file) | 68,055 | 14.7 µs |
+| transact — 1000 inserts — sqlite (a file) | 23,946 | 41.8 µs |
+| open — 10,000 records — sqlite (a file) | 39 | 25.6 ms |
+| insert — idb (fake-indexeddb) | 8,880 | 113 µs |
+| update — one field — idb (fake-indexeddb) | 13,114 | 76.3 µs |
+| get — cached — idb (fake-indexeddb) | 71,199 | 14 µs |
+| transact — 1000 inserts — idb (fake-indexeddb) | 10,465 | 95.6 µs |
+| open — 10,000 records — idb (fake-indexeddb) | 19 | 52.6 ms |
+| open — 10,000 records — sqlite, several writers, chain on | 69 | 14.5 ms |
+| open — 50,000 records — sqlite, several writers, chain on | 14 | 71.4 ms |
 
 </details>
 
@@ -363,13 +365,13 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| insert, then remove — a row among 100000, two sorted indexes | 302,469 | 3.31 µs |
-| put — a field changed, 100000 rows (the index that reads it re-keyed, the other kept) | 1,260,531 | 793 ns |
-| load — 100000 rows, two sorted indexes built once | 540,027 | 1.85 µs |
-| define — 100000 rows under another key (the rows bare, the indexes built once) | 949,736 | 1.05 µs |
-| scan — 20 rows by prefix, of 100000 (two seeks, the entries pulled) | 11,044,442 | 90.5 ns |
-| page — 100 rows after the edge of page 100, of 20000 (sought, not filtered) | 2,006,585 | 498 ns |
-| count — by a prefix and a range, of 20000 (the index's, no record read) | 363,226 | 2.75 µs |
+| insert, then remove — a row among 100000, two sorted indexes | 458,902 | 2.18 µs |
+| put — a field changed, 100000 rows (the index that reads it re-keyed, the other kept) | 2,435,288 | 411 ns |
+| load — 100000 rows, two sorted indexes built once | 721,286 | 1.39 µs |
+| define — 100000 rows under another key (the rows bare, the indexes built once) | 1,303,603 | 767 ns |
+| scan — 20 rows by prefix, of 100000 (two seeks, the entries pulled) | 14,886,980 | 67.2 ns |
+| page — 100 rows after the edge of page 100, of 20000 (sought, not filtered) | 2,456,525 | 407 ns |
+| count — by a prefix and a range, of 20000 (the index's, no record read) | 496,071 | 2.02 µs |
 
 </details>
 
@@ -378,15 +380,15 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| index.put — a 43-word record | 15,437 | 64.8 µs |
-| index.query — one word over 2000 | 1,728 | 579 µs |
-| index.query — two words over 2000 | 1,451 | 689 µs |
-| index.query — a typo over 2000 | 7,689 | 130 µs |
-| insert — 2 search fields (43 words) | 4,096 | 244 µs |
-| select — $text one word over 2000, limit 20 | 1,421 | 704 µs |
-| select — $text + eq narrowing over 2000 | 1,173 | 853 µs |
-| count — $text over 2000 | 1,196 | 836 µs |
-| open — catalog reloaded with text (2000 records) | 83 | 12 ms |
+| index.put — a 43-word record | 23,837 | 42 µs |
+| index.query — one word over 2000 | 2,385 | 419 µs |
+| index.query — two words over 2000 | 1,938 | 516 µs |
+| index.query — a typo over 2000 | 10,330 | 96.8 µs |
+| insert — 2 search fields (43 words) | 7,577 | 132 µs |
+| select — $text one word over 2000, limit 20 | 67,631 | 14.8 µs |
+| select — $text + eq narrowing over 2000 | 16,479 | 60.7 µs |
+| count — $text over 2000 | 1,604 | 623 µs |
+| open — catalog reloaded with text (2000 records) | 100 | 10 ms |
 
 </details>
 
@@ -395,29 +397,29 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| applyOp — set one field on a 5-field entry | 1,665,420 | 600 ns |
-| applyOp — inc a counter | 1,259,454 | 794 ns |
-| applyOp — add to a 20-element set | 307,424 | 3.25 µs |
-| applyOp — remove from a 20-element set | 305,120 | 3.28 µs |
-| applyOp — write the whole record | 255,239 | 3.92 µs |
-| applyOp — merge a peer entry | 375,270 | 2.66 µs |
-| packOps — 500 writes | 57,771 | 17.3 µs |
-| unpackOps — 500 writes | 35,821 | 27.9 µs |
-| applyRemote — 100 writes, new records | 6,294 | 159 µs |
-| applyRemote — 500 writes, new records | 6,372 | 157 µs |
-| applyRemote — 100 signed writes, new records | 19,972 | 50.1 µs |
-| verifyOp — 100 signed writes | 35,652 | 28 µs |
-| applyRemote — 100 sets on cached records | 8,866 | 113 µs |
-| applyRemote — 100 incs on cached records | 9,634 | 104 µs |
-| applyRemote — 100 adds on cached records | 6,929 | 144 µs |
-| applyRemote — 500 random inserts into a 5K text | 17,010 | 58.8 µs |
-| applyRemote — 100 writes, new records (chain: false) | 6,363 | 157 µs |
-| applyRemote — 500 writes, new records (chain: false) | 6,596 | 152 µs |
-| applyRemote — 100 signed writes, new records (chain: false) | 20,026 | 49.9 µs |
-| applyRemote — 100 sets on cached records (chain: false) | 10,188 | 98.2 µs |
-| applyRemote — 100 incs on cached records (chain: false) | 10,257 | 97.5 µs |
-| applyRemote — 100 adds on cached records (chain: false) | 6,523 | 153 µs |
-| applyRemote — 500 random inserts into a 5K text (chain: false) | 18,274 | 54.7 µs |
+| applyOp — set one field on a 5-field entry | 2,299,111 | 435 ns |
+| applyOp — inc a counter | 1,781,134 | 561 ns |
+| applyOp — add to a 20-element set | 442,011 | 2.26 µs |
+| applyOp — remove from a 20-element set | 442,827 | 2.26 µs |
+| applyOp — write the whole record | 353,190 | 2.83 µs |
+| applyOp — merge a peer entry | 518,247 | 1.93 µs |
+| packOps — 500 writes | 77,053 | 13 µs |
+| unpackOps — 500 writes | 62,121 | 16.1 µs |
+| applyRemote — 100 writes, new records | 15,675 | 63.8 µs |
+| applyRemote — 500 writes, new records | 15,968 | 62.6 µs |
+| applyRemote — 100 signed writes, new records | 24,851 | 40.2 µs |
+| verifyOp — 100 signed writes | 45,720 | 21.9 µs |
+| applyRemote — 100 sets on cached records | 31,565 | 31.7 µs |
+| applyRemote — 100 incs on cached records | 30,043 | 33.3 µs |
+| applyRemote — 100 adds on cached records | 11,502 | 86.9 µs |
+| applyRemote — 500 random inserts into a 5K text | 82,545 | 12.1 µs |
+| applyRemote — 100 writes, new records (chain: false) | 17,197 | 58.1 µs |
+| applyRemote — 500 writes, new records (chain: false) | 16,496 | 60.6 µs |
+| applyRemote — 100 signed writes, new records (chain: false) | 24,702 | 40.5 µs |
+| applyRemote — 100 sets on cached records (chain: false) | 33,673 | 29.7 µs |
+| applyRemote — 100 incs on cached records (chain: false) | 34,012 | 29.4 µs |
+| applyRemote — 100 adds on cached records (chain: false) | 12,188 | 82 µs |
+| applyRemote — 500 random inserts into a 5K text (chain: false) | 86,912 | 11.5 µs |
 
 </details>
 
@@ -426,37 +428,37 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| applyOp — append one char to a 1 000-char text (one run) | 641,021 | 1.56 µs |
-| applyOp — insert one char at a random index of a 1 000-char text (one run) | 109,490 | 9.13 µs |
-| applyOp — replace one char at a random index of a 1 000-char text (a cut, an insert) | 168,098 | 5.95 µs |
-| applyOp — prepend one char to a 1 000-run text | 177,912 | 5.62 µs |
-| applyOp — append one char to an older block (a fork: the rope re-hinted) | 604,760 | 1.65 µs |
-| applyOp — merge two pictures of a 1 000-char text | 410 | 2.44 ms |
-| hydrate + render — a 1 000-char text from its JSON | 599,341 | 1.67 µs |
-| hydrate + render — a 100 KB text (one run) from its JSON | 24,101 | 41.5 µs |
-| applyOp — insert one char at a random index of a 100 KB text (one run) | 93,558 | 10.7 µs |
-| applyOp — insert one char at a random index of a 100 KB text (10 000 runs) | 87,176 | 11.5 µs |
-| applyOp — prepend one char to a 10 000-run text | 156,147 | 6.4 µs |
-| applyOp — replace one char at a random index of a 100 KB text (10 000 runs) | 109,992 | 9.09 µs |
-| hydrate + render — a 100 KB text (10 000 runs) from its JSON | 59 | 16.9 ms |
-| spans — 1 000 chars, 50 overlapping marks | 6,025 | 166 µs |
-| applyOp — insert one char mid-text into 20 000 chars under 5 000 marks | 49,531 | 20.2 µs |
-| applyOp — a mark over 20 000 chars under 5 000 marks | 4,079 | 245 µs |
-| applyOp — setAt in a 50 000-element list | 154,115 | 6.49 µs |
-| applyOp — move in a 50 000-element list | 34,983 | 28.6 µs |
-| applyOp — push onto a 50 000-element list | 67,220 | 14.9 µs |
-| applyOp — insert at a random index of a 50 000-element list | 51,714 | 19.3 µs |
-| applyOp — type into a run 200 000 long, a char inside it read per keystroke | 486,861 | 2.05 µs |
-| applyOp — the first op on a record read from its JSON (20 000 edits) | 16 | 62.5 ms |
-| diff — one keystroke in a 1 KB text | 306,426 | 3.26 µs |
-| applyOp — the B4 editing trace, every version kept (259 778 edits) | 272,669 | 3.67 µs |
-| applyOp — the B4 trace's ops applied by a replica that starts empty | 297,198 | 3.36 µs |
-| storage.push — one char (memory fsi, defer: 0) | 10,896 | 91.8 µs |
-| storage.updateText — one keystroke in a 1 KB text (memory fsi, defer: 0) | 5,343 | 187 µs |
-| storage.move — in a 100-element list (memory fsi, defer: 0) | 2,858 | 350 µs |
-| storage.push — one char into a 10 KB text (memory fsi, defer: 0) | 8,952 | 112 µs |
-| storage.push — one char into a 10 KB text (memory fsi, defer: 16, the default) | 18,819 | 53.1 µs |
-| storage.push — one char into a 10 KB text, pipelined by 1 000 (memory fsi) | 45,262 | 22.1 µs |
+| applyOp — append one char to a 1 000-char text (one run) | 865,774 | 1.16 µs |
+| applyOp — insert one char at a random index of a 1 000-char text (one run) | 121,810 | 8.21 µs |
+| applyOp — replace one char at a random index of a 1 000-char text (a cut, an insert) | 200,456 | 4.99 µs |
+| applyOp — prepend one char to a 1 000-run text | 234,808 | 4.26 µs |
+| applyOp — append one char to an older block (a fork: the rope re-hinted) | 777,672 | 1.29 µs |
+| applyOp — merge two pictures of a 1 000-char text | 504 | 1.98 ms |
+| hydrate + render — a 1 000-char text from its JSON | 752,277 | 1.33 µs |
+| hydrate + render — a 100 KB text (one run) from its JSON | 31,141 | 32.1 µs |
+| applyOp — insert one char at a random index of a 100 KB text (one run) | 118,227 | 8.46 µs |
+| applyOp — insert one char at a random index of a 100 KB text (10 000 runs) | 115,226 | 8.68 µs |
+| applyOp — prepend one char to a 10 000-run text | 231,521 | 4.32 µs |
+| applyOp — replace one char at a random index of a 100 KB text (10 000 runs) | 146,493 | 6.83 µs |
+| hydrate + render — a 100 KB text (10 000 runs) from its JSON | 82 | 12.2 ms |
+| spans — 1 000 chars, 50 overlapping marks | 9,425 | 106 µs |
+| applyOp — insert one char mid-text into 20 000 chars under 5 000 marks | 66,040 | 15.1 µs |
+| applyOp — a mark over 20 000 chars under 5 000 marks | 9,422 | 106 µs |
+| applyOp — setAt in a 50 000-element list | 226,851 | 4.41 µs |
+| applyOp — move in a 50 000-element list | 36,235 | 27.6 µs |
+| applyOp — push onto a 50 000-element list | 113,212 | 8.83 µs |
+| applyOp — insert at a random index of a 50 000-element list | 58,172 | 17.2 µs |
+| applyOp — type into a run 200 000 long, a char inside it read per keystroke | 692,223 | 1.44 µs |
+| applyOp — the first op on a record read from its JSON (20 000 edits) | 21 | 47.6 ms |
+| diff — one keystroke in a 1 KB text | 402,650 | 2.48 µs |
+| applyOp — the B4 editing trace, every version kept (259 778 edits) | 356,608 | 2.8 µs |
+| applyOp — the B4 trace's ops applied by a replica that starts empty | 401,563 | 2.49 µs |
+| storage.push — one char (memory fsi, defer: 0) | 13,432 | 74.4 µs |
+| storage.updateText — one keystroke in a 1 KB text (memory fsi, defer: 0) | 6,325 | 158 µs |
+| storage.move — in a 100-element list (memory fsi, defer: 0) | 4,961 | 202 µs |
+| storage.push — one char into a 10 KB text (memory fsi, defer: 0) | 11,569 | 86.4 µs |
+| storage.push — one char into a 10 KB text (memory fsi, defer: 16, the default) | 25,635 | 39 µs |
+| storage.push — one char into a 10 KB text, pipelined by 1 000 (memory fsi) | 62,782 | 15.9 µs |
 
 </details>
 
@@ -465,22 +467,22 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| applyOp — one move on a tree of 5 000 moves | 485,354 | 2.06 µs |
-| the fold of 5 000 moves from the block’s JSON, anew | 856 | 1.17 ms |
-| renderTree — the reading the block keeps | 9,497,928 | 105 ns |
-| applyOp — one move on a random tree of 2,000 nodes | 424,816 | 2.35 µs |
-| applyOp — one move on a random tree of 8,000 nodes | 222,440 | 4.5 µs |
-| applyOp — one move on a random tree of 32,000 nodes | 31,369 | 31.9 µs |
-| applyOp — a peer’s page of 100 moves in stamp order, 8 000 nodes | 276,690 | 3.61 µs |
-| applyOp — a move, then a peer’s ten moves late, 8 000 nodes (the pair) | 17,342 | 57.7 µs |
-| applyOp — one move after a chain of 10 000 nodes | 794,035 | 1.26 µs |
-| the fold of MAX_MOVES (65536) moves from JSON, the worst shape | 12 | 83.3 ms |
-| storage.treeMove — among 300 siblings (memory fsi) | 16,159 | 61.9 µs |
-| storage.treeMove — a random tree of 2,000 nodes (memory fsi) | 16,425 | 60.9 µs |
-| storage.treeMove — a random tree of 8,000 nodes (memory fsi) | 18,547 | 53.9 µs |
-| storage.treeMove — a random tree of 32,000 nodes (memory fsi) | 16,530 | 60.5 µs |
-| storage.transact — an outline of 2,000 nodes in one transaction (per move) | 38,249 | 26.1 µs |
-| storage.transact — an outline of 8,000 nodes in one transaction (per move) | 37,452 | 26.7 µs |
+| applyOp — one move on a tree of 5 000 moves | 1,022,272 | 978 ns |
+| the fold of 5 000 moves from the block’s JSON, anew | 1,251 | 799 µs |
+| renderTree — the reading the block keeps | 12,396,392 | 80.7 ns |
+| applyOp — one move on a random tree of 2,000 nodes | 813,039 | 1.23 µs |
+| applyOp — one move on a random tree of 8,000 nodes | 628,016 | 1.59 µs |
+| applyOp — one move on a random tree of 32,000 nodes | 372,383 | 2.69 µs |
+| applyOp — a peer’s page of 100 moves in stamp order, 8 000 nodes | 668,588 | 1.5 µs |
+| applyOp — a move, then a peer’s ten moves late, 8 000 nodes (the pair) | 24,940 | 40.1 µs |
+| applyOp — one move after a chain of 10 000 nodes | 1,229,340 | 813 ns |
+| the fold of MAX_MOVES (65536) moves from JSON, the worst shape | 18 | 55.6 ms |
+| storage.treeMove — among 300 siblings (memory fsi) | 22,643 | 44.2 µs |
+| storage.treeMove — a random tree of 2,000 nodes (memory fsi) | 22,272 | 44.9 µs |
+| storage.treeMove — a random tree of 8,000 nodes (memory fsi) | 27,034 | 37 µs |
+| storage.treeMove — a random tree of 32,000 nodes (memory fsi) | 23,240 | 43 µs |
+| storage.transact — an outline of 2,000 nodes in one transaction (per move) | 53,892 | 18.6 µs |
+| storage.transact — an outline of 8,000 nodes in one transaction (per move) | 48,112 | 20.8 µs |
 
 </details>
 
@@ -489,11 +491,11 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| history(id, { limit: 50 }) — a record with 2 000 ops | 801 | 1.25 ms |
-| history(id, { limit: Infinity }) — every version materialized | 422 | 2.37 ms |
-| get(id, { at: eventId }) — 1 000 ops back | 1,561 | 641 µs |
-| get(id, { at: { vector } }) — the present, folded | 830 | 1.2 ms |
-| diff(id, at) — against 1 000 ops back | 1,564 | 639 µs |
+| history(id, { limit: 50 }) — a record with 2 000 ops | 1,102 | 907 µs |
+| history(id, { limit: Infinity }) — every version materialized | 547 | 1.83 ms |
+| get(id, { at: eventId }) — 1 000 ops back | 2,140 | 467 µs |
+| get(id, { at: { vector } }) — the present, folded | 1,077 | 929 µs |
+| diff(id, at) — against 1 000 ops back | 2,104 | 475 µs |
 
 </details>
 
@@ -502,11 +504,11 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| tag() + untag() — over 1 000 records (memory fsi) | 2,822 | 354 µs |
-| update — under a tag; the first write of a record copies its file | 19,937 | 50.2 µs |
-| at(tag).get — a record copied at the tag | 2,407 | 415 µs |
-| get(id, { at: { tag } }) — through the read hooks | 2,413 | 414 µs |
-| at(tag).list — the tag’s catalog, 1 000 ids | 714,314 | 1.4 µs |
+| tag() + untag() — over 1 000 records (memory fsi) | 3,093 | 323 µs |
+| update — under a tag; the first write of a record copies its file | 27,226 | 36.7 µs |
+| at(tag).get — a record copied at the tag | 196,854 | 5.08 µs |
+| get(id, { at: { tag } }) — through the read hooks | 241,777 | 4.14 µs |
+| at(tag).list — the tag’s catalog, 1 000 ids | 971,748 | 1.03 µs |
 
 </details>
 
@@ -515,9 +517,9 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| update — no undo manager | 13,189 | 75.8 µs |
-| update — captured by the undo manager | 12,492 | 80.1 µs |
-| undo + redo — one step of four kinds | 756 | 1.32 ms |
+| update — no undo manager | 17,816 | 56.1 µs |
+| update — captured by the undo manager | 16,746 | 59.7 µs |
+| undo + redo — one step of four kinds | 1,112 | 899 µs |
 
 </details>
 
@@ -526,12 +528,12 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| write on A, applied on B (one hop) | 794 | 1.26 ms |
-| write on A, applied on C (two hops) | 817 | 1.22 ms |
-| update on A, applied on C (two hops) | 937 | 1.07 ms |
-| snapshot — one page of 500 out of 2000 (host side) | 8,966 | 112 µs |
-| bootstrap — a new node joins a host of 2000 records | 2 | 500 ms |
-| append of another scope's op while a scoped feed listens | 4,036 | 248 µs |
+| write on A, applied on B (one hop) | 1,018 | 982 µs |
+| write on A, applied on C (two hops) | 1,157 | 864 µs |
+| update on A, applied on C (two hops) | 1,213 | 824 µs |
+| snapshot — one page of 500 out of 2000 (host side) | 12,532 | 79.8 µs |
+| bootstrap — a new node joins a host of 2000 records | 4 | 250 ms |
+| append of another scope's op while a scoped feed listens | 9,367 | 107 µs |
 
 </details>
 
@@ -540,13 +542,13 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| append — one op | 41,954 | 23.8 µs |
-| append — batch of 100 | 777,182 | 1.29 µs |
-| since — last 500 entries | 570,566 | 1.75 µs |
-| since — everything (no cursor) | 359 | 2.79 ms |
-| readSegment — 64 lines of 16 ops, checksums before the parse | 1,542 | 649 µs |
-| since — 20 from the middle, scoped | 3,381,790 | 296 ns |
-| append with a roll every 8 batches | 15,652 | 63.9 µs |
+| append — one op | 56,292 | 17.8 µs |
+| append — batch of 100 | 1,034,453 | 967 ns |
+| since — last 500 entries | 826,466 | 1.21 µs |
+| since — everything (no cursor) | 455 | 2.2 ms |
+| readSegment — 64 lines of 16 ops, checksums before the parse | 2,080 | 481 µs |
+| since — 20 from the middle, scoped | 4,619,660 | 216 ns |
+| append with a roll every 8 batches | 19,929 | 50.2 µs |
 | reopen — index + segments + tail | 3 | 333 ms |
 
 </details>
@@ -556,26 +558,29 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| addBlock — small payload | 2,804 | 357 µs |
-| addBlock — 4 KB payload | 2,603 | 384 µs |
-| readBlock — single block | 12,384 | 80.7 µs |
-| validate — last 1 block | 10,605 | 94.3 µs |
-| validate — last 10 blocks | 1,052 | 951 µs |
-| validate — last 100 blocks | 111 | 9.01 ms |
-| validate — full 200-block chain | 54 | 18.5 ms |
+| addBlock — small payload | 3,593 | 278 µs |
+| addBlock — 4 KB payload | 3,565 | 281 µs |
+| readBlock — single block | 18,731 | 53.4 µs |
+| validate — last 1 block | 15,023 | 66.6 µs |
+| validate — last 10 blocks | 1,542 | 649 µs |
+| validate — last 100 blocks | 148 | 6.76 ms |
+| validate — full 200-block chain | 75 | 13.3 ms |
 
 </details>
 
 <details>
-<summary>Hash — 5 rows</summary>
+<summary>Hash — 8 rows</summary>
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| calculateHash — empty genesis block | 1,161,912 | 861 ns |
-| calculateHash — small record (5 x 16 B) | 1,016,407 | 984 ns |
-| calculateHash — medium record (50 x 64 B) | 134,446 | 7.44 µs |
-| calculateHash — large record (200 x 256 B) | 14,382 | 69.5 µs |
-| calculateHash — deeply nested record | 622,842 | 1.61 µs |
+| calculateHash — empty genesis block | 1,648,007 | 607 ns |
+| calculateHash — small record (5 x 16 B) | 1,465,661 | 682 ns |
+| calculateHash — medium record (50 x 64 B) | 187,922 | 5.32 µs |
+| calculateHash — large record (200 x 256 B) | 19,666 | 50.8 µs |
+| calculateHash — deeply nested record | 887,919 | 1.13 µs |
+| sha256Now — an op’s header, in JavaScript | 752,893 | 1.33 µs |
+| crc32 — a log line of 64 ops, the table half | 19,022 | 52.6 µs |
+| crc32 — a log line of 64 ops, zlib’s | 535,327 | 1.87 µs |
 
 </details>
 
@@ -584,33 +589,34 @@ records them.
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| diff — 20 flat keys, all changed | 321,350 | 3.11 µs |
-| diff — 20 flat keys, one changed | 441,948 | 2.26 µs |
-| diff — depth 3, width 4 | 33,654 | 29.7 µs |
-| diff — array as a grow-only set | 3,417,848 | 293 ns |
-| merge — 20 flat keys | 583,365 | 1.71 µs |
-| merge — depth 3, width 4 | 2,647,779 | 378 ns |
-| merge — numeric counter increment | 6,703,434 | 149 ns |
-| apply — 100 inc records | 126,145 | 7.93 µs |
-| apply — 100 delta records | 8,292 | 121 µs |
+| diff — 20 flat keys, all changed | 442,906 | 2.26 µs |
+| diff — 20 flat keys, one changed | 607,238 | 1.65 µs |
+| diff — depth 3, width 4 | 46,972 | 21.3 µs |
+| diff — array as a grow-only set | 4,706,105 | 212 ns |
+| merge — 20 flat keys | 807,651 | 1.24 µs |
+| merge — depth 3, width 4 | 3,760,867 | 266 ns |
+| merge — numeric counter increment | 9,319,239 | 107 ns |
+| apply — 100 inc records | 174,521 | 5.73 µs |
+| apply — 100 delta records | 11,718 | 85.3 µs |
 
 </details>
 
 <details>
-<summary>Emitter — 6 rows</summary>
+<summary>Emitter — 7 rows</summary>
 
 | Benchmark | ops/s | per operation |
 | --- | ---: | ---: |
-| emit awaited — 0 listeners | 15,536,604 | 64.4 ns |
-| emit awaited — 1 sync listener | 3,854,807 | 259 ns |
-| emit awaited — 1 listener, (data, delta) | 3,926,688 | 255 ns |
-| emit awaited — 1 async listener | 3,527,098 | 284 ns |
-| emit awaited — 2 sync listeners | 3,274,515 | 305 ns |
-| emit fire-and-forget — 1 sync listener | 4,785,777 | 209 ns |
+| emit awaited — 0 listeners | 20,446,646 | 48.9 ns |
+| emit awaited — 1 sync listener | 5,340,512 | 187 ns |
+| emit awaited — 1 listener, (data, delta) | 5,554,437 | 180 ns |
+| dispatch — 1 sync listener, contained, no promise | 89,806,338 | 11.1 ns |
+| emit awaited — 1 async listener | 4,867,611 | 205 ns |
+| emit awaited — 2 sync listeners | 4,683,180 | 214 ns |
+| emit fire-and-forget — 1 sync listener | 6,507,592 | 154 ns |
 
 </details>
 
-_pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02._
+_pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20._
 
 <!-- bench:engine:end -->
 

@@ -34,87 +34,85 @@
 <text class="subtitle" x="20" y="56">The @alexify/syncom/search trigram index: a put per write, $text answered from the catalog in rank order. ops/s,</text>
 <text class="subtitle" x="20" y="73">log scale, higher is better.</text>
 <line class="grid" x1="282" y1="88" x2="282" y2="448"/>
-<text class="tick" x="282" y="464" text-anchor="middle">10</text>
-<line class="grid" x1="380.5" y1="88" x2="380.5" y2="448"/>
-<text class="tick" x="380.5" y="464" text-anchor="middle">100</text>
-<line class="grid" x1="479" y1="88" x2="479" y2="448"/>
-<text class="tick" x="479" y="464" text-anchor="middle">1,000</text>
-<line class="grid" x1="577.5" y1="88" x2="577.5" y2="448"/>
-<text class="tick" x="577.5" y="464" text-anchor="middle">10k</text>
+<text class="tick" x="282" y="464" text-anchor="middle">100</text>
+<line class="grid" x1="413.3333333333333" y1="88" x2="413.3333333333333" y2="448"/>
+<text class="tick" x="413.3333333333333" y="464" text-anchor="middle">1,000</text>
+<line class="grid" x1="544.6666666666666" y1="88" x2="544.6666666666666" y2="448"/>
+<text class="tick" x="544.6666666666666" y="464" text-anchor="middle">10k</text>
 <line class="grid" x1="676" y1="88" x2="676" y2="448"/>
 <text class="tick" x="676" y="464" text-anchor="middle">100k</text>
 <line class="axis" x1="282" y1="88" x2="282" y2="448"/>
 <g><title>index.put · a 43-word record
-15,437 ops/s
-64.8 µs per operation</title>
+23,837 ops/s
+42 µs per operation</title>
 <text class="label primary" x="20" y="105">index.put</text>
 <text class="sublabel" x="20" y="120">a 43-word record</text>
-<path class="bar primary" d="M282,101H592.0734460595538A4,4 0 0 1 596.0734460595538,105V111A4,4 0 0 1 592.0734460595538,115H282Z"/>
-<text class="value" x="602.0734460595538" y="114">15.4k</text>
+<path class="bar primary" d="M282,101H590.2123763374497A4,4 0 0 1 594.2123763374497,105V111A4,4 0 0 1 590.2123763374497,115H282Z"/>
+<text class="value" x="600.2123763374497" y="114">23.8k</text>
 </g>
 <g><title>index.query · one word over 2000
-1,728 ops/s
-579 µs per operation</title>
+2,385 ops/s
+419 µs per operation</title>
 <text class="label primary" x="20" y="145">index.query</text>
 <text class="sublabel" x="20" y="160">one word over 2000</text>
-<path class="bar primary" d="M282,141H498.3980582070731A4,4 0 0 1 502.3980582070731,145V151A4,4 0 0 1 498.3980582070731,155H282Z"/>
-<text class="value" x="508.3980582070731" y="154">1,728</text>
+<path class="bar primary" d="M282,141H458.9101410167321A4,4 0 0 1 462.9101410167321,145V151A4,4 0 0 1 458.9101410167321,155H282Z"/>
+<text class="value" x="468.9101410167321" y="154">2,385</text>
 </g>
 <g><title>index.query · two words over 2000
-1,451 ops/s
-689 µs per operation</title>
+1,938 ops/s
+516 µs per operation</title>
 <text class="label primary" x="20" y="185">index.query</text>
 <text class="sublabel" x="20" y="200">two words over 2000</text>
-<path class="bar primary" d="M282,181H490.92424012511697A4,4 0 0 1 494.92424012511697,185V191A4,4 0 0 1 490.92424012511697,195H282Z"/>
-<text class="value" x="500.92424012511697" y="194">1,451</text>
+<path class="bar primary" d="M282,181H447.07246214987003A4,4 0 0 1 451.07246214987003,185V191A4,4 0 0 1 447.07246214987003,195H282Z"/>
+<text class="value" x="457.07246214987003" y="194">1,938</text>
 </g>
 <g><title>index.query · a typo over 2000
-7,689 ops/s
-130 µs per operation</title>
+10,330 ops/s
+96.8 µs per operation</title>
 <text class="label primary" x="20" y="225">index.query</text>
 <text class="sublabel" x="20" y="240">a typo over 2000</text>
-<path class="bar primary" d="M282,221H562.2581812990347A4,4 0 0 1 566.2581812990347,225V231A4,4 0 0 1 562.2581812990347,235H282Z"/>
-<text class="value" x="572.2581812990347" y="234">7,689</text>
+<path class="bar primary" d="M282,221H542.5185088929102A4,4 0 0 1 546.5185088929102,225V231A4,4 0 0 1 542.5185088929102,235H282Z"/>
+<text class="value" x="552.5185088929102" y="234">10.3k</text>
 </g>
 <g><title>insert · 2 search fields (43 words)
-4,096 ops/s
-244 µs per operation</title>
+7,577 ops/s
+132 µs per operation</title>
 <text class="label primary" x="20" y="265">insert</text>
 <text class="sublabel" x="20" y="280">2 search fields (43 words)</text>
-<path class="bar primary" d="M282,261H535.3174548748257A4,4 0 0 1 539.3174548748257,265V271A4,4 0 0 1 535.3174548748257,275H282Z"/>
-<text class="value" x="545.3174548748257" y="274">4,096</text>
+<path class="bar primary" d="M282,261H524.8406437254249A4,4 0 0 1 528.8406437254249,265V271A4,4 0 0 1 524.8406437254249,275H282Z"/>
+<text class="value" x="534.8406437254249" y="274">7,577</text>
 </g>
 <g><title>select · $text one word over 2000, limit 20
-1,421 ops/s
-704 µs per operation</title>
+67,631 ops/s
+14.8 µs per operation</title>
 <text class="label primary" x="20" y="305">select</text>
 <text class="sublabel" x="20" y="320">$text one word over 2000, limit 20</text>
-<path class="bar primary" d="M282,301H490.0305166758558A4,4 0 0 1 494.0305166758558,305V311A4,4 0 0 1 490.0305166758558,315H282Z"/>
-<text class="value" x="500.0305166758558" y="314">1,421</text>
+<path class="bar primary" d="M282,301H649.6924829156771A4,4 0 0 1 653.6924829156771,305V311A4,4 0 0 1 649.6924829156771,315H282Z"/>
+<text class="value" x="659.6924829156771" y="314">67.6k</text>
 </g>
 <g><title>select · $text + eq narrowing over 2000
-1,173 ops/s
-853 µs per operation</title>
+16,479 ops/s
+60.7 µs per operation</title>
 <text class="label primary" x="20" y="345">select</text>
 <text class="sublabel" x="20" y="360">$text + eq narrowing over 2000</text>
-<path class="bar primary" d="M282,341H481.82585419337966A4,4 0 0 1 485.82585419337966,345V351A4,4 0 0 1 481.82585419337966,355H282Z"/>
-<text class="value" x="491.82585419337966" y="354">1,173</text>
+<path class="bar primary" d="M282,341H569.1569187913208A4,4 0 0 1 573.1569187913208,345V351A4,4 0 0 1 569.1569187913208,355H282Z"/>
+<text class="value" x="579.1569187913208" y="354">16.5k</text>
 </g>
 <g><title>count · $text over 2000
-1,196 ops/s
-836 µs per operation</title>
+1,604 ops/s
+623 µs per operation</title>
 <text class="label primary" x="20" y="385">count</text>
 <text class="sublabel" x="20" y="400">$text over 2000</text>
-<path class="bar primary" d="M282,381H482.65652119576066A4,4 0 0 1 486.65652119576066,385V391A4,4 0 0 1 482.65652119576066,395H282Z"/>
-<text class="value" x="492.65652119576066" y="394">1,196</text>
+<path class="bar primary" d="M282,381H436.2835064651897A4,4 0 0 1 440.2835064651897,385V391A4,4 0 0 1 436.2835064651897,395H282Z"/>
+<text class="value" x="446.2835064651897" y="394">1,604</text>
 </g>
 <g><title>open · catalog reloaded with text (2000 records)
-83 ops/s
-12 ms per operation</title>
+100 ops/s
+10 ms per operation</title>
 <text class="label primary" x="20" y="425">open</text>
 <text class="sublabel" x="20" y="440">catalog reloaded with text (2000 records)</text>
-<path class="bar primary" d="M282,421H368.52919209904326A4,4 0 0 1 372.52919209904326,425V431A4,4 0 0 1 368.52919209904326,435H282Z"/>
-<text class="value" x="378.52919209904326" y="434">83</text>
+<path class="bar primary" d="M282,421H282A2,2 0 0 1 284,423V433A2,2 0 0 1 282,435H282Z"/>
+<text class="value" x="290" y="434">100</text>
 </g>
-<text class="caption" x="20" y="489">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<text class="caption" x="20" y="489">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

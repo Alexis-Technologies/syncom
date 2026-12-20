@@ -35,144 +35,146 @@
 <text class="subtitle" x="20" y="73">kept. ops/s, log scale, higher is better.</text>
 <line class="grid" x1="372" y1="88" x2="372" y2="728"/>
 <text class="tick" x="372" y="744" text-anchor="middle">10</text>
-<line class="grid" x1="422.6666666666667" y1="88" x2="422.6666666666667" y2="728"/>
-<text class="tick" x="422.6666666666667" y="744" text-anchor="middle">100</text>
-<line class="grid" x1="473.3333333333333" y1="88" x2="473.3333333333333" y2="728"/>
-<text class="tick" x="473.3333333333333" y="744" text-anchor="middle">1,000</text>
-<line class="grid" x1="524" y1="88" x2="524" y2="728"/>
-<text class="tick" x="524" y="744" text-anchor="middle">10k</text>
-<line class="grid" x1="574.6666666666666" y1="88" x2="574.6666666666666" y2="728"/>
-<text class="tick" x="574.6666666666666" y="744" text-anchor="middle">100k</text>
-<line class="grid" x1="625.3333333333334" y1="88" x2="625.3333333333334" y2="728"/>
-<text class="tick" x="625.3333333333334" y="744" text-anchor="middle">1M</text>
+<line class="grid" x1="415.42857142857144" y1="88" x2="415.42857142857144" y2="728"/>
+<text class="tick" x="415.42857142857144" y="744" text-anchor="middle">100</text>
+<line class="grid" x1="458.85714285714283" y1="88" x2="458.85714285714283" y2="728"/>
+<text class="tick" x="458.85714285714283" y="744" text-anchor="middle">1,000</text>
+<line class="grid" x1="502.2857142857143" y1="88" x2="502.2857142857143" y2="728"/>
+<text class="tick" x="502.2857142857143" y="744" text-anchor="middle">10k</text>
+<line class="grid" x1="545.7142857142857" y1="88" x2="545.7142857142857" y2="728"/>
+<text class="tick" x="545.7142857142857" y="744" text-anchor="middle">100k</text>
+<line class="grid" x1="589.1428571428571" y1="88" x2="589.1428571428571" y2="728"/>
+<text class="tick" x="589.1428571428571" y="744" text-anchor="middle">1M</text>
+<line class="grid" x1="632.5714285714286" y1="88" x2="632.5714285714286" y2="728"/>
+<text class="tick" x="632.5714285714286" y="744" text-anchor="middle">10M</text>
 <line class="grid" x1="676" y1="88" x2="676" y2="728"/>
-<text class="tick" x="676" y="744" text-anchor="middle">10M</text>
+<text class="tick" x="676" y="744" text-anchor="middle">100M</text>
 <line class="axis" x1="372" y1="88" x2="372" y2="728"/>
 <g><title>applyOp · one move on a tree of 5 000 moves
-485,354 ops/s
-2.06 µs per operation</title>
+1,022,272 ops/s
+978 ns per operation</title>
 <text class="label primary" x="20" y="105">applyOp</text>
 <text class="sublabel" x="20" y="120">one move on a tree of 5 000 moves</text>
-<path class="bar primary" d="M372,101H605.4269697340786A4,4 0 0 1 609.4269697340786,105V111A4,4 0 0 1 605.4269697340786,115H372Z"/>
-<text class="value" x="615.4269697340786" y="114">485k</text>
+<path class="bar primary" d="M372,101H585.5583150794124A4,4 0 0 1 589.5583150794124,105V111A4,4 0 0 1 585.5583150794124,115H372Z"/>
+<text class="value" x="595.5583150794124" y="114">1.02M</text>
 </g>
 <g><title>the fold of 5 000 moves from the block’s JSON, anew
-856 ops/s
-1.17 ms per operation</title>
+1,251 ops/s
+799 µs per operation</title>
 <text class="label primary" x="20" y="152">the fold of 5 000 moves from the block’s JSON,…</text>
-<path class="bar primary" d="M372,141H465.9120040769758A4,4 0 0 1 469.9120040769758,145V151A4,4 0 0 1 465.9120040769758,155H372Z"/>
-<text class="value" x="475.9120040769758" y="154">856</text>
+<path class="bar primary" d="M372,141H459.08088887811425A4,4 0 0 1 463.08088887811425,145V151A4,4 0 0 1 459.08088887811425,155H372Z"/>
+<text class="value" x="469.08088887811425" y="154">1,251</text>
 </g>
 <g><title>renderTree · the reading the block keeps
-9,497,928 ops/s
-105 ns per operation</title>
+12,396,392 ops/s
+80.7 ns per operation</title>
 <text class="label primary" x="20" y="185">renderTree</text>
 <text class="sublabel" x="20" y="200">the reading the block keeps</text>
-<path class="bar primary" d="M372,181H670.866529567634A4,4 0 0 1 674.866529567634,185V191A4,4 0 0 1 670.866529567634,195H372Z"/>
-<text class="value" x="680.866529567634" y="194">9.5M</text>
+<path class="bar primary" d="M372,181H632.6231102187555A4,4 0 0 1 636.6231102187555,185V191A4,4 0 0 1 632.6231102187555,195H372Z"/>
+<text class="value" x="642.6231102187555" y="194">12.4M</text>
 </g>
 <g><title>applyOp · one move on a random tree of 2,000 nodes
-424,816 ops/s
-2.35 µs per operation</title>
+813,039 ops/s
+1.23 µs per operation</title>
 <text class="label primary" x="20" y="225">applyOp</text>
 <text class="sublabel" x="20" y="240">one move on a random tree of 2,000 nodes</text>
-<path class="bar primary" d="M372,221H602.4955105122306A4,4 0 0 1 606.4955105122306,225V231A4,4 0 0 1 602.4955105122306,235H372Z"/>
-<text class="value" x="612.4955105122306" y="234">425k</text>
+<path class="bar primary" d="M372,221H581.2391227194776A4,4 0 0 1 585.2391227194776,225V231A4,4 0 0 1 581.2391227194776,235H372Z"/>
+<text class="value" x="591.2391227194776" y="234">813k</text>
 </g>
 <g><title>applyOp · one move on a random tree of 8,000 nodes
-222,440 ops/s
-4.5 µs per operation</title>
+628,016 ops/s
+1.59 µs per operation</title>
 <text class="label primary" x="20" y="265">applyOp</text>
 <text class="sublabel" x="20" y="280">one move on a random tree of 8,000 nodes</text>
-<path class="bar primary" d="M372,261H588.2587862445131A4,4 0 0 1 592.2587862445131,265V271A4,4 0 0 1 588.2587862445131,275H372Z"/>
-<text class="value" x="598.2587862445131" y="274">222k</text>
+<path class="bar primary" d="M372,261H576.3690136229769A4,4 0 0 1 580.3690136229769,265V271A4,4 0 0 1 576.3690136229769,275H372Z"/>
+<text class="value" x="586.3690136229769" y="274">628k</text>
 </g>
 <g><title>applyOp · one move on a random tree of 32,000 nodes
-31,369 ops/s
-31.9 µs per operation</title>
+372,383 ops/s
+2.69 µs per operation</title>
 <text class="label primary" x="20" y="305">applyOp</text>
 <text class="sublabel" x="20" y="320">one move on a random tree of 32,000 nodes</text>
-<path class="bar primary" d="M372,301H545.1560341602583A4,4 0 0 1 549.1560341602583,305V311A4,4 0 0 1 545.1560341602583,315H372Z"/>
-<text class="value" x="555.1560341602583" y="314">31.4k</text>
+<path class="bar primary" d="M372,301H566.511559042947A4,4 0 0 1 570.511559042947,305V311A4,4 0 0 1 566.511559042947,315H372Z"/>
+<text class="value" x="576.511559042947" y="314">372k</text>
 </g>
 <g><title>applyOp · a peer’s page of 100 moves in stamp order, 8 000 nodes
-276,690 ops/s
-3.61 µs per operation</title>
+668,588 ops/s
+1.5 µs per operation</title>
 <text class="label primary" x="20" y="345">applyOp</text>
 <text class="sublabel" x="20" y="360">a peer’s page of 100 moves in stamp order, 8 000 nodes</text>
-<path class="bar primary" d="M372,341H593.0610021434435A4,4 0 0 1 597.0610021434435,345V351A4,4 0 0 1 593.0610021434435,355H372Z"/>
-<text class="value" x="603.0610021434435" y="354">277k</text>
+<path class="bar primary" d="M372,341H577.5497439367322A4,4 0 0 1 581.5497439367322,345V351A4,4 0 0 1 577.5497439367322,355H372Z"/>
+<text class="value" x="587.5497439367322" y="354">669k</text>
 </g>
 <g><title>applyOp · a move, then a peer’s ten moves late, 8 000 nodes (the pair)
-17,342 ops/s
-57.7 µs per operation</title>
+24,940 ops/s
+40.1 µs per operation</title>
 <text class="label primary" x="20" y="385">applyOp</text>
 <text class="sublabel" x="20" y="400">a move, then a peer’s ten moves late, 8 000 nodes (the p…</text>
-<path class="bar primary" d="M372,381H532.1143585489599A4,4 0 0 1 536.1143585489599,385V391A4,4 0 0 1 532.1143585489599,395H372Z"/>
-<text class="value" x="542.1143585489599" y="394">17.3k</text>
+<path class="bar primary" d="M372,381H515.5223600770468A4,4 0 0 1 519.5223600770468,385V391A4,4 0 0 1 515.5223600770468,395H372Z"/>
+<text class="value" x="525.5223600770468" y="394">24.9k</text>
 </g>
 <g><title>applyOp · one move after a chain of 10 000 nodes
-794,035 ops/s
-1.26 µs per operation</title>
+1,229,340 ops/s
+813 ns per operation</title>
 <text class="label primary" x="20" y="425">applyOp</text>
 <text class="sublabel" x="20" y="440">one move after a chain of 10 000 nodes</text>
-<path class="bar primary" d="M372,421H616.2585420624029A4,4 0 0 1 620.2585420624029,425V431A4,4 0 0 1 616.2585420624029,435H372Z"/>
-<text class="value" x="626.2585420624029" y="434">794k</text>
+<path class="bar primary" d="M372,421H589.0371845572621A4,4 0 0 1 593.0371845572621,425V431A4,4 0 0 1 589.0371845572621,435H372Z"/>
+<text class="value" x="599.0371845572621" y="434">1.23M</text>
 </g>
 <g><title>the fold of MAX_MOVES (65536) moves from JSON, the worst shape
-12 ops/s
-83.3 ms per operation</title>
+18 ops/s
+55.6 ms per operation</title>
 <text class="label primary" x="20" y="472">the fold of MAX_MOVES (65536) moves from JSON,…</text>
-<path class="bar primary" d="M372,461H372.0118497997463A4,4 0 0 1 376.0118497997463,465V471A4,4 0 0 1 372.0118497997463,475H372Z"/>
-<text class="value" x="382.0118497997463" y="474">12</text>
+<path class="bar primary" d="M372,461H379.0861202216293A4,4 0 0 1 383.0861202216293,465V471A4,4 0 0 1 379.0861202216293,475H372Z"/>
+<text class="value" x="389.0861202216293" y="474">18</text>
 </g>
 <g><title>storage.treeMove · among 300 siblings (memory fsi)
-16,159 ops/s
-61.9 µs per operation</title>
+22,643 ops/s
+44.2 µs per operation</title>
 <text class="label primary" x="20" y="505">storage.treeMove</text>
 <text class="sublabel" x="20" y="520">among 300 siblings (memory fsi)</text>
-<path class="bar primary" d="M372,501H530.559667034723A4,4 0 0 1 534.559667034723,505V511A4,4 0 0 1 530.559667034723,515H372Z"/>
-<text class="value" x="540.559667034723" y="514">16.2k</text>
+<path class="bar primary" d="M372,501H513.6999894048544A4,4 0 0 1 517.6999894048544,505V511A4,4 0 0 1 513.6999894048544,515H372Z"/>
+<text class="value" x="523.6999894048544" y="514">22.6k</text>
 </g>
 <g><title>storage.treeMove · a random tree of 2,000 nodes (memory fsi)
-16,425 ops/s
-60.9 µs per operation</title>
+22,272 ops/s
+44.9 µs per operation</title>
 <text class="label primary" x="20" y="545">storage.treeMove</text>
 <text class="sublabel" x="20" y="560">a random tree of 2,000 nodes (memory fsi)</text>
-<path class="bar primary" d="M372,541H530.9189391637454A4,4 0 0 1 534.9189391637454,545V551A4,4 0 0 1 530.9189391637454,555H372Z"/>
-<text class="value" x="540.9189391637454" y="554">16.4k</text>
+<path class="bar primary" d="M372,541H513.3884003215518A4,4 0 0 1 517.3884003215518,545V551A4,4 0 0 1 513.3884003215518,555H372Z"/>
+<text class="value" x="523.3884003215518" y="554">22.3k</text>
 </g>
 <g><title>storage.treeMove · a random tree of 8,000 nodes (memory fsi)
-18,547 ops/s
-53.9 µs per operation</title>
+27,034 ops/s
+37 µs per operation</title>
 <text class="label primary" x="20" y="585">storage.treeMove</text>
 <text class="sublabel" x="20" y="600">a random tree of 8,000 nodes (memory fsi)</text>
-<path class="bar primary" d="M372,581H533.5925327129752A4,4 0 0 1 537.5925327129752,585V591A4,4 0 0 1 533.5925327129752,595H372Z"/>
-<text class="value" x="543.5925327129752" y="594">18.5k</text>
+<path class="bar primary" d="M372,581H517.0429620107315A4,4 0 0 1 521.0429620107315,585V591A4,4 0 0 1 517.0429620107315,595H372Z"/>
+<text class="value" x="527.0429620107315" y="594">27k</text>
 </g>
 <g><title>storage.treeMove · a random tree of 32,000 nodes (memory fsi)
-16,530 ops/s
-60.5 µs per operation</title>
+23,240 ops/s
+43 µs per operation</title>
 <text class="label primary" x="20" y="625">storage.treeMove</text>
 <text class="sublabel" x="20" y="640">a random tree of 32,000 nodes (memory fsi)</text>
-<path class="bar primary" d="M372,621H531.0591579142866A4,4 0 0 1 535.0591579142866,625V631A4,4 0 0 1 531.0591579142866,635H372Z"/>
-<text class="value" x="541.0591579142866" y="634">16.5k</text>
+<path class="bar primary" d="M372,621H514.1908259443373A4,4 0 0 1 518.1908259443373,625V631A4,4 0 0 1 514.1908259443373,635H372Z"/>
+<text class="value" x="524.1908259443373" y="634">23.2k</text>
 </g>
 <g><title>storage.transact · an outline of 2,000 nodes in one transaction (per move)
-38,249 ops/s
-26.1 µs per operation</title>
+53,892 ops/s
+18.6 µs per operation</title>
 <text class="label primary" x="20" y="665">storage.transact</text>
 <text class="sublabel" x="20" y="680">an outline of 2,000 nodes in one transaction (per move)</text>
-<path class="bar primary" d="M372,661H549.5194176520137A4,4 0 0 1 553.5194176520137,665V671A4,4 0 0 1 549.5194176520137,675H372Z"/>
-<text class="value" x="559.5194176520137" y="674">38.2k</text>
+<path class="bar primary" d="M372,661H530.0547696482205A4,4 0 0 1 534.0547696482205,665V671A4,4 0 0 1 530.0547696482205,675H372Z"/>
+<text class="value" x="540.0547696482205" y="674">53.9k</text>
 </g>
 <g><title>storage.transact · an outline of 8,000 nodes in one transaction (per move)
-37,452 ops/s
-26.7 µs per operation</title>
+48,112 ops/s
+20.8 µs per operation</title>
 <text class="label primary" x="20" y="705">storage.transact</text>
 <text class="sublabel" x="20" y="720">an outline of 8,000 nodes in one transaction (per move)</text>
-<path class="bar primary" d="M372,701H549.0560674121232A4,4 0 0 1 553.0560674121232,705V711A4,4 0 0 1 549.0560674121232,715H372Z"/>
-<text class="value" x="559.0560674121232" y="714">37.5k</text>
+<path class="bar primary" d="M372,701H527.915005267137A4,4 0 0 1 531.915005267137,705V711A4,4 0 0 1 527.915005267137,715H372Z"/>
+<text class="value" x="537.915005267137" y="714">48.1k</text>
 </g>
-<text class="caption" x="20" y="769">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<text class="caption" x="20" y="769">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

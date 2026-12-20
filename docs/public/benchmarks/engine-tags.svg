@@ -43,44 +43,44 @@
 <text class="tick" x="676" y="304" text-anchor="middle">1M</text>
 <line class="axis" x1="371" y1="88" x2="371" y2="288"/>
 <g><title>tag() + untag() · over 1 000 records (memory fsi)
-2,822 ops/s
-354 µs per operation</title>
+3,093 ops/s
+323 µs per operation</title>
 <text class="label primary" x="20" y="105">tag() + untag()</text>
 <text class="sublabel" x="20" y="120">over 1 000 records (memory fsi)</text>
-<path class="bar primary" d="M371,101H412.80662929086344A4,4 0 0 1 416.80662929086344,105V111A4,4 0 0 1 412.80662929086344,115H371Z"/>
-<text class="value" x="422.80662929086344" y="114">2,822</text>
+<path class="bar primary" d="M371,101H416.85529186698983A4,4 0 0 1 420.85529186698983,105V111A4,4 0 0 1 416.85529186698983,115H371Z"/>
+<text class="value" x="426.85529186698983" y="114">3,093</text>
 </g>
 <g><title>update · under a tag; the first write of a record copies its file
-19,937 ops/s
-50.2 µs per operation</title>
+27,226 ops/s
+36.7 µs per operation</title>
 <text class="label primary" x="20" y="145">update</text>
 <text class="sublabel" x="20" y="160">under a tag; the first write of a record copies its file</text>
-<path class="bar primary" d="M371,141H499.132080568147A4,4 0 0 1 503.132080568147,145V151A4,4 0 0 1 499.132080568147,155H371Z"/>
-<text class="value" x="509.132080568147" y="154">19.9k</text>
+<path class="bar primary" d="M371,141H512.8900237518303A4,4 0 0 1 516.8900237518303,145V151A4,4 0 0 1 512.8900237518303,155H371Z"/>
+<text class="value" x="522.8900237518303" y="154">27.2k</text>
 </g>
 <g><title>at(tag).get · a record copied at the tag
-2,407 ops/s
-415 µs per operation</title>
+196,854 ops/s
+5.08 µs per operation</title>
 <text class="label primary" x="20" y="185">at(tag).get</text>
 <text class="sublabel" x="20" y="200">a record copied at the tag</text>
-<path class="bar primary" d="M371,181H405.7834025112947A4,4 0 0 1 409.7834025112947,185V191A4,4 0 0 1 405.7834025112947,195H371Z"/>
-<text class="value" x="415.7834025112947" y="194">2,407</text>
+<path class="bar primary" d="M371,181H600.2379981316745A4,4 0 0 1 604.2379981316745,185V191A4,4 0 0 1 600.2379981316745,195H371Z"/>
+<text class="value" x="610.2379981316745" y="194">197k</text>
 </g>
 <g><title>get(id, { at: { tag } }) · through the read hooks
-2,413 ops/s
-414 µs per operation</title>
+241,777 ops/s
+4.14 µs per operation</title>
 <text class="label primary" x="20" y="225">get(id, { at: { tag } })</text>
 <text class="sublabel" x="20" y="240">through the read hooks</text>
-<path class="bar primary" d="M371,221H405.8933277273932A4,4 0 0 1 409.8933277273932,225V231A4,4 0 0 1 405.8933277273932,235H371Z"/>
-<text class="value" x="415.8933277273932" y="234">2,413</text>
+<path class="bar primary" d="M371,221H609.3138567572502A4,4 0 0 1 613.3138567572502,225V231A4,4 0 0 1 609.3138567572502,235H371Z"/>
+<text class="value" x="619.3138567572502" y="234">242k</text>
 </g>
 <g><title>at(tag).list · the tag’s catalog, 1 000 ids
-714,314 ops/s
-1.4 µs per operation</title>
+971,748 ops/s
+1.03 µs per operation</title>
 <text class="label primary" x="20" y="265">at(tag).list</text>
 <text class="sublabel" x="20" y="280">the tag’s catalog, 1 000 ids</text>
-<path class="bar primary" d="M371,261H657.1453981410111A4,4 0 0 1 661.1453981410111,265V271A4,4 0 0 1 657.1453981410111,275H371Z"/>
-<text class="value" x="667.1453981410111" y="274">714k</text>
+<path class="bar primary" d="M371,261H670.7346216386816A4,4 0 0 1 674.7346216386816,265V271A4,4 0 0 1 670.7346216386816,275H371Z"/>
+<text class="value" x="680.7346216386816" y="274">972k</text>
 </g>
-<text class="caption" x="20" y="329">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<text class="caption" x="20" y="329">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

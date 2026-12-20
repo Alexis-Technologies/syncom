@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="331" viewBox="0 0 760 331" role="img" aria-label="Hash: syncom's own benchmarks. The digest behind the chain and the integrity checks. ops/s, log scale, higher is better.">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="451" viewBox="0 0 760 451" role="img" aria-label="Hash: syncom's own benchmarks. The digest behind the chain and the integrity checks. ops/s, log scale, higher is better.">
 <style>
   text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
   .title { font-size: 15px; font-weight: 700; fill: #1b1c1e; }
@@ -32,54 +32,78 @@
 </style>
 <text class="title" x="20" y="35">Hash: syncom's own benchmarks</text>
 <text class="subtitle" x="20" y="56">The digest behind the chain and the integrity checks. ops/s, log scale, higher is better.</text>
-<line class="grid" x1="202" y1="71" x2="202" y2="271"/>
-<text class="tick" x="202" y="287" text-anchor="middle">10k</text>
-<line class="grid" x1="360" y1="71" x2="360" y2="271"/>
-<text class="tick" x="360" y="287" text-anchor="middle">100k</text>
-<line class="grid" x1="518" y1="71" x2="518" y2="271"/>
-<text class="tick" x="518" y="287" text-anchor="middle">1M</text>
-<line class="grid" x1="676" y1="71" x2="676" y2="271"/>
-<text class="tick" x="676" y="287" text-anchor="middle">10M</text>
-<line class="axis" x1="202" y1="71" x2="202" y2="271"/>
+<line class="grid" x1="253" y1="71" x2="253" y2="391"/>
+<text class="tick" x="253" y="407" text-anchor="middle">10k</text>
+<line class="grid" x1="394" y1="71" x2="394" y2="391"/>
+<text class="tick" x="394" y="407" text-anchor="middle">100k</text>
+<line class="grid" x1="535" y1="71" x2="535" y2="391"/>
+<text class="tick" x="535" y="407" text-anchor="middle">1M</text>
+<line class="grid" x1="676" y1="71" x2="676" y2="391"/>
+<text class="tick" x="676" y="407" text-anchor="middle">10M</text>
+<line class="axis" x1="253" y1="71" x2="253" y2="391"/>
 <g><title>calculateHash · empty genesis block
-1,161,912 ops/s
-861 ns per operation</title>
+1,648,007 ops/s
+607 ns per operation</title>
 <text class="label primary" x="20" y="88">calculateHash</text>
 <text class="sublabel" x="20" y="103">empty genesis block</text>
-<path class="bar primary" d="M202,84H524.2973714519121A4,4 0 0 1 528.2973714519121,88V94A4,4 0 0 1 524.2973714519121,98H202Z"/>
-<text class="value" x="534.2973714519121" y="97">1.16M</text>
+<path class="bar primary" d="M253,84H561.5912263397006A4,4 0 0 1 565.5912263397006,88V94A4,4 0 0 1 561.5912263397006,98H253Z"/>
+<text class="value" x="571.5912263397006" y="97">1.65M</text>
 </g>
 <g><title>calculateHash · small record (5 x 16 B)
-1,016,407 ops/s
-984 ns per operation</title>
+1,465,661 ops/s
+682 ns per operation</title>
 <text class="label primary" x="20" y="128">calculateHash</text>
 <text class="sublabel" x="20" y="143">small record (5 x 16 B)</text>
-<path class="bar primary" d="M202,124H515.116688285544A4,4 0 0 1 519.116688285544,128V134A4,4 0 0 1 515.116688285544,138H202Z"/>
-<text class="value" x="525.116688285544" y="137">1.02M</text>
+<path class="bar primary" d="M253,124H554.4107279832365A4,4 0 0 1 558.4107279832365,128V134A4,4 0 0 1 554.4107279832365,138H253Z"/>
+<text class="value" x="564.4107279832365" y="137">1.47M</text>
 </g>
 <g><title>calculateHash · medium record (50 x 64 B)
-134,446 ops/s
-7.44 µs per operation</title>
+187,922 ops/s
+5.32 µs per operation</title>
 <text class="label primary" x="20" y="168">calculateHash</text>
 <text class="sublabel" x="20" y="183">medium record (50 x 64 B)</text>
-<path class="bar primary" d="M202,164H376.3105659473763A4,4 0 0 1 380.3105659473763,168V174A4,4 0 0 1 376.3105659473763,178H202Z"/>
-<text class="value" x="386.3105659473763" y="177">134k</text>
+<path class="bar primary" d="M253,164H428.6308452470885A4,4 0 0 1 432.6308452470885,168V174A4,4 0 0 1 428.6308452470885,178H253Z"/>
+<text class="value" x="438.6308452470885" y="177">188k</text>
 </g>
 <g><title>calculateHash · large record (200 x 256 B)
-14,382 ops/s
-69.5 µs per operation</title>
+19,666 ops/s
+50.8 µs per operation</title>
 <text class="label primary" x="20" y="208">calculateHash</text>
 <text class="sublabel" x="20" y="223">large record (200 x 256 B)</text>
-<path class="bar primary" d="M202,204H222.93544693793302A4,4 0 0 1 226.93544693793302,208V214A4,4 0 0 1 222.93544693793302,218H202Z"/>
-<text class="value" x="232.93544693793302" y="217">14.4k</text>
+<path class="bar primary" d="M253,204H290.41396091048136A4,4 0 0 1 294.41396091048136,208V214A4,4 0 0 1 290.41396091048136,218H253Z"/>
+<text class="value" x="300.41396091048136" y="217">19.7k</text>
 </g>
 <g><title>calculateHash · deeply nested record
-622,842 ops/s
-1.61 µs per operation</title>
+887,919 ops/s
+1.13 µs per operation</title>
 <text class="label primary" x="20" y="248">calculateHash</text>
 <text class="sublabel" x="20" y="263">deeply nested record</text>
-<path class="bar primary" d="M202,244H481.5117067132845A4,4 0 0 1 485.5117067132845,248V254A4,4 0 0 1 481.5117067132845,258H202Z"/>
-<text class="value" x="491.5117067132845" y="257">623k</text>
+<path class="bar primary" d="M253,244H523.7206422474051A4,4 0 0 1 527.7206422474051,248V254A4,4 0 0 1 523.7206422474051,258H253Z"/>
+<text class="value" x="533.7206422474051" y="257">888k</text>
 </g>
-<text class="caption" x="20" y="312">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-11-02</text>
+<g><title>sha256Now · an op’s header, in JavaScript
+752,893 ops/s
+1.33 µs per operation</title>
+<text class="label primary" x="20" y="288">sha256Now</text>
+<text class="sublabel" x="20" y="303">an op’s header, in JavaScript</text>
+<path class="bar primary" d="M253,284H513.6193895640586A4,4 0 0 1 517.6193895640586,288V294A4,4 0 0 1 513.6193895640586,298H253Z"/>
+<text class="value" x="523.6193895640586" y="297">753k</text>
+</g>
+<g><title>crc32 · a log line of 64 ops, the table half
+19,022 ops/s
+52.6 µs per operation</title>
+<text class="label primary" x="20" y="328">crc32</text>
+<text class="sublabel" x="20" y="343">a log line of 64 ops, the table half</text>
+<path class="bar primary" d="M253,324H288.37512100472946A4,4 0 0 1 292.37512100472946,328V334A4,4 0 0 1 288.37512100472946,338H253Z"/>
+<text class="value" x="298.37512100472946" y="337">19k</text>
+</g>
+<g><title>crc32 · a log line of 64 ops, zlib’s
+535,327 ops/s
+1.87 µs per operation</title>
+<text class="label primary" x="20" y="368">crc32</text>
+<text class="sublabel" x="20" y="383">a log line of 64 ops, zlib’s</text>
+<path class="bar primary" d="M253,364H492.73529989804103A4,4 0 0 1 496.73529989804103,368V374A4,4 0 0 1 492.73529989804103,378H253Z"/>
+<text class="value" x="502.73529989804103" y="377">535k</text>
+</g>
+<text class="caption" x="20" y="432">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>
