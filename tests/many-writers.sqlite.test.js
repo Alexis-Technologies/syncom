@@ -14,7 +14,7 @@ const { fork } = require('node:child_process');
 const { createDatabase } = require('../src/all/all.js');
 const { runManyWriterTests } = require('./suites/many-writers.js');
 const { waitUntil } = require('./utils/mesh.js');
-const { pausedPastLease } = require('./utils/pause.js');
+const { pausedPastLease, assertTakenOver } = require('./utils/pause.js');
 
 require('./utils/quiet-sqlite.js');
 const { sqliteEngine } = require('../src/sqlite/sqlite.js');
@@ -165,25 +165,6 @@ describe('A process stopped past its lease (SQLite, a file)', { skip: process.pl
     const engine = held.engine();
     const open = (lock, writers) => createDatabase({ engine, path: 'board', logger: false, lock, writers });
     const told = await pausedPastLease(t, { options: { engine: 'sqlite', file: engine.file, path: 'board' }, open });
-    assert.strictEqual(told.sameOrigin, true, 'the slot taken over is the same node');
-    assert.deepStrictEqual(told.before, { ok: true, code: null }, 'the holder wrote while it held its slot');
-    // The write that waited for it: refused by the medium (the lease lost there), or by the instance where its own
-    // beat came first — never landed.
-    assert.strictEqual(told.woken.ok, false);
-    assert.ok(['ALX_ERR_LEASE_LOST', 'ALX_ERR_READ_ONLY'].includes(told.woken.code), told.woken.code);
-    assert.deepStrictEqual(told.again, { ok: false, code: 'ALX_ERR_READ_ONLY' }, 'read-only from the loss on');
-    assert.deepStrictEqual(told.held, {
-      before: true,
-      'after-1': false,
-      'after-2': false,
-      'taker-0': true,
-      'taker-3': true,
-    });
-    assert.strictEqual(told.twice, 0, 'no op of an origin and seq twice');
-    assert.deepStrictEqual(
-      told.sids.slice(told.sids.indexOf('taker-0')),
-      ['taker-0', 'taker-1', 'taker-2', 'taker-3'],
-      'nothing of the woken holder after the first op of the taker',
-    );
+    assertTakenOver(told);
   });
 });

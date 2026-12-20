@@ -6,6 +6,7 @@
 // could tell it anything, so what refuses the write is the medium's own check of who holds the slot. POSIX signals:
 // the callers skip on Windows.
 
+const assert = require('node:assert/strict');
 const path = require('node:path');
 const { fork } = require('node:child_process');
 
@@ -95,7 +96,28 @@ const pausedPastLease = async (t, { options, open }) => {
   const { sids, twice } = walked(fresh.log.since(null) ?? []);
   const held = {};
   for (const sid of ['before', 'after-1', 'after-2', 'taker-0', 'taker-3']) held[sid] = (await fresh.get(sid)) !== null;
+  // Closed here: a caller's medium (a driver's client) may close before the hooks above run.
+  await fresh.close();
   return { sameOrigin, before, woken, again, sids, twice, held };
 };
 
-module.exports = { pausedPastLease };
+/** What `pausedPastLease` must have found, whatever the medium: the holder fenced, the log the taker's from its first op. */
+const assertTakenOver = (told) => {
+  assert.strictEqual(told.sameOrigin, true, 'the slot taken over is the same node');
+  assert.deepStrictEqual(told.before, { ok: true, code: null }, 'the holder wrote while it held its slot');
+  // The write that waited for it: refused by the medium (the lease lost there), or by the instance where its own
+  // beat came first — never landed.
+  assert.strictEqual(told.woken.ok, false);
+  assert.ok(['ALX_ERR_LEASE_LOST', 'ALX_ERR_READ_ONLY'].includes(told.woken.code), told.woken.code);
+  assert.deepStrictEqual(told.again, { ok: false, code: 'ALX_ERR_READ_ONLY' }, 'read-only from the loss on');
+  const there = { before: true, 'after-1': false, 'after-2': false, 'taker-0': true, 'taker-3': true };
+  assert.deepStrictEqual(told.held, there);
+  assert.strictEqual(told.twice, 0, 'no op of an origin and seq twice');
+  assert.deepStrictEqual(
+    told.sids.slice(told.sids.indexOf('taker-0')),
+    ['taker-0', 'taker-1', 'taker-2', 'taker-3'],
+    'nothing of the woken holder after the first op of the taker',
+  );
+};
+
+module.exports = { pausedPastLease, assertTakenOver };

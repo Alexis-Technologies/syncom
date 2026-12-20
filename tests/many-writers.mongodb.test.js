@@ -2,13 +2,15 @@
 
 // Several PROCESSES writing one database at once over a MongoDB replica set (`writers: 'many'`, MONGODB_URL): each a
 // slot of its own, every write landed with its log at the rev it read — no update lost however they interleave, no
-// unique value taken twice, every record each wrote there for the others.
+// unique value taken twice, every record each wrote there for the others — and a process stopped for real past the
+// lease of its slot (SIGSTOP), fenced by the server once another took the slot.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { fork } = require('node:child_process');
 const { serviceSkip } = require('./utils/services.js');
+const { pausedPastLease, assertTakenOver } = require('./utils/pause.js');
 
 const WRITERS = 3;
 const COUNT = 25;
@@ -61,5 +63,28 @@ describe('Several processes writing one MongoDB database', { skip: serviceSkip('
     assert.strictEqual(await reader.Claim.count({}), COUNT);
     // Closed before the driver the after hook closes.
     await reader.close();
+  });
+});
+
+// SIGSTOP and SIGCONT: a process frozen for real. Windows has neither.
+const pauseSkip = () => serviceSkip('MONGODB_URL') || (process.platform === 'win32' ? 'no SIGSTOP on Windows' : false);
+
+describe('A process stopped past its lease (MongoDB)', { skip: pauseSkip() }, () => {
+  it('should refuse the writes of a holder woken after another process took its slot on the server', async (t) => {
+    const { MongoClient } = require('mongodb');
+    const { createDatabase } = require('../src/all/all.js');
+    const { mongoEngine } = require('../src/mongodb/mongodb.js');
+    const url = process.env.MONGODB_URL;
+    const name = `syncom_pause_${process.pid}`;
+    const client = await new MongoClient(url).connect();
+    t.after(async () => {
+      await client.db(name).dropDatabase();
+      await client.close();
+    });
+    const engine = mongoEngine({ client, name, transactions: true, changes: true });
+    const open = (lock, writers) => createDatabase({ engine, path: 'board', logger: false, lock, writers });
+    // The holder is stopped while idle: one frozen INSIDE a transaction keeps its lease document locked until the
+    // server ends the transaction (a minute), which is the engine's documented limit and no test of a suite.
+    assertTakenOver(await pausedPastLease(t, { options: { url, name, path: 'board' }, open }));
   });
 });
