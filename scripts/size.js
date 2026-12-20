@@ -359,7 +359,9 @@ const ENTRIES = [
   // it). 105.45, raised by measure.
   // 105.5 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (105.451 KB
   // measured, 49 B of it). 105.5, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.5 },
+  // 105.7 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (105.658 KB measured,
+  // 212 B of it). 105.7, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.7 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1124,7 +1126,9 @@ const ENTRIES = [
   // it). 252.15, raised by measure.
   // 252.2 with close() awaits the blocks' closers ahead of the engine; a connector's lastPull/lastPush (252.173 KB
   // measured, 61 B of it). 252.2, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 252.2 },
+  // 252.45 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (252.417 KB
+  // measured, 250 B of it). 252.45, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 252.45 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1245,7 +1249,9 @@ const ENTRIES = [
   // 4.3 with the unique keys' reservations in the storage (`unique: 'storage'`, a key's `check`: the landing's write
   // set, the engines' `uniques` stores, the backfill; 2026-12-19) (4.265 KB measured, 36 B of it). 4.3, raised by
   // measure.
-  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.3 },
+  // 4.35 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (4.301 KB measured, 14
+  // B of it). 4.35, raised by measure.
+  { label: 'chain — browser (@alexify/syncom/chain)', entry: 'src/chain/chain.js', platform: 'browser', budget: 4.35 },
   // Sealed records (the RSA half) and the at-rest wrapper (AES-GCM, PBKDF2).
   // 4.1 with the key pair read through a store (engines plan, E1.3). 4.5, raised by name.
   // 5.7 with atRest over an engine (src/encryption/at-rest-engine.js: every store's value sealed, the log's entries and
@@ -1323,7 +1329,9 @@ const ENTRIES = [
     // 141 B of it). 17.6, raised by measure.
     // 17.65 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
     // again (17.637 KB measured, 40 B of it). 17.65, raised by measure.
-    budget: 17.65,
+    // 17.7 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (17.663 KB measured,
+    // 27 B of it). 17.7, raised by measure.
+    budget: 17.7,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1369,7 +1377,9 @@ const ENTRIES = [
     label: 'layered — browser (@alexify/syncom/layered)',
     entry: 'src/layered/layered.js',
     platform: 'browser',
-    budget: 1.7,
+    // 1.75 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (1.733 KB measured,
+    // 39 B of it). 1.75, raised by measure.
+    budget: 1.75,
   },
   // The sync of ops: the manager and the hosting unit, measured ALONE with
   // the op model (packOps), the vectors, the hooks, the scopes and the
@@ -2285,7 +2295,11 @@ const COMPOSITE = [
   'src/memory/memory.js',
   'src/layered/layered.js',
 ];
-const COMPOSITE_TOLERANCE_KB = 0.3;
+// What the composite carries that `/all` does not is `/layered`, and what bundling the entries side by side costs:
+// 256 B apart until `layered()` learned to pass a backend's `sweep` on (the temporary files a crash left), 309 B
+// with it (0.302 KB, measured; held to the bytes `/all` measures, not to its row's rounded figure, which read 321).
+// Raised by measure from 0.3.
+const COMPOSITE_TOLERANCE_KB = 0.35;
 const composite = () => ({
   contents: COMPOSITE.map((entry, i) => `import * as m${i} from './${entry}'; globalThis.m${i} = m${i};`).join('\n'),
   resolveDir: ROOT,
@@ -2299,6 +2313,8 @@ const kb = (bytes) => {
 const main = async () => {
   const rows = [];
   const over = [];
+  // `/all`'s bytes as measured: the composite is held to them, not to the row's figure rounded to a tenth of a KB.
+  let allBytes = 0;
   for (const { label, entry, platform, budget } of ENTRIES) {
     // The browser entry is bundled through the self-contained plugin, so an
     // import that does not belong fails the build here rather than inflating a
@@ -2309,6 +2325,7 @@ const main = async () => {
     if (budget !== undefined && gzip > budget * 1024) {
       over.push(`${entry}: ${kb(gzip)} min+gzip is over its ${budget} KB budget`);
     }
+    if (label.startsWith('all — browser')) allBytes = gzip;
     rows.push({
       label,
       raw: kb(raw.length),
@@ -2321,8 +2338,7 @@ const main = async () => {
   // The composite against `/all`: nothing bundled twice.
   const allRow = rows.find((row) => row.label.startsWith('all — browser'));
   const whole = gzipSync(await bundle(composite(), 'browser', true), { level: 9 }).length;
-  const allGzip = Number.parseFloat(allRow.gzip) * 1024;
-  if (Math.abs(whole - allGzip) > COMPOSITE_TOLERANCE_KB * 1024) {
+  if (Math.abs(whole - allBytes) > COMPOSITE_TOLERANCE_KB * 1024) {
     over.push(
       `the core and every block together weigh ${kb(whole)}, /all ${allRow.gzip}: more than ${COMPOSITE_TOLERANCE_KB} KB apart — something is bundled twice`,
     );

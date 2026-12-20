@@ -77,7 +77,10 @@ A write resolves once its operation is in the log. The record file and its chain
 order, up to 16 ms later by default (`defer`), so a burst of writes to one record becomes one file. A crash
 before the record lands loses nothing: the next open replays the logged operations onto the files. A log file
 torn by the crash is dropped before anyone was told of it, and the files the log does not replay (its index,
-`node.json`, `tags.json`, the catalog) are written to a temporary file and renamed into place.
+`node.json`, `tags.json`, the catalog) are written to a temporary file and renamed into place. A process killed
+between that write and the rename leaves the temporary file behind (`<name>.<process>-<n>.tmp~`, never listed and
+never read); the next open that takes the lock removes those files, in the background, and logs how many
+(`storage.temp.swept`). An open with `lock: false` removes none: another process may be writing the directory.
 
 A record file torn in the middle of a write reads as `ALX_ERR_INTEGRITY` until `repair(sid)` rebuilds it. A disk that
 fills up after the log took a write does not fail it: the write resolves, the record stays readable from memory,

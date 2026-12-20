@@ -52,6 +52,11 @@ export interface Fsi {
   append?(dir: string, filename: string, content: string): Promise<void>;
   /** What the process holds for `dir` and below let go of (descriptors held for appends); what a closing database calls. */
   forget?(dir: string): Promise<void>;
+  /**
+   * The temporary files an atomic write left in `dir` when its process died before the rename, taken out — never
+   * this process's own: how many. Asked by a writer's open, under the database's lock.
+   */
+  sweep?(dir: string): Promise<number>;
 }
 
 /** Whether `value` has the five functions of the backend contract. */
@@ -491,6 +496,11 @@ export interface EngineDb {
   write(batch: EngineWriteSet): Promise<EngineWriteResult>;
   /** Optional: the room, in bytes — what the medium can say (`db.quota()` asks it). */
   estimate?(): Promise<{ usage: number | null; quota: number | null }>;
+  /**
+   * Optional: the temporary files a crash left of the medium's own writes, taken out — how many. The files engine's
+   * over a backend with `sweep`; `createDatabase()` calls it once, in the background, when it holds the lock.
+   */
+  sweep?(): Promise<number>;
   close(): Promise<void>;
 }
 

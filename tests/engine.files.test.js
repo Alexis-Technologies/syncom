@@ -524,3 +524,110 @@ describe('files engine: a unique key’s reservations', () => {
     await db.close();
   });
 });
+
+describe('files engine: the temporary files a crash left', () => {
+  // A file as an atomic write leaves it when its process dies between the write and the rename.
+  const leave = (dir, name) => {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${name}.zz_crashed-1.tmp~`), 'half a file');
+  };
+  const leftIn = (dir) => fs.readdirSync(dir).filter((name) => name.endsWith('.tmp~'));
+
+  it('should take the temporary files of a process gone out of a directory, and leave its own', async (t) => {
+    const dir = await createTemp();
+    t.after(() => cleanupTemp(dir));
+    leave(dir, 'node.json');
+    leave(dir, 'catalog.json');
+    fs.writeFileSync(path.join(dir, 'kept.json'), '{}');
+    // What this process names its own temporary files by, read off one on its way to its name.
+    const promises = require('node:fs/promises');
+    const rename = promises.rename;
+    let staged = null;
+    promises.rename = (from, to) => {
+      staged = path.basename(from);
+      return rename(from, to);
+    };
+    try {
+      await nodeFsi.write(dir, 'own.json', '{}', { atomic: true });
+    } finally {
+      promises.rename = rename;
+    }
+    assert.match(staged, /^own\.json\.[0-9a-z]+_[0-9a-z]+-\d+\.tmp~$/);
+    // One of its own still on its way (the same name, a file again): a sweep meanwhile must not take it.
+    fs.writeFileSync(path.join(dir, staged), 'on its way');
+    assert.deepStrictEqual(await nodeFsi.list(dir), ['kept.json', 'own.json'], 'a listing shows none of them');
+    assert.strictEqual(await nodeFsi.sweep(dir), 2);
+    assert.deepStrictEqual(leftIn(dir), [staged], 'its own stays');
+    assert.strictEqual(await nodeFsi.sweep(dir), 0);
+    assert.strictEqual(
+      await nodeFsi.sweep(path.join(dir, 'never-made')),
+      0,
+      'a directory that is not there holds none',
+    );
+  });
+
+  it('should sweep every directory of a database that takes an atomic write, the wrappers passing it on', async (t) => {
+    const root = await createTemp();
+    t.after(() => cleanupTemp(root));
+    const at = path.join(root, 'db');
+    const engine = filesEngine(nodeFsi);
+    const db = await engine.open(at, { durable: true });
+    t.after(() => db.close());
+    await db.kv.put('tags/v1/index', 'catalog.json', '{}', { atomic: true });
+    await db.kv.put('', 'tags.json', JSON.stringify({ tags: [{ name: 'v1' }] }), { atomic: true });
+    for (const dir of ['', 'index', 'uniques', 'blobs', 'log', 'keys', 'tags/v1/index']) leave(path.join(at, dir), 'x');
+    // A record's file is written in place: its directory takes no temporary file, and is not read for one.
+    leave(path.join(at, 'data'), 'r1.json');
+    assert.strictEqual(typeof db.sweep, 'function', 'under durable too: withSync passes it on');
+    assert.strictEqual(await db.sweep(), 7);
+    assert.deepStrictEqual(leftIn(path.join(at, 'data')), ['r1.json.zz_crashed-1.tmp~']);
+    for (const dir of ['', 'index', 'uniques', 'blobs', 'log', 'keys', 'tags/v1/index']) {
+      assert.deepStrictEqual(leftIn(path.join(at, dir)), [], dir);
+    }
+    // A backend that keeps no such files has no sweep, and its engine's database none; a wrapper passes one on.
+    assert.strictEqual((await filesEngine(memory()).open('/m')).sweep, undefined);
+    assert.strictEqual(typeof atRest(nodeFsi, { key: KEY }).sweep, 'function');
+    const stack = layered([memory(), nodeFsi]);
+    leave(path.join(root, 'layered'), 'y');
+    assert.strictEqual(await stack.sweep(path.join(root, 'layered')), 1);
+    assert.strictEqual(
+      await layered([memory(), memory()]).sweep('/nowhere'),
+      0,
+      'no layer keeps such files: none taken',
+    );
+  });
+
+  it('should sweep at a writer’s open, under its lock, and say how many — never without the lock', async (t) => {
+    const { createDatabase } = require('../src/all/all.js');
+    const root = await createTemp();
+    t.after(() => cleanupTemp(root));
+    const records = [];
+    const keep = (level) => (record) => void records.push({ level, ...record });
+    const logger = { debug: keep('debug'), info: keep('info'), warn: keep('warn'), error: keep('error') };
+    const at = path.join(root, 'crashed');
+    const first = await createDatabase({ path: at, logger: false });
+    await first.insert({ title: 'kept' });
+    await first.close();
+    leave(at, 'node.json');
+    leave(path.join(at, 'index'), 'catalog.json');
+    // No lock, no sweep: another process may be writing the directory.
+    const unlocked = await createDatabase({ path: at, logger, lock: false });
+    await unlocked.close();
+    assert.strictEqual(leftIn(at).length + leftIn(path.join(at, 'index')).length, 2, 'left under lock: false');
+    assert.deepStrictEqual(
+      records.filter((record) => record.event === 'storage.temp.swept'),
+      [],
+    );
+    // The writer that holds the lock sweeps, in the background: its close waits for it.
+    const writer = await createDatabase({ path: at, logger });
+    assert.strictEqual((await writer.list()).length, 1, 'the database is as it was');
+    await writer.close();
+    assert.deepStrictEqual([leftIn(at), leftIn(path.join(at, 'index'))], [[], []]);
+    const swept = records.filter((record) => record.event === 'storage.temp.swept');
+    assert.deepStrictEqual([swept.length, swept[0].level, swept[0].count, swept[0].path], [1, 'info', 2, at]);
+    // Nothing left, nothing said.
+    const again = await createDatabase({ path: at, logger });
+    await again.close();
+    assert.strictEqual(records.filter((record) => record.event === 'storage.temp.swept').length, 1);
+  });
+});

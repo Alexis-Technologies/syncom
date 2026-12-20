@@ -257,6 +257,8 @@ alert to key on:
 | info | `storage.lease.fenced` | the lock key's holder could not beat within two thirds of its lease (a blocked event loop, a sleep, a clock that jumped), took its lock again and writes on (`path`) |
 | info | `uniques.backfill` | a unique key came to be reserved by the storage and its values were laid (`entity`, `key`, `values`, `duplicates`) |
 | warn | `uniques.duplicate` | the backfill of a unique key found a value two records hold: the smallest sid keeps the reservation (`entity`, `key`, `sid` — the record without it, `other` — its holder; never the value). Also a `conflict` event, which nobody can hear yet at an open, and `syncom.conflicts` (`unique`) |
+| info | `storage.temp.swept` | a writer's open took the temporary files a crash left of atomic writes out of the database's directories (`path`, `count`); said only where there were any |
+| warn | `storage.temp.sweep.failed` | that sweep failed (`path`, `err`): the medium's failure; the files stay for the next open, nothing else is affected |
 | info | `open.duplicate.closed` | `closeDuplicates`: the writer of this process open at the same path was closed for this one (`path`) |
 | warn | `name.unreadable` | `name.json` of a database does not parse (`path`, `err`): read as no name, written again by the writer |
 | warn | `uniques.count.failed` | the engine's count of the reservations behind `stats().uniques.reservations` failed (`err`): the number stays what it was, and the engine is asked again a minute on |

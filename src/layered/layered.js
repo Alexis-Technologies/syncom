@@ -209,6 +209,15 @@ const layered = (layers, options = {}) => {
       }
     };
   }
+  // The temporary files a crash left of atomic writes: every layer that keeps such files takes its own out (none
+  // of this process's: a write still queued for a lower layer is safe from it).
+  wrapped.sweep = async (dir) => {
+    let removed = 0;
+    for (const layer of stack) {
+      if (typeof layer.sweep === 'function') removed += await layer.sweep(dir);
+    }
+    return removed;
+  };
   if (canAppendAll) {
     wrapped.append = async (dir, name, content) => {
       // A file the top lacks may be below it: its head goes up first.

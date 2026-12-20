@@ -15,7 +15,9 @@
 // prefers, `append(dir, name, content)` — at the end of the file, made
 // when absent — which the log's journal prefers to a file per group, and
 // `forget(dir)` — what the process holds for a directory let go of — which a
-// files engine's database calls when it closes.
+// files engine's database calls when it closes — and `sweep(dir)` — the
+// temporary files a crash left of atomic writes taken out, how many — which a
+// writer's open asks for under the database's lock.
 
 const { ArgumentError } = require('./argument-errors.js');
 
@@ -57,6 +59,7 @@ const withSync = (fsi) => {
     },
   };
   if (typeof fsi.forget === 'function') wrapped.forget = (dir) => fsi.forget(dir);
+  if (typeof fsi.sweep === 'function') wrapped.sweep = (dir) => fsi.sweep(dir);
   if (typeof fsi.create === 'function') {
     wrapped.create = async (dir, name, content) => {
       await fsi.create(dir, name, content);

@@ -26,6 +26,8 @@
 //            sid or null, `list(entity, key, { after, limit })` `[[value, sid]…]`
 //            in the medium's order of the values, after `after`, `count()` how
 //            many the database holds, of every key; written by the write set alone
+//   sweep    optional: the temporary files a crash left of the medium's own writes taken out, how many —
+//            asked once by a writer's open, under the lock (the files engine over a backend that stages files)
 //   log      the op log's medium (src/log.js owns the log itself)
 //   write    one write set — records (each with the pieces it makes and drops),
 //            kv puts and removals, copies, reservations (`uniques`: `drop` every

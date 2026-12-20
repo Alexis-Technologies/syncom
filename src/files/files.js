@@ -54,6 +54,9 @@ const ID_KEY = '"_id":';
 // JSON, its text `{ entity, key, value, sid }`; written whole (`atomic`), so a file is the reservation or nothing.
 const UNIQUES = 'uniques';
 const RESERVATION = /^[0-9a-f]{64}$/;
+// The directories whose files are written in place, never through a temporary one (src/layout.js): the records'
+// and their copies a tag waits for — what a sweep of temporary files leaves unread.
+const WRITTEN_IN_PLACE = new Set(['data', 'tags/.pending/data']);
 const reservationFile = (entity, key, value) => sha256([entity, key, value]);
 
 // A reservation's file read back: `{ entity, key, value, sid }`, or ALX_ERR_CORRUPT for a file that is none.
@@ -665,6 +668,22 @@ const openDb = (fsi, path, capabilities, logger) => {
   };
   // A sealed backend keeps no reservation (`capabilities.uniques`): no store to read them through.
   if (capabilities.uniques) db.uniques = uniques;
+  // The temporary files a crash left of atomic writes (the backend's `sweep`, where it keeps such files), out of
+  // every directory of the database that takes an atomic write — the records' take none: a record's file is written
+  // in place — how many. Its caller holds the database's lock: no other process writes here.
+  if (typeof fsi.sweep === 'function') {
+    db.sweep = async () => {
+      const dirs = [];
+      for (let i = 0; i < DIRS.length; i++) {
+        if (!WRITTEN_IN_PLACE.has(DIRS[i])) dirs.push(DIRS[i]);
+      }
+      const tags = (await tagNames(fsi, path)) ?? [];
+      for (let i = 0; i < tags.length; i++) dirs.push(tagDirs(tags[i])[1]);
+      let removed = 0;
+      for (let i = 0; i < dirs.length; i++) removed += await fsi.sweep(dirOf(path, dirs[i]));
+      return removed;
+    };
+  }
   return Object.freeze(db);
 };
 

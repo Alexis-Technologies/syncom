@@ -323,6 +323,8 @@ class Database extends Emitter {
   // in the engine — a connector's checkpoint — is waited for while the engine is open. The `close` event is told
   // last, after the engine closed, and an event is never waited for.
   #closers = new Set();
+  // The engine's sweep of the temporary files a crash left (the files engine's), under way from the open on.
+  #tidying = null;
   // The leader's sweep of the lock names' counts: the timer of the next one, the one under way.
   #namesSweep = { timer: null, running: null };
   // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
@@ -633,6 +635,26 @@ class Database extends Emitter {
     this.#uniqueStats.duplicates++;
     if (this.#otel.enabled) this.#otel.recordConflict('unique');
     notify(this, this.#logger, 'conflict', event);
+  }
+
+  // The temporary files a crash left of atomic writes — a process killed between a write and its rename — taken
+  // out by the engine that keeps such files (the files engine over node:fs: `db.sweep`), once, in the background
+  // from the open on: nothing swept them, and every crash in that window left one for good. Only by the instance
+  // that holds the database's lock — no other process writes the directory then; never under `lock: false`, by a
+  // follower or by one of several writers (their engines keep no such files).
+  #tidy() {
+    const db = this.#db;
+    if (this.#lock === null || this.#isReadOnly || this.#isMany || typeof db.sweep !== 'function') return;
+    this.#tidying = this.#tidyOnce(db);
+  }
+
+  async #tidyOnce(db) {
+    try {
+      const count = await db.sweep();
+      if (count > 0) this.#logger.info({ event: 'storage.temp.swept', path: this.#path, count });
+    } catch (error) {
+      this.#logger.warn({ event: 'storage.temp.sweep.failed', path: this.#path, err: error });
+    }
   }
 
   // Whoever leads the maintenance takes the counts of the lock names nobody asked for in a week out of the medium
@@ -1138,6 +1160,7 @@ class Database extends Emitter {
     );
     // One writer leads from its open on: no change of the lock tells it so.
     if (!this.#isMany) this.#sweepNames();
+    this.#tidy();
     // A follower's collections are up: what the change stream brought while
     // the open ran is read now, in order, and what comes next as it comes.
     if (this.#unhear !== null) {
@@ -4188,6 +4211,7 @@ class Database extends Emitter {
     if (this.#namesSweep.timer !== null) clearTimeout(this.#namesSweep.timer);
     this.#namesSweep.timer = null;
     await this.#namesSweep.running;
+    await this.#tidying;
     await step(() => this.#db.close());
     // Several writers: the handle the slot's lock was held through.
     if (this.#slotHandle !== null) await step(() => this.#slotHandle.close());

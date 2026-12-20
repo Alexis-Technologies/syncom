@@ -1356,6 +1356,8 @@ storage.document<Post>('id').then((record) => {
   expectType<Promise<void>>(syncom.defaultFsi.create('dir', 'file', 'text'));
   expectType<Promise<void>>(syncom.defaultFsi.append('dir', 'file', 'text'));
   expectType<Promise<void>>(syncom.defaultFsi.forget('dir'));
+  // Optional: node:fs stages temporary files and sweeps them, OPFS stages none.
+  expectType<((dir: string) => Promise<number>) | undefined>(syncom.defaultFsi.sweep);
   expectType<Promise<void>>(
     syncom.defaultFsi.write('dir', 'file', 'text', { atomic: true, durable: true, mode: 0o600 }),
   );

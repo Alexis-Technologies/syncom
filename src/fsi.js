@@ -24,7 +24,10 @@ const known = new Set();
 // the rename, a power cut between could leave the new name over an empty file.
 const TMP = '.tmp~';
 let temporaries = 0;
-const temporary = (filename) => `${filename}.${process.pid}-${++temporaries}${TMP}`;
+// What tells this process's own temporary files from the ones a process before it left (`sweep`): its pid and when
+// it began, in every temporary name. A pid alone would not do — a container's process is 1 every time.
+const SELF = `${process.pid.toString(36)}_${Date.now().toString(36)}`;
+const temporary = (filename) => `${filename}.${SELF}-${++temporaries}${TMP}`;
 
 // A directory made once per process, and again where it was removed behind our back (ENOENT, once).
 const inDir = async (dir, run) => {
@@ -213,6 +216,31 @@ const list = async (dir) => {
   return names;
 };
 
+// The temporary files of atomic writes that never reached their name — their process died between the write and
+// the rename — taken out of a directory: how many. This process's own are left: one may be on its way to its name.
+// Whoever calls says that no other process writes the directory — the files engine does, under the database's lock.
+const sweep = async (dir) => {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch((error) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const own = `.${SELF}-`;
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(TMP) || entry.name.includes(own)) continue;
+    // Gone already (another sweep's): nothing to take.
+    const isTaken = await fs.unlink(path.join(dir, entry.name)).then(
+      () => true,
+      (error) => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      },
+    );
+    if (isTaken) removed++;
+  }
+  return removed;
+};
+
 // fsync: what `createDatabase({ durable: true })` calls after every write. The OPFS
 // half has none — a closed writable is durable there. Opened for writing: Windows flushes a file only through a
 // handle that may write it (FlushFileBuffers), and a read-only one fails the fsync with EPERM.
@@ -225,4 +253,4 @@ const sync = async (dir, filename) => {
   }
 };
 
-module.exports = { read, write, create, append, exists, remove, forget, list, sync };
+module.exports = { read, write, create, append, exists, remove, forget, list, sweep, sync };

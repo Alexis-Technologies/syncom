@@ -175,6 +175,8 @@ const atRestFsi = (fsi, options) => {
     list: (dir) => inner.list(dir),
   };
   if (typeof inner.sync === 'function') wrapped.sync = (dir, filename) => inner.sync(dir, filename);
+  // The temporary files a crash left are the inner backend's own, by their names: it takes them out.
+  if (typeof inner.sweep === 'function') wrapped.sweep = (dir) => inner.sweep(dir);
   if (typeof inner.create === 'function') {
     wrapped.create = async (dir, filename, content) => inner.create(dir, filename, await seal(filename, content));
   }

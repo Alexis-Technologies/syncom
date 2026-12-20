@@ -85,6 +85,15 @@ src/files/journal.js      createJournalStore(fsi, path): the op log's medium —
   port) is as durable as the one it builds, and nothing is synced twice. The root's `defaultFsi` (src/index.js) is the
   platform's backend whole — node:fs's `sync`, `create` and `append` included — what a backend built by hand starts from;
   the three are not root exports by name (`sync` is the replication plugin's in `/all` and `/sync`).
+- **A temporary file a crash left is swept by the next holder of the lock, and by nobody else.** An atomic write
+  stages `<name>.<pid>_<start>-<n>.tmp~` beside its target (src/fsi.js `temporary`: the process's own mark in it, a
+  pid alone being 1 in every container) and renames it; a process killed between the two left the file for good —
+  nothing listed it, nothing removed it. `fsi.sweep(dir)` (optional: node:fs has it, a backend that stages none has
+  none; `withSync`, `atRest()` and `layered()` pass it on) takes every temporary file but this process's own out
+  of a directory; the database's `sweep()` asks it for every directory that takes an atomic write — never `data`
+  nor `tags/.pending/data`, written in place (`WRITTEN_IN_PLACE`): a listing of a million records for nothing — and
+  `Database#tidy` calls that once, in the background, when it holds the lock (`storage.temp.swept`, the close
+  waiting for it). Never under `lock: false`, never by a reader: only the lock says no other process writes there.
 - **A log file is whole or it is nothing.** `fileOf`/`readFile` in src/files/journal.js
   (src/log.js re-exports them) are the ONLY writer and reader of a log file's text: `{"e":[…],"c":"…"}`,
   the entries positional (`[seq, fp, header, payload, rest?, flags?]` — the header the

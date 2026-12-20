@@ -2742,6 +2742,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A temporary file a crash left is removed.** The files engine writes what the log does not replay — its index,
+  `node.json`, the catalog, a blob, a reservation — to a temporary file and renames it into place; a process killed
+  between the two left that file behind for good: nothing listed it, nothing removed it, and every crash in that
+  window added one. The next open that takes the database's lock sweeps them, in the background (`storage.temp.swept`
+  says how many; `close()` waits for it): a backend may have `sweep(dir)` — `node:fs` does, and `withSync`,
+  `atRest()` and `layered()` pass it on — the files engine's database `sweep()`, over every directory that takes an
+  atomic write. A temporary name carries its process's own mark now (its pid and when it began: a pid alone is 1 in
+  every container), so a sweep never takes a file that is on its way to its name. Never under `lock: false`: only the
+  lock says that no other process writes the directory.
+  Budgets raised by measure: the main entry 105.7 (105.658 KB, 212 B of it), `/all` 252.45 (252.417 KB, 250 B),
+  `/layered` 1.75 (1.733 KB, 39 B), `/encryption` 17.7 (17.663 KB, 27 B), `/chain` 4.35 (4.301 KB, 14 B); and how
+  far the core and every block bundled together may be from `/all`, 0.3 → 0.35 KB — they are 309 B apart where
+  they were 256 (the composite carries `/layered`, `/all` does not), now held to `/all`'s measured bytes, not to
+  its figure rounded to a tenth.
 - **A connector's checkpoint is written before its database's engine closes.** A connector was canceled by the
   database's `close` event, which is told last — after the engine closed — and never waited for: a push that was
   with the backend when `close()` was called ended afterwards, and its checkpoint was saved into nothing
