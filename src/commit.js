@@ -1346,6 +1346,17 @@ const transactBody = async (core, fn, { actor, source = null, message } = {}, at
     attempt,
     counted,
     current: currentOf,
+    // A page of records read ahead in ONE read of the engine (`core.warm`): what is nowhere is absent here from now
+    // on, what is there is in the cache — the writes after it read the engine for none of them.
+    warm: async (sids) => {
+      const wanted = [];
+      for (let i = 0; i < sids.length; i++) {
+        if (!touched.has(sids[i]) && !absent.has(sids[i])) wanted.push(sids[i]);
+      }
+      if (wanted.length === 0) return;
+      const gone = await core.warm(wanted);
+      for (let i = 0; i < gone.length; i++) absent.add(gone[i]);
+    },
     // A stream's seq counts the ops made here and not yet appended.
     seqOf: (key) => Math.max(core.seqOf(key), reserved.get(key) ?? 0),
     run: (task) => task(),

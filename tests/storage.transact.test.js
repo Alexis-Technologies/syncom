@@ -328,9 +328,10 @@ describe('transactions', () => {
   });
 
   it('should read a record that is not there once a transaction, whatever asks: a named insert, its prepare', async (t2) => {
-    // The engine's point reads of a record, counted.
+    // The engine's point reads of a record, and its reads of a page of them, counted.
     const inner = syncom.memoryEngine();
     let reads = 0;
+    let pages = 0;
     const engine = {
       ...inner,
       open: async (path, options) => {
@@ -339,7 +340,11 @@ describe('transactions', () => {
           reads++;
           return db.records.get(sid);
         };
-        return { ...db, records: { ...db.records, get } };
+        const getMany = (sids) => {
+          pages++;
+          return db.records.getMany(sids);
+        };
+        return { ...db, records: { ...db.records, get, getMany } };
       },
     };
     const schema = { entities: { User: { sidField: 'code' } } };
@@ -348,11 +353,30 @@ describe('transactions', () => {
     const rows = [];
     for (let i = 0; i < 100; i++) rows.push({ code: `u${i}`, n: i });
     reads = 0;
+    pages = 0;
     const { success } = await storage.User.bulkInsert(rows);
     assert.strictEqual(success.length, 100);
-    // A named insert asks for the record's absence, then prepares its write over the record: one read of the engine
-    // a record, where each asked for itself.
-    assert.ok(reads <= 100, `${reads} point reads for 100 inserts`);
+    // A bulk reads the records its rows name in ONE read of the engine, ahead of its writes: a named insert asked
+    // for the record's absence and prepared its write over the record, a point read each — then one, now none.
+    assert.deepStrictEqual([reads, pages], [0, 1], 'a page read for 100 inserts, and no point read');
+    // The rows that name a record that is there are refused as ever, and one more page was the whole of the reading.
+    reads = 0;
+    pages = 0;
+    const again = await storage.User.bulkInsert([
+      { code: 'u7', n: 0 },
+      { code: 'new', n: 1 },
+    ]);
+    assert.deepStrictEqual([again.success.length, again.error[0].error.code], [1, 'ALX_ERR_EXISTS']);
+    assert.deepStrictEqual([reads, pages], [0, 1]);
+    // An upsert over the records and a removal of them read a page each too.
+    reads = 0;
+    pages = 0;
+    await storage.User.bulkUpsert([
+      { code: 'u1', n: -1 },
+      { code: 'u2', n: -2 },
+    ]);
+    await storage.User.bulkRemove(['u3', 'u4']);
+    assert.deepStrictEqual([reads, (await storage.get('u1')).n, await storage.has('u3')], [0, -1, false]);
     // What the transaction makes of it is the record from then on, and what is there is read as ever.
     reads = 0;
     await storage.transact(async (tx) => {

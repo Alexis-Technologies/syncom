@@ -83,6 +83,7 @@ const MEMBERS = [
   'verify',
   'version',
   'view',
+  'warm',
   'write',
 ];
 

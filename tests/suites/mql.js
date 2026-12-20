@@ -1367,6 +1367,40 @@ const runMqlTests = () => {
     });
   });
 
+  describe('mql: a page of records in one read', () => {
+    it('should read the records its documents name in one read of the engine a page, and none a document', async (t) => {
+      // The engine's point reads of a record, and its reads of a page of them, counted.
+      const inner = syncom.memoryEngine();
+      const asked = { one: 0, page: 0 };
+      const engine = {
+        ...inner,
+        open: async (path, options) => {
+          const db = await inner.open(path, options);
+          const get = (sid) => {
+            asked.one++;
+            return db.records.get(sid);
+          };
+          const getMany = (sids) => {
+            asked.page++;
+            return db.records.getMany(sids);
+          };
+          return { ...db, records: { ...db.records, get, getMany } };
+        },
+      };
+      const db = await open(t, { engine });
+      const docs = [];
+      for (let i = 0; i < 60; i++) docs.push({ sid: `u${i}`, n: i });
+      const { insertedCount } = await db.User.insertMany(docs);
+      assert.deepStrictEqual([insertedCount, asked.one, asked.page], [60, 0, 1]);
+      // A document that names a record that is there is still refused, the others of an unordered insert landed.
+      await assert.rejects(db.User.insertMany([{ sid: 'u1' }, { sid: 'fresh' }], { ordered: false }), {
+        code: 'ALX_ERR_BULK_WRITE',
+      });
+      assert.strictEqual(await db.User.countDocuments({ sid: 'fresh' }), 1);
+      assert.strictEqual(asked.one, 0, 'no point read for a document that names its sid');
+    });
+  });
+
   describe('mql: one implementation', () => {
     it('should give an update operator one verdict, over a field and over a path into one', async (t) => {
       const db = await open(t);

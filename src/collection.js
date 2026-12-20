@@ -17,7 +17,7 @@
 const { Emitter } = require('./emitter.js');
 const { notify } = require('./hooks.js');
 const { isPlainObject, MAX_BATCH } = require('./shape.js');
-const { SOURCE, CURSOR, COLLECTION_METHODS } = require('./symbols.js');
+const { SOURCE, CURSOR, COLLECTION_METHODS, WARM } = require('./symbols.js');
 const { SyncomError, ArgumentError, DataError } = require('./errors.js');
 const { namedSid, sidReason } = require('./schema/entity.js');
 
@@ -259,6 +259,13 @@ class Collection extends Emitter {
           // Several writers run `fn` again after a conflict: the verdicts are the try's that landed.
           success.length = 0;
           error.length = 0;
+          // The records of the rows that name their sid, read in ONE read of the engine: a point read a row else.
+          const known = [];
+          for (let i = 0; i < rows.length; i++) {
+            const sid = sidOf(rows[i]);
+            if (typeof sid === 'string') known.push(sid);
+          }
+          if (known.length > 0) await tx[WARM](known);
           for (let i = 0; i < rows.length; i++) {
             let sid = null;
             try {

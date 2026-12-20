@@ -353,7 +353,9 @@ const ENTRIES = [
   // it). 105.05, raised by measure.
   // 105.1 with the catalog's map of local ids made at its first asking; a projected row copied as it is built
   // (105.100 KB measured, 58 B of it). 105.1, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.1 },
+  // 105.35 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (105.332 KB measured,
+  // 238 B of it). 105.35, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 105.35 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1106,7 +1108,9 @@ const ENTRIES = [
   // it). 251.55, raised by measure.
   // 251.65 with the catalog's map of local ids made at its first asking; a projected row copied as it is built
   // (251.626 KB measured, 93 B of it). 251.65, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251.65 },
+  // 251.95 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (251.902 KB measured,
+  // 284 B of it). 251.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 251.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1739,7 +1743,9 @@ const ENTRIES = [
     // 274 B of it). 46.75, raised by measure.
     // 46.8 with a named lock held is a span (syncom.lock), a span says its slot (46.757 KB measured, 7 B of it).
     // 46.8, raised by measure.
-    budget: 46.8,
+    // 46.85 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (46.839 KB measured,
+    // 84 B of it). 46.85, raised by measure.
+    budget: 46.85,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1804,7 +1810,9 @@ const ENTRIES = [
   // refusal names the plugin (21.719 KB measured, 59 B of it). 21.75, raised by measure.
   // 21.85 with _id is no field on any path: isField in the op model, every kind's key refused locally (21.809 KB
   // measured, 92 B of it). 21.85, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 21.85 },
+  // 22.15 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (22.126 KB measured,
+  // 325 B of it). 22.15, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 22.15 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).
@@ -1924,7 +1932,9 @@ const ENTRIES = [
     // raised by measure.
     // 11.4 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (11.365 KB
     // measured, 30 B of it). 11.4, raised by measure.
-    budget: 11.4,
+    // 11.45 with a bulk reads its rows' records in one read of the engine (tx[WARM], core.warm) (11.407 KB measured,
+    // 14 B of it). 11.45, raised by measure.
+    budget: 11.45,
   },
   // The connector's adapters, each over an injected client or fetch — the plan said 2 KB each (sync-parity plan, S2).
   { label: 'connector/couchdb — browser', entry: 'src/connector/couchdb.js', platform: 'browser', budget: 2 },

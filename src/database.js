@@ -83,6 +83,7 @@ const {
   REWIND,
   DB,
   CREATE,
+  WARM,
   LISTEN,
   COLLECTION_METHODS,
   TOPIC,
@@ -1232,6 +1233,7 @@ class Database extends Emitter {
       // The record as the write paths see it: its newest in-flight entry,
       // else the cache or the file; an op issued, its landing settled.
       current: (sid) => this.#current(sid),
+      warm: (sids) => this.#warm(sids),
       inflight: (sid, entry, position) => this.#takeOff(sid, entry, position),
       settled: (sid, position) => this.#settle(sid, position),
       landing: (step) => this.#landing(step),
@@ -2583,6 +2585,24 @@ class Database extends Emitter {
     return this.#inflightTop(sid) ?? this.#entries.peek(sid);
   }
 
+  // A page of records read ahead of a transaction's writes, in ONE read of the engine (`EntryStore.loadMany`): the
+  // cache filled with the ones there, and the sids that are nowhere — none in flight, none on the medium —
+  // answered, for the transaction to take as absent without asking again. Inside the queue: nothing of this
+  // instance is written meanwhile (another instance's write is the landing's conflict, as after a point read).
+  async #warm(sids) {
+    const cold = [];
+    for (let i = 0; i < sids.length; i++) {
+      if (this.#inflightTop(sids[i]) === undefined) cold.push(sids[i]);
+    }
+    const absent = [];
+    if (cold.length === 0) return absent;
+    const found = await this.#entries.loadMany(cold);
+    for (const pair of found) {
+      if (pair[1] === null) absent.push(pair[0]);
+    }
+    return absent;
+  }
+
   // A record's entry in flight at `position`, or undefined.
   #inflightAt(sid, position) {
     const stack = this.#inflight.get(sid);
@@ -3809,6 +3829,7 @@ class Database extends Emitter {
       if (!isRecordSid(sid)) throw invalidSid(sid);
       return tx.current(sid);
     };
+    api[WARM] = (sids) => tx.warm(sids);
     api.get = async (sid) => patchMethods.reading(tx, sid, await current(sid));
     api.has = async (sid) => {
       const entry = await current(sid);
@@ -3835,35 +3856,7 @@ class Database extends Emitter {
       if (!isPlainObject(data)) throw new ArgumentError('set() takes a plain object');
       await tx.commit('write', sid, { data }, { actor: options.actor });
     };
-    api.update = async (sid, delta, options = {}) => {
-      if (!isPlainObject(delta)) throw new ArgumentError('update() takes a plain object');
-      const hasOperators = isOperators(delta);
-      const ifMatch = options.ifMatch ?? null;
-      // The condition compiled first: a malformed query is a TypeError before anything is read.
-      const test = ifMatch === null ? null : this.#predicate(ifMatch);
-      // Fields without a condition: the record's presence alone is read, never its view composed.
-      if (test === null && !hasOperators) {
-        // `[CREATE]` (createState's first write): a record absent here is made by this set, which keeps the fields
-        // another node made it with; a deleted one takes a whole-record write, the one op that revives (delete wins).
-        if (options[CREATE] === true) {
-          const entry = await current(sid);
-          const isDead = entry !== null && !entry.encrypted && !isAlive(entry);
-          await tx.commit(isDead ? 'write' : 'set', sid, { data: delta }, { actor: options.actor });
-          return undefined;
-        }
-        if (!(await api.has(sid))) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
-        await tx.commit('set', sid, { data: delta }, { actor: options.actor });
-        return undefined;
-      }
-      const view = await api.get(sid);
-      if (view === null) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
-      // The record's sid laid last: a data field named `sid` is not the record's.
-      if (test !== null && !test({ ...view, sid })) return false;
-      // The operators decided over the view read once here.
-      if (hasOperators) await operate(api, tx, sid, delta, options, view);
-      else await tx.commit('set', sid, { data: delta }, { actor: options.actor });
-      return test === null ? undefined : true;
-    };
+    api.update = (sid, delta, options = {}) => this.#updateIn(api, tx, sid, delta, options);
     api.swap = async (sid, changes, prev, options = {}) => {
       if (!isPlainObject(changes) || !isPlainObject(prev)) throw new ArgumentError('swap() takes two plain objects');
       const op = await tx.commit('set', sid, { data: changes }, { actor: options.actor, expect: prev });
@@ -3881,6 +3874,39 @@ class Database extends Emitter {
       throw new ArgumentError('purge() is not transactional: it scrubs the log; call it on the storage');
     };
     return Object.freeze(api);
+  }
+
+  // A transaction's `update(sid, delta, options)`: fields set, or operators decided over the record as it reads,
+  // under a condition (`ifMatch`) where one is given — over the write API `api` of the transaction `tx`.
+  async #updateIn(api, tx, sid, delta, options) {
+    if (!isPlainObject(delta)) throw new ArgumentError('update() takes a plain object');
+    const hasOperators = isOperators(delta);
+    const ifMatch = options.ifMatch ?? null;
+    // The condition compiled first: a malformed query is a TypeError before anything is read.
+    const test = ifMatch === null ? null : this.#predicate(ifMatch);
+    // Fields without a condition: the record's presence alone is read, never its view composed.
+    if (test === null && !hasOperators) {
+      // `[CREATE]` (createState's first write): a record absent here is made by this set, which keeps the fields
+      // another node made it with; a deleted one takes a whole-record write, the one op that revives (delete wins).
+      if (options[CREATE] === true) {
+        if (!isRecordSid(sid)) throw invalidSid(sid);
+        const entry = await tx.current(sid);
+        const isDead = entry !== null && !entry.encrypted && !isAlive(entry);
+        await tx.commit(isDead ? 'write' : 'set', sid, { data: delta }, { actor: options.actor });
+        return undefined;
+      }
+      if (!(await api.has(sid))) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
+      await tx.commit('set', sid, { data: delta }, { actor: options.actor });
+      return undefined;
+    }
+    const view = await api.get(sid);
+    if (view === null) throw new SyncomError(`Record ${sid} not found`, { code: 'ALX_ERR_NOT_FOUND', sid });
+    // The record's sid laid last: a data field named `sid` is not the record's.
+    if (test !== null && !test({ ...view, sid })) return false;
+    // The operators decided over the view read once here.
+    if (hasOperators) await operate(api, tx, sid, delta, options, view);
+    else await tx.commit('set', sid, { data: delta }, { actor: options.actor });
+    return test === null ? undefined : true;
   }
 
   /** The live Document of `sid`: one object per sid while the application holds it. */

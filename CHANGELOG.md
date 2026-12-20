@@ -1934,6 +1934,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **A bulk reads its rows' records in one read of the engine.** `bulkInsert()`, `bulkUpsert()` and `bulkRemove()`,
+  and the driver syntax's `insertMany()`, `updateMany()` and `deleteMany()`, each asked the engine for every
+  record on its own before writing it — a round trip a row over MongoDB. The transaction reads the records its
+  rows name ahead of its writes, in one `records.getMany` a page: 100 named inserts were 100 point reads and are
+  one page read and none. A row with no sid of its own is still made under a minted one and read by itself. No
+  contract of an engine changed.
+  Budgets raised by measure: the main entry 105.35 (105.332 KB, 238 B of it), `/mql` 22.15 (22.126 KB, 325 B), `/all`
+  251.95 (251.902 KB, 284 B), `/versions` 46.85 (46.839 KB, 84 B), `/connector` 11.45 (11.407 KB, 14 B).
 - **A tag, an open and a covered select no longer pay for the `_id` nobody asked by.** The whole benchmark at the
   end of this work showed three rows slower than before it — `tag()` 16 to 19 %, a covered `select` 14 %, the open
   of 10 000 records in memory 12 % — put down to the `_id` in every catalog row and not looked into. Profiled, the

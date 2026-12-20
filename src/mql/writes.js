@@ -10,7 +10,8 @@
 // inserts in a row as one transaction a page; an operation refused on its own account (src/collection.js ROW_CODES,
 // the TypeError family) is a verdict, the rest go on unless `ordered` — and once all ran, `ALX_ERR_BULK_WRITE` says
 // which (`writeErrors`, JSON) and what the others did (`result`); a failure of the batch is thrown as it is.
-// Requires filter.js, base.js, update.js, expressions.js, reads.js, shape.js and errors.js only.
+// The records a page's writes name are read ahead in ONE read of the engine (`tx[WARM]`, src/symbols.js).
+// Requires filter.js, base.js, update.js, expressions.js, reads.js, shape.js, errors.js and symbols.js only.
 
 const { toQuery, toSort, seedOf } = require('./filter.js');
 const { refuse, isPlainObject } = require('./base.js');
@@ -19,6 +20,7 @@ const { projectionOf } = require('./expressions.js');
 const { optionsOf, documentFrom, rowFor, landed, matcherOf, selectOf } = require('./reads.js');
 const { deepEqual } = require('../shape.js');
 const { SyncomError } = require('../errors.js');
+const { WARM } = require('../symbols.js');
 
 // How many records one transaction of a write by filter takes, and one of an insert of many.
 const PAGE = 500;
@@ -89,6 +91,13 @@ const insertRows = async (storage, name, docs, indexes, isOrdered, options) => {
     await storage.transact(async (tx) => {
       page.sids = [];
       page.errors = [];
+      // The records of the documents that name their sid, read in ONE read of the engine (a follower's recorded
+      // transaction reads none: its leader's does).
+      const known = [];
+      for (let i = from; i < Math.min(from + PAGE, docs.length); i++) {
+        if (typeof docs[i].sid === 'string') known.push(docs[i].sid);
+      }
+      if (known.length > 0) await tx[WARM]?.(known);
       for (let i = from; i < Math.min(from + PAGE, docs.length); i++) {
         try {
           page.sids.push([indexes[i], await tx.insert({ ...docs[i], $type: name }, { actor: options.actor })]);
@@ -149,6 +158,7 @@ const changeIn = async (collection, storage, cursor, sids, change, options) => {
     out.matched = 0;
     out.modified = 0;
     out.last = null;
+    await tx[WARM]?.(sids);
     for (let i = 0; i < sids.length; i++) {
       const before = await tx.get(sids[i]);
       const localId = storage.localIdOf(sids[i]);
@@ -172,6 +182,7 @@ const deleteIn = async (storage, cursor, sids, options) => {
   await storage.transact(async (tx) => {
     out.deleted = 0;
     out.last = null;
+    await tx[WARM]?.(sids);
     for (let i = 0; i < sids.length; i++) {
       const before = await tx.get(sids[i]);
       const localId = storage.localIdOf(sids[i]);

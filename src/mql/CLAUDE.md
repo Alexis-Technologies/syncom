@@ -15,7 +15,7 @@ src/mql/reads.js          findOf, countOf, aggregateOf; a record as a document (
                           filter.js, base.js, expressions.js, aggregate.js and cursor.js only
 src/mql/writes.js         writersOf: insertOne/Many, updateOne/Many, replaceOne, deleteOne/Many, findOneAnd…, bulkWrite as
                           transactions of the database's; ROW_CODES — requires filter.js, base.js, update.js, expressions.js,
-                          reads.js, shape.js and errors.js only
+                          reads.js, shape.js, errors.js and symbols.js only
 src/mql/base.js           what the zone says once: refuse (its ArgumentError), isPlainObject (never an array, a Date or a
                           RegExp), valueOf (a value as stored: a Date its ISO text, its depth bounded), and the rule of a name
                           from outside — isName, isDotted, isOwnKey: a path's segment of the core's (never `__proto__`), and no
