@@ -2537,6 +2537,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A peer's page whose landing failed is replayed under several writers too.** With `writers: 'many'` a log group
+  was marked applied as it was appended — right for a local write, whose records land in the group's transaction,
+  wrong for a peer's page and a joined snapshot, whose records land after it: a landing that then failed (a disk
+  full, a quota, a conflict past its retries) left the group marked, the next roll sealed it, and no open replayed
+  it. The peer had been answered, so it kept the write nowhere: gone from the records while every other node held
+  it. A group that staged nothing is now marked applied by the path that landed its records, as with one writer
+  (`ALX_ERR_UNPERSISTED`, held in memory, replayed at the next open). The retries of such a landing pause as a local
+  write's do (eight rounds took a millisecond and met the same writer eight times), and a change heard from another
+  instance no longer drops an entry held for the replay. Budgets raised by measure: the main entry 99.1 (99.081 KB, 46
+  B of it), `/all` 243.8 (243.784 KB, 65 B).
 - **What one writer alone may do is refused under several, as the code now says it is.** `branch()` and
   `openShared()` opened over `writers: 'many'` — a fork is read off one writer's log and catalog at a point no other
   instance moves, and a leader with its followers is one writer: both are `ALX_ERR_MANY_WRITERS` now

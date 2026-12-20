@@ -306,7 +306,9 @@ const ENTRIES = [
   // with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length a
   // timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (99.036 KB measured, 211 B of it). 99.05,
   // raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.05 },
+  // 99.1 with a peer's page marked applied by the path that landed it, a pause between the rounds of such a landing
+  // (review №11, R-1; 2026-12-20) (99.081 KB measured, 46 B of it). 99.1, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.1 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -970,7 +972,9 @@ const ENTRIES = [
   // option with one writer, a key's `check: 'catalog'`), a wait for a slot cut by `lock.signal`, the lease's length
   // a timer's period (review №11, M-3, M-4, M-5, M-6, M-10; 2026-12-20) (243.721 KB measured, 243 B of it). 243.75,
   // raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.75 },
+  // 243.8 with a peer's page marked applied by the path that landed it, a pause between the rounds of such a landing
+  // (review №11, R-1; 2026-12-20) (243.784 KB measured, 65 B of it). 243.8, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.8 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

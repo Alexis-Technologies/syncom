@@ -18,7 +18,16 @@ const { takenOf } = require('./word.js');
 const { EntryStore } = require('./entries.js');
 const { Document } = require('./document.js');
 const { Collection } = require('./collection.js');
-const { commit, commitAtOnce, transact, prepareOp, applyLocal, MISMATCH, ABSENT } = require('./commit.js');
+const {
+  commit,
+  commitAtOnce,
+  conflictPause,
+  transact,
+  prepareOp,
+  applyLocal,
+  MISMATCH,
+  ABSENT,
+} = require('./commit.js');
 const fieldMethods = require('./fields.js');
 const patchMethods = require('./patches.js');
 const blame = require('./blame.js');
@@ -1415,6 +1424,9 @@ class Database extends Emitter {
   // One record as the engine holds it now: the cache dropped, the row made
   // again (a record gone loses it), a live Document refreshed.
   async #reread(sid, stored = undefined) {
+    // An entry held — logged here and not landed, kept for the next open's replay — is the only copy of what its
+    // batch made: never dropped for what another instance wrote since.
+    if (this.#entries.held(sid)) return;
     try {
       this.#entries.forget(sid);
       await this.#entries.index(sid, stored);
@@ -2580,6 +2592,8 @@ class Database extends Emitter {
       } catch (error) {
         if (error?.code !== 'ALX_ERR_WRITE_CONFLICT' || tries >= this.#retries) throw error;
         await this.#refold(touched, error.sids ?? [], fromSeq, toSeq);
+        // The pause a local write takes between its tries: eight rounds at once met the same writer eight times.
+        await conflictPause(tries);
       }
     }
   }
@@ -2636,10 +2650,12 @@ class Database extends Emitter {
     const first = entries[0].seq;
     const staging = this.#staging.get(first);
     this.#staging.delete(first);
-    if (staging !== undefined) {
-      await staging.staged.finish(answer === true ? null : answer);
-      if (staging.block !== null) this.#chain.committed(staging.block.hash);
-    }
+    // A group that staged nothing carried no records — a peer's page, a joined snapshot: its records land AFTER it
+    // (`#persistBatch`), and the path that lands them marks it applied once they did. Marked here, a page whose
+    // landing then failed was sealed at the next roll and never replayed: the peer's write gone from the records.
+    if (staging === undefined) return;
+    await staging.staged.finish(answer === true ? null : answer);
+    if (staging.block !== null) this.#chain.committed(staging.block.hash);
     this.#log.applied(first, entries[entries.length - 1].seq);
   }
 

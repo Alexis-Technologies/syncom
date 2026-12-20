@@ -1049,12 +1049,17 @@ const exhausted = (sid, attempts, cause) =>
     uniques: cause.uniques ?? [],
     cause,
   });
-// Before the next try: the records read again, and a pause that grows with the tries, jittered — two instances
-// writing one record over and over would otherwise meet at every try.
+// A pause that grows with the tries, jittered — two instances writing one record over and over would otherwise
+// meet at every try. What a landing tried again waits too (a local write's, a peer's page: src/database.js).
+const conflictPause = (attempt) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, Math.random() * Math.min(MAX_BACKOFF, BACKOFF_STEP * 2 ** attempt));
+  });
+
+// Before the next try: the records read again, and the pause.
 const settleConflict = async (core, error, attempt) => {
   await core.reread(error.sids ?? [], error.uniques ?? []);
-  const ms = Math.random() * Math.min(MAX_BACKOFF, BACKOFF_STEP * 2 ** attempt);
-  await new Promise((resolve) => setTimeout(resolve, ms));
+  await conflictPause(attempt);
 };
 
 const commitLocal = async (core, type, sid, payload, options) => {
@@ -1535,4 +1540,15 @@ const upgrading = async (core, type, sid, payload, options) => {
   }
 };
 
-module.exports = { MISMATCH, ABSENT, prepareOp, applyLocal, link, rehearse, commitAtOnce, transact, commit };
+module.exports = {
+  MISMATCH,
+  ABSENT,
+  prepareOp,
+  applyLocal,
+  link,
+  rehearse,
+  commitAtOnce,
+  conflictPause,
+  transact,
+  commit,
+};

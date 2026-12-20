@@ -282,6 +282,46 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.deepStrictEqual(logged, ['1:r1', '2:r2', '3:r4']);
   });
 
+  it("should hold a peer's page whose landing failed: unapplied in the log, landed at the next open", async (t) => {
+    const base = medium();
+    // The medium's write set fails while `isFailing` (a disk full, a quota): the log's group landed before it.
+    let isFailing = false;
+    const flaky = {
+      ...base,
+      open: async (at, options) => {
+        const db = await base.open(at, options);
+        const write = async (batch) => {
+          if (isFailing && batch?.records !== undefined) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+          return db.write(batch);
+        };
+        return { ...db, write };
+      },
+    };
+    const path = `held-${process.pid}-${++n}`;
+    const opened = (engine) => createDatabase({ engine, path, logger: false, writers: { instance: 'a' } });
+    const hub = await opened(flaky);
+    t.after(() => hub.close().catch(() => {}));
+    const told = [];
+    hub.on('error', (error) => told.push(error.code));
+    // A peer's op, handed over as a page of its feed would be.
+    const peer = await createDatabase({ engine: memoryEngine(), path: `peer-${++n}`, logger: false, defer: 0 });
+    t.after(() => peer.close().catch(() => {}));
+    const made = [];
+    peer.on('commit', (commit) => made.push(commit.op));
+    await peer.set('from-peer', { by: 'peer' });
+    isFailing = true;
+    assert.strictEqual((await hub.applyRemote(made)).applied, 1, "the page is the log's");
+    await waitUntil(() => told.includes('ALX_ERR_UNPERSISTED'));
+    isFailing = false;
+    assert.strictEqual(hub.stats().log.unapplied, 1, 'the group stays unapplied: the next open replays it');
+    assert.deepStrictEqual(await hub.get('from-peer'), { by: 'peer' }, 'held in memory meanwhile');
+    await hub.close();
+    const again = await opened(base);
+    t.after(() => again.close().catch(() => {}));
+    assert.deepStrictEqual(await again.get('from-peer'), { by: 'peer' });
+    assert.strictEqual(again.stats().log.unapplied, 0);
+  });
+
   it('should take a dump as any other write: imported by one instance, read by the next', async (t) => {
     const source = await createDatabase({ engine: memoryEngine(), path: `dumped-${++n}`, logger: false, defer: 0 });
     t.after(() => source.close().catch(() => {}));
