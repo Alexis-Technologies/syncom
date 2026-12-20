@@ -57,7 +57,7 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   group: every document carries its group's `first` and `last`, every group's bulk write begins by wiping every
   document at or past its first seq (nothing acknowledged sits there: a seq is handed out once per epoch), the
   catch of a failed append wipes them as a best effort, and `load` leaves out a newest group short of its
-  documents. Under `transactions: true` the set is one session transaction and `atomicBatch` holds;
+  documents. Under `transactions: true` the set is one session transaction and `atomicBatch` holds (`within`: the driver runs it again for two minutes of its own while it conflicts or the server is away — `transactionTimeout` is the ENGINE's bound, the callback refusing to begin again past it with `ALX_ERR_ENGINE_UNREACHABLE` `timeout`: the driver's `timeoutMS` is no option of `withTransaction` in 7.8, and racing the transaction would reject one that may still commit);
   that needs the client (sessions are its) and a replica set. `kv.create` is the one `insertOne`: the key's unique
   index refuses a key held (E11000 → `EEXIST`).
 - **The lease is the server's clock and a generation; every document carries the generation (the fence).**

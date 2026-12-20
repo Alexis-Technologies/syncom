@@ -1877,6 +1877,28 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **One writer's path is as short as it was, an idle SQLite reader rests, and a MongoDB transaction has a bound.**
+  Five things the instances' work had made cost more than they should. (1) A write of one writer made more
+  promises than before the lease: the gated view's `log.append` was an async function awaiting nothing, and
+  `#persistBatch` an async wrapper of the landing — both are plain dispatchers now (an update with the deferred
+  window: 66.4 promises → 62.4, as on main; an insert 78.2 → 74.2). (2) `catalog.json` grew by 28 % a row with
+  `_id`, 11 bytes of it a `false,null` a live record's row carried for nothing: `_id` is the sixth cell now, ahead
+  of the two few rows have (`[sid, type, v, encrypted, fields, _id, gone, eighth]`; nothing is published, and a
+  catalog of the older cells is rebuilt from the records). (3) The files engine wrote a set's reservations one
+  file after another — a key that comes to be reserved, 10 000 values, 10 000 writes in a row at the open: eight
+  at a time now, as its other files are. (4) A SQLite engine that listens for other writers asked the file
+  `PRAGMA data_version` twenty times a second for good: the poll rests — every `poll` ms (50) while there is news,
+  twice as far apart after every poll that found none, up to ten polls, every `poll` again from the first news —
+  and a set kicks a poll only where another handle of the engine listens (a writer alone on its connection read
+  its own change row back at every write). A write of another process is heard within half a second after a quiet
+  spell, within `poll` among writes. (5) `mongoEngine({ transactionTimeout })`: the driver runs a transaction
+  again for as long as it conflicts or the server is away, two minutes of its own, the write queue held behind
+  it; past the engine's bound the transaction is not begun again and the write set rejects
+  `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'timeout'`, `tries`, the last failure as `cause`), nothing landed. Held
+  against a real server: a write over a record another transaction holds gave up after 256 ms at a bound of 200,
+  and was still being tried after 2.5 s without one. (The driver's own `timeoutMS` is no option of
+  `withTransaction` in 7.8, which is why the bound is the engine's.) Budgets raised by measure: the main entry 103.45
+  (103.430 KB, 67 B of it), `/all` 249.1 (249.093 KB, 73 B).
 - **An insert of one writer reads its absent record once again.** A record's `_id` cost an insert a second read of
   the record that is not there: the core reads the medium for the sid and finds none, and the files engine and
   IndexedDB then read it again to learn the `_id` of the row they would overwrite — IndexedDB reading and writing

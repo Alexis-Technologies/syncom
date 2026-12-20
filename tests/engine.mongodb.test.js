@@ -1150,6 +1150,56 @@ describe('MongoDB engine (the driver in memory)', () => {
     await failedGroupIsNoGroup(createFakeMongo().db('r16'), '/app');
   });
 
+  it('should give a transaction up at transactionTimeout where the driver would run it again for two minutes, having landed nothing', async () => {
+    const client = createFakeMongo();
+    const engine = mongoEngine({ client, name: 'bound', transactions: true, transactionTimeout: 80 });
+    const db = await engine.open('/app');
+    await db.write({ records: [{ sid: 'a', stored: stored({ n: 1 }) }] });
+    // A record another transaction holds, or a server that is away: the driver's transient error, at every try.
+    const records = client.db('bound').collection('records');
+    const bulk = records.bulkWrite.bind(records);
+    const transient = () =>
+      Object.assign(new Error('WriteConflict'), {
+        code: 112,
+        hasErrorLabel: (label) => label === 'TransientTransactionError',
+      });
+    let tries = 0;
+    let isAway = true;
+    records.bulkWrite = async (...args) => {
+      if (!isAway) return bulk(...args);
+      tries++;
+      throw transient();
+    };
+    const started = Date.now();
+    await assert.rejects(
+      () =>
+        db.write({ records: [{ sid: 'a', stored: stored({ n: 2 }) }], kv: { put: [['', 'beside', 'x', undefined]] } }),
+      (error) => {
+        assert.strictEqual(error.code, 'ALX_ERR_ENGINE_UNREACHABLE');
+        assert.strictEqual(error.reason, 'timeout');
+        assert.strictEqual(error.tries, tries, 'every try told');
+        assert.strictEqual(error.cause.message, 'WriteConflict');
+        return true;
+      },
+    );
+    const took = Date.now() - started;
+    assert.ok(took >= 70 && took < 2000 && tries >= 2, `${tries} tries in ${took} ms`);
+    // Nothing of it landed — the kv put of the same set neither — and the engine writes on once the server answers.
+    assert.strictEqual((await db.records.get('a')).data.n, 1);
+    assert.strictEqual(await db.kv.get('', 'beside'), null);
+    isAway = false;
+    await db.write({ records: [{ sid: 'a', stored: stored({ n: 3 }) }] });
+    assert.strictEqual((await db.records.get('a')).data.n, 3);
+    // A transaction that lands in time is run once, whatever the bound; a bound no timer takes is refused.
+    for (const odd of [0, -1, '100', Infinity, 2 ** 31]) {
+      assert.throws(() => mongoEngine({ client, transactions: true, transactionTimeout: odd }), {
+        name: 'ArgumentError',
+        message: /transactionTimeout/,
+      });
+    }
+    await db.close();
+  });
+
   it('should fence the old holder when another instance takes the lease: every statement over a newer document is LEASE_LOST, in order and in transactions', async () => {
     await fenceHolds(createFakeMongo(), 'fence', '/app', false);
     await fenceHolds(createFakeMongo(), 'fence', '/app', true);

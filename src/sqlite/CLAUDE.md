@@ -105,9 +105,9 @@ synchronous = FULL` for the connection; a connection the engine opened gets `jou
   AUTOINCREMENT, whose numbers count across paths), the token, the sids, `Date.now()`. A handle without a slot (one
   writer, the core's lock handle) notes nothing and has no `changes`, so one writer pays no row. `db.changes.subscribe`
   takes its cursor as the path's last `n` in a step of the lane queued at once (ahead of anything the subscriber reads
-  after it); ONE timer an engine (`poll` ms, 50; unref'd, while anything listens) reads `PRAGMA data_version` — it
-  moves where ANOTHER connection committed — and a set of this connection's own kicks a poll at once (`kick`: the
-  version does not move for it); where either moved, every subscription reads the rows past its cursor and hears the
+  after it); ONE timer an engine (unref'd, while anything listens — and RESTING, `restingTimer`: `poll` ms apart, 50, while there is news, twice as far after every poll that found none, up to `IDLE_POLLS` polls) reads `PRAGMA data_version` — it
+  moves where ANOTHER connection committed — and a set of this connection's own kicks a poll at once where another handle of the engine listens (`kick(writer)`: the
+  version does not move for it, and a handle's own rows are no news to itself); where either moved, every subscription reads the rows past its cursor and hears the
   sids of every row another token wrote as ONE message, `{ p, records }`. A row missing past the cursor (`n` not the
   cursor's next: a trim) or one that does not read ends the subscription with `{ error }` ALX_ERR_FOLLOW_LOST `reason:
 'trimmed'`, and a poll that fails ends every subscription with its error: the core subscribes again and reads every

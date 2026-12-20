@@ -61,19 +61,23 @@ const gatedDb = (db, refuse, check) => {
   const log = {
     // Told it is a follower's load: a medium that tidies as it loads (the files journal) leaves the writer's files alone.
     load: isReadOnly ? () => db.log.load({ readOnly: true }) : (options) => db.log.load(options),
-    async append(entries, headers, options) {
-      let refusal = null;
-      if (isReadOnly) refusal = refuse('log.append');
-      else {
-        try {
-          await check('log.append');
-        } catch (error) {
-          refusal = error;
-        }
+    // A plain dispatcher: where the lease holds — every write but the few past its fence — the group goes to the
+    // log at once, with no promise of this wrapper's own between (it was an async function awaiting nothing: two
+    // promises and a turn a write).
+    append(entries, headers, options) {
+      const failed = (error) => {
+        options.onFail(error);
+        return Promise.resolve(false);
+      };
+      if (isReadOnly) return failed(refuse('log.append'));
+      let verdict;
+      try {
+        verdict = check('log.append');
+      } catch (error) {
+        return failed(error);
       }
-      if (refusal === null) return db.log.append(entries, headers, options);
-      options.onFail(refusal);
-      return false;
+      if (verdict === undefined) return db.log.append(entries, headers, options);
+      return verdict.then(() => db.log.append(entries, headers, options), failed);
     },
     seal: logWrite('seal'),
     sealed: logWrite('sealed'),

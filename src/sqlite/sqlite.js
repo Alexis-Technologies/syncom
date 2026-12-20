@@ -69,8 +69,12 @@ const TABLES = [
 // A blob's part: a row of `blob_parts`, and what a stream of a blob holds in hand at a time.
 const BLOB_PART = 1024 * 1024;
 // How often a reader of the others' changes asks whether another connection moved the file (`PRAGMA data_version`),
-// in ms: the most a write of another process waits to be heard. A set of this connection's is read at once.
+// in ms, while there is news: the most a write of another process waits to be heard among writes. A set of this
+// connection's is read at once.
 const POLL = 50;
+// How many polls apart an idle reader comes to ask (twice as far after every poll that found nothing): the most a
+// write of another process waits to be heard after a quiet spell, ten polls — half a second.
+const IDLE_POLLS = 10;
 // A change row is kept a minute — a reader that did not read for as long reads every record again (the row it
 // needed trimmed: ALX_ERR_FOLLOW_LOST) — and trimmed by a handle at its first note and every 256th after.
 const CHANGES_KEEP = 60 * 1000;
@@ -344,24 +348,66 @@ const laneOf = (file, isGiven) => {
   return lane;
 };
 
-// The changes another handle landed, heard by polling: every `poll` ms, where `PRAGMA data_version` moved (another
-// connection committed) or a set of this connection's noted one (`kick`), a subscription reads the rows of `changes`
-// past its cursor — one step of the lane — and hears the sids of every row another writer's token wrote, in one
-// message, `{ p, records }`. A row missing past the cursor is a trim the reader fell behind (`{ error }`,
+// Where a subscription's cursor begins: the path's last row of `changes`.
+const cursorOf = async (statement, subscription) => {
+  const row = await (await statement(SQL.changeHead)).get(subscription.path);
+  subscription.cursor = isMissingRow(row) ? 0 : Number(row.n);
+};
+
+// Whether a handle other than `writer`'s listens: the only ones a set of `writer`'s is news to.
+const isHeardBeside = (listening, writer) => {
+  for (const subscription of listening) {
+    if (subscription.writer !== writer) return true;
+  }
+  return false;
+};
+
+// A timer that rests: `run` every `poll` ms while there is news, twice as far apart after every turn that found
+// none, up to `IDLE_POLLS` polls; unref'd, armed by its owner.
+const restingTimer = (poll, run) => {
+  let timer = null;
+  let apart = poll;
+  const disarm = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  return {
+    disarm,
+    // Stopped, and as quick as at first when it is armed again.
+    reset() {
+      disarm();
+      apart = poll;
+    },
+    arm() {
+      disarm();
+      timer = setTimeout(run, apart);
+      timer.unref?.();
+    },
+    paced(isNews) {
+      apart = isNews ? poll : Math.min(apart * 2, poll * IDLE_POLLS);
+    },
+  };
+};
+
+// The changes another handle landed, heard by polling: where `PRAGMA data_version` moved (another connection
+// committed) or a set of this connection's noted one (`kick`), a subscription reads the rows of `changes` past its
+// cursor — one step of the lane — and hears the sids of every row another writer's token wrote, in one message,
+// `{ p, records }`. A row missing past the cursor is a trim the reader fell behind (`{ error }`,
 // ALX_ERR_FOLLOW_LOST), and so is a poll that fails: the subscription is over. One timer an engine, unref'd, while
-// anything listens.
+// anything listens — and one that RESTS: `poll` ms apart while there is news, twice as far after every poll that
+// found none, up to `IDLE_POLLS` polls (an engine nobody wrote beside asked the file twenty times a second for
+// good), back to `poll` at the first news.
 const changesHub = ({ serial, statement, poll }) => {
   const listening = new Set();
-  let timer = null;
   let version = null;
   let isMoved = false;
   let isPolling = false;
   let isAgain = false;
+  const pace = restingTimer(poll, () => tick());
 
   const stopIfIdle = () => {
-    if (listening.size > 0 || timer === null) return;
-    clearInterval(timer);
-    timer = null;
+    if (listening.size > 0) return;
+    pace.reset();
     version = null;
   };
   // A subscription over: its listener hears `{ error }` once, and nothing after.
@@ -370,40 +416,47 @@ const changesHub = ({ serial, statement, poll }) => {
     stopIfIdle();
     tell(subscription, { p: subscription.path, error });
   };
-  // One poll: read on the lane, told after it.
+  // One poll: read on the lane, told after it. Answers whether there was news.
   const pollOnce = async () => {
+    let isNews = false;
     const found = await serial(async () => {
       const out = [];
       if (listening.size === 0) return out;
       const row = await (await statement(SQL.dataVersion)).get();
       const now = isMissingRow(row) ? null : Number(row.data_version);
-      const isNews = isMoved || now === null || now !== version;
+      isNews = isMoved || now === null || now !== version;
       isMoved = false;
       version = now;
       return isNews ? readEvery(statement, listening) : out;
     });
     tellEvery(found, listening, end);
+    return isNews;
   };
   // A poll that failed ends every subscription (the readers subscribe again and read whole); one asked for while a
-  // poll ran runs after it.
-  const settled = (error) => {
+  // poll ran runs after it; the next is as far away as the news says.
+  const settled = (error, isNews) => {
     isPolling = false;
     if (error !== null) {
       version = null;
       const ended = [...listening];
       for (let i = 0; i < ended.length; i++) end(ended[i], error);
     }
-    if (!isAgain) return;
+    pace.paced(isNews);
+    const isAsked = isAgain;
     isAgain = false;
-    tick();
+    if (isAsked) tick();
+    else if (listening.size > 0) pace.arm();
   };
+  const failed = (error) => settled(error, false);
+  const polled = (isNews) => settled(null, isNews);
   const tick = () => {
     if (listening.size === 0) return;
     // A poll asked for while one runs: run once more after it.
     isAgain = isPolling;
     if (isPolling) return;
     isPolling = true;
-    pollOnce().then(() => settled(null), settled);
+    pace.disarm();
+    pollOnce().then(polled, failed);
   };
 
   return {
@@ -412,24 +465,23 @@ const changesHub = ({ serial, statement, poll }) => {
     follow(path, writer, listener) {
       const subscription = { path, writer, listener, cursor: null };
       listening.add(subscription);
-      serial(async () => {
-        const row = await (await statement(SQL.changeHead)).get(path);
-        subscription.cursor = isMissingRow(row) ? 0 : Number(row.n);
-      }).catch((error) => end(subscription, error));
-      if (timer === null) {
-        timer = setInterval(tick, poll);
-        timer.unref?.();
-      }
+      serial(() => cursorOf(statement, subscription)).catch((error) => end(subscription, error));
+      // A new listener is asked for soon, however far apart the polls had grown.
+      pace.paced(true);
+      if (!isPolling) pace.arm();
       return subscription;
     },
     stop(subscription) {
       listening.delete(subscription);
       stopIfIdle();
     },
-    // A set of this connection's noted a change: data_version does not move for it, so the poll is asked for now.
-    kick() {
-      if (listening.size === 0) return;
+    // A set of `writer`'s handle noted a change: data_version does not move for this connection's own, so the poll
+    // is asked for now — where another handle of the engine listens. A handle's own rows are passed over by its
+    // own subscription: a writer alone on its connection once read its own row back at every write.
+    kick(writer) {
+      if (!isHeardBeside(listening, writer)) return;
       isMoved = true;
+      pace.paced(true);
       queueMicrotask(tick);
     },
     close() {
@@ -1066,7 +1118,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           set.revs.delete(sidOfRemoval(removed[i]));
         }
       }
-      if (set.isNoted) hub.kick();
+      if (set.isNoted) hub.kick(writer);
       return { assigned: set.assigned, revs: set.revs };
     };
 

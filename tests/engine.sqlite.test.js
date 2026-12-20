@@ -1085,6 +1085,68 @@ describe('SQLite engine: several writers, each through a slot', () => {
     assert.deepStrictEqual(heard, [{ p: '/poll', records: ['r'] }]);
   });
 
+  it('should rest an idle poll — twice as far apart each time, to ten polls — and ask at once again at the first news', async () => {
+    let polls = 0;
+    let reads = 0;
+    const driver = {
+      open(file) {
+        const conn = new DatabaseSync(file);
+        return {
+          exec: (sql) => conn.exec(sql),
+          prepare(sql) {
+            const prepared = conn.prepare(sql);
+            const isPoll = sql === 'PRAGMA data_version';
+            const isRead = /FROM changes WHERE p = \? AND n > \?/.test(sql);
+            if (!isPoll && !isRead) return prepared;
+            const counted = (run) => {
+              if (isPoll) polls++;
+              else reads++;
+              return run();
+            };
+            return {
+              run: (...params) => prepared.run(...params),
+              get: (...params) => counted(() => prepared.get(...params)),
+              all: (...params) => counted(() => prepared.all(...params)),
+            };
+          },
+          close: () => conn.close(),
+        };
+      },
+    };
+    const engine = fileEngine({ driver, poll: 10 });
+    const db = await engine.open('/rest', { slot: 'a' });
+    const heard = [];
+    db.changes.subscribe((message) => heard.push(message));
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    // 10, 20, 40, 80 ms apart, then every 100: a dozen looks at the file where sixty were made.
+    assert.ok(polls >= 4 && polls <= 16, `${polls} polls in 600 ms of nothing`);
+    // Its own writes are no news to it: alone on its connection, a writer reads no row back and asks no sooner.
+    const before = { polls, reads };
+    for (let i = 0; i < 20; i++) await db.write({ records: [{ sid: `own-${i}`, stored: stored({}) }] });
+    assert.strictEqual(reads, before.reads, 'no row of its own read back');
+    assert.ok(polls - before.polls <= 2, `${polls - before.polls} polls for twenty writes of its own`);
+    assert.deepStrictEqual(heard, []);
+    // Another connection writes: heard within the rest (100 ms), and asked every poll again while there is news.
+    const other = await sqliteEngine({ file: engine.file }).open('/rest', { slot: 'b' });
+    const started = Date.now();
+    await other.write({ records: [{ sid: 'theirs', stored: stored({}) }] });
+    await waitUntil(() => heard.length === 1);
+    assert.ok(Date.now() - started < 400, `heard ${Date.now() - started} ms after it landed`);
+    const busy = polls;
+    for (let i = 0; i < 5; i++) {
+      await other.write({ records: [{ sid: `theirs-${i}`, stored: stored({}) }] });
+      await new Promise((resolve) => setTimeout(resolve, 12));
+    }
+    await waitUntil(() => heard.length >= 2);
+    assert.ok(polls - busy >= 3, `${polls - busy} polls in 60 ms of news: back to every poll`);
+    // Another handle of the SAME connection is news to it at once: no data_version moves for it, the set kicks.
+    const beside = await engine.open('/rest', { slot: 'c' });
+    const count = heard.length;
+    await beside.write({ records: [{ sid: 'beside', stored: stored({}) }] });
+    await waitUntil(() => heard.length > count);
+    assert.deepStrictEqual(heard[heard.length - 1], { p: '/rest', records: ['beside'] });
+  });
+
   it('should lose no write of two engines over one file writing one record by its rev', async () => {
     const engine = fileEngine();
     const a = await engine.open('/race', { slot: '0' });

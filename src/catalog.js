@@ -29,9 +29,11 @@ const FILE = 'catalog.json';
 const ALL = Symbol('syncom.catalog.all');
 // The sealed listing of a collection without sealed records: one frozen array, read by every cursor over it.
 const EMPTY = Object.freeze([]);
-// The file's format. A row is `[sid, type, v, encrypted, fields, gone, seventh, _id]`, cut after its last cell that
-// says something: the seventh a live record's search text, or the stamp of a tombstone's delete (`deleted`), the
-// eighth the record's `_id` — its storage's own id, never replicated (src/engine.js) — a
+// The file's format. A row is `[sid, type, v, encrypted, fields, _id, gone, eighth]`, cut after its last cell that
+// says something: the sixth the record's `_id` — its storage's own id, never replicated (src/engine.js): what nearly
+// every row ends with, so it stands before the cells few rows have (it stood last, behind a `false,null` a live
+// record's row carried for nothing: 11 bytes of 77 a row) — the eighth a live record's search text, or the stamp of
+// a tombstone's delete (`deleted`); a
 // tombstone's row keeps its collection (`type`) too; a folded tombstone lives in the `tombstones` kv namespace,
 // whole, and its row is any tombstone's. Nothing is published: the format is 1 whatever changed before the first
 // release, and a file of any other is not read.
@@ -1272,9 +1274,9 @@ class Catalog {
       const version = row[2];
       const encrypted = row[3];
       const fields = row[4];
-      const gone = row[5];
-      const seventh = row[6];
-      const localId = row[7];
+      const localId = row[5];
+      const gone = row[6];
+      const eighth = row[7];
       this.#remove(sid);
       const loaded = {
         type: typeof type === 'string' ? type : null,
@@ -1284,8 +1286,8 @@ class Catalog {
       };
       if (gone === true) {
         loaded.gone = true;
-        if (Array.isArray(seventh) && typeof seventh[0] === 'number') loaded.deleted = seventh;
-      } else if (typeof seventh === 'string') loaded.text = seventh;
+        if (Array.isArray(eighth) && typeof eighth[0] === 'number') loaded.deleted = eighth;
+      } else if (typeof eighth === 'string') loaded.text = eighth;
       if (typeof localId === 'string' || typeof localId === 'number') loaded._id = localId;
       // Replayed through #insert: the text index is rebuilt here, under the
       // file's stamp, from the rows alone.
@@ -1346,11 +1348,11 @@ class Catalog {
       const sid = entry[0];
       const row = entry[1];
       const cells = [sid, row.type, row.v, row.encrypted, row.fields];
-      if (row.gone) {
-        cells.push(true);
-        if (row.deleted !== undefined || row._id !== undefined) cells.push(row.deleted ?? null);
-      } else if (row.text !== undefined || row._id !== undefined) cells.push(false, row.text ?? null);
-      if (row._id !== undefined) cells.push(row._id);
+      const eighth = row.gone ? row.deleted : row.text;
+      const isLonger = row.gone === true || eighth !== undefined;
+      if (row._id !== undefined || isLonger) cells.push(row._id ?? null);
+      if (isLonger) cells.push(row.gone === true);
+      if (eighth !== undefined) cells.push(eighth);
       rows.push(cells);
     }
     const saved = this.#dirty;

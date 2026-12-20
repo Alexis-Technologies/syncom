@@ -769,8 +769,21 @@ class FakeSession {
   constructor(serialize = (task) => task()) {
     this.#serialize = serialize;
   }
+  // The driver's own loop: a callback that fails with an error labelled TransientTransactionError — a write
+  // conflict, a server away — is run again (for two minutes of its own on the driver; for as long as it fails here).
   withTransaction(fn) {
-    return this.#serialize(() => this.#transaction(fn));
+    return this.#serialize(async () => {
+      for (;;) {
+        try {
+          return await this.#transaction(fn);
+        } catch (error) {
+          if (typeof error?.hasErrorLabel !== 'function' || !error.hasErrorLabel('TransientTransactionError')) {
+            throw error;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }
+    });
   }
   async #transaction(fn) {
     this.inTransaction = true;

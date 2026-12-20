@@ -461,6 +461,15 @@ const openDb = (fsi, path, capabilities, logger) => {
     }
   };
 
+  // A holder's reservation, written whole over whatever held the value.
+  const putReservation = async (put) => {
+    const entity = put[0];
+    const key = put[1];
+    const value = put[2];
+    const text = JSON.stringify({ entity, key, value, sid: put[3] });
+    await fsi.write(uniquesDir, await reservationFile(entity, key, value), text, { atomic: true });
+  };
+
   // A set's reservations, before its kv puts and records: every file of a key dropped, a value's file removed, a
   // holder's written whole over whatever held it — in that order.
   const landUniques = async (member) => {
@@ -480,15 +489,13 @@ const openDb = (fsi, path, capabilities, logger) => {
         await fsi.remove(uniquesDir, file);
       }
     }
-    const puts = member.put;
-    if (puts !== undefined) {
-      for (let i = 0; i < puts.length; i++) {
-        const entity = puts[i][0];
-        const key = puts[i][1];
-        const value = puts[i][2];
-        const text = JSON.stringify({ entity, key, value, sid: puts[i][3] });
-        await fsi.write(uniquesDir, await reservationFile(entity, key, value), text, { atomic: true });
-      }
+    // A file a value, `WRITES_AT_ONCE` of them at a time: a key that comes to be reserved lays one for every value
+    // the records hold (10 000 values were 10 000 writes one after another, at the open that backfills them).
+    const puts = member.put ?? [];
+    for (let from = 0; from < puts.length; from += WRITES_AT_ONCE) {
+      const pending = [];
+      for (let i = from; i < puts.length && i < from + WRITES_AT_ONCE; i++) pending.push(putReservation(puts[i]));
+      await Promise.all(pending);
     }
   };
 

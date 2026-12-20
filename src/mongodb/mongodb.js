@@ -125,6 +125,15 @@ const WAIT_KEEP = 60 * 60;
 const COUNTED = { $add: [{ $ifNull: ['$gen', 0] }, 1] };
 const TIMED = { $max: [COUNTED, { $toLong: '$$NOW' }] };
 
+// A transaction given up at the engine's bound (`transactionTimeout`): run `tries` times, never landed.
+const unlanded = (ms, tries, cause) =>
+  new SyncomError(`MongoDB: a transaction did not land within ${ms} ms (${tries} tries)`, {
+    code: 'ALX_ERR_ENGINE_UNREACHABLE',
+    reason: 'timeout',
+    tries,
+    cause,
+  });
+
 const mutexErrors = (path, name) => {
   const held = (why) => new SyncomError(`Lock ${name} of ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, lock: name });
   return {
@@ -299,13 +308,19 @@ const renewGroup = async ({ collection, ops, held }) => {
  * deployment has no change streams (a standalone server). `destroy()` drops
  * the database.
  */
-const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions = false, changes = true } = {}) => {
+const mongoEngine = (given = {}) => {
+  const { client = null, db = null, name = 'syncom', transactions = false, changes = true } = given;
+  const { transactionTimeout = null } = given;
   if (db === null && (client === null || typeof client?.db !== 'function')) {
     throw new ArgumentError('mongoEngine: pass the driver’s client ({ client }) or a database ({ db })');
   }
   if (transactions && typeof client?.startSession !== 'function') {
     throw new ArgumentError('mongoEngine: transactions need the client ({ client }), whose sessions they run in');
   }
+  if (transactionTimeout !== null && !isPeriod(transactionTimeout)) {
+    throw new ArgumentError(`mongoEngine: transactionTimeout is a number of ms, 1 to ${MAX_TIMER}`);
+  }
+
   const database = db ?? client.db(name);
   if (typeof database?.collection !== 'function') {
     throw new ArgumentError('mongoEngine: the database has no collection()');
@@ -458,10 +473,22 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     await ensure();
     if (!transactions) return fn(undefined);
     const session = client.startSession();
+    const deadlineMs = transactionTimeout === null ? Infinity : Date.now() + transactionTimeout;
+    let tries = 0;
+    let last = null;
     let answered;
     try {
       await session.withTransaction(async () => {
-        answered = await fn(session);
+        // The driver runs a transaction again for as long as it conflicts or the server is away — two minutes of
+        // its own, the write queue held behind it (its `timeoutMS` is no option of `withTransaction`: driver 7.8).
+        // Past the engine's bound it is not BEGUN again: nothing of this try was sent, so nothing can have landed.
+        if (tries++ > 0 && Date.now() >= deadlineMs) throw unlanded(transactionTimeout, tries - 1, last);
+        try {
+          answered = await fn(session);
+        } catch (error) {
+          last = error;
+          throw error;
+        }
       });
       return answered;
     } finally {

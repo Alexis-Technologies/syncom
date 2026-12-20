@@ -49,6 +49,14 @@ export interface MongoEngineOptions {
    */
   transactions?: boolean;
   /**
+   * How long a transaction may be run again, in ms: the driver runs one again for as long as it conflicts or the
+   * server is away — two minutes of its own, the write queue held behind it. Past this bound it is not begun again,
+   * and the write set rejects `ALX_ERR_ENGINE_UNREACHABLE` (`reason: 'timeout'`, `tries`, the last failure as
+   * `cause`) having landed nothing. Unset: the driver's own two minutes. A statement the server never answers is
+   * the client's to bound (`socketTimeoutMS`).
+   */
+  transactionTimeout?: number;
+  /**
    * Whether the deployment has change streams (a replica set of MongoDB 6.0 or later — a deletion is heard by its
    * pre-image; an older server is refused at the first open): `db.changes`, `capabilities.changeStream`. Default true.
    */

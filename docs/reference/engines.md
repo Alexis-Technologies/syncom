@@ -572,7 +572,7 @@ Slots are [named locks](#named-locks): Web Locks in a browser.
 | `driver` | `node:sqlite` | `{ open(file) }` answering a database with `exec(sql)` and `prepare(sql)` → `{ run, get, all }`, and an optional `close()`; every answer may be a promise |
 | `database` | none | An open connection the caller owns: used as it is, never closed, no pragma set on it but `durable` |
 | `durable` | `false` | `PRAGMA synchronous = FULL` from the start |
-| `poll` | `50` | [Many writers](#many-writers): how often, in ms, a slot's handle asks whether another connection wrote the file |
+| `poll` | `50` | [Many writers](#many-writers): how often, in ms, a slot's handle asks whether another connection wrote the file while there is news; an idle one asks twice as far apart after every poll that found nothing, up to ten polls (half a second), and every `poll` again from the first news |
 
 Node only. `node:sqlite` is required inside the factory, and only when neither `driver` nor `database` is
 given; Node prints an `ExperimentalWarning` at that require (`node --no-warnings=ExperimentalWarning` quiets
@@ -614,8 +614,9 @@ them and the holders of its claims as the first statements of its `BEGIN IMMEDIA
 file's one write lock until its `COMMIT`: a conflict writes nothing and names everything that moved, and
 `append(…, { with })` lands the set ahead of the group's rows in one transaction. A slot's handle notes every set that
 writes or removes a record as a row of `changes` in the set's transaction (its writer's token, the sids; `n` one up
-from the path's last), and its `db.changes` reads the rows past its cursor every `poll` ms where
-`PRAGMA data_version` moved (another connection committed), or at once after a set of this engine's own; another
+from the path's last), and its `db.changes` reads the rows past its cursor where `PRAGMA data_version` moved
+(another connection committed) — asked every `poll` ms while there is news, further and further apart while there
+is none, up to ten polls — or at once after a set of another handle of this engine; another
 token's rows are heard as one `{ p, records }`. A row missing past the cursor — trimmed: a handle keeps a minute of
 rows, the path's last always — ends the subscription with `ALX_ERR_FOLLOW_LOST` (`reason: 'trimmed'`), and the
 instance reads every record again. A handle without a slot notes nothing and has no `changes`: one writer pays no
@@ -645,7 +646,7 @@ over a unique compound index per collection (`{ p, sid }` for `records`, `{ p, n
 `locks`…), and every read and filter names those fields. A record read answers its document's `_id` as 24 hex
 digits (`records.get`, `getMany`), and `write()` answers the `_id`s of the records its upserts inserted
 (`assigned`); an upsert keeps the `_id` of a document it writes over. A write set is a bulk write per
-collection, in one session transaction under `transactions: true`, in the files engine's order otherwise with
+collection, in one session transaction under `transactions: true` (run again by the driver while it conflicts or the server is away — for two minutes unless `transactionTimeout` says less: past it the transaction is not begun again and the set rejects `ALX_ERR_ENGINE_UNREACHABLE`, `reason: 'timeout'`, nothing landed), in the files engine's order otherwise with
 every put an upsert (the reservations first, one ordered bulk: a key's drop, a value's removal, a holder's upsert); a log group is one ordered bulk write that first wipes every document at or past its
 first seq. A blob is a head in `blobs` (`{ p, digest }`: the id of its parts, its size, how many parts) and its
 bytes in `blobParts` (`{ p, id, n }`), 4 MiB a document, so a document's 16 MiB never bounds a blob. The head is

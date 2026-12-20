@@ -2846,8 +2846,12 @@ class Database extends Emitter {
     notify(this, this.#logger, 'error', new SyncomError(message, { code: 'ALX_ERR_UNPERSISTED', ...fields }));
   }
 
-  async #persistBatch(touched, fromSeq, toSeq) {
-    if (!this.#isMany) return this.#persistOnce(touched, fromSeq, toSeq);
+  // One writer's batch is landed as it is: a plain dispatcher, no promise of its own around the landing's.
+  #persistBatch(touched, fromSeq, toSeq) {
+    return this.#isMany ? this.#persistAgain(touched, fromSeq, toSeq) : this.#persistOnce(touched, fromSeq, toSeq);
+  }
+
+  async #persistAgain(touched, fromSeq, toSeq) {
     // Several writers: a record another instance moved since the batch read it is read again, the batch's ops of it
     // applied again over what it is now — an op joins whatever it meets — and the batch landed again.
     const { retryFor, backoff } = this.#settings.writers;

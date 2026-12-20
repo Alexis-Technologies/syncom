@@ -35,7 +35,9 @@ opened through the engine lives in its collections, its documents keyed by its `
 
 `transactions: true` lands every write as one session transaction, which needs a replica set. Without it the
 engine writes in a fixed order and every write is an upsert, so a write cut short is landed again whole when
-the database next opens. On a standalone server, turn off what it lacks:
+the database next opens. The driver runs a transaction again while it conflicts or the server is away, for up to
+two minutes, and the writes behind it wait; `transactionTimeout` (in milliseconds) gives up sooner, with
+`ALX_ERR_ENGINE_UNREACHABLE` and nothing landed. On a standalone server, turn off what it lacks:
 
 <<< @/examples/storage-mongodb.mjs#standalone
 

@@ -341,7 +341,9 @@ const ENTRIES = [
   // (103.259 KB measured, 182 B of it). 103.3, raised by measure.
   // 103.4 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (103.364 KB
   // measured, 108 B of it). 103.4, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 103.4 },
+  // 103.45 with plain dispatchers on one writer's path; the catalog row's _id cell; a resting SQLite poll; a MongoDB
+  // transaction's bound (103.430 KB measured, 67 B of it). 103.45, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 103.45 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1066,7 +1068,9 @@ const ENTRIES = [
   // (248.881 KB measured, 73 B of it). 248.9, raised by measure.
   // 249.05 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (249.021 KB
   // measured, 144 B of it). 249.05, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 249.05 },
+  // 249.1 with plain dispatchers on one writer's path; the catalog row's _id cell; a resting SQLite poll; a MongoDB
+  // transaction's bound (249.093 KB measured, 73 B of it). 249.1, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 249.1 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

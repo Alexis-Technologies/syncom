@@ -209,8 +209,9 @@ describe('Catalog', () => {
     assert.deepStrictEqual(calls, [], 'a field the catalog does not hold changed: the row stayed');
     assert.strictEqual(catalog.dirty, dirty, 'nothing to save either');
     catalog.put('p4', null);
-    // The file: a sixth cell `false` and the text as the seventh; a tombstone's is `true`, then the stamp of
-    // its delete where the row holds one — and a tombstone's view without a type keeps the row's.
+    // The file: the sixth cell the record's `_id` (null where the row holds none and goes on), the seventh `false`
+    // and the text as the eighth; a tombstone's seventh is `true`, then the stamp of its delete where the row holds
+    // one — and a tombstone's view without a type keeps the row's.
     catalog.put('p1', { type: 'Post', v: 2, data: { orgId: 'o1', title: 'Again' } });
     catalog.put('p5', { type: 'Post', v: 1, data: { orgId: 'o2' } });
     catalog.put('p5', { v: 1, gone: true, deleted: [1_700_000_000_000, 'A'] });
@@ -218,9 +219,9 @@ describe('Catalog', () => {
     const file = JSON.parse(await fsi.read('store/index', 'catalog.json'));
     assert.strictEqual(file.format, 1);
     const rowsById = Object.fromEntries(file.rows.map((row) => [row[0], row]));
-    assert.deepStrictEqual(rowsById.p1, ['p1', 'Post', 2, false, { orgId: 'o1' }, false, 'Again']);
-    assert.deepStrictEqual(rowsById.p2, ['p2', 'Post', 1, false, {}, true]);
-    assert.deepStrictEqual(rowsById.p5, ['p5', 'Post', 1, false, {}, true, [1_700_000_000_000, 'A']]);
+    assert.deepStrictEqual(rowsById.p1, ['p1', 'Post', 2, false, { orgId: 'o1' }, null, false, 'Again']);
+    assert.deepStrictEqual(rowsById.p2, ['p2', 'Post', 1, false, {}, null, true]);
+    assert.deepStrictEqual(rowsById.p5, ['p5', 'Post', 1, false, {}, null, true, [1_700_000_000_000, 'A']]);
     assert.deepStrictEqual(rowsById.p3, ['p3', 'Post', null, true, {}]);
     assert.deepStrictEqual(rowsById.t1, ['t1', 'Tag', null, false, {}]);
     // A load replays the text into a fresh index, in row order.
