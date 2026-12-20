@@ -32,6 +32,7 @@ if (engineDb.mutex !== undefined) {
   const held = await engineDb.mutex('nightly', { mode: 'wait', timeout: 1_000, onLost: (error) => void error });
   // Past the line of the name's waiters: a slot's try.
   expectType<EngineMutex>(await engineDb.mutex('@slot.0', { mode: 'fail', queue: false }));
+  expectType<EngineMutex>(await engineDb.mutex('@maintenance', { mode: 'wait', poll: 100, maxPoll: 2_000 }));
   expectError(engineDb.mutex('nightly', { queue: 'no' }));
   expectType<EngineMutex>(held);
   expectType<number>(held.token);

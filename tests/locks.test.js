@@ -614,6 +614,99 @@ describe('Named locks', () => {
       assert.strictEqual(await waits.countDocuments({ p: 'app' }), 0);
     });
 
+    it('should ask less and less often in a wait that may last for good, and take the name within twenty polls of its release', async (t) => {
+      // Over the kv: the reads of one that waits for the maintenance while another instance leads.
+      const { raw, calls, ask } = await mediumOf(t, 'patient');
+      const leader = await ask('@maintenance', { mode: 'fail' });
+      const waiting = ask('@maintenance', { mode: 'wait', timeout: Infinity, isPatient: true });
+      await waitUntil(async () => (await raw.kv.list('waits')).length === 1);
+      const before = calls.get + calls.list;
+      await pause(600);
+      const reads = calls.get + calls.list - before;
+      // 10, 20, 40, 80, 160, then 200 ms apart (twenty polls): a handful of looks, where every poll was sixty.
+      assert.ok(reads <= 30, `${reads} reads in 600 ms by one patient waiter (a poll each: 120)`);
+      const released = Date.now();
+      await leader.release();
+      const next = await waiting;
+      assert.ok(Date.now() - released < 20 * 10 * 1.25 + 150, `taken ${Date.now() - released} ms after the release`);
+      await next.release();
+      // Over MongoDB: one statement an ask, as far apart.
+      const client = createFakeMongo();
+      const engine = mongoEngine({ client, name: 'patient' });
+      const mutexes = client.db('patient').collection('mutexes');
+      const first = await engine.open('app');
+      const second = await engine.open('app');
+      t.after(() => Promise.all([first.close(), second.close()]));
+      const held = await acquireNamed({ db: first, path: 'app', name: '@maintenance', mode: 'fail' });
+      const options = { path: 'app', name: '@maintenance', mode: 'wait', poll: 10, staleAfter: 3000, isPatient: true };
+      const patient = acquireNamed({ db: second, ...options });
+      let takes = 0;
+      const take = mutexes.findOneAndUpdate.bind(mutexes);
+      mutexes.findOneAndUpdate = (...args) => {
+        takes++;
+        return take(...args);
+      };
+      await pause(600);
+      assert.ok(takes <= 12, `${takes} statements in 600 ms (a poll each: 60)`);
+      mutexes.findOneAndUpdate = take;
+      await held.release();
+      await (await patient).release();
+    });
+
+    it('should try the free slots alone where the engine says which are held, and wait for one further and further apart', async (t) => {
+      const client = createFakeMongo();
+      const engine = mongoEngine({ client, name: 'slots' });
+      const mutexes = client.db('slots').collection('mutexes');
+      const handles = [];
+      const open = async () => {
+        const handle = await engine.open('app');
+        handles.push(handle);
+        return handle;
+      };
+      t.after(() => Promise.all(handles.map((handle) => handle.close())));
+      const slot = async (more) =>
+        acquireSlot({
+          db: await open(),
+          path: 'app',
+          instance: null,
+          slots: 4,
+          mode: 'fail',
+          staleAfter: 3000,
+          ...more,
+        });
+      const held = [await slot(), await slot(), await slot()];
+      assert.deepStrictEqual(
+        held.map((one) => one.slot),
+        ['0', '1', '2'],
+      );
+      // The fourth instance: one read of the names held, one take — of slot 3, the free one.
+      const calls = { take: 0, find: 0 };
+      const take = mutexes.findOneAndUpdate.bind(mutexes);
+      const find = mutexes.find.bind(mutexes);
+      mutexes.findOneAndUpdate = (...args) => {
+        calls.take++;
+        return take(...args);
+      };
+      mutexes.find = (...args) => {
+        calls.find++;
+        return find(...args);
+      };
+      const fourth = await slot();
+      assert.deepStrictEqual([fourth.slot, calls.take, calls.find], ['3', 1, 1], 'slot K was K tries that failed');
+      // Every slot held: a wait asks which are held, further and further apart, and takes the first one let go of.
+      calls.take = 0;
+      calls.find = 0;
+      const waiting = slot({ mode: 'wait', poll: 10, timeout: 20_000 });
+      await pause(600);
+      assert.ok(calls.find <= 12 && calls.take === 0, `${calls.find} looks and ${calls.take} takes in 600 ms`);
+      await held[1].lock.release();
+      const fifth = await waiting;
+      assert.strictEqual(fifth.slot, '1');
+      mutexes.findOneAndUpdate = take;
+      mutexes.find = find;
+      for (const one of [held[0], held[2], fourth, fifth]) await one.lock.release();
+    });
+
     it('should refuse a named lock over a kv without an exclusive create, naming it', async () => {
       const db = {
         path: 'p',

@@ -14,8 +14,8 @@
 // lease would otherwise write on under the origin the next holder has, one op over the other in the slot's log.
 // Requires named-lock.js, lock.js and errors.js only.
 
-const { acquireNamed, heldNames } = require('./named-lock.js');
-const { sleep } = require('./lock.js');
+const { PATIENT_POLLS, acquireNamed, heldNames } = require('./named-lock.js');
+const { DEFAULT_STALE, sleep } = require('./lock.js');
 const { SyncomError } = require('./errors.js');
 
 // The named lock a slot is held by: `@slot.<name>`.
@@ -149,9 +149,16 @@ const acquireSlot = async (given) => {
   if (instance !== null) names.push(instance);
   else for (let k = 0; k < slots; k++) names.push(`${k}`);
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+  // How far apart a wait for a slot asks: twice as far each round, up to twenty polls (a third of the lease at most).
+  const farthest = Math.min((staleAfter ?? DEFAULT_STALE) / 3, PATIENT_POLLS * poll);
+  let apart = poll;
   for (;;) {
     if (signal?.aborted) throw signal.reason;
+    // Where the engine says which names are held (MongoDB: one read), only the free slots are tried: slot K once
+    // cost K tries that failed.
+    const taken = typeof db.held === 'function' ? new Set((await db.held(SLOT_LOCKS)).names) : null;
     for (let i = 0; i < names.length; i++) {
+      if (taken !== null && taken.has(`${SLOT_LOCKS}${names[i]}`)) continue;
       try {
         const lock = await acquireNamed({
           db,
@@ -177,7 +184,8 @@ const acquireSlot = async (given) => {
       throw new SyncomError(`Database at ${path}: ${which} held by another instance`, { code: 'ALX_ERR_LOCKED', path });
     }
     // Jittered, so instances waiting for a slot do not ask in step; never past the deadline, cut short by the signal.
-    await sleep(Math.min(poll * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
+    await sleep(Math.min(apart * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
+    apart = Math.min(apart * 2, farthest);
   }
 };
 

@@ -396,11 +396,12 @@ export interface EngineDb {
    * lock guards the application's work — but for a slot's handle, opened with the lock's `holder`. Without it,
    * `db.locks` holds a name in the `locks` kv namespace. Those who wait for a name stand in line, first come first
    * served among the instances; `queue: false` asks past the line (a slot of several writers: tried, never waited
-   * for in turn).
+   * for in turn). `maxPoll` (ms) lets a wait that may last for good ask twice as far apart each time, from `poll`
+   * up to it.
    */
   mutex?(
     name: string,
-    options?: LockOptions & { onLost?: (error: Error) => void; queue?: boolean },
+    options?: LockOptions & { onLost?: (error: Error) => void; queue?: boolean; maxPoll?: number },
   ): Promise<EngineMutex>;
   /**
    * What is leased of the database now, read and never taken (an engine that holds leases itself): whether the

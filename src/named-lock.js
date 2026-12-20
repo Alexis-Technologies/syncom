@@ -40,6 +40,8 @@ const LOCK_NAME = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
 const GEN_SUFFIX = '~gen';
 // How long the count of a name nobody asks for is kept: a week.
 const GEN_KEEP = 7 * 24 * 60 * 60 * 1000;
+// How many polls apart a wait that may last for good comes to ask (`isPatient`); a slot's wait the same.
+const PATIENT_POLLS = 20;
 
 /** Whether `value` names a lock: a sid's class. */
 const isLockName = (value) => typeof value === 'string' && LOCK_NAME.test(value);
@@ -100,6 +102,17 @@ const kvGrant = (name, token, lease) => ({
     return lease.expiresAt;
   },
   release: () => lease.release(),
+});
+
+// A grant over the engine's own lock: its token and its holder the engine's word.
+const mutexGrant = (name, held) => ({
+  name,
+  token: held.token,
+  holder: held.holder ?? null,
+  get expiresAt() {
+    return held.expiresAt ?? null;
+  },
+  release: () => held.release(),
 });
 
 // The named locks of `path` Web Locks holds whose name begins with `prefix`.
@@ -190,7 +203,8 @@ const letGo = async (lease) => {
  * once that a held lock went (ALX_ERR_LOCK_LOST); `mode`, `timeout` and `signal` as the open's. `isGated` says the
  * medium asks the lock's holder before every write of it (a slot): a kv lease whose store fails is then late, never
  * lost — where nothing asks, it is lost before its lock lapses. `isQueued: false` leaves the line of the name's
- * waiters out (a slot: tried, the next one tried, never waited for in turn).
+ * waiters out (a slot: tried, the next one tried, never waited for in turn). `isPatient` is a wait that may last for
+ * good (the maintenance's, while another instance leads): asked twice as far apart each time, up to twenty polls.
  */
 const acquireNamed = async ({
   db,
@@ -204,8 +218,12 @@ const acquireNamed = async ({
   onLost = null,
   isGated = false,
   isQueued = true,
+  isPatient = false,
 }) => {
   const errors = namedErrors(path, name);
+  // A wait that may last for good asks less and less often: up to twenty polls apart, never slower than a third of
+  // the lease.
+  const maxPoll = isPatient ? Math.min(staleAfter / 3, PATIENT_POLLS * poll) : poll;
   const store = kvNamespace(db.kv, LOCKS_NAMESPACE);
   const keys = namedKeys(name);
   const locks = webLocks();
@@ -222,16 +240,8 @@ const acquireNamed = async ({
     }
   }
   if (typeof db.mutex === 'function') {
-    const held = await db.mutex(name, { mode, staleAfter, poll, timeout, signal, onLost, queue: isQueued });
-    return {
-      name,
-      token: held.token,
-      holder: held.holder ?? null,
-      get expiresAt() {
-        return held.expiresAt ?? null;
-      },
-      release: () => held.release(),
-    };
+    const asked = { mode, staleAfter, poll, timeout, signal, onLost, queue: isQueued, maxPoll };
+    return mutexGrant(name, await db.mutex(name, asked));
   }
   if (typeof store.create !== 'function') {
     throw unsupported(`Lock ${name} of ${path} cannot be held: its backend has no exclusive create`, {
@@ -257,6 +267,7 @@ const acquireNamed = async ({
       onLost,
       errors: asked,
       isGated,
+      maxPoll,
       // Those who wait for a name stand in line for it: first come first served among the instances.
       queue: isQueued ? { store: kvNamespace(db.kv, WAITS_NAMESPACE), name } : null,
     });
@@ -275,4 +286,4 @@ const acquireNamed = async ({
   }
 };
 
-module.exports = { isLockName, namedErrors, heldNames, sweepCounts, acquireNamed };
+module.exports = { PATIENT_POLLS, isLockName, namedErrors, heldNames, sweepCounts, acquireNamed };

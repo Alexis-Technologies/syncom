@@ -1877,6 +1877,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed
 
+- **An instance that waits costs its medium little.** An instance of several writers that did not lead the
+  maintenance asked for `@maintenance` ten times a second for as long as another led, and one that waited for a slot
+  as often; over MongoDB an ask was two round trips, and a scan for a slot tried every held one on the way (slot K:
+  K tries that failed). Eight idle instances were 140 calls a second, sixty-four about 1260. A wait that may last
+  for good asks twice as far apart each time now, up to twenty polls (2 s at the default `lock.poll`; a third of
+  the lease at most): the maintenance changes hands within that of a close, a slot is taken within that of its
+  release. Over MongoDB an ask is one statement (the lease's `take`, since the token's commit), and a scan for a
+  slot reads which slots are held once (`db.held`) and tries a free one alone. A `db.locks.request()` still asks
+  every `lock.poll`: its wait is expected to end. Measured over 600 ms at a poll of 10 ms: one patient waiter 7
+  statements over MongoDB (60), a handful of reads over the kv (120). Budgets raised by measure: the main entry 103.3
+  (103.259 KB, 182 B of it), `/all` 248.85 (248.810 KB, 189 B), `/locks` 8.2 (8.162 KB, 85 B), `/encryption` 17.5
+  (17.460 KB, 23 B).
 - **`/mql` is quicker where it was measurably slow.** A `$sort` with a `$limit` after it kept the first `limit`
   rows in order as they came, each put in its place by a shift of the rows after it — O(n·k): 20 000 of 50 000 kept
   took 771 ms where the scan takes 235. Past 1 024 rows kept, the rows are gathered to twice the limit (100 000 at

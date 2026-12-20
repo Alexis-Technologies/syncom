@@ -343,14 +343,16 @@ const tryKey = async ({ store, keys, path, staleAfter, poll, onLost, errors, id,
 // 'wait', its holder's lease once this opener made it. `errors` says what the lock is: `held()`, `still(timeout)`,
 // `lost(path, reason, cause)`; `isGated` whether every write of its holder asks the lease (or the medium) first;
 // `queue` (`{ store, name }`) the line its waiters stand in, none for a lock that is tried and never waited for in
-// turn (the database's own, a slot).
+// turn (the database's own, a slot); `maxPoll` how far apart a long wait's asks grow (twice as far each time from
+// `poll`: a wait that may last for good — the maintenance's — asks less and less often; `poll` itself by default).
 const acquireKey = async (given) => {
   const { store, keys, path, mode, staleAfter, poll, timeout, signal, onLost, errors } = given;
-  const { isGated = false, queue = null } = given;
+  const { isGated = false, queue = null, maxPoll = poll } = given;
   const id = random();
   const me = whoAmI();
   const line = queue === null ? null : new Line(queue, id, me, staleAfter);
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+  let apart = poll;
   try {
     for (;;) {
       if (signal?.aborted) throw signal.reason;
@@ -363,9 +365,10 @@ const acquireKey = async (given) => {
       if (mode === 'fail' && found === TAKEN) throw errors.held();
       if (Date.now() >= deadlineMs) throw errors.still(timeout);
       if (line !== null) await line.stay();
-      // Jittered, so openers waiting on one lock do not ask in step; the k-th in line every k polls, never slower
-      // than its ticket is kept; never past the deadline.
-      const pace = Math.min(poll * Math.max(1, places), staleAfter / 3);
+      // Jittered, so openers waiting on one lock do not ask in step; the k-th in line every k polls, a long wait
+      // further and further apart, never slower than its ticket is kept; never past the deadline.
+      const pace = Math.min(Math.max(apart, poll * Math.max(1, places)), staleAfter / 3);
+      apart = Math.min(apart * 2, maxPoll);
       await sleep(Math.min(pace * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
     }
   } finally {

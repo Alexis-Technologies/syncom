@@ -26,7 +26,8 @@ src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup ha
   newcomer without a ticket passes none, so `ifAvailable` answers null while another instance waits. The head, whose
   place nobody takes, polls the lock alone, the k-th in line looks every k polls. The tickets ORDER; the lock's
   exclusive create (the mutex's document) still excludes. A slot stands in no line (`isQueued: false`), nor does a
-  wait over a port (a try a call).
+  wait over a port (a try a call). A wait that may last for good (`isPatient`: `@maintenance` while another leads)
+  asks twice as far apart each time, up to `PATIENT_POLLS` (20) polls; a `request()` keeps to `lock.poll`.
 - **A token is a fencing token.** Above every one before at every grant of a name among every instance: the engine's
   generation, or the count `<name>~gen` the holder moves once it holds the lock, the lock read again after it (a
   count that found the lock taken hands nothing out: a number skipped, never one again). It is the larger of one up

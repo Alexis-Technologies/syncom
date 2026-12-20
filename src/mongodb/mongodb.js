@@ -1380,7 +1380,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     // database's, a named lock's).
     const hold = async (collection, key, options, errors) => {
       const { mode = 'fail', staleAfter = DEFAULT_LEASE, poll = 100, timeout = Infinity } = options;
-      const { onLost = null, signal = null, queue = true } = options;
+      const { onLost = null, signal = null, queue = true, maxPoll = poll } = options;
       if (!isPeriod(staleAfter) || !isPeriod(poll)) {
         throw new ArgumentError(`A lease's staleAfter and poll are numbers of ms, 1 to ${MAX_TIMER}`);
       }
@@ -1390,6 +1390,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const line = collection === mutexes && queue ? lineOf(key, mine, staleAfter) : null;
       const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
       let held = null;
+      // How far apart a long wait asks: twice as far each time, up to `maxPoll` (the maintenance's; `poll` itself
+      // for a wait that is expected to end).
+      let apart = poll;
       try {
         for (;;) {
           if (signal?.aborted) throw signal.reason;
@@ -1399,9 +1402,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           if (mode === 'fail') throw errors.held();
           if (Date.now() >= deadlineMs) throw errors.still(timeout);
           if (line !== null) await line.stay();
-          // Jittered, so instances waiting for one lease do not ask in step; the k-th in line every k polls, never
-          // slower than its ticket is kept; cut short by the signal.
-          const pace = Math.min(poll * Math.max(1, places), staleAfter / 3);
+          // Jittered, so instances waiting for one lease do not ask in step; the k-th in line every k polls, a long
+          // wait further and further apart, never slower than its ticket is kept; cut short by the signal.
+          const pace = Math.min(Math.max(apart, poll * Math.max(1, places)), staleAfter / 3);
+          apart = Math.min(apart * 2, isPeriod(maxPoll) ? maxPoll : poll);
           await sleep(Math.min(pace * (0.75 + Math.random() / 2), deadlineMs - Date.now()), signal);
         }
       } finally {

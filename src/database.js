@@ -902,6 +902,9 @@ class Database extends Emitter {
       timeout: Infinity,
       signal,
       onLost,
+      // While another instance leads, for as long as it does: ten asks a second for good were most of what an idle
+      // instance cost its medium.
+      isPatient: true,
     });
   }
 
