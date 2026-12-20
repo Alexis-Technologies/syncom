@@ -22,6 +22,7 @@ class Maintenance {
   #db;
   #acquire;
   #logger;
+  #told;
   #held = null;
   #lives = new Set();
   #asking = null;
@@ -33,11 +34,12 @@ class Maintenance {
   #stop = new AbortController();
 
   // `acquire(onLost, signal)` holds the lock (or rejects); null: this instance is the database's one writer, always
-  // leading.
-  constructor(db, acquire, logger) {
+  // leading. `told(isLeader)` hears every change of the lock (the database's telemetry).
+  constructor(db, acquire, logger, told = NOOP) {
     this.#db = db;
     this.#acquire = acquire;
     this.#logger = logger;
+    this.#told = told;
   }
 
   get db() {
@@ -117,6 +119,7 @@ class Maintenance {
   #changed(token) {
     this.#changes++;
     this.#logger.info({ event: 'maintenance.leader', leader: this.#held !== null, token });
+    this.#told(this.#held !== null);
     for (const entry of this.#lives) {
       this.#stopOf(entry.stop);
       try {

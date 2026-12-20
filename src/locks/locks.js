@@ -11,11 +11,13 @@
 // rejects with the loss whatever `fn` answered; `close()` aborts what waits and what is held. A name leaves nothing
 // here once it is let go of — one async context tells every name's `fn` apart (it was a context a name, kept for
 // good: 434 B a name) — and the count the medium keeps of it goes once nobody asked for the name in a week
-// (`sweepCounts`, at the first release here and every 256th). Requires named-lock.js, errors.js and runtime.js only.
+// (`sweepCounts`, at the first release here and every 256th). Requires named-lock.js, errors.js, runtime.js and
+// symbols.js only.
 
 const { isLockName, acquireNamed, namedErrors, sweepCounts } = require('../named-lock.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { taskScope } = require('../runtime.js');
+const { SOURCE } = require('../symbols.js');
 
 const DEFAULT_TIMEOUT = 60_000;
 // How many releases between two sweeps of the counts nobody asked for in a week.
@@ -86,6 +88,8 @@ class Locks {
   #path;
   #lease;
   #logger;
+  // The database's telemetry writer, asked for when a lock is timed (`() => writer | null`): never by a lock's name.
+  #otel;
   // The queue of a name in this instance: the promise its last request's turn settles.
   #lanes = new Map();
   // What this instance holds, by name, in the order it was granted.
@@ -100,11 +104,12 @@ class Locks {
   #closing = new AbortController();
   #isClosed = false;
 
-  constructor({ db, path, lease, logger }) {
+  constructor({ db, path, lease, logger, otel }) {
     this.#db = db;
     this.#path = path;
     this.#lease = lease;
     this.#logger = logger;
+    this.#otel = otel;
   }
 
   /**
@@ -160,7 +165,7 @@ class Locks {
    */
   [OVER](db, lock) {
     const lease = lock === undefined ? this.#lease : checkedLease(lock);
-    return new Locks({ db, path: this.#path, lease, logger: this.#logger });
+    return new Locks({ db, path: this.#path, lease, logger: this.#logger, otel: this.#otel });
   }
 
   async #request(name, options, fn) {
@@ -204,12 +209,14 @@ class Locks {
     const stop = signal === undefined ? this.#closing.signal : AbortSignal.any([this.#closing.signal, signal]);
     // No time left to wait (`timeout: 0`): one try, and a name held is the timeout's answer.
     let isOneTry = ifAvailable;
+    const askedMs = Date.now();
     try {
       if (prior !== undefined) await waitTurn(prior, deadlineMs, stop, () => errors.still(timeout));
       if (stop.aborted) throw stop.reason;
       const left = Number.isFinite(deadlineMs) ? deadlineMs - Date.now() : Infinity;
       if (left <= 0) isOneTry = true;
       const record = { name, token: 0, lease: null, controller: new AbortController(), lost: null, isReleased: false };
+      record.since = 0;
       record.lease = await acquireNamed({
         db: this.#db,
         path: this.#path,
@@ -222,6 +229,8 @@ class Locks {
         onLost: (error) => this.#lose(record, error),
       });
       record.token = record.lease.token;
+      record.since = Date.now();
+      this.#timed('wait', record.since - askedMs, 'granted');
       if (this.#isClosed) {
         await this.#release(record);
         throw closed();
@@ -229,10 +238,22 @@ class Locks {
       this.#held.set(name, record);
       return record;
     } catch (error) {
-      if (error?.code !== 'ALX_ERR_LOCKED' || !isOneTry) throw error;
+      const isHeld = error?.code === 'ALX_ERR_LOCKED';
+      let result = 'error';
+      if (isHeld) result = ifAvailable ? 'unavailable' : 'timeout';
+      this.#timed('wait', Date.now() - askedMs, result);
+      if (!isHeld) throw error;
       if (ifAvailable) return null;
+      // The time its caller asked for, whichever medium gave the wait up: an engine's own lease and a port said
+      // what was LEFT of it when they were asked — "still held after 39 ms" of a timeout of 40.
       throw errors.still(timeout);
     }
+  }
+
+  // How long a request waited, or a lock was held, by how it ended — recorded where the database has telemetry.
+  #timed(phase, elapsed, result) {
+    const otel = this.#otel();
+    if (otel?.enabled) otel.recordLock(phase, elapsed, result);
   }
 
   // `fn` under the lock, in the name's async context; the lock let go of once it settled, and its loss said over
@@ -264,6 +285,7 @@ class Locks {
     if (this.#held.get(record.name) === record) this.#held.delete(record.name);
     if (record.isReleased) return;
     record.isReleased = true;
+    if (record.since > 0) this.#timed('held', Date.now() - record.since, record.lost === null ? 'released' : 'lost');
     try {
       await record.lease.release();
     } catch (error) {
@@ -292,8 +314,9 @@ class Locks {
 /** The plugin: `db.locks`, the named locks of a database over its medium. */
 const locks = Object.freeze({
   name: 'locks',
-  setup: ({ db, path, settings, logger }) => ({
-    locks: new Locks({ db, path, lease: leaseOf(settings.lock), logger }),
+  setup: ({ db, path, settings, logger, storage }) => ({
+    // The writer is the database's, read through its seam when a lock is timed: it is not there yet at the setup.
+    locks: new Locks({ db, path, lease: leaseOf(settings.lock), logger, otel: () => storage[SOURCE]?.otel ?? null }),
   }),
 });
 

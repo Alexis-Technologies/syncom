@@ -308,6 +308,8 @@ class Database extends Emitter {
   #engineStats = { writes: 0, failures: 0, ms: 0 };
   // A follower's: the records heard through the change stream, the re-reads that failed, the catch-ups run.
   #followStats = { heard: 0, failed: 0, caughtUp: 0, lost: 0, recovered: 0 };
+  // Several writers: the conflicts their writes met — made again, and given up.
+  #conflictStats = { retried: 0, exhausted: 0 };
   // A change stream lost and not made good yet: since when (null: none), how often it ended (`count`), the tries
   // to subscribe again, the timer of the next, and whether a reading of every record is queued or running.
   #lost = { since: null, count: 0, tries: 0, timer: null, isReading: false };
@@ -472,6 +474,7 @@ class Database extends Emitter {
     if (held === null || held.stats().closed || held.stats().lock?.lost === true) return;
     if (this.#settings.closeDuplicates) {
       await held.close().catch((cause) => this.#logger.warn({ event: 'open.duplicate.close.failed', err: cause }));
+      this.#logger.info({ event: 'open.duplicate.closed', path: this.#path });
       return;
     }
     if (this.#lockOptions.mode !== 'fail') return;
@@ -540,7 +543,9 @@ class Database extends Emitter {
     if (text !== null) {
       try {
         stored = JSON.parse(text)?.name ?? null;
-      } catch {
+      } catch (cause) {
+        // Read as no name: written again by the writer — said, since a name that is another's then goes unnoticed.
+        this.#logger.warn({ event: 'name.unreadable', path: this.#path, err: cause });
         stored = null;
       }
     }
@@ -642,13 +647,30 @@ class Database extends Emitter {
     }
   }
 
+  // The marker of the keys reserved, read: `[entity, key]` pairs — a text that is none fails the open with a code
+  // (it was a bare SyntaxError, naming nothing).
+  #markedKeys(raw) {
+    let pairs = null;
+    try {
+      pairs = JSON.parse(raw);
+    } catch (cause) {
+      pairs = cause;
+    }
+    if (Array.isArray(pairs)) return pairs;
+    throw new SyncomError(`Database at ${this.#path}: the marker of its reserved keys does not read`, {
+      code: 'ALX_ERR_CORRUPT',
+      key: `${UNIQUES}/${RESERVED_FILE}`,
+      cause: pairs instanceof Error ? pairs : undefined,
+    });
+  }
+
   // What the marker lacks of the keys this instance checks (`added`), what it names beyond them (`dropped`, none
   // where `canDrop` is false) and the keys it is to name; null where it is in step.
   async #reservationMoves(canDrop) {
     const marked = new Map();
     const raw = await kvNamespace(this.#db.kv, UNIQUES).get(RESERVED_FILE);
     if (raw !== null) {
-      for (const pair of JSON.parse(raw)) marked.set(`${pair[0]}\0${pair[1]}`, pair);
+      for (const pair of this.#markedKeys(raw)) marked.set(`${pair[0]}\0${pair[1]}`, pair);
     }
     const wanted = new Map();
     for (const type of this.#reservations.keys()) {
@@ -683,6 +705,7 @@ class Database extends Emitter {
   // One key's reservations made from the catalog, a page a write set.
   async #backfill(type, name, fields) {
     let put = [];
+    let duplicates = 0;
     const holdings = this.#catalog.holdings(type, name);
     for (const value of holdings.keys()) {
       const holders = holdings.get(value);
@@ -693,6 +716,11 @@ class Database extends Emitter {
       put.push([type, name, value, least]);
       for (const other of holders) {
         if (other === least) continue;
+        // Said three ways: no listener can be on the database yet at its open, where most backfills run — the
+        // log record (never the value) and the count are what an operator has of a duplicate found then.
+        duplicates++;
+        this.#logger.warn({ event: 'uniques.duplicate', entity: type, key: name, sid: other, other: least });
+        if (this.#otel.enabled) this.#otel.recordConflict('unique');
         notify(this, this.#logger, 'conflict', {
           kind: 'unique',
           entity: type,
@@ -708,6 +736,7 @@ class Database extends Emitter {
       }
     }
     if (put.length > 0) await this.#db.write({ uniques: { put } });
+    this.#logger.info({ event: 'uniques.backfill', entity: type, key: name, values: holdings.size, duplicates });
   }
 
   #defineSchema(options, search) {
@@ -825,6 +854,11 @@ class Database extends Emitter {
         // A lease that tells of its renewals (an engine's own; one served over a port does not): the `lease` events.
         this.#unleash = this.#lock.subscribe?.((event) => this.#leaseState(event)) ?? null;
         this.#lockWaitMs = now() - startedMs;
+        // A stale lock taken over: whose it was — the one thing an operator asks after a crash.
+        const replaced = this.#lock.replaced ?? null;
+        if (replaced !== null) {
+          this.#logger.info({ event: 'storage.lock.takeover', path: this.#path, holder: replaced });
+        }
         this.#register();
       }
       // Asked again under the lock (an instance may have marked the database or taken a slot since), and the mark
@@ -928,6 +962,7 @@ class Database extends Emitter {
       // reads the other's, so of two that open at once at least one sees the other.
       await this.#refuseBesideOne();
       await this.#markMany();
+      const slotAskedMs = now();
       const held = await acquireSlot({
         db: this.#slotHandle,
         path: this.#path,
@@ -943,6 +978,18 @@ class Database extends Emitter {
       this.#slot = held.slot;
       this.#lock = held.lock;
       this.#lockKind = 'slot';
+      // Which slot, how long the wait for it, the token of its grant: the slot is in every record of this instance's
+      // log from here on, and the wait is the open's lock wait.
+      this.#lockWaitMs = now() - slotAskedMs;
+      this.#logFields.slot = held.slot;
+      const waitMs = Math.round(this.#lockWaitMs);
+      this.#logger.info({
+        event: 'storage.slot.held',
+        path: this.#path,
+        slot: held.slot,
+        waitMs,
+        token: held.lock.token,
+      });
       await this.#refuseBesideOne();
       // The handle carries the slot's holder: the medium refuses its writes once the slot is another's.
       const opened = await engine.open(this.#path, { ...options, slot: held.slot, holder: held.lock.holder ?? null });
@@ -1123,6 +1170,9 @@ class Database extends Emitter {
       this,
       this.#isMany ? (onLost, signal) => this.#askMaintenance(onLost, signal) : null,
       this.#logger,
+      (isLeader) => {
+        if (this.#otel.enabled) this.#otel.recordMaintenance(isLeader);
+      },
     );
     // A follower's collections are up: what the change stream brought while
     // the open ran is read now, in order, and what comes next as it comes.
@@ -1219,6 +1269,8 @@ class Database extends Emitter {
       // The records named read again from the engine: the cache dropped, the catalog's row and a live Document
       // made again (a conflict's, before the write is tried again).
       reread: (sids, uniques) => this.#rereadConflict(sids, uniques),
+      // A write met a conflict, or landed after one: counted (`stats().conflicts`) and recorded.
+      conflicted: (result, kind, attempts, reason) => this.#conflicted(result, kind, attempts, reason),
       deferred: (sid, entry, position) => this.#window.write(sid, entry, position),
       // The record as the write paths see it: its newest in-flight entry,
       // else the cache or the file; an op issued, its landing settled.
@@ -1522,6 +1574,8 @@ class Database extends Emitter {
   // left, then lost) — the `lease` event, contained like every event.
   #leaseState({ state, error }) {
     if (this.#isClosed || this.#isLeaseLost) return;
+    // Past its fence and its lock taken again: the writes that waited go on. A log record, no state of the event.
+    if (state === 'fenced') return void this.#logger.info({ event: 'storage.lease.fenced', path: this.#path });
     if (state === 'late') this.#logger.warn({ event: 'storage.lease.late', path: this.#path, err: error });
     notify(this, this.#logger, 'lease', { state, path: this.#path, name: this.#name });
   }
@@ -1571,6 +1625,7 @@ class Database extends Emitter {
       }
       for (let i = 0; i < sids.length; i++) waiting.delete(sids[i]);
       await this.#rereadHeard(sids);
+      if (this.#otel.enabled) this.#otel.recordFollow(sids.length);
     }
     this.#isRereading = false;
   }
@@ -2522,7 +2577,11 @@ class Database extends Emitter {
         : null,
       readOnly: this.#isReadOnly,
       // A follower's count of what it heard; null on a writer.
-      follow: this.#isReadOnly ? { ...this.#followStats } : null,
+      // What it heard of the others — a follower's, and an instance of several writers' (`waiting`: the records
+      // heard and not read again yet: how far behind the others it is); null on one writer.
+      follow: this.#isReadOnly || this.#isMany ? { ...this.#followStats, waiting: this.#heardSids.size } : null,
+      // Several writers: the conflicts this instance's writes met — made again, and given up; null otherwise.
+      conflicts: this.#isMany ? { ...this.#conflictStats } : null,
       // Where what writes for the whole database runs: whether here, how often the lock changed hands, what follows it.
       maintenance: this.#maintenance === null ? null : this.#maintenance.stats(),
       // The engine and what its write sets cost so far.
@@ -2851,6 +2910,14 @@ class Database extends Emitter {
     return this.#isMany ? this.#persistAgain(touched, fromSeq, toSeq) : this.#persistOnce(touched, fromSeq, toSeq);
   }
 
+  // A write of several writers met a conflict (`retried`), was given up (`exhausted`, with why) or landed after
+  // one (`landed`): counted for `stats()`, recorded where telemetry is on — `kind` a local `write`, a `transact`, a
+  // peer's `page`.
+  #conflicted(result, kind, attempts, reason) {
+    if (result !== 'landed') this.#conflictStats[result]++;
+    if (this.#otel.enabled) this.#otel.recordWriteConflict(result, kind, attempts, reason);
+  }
+
   async #persistAgain(touched, fromSeq, toSeq) {
     // Several writers: a record another instance moved since the batch read it is read again, the batch's ops of it
     // applied again over what it is now — an op joins whatever it meets — and the batch landed again.
@@ -2858,10 +2925,16 @@ class Database extends Emitter {
     const startedMs = Date.now();
     for (let tries = 1; ; tries++) {
       try {
-        return await this.#persistOnce(touched, fromSeq, toSeq);
+        const landed = await this.#persistOnce(touched, fromSeq, toSeq);
+        if (tries > 1) this.#conflicted('landed', 'page', tries, null);
+        return landed;
       } catch (error) {
-        const isOver = tries >= this.#retries || Date.now() - startedMs >= retryFor;
-        if (error?.code !== 'ALX_ERR_WRITE_CONFLICT' || isOver) throw error;
+        if (error?.code !== 'ALX_ERR_WRITE_CONFLICT') throw error;
+        let reason = null;
+        if (tries >= this.#retries) reason = 'retries';
+        else if (Date.now() - startedMs >= retryFor) reason = 'time';
+        this.#conflicted(reason === null ? 'retried' : 'exhausted', 'page', tries, reason);
+        if (reason !== null) throw error;
         await this.#refold(touched, error.sids ?? [], fromSeq, toSeq);
         // The pause a local write takes between its tries: eight rounds at once met the same writer eight times.
         await conflictPause(tries, backoff);

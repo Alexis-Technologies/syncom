@@ -85,6 +85,10 @@ const DISABLED = Object.freeze({
   recordFailover: noop,
   recordConnector: noop,
   recordTool: noop,
+  recordWriteConflict: noop,
+  recordLock: noop,
+  recordMaintenance: noop,
+  recordFollow: noop,
   gauges: noop,
 });
 
@@ -134,6 +138,10 @@ const METHODS = Object.freeze([
   'recordFailover',
   'recordConnector',
   'recordTool',
+  'recordWriteConflict',
+  'recordLock',
+  'recordMaintenance',
+  'recordFollow',
   'gauges',
 ]);
 

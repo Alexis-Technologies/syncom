@@ -1357,6 +1357,22 @@ export interface SyncomTelemetryWriter {
   recordFlush?(elapsed: number, records?: number): void;
   recordHook?(name: string, elapsed: number): void;
   recordLockWait?(elapsed: number): void;
+  /**
+   * A write of several writers and a conflict: `retried` (made again), `exhausted` (given up — `reason`: `retries`,
+   * `time`, `refused`) or `landed` after one; `path` a local `write`, a `transact`, a peer's `page`.
+   */
+  recordWriteConflict?(
+    result: 'retried' | 'exhausted' | 'landed',
+    path: 'write' | 'transact' | 'page',
+    attempts: number,
+    reason?: 'retries' | 'time' | 'refused' | null,
+  ): void;
+  /** A named lock: how long its request waited (`wait`: `granted`, `unavailable`, `timeout`, `error`) or it was held (`held`: `released`, `lost`). */
+  recordLock?(phase: 'wait' | 'held', elapsed: number, result: string): void;
+  /** The maintenance lock changed hands at this instance: whether it leads after. */
+  recordMaintenance?(isLeader: boolean): void;
+  /** Records another instance wrote, read again here. */
+  recordFollow?(count: number): void;
   recordRefusal?(code: number | string): void;
   /** Presence a host or a receiver refused: `reason` (`hello`, `rate`, `malformed`, `scope`, `forged`, `unsigned`, `invalid`), how many entries. */
   recordPresenceRefused?(reason: string, count: number): void;
@@ -1851,6 +1867,11 @@ export interface WriteContext {
   v: number | null;
   /** The actor the op will carry; `null` when none. */
   actor: string | null;
+  /**
+   * Which try of the write this is: 1, and past it where several writers made the write again after a conflict
+   * (`writers: 'many'`) — `beforeWrite` and the validator run at every try, `afterWrite` once, for the try that landed.
+   */
+  attempt: number;
 }
 
 export interface ReadContext {
@@ -2095,7 +2116,13 @@ export interface StorageStats {
    * catch-ups run (every record read again), how often the stream ended (`lost`) and how many losses were made good
    * (`recovered`); `null` on a writer.
    */
-  follow: { heard: number; failed: number; caughtUp: number; lost: number; recovered: number } | null;
+  /**
+   * What it heard of the others through the engine's change stream — a follower's, and an instance of several
+   * writers': `waiting` the records heard and not read again yet (how far behind the others it is). Null on one writer.
+   */
+  follow: { heard: number; failed: number; caughtUp: number; lost: number; recovered: number; waiting: number } | null;
+  /** Several writers: the conflicts this instance's writes met — made again, and given up. Null otherwise. */
+  conflicts: { retried: number; exhausted: number } | null;
   /**
    * Where what writes for the whole database runs (`db.maintenance`): whether this instance leads, how often the
    * lock changed hands here (granted or lost; 0 with one writer), how many live things follow it. `null` before the

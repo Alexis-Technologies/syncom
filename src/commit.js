@@ -798,8 +798,23 @@ const prepare = async (core, type, sid, payload, options) => {
   // An actor function is awaited; a given actor, or none, is read at once.
   let who = core.actorOf(actor);
   if (who !== null && typeof who === 'object') who = await who;
+  // `attempt`: which try of the write this is — 1, and past it where several writers made it again after a conflict
+  // (a `beforeWrite` hook and a validator run at every try; an `afterWrite` once, for the try that landed).
+  const attempt = options.attempt ?? core.attempt ?? 1;
   const context = isHooked
-    ? { type, sid, ...payload, current: visible, encrypted: sealed, source, via, from, v: core.version, actor: who }
+    ? {
+        type,
+        sid,
+        ...payload,
+        current: visible,
+        encrypted: sealed,
+        source,
+        via,
+        from,
+        v: core.version,
+        actor: who,
+        attempt,
+      }
     : null;
   if (beforeWrite !== null) payload = await replaced(core, type, payload, context);
   if (sealed) return { op: await commitSealed(core, type, sid, payload, current, context, source), sealed: true };
@@ -1094,6 +1109,8 @@ const settleConflict = async (core, tries, kind, sid, attempt, error) => {
     const info = { kind, sid, sids: error.sids ?? [], uniques: error.uniques ?? [], attempt, elapsed };
     if ((await core.hook('onConflict', info)) === false) reason = 'refused';
   }
+  // Said either way: a conflict that is made again, and one that is given up (why, and after how many tries).
+  core.conflicted(reason === null ? 'retried' : 'exhausted', kind, attempt, reason);
   if (reason !== null) throw exhausted(sid, attempt, error, reason, elapsed);
   await core.reread(error.sids ?? [], error.uniques ?? []);
   await conflictPause(attempt, core.backoff);
@@ -1102,7 +1119,7 @@ const settleConflict = async (core, tries, kind, sid, attempt, error) => {
 const commitLocal = async (core, type, sid, payload, options) => {
   const tries = core.many ? triesOf(core, options) : null;
   for (let attempt = 1; ; attempt++) {
-    const made = await prepare(core, type, sid, payload, options);
+    const made = await prepare(core, type, sid, payload, attempt === 1 ? options : { ...options, attempt });
     const { op } = made;
     if (op === null || op === undefined || op === MISMATCH || made.sealed === true) return outcome(op);
     const issued = await issue(core, op, made.entry);
@@ -1114,6 +1131,7 @@ const commitLocal = async (core, type, sid, payload, options) => {
         await settleConflict(core, tries, 'write', sid, attempt, error);
         continue;
       }
+      if (attempt > 1) core.conflicted('landed', 'write', attempt, null);
     }
     return outcome(op, landLocal(core, made, issued));
   }
@@ -1194,6 +1212,8 @@ const tracedPrepare = async (core, type, sid, payload, options) => {
   const startedMs = now();
   try {
     const attributes = { 'syncom.op.type': type, 'syncom.record.sid': sid };
+    // A transaction made again after a conflict says which try a span is of.
+    if (core.attempt > 1) attributes['syncom.attempts'] = core.attempt;
     const made = await traced(
       otel,
       'syncom.commit',
@@ -1204,22 +1224,30 @@ const tracedPrepare = async (core, type, sid, payload, options) => {
         'syncom.scope': op && op !== MISMATCH ? (op.scope ?? GLOBAL_SCOPE) : undefined,
       }),
     );
-    otel.recordCommit(type, commitResult(made.op), now() - startedMs, 'queue');
+    core.counted.push([type, commitResult(made.op), now() - startedMs]);
     return made;
   } catch (error) {
-    otel.recordCommit(type, 'error', now() - startedMs, 'queue');
+    core.counted.push([type, 'error', now() - startedMs]);
     throw error;
   }
+};
+
+// The commits a transaction's ops are counted as, once the transaction is settled: a try that is made again after
+// a conflict counts nothing — its ops never landed, and two inserts met by two conflicts once read as six commits.
+const countCommits = (otel, counted) => {
+  for (let i = 0; i < counted.length; i++) otel.recordCommit(counted[i][0], counted[i][1], counted[i][2], 'queue');
 };
 
 // Several writers: a transaction whose group failed for a conflict is run again, its function with it (`fn` may run
 // more than once there, as an optimistic transaction does), `core.retries` times.
 const transact = async (core, fn, options = {}) => {
-  if (!core.many) return transactOnce(core, fn, options);
+  if (!core.many) return transactOnce(core, fn, options, 1);
   const tries = triesOf(core, options);
   for (let attempt = 1; ; attempt++) {
     try {
-      return await transactOnce(core, fn, options);
+      const out = await transactOnce(core, fn, options, attempt);
+      if (attempt > 1) core.conflicted('landed', 'transact', attempt, null);
+      return out;
     } catch (error) {
       if (!isConflict(error) || error.attempts !== undefined) throw error;
       await settleConflict(core, tries, 'transact', error.sids?.[0] ?? null, attempt, error);
@@ -1227,7 +1255,21 @@ const transact = async (core, fn, options = {}) => {
   }
 };
 
-const transactOnce = async (core, fn, { actor, source = null, message } = {}) => {
+// One try of a transaction, its ops' commits counted once it is settled — and not at all where it is made again.
+const transactOnce = async (core, fn, options, attempt) => {
+  const counted = [];
+  try {
+    const out = await transactBody(core, fn, options, attempt, counted);
+    if (counted.length > 0) countCommits(core.otel, counted);
+    return out;
+  } catch (error) {
+    const isAgain = core.many && isConflict(error) && error.attempts === undefined;
+    if (counted.length > 0 && !isAgain) countCommits(core.otel, counted);
+    throw error;
+  }
+};
+
+const transactBody = async (core, fn, { actor, source = null, message } = {}, attempt, counted) => {
   const opMessage = messageArg(message);
   const items = [];
   const touched = new Map();
@@ -1301,6 +1343,8 @@ const transactOnce = async (core, fn, { actor, source = null, message } = {}) =>
   };
   const tx = {
     ...core,
+    attempt,
+    counted,
     current: currentOf,
     // A stream's seq counts the ops made here and not yet appended.
     seqOf: (key) => Math.max(core.seqOf(key), reserved.get(key) ?? 0),

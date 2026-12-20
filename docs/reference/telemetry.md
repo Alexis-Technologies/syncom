@@ -40,7 +40,12 @@ wrpc's spans around the actual calls.
 † off the span when `includeIdentity` is false (so is `syncom.scope`).
 
 Every span and every metric point also carries `syncom.db`, the database's [name](./api#createdatabase-options)
-(its path where it was given none), so the instances of one process tell apart on one tracer and one meter.
+(its path where it was given none), so the instances of one process tell apart on one tracer and one meter. It is
+an identity key like the ones marked †: off every span and every metric under `includeIdentity: false`, where a hub
+that opens a database a tenant would otherwise mint a series a tenant.
+
+A `syncom.commit` span of a transaction made again after a conflict (several writers) carries `syncom.attempts`,
+the try it is of; `syncom.commits` counts a transaction's ops once, for the try that landed.
 
 A span is marked failed (status `ERROR`, the exception recorded, `error.type`
 set) when the work it brackets throws: a write refused by the field-kind
@@ -81,6 +86,12 @@ appears on one.
 | `syncom.defer.flush.duration` | Histogram | `ms` | — (landing the deferred window: the records' files and one chain block; the next window is at least as long) |
 | `syncom.hook.duration` | Histogram | `ms` | `syncom.hook` (`beforeWrite` / `afterWrite` / `beforeApply` / `afterApply` — the hooks that run in the mutation queue; read and sync hooks are not timed) |
 | `syncom.lock.wait` | Histogram | `ms` | — (what `createDatabase()` spent taking the directory lock) |
+| `syncom.locks.wait` | Histogram | `ms` | `syncom.result` (`granted` / `unavailable` — `ifAvailable` found the name held / `timeout` / `error`): how long a `db.locks.request()` waited, never by the lock's name |
+| `syncom.locks.held` | Histogram | `ms` | `syncom.result` (`released` / `lost`): how long a named lock was held |
+| `syncom.write.conflicts` | Counter | `{conflict}` | `syncom.result` (`retried` — made again / `exhausted` — given up), `syncom.path` (`write` / `transact` / `page`: a peer's page landed again), `syncom.reason` on `exhausted` (`retries` / `time` / `refused` by `writers.onConflict`) — several writers |
+| `syncom.write.attempts` | Histogram | `{try}` | `syncom.path`: the tries of a write that met a conflict, once it landed or was given up — several writers |
+| `syncom.maintenance.changes` | Counter | `{change}` | `syncom.leader` (whether this instance leads after): the `@maintenance` lock changed hands here — several writers |
+| `syncom.follow.records` | Counter | `{record}` | — (the records another instance wrote, read again here: a follower's, and an instance of several writers') |
 | `syncom.engine.write` | Histogram | `ms` | `syncom.engine` (the engine's name), `syncom.ok` — a write set of the engine, from the call to its return |
 | `syncom.hello.refused` | Counter | `{call}` | `syncom.code` (`400` / `403` / `404` / `409` / `413` / `428` / `503`), `syncom.reason` (the wire's words, as the code emits them: `HELLO_FIRST`, `BAD_HELLO`, `PROTOCOL`, `SELF`, `UNSIGNED`, `UNAUTHORIZED`, `SCOPES`, `UNPROVEN`, `BAD_PROOF`, `READ_ONLY`, `NOT_SERVED`, `QUERY_DISABLED`, `BAD_QUERY`, `REGEX`, `BAD_DIGEST`, `BLOB_NOT_FOUND`, `NO_LINKS`, `BAD_EXPIRES`, `NEEDS_STREAM`, `NOT_NAMED`, `BAD_BLOB`, `BLOB_MISMATCH`, `BYTES_PER_BLOB`, `BLOB_TOO_LARGE`, `SHARED_LOG` — the reasons of [the wire reference](./wire#the-procedures); never an error code's `ALX_ERR_` name) — calls a hosted unit refused before the handler, by code and by why |
 | `syncom.presence.refused` | Counter | `{entry}` | `syncom.reason` — on a host (`hello` / `rate` / `malformed` / `scope` / `forged` / `unsigned`: an update refused whole, never relayed) and on a receiver (`forged` / `unsigned` / `invalid` — malformed, past the bounds, not the sender's own, the room full: entries refused) |
@@ -236,6 +247,13 @@ alert to key on:
 | warn | `engines.serve.close.failed` | `serveEngine(engine, port, { logger })`: a port that closed and a database, lock, lease or subscription it held could not be let go of (`err`); every other one was |
 | warn | `locks.release.failed` | a named lock of `db.locks` (`@alexify/syncom/locks`) could not be let go of once its `fn` settled, or at `close()` (`lock`: its name, `err`): the medium failed; the lock is stale once its holder's beats stop, or lapses with its lease (MongoDB), and another instance takes it then |
 | warn | `locks.sweep.failed` | the sweep of the `locks` kv namespace — the counts of the names nobody asked for in a week, taken out at an instance's first release and every 256th — failed (`err`): the medium's failure; no lock and no release is affected, and the next sweep that is due tries again |
+| info | `storage.slot.held` | several writers: this instance holds a slot (`path`, `slot`, `waitMs` — how long it asked, `token` of the grant); `slot` is on every log record of the instance from here on |
+| info | `storage.lock.takeover` | the lock key of a database was taken over from a holder that is gone (`path`, `holder`: `{ pid, host, since, ttl }` of the stale lock) |
+| info | `storage.lease.fenced` | the lock key's holder could not beat within two thirds of its lease (a blocked event loop, a sleep, a clock that jumped), took its lock again and writes on (`path`) |
+| info | `uniques.backfill` | a unique key came to be reserved by the storage and its values were laid (`entity`, `key`, `values`, `duplicates`) |
+| warn | `uniques.duplicate` | the backfill of a unique key found a value two records hold: the smallest sid keeps the reservation (`entity`, `key`, `sid` — the record without it, `other` — its holder; never the value). Also a `conflict` event, which nobody can hear yet at an open, and `syncom.conflicts` (`unique`) |
+| info | `open.duplicate.closed` | `closeDuplicates`: the writer of this process open at the same path was closed for this one (`path`) |
+| warn | `name.unreadable` | `name.json` of a database does not parse (`path`, `err`): read as no name, written again by the writer |
 | warn | `uniques.sync.failed` | the reservations of a collection `removeCollection()` let go of could not be dropped from the engine (`entity`, `err`): the medium failed; the next open drops them against the marker (`uniques/keys.json`) |
 | warn | `maintenance.ask.failed` | several writers: the named lock `@maintenance` could not be asked for (`err`): the medium failed; asked again a second later |
 | warn | `maintenance.live.failed`, `maintenance.stop.failed` | several writers: a live thing of the maintenance (`db.maintenance.live(make)`: a pipeline, a cleanup's timer, the application's own) threw as it was made again at a change of the lock, or the stop it had answered threw (`err`); the others are made and stopped as ever |

@@ -343,7 +343,9 @@ const ENTRIES = [
   // measured, 108 B of it). 103.4, raised by measure.
   // 103.45 with plain dispatchers on one writer's path; the catalog row's _id cell; a resting SQLite poll; a MongoDB
   // transaction's bound (103.430 KB measured, 67 B of it). 103.45, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 103.45 },
+  // 104.35 with what the instances do is told: conflicts, locks, the maintenance, the follow (104.313 KB measured,
+  // 905 B of it). 104.35, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 104.35 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -471,7 +473,9 @@ const ENTRIES = [
     // (17.129 KB measured, 193 B of it). 17.15, raised by measure.
     // 17.2 with a fresh row: an insert reads its absent record once; IndexedDB's ids from a block (17.163 KB
     // measured, 35 B of it). 17.2, raised by measure.
-    budget: 17.2,
+    // 17.3 with what the instances do is told: conflicts, locks, the maintenance, the follow (17.282 KB measured,
+    // 122 B of it). 17.3, raised by measure.
+    budget: 17.3,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1070,7 +1074,9 @@ const ENTRIES = [
   // measured, 144 B of it). 249.05, raised by measure.
   // 249.1 with plain dispatchers on one writer's path; the catalog row's _id cell; a resting SQLite poll; a MongoDB
   // transaction's bound (249.093 KB measured, 73 B of it). 249.1, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 249.1 },
+  // 250.55 with what the instances do is told: conflicts, locks, the maintenance, the follow (250.550 KB measured,
+  // 1492 B of it). 250.55, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 250.55 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1261,7 +1267,9 @@ const ENTRIES = [
     // (17.443 KB measured, 482 B of it). 17.45, raised by measure.
     // 17.5 with a wait that may last for good asks further and further apart; a slot's scan tries the free ones
     // (17.460 KB measured, 23 B of it). 17.5, raised by measure.
-    budget: 17.5,
+    // 17.6 with what the instances do is told: conflicts, locks, the maintenance, the follow (17.598 KB measured,
+    // 141 B of it). 17.6, raised by measure.
+    budget: 17.6,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1509,7 +1517,9 @@ const ENTRIES = [
   // 51.6 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
   // refresh, the pipeline's reader (51.597 KB measured, 224 B of it). 51.6, raised by measure.
   // 51.65 with a lock names the space its pid is a pid of (51.604 KB measured, 8 B of it). 51.65, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.65 },
+  // 51.7 with what the instances do is told: conflicts, locks, the maintenance, the follow (51.650 KB measured, 36 B
+  // of it: 52 890 bytes against the 52 889.6 of 51.65). 51.7, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.7 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1567,7 +1577,9 @@ const ENTRIES = [
     // 5.55 with a database's name (src/options.js `name`, src/database.js `#loadName`, src/logger.js `withFields`, the
     // telemetry's `syncom.db`) and the writers of a process held by medium and path (src/registry.js,
     // `closeDuplicates`) (2026-12-18) (5.529 KB measured, 160 B of it). 5.55, raised by measure.
-    budget: 5.55,
+    // 5.95 with what the instances do is told: conflicts, locks, the maintenance, the follow (5.908 KB measured, 389
+    // B of it). 5.95, raised by measure.
+    budget: 5.95,
   },
   // Queries: the predicate, the planner and the cursor, measured ALONE with
   // the catalog's value keys it shares with the core.
@@ -1687,7 +1699,9 @@ const ENTRIES = [
     // refusal names the plugin (46.428 KB measured, 77 B of it). 46.45, raised by measure.
     // 46.5 with _id is no field on any path: isField in the op model, every kind's key refused locally (46.482 KB
     // measured, 56 B of it). 46.5, raised by measure.
-    budget: 46.5,
+    // 46.75 with what the instances do is told: conflicts, locks, the maintenance, the follow (46.750 KB measured,
+    // 274 B of it). 46.75, raised by measure.
+    budget: 46.75,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1732,7 +1746,9 @@ const ENTRIES = [
   // KB measured, 85 B of it). 8.2, raised by measure.
   // 8.25 with a served engine's lease door; a shared channel's unsent call; shared.locks by the facade's lease
   // (8.236 KB measured, 76 B of it). 8.25, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.25 },
+  // 8.8 with what the instances do is told: conflicts, locks, the maintenance, the follow (8.776 KB measured, 553 B
+  // of it). 8.8, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 8.8 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.
@@ -1814,7 +1830,9 @@ const ENTRIES = [
   // contained (13.868 KB measured, 273 B of it). 13.9, raised by measure.
   // 14.35 with a named lock's waiters stand in a line of tickets: first come first served among the instances
   // (14.332 KB measured, 450 B of it). 14.35, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.35 },
+  // 14.5 with what the instances do is told: conflicts, locks, the maintenance, the follow (14.468 KB measured, 123
+  // B of it). 14.5, raised by measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.5 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.
@@ -1960,7 +1978,9 @@ const ENTRIES = [
     // it). 12.15, raised by measure.
     // 12.2 with the collection hook's symbol (src/symbols.js `COLLECTION_METHODS`) it bundles (2026-12-19) (12.170 KB
     // measured, 24 B of it). 12.2, raised by measure.
-    budget: 12.2,
+    // 12.25 with what the instances do is told: conflicts, locks, the maintenance, the follow (12.224 KB measured,
+    // 39 B of it). 12.25, raised by measure.
+    budget: 12.25,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).

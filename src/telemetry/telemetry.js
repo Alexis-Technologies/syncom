@@ -180,7 +180,10 @@ const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
   const shouldIncludeIdentity = telemetry.includeIdentity !== false;
   // Which database a record is of, where several share a meter: `syncom.db` on every metric and span, the
   // attributes a call site keeps frozen merged once.
-  const dbAttributes = typeof dbName === 'string' ? Object.freeze({ 'syncom.db': dbName }) : null;
+  // The name identifies: it is the path where none was given, and a tenant's where a hub opens a database a tenant
+  // — a series a tenant on every metric. Left off under `includeIdentity: false`, with the other identity keys.
+  const isNaming = typeof dbName === 'string' && shouldIncludeIdentity;
+  const dbAttributes = isNaming ? Object.freeze({ 'syncom.db': dbName }) : null;
   const merged = new WeakMap();
   const withDb = (attributes) => {
     if (dbAttributes === null) return attributes;
@@ -237,6 +240,12 @@ const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
   let tabsFailovers = null;
   let connectorRows = null;
   let toolCalls = null;
+  let writeConflicts = null;
+  let writeAttempts = null;
+  let locksWait = null;
+  let locksHeld = null;
+  let maintenanceChanges = null;
+  let followRecords = null;
   let gauges = null;
 
   if (hasMethod(meter, 'createCounter') && hasMethod(meter, 'createHistogram')) {
@@ -425,6 +434,30 @@ const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
       toolCalls = meter.createCounter('syncom.mcp.calls', {
         unit: '{call}',
         description: "An agent's tool calls by procedure (the verb) and result: ok, refused (an argument's no), error",
+      });
+      writeConflicts = meter.createCounter('syncom.write.conflicts', {
+        unit: '{conflict}',
+        description: 'Conflicts a write of several writers met, by result (retried, exhausted) and path',
+      });
+      writeAttempts = meter.createHistogram('syncom.write.attempts', {
+        unit: '{try}',
+        description: 'Tries a write of several writers took where it met a conflict: landed, or given up',
+      });
+      locksWait = meter.createHistogram('syncom.locks.wait', {
+        unit: 'ms',
+        description: 'Time a request of a named lock waited, by result (granted, unavailable, timeout, error)',
+      });
+      locksHeld = meter.createHistogram('syncom.locks.held', {
+        unit: 'ms',
+        description: 'Time a named lock was held, by result (released, lost)',
+      });
+      maintenanceChanges = meter.createCounter('syncom.maintenance.changes', {
+        unit: '{change}',
+        description: 'Changes of the maintenance lock at this instance, by whether it leads after',
+      });
+      followRecords = meter.createCounter('syncom.follow.records', {
+        unit: '{record}',
+        description: 'Records another instance wrote, read again here',
       });
       // Observable: read when the SDK collects, through the callbacks
       // `gauges(read)` registers. Optional — a meter without the factory
@@ -676,6 +709,30 @@ const createTelemetry = (telemetry, { name: dbName = null } = {}) => {
 
     recordTool(verb, result) {
       add(toolCalls, 1, { 'syncom.procedure': verb, 'syncom.result': result });
+    },
+
+    // A write of several writers and a conflict: `retried` (made again), `exhausted` (given up: `reason` why) or
+    // `landed` after one — the conflicts counted, the tries of a write that met one recorded once it is settled.
+    recordWriteConflict(result, path, attempts, reason) {
+      if (result !== 'landed') {
+        const labels = { 'syncom.result': result, 'syncom.path': path };
+        if (reason !== null && reason !== undefined) labels['syncom.reason'] = reason;
+        add(writeConflicts, 1, labels);
+      }
+      if (result !== 'retried') record(writeAttempts, attempts, { 'syncom.path': path });
+    },
+
+    // A named lock: how long its request waited (`wait`) and how long it was held (`held`) — never by its name.
+    recordLock(phase, elapsed, result) {
+      record(phase === 'held' ? locksHeld : locksWait, elapsed, { 'syncom.result': result });
+    },
+
+    recordMaintenance(isLeader) {
+      add(maintenanceChanges, 1, { 'syncom.leader': isLeader });
+    },
+
+    recordFollow(count) {
+      if (count > 0) add(followRecords, count);
     },
 
     /**

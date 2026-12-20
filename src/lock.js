@@ -93,8 +93,20 @@ const ROOT_KEYS = Object.freeze({ lock: LOCK_FILE, claimOf: (key, id) => `${key}
 const isLockKey = (key) =>
   key === LOCK_FILE || key.startsWith(TAKEOVER_PREFIX) || (key.startsWith(BEAT_PREFIX) && key.endsWith(BEAT_SUFFIX));
 
-const locked = (path, why = 'is locked by another instance') =>
-  new SyncomError(`Storage at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path });
+// Who holds a lock, as its body says it: what an operator reads off ALX_ERR_LOCKED and a takeover's record — the
+// process, its host, since when, for how long a lease. Null for a body that names no process.
+const holderOf = (lock) => {
+  if (lock === null || typeof lock !== 'object' || !Number.isInteger(lock.pid)) return null;
+  return {
+    pid: lock.pid,
+    host: typeof lock.host === 'string' ? lock.host : null,
+    since: typeof lock.since === 'number' ? lock.since : null,
+    ttl: typeof lock.ttl === 'number' ? lock.ttl : null,
+  };
+};
+
+const locked = (path, why = 'is locked by another instance', holder = null) =>
+  new SyncomError(`Storage at ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, holder: holder ?? undefined });
 
 const leaseLost = (path, reason, cause) =>
   new SyncomError(
@@ -322,9 +334,14 @@ const TAKEN = Symbol('taken');
 
 // One try at the lock of `keys`: its lease once this opener made it, TAKEN while a live holder has it, null where it
 // was free or stale and another opener was the one to take it.
-const tryKey = async ({ store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated }) => {
+const tryKey = async (asked) => {
+  const { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated } = asked;
   const seen = await readState(store, keys);
-  if (seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me)) return TAKEN;
+  if (seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me)) {
+    // Who has it: what a refusal says.
+    asked.holder = holderOf(seen.lock);
+    return TAKEN;
+  }
   const body = JSON.stringify({
     id,
     pid: me.pid,
@@ -336,7 +353,10 @@ const tryKey = async ({ store, keys, path, staleAfter, poll, onLost, errors, id,
     ttl: staleAfter,
   });
   if (!(await claimLock(store, keys, seen, body, staleAfter, me))) return null;
-  return new KvLease({ store, keys, lostOf: errors.lost, path, id, ttl: staleAfter, poll, onLost, me, isGated });
+  // A stale lock taken over: whose it was rides on the lease (`replaced`).
+  const replaced = seen.raw === null ? null : holderOf(seen.lock);
+  const held = { store, keys, lostOf: errors.lost, path, id, ttl: staleAfter, poll, onLost, me, isGated, replaced };
+  return new KvLease(held);
 };
 
 // The lease over the `keys` of `store` — the database's lock, or a named one: polled while another holds it under
@@ -357,12 +377,12 @@ const acquireKey = async (given) => {
     for (;;) {
       if (signal?.aborted) throw signal.reason;
       const places = line === null ? 0 : await line.ahead();
-      const mine = { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated };
+      const mine = { store, keys, path, staleAfter, poll, onLost, errors, id, me, isGated, holder: null };
       const found = places === 0 ? await tryKey(mine) : TAKEN;
       if (found !== TAKEN && found !== null) return found;
       // Held, or others wait before this one: no lock for an opener that will not wait. (One that found the lock
       // stale and lost it to another taker asks once more: the other's lock is live by then.)
-      if (mode === 'fail' && found === TAKEN) throw errors.held();
+      if (mode === 'fail' && found === TAKEN) throw errors.held(mine.holder);
       if (Date.now() >= deadlineMs) throw errors.still(timeout);
       if (line !== null) await line.stay();
       // Jittered, so openers waiting on one lock do not ask in step; the k-th in line every k polls, a long wait
@@ -464,6 +484,7 @@ class KvLease {
   #onLost;
   #me;
   #isGated;
+  #replaced;
   #fence;
   #listeners = new Set();
   #lastRenewed = Date.now();
@@ -475,8 +496,9 @@ class KvLease {
   #reclaiming = null;
   #timer = null;
 
-  constructor({ store, keys, lostOf, path, id, ttl, poll, onLost, me, isGated }) {
+  constructor({ store, keys, lostOf, path, id, ttl, poll, onLost, me, isGated, replaced = null }) {
     this.#isGated = isGated;
+    this.#replaced = replaced;
     this.#store = store;
     this.#keys = keys;
     this.#lostOf = lostOf;
@@ -493,6 +515,11 @@ class KvLease {
   /** The owner id the lock names. */
   get id() {
     return this.#id;
+  }
+
+  /** Whose stale lock this one was taken over from (`{ pid, host, since, ttl }`); null for a lock that was free. */
+  get replaced() {
+    return this.#replaced;
   }
 
   get expiresAt() {
@@ -674,6 +701,8 @@ class KvLease {
         const at = Date.now();
         await this.#store.put(beat(this.#id), JSON.stringify({ at }));
         if (!this.#isHolding) return false;
+        // Past its fence and its own again: said before the beat it laid.
+        this.#tell({ state: 'fenced' });
         this.#renewed(at);
         return true;
       } finally {
@@ -715,7 +744,7 @@ const acquireLock = async ({
   onLost = null,
 }) => {
   const errors = {
-    held: () => locked(path),
+    held: (holder) => locked(path, undefined, holder),
     still: (ms) => locked(path, `is still locked after ${ms} ms`),
     lost: leaseLost,
   };

@@ -261,6 +261,36 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **What the instances over one medium do is told.** Several writers, their leases and their named locks were
+  nearly silent; an operator could not tell a conflict storm from an idle fleet, who held a lock that refused an
+  open, or how far behind an instance was. New, all of it off the hot path of one writer:
+  - **conflicts** — `stats().conflicts` (`{ retried, exhausted }`), the counter `syncom.write.conflicts` (by
+    `syncom.result`, `syncom.path`: `write` / `transact` / `page`, and `syncom.reason` where a write was given up)
+    and the histogram `syncom.write.attempts`; a `syncom.commit` span of a transaction made again carries
+    `syncom.attempts`, and a transaction's ops are counted once, for the try that landed (two inserts met by two
+    conflicts read as six commits). A hook's context says which try it runs in: `ctx.attempt` (1; past it where
+    several writers made the write again — `beforeWrite` and the validator run at every try, `afterWrite` once);
+  - **locks** — `ALX_ERR_LOCKED` by the lock key names its `holder` (`{ pid, host, since, ttl }`); log events
+    `storage.lock.takeover` (whose stale lock an open took over), `storage.lease.fenced` (a holder that could not
+    beat in time took its lock again and writes on) and `storage.slot.held` (the slot of an instance of several
+    writers, how long it asked, the token — the slot is on every log record of the instance after it, and the wait
+    is `syncom.lock.wait`); the histograms `syncom.locks.wait` and `syncom.locks.held` of `db.locks`, by how each
+    ended, never by a lock's name;
+  - **the maintenance and the others** — the counter `syncom.maintenance.changes` (by `syncom.leader`),
+    `stats().follow` for an instance of several writers too, with `waiting` (the records heard and not read again
+    yet), and the counter `syncom.follow.records`;
+  - **reservations and the open** — `uniques.backfill` and `uniques.duplicate` (never the value; also counted as a
+    `unique` conflict: the `conflict` event of a backfill at an open has no listener yet), `open.duplicate.closed`,
+    `name.unreadable`, and a marker of the reserved keys that does not read is `ALX_ERR_CORRUPT` naming it (it was
+    a bare `SyntaxError`).
+
+  The writer contract gains `recordWriteConflict`, `recordLock`, `recordMaintenance` and `recordFollow`, each
+  optional. `syncom.db` is an identity key now: off every span and every metric under `includeIdentity: false`
+  (a hub that opens a database a tenant minted a series a tenant). Budgets raised by measure: the main entry 104.35
+  (104.313 KB, 905 B of it), `/all` 250.55 (250.550 KB, 1492 B), `/locks` 8.8 (8.776 KB, 553 B), `/telemetry` 5.95
+  (5.908 KB, 389 B), `/versions` 46.75 (46.750 KB, 274 B), `/encryption` 17.6 (17.598 KB, 141 B), `/dump` 14.5 (14.468
+  KB, 123 B), `/engines` 17.3 (17.282 KB, 122 B), `/attachments` 12.25 (12.224 KB, 39 B), `/sync` 51.7 (51.650 KB, 36 B).
+
 - **The catalog's rows ride with the records over MongoDB and IndexedDB too.** `capabilities.catalogRows` is
   true wherever an engine is `concurrent`: MongoDB under `transactions` with change streams — the rows a set carries
   are a bulk write of `catalog` in its transaction, made once the records' answered the `_id`s; a row laid at a rev

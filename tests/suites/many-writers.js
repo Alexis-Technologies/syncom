@@ -1065,6 +1065,65 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual((await db.get(sid)).n, 4, 'the seqs taken back: the next write goes on');
   });
 
+  it('should say every conflict a write meets: counted, recorded with its path and tries, a hook told which try it runs in, a transaction’s commits counted once', async (t) => {
+    const { engine, refuse } = conflicting(medium());
+    const recorded = { conflicts: [], commits: [] };
+    // A writer of the application's own, as the core takes one: what it is told of a write of several writers.
+    const telemetry = {
+      enabled: true,
+      withSpan: (name, attributes, fn) => fn(null),
+      recordWriteConflict: (...args) => recorded.conflicts.push(args),
+      recordCommit: (type, result) => recorded.commits.push(`${type}:${result}`),
+    };
+    const attempts = [];
+    const hooks = { beforeWrite: (ctx) => void attempts.push(ctx.attempt) };
+    const options = { logger: false, writers: { retries: 3 }, telemetry, hooks };
+    const db = await createDatabase({ engine, path: `said-${++n}`, ...options });
+    t.after(() => db.close().catch(() => {}));
+    const sid = await db.insert({ n: 1 });
+    assert.deepStrictEqual(db.stats().conflicts, { retried: 0, exhausted: 0 });
+    attempts.length = 0;
+    // Twice refused, landed at the third try: each conflict said as it is met, the tries once the write is settled.
+    refuse(2);
+    await db.update(sid, { n: 2 });
+    assert.deepStrictEqual(recorded.conflicts, [
+      ['retried', 'write', 1, null],
+      ['retried', 'write', 2, null],
+      ['landed', 'write', 3, null],
+    ]);
+    assert.deepStrictEqual(attempts, [1, 2, 3], 'beforeWrite runs at every try, and is told which');
+    assert.deepStrictEqual(db.stats().conflicts, { retried: 2, exhausted: 0 });
+    // Given up: why, and after how many tries.
+    recorded.conflicts.length = 0;
+    refuse(5);
+    await assert.rejects(db.update(sid, { n: 3 }), { code: 'ALX_ERR_WRITE_CONFLICT', reason: 'retries' });
+    assert.deepStrictEqual(recorded.conflicts[recorded.conflicts.length - 1], ['exhausted', 'write', 3, 'retries']);
+    assert.deepStrictEqual(db.stats().conflicts, { retried: 4, exhausted: 1 });
+    // A transaction made again counts its ops once, for the try that landed: two inserts met by two conflicts
+    // once read as six commits.
+    recorded.conflicts.length = 0;
+    recorded.commits.length = 0;
+    attempts.length = 0;
+    refuse(2);
+    await db.transact(async (tx) => {
+      await tx.set(`t1-${n}`, { n: 1 });
+      await tx.set(`t2-${n}`, { n: 2 });
+    });
+    assert.deepStrictEqual(recorded.commits, ['write:applied', 'write:applied']);
+    assert.deepStrictEqual(attempts, [1, 1, 2, 2, 3, 3], 'the hook is told the transaction’s try');
+    assert.deepStrictEqual(recorded.conflicts, [
+      ['retried', 'transact', 1, null],
+      ['retried', 'transact', 2, null],
+      ['landed', 'transact', 3, null],
+    ]);
+    // One writer's database says no conflicts, and its hooks are told the one try there is.
+    const lone = await createDatabase({ engine: medium(), path: `lone-${++n}`, logger: false, hooks });
+    t.after(() => lone.close().catch(() => {}));
+    attempts.length = 0;
+    await lone.insert({ n: 1 });
+    assert.deepStrictEqual([attempts, lone.stats().conflicts], [[1], null]);
+  });
+
   it("should take a call's own tries over the database's: one try for a transaction whose fn must run once", async (t) => {
     const { engine, refuse, tried } = conflicting(medium());
     const db = await createDatabase({ engine, path: `tries-${++n}`, logger: false, writers: { retries: 8 } });

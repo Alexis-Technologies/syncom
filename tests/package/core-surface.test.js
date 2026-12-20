@@ -21,6 +21,7 @@ const MEMBERS = [
   'clock',
   'commit',
   'commitNow',
+  'conflicted',
   'conflicts',
   'current',
   'cursor',

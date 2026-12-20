@@ -55,9 +55,16 @@ const namedKeys = (name) => ({
 });
 
 const namedErrors = (path, name) => {
-  const held = (why) => new SyncomError(`Lock ${name} of ${path} ${why}`, { code: 'ALX_ERR_LOCKED', path, lock: name });
+  const held = (why, holder) =>
+    new SyncomError(`Lock ${name} of ${path} ${why}`, {
+      code: 'ALX_ERR_LOCKED',
+      path,
+      lock: name,
+      // Who holds it, where the medium says (the kv lease's body: `{ pid, host, since, ttl }`).
+      holder: holder ?? undefined,
+    });
   return {
-    held: () => held('is held by another instance'),
+    held: (holder) => held('is held by another instance', holder),
     still: (ms) => held(`is still held after ${ms} ms`),
     lost: (at, reason, cause) => {
       const why = reason === 'taken' ? 'taken by another instance' : 'not renewed in time';
