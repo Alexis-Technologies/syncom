@@ -326,11 +326,13 @@ chain's block and tail ride in it as kv puts.
 ```ts
 {
   records?: { sid, stored?, text?, _id?, rev?, pieces?: { put?: [name, text][], remove?: name[] } }[],
-  remove?: sid[],                              // records removed (a tombstone folded, a record forgotten)
+  remove?: (sid | [sid, rev])[],               // records removed (a tombstone folded, a record forgotten);
+                                               // [sid, rev] where capabilities.concurrent: only at that rev
   kv?: { put?: [ns, key, value, options?][], remove?: [ns, key][] },
   copies?: { put?: [tag, sid, text][], remove?: [tag, sid][] },
   uniques?: {
-    drop?: [entity, key][], remove?: [entity, key, value][], put?: [entity, key, value, sid][],
+    drop?: [entity, key][], put?: [entity, key, value, sid][],
+    remove?: ([entity, key, value] | [entity, key, value, sid])[],  // with a sid: only where it still holds the value
     claim?: [entity, key, value, sid][],       // where capabilities.concurrent: a put only where no other sid holds it
   },
 }
@@ -341,7 +343,11 @@ record's `_id` the core read (`isLocalId`: a positive integer or 24 hex digits),
 on where `capabilities.concurrent` (a non-negative safe integer; see [Many writers](#many-writers)). Every namespace,
 key, tag and piece's name is a kv key, every sid a record sid, every value a text; a reservation's `entity` and `key`
 are non-empty texts and its `value` a text; anything else is a `TypeError` naming the member (`checkWriteSet` in
-`src/write-set.js`).
+`src/write-set.js`). Two members say what their writer JUDGED, so that what another instance did since is not taken
+with it: a removal `[sid, rev]` (several writers) removes the record only at that rev — another rev, or no record
+where one was judged, fails the set with `ALX_ERR_WRITE_CONFLICT` naming the sid — and a reservation's removal with
+a fourth cell, `[entity, key, value, sid]`, takes the value only where its row still names that sid (on every engine
+that keeps reservations; a row another sid holds by now is left, without an error).
 
 `uniques` is for an engine that keeps [reservations](#uniques) alone (`atRest()` refuses a set that carries it). It
 lands in its order, unconditionally: `drop` deletes every row of `[entity, key]`, `remove` the row of a value (an

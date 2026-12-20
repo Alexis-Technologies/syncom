@@ -89,7 +89,9 @@ synchronous = FULL` for the connection; a connection the engine opened gets `jou
   the file's one write lock from its BEGIN IMMEDIATE, so what it read stays so until its COMMIT, and a conflict
   (`ALX_ERR_WRITE_CONFLICT { sids, uniques }`, everything that moved) writes nothing. `log.append`'s `with` is that set
   landed in the group's transaction ahead of its rows: the answer `{ assigned, revs }` where it was `true`, a
-  conflict or any failure to `onFail`. A slot's handle is opened as the HOLDER of the slot's lock
+  conflict or any failure to `onFail`. `basedOf(batch)` takes the removals at a rev too (`[sid, rev]`,
+  `sidOfRemoval` wherever a removal's sid is read), and a reservation's removal that names its holder is
+  `uniqueRemoveHeld` (`AND sid = ?`). A slot's handle is opened as the HOLDER of the slot's lock
   (`open(path, { slot, holder })`, `{ name, id }` of the kv lease, `isHolder`): every writing transaction of it
   (`writing`: a group, a set, a seal, a drop, a scrub, the catalog's save) and every writing statement (`put`: a kv
   put or removal outside the `locks` namespace, a piece, a copy, the index — a transaction of its own then) reads

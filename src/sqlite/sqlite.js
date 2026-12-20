@@ -146,6 +146,7 @@ const SQL = {
     'SELECT value, sid FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value > ? ORDER BY value LIMIT ?',
   uniquePut: 'INSERT OR REPLACE INTO uniques (p, entity, key, value, sid) VALUES (?, ?, ?, ?, ?)',
   uniqueRemove: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ?',
+  uniqueRemoveHeld: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ? AND value = ? AND sid = ?',
   uniqueDrop: 'DELETE FROM uniques WHERE p = ? AND entity = ? AND key = ?',
   // A slot's set noted: one up from the path's last row (the set holds the file's write lock: no other is counting).
   changeAdd:
@@ -226,17 +227,29 @@ const changesLost = (path) =>
     reason: 'trimmed',
   });
 
-// The rows of a set based on a rev (sid → rev), checked before its transaction begins; null where none is.
-const basedOf = (rows) => {
+// A removal of a set: a sid, or `[sid, rev]` — the record removed only at the rev it was judged at.
+const sidOfRemoval = (removal) => (typeof removal === 'string' ? removal : removal[0]);
+
+// What a set is based on (sid → rev), checked before its transaction begins: the rows that carry a rev, the removals
+// that name one; null where none does.
+const basedOf = (batch) => {
   let based = null;
-  for (let i = 0; i < rows.length; i++) {
-    const rev = rows[i].rev;
-    if (rev === undefined) continue;
-    if (!Number.isSafeInteger(rev) || rev < 0) {
-      throw new ArgumentError(`write(): record ${rows[i].sid}: rev is a count`);
-    }
+  const note = (sid, rev) => {
+    if (!Number.isSafeInteger(rev) || rev < 0) throw new ArgumentError(`write(): record ${sid}: rev is a count`);
     based ??= new Map();
-    based.set(rows[i].sid, rev);
+    based.set(sid, rev);
+  };
+  const rows = batch.records;
+  if (rows !== undefined) {
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].rev !== undefined) note(rows[i].sid, rows[i].rev);
+    }
+  }
+  const removed = batch.remove;
+  if (removed !== undefined) {
+    for (let i = 0; i < removed.length; i++) {
+      if (typeof removed[i] !== 'string') note(removed[i][0], removed[i][1]);
+    }
   }
   return based;
 };
@@ -250,7 +263,7 @@ const changedSids = (batch) => {
   }
   const removed = batch.remove;
   if (removed !== undefined) {
-    for (let i = 0; i < removed.length; i++) sids.push(removed[i]);
+    for (let i = 0; i < removed.length; i++) sids.push(sidOfRemoval(removed[i]));
   }
   return sids;
 };
@@ -697,7 +710,10 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       const removed = member.remove;
       if (removed !== undefined) {
         for (let i = 0; i < removed.length; i++) {
-          await tx.run(SQL.uniqueRemove, [path, removed[i][0], removed[i][1], removed[i][2]]);
+          const row = removed[i];
+          // A removal that names the holder it judged takes the reservation only where it still names that sid.
+          if (row.length > 3) await tx.run(SQL.uniqueRemoveHeld, [path, row[0], row[1], row[2], row[3]]);
+          else await tx.run(SQL.uniqueRemove, [path, row[0], row[1], row[2]]);
         }
       }
       const members = [member.put, member.claim];
@@ -847,7 +863,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           const isLanding = landing !== undefined && landing !== null;
           let set = null;
           try {
-            const based = isLanding && landing.records !== undefined ? basedOf(landing.records) : null;
+            const based = isLanding ? basedOf(landing) : null;
             set = await writing(async (tx) => {
               const made = isLanding ? await landSet(tx, landing, based) : null;
               for (let i = 0; i < entries.length; i++) {
@@ -990,7 +1006,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       }
       const removed = batch.remove;
       if (removed !== undefined) {
-        for (let i = 0; i < removed.length; i++) await tx.run(SQL.recordRemove, [path, removed[i]]);
+        for (let i = 0; i < removed.length; i++) await tx.run(SQL.recordRemove, [path, sidOfRemoval(removed[i])]);
       }
       const copied = batch.copies?.put;
       if (copied !== undefined) {
@@ -1012,8 +1028,8 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       const removed = batch.remove;
       if (removed !== undefined) {
         for (let i = 0; i < removed.length; i++) {
-          set.assigned.delete(removed[i]);
-          set.revs.delete(removed[i]);
+          set.assigned.delete(sidOfRemoval(removed[i]));
+          set.revs.delete(sidOfRemoval(removed[i]));
         }
       }
       if (set.isNoted) hub.kick();
@@ -1033,7 +1049,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       ) {
         return { assigned: new Map(), revs: new Map() };
       }
-      const based = batch.records === undefined ? null : basedOf(batch.records);
+      const based = basedOf(batch);
       return landed(batch, await writing((tx) => landSet(tx, batch, based)));
     };
 

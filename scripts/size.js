@@ -308,7 +308,9 @@ const ENTRIES = [
   // raised by measure.
   // 99.1 with a peer's page marked applied by the path that landed it, a pause between the rounds of such a landing
   // (review №11, R-1; 2026-12-20) (99.081 KB measured, 46 B of it). 99.1, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.1 },
+  // 99.25 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review №11,
+  // R-3 and R-4; 2026-12-20) (99.215 KB measured, 137 B of it). 99.25, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 99.25 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -354,7 +356,9 @@ const ENTRIES = [
   // `uniques.claim`, `with`; 2026-12-19) (9.387 KB measured, 881 B of it). 9.4, raised by measure.
   // 9.65 with a slot's handle written as the holder of its lock (the lock's row read first in every readwrite
   // transaction of the handle; review №11, L-1; 2026-12-20) (9.642 KB measured, 261 B of it). 9.65, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 9.65 },
+  // 9.95 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review №11,
+  // R-3 and R-4; 2026-12-20) (9.914 KB measured, 279 B of it). 9.95, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 9.95 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -974,7 +978,9 @@ const ENTRIES = [
   // raised by measure.
   // 243.8 with a peer's page marked applied by the path that landed it, a pause between the rounds of such a landing
   // (review №11, R-1; 2026-12-20) (243.784 KB measured, 65 B of it). 243.8, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.8 },
+  // 243.95 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review
+  // №11, R-3 and R-4; 2026-12-20) (243.938 KB measured, 158 B of it). 243.95, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.95 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1193,7 +1199,9 @@ const ENTRIES = [
     // 6.8 with several writers (`writers: 'many'`: src/slot.js and the named lock it holds a slot by, a write landed
     // with its log group, the tries again from prepare, the rev carried; 2026-12-19) (6.790 KB measured, 52 B of it).
     // 6.8, raised by measure.
-    budget: 6.8,
+    // 6.85 with a removal at the rev it was judged at and a reservation's removal from the holder judged (review
+    // №11, R-3 and R-4; 2026-12-20) (6.808 KB measured, 18 B of it). 6.85, raised by measure.
+    budget: 6.85,
   },
   // 1.7 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
   // place of array destructuring, the helpers the lint split out (1.655 KB measured). 1.7, raised by name.

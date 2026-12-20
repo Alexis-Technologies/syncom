@@ -15,10 +15,11 @@ const { isLocalId } = require('./local-id.js');
 const { ArgumentError } = require('./argument-errors.js');
 
 // The members of a set's reservations and the shape of a row of each: `[entity, key]`, then the value, then the sid
-// (a `claim` is a put only where no other sid holds the value: src/engine.js, `capabilities.concurrent`).
+// (a `claim` is a put only where no other sid holds the value: src/engine.js, `capabilities.concurrent`; a `remove`
+// MAY name the holder it judged as a fourth cell — the reservation goes only where it still names that sid).
 const UNIQUES = [
   ['drop', '[entity, key]'],
-  ['remove', '[entity, key, value]'],
+  ['remove', '[entity, key, value] or [entity, key, value, sid]'],
   ['put', '[entity, key, value, sid]'],
   ['claim', '[entity, key, value, sid]'],
 ];
@@ -65,7 +66,8 @@ const checkUniques = (uniques, isSid, fail) => {
         isUniqueName(row[0]) &&
         isUniqueName(row[1]) &&
         (shape === 0 || typeof row[2] === 'string') &&
-        (shape < 2 || isSid(row[3]));
+        (shape < 2 || isSid(row[3])) &&
+        (shape !== 1 || row.length === 3 || isSid(row[3]));
       if (!isRow) fail(`uniques.${member}: a row is ${UNIQUES[shape][1]}, a value a text, a sid a record sid`);
     }
   }

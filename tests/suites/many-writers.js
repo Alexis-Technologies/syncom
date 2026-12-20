@@ -322,6 +322,145 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual(again.stats().log.unapplied, 0);
   });
 
+  it('should remove a record of a set only at the rev it was judged at, the set whole or nothing', async () => {
+    const db = await medium().open(`judged-${process.pid}-${++n}`, { slot: 'a' });
+    const record = (data) => ({
+      data,
+      meta: { clock: {}, base: 0, deleted: 0 },
+      encrypted: false,
+      timestamp: 1,
+      block: null,
+    });
+    await db.write({ records: [{ sid: 'a', stored: record({ n: 1 }), rev: 0 }] });
+    await db.write({ records: [{ sid: 'a', stored: record({ n: 2 }), rev: 1 }] });
+    // Judged at rev 1, the record is at 2 by now: nothing of the set lands — not its kv put either.
+    const stale = { remove: [['a', 1]], kv: { put: [['tombstones', 'a', '{}']] } };
+    await assert.rejects(db.write(stale), (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_WRITE_CONFLICT');
+      assert.deepStrictEqual(error.sids, ['a']);
+      return true;
+    });
+    assert.strictEqual((await db.records.get('a')).data.n, 2);
+    assert.strictEqual(await db.kv.get('tombstones', 'a'), null);
+    // An absent record judged as one that is there is a conflict too; at its rev the record goes.
+    await assert.rejects(db.write({ remove: [['never', 3]] }), { code: 'ALX_ERR_WRITE_CONFLICT' });
+    await db.write({ remove: [['a', 2]], kv: { put: [['tombstones', 'a', '{}']] } });
+    assert.strictEqual(await db.records.get('a'), null);
+    assert.strictEqual(await db.kv.get('tombstones', 'a'), '{}');
+    await assert.rejects(db.write({ remove: [['a', -1]] }), { name: 'ArgumentError' });
+  });
+
+  it('should leave a record another instance revived while its tombstone was being folded', async (t) => {
+    const base = medium();
+    // Each instance hears the others late on demand: what `held` keeps back is told once it is let go.
+    const gates = [];
+    const late = (gate) => ({
+      ...base,
+      open: async (at, options) => {
+        const db = await base.open(at, options);
+        if (db.changes === undefined) return db;
+        const subscribe = (listener) =>
+          db.changes.subscribe((message) =>
+            gate.isHeld ? void gate.queue.push(() => listener(message)) : listener(message),
+          );
+        return { ...db, changes: { subscribe } };
+      },
+    });
+    const path = `folded-${process.pid}-${++n}`;
+    const dbs = [];
+    for (let i = 0; i < 2; i++) {
+      gates.push({ isHeld: false, queue: [] });
+      const db = await createDatabase({
+        engine: late(gates[i]),
+        path,
+        logger: false,
+        writers: 'many',
+        lock: { poll: 20 },
+      });
+      t.after(() => db.close().catch(() => {}));
+      dbs.push(db);
+    }
+    const sweepers = [];
+    for (const db of dbs) {
+      sweepers.push(cleanup(db, { leader: db.maintenance, minimumDeletedTime: 0, awaitSync: false }));
+      db.maintenance.live(() => null);
+    }
+    await waitUntil(() => dbs[0].maintenance.isLeader() !== dbs[1].maintenance.isLeader());
+    const lead = dbs[0].maintenance.isLeader() ? 0 : 1;
+    const leader = dbs[lead];
+    const other = dbs[1 - lead];
+    const sid = await other.insert({ title: 'first life' });
+    await waitUntil(async () => (await leader.get(sid)) !== null);
+    await leader.delete(sid);
+    await waitUntil(async () => (await other.get(sid)) === null);
+    // The other instance revives the record; the leader, which has not heard of it yet, sweeps.
+    gates[lead].isHeld = true;
+    await other.set(sid, { title: 'revived' });
+    const swept = await sweepers[lead].run();
+    assert.strictEqual(swept.folded, 0, 'the record moved since it was read: left for the next pass');
+    gates[lead].isHeld = false;
+    for (const tell of gates[lead].queue.splice(0)) tell();
+    await waitUntil(async () => (await leader.get(sid)) !== null);
+    assert.deepStrictEqual(await leader.get(sid), { title: 'revived' });
+    assert.deepStrictEqual(await other.get(sid), { title: 'revived' });
+  });
+
+  it('should take an orphan reservation only from the holder it judged: a value claimed meanwhile stays claimed', async (t) => {
+    const base = medium();
+    const schema = { entities: { User: { unique: ['email'] } } };
+    // Instance A's engine: deaf to the others (what they write reaches it by its own reads alone), with a step
+    // before its reread of a conflict and one before its removal of the orphan.
+    const steps = { beforeReread: null, beforeRepair: null };
+    const once = async (name) => {
+      const step = steps[name];
+      steps[name] = null;
+      if (step !== null) await step();
+    };
+    const stepped = {
+      ...base,
+      open: async (at, options) => {
+        const db = await base.open(at, options);
+        const getMany = async (sids) => {
+          await once('beforeReread');
+          return db.records.getMany(sids);
+        };
+        const write = async (batch) => {
+          if (batch?.uniques?.remove !== undefined && batch.records === undefined) await once('beforeRepair');
+          return db.write(batch);
+        };
+        const stepping = { ...db, records: { ...db.records, getMany }, write };
+        if (db.changes !== undefined) stepping.changes = { subscribe: () => () => {} };
+        return stepping;
+      },
+    };
+    const path = `orphan-${process.pid}-${++n}`;
+    const opened = async (engine) => {
+      const db = await createDatabase({ engine, path, logger: false, writers: 'many', schema });
+      t.after(() => db.close().catch(() => {}));
+      return db;
+    };
+    const a = await opened(stepped);
+    const b = await opened(base);
+    const c = await opened(base);
+    const first = await c.insert({ $type: 'User', email: 'ann@x', by: 'c' });
+    // A's claim meets C's reservation; before A reads again, C lets the value go — the reservation an orphan in
+    // A's eyes — and before A removes it, B claims the value.
+    let claimed = null;
+    steps.beforeReread = () => c.update(first, { email: 'other@x' });
+    steps.beforeRepair = async () => {
+      claimed = await b.insert({ $type: 'User', email: 'ann@x', by: 'b' });
+    };
+    await assert.rejects(a.insert({ $type: 'User', email: 'ann@x', by: 'a' }), { name: 'ValidationError' });
+    assert.notStrictEqual(claimed, null, 'B claimed the value while A judged it an orphan');
+    const raw = await base.open(path);
+    assert.strictEqual(await raw.uniques.get('User', 'email', JSON.stringify(['ann@x'])), claimed, "B's still");
+    await waitUntil(async () => (await c.User.select({ email: 'ann@x' }).fetch()).length === 1);
+    assert.deepStrictEqual(
+      (await c.User.select({ email: 'ann@x' }).fetch()).map((row) => row.by),
+      ['b'],
+    );
+  });
+
   it('should take a dump as any other write: imported by one instance, read by the next', async (t) => {
     const source = await createDatabase({ engine: memoryEngine(), path: `dumped-${++n}`, logger: false, defer: 0 });
     t.after(() => source.close().catch(() => {}));

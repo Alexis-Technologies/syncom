@@ -56,6 +56,11 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   set's `drop` is a range delete over the key, its `remove` a delete, its `put` a put, made in that order (IndexedDB
   runs a transaction's requests as they were made) and aborted with the set. `list` is one `getAll` over the key's
   range, after `after` exclusive, in IndexedDB's order of keys: a text's code units.
+- **What a removal judged is read with what the set is based on.** `planOf` keeps the removals at a rev (`judged`,
+  `[sid, rev]`) and the reservations removed from a named holder (`released`); `readSet` reads their rows in the one
+  round before any write, `checkMoved` fails a moved record as it fails a moved row, and `landUniques` deletes a
+  named holder's row only where the read found it still that sid's (`freed`) — never in a request's callback: the
+  transaction is committed as soon as its requests are queued.
 - **A slot's handle writes as the holder of its lock.** `open(path, { slot, holder })` (`{ name, id }` of the kv
   lease, `isHolder`; none under Web Locks, where a lock is never lost): every readwrite transaction of the handle
   (`writing`) joins the `kv` store and reads the lock's row first (`heldBy`) — IndexedDB runs two readwrite

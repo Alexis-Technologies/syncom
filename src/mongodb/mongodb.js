@@ -915,7 +915,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const removals = member.remove;
       if (removals !== undefined) {
         for (let i = 0; i < removals.length; i++) {
-          ops.push(deleteOf({ p: path, entity: removals[i][0], key: removals[i][1], value: removals[i][2] }));
+          const filter = { p: path, entity: removals[i][0], key: removals[i][1], value: removals[i][2] };
+          // A removal that names the holder it judged takes the reservation only where it still names that sid.
+          if (removals[i].length > 3) filter.sid = removals[i][3];
+          ops.push(deleteOf(filter));
         }
       }
       const members = [member.put, member.claim];
@@ -974,6 +977,26 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       }
     };
 
+    // A removal of a set into the plan: a sid, or `[sid, rev]` — the record removed only at the rev it was judged at
+    // (the statement carries the rev too, as a row's does), a moved one the set's conflict.
+    const removalOf = (removal, plan) => {
+      const isJudged = typeof removal !== 'string';
+      const sid = isJudged ? removal[0] : removal;
+      const filter = { p: path, sid };
+      if (isJudged) {
+        const rev = removal[1];
+        if (!transactions) throw new ArgumentError('write(): a removal at a rev is checked in a transaction alone');
+        if (!Number.isSafeInteger(rev) || rev < 0) throw new ArgumentError(`write(): record ${sid}: rev is a count`);
+        plan.based.set(sid, rev);
+        plan.judged.push(sid);
+        filter.rev = rev;
+      }
+      plan.removed.push(sid);
+      plan.recordOps.push(deleteOf(filter));
+      plan.recordSids.push(null);
+      plan.recordRevs.push(undefined);
+    };
+
     // One write set as its statements, a bulk write per collection — built before anything is asked of the server,
     // so a set refused is refused whole.
     const planOf = (batch) => {
@@ -992,8 +1015,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         recordRevs: [],
         dropped: [],
         kvDrops: [],
-        removed: batch.remove ?? [],
-        // sid → the rev a row was based on; the claims, checked with it.
+        // The sids removed; `judged` those removed at a rev (`[sid, rev]`): read with the rows a set is based on.
+        removed: [],
+        judged: [],
+        // sid → the rev a row or a removal was based on; the claims, checked with it.
         based: new Map(),
         claims,
         count: 0,
@@ -1008,11 +1033,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         }
       }
       if (batch.records !== undefined) recordsOf(batch.records, plan);
-      for (let i = 0; i < plan.removed.length; i++) {
-        plan.recordOps.push(deleteOf({ p: path, sid: plan.removed[i] }));
-        plan.recordSids.push(null);
-        plan.recordRevs.push(undefined);
-      }
+      const removed = batch.remove ?? [];
+      for (let i = 0; i < removed.length; i++) removalOf(removed[i], plan);
       const copiesPut = batch.copies?.put;
       if (copiesPut !== undefined) {
         for (let i = 0; i < copiesPut.length; i++) {
@@ -1051,6 +1073,7 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         for (let i = 0; i < plan.recordSids.length; i++) {
           if (plan.recordSids[i] !== null) written.push(plan.recordSids[i]);
         }
+        for (let i = 0; i < plan.judged.length; i++) written.push(plan.judged[i]);
         const options = { projection: { _id: 0, sid: 1, rev: 1 }, session };
         const docs = await many(collections.records, { p: path, sid: { $in: written } }, options);
         held = new Map();

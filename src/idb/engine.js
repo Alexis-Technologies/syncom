@@ -153,8 +153,31 @@ const planOf = (batch, isCounting) => {
     if (!hasId) isCounterRead = true;
     if (isCounting || rev !== undefined || !hasId) wanted.push(i);
   }
-  return { rows, wanted, isCounterRead, isBased, claims: batch.uniques?.claim ?? [] };
+  // The removals at a rev (`[sid, rev]`): the record removed only at the rev it was judged at.
+  const judged = [];
+  const removed = batch.remove ?? [];
+  for (let i = 0; i < removed.length; i++) {
+    if (typeof removed[i] === 'string') continue;
+    const rev = removed[i][1];
+    if (!Number.isSafeInteger(rev) || rev < 0) {
+      throw new ArgumentError(`write(): record ${removed[i][0]}: rev is a count`);
+    }
+    judged.push(removed[i]);
+  }
+  // The reservations removed from the holder judged (`[entity, key, value, sid]`): their rows are read first.
+  const released = [];
+  const freed = batch.uniques?.remove ?? [];
+  for (let i = 0; i < freed.length; i++) {
+    if (freed[i].length > 3) released.push(freed[i]);
+  }
+  return { rows, wanted, isCounterRead, isBased, judged, released, claims: batch.uniques?.claim ?? [] };
 };
+
+// What a set that read nothing may free of the reservations it names a holder for: nothing.
+const NONE_FREED = new Set();
+
+// A removal of a set: a sid, or `[sid, rev]`.
+const sidOfRemoval = (removal) => (typeof removal === 'string' ? removal : removal[0]);
 
 // The stores a set touches: none for a set of nothing.
 const storesOf = (batch) => {
@@ -169,7 +192,7 @@ const storesOf = (batch) => {
 
 // What moved of what the set was based on, from what it read: every record whose rev is not its row's (absent: 0),
 // every claim another sid holds — ALX_ERR_WRITE_CONFLICT naming them all, before any write is queued.
-const checkMoved = (plan, olds, holders) => {
+const checkMoved = (plan, olds, holders, gone) => {
   const moved = [];
   if (plan.isBased) {
     for (let i = 0; i < plan.rows.length; i++) {
@@ -178,6 +201,10 @@ const checkMoved = (plan, olds, holders) => {
       const old = olds[i];
       if ((old === null ? 0 : revOf(old)) !== based) moved.push(plan.rows[i].sid);
     }
+  }
+  for (let i = 0; i < plan.judged.length; i++) {
+    const old = gone[i];
+    if ((old === undefined ? 0 : revOf(old)) !== plan.judged[i][1]) moved.push(plan.judged[i][0]);
   }
   const refused = [];
   for (let k = 0; k < plan.claims.length; k++) {
@@ -714,24 +741,43 @@ const idbEngine = ({
         const claim = plan.claims[k];
         reads.push(request(stores.uniques.get([path, claim[0], claim[1], claim[2]])));
       }
+      for (let k = 0; k < plan.judged.length; k++) reads.push(request(stores.records.get([path, plan.judged[k][0]])));
+      for (let k = 0; k < plan.released.length; k++) {
+        const row = plan.released[k];
+        reads.push(request(stores.uniques.get([path, row[0], row[1], row[2]])));
+      }
       const read = await Promise.all(reads);
       for (let k = 0; k < plan.wanted.length; k++) olds[plan.wanted[k]] = read[k + 1] ?? null;
       const from = plan.wanted.length + 1;
       for (let k = 0; k < plan.claims.length; k++) holders.push(read[from + k]);
-      return { last: read[0]?.value ?? 0, olds, holders };
+      const gone = [];
+      const past = from + plan.claims.length;
+      for (let k = 0; k < plan.judged.length; k++) gone.push(read[past + k]);
+      // The values whose reservation still names the holder judged: the ones a removal may take.
+      const freed = new Set();
+      for (let k = 0; k < plan.released.length; k++) {
+        if (read[past + plan.judged.length + k]?.sid === plan.released[k][3]) freed.add(plan.released[k]);
+      }
+      return { last: read[0]?.value ?? 0, olds, holders, gone, freed };
     };
 
     // A set's reservations, queued in its transaction: every row of a key dropped, a value's row removed, a holder put,
     // a claim's holder the same (its check was made before: `checkMoved`) — IndexedDB runs a transaction's requests in
     // the order they were made.
-    const landUniques = (store, member) => {
+    const landUniques = (store, member, freed) => {
       const dropped = member.drop;
       if (dropped !== undefined) {
         for (let i = 0; i < dropped.length; i++) store.delete(under([path, dropped[i][0], dropped[i][1]]));
       }
       const removed = member.remove;
       if (removed !== undefined) {
-        for (let i = 0; i < removed.length; i++) store.delete([path, removed[i][0], removed[i][1], removed[i][2]]);
+        for (let i = 0; i < removed.length; i++) {
+          const row = removed[i];
+          // A removal that names the holder it judged takes the value only where its row still named that sid (read
+          // with what the set is based on, before any write: `readSet`).
+          if (row.length > 3 && !freed.has(row)) continue;
+          store.delete([path, row[0], row[1], row[2]]);
+        }
       }
       const members = [member.put, member.claim];
       for (let k = 0; k < members.length; k++) {
@@ -783,9 +829,11 @@ const idbEngine = ({
     // the transaction is aborted with it — then every write. Where nothing is to be read (every row names its `_id`,
     // none is based on a rev, nothing is claimed, no slot counts) every request is queued at once, before any await.
     const landSet = (stores, plan, batch, answer) => {
-      if (plan.wanted.length === 0 && plan.claims.length === 0) return writeSet(stores, plan, batch, answer, null);
+      const isUnread =
+        plan.wanted.length === 0 && plan.claims.length === 0 && plan.judged.length === 0 && plan.released.length === 0;
+      if (isUnread) return writeSet(stores, plan, batch, answer, null);
       return readSet(stores, plan).then((read) => {
-        checkMoved(plan, read.olds, read.holders);
+        checkMoved(plan, read.olds, read.holders, read.gone);
         return writeSet(stores, plan, batch, answer, read);
       });
     };
@@ -795,7 +843,7 @@ const idbEngine = ({
     // and the revs, a record it made and removed holding neither. `read` null: nothing was read.
     const writeSet = (stores, plan, batch, answer, read) => {
       const sids = [];
-      if (batch.uniques !== undefined) landUniques(stores.uniques, batch.uniques);
+      if (batch.uniques !== undefined) landUniques(stores.uniques, batch.uniques, read?.freed ?? NONE_FREED);
       const puts = batch.kv?.put;
       if (puts !== undefined) {
         for (let i = 0; i < puts.length; i++) {
@@ -806,10 +854,11 @@ const idbEngine = ({
       const removed = batch.remove;
       if (removed !== undefined) {
         for (let i = 0; i < removed.length; i++) {
-          stores.records.delete([path, removed[i]]);
-          answer.assigned.delete(removed[i]);
-          answer.revs.delete(removed[i]);
-          sids.push(removed[i]);
+          const gone = sidOfRemoval(removed[i]);
+          stores.records.delete([path, gone]);
+          answer.assigned.delete(gone);
+          answer.revs.delete(gone);
+          sids.push(gone);
         }
       }
       const copied = batch.copies?.put;

@@ -2537,6 +2537,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **What a write set removes says what its writer judged (several writers).** Two removals knew nothing of what
+  another instance had done since they were decided. A tombstone's fold removed the record by its sid: the
+  maintenance leader judged it from a catalog row the change stream updates later, so a record another instance had
+  REVIVED meanwhile went with the tombstone — an acknowledged write gone, both instances reading `null`. And the
+  repair of an orphan reservation removed it by its value: one a third instance had claimed between the judgment and
+  the removal was deleted, the retry claimed the value again, and two records held one unique value. A removal may
+  now be `[sid, rev]` — the record goes only at the rev it was judged at, another rev failing the set with
+  `ALX_ERR_WRITE_CONFLICT` (MongoDB, SQLite, IndexedDB; `EntryStore.foldMany` under several writers, a conflict left
+  for the next sweep) — and a reservation's removal may name the holder it judged as a fourth cell
+  (`[entity, key, value, sid]`: taken only where its row still names that sid, on every engine that keeps
+  reservations). Budgets raised by measure: the main entry 99.25 (99.215 KB, 137 B of it), `/idb` 9.95 (9.914 KB, 279
+  B), `/all` 243.95 (243.938 KB, 158 B), `/memory` 6.85 (6.808 KB, 18 B).
 - **A peer's page whose landing failed is replayed under several writers too.** With `writers: 'many'` a log group
   was marked applied as it was appended — right for a local write, whose records land in the group's transaction,
   wrong for a peer's page and a joined snapshot, whose records land after it: a landing that then failed (a disk

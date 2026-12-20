@@ -452,6 +452,15 @@ const openDb = (fsi, path, capabilities, logger) => {
       return Number.isFinite(limit) ? pairs.slice(0, limit) : pairs;
     },
   };
+  // The sid a reservation's file names; null for none, or one that does not read.
+  const reservationHolder = async (file) => {
+    try {
+      return JSON.parse(await fsi.read(uniquesDir, file))?.sid ?? null;
+    } catch {
+      return null;
+    }
+  };
+
   // A set's reservations, before its kv puts and records: every file of a key dropped, a value's file removed, a
   // holder's written whole over whatever held it — in that order.
   const landUniques = async (member) => {
@@ -465,7 +474,10 @@ const openDb = (fsi, path, capabilities, logger) => {
     const removed = member.remove;
     if (removed !== undefined) {
       for (let i = 0; i < removed.length; i++) {
-        await fsi.remove(uniquesDir, await reservationFile(removed[i][0], removed[i][1], removed[i][2]));
+        const file = await reservationFile(removed[i][0], removed[i][1], removed[i][2]);
+        // A removal that names the holder it judged takes the reservation only where it still names that sid.
+        if (removed[i].length > 3 && (await reservationHolder(file)) !== removed[i][3]) continue;
+        await fsi.remove(uniquesDir, file);
       }
     }
     const puts = member.put;

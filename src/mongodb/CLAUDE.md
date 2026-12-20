@@ -96,7 +96,9 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   put. On a server two transactions over one document are a WriteConflict the driver's `withTransaction` runs again;
   the fake runs a client's transactions one at a time, which comes to the same for these statements. `log.append`'s
   `with` is a write set landed in the group's transaction (`landOf`, then the group's bulk): the answer
-  `{ assigned, revs }` where it was `true`, a conflict to `onFail` as any failed group. A slot's handle never locks:
+  `{ assigned, revs }` where it was `true`, a conflict to `onFail` as any failed group. A removal at a rev
+  (`[sid, rev]`, `removalOf`: `plan.judged`) is read with the rows a set is based on and deleted under its rev; a
+  reservation's removal that names its holder carries `sid` in its filter (`uniquesOf`). A slot's handle never locks:
   it writes with the generation the lease document held at its open — so the generation tells one holder of a slot
   from the next no more than it tells two slots apart. It is opened as the HOLDER of the slot's lock instead
   (`open(path, { slot, holder })`, `holder` what `mutex()` answered: `{ name, owner, gen }`, `isHolder`), and every

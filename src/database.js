@@ -1400,8 +1400,10 @@ class Database extends Emitter {
     const orphans = [];
     for (let i = 0; i < uniques.length; i++) {
       const claim = uniques[i];
+      // The holder judged is named: the reservation goes only where it still names that sid — one another instance
+      // claimed between this judgment and the removal is not this one's to take.
       if (this.#catalog.holdersOf(claim[0], claim[1], claim[2])?.has(claim[3]) !== true) {
-        orphans.push([claim[0], claim[1], claim[2]]);
+        orphans.push([claim[0], claim[1], claim[2], claim[3]]);
       }
     }
     if (orphans.length > 0) await this.#db.write({ uniques: { remove: orphans } });

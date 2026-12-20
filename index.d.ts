@@ -136,7 +136,11 @@ export interface EngineWriteRecord {
 /** A write set: landed whole where `capabilities.atomicBatch`, in order otherwise — kv puts, records, removals, copies, kv removals. */
 export interface EngineWriteSet {
   records?: readonly EngineWriteRecord[];
-  remove?: readonly string[];
+  /**
+   * The records removed, by sid — or, where `capabilities.concurrent`, `[sid, rev]`: removed only at the rev it was
+   * judged at, another rev (or no record, where one was judged) failing the set with `ALX_ERR_WRITE_CONFLICT`.
+   */
+  remove?: ReadonlyArray<string | readonly [sid: string, rev: number]>;
   kv?: {
     put?: ReadonlyArray<
       readonly [ns: string, key: string, value: string, options?: { atomic?: boolean; mode?: number }]
@@ -151,8 +155,14 @@ export interface EngineWriteSet {
   uniques?: {
     /** Every reservation of the key. */
     drop?: ReadonlyArray<readonly [entity: string, key: string]>;
-    /** The reservation of a value; an absent one is nothing. */
-    remove?: ReadonlyArray<readonly [entity: string, key: string, value: string]>;
+    /**
+     * The reservation of a value; an absent one is nothing. With the holder it judged as a fourth cell, the
+     * reservation goes only where it still names that sid.
+     */
+    remove?: ReadonlyArray<
+      | readonly [entity: string, key: string, value: string]
+      | readonly [entity: string, key: string, value: string, sid: string]
+    >;
     /** The value's holder, over whatever held it. */
     put?: ReadonlyArray<readonly [entity: string, key: string, value: string, sid: string]>;
     /** Where `capabilities.concurrent`: the holder only where nobody or this sid holds it; another fails the set. */

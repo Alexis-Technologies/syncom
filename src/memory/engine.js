@@ -347,7 +347,10 @@ const openDb = (path) => {
     if (removed !== undefined) {
       for (let i = 0; i < removed.length; i++) {
         const slot = reservedOf(removed[i][0], removed[i][1], false);
-        if (slot !== undefined && slot.held.delete(removed[i][2])) slot.sorted = null;
+        if (slot === undefined) continue;
+        // A removal that names the holder it judged takes the reservation only where it still names that sid.
+        if (removed[i].length > 3 && slot.held.get(removed[i][2]) !== removed[i][3]) continue;
+        if (slot.held.delete(removed[i][2])) slot.sorted = null;
       }
     }
     const puts = uniques.put;

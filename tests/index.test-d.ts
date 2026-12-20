@@ -1247,6 +1247,16 @@ storage.document<Post>('id').then((record) => {
     uniques: { claim: [['User', 'email', '"a"', 'a']] },
   });
   expectType<Map<string, number> | undefined>((await db.write({})).revs);
+  // A record removed at the rev it was judged at, a reservation taken from the holder judged.
+  expectAssignable<syncom.EngineWriteSet>({
+    remove: ['a', ['b', 3]],
+    uniques: {
+      remove: [
+        ['User', 'email', '"a"'],
+        ['User', 'email', '"b"', 'b'],
+      ],
+    },
+  });
   expectType<number | undefined>((await db.records.get('a'))?.rev);
   expectType<'one' | 'many'>((await syncom.createDatabase({ writers: 'many' })).stats().writers.mode);
   expectError(syncom.createDatabase({ writers: 'some' }));

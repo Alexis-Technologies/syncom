@@ -447,14 +447,25 @@ class EntryStore {
       }
       const type = typeof entry.data.$type === 'string' ? entry.data.$type : (this.#catalog.row(sid)?.type ?? null);
       puts.push([TOMBSTONES, sid, JSON.stringify({ type, data: entry.data, meta: entry.meta })]);
-      removals.push(sid);
+      // Several writers: the record goes only at the rev it was judged at — another instance may have revived it
+      // since this one read it, and a removal that knew nothing of that took the revival with the tombstone.
+      removals.push(this.#isConcurrent ? [sid, entry.rev ?? 0] : sid);
       folded.push([sid, entry]);
     }
     if (removals.length === 0) return [];
     const batch = { kv: { put: puts }, remove: removals };
     if (copies.length > 0) batch.copies = { put: copies };
-    await this.#write(batch);
+    try {
+      await this.#write(batch);
+    } catch (error) {
+      // A record another instance moved first: nothing of the set landed; what it read is dropped, and the sweep
+      // finds the records as they are at its next pass.
+      if (error?.code !== 'ALX_ERR_WRITE_CONFLICT') throw error;
+      for (let i = 0; i < folded.length; i++) this.forget(folded[i][0]);
+      return [];
+    }
     for (let i = 0; i < marks.length; i++) marks[i]();
+    const gone = [];
     for (let i = 0; i < folded.length; i++) {
       const pair = folded[i];
       const sid = pair[0];
@@ -462,8 +473,9 @@ class EntryStore {
       await this.#drop(sid, new Set(), 0);
       this.#folded.add(sid);
       this.remember(sid, entry);
+      gone.push(sid);
     }
-    return removals;
+    return gone;
   }
 
   /**

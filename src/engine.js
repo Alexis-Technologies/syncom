@@ -29,9 +29,11 @@
 //   log      the op log's medium (src/log.js owns the log itself)
 //   write    one write set — records (each with the pieces it makes and drops),
 //            kv puts and removals, copies, reservations (`uniques`: `drop` every
-//            row of `[entity, key]`, `remove` the row of `[entity, key, value]`,
-//            `put` `[entity, key, value, sid]` over whatever holds it, in that
-//            order) — landed whole where the medium has transactions
+//            row of `[entity, key]`, `remove` the row of `[entity, key, value]` —
+//            or `[entity, key, value, sid]`, the holder the remover judged: the
+//            row goes only where it still names that sid — `put` `[entity, key,
+//            value, sid]` over whatever holds it, in that order) — landed whole
+//            where the medium has transactions
 //            (`capabilities.atomicBatch`), in order otherwise, the reservations
 //            before the kv puts and the records; it resolves `{ assigned }`, a
 //            Map of the `_id` of every record it made new (empty where it made none)
@@ -43,7 +45,9 @@
 // of the record), a record row of a write set MAY carry the `rev` it was based on
 // (0: the record must not exist) and `uniques.claim` `[entity, key, value, sid]`
 // (a put only where no other sid holds the value) — a set where any of them moved
-// lands nothing and fails ALX_ERR_WRITE_CONFLICT (`sids`, `uniques`); the log
+// lands nothing and fails ALX_ERR_WRITE_CONFLICT (`sids`, `uniques`); a removal
+// MAY be `[sid, rev]`, the record removed only at the rev it was judged at
+// (another rev, or no record, the same conflict); the log
 // store's `append(…, { with })` lands a write set in the group's transaction;
 // and a set answers `revs` beside `assigned`, sid → the rev each record it wrote
 // now has. A slot is held by a named lock, and its handle is opened as that

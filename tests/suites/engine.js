@@ -619,6 +619,19 @@ const runEngineTests = ({ create, root, afterEach = null }) => {
         ['"a@x"', 'r0'],
         ['"c@x"', 'r3'],
       ]);
+      // A removal that names the holder it judged takes the value only where the row still names that sid.
+      await db.write({ uniques: { remove: [['Task', 'email', '"c@x"', 'r9']] } });
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"c@x"'), 'r3', "another holder's: left");
+      await db.write({
+        uniques: {
+          remove: [
+            ['Task', 'email', '"c@x"', 'r3'],
+            ['Task', 'email', '"none"', 'r3'],
+          ],
+        },
+      });
+      assert.strictEqual(await db.uniques.get('Task', 'email', '"c@x"'), null);
+      await db.write({ uniques: { put: [['Task', 'email', '"c@x"', 'r3']] } });
       // A drop takes every row of the key and nothing else.
       await db.write({ uniques: { drop: [['Task', 'email']] } });
       assert.deepStrictEqual(await db.uniques.list('Task', 'email'), []);
