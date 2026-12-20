@@ -291,6 +291,15 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Added
 
+- **A database narrows what a caller may hand the driver syntax.** `/mql` is an API for the application's own
+  code: a `$regex` runs as it is given and a stage holds 100 000 rows. An application that lets a request's caller
+  build a filter can now say so: `createDatabase({ mql: { regex: false, limits: { stageRows, pattern, batch } } })`.
+  `regex: false` refuses a pattern — a `RegExp`, a `$regex` — anywhere in a filter, an update, a projection, a
+  pipeline or a bulk's operations, before anything is read or written; `limits` lowers how many rows a stage holds,
+  how long a pattern is, and how many documents one `insertMany()` or `bulkWrite()` takes (unbounded by default).
+  A setting only narrows — a limit past the bound it lowers is an `ArgumentError` at the open — and a database that
+  sets none pays nothing: its methods are not wrapped. MQL-10. Budgets raised by measure: `/mql` 23.3 (23.252 KB, 959
+  B of it), `/all` 253.3 (253.300 KB, 904 B).
 - **A connector says when its backend last answered.** `replication.stats()` has `lastPull` and `lastPush`: when
   the backend last answered a pull (a page, or a page of its stream) and a push, in ms, `null` before the first.
   They are kept with the checkpoint, so a restart says how long the backend has gone unread before it reads it

@@ -203,8 +203,11 @@ These are the areas where a report matters most, roughly in order:
   name in it cannot reach `Object.prototype`, an array index or a nested value cannot exhaust the process (those
   are in scope: report one that can), but WHAT it reads and writes is the caller's to say — a filter matches any
   record of the collection, an update writes any field, a `$regex` is run as given (a pattern that backtracks
-  costs the event loop: `/mcp` and a sync host's `query` gate patterns, `/mql` does not), and a pipeline may hold
-  100 000 rows a stage. An application that takes these from a request authorizes, shapes and bounds them first.
+  costs the event loop: `/mcp` and a sync host's `query` gate patterns by default, `/mql` only where the database
+  says so), and a pipeline may hold 100 000 rows a stage. An application that takes these from a request
+  authorizes and shapes them first, and narrows what `/mql` takes: `createDatabase({ mql: { regex: false, limits:
+  { stageRows, pattern, batch } } })` refuses a pattern anywhere in a filter, an update, a projection or a pipeline
+  and lowers the bounds. A pattern that gets through where `regex` is left on is not in scope.
 - Several instances over one medium (`writers: 'many'`, a follower, a shared database's tabs) are ONE trust
   domain: each holds the medium's credentials and may write every record. A slot's lock, the `@maintenance` lock
   and a named lock of `/locks` coordinate instances that cooperate — a named lock is advisory, its fencing token

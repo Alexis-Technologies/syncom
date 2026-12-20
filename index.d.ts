@@ -2361,6 +2361,11 @@ export interface StorageOptions<S extends Schema = Schema> {
    * slot is held (`ALX_ERR_LOCKED` while one is).
    */
   writers?: 'one' | 'many' | WritersOptions;
+  /**
+   * What the driver syntax (`@alexify/syncom/mql`, a plugin) lets a caller hand its methods: `regex: false` refuses a
+   * pattern, a limit lowers one of its bounds. Nothing narrowed by default.
+   */
+  mql?: MqlOptions;
   /** The listener cap of the storage and its sync manager (default 100); exceeding it throws. */
   maxListeners?: number;
   /** The in-memory entry cache: the last `max` records read or written (default 5000); a live Record pins its own. */
@@ -2463,6 +2468,28 @@ export interface WriteConflictInfo {
 }
 
 /** `createDatabase({ writers })` in full: who writes the database and, with several writers, how a write is made again after a conflict. */
+/**
+ * `createDatabase({ mql })`: what the driver syntax (`@alexify/syncom/mql`) lets a caller hand its methods. Nothing
+ * is narrowed by default — it is an API for the application's own code; an application that lets a request's caller
+ * build a filter narrows it here. A setting of another shape, and a limit past the bound it lowers, is an
+ * `ArgumentError` at the open.
+ */
+export interface MqlOptions {
+  /**
+   * Whether a pattern runs — a `RegExp`, a `$regex` — anywhere in a filter, an update, a projection or a pipeline.
+   * `true` by default; `false` refuses one as an `ArgumentError`.
+   */
+  regex?: boolean;
+  limits?: {
+    /** How many rows a stage of a pipeline that holds rows may hold: 100 000 by default, and at most. */
+    stageRows?: number;
+    /** How long a pattern may be, in characters: 1 000 by default, and at most. */
+    pattern?: number;
+    /** How many documents one `insertMany()`, and operations one `bulkWrite()`, takes: no bound by default. */
+    batch?: number;
+  };
+}
+
 export interface WritersOptions {
   /** `'many'` where left out: an object given is several writers' (`{ mode: 'one' }` alone is one writer by name, and takes nothing else). */
   mode?: 'one' | 'many';

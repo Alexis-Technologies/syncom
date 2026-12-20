@@ -115,6 +115,18 @@ On a follower, the readers run over the follower's own instance, and every write
 and answers it as it would its own: the same `insertedId`, the same `ALX_ERR_BULK_WRITE`. A filter crosses to the
 leader as JSON, with a `RegExp` sent as `{ $regex, $options }`.
 
+## Take a filter from a request
+
+<<< @/examples/mongodb-syntax.mjs#caller
+
+`/mql` is built for your own code: by default a `$regex` runs as it is given, and a pattern that backtracks holds
+the event loop. When a filter, an update or a pipeline comes from the caller of a request, say so in
+`createDatabase({ mql })`. `regex: false` refuses a pattern anywhere in what a method is handed, with an
+`ArgumentError` before anything is read; `limits` lowers how many rows a pipeline's stage may hold (`stageRows`),
+how long a pattern may be (`pattern`) and how many documents one `insertMany()` or `bulkWrite()` takes (`batch`).
+A limit can only be lowered. What a caller may read and write is still yours to check: a filter matches any record
+of the collection.
+
 ## Limitations
 
 - **Records are JSON.** There are no BSON types: a `Date` is stored as ISO text, `$type`'s numeric aliases (`int`,

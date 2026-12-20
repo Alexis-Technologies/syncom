@@ -34,11 +34,11 @@ const STAGES = new Set([
 const SORTED_LIMIT = 1024;
 const ACCUMULATORS = new Set(['$sum', '$avg', '$min', '$max', '$first', '$last', '$push', '$addToSet', '$count']);
 
-const limited = (stage) =>
-  new SyncomError(`aggregate(): ${stage} holds more than ${MAX_STAGE_ROWS} rows`, {
+const limited = (stage, max) =>
+  new SyncomError(`aggregate(): ${stage} holds more than ${max} rows`, {
     code: 'ALX_ERR_STAGE_LIMIT',
     stage,
-    max: MAX_STAGE_ROWS,
+    max,
   });
 
 // A pipeline's stage as `{ name, spec }`: one key, a stage /mql runs.
@@ -216,15 +216,15 @@ const countStage = async function* (rows, name) {
 // rows that shift is the cost — 20 000 of 50 000 kept so took three times the scan — so the rows are gathered to
 // twice the limit (MAX_STAGE_ROWS at most), sorted and cut back to it, and a row no better than the worst kept is
 // passed by: the same rows in the same order, never more held than a stage may hold.
-const sortStage = async function* (rows, keys, limit) {
+const sortStage = async function* (rows, keys, limit, max) {
   const order = byKeys(keys);
   const held = [];
   const isGathered = limit > SORTED_LIMIT;
-  const room = Math.min(limit * 2, MAX_STAGE_ROWS);
+  const room = Math.min(limit * 2, max);
   let worst = null;
   for await (const row of rows) {
     if (limit === 0) {
-      if (held.length >= MAX_STAGE_ROWS) throw limited('$sort');
+      if (held.length >= max) throw limited('$sort', max);
       held.push(row);
       continue;
     }
@@ -235,7 +235,7 @@ const sortStage = async function* (rows, keys, limit) {
         held.sort(order);
         held.length = limit;
         worst = held[limit - 1];
-      } else if (held.length > MAX_STAGE_ROWS) throw limited('$sort');
+      } else if (held.length > max) throw limited('$sort', max);
       continue;
     }
     if (held.length === limit && order(row, held[held.length - 1]) >= 0) continue;
@@ -248,7 +248,7 @@ const sortStage = async function* (rows, keys, limit) {
     }
     held.splice(low, 0, row);
     if (held.length > limit) held.pop();
-    if (held.length > MAX_STAGE_ROWS) throw limited('$sort');
+    if (held.length > max) throw limited('$sort', max);
   }
   if (limit === 0 || isGathered) held.sort(order);
   if (isGathered && held.length > limit) held.length = limit;
@@ -322,7 +322,7 @@ const endOf = (op, state) => {
   return state.value ?? null;
 };
 
-const groupStage = async function* (rows, spec) {
+const groupStage = async function* (rows, spec, max) {
   const groups = new Map();
   let held = 0;
   for await (const row of rows) {
@@ -330,7 +330,7 @@ const groupStage = async function* (rows, spec) {
     const key = keyOf(id === undefined || id === REMOVE ? null : id);
     let group = groups.get(key);
     if (group === undefined) {
-      if (++held > MAX_STAGE_ROWS) throw limited('$group');
+      if (++held > max) throw limited('$group', max);
       const states = [];
       for (let i = 0; i < spec.fields.length; i++) states.push(startOf(spec.fields[i].op));
       group = { id: id === undefined || id === REMOVE ? null : id, states };
@@ -340,7 +340,7 @@ const groupStage = async function* (rows, spec) {
       const { op, expression } = spec.fields[i];
       const value = op === '$count' ? undefined : evaluate(expression, row);
       held += accumulate(op, group.states[i], value === REMOVE ? undefined : value);
-      if (held > MAX_STAGE_ROWS) throw limited('$group');
+      if (held > max) throw limited('$group', max);
     }
   }
   for (const group of groups.values()) {
@@ -359,9 +359,10 @@ const addFields = (spec) => (row) => {
 
 /**
  * The stages `planOf` left, run in memory over `rows` (an async iterable): an async iterable of what comes out.
- * `predicateOf(query)` is the row test of a `$match` (the collection's cursor, src/query/cursor.js `matches`).
+ * `predicateOf(query)` is the row test of a `$match` (the collection's cursor, src/query/cursor.js `matches`);
+ * `max` how many rows a stage that holds rows may hold (the database's `mql.limits.stageRows`).
  */
-const runStages = (rows, stages, predicateOf) => {
+const runStages = (rows, stages, predicateOf, max = MAX_STAGE_ROWS) => {
   let out = rows;
   for (let i = 0; i < stages.length; i++) {
     const { name, spec } = stages[i];
@@ -370,9 +371,10 @@ const runStages = (rows, stages, predicateOf) => {
       out = matchStage(out, predicateOf(spec));
     } else if (name === '$project' || name === '$unset') out = spec === null ? out : mapStage(out, spec);
     else if (name === '$addFields' || name === '$set') out = mapStage(out, addFields(spec));
-    else if (name === '$group') out = groupStage(out, spec);
-    else if (name === '$sort') out = sortStage(out, spec, stages[i + 1]?.name === '$limit' ? stages[i + 1].spec : 0);
-    else if (name === '$skip') out = skipStage(out, spec);
+    else if (name === '$group') out = groupStage(out, spec, max);
+    else if (name === '$sort') {
+      out = sortStage(out, spec, stages[i + 1]?.name === '$limit' ? stages[i + 1].spec : 0, max);
+    } else if (name === '$skip') out = skipStage(out, spec);
     else if (name === '$limit') out = limitStage(out, spec);
     else if (name === '$count') out = countStage(out, spec);
     else out = unwindStage(out, spec);

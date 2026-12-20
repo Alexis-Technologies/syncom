@@ -13,6 +13,7 @@ import type {
   BulkWriteResult,
   ModifyResult,
   MqlWriteError,
+  MqlOptions,
 } from '../src/mql/mql.js';
 import { query } from '../src/query/query.js';
 import { createDatabase } from '../index.js';
@@ -62,6 +63,11 @@ expectType<Promise<UpdateResult>>(db.User.updateMany({}, { $set: { seen: true } 
 // Several writers: how often and for how long the method's transaction is made again after a conflict.
 expectType<Promise<UpdateResult>>(db.User.updateMany({}, { $set: { seen: true } }, { retries: 1, retryFor: 200 }));
 expectError(db.User.deleteOne({}, { retries: '1' }));
+// What the driver syntax takes from a caller, narrowed by the database.
+expectAssignable<Parameters<typeof createDatabase>[0]>({ mql: { regex: false, limits: { stageRows: 10, batch: 5 } } });
+expectAssignable<MqlOptions>({ limits: { pattern: 100 } });
+expectError<MqlOptions>({ regex: 'no' });
+expectError<MqlOptions>({ limits: { rows: 1 } });
 expectType<Promise<UpdateResult>>(db.User.replaceOne({ sid: 'ada' }, { name: 'Ada', age: 37 }));
 expectType<Promise<DeleteResult>>(db.User.deleteMany({ age: { $gt: 100 } }));
 expectType<Promise<MqlDocument<User> | null>>(

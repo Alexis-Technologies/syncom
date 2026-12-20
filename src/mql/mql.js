@@ -8,10 +8,13 @@
 // `findOneAndReplace`, `findOneAndDelete` and `bulkWrite`, ./writes.js — what a follower of /shared forwards to its
 // leader, the readers run over its own instance. A document is `{ _id, sid, ...data }`; a filter, an update and a
 // pipeline are translated by ./filter.js, ./update.js and ./aggregate.js. `distinct()` stays the collection's own
-// (src/collection.js): a plugin's method never shadows a Collection's. Requires reads.js and writes.js only.
+// (src/collection.js): a plugin's method never shadows a Collection's. What a caller may hand the methods is
+// narrowed by `createDatabase({ mql: { regex, limits } })` (./settings.js): nothing by default. Requires reads.js,
+// writes.js and settings.js only.
 
 const { findOf, countOf, aggregateOf, optionsOf } = require('./reads.js');
 const { writersOf } = require('./writes.js');
+const { settingsOf, narrowed } = require('./settings.js');
 
 // The writers among the methods: what a follower of /shared forwards to its leader.
 const WRITERS = Object.freeze([
@@ -29,7 +32,7 @@ const WRITERS = Object.freeze([
 ]);
 
 /** The readers of the plugin, `this` the collection (a SharedCollection's the current instance's). */
-const readersOf = (storage) => ({
+const readersOf = (storage, settings) => ({
   /** A FindCursor over the documents `filter` matches: `{ sort, skip, limit, projection }`. */
   find(filter = {}, options = {}) {
     return findOf(this, storage, filter, options);
@@ -49,7 +52,7 @@ const readersOf = (storage) => ({
   },
   /** An AggregationCursor over what `pipeline` makes of the collection's documents. */
   aggregate(pipeline = [], options = {}) {
-    return aggregateOf(this, storage, pipeline, options);
+    return aggregateOf(this, storage, pipeline, options, settings.stageRows);
   },
 });
 
@@ -57,9 +60,12 @@ const readersOf = (storage) => ({
 const mql = Object.freeze({
   name: 'mql',
   requires: ['query'],
-  setup: ({ storage }) => ({
-    collection: { methods: { ...readersOf(storage), ...writersOf(storage) }, writers: WRITERS },
-  }),
+  setup: ({ storage, options }) => {
+    // What this database lets a caller hand the methods (`createDatabase({ mql })`): checked here, at the open.
+    const settings = settingsOf(options.mql);
+    const methods = narrowed({ ...readersOf(storage, settings), ...writersOf(storage) }, settings);
+    return { collection: { methods, writers: WRITERS } };
+  },
 });
 
 module.exports = { WRITERS, mql };

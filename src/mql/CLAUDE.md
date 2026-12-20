@@ -9,7 +9,10 @@ holds for the whole repository is in [CLAUDE.md](../../CLAUDE.md).
 ```
 src/mql/mql.js            @alexify/syncom/mql — the `mql` plugin (requires `query`): setup hands the core `collection: { methods,
                           writers }`, the readers and the writers below, WRITERS the ones a follower forwards — requires reads.js,
-                          writes.js only
+                          writes.js and settings.js only
+src/mql/settings.js       settingsOf (`createDatabase({ mql: { regex, limits } })` checked), narrowed (the methods behind a check
+                          of what they were handed, where a setting narrows), checkPatterns, MAX_PATTERN — requires base.js and
+                          aggregate.js only
 src/mql/reads.js          findOf, countOf, aggregateOf; a record as a document (`documentFrom`: `{ _id, sid, ...data }`, `$type`
                           left out), `landed` (an `_id` once the record landed), `matcherOf`, `selectOf`, `optionsOf` — requires
                           filter.js, base.js, expressions.js, aggregate.js and cursor.js only
@@ -80,6 +83,16 @@ $options }`, which the filter takes). A reader reads through `this.select` alone
   a transaction. A refusal of a row's own (ROW_CODES, kept equal to src/collection.js's by tests/mql.test.js) is a bulk's
   verdict; any other failure is thrown as it is. `ALX_ERR_BULK_WRITE`'s `writeErrors` and `result` are JSON: they cross
   /shared's channel.
+- **A database may narrow what a caller hands the methods; it never widens it.** `/mql` is an API for the
+  application's code (SECURITY.md), so by default a pattern runs and the bounds are the zone's own. An application
+  that lets a request's caller through sets the database's `mql` option — `regex: false`, `limits.stageRows`,
+  `limits.pattern`, `limits.batch` (./settings.js, checked at the open: a limit is a positive integer at most the
+  zone's bound — lowered, never raised; `batch` has no bound of the zone's). `narrowed` wraps the methods ONCE a database, and only where
+  a setting narrows (`isOpen`: none wrapped by default, nothing walked): every pattern in a method's filter, update,
+  projection or pipeline (`checkPatterns`: a RegExp, a `$regex`, own keys, arrays, MAX_WALK deep — /mcp's
+  `forbidRegex` in this zone's words) is refused with `regex: false` or past `pattern`, a batch past `batch` — an
+  ArgumentError thrown by the methods that answer a cursor (`find`, `aggregate`), a rejection of the others.
+  `stageRows` is handed to `runStages`. A new method that takes a filter gets its line in `WALKED`.
 - **A stage holds MAX_STAGE_ROWS (100 000) at most.** The cursor answers a pipeline's leading `$match`, `$sort`, `$skip`,
   `$limit`; the rest streams through ./aggregate.js. A `$sort` with a `$limit` after it keeps the limit (a TopK), a
   `$group` counts its groups and the values it keeps; past the bound, `ALX_ERR_STAGE_LIMIT`. Values sort as syncom's

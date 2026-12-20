@@ -108,7 +108,7 @@ with every plugin registered (see
 | prosemirror — browser (@alexify/syncom/prosemirror) | 52.3 KB | 22.3 KB | 8.4 KB | 9.5 KB |
 | store — browser (@alexify/syncom/store) | 8.9 KB | 3.6 KB | 1.5 KB | 1.5 KB |
 | inspect — browser (@alexify/syncom/inspect) | 29.2 KB | 13.3 KB | 5.7 KB | 5.8 KB |
-| all — browser (@alexify/syncom/all) | 1835.7 KB | 733.0 KB | 252.4 KB | 252.4 KB |
+| all — browser (@alexify/syncom/all) | 1840.6 KB | 735.6 KB | 253.3 KB | 253.3 KB |
 | text — browser (@alexify/syncom/text) | 302.0 KB | 129.4 KB | 45.6 KB | 45.6 KB |
 | tree — browser (@alexify/syncom/tree) | 54.3 KB | 24.4 KB | 9.3 KB | 9.3 KB |
 | signing — browser (@alexify/syncom/signing) | 40.7 KB | 18.5 KB | 7.4 KB | 7.5 KB |
@@ -123,7 +123,7 @@ with every plugin registered (see
 | versions — browser (@alexify/syncom/versions) | 311.0 KB | 129.0 KB | 46.9 KB | 46.9 KB |
 | local — browser (@alexify/syncom/local) | 21.3 KB | 8.2 KB | 3.4 KB | 3.4 KB |
 | locks — browser (@alexify/syncom/locks) | 59.0 KB | 24.0 KB | 9.0 KB | 9.0 KB |
-| mql — browser (@alexify/syncom/mql) | 146.7 KB | 67.1 KB | 22.3 KB | 22.4 KB |
+| mql — browser (@alexify/syncom/mql) | 151.6 KB | 69.6 KB | 23.3 KB | 23.3 KB |
 | state — browser (@alexify/syncom/state) | 17.3 KB | 8.1 KB | 3.3 KB | 3.4 KB |
 | dump — browser (@alexify/syncom/dump) | 85.5 KB | 38.1 KB | 14.6 KB | 14.6 KB |
 | connector — browser (@alexify/syncom/connector) | 98.5 KB | 34.2 KB | 11.6 KB | 11.6 KB |
@@ -141,7 +141,7 @@ with every plugin registered (see
 | mcp — browser | 15.2 KB | 7.2 KB | 3.2 KB | 3.2 KB |
 | pipeline — browser (@alexify/syncom/pipeline) | 30.2 KB | 12.2 KB | 5.0 KB | 5.0 KB |
 | cleanup — browser (@alexify/syncom/cleanup) | 21.2 KB | 9.2 KB | 4.0 KB | 4.0 KB |
-| core + every block, in one bundle (= /all) | — | — | 252.7 KB | 252.4 KB ± 0.3 |
+| core + every block, in one bundle (= /all) | — | — | 253.6 KB | 253.3 KB ± 0.35 |
 
 ## Quick Start
 

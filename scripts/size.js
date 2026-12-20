@@ -1128,7 +1128,9 @@ const ENTRIES = [
   // measured, 61 B of it). 252.2, raised by measure.
   // 252.45 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (252.417 KB
   // measured, 250 B of it). 252.45, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 252.45 },
+  // 253.3 with createDatabase({ mql }) narrows what a caller may hand the driver syntax (src/mql/settings.js)
+  // (253.300 KB measured, 904 B of it). 253.3, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 253.3 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1848,7 +1850,9 @@ const ENTRIES = [
   // 325 B of it). 22.15, raised by measure.
   // 22.35 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (22.315 KB measured, 194 B of
   // it). 22.35, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 22.35 },
+  // 23.3 with createDatabase({ mql }) narrows what a caller may hand the driver syntax (src/mql/settings.js) (23.252
+  // KB measured, 959 B of it). 23.3, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 23.3 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

@@ -116,6 +116,7 @@ export type {
   RetryOptions,
   WriteConflictInfo,
   WritersOptions,
+  MqlOptions,
   StorageEntry,
   Node,
   SyncOptions,

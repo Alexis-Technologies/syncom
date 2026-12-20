@@ -179,7 +179,7 @@ const countOf = async (collection, filter, given) => {
 };
 
 /** An AggregationCursor over what `pipeline` makes of the collection's documents. */
-const aggregateOf = (collection, storage, pipeline, given) => {
+const aggregateOf = (collection, storage, pipeline, given, maxRows) => {
   optionsOf('aggregate', given, []);
   const plan = planOf(pipeline);
   const read = { query: plan.query, sort: plan.sort, skip: plan.skip, limit: plan.limit, project: null, fields: null };
@@ -190,7 +190,7 @@ const aggregateOf = (collection, storage, pipeline, given) => {
     const cursor = collection.select(query);
     return (doc) => cursor.matches(doc);
   };
-  const open = () => runStages(docs().open(), plan.stages, predicateOf);
+  const open = () => runStages(docs().open(), plan.stages, predicateOf, maxRows);
   return new AggregationCursor(open, plan.stages.length === 0 ? () => docs().all() : null);
 };
 

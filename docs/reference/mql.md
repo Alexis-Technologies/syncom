@@ -256,8 +256,22 @@ held to one rule before it is used, and no number in them sizes what the process
 | How deep an expression nests | 64 levels, checked once where the projection or the stage is parsed; deeper is an `ArgumentError` |
 | How deep a filter nests | 32 levels of `$and`, `$or`, `$nor`, `$not`, `$elemMatch` |
 
-A `$regex` from a caller is run as it is, and a stage holds up to 100 000 rows: put a limit of your own in front of
-input you do not trust (see [Security](https://github.com/Alexis-Technologies/syncom/blob/main/SECURITY.md)).
+A `$regex` from a caller is run as it is, and a stage holds up to 100 000 rows — unless the database narrows what
+the methods take:
+
+| `createDatabase({ mql })` | Default | What it does |
+| --- | --- | --- |
+| `regex` | `true` | `false` refuses a pattern — a `RegExp`, a `$regex` — anywhere in a filter, an update (a `$pull`'s condition), a projection (`$elemMatch`), a pipeline or a bulk's operations: an `ArgumentError`, thrown by `find()` and `aggregate()`, a rejection of the others. Nothing is read or written |
+| `limits.pattern` | 1 000 | How long a pattern may be, in characters; longer is an `ArgumentError`. 1 000 at most: the cursor's own bound |
+| `limits.stageRows` | 100 000 | How many rows a stage that holds rows may hold; past it, `ALX_ERR_STAGE_LIMIT` with `max` the limit. 100 000 at most |
+| `limits.batch` | none | How many documents one `insertMany()`, and operations one `bulkWrite()`, takes; more is an `ArgumentError` and nothing of the batch lands |
+
+A setting only narrows: a limit is a positive integer at most the bound it lowers, and a setting of another shape or
+name is an `ArgumentError` at the open. The methods are checked at their doors, before a filter is translated, and
+only in a database that set something: with none, no call costs anything more. On a follower of a shared database
+the readers are held to its own instance's settings and the writers to the leader's as well. What a filter may READ
+and an update may WRITE is still the application's to authorize (see
+[Security](https://github.com/Alexis-Technologies/syncom/blob/main/SECURITY.md)).
 
 ## Not supported
 

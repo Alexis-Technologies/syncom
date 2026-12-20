@@ -3,9 +3,9 @@
 // `@alexify/syncom/shared` (`shared.collection('User')`) — the readers over this instance, the writers the leader's.
 // A document is `{ _id, sid, ...data }`: `_id` the storage's own id of the record, `sid` the one every node knows.
 
-import type { Plugin, RecordData, LocalId } from '../../index.js';
+import type { Plugin, RecordData, LocalId, MqlOptions } from '../../index.js';
 
-export type { Plugin, RecordData, LocalId };
+export type { Plugin, RecordData, LocalId, MqlOptions };
 
 /** A record as the driver's calls answer it: its storage `_id` (null where the engine keeps none), its sid, its data. */
 export type MqlDocument<R = RecordData> = { _id: LocalId | null; sid: string } & Omit<R, '_id' | 'sid'>;

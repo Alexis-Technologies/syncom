@@ -1367,6 +1367,99 @@ const runMqlTests = () => {
     });
   });
 
+  describe('mql: what a caller may hand in, narrowed by the database', () => {
+    it('should run a pattern and hold the zone’s own bounds where nothing is set', async (t) => {
+      const db = await people(t);
+      assert.deepStrictEqual(names(await db.User.find({ name: /^A/ }).toArray()), ['Ada']);
+      assert.strictEqual(await db.User.countDocuments({ name: { $regex: '^B', $options: 'i' } }), 1);
+      const docs = [];
+      for (let i = 0; i < 20; i++) docs.push({ n: i });
+      assert.strictEqual((await db.User.insertMany(docs)).insertedCount, 20, 'no batch bound of its own');
+    });
+
+    it('should refuse a pattern anywhere in what a method is handed with regex: false, and one past the limit', async (t) => {
+      const db = await people(t, { mql: { regex: false } });
+      const { User } = db;
+      const refused = {
+        name: 'ArgumentError',
+        message: /\$regex is not allowed here: createDatabase\({ mql: { regex: true } }\)/,
+      };
+      // The methods that answer a cursor throw; the others reject.
+      assert.throws(() => User.find({ name: /^A/ }), refused);
+      assert.throws(() => User.find({ name: { $regex: '^A' } }), refused);
+      assert.throws(
+        () => User.find({ $or: [{ age: 1 }, { tags: { $in: ['x', /^m/] } }] }),
+        refused,
+        'nested, in a list',
+      );
+      assert.throws(
+        () => User.find({}, { projection: { tags: { $elemMatch: { $regex: 'm' } } } }),
+        refused,
+        'a projection',
+      );
+      assert.throws(
+        () => User.aggregate([{ $match: { name: { $regex: '^A', $options: 'i' } } }]),
+        refused,
+        'a pipeline',
+      );
+      await assert.rejects(User.findOne({ name: /^A/ }), refused);
+      await assert.rejects(User.countDocuments({ name: /^A/ }), refused);
+      await assert.rejects(User.updateMany({ name: /^A/ }, { $set: { seen: true } }), refused);
+      await assert.rejects(User.updateOne({}, { $pull: { tags: { $regex: 'm' } } }), refused, 'an update’s condition');
+      await assert.rejects(User.deleteMany({ name: /^A/ }), refused);
+      await assert.rejects(User.findOneAndUpdate({ name: /^A/ }, { $set: { seen: true } }), refused);
+      await assert.rejects(User.findOneAndDelete({ name: /^A/ }), refused);
+      await assert.rejects(User.replaceOne({ name: /^A/ }, { name: 'x' }), refused);
+      await assert.rejects(User.bulkWrite([{ deleteOne: { filter: { name: /^A/ } } }]), refused, 'a bulk’s operation');
+      // Nothing was changed by a refusal, and what holds no pattern runs as ever.
+      assert.strictEqual(await User.countDocuments({}), 5);
+      assert.deepStrictEqual(names(await User.find({ name: 'Ada' }).toArray()), ['Ada']);
+      assert.strictEqual((await User.updateMany({ age: { $gt: 30 } }, { $set: { senior: true } })).modifiedCount, 2);
+      // A pattern is let through and held to a length where the database says so.
+      const short = await people(t, { mql: { limits: { pattern: 4 } } });
+      assert.deepStrictEqual(names(await short.User.find({ name: /^A/ }).toArray()), ['Ada']);
+      const long = { name: 'ArgumentError', message: /\$regex is longer than 4 characters \(mql\.limits\.pattern\)/ };
+      assert.throws(() => short.User.find({ name: /^Adaaa/ }), long);
+      await assert.rejects(short.User.countDocuments({ name: { $regex: '^Adaaa' } }), long);
+    });
+
+    it('should hold a stage and a batch to the limits the database sets, and refuse a setting that widens', async (t) => {
+      // Five at most in one call: what the five people come in with.
+      const db = await people(t, { mql: { limits: { stageRows: 3, batch: 5 } } });
+      const { User } = db;
+      await assert.rejects(User.aggregate([{ $group: { _id: '$name' } }]).toArray(), (error) => {
+        assert.deepStrictEqual([error.code, error.stage, error.max], ['ALX_ERR_STAGE_LIMIT', '$group', 3]);
+        return true;
+      });
+      const older = [{ $match: { age: { $gt: 30 } } }, { $group: { _id: '$name' } }];
+      assert.strictEqual((await User.aggregate(older).toArray()).length, 2, 'a stage within the limit runs');
+      const six = [];
+      for (let i = 0; i < 6; i++) six.push({ n: i });
+      const batch = { name: 'ArgumentError', message: /takes 5 at most in one call \(mql\.limits\.batch\): 6 given/ };
+      await assert.rejects(User.insertMany(six), batch);
+      const operations = [];
+      for (let i = 0; i < 6; i++) operations.push({ insertOne: { document: { n: i } } });
+      await assert.rejects(User.bulkWrite(operations), batch);
+      assert.strictEqual((await User.insertMany(six.slice(0, 2))).insertedCount, 2);
+      assert.strictEqual(await User.countDocuments({}), 7, 'nothing of a batch refused landed');
+      // A setting narrows: an unknown one, one of another type, a limit past the zone's own bound are refused at the open.
+      const bad = [
+        [{ regex: 'no' }, /regex is a boolean/],
+        [{ limits: { stageRows: 100_001 } }, /stageRows is a positive integer, 100000 at most/],
+        [{ limits: { pattern: 1001 } }, /pattern is a positive integer, 1000 at most/],
+        [{ limits: { batch: 0 } }, /batch is a positive integer$/],
+        [{ limits: { batch: 1.5 } }, /batch is a positive integer$/],
+        [{ limits: { rows: 5 } }, /unknown limit 'rows'/],
+        [{ regexp: false }, /unknown option 'regexp'/],
+        [[], /mql is an object/],
+        [{ limits: 5 }, /limits is an object/],
+      ];
+      for (const [given, message] of bad) {
+        await assert.rejects(open(t, { mql: given }), { name: 'ArgumentError', message }, JSON.stringify(given));
+      }
+    });
+  });
+
   describe('mql: what an update changed', () => {
     it('should count as modified the records whose reading an update moved, whatever the operator laid', async (t) => {
       const db = await people(t);

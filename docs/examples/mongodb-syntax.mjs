@@ -137,6 +137,27 @@ await lean.Note.insertOne({ text: 'hello' });
 console.log(await lean.Note.countDocuments({ text: /^h/ })); // 1
 // #endregion lean
 assert.deepEqual(log, ['1']);
+log.length = 0;
+
+// #region caller
+// A database whose filters come from the callers of a request: no pattern, smaller bounds.
+const exposed = await createDatabase({
+  engine: memoryEngine(),
+  path: 'public',
+  schema: { entities: { Task: {} } },
+  mql: { regex: false, limits: { stageRows: 1000, batch: 100 } },
+});
+await exposed.Task.insertOne({ title: 'Write the report' });
+const fromRequest = { title: { $regex: '^(a+)+$' } }; // what a caller sent
+try {
+  await exposed.Task.findOne(fromRequest);
+} catch (error) {
+  console.log(error.name); // ArgumentError: nothing was read
+}
+console.log(await exposed.Task.countDocuments({ title: 'Write the report' })); // 1: a filter without a pattern runs
+// #endregion caller
+assert.deepEqual(log, ['ArgumentError', '1']);
+await exposed.close();
 
 await lean.close();
 await db.close();
