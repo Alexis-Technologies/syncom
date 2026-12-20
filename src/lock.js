@@ -14,14 +14,18 @@ const { processInfo } = require('./runtime.js');
 // another thread of the process: verified on 24.14), so it holds nothing here.
 //
 // The lock key is a lease. `lock.json` is made once, exclusively, and never
-// written again: `{ id, pid, threadId, host, started, since, ttl }`. Its holder
+// written again: `{ id, pid, threadId, host, started, space, since, ttl }`. Its holder
 // beats under a key of its own (`lock.<id>.beat`, `{ at }`) every third of
 // `ttl` — a key no one else writes, so a beat never lays itself over a lock
 // another opener took (the kv has no compare-and-set). A lock is stale when
 // its process is known gone (another pid of this host, dead; this very pid
-// with another start time: the pid's last incarnation, a container restarted
-// with the same pid), or when it was not beaten for `ttl` (a worker thread
-// that died or was terminated, a pid another process took, another host).
+// with another start time: the pid's last incarnation), or when it was not
+// beaten for `ttl` (a worker thread that died or was terminated, a pid another
+// process took, another host — or another SPACE of this host's name: a pid and
+// a start are a pid namespace's and a boot's, src/runtime.js, so two containers
+// of one `hostname:` over one volume, each its own pid 1 started at its own
+// time, once read each other's live lock as "this pid's last incarnation" and
+// took it at once).
 // The holder fences itself: a beat that failed is `late` and tried again
 // every `poll` ms; two thirds of `ttl` without one that landed — a blocked
 // event loop, a laptop that slept, a clock that jumped, which `check()` tells
@@ -117,15 +121,21 @@ const alive = (pid) => {
 
 const isPositive = (value) => typeof value === 'number' && value > 0;
 
-// Whether a lock (or a claim on one) is stale, judged by `me` — this process: `{ pid, host, started }` —
+// This process and thread, as a lock names its holder and an opener judges one: the pid, and what src/runtime.js
+// tells of it.
+const whoAmI = () => ({ pid: globalThis.process?.pid ?? null, ...processInfo() });
+
+// Whether a lock (or a claim on one) is stale, judged by `me` — this process: `{ pid, host, started, space }` —
 // with `beat` the holder's last beat as read (null for none) and `staleAfter` the opener's own lease where the lock
-// names none. A lock of another host is judged by its beat alone: its pid says nothing here.
+// names none. A lock of another host, or of another space under this host's name (another pid namespace, another
+// boot: a container beside this one, the machine before its restart), is judged by its beat alone: its pid and its
+// start say nothing here.
 const stale = (lock, beat, staleAfter, me) => {
   const ttl = isPositive(lock.ttl) ? lock.ttl : staleAfter;
   const last = typeof beat?.at === 'number' ? beat.at : lock.since;
   const isAged = typeof last !== 'number' || Date.now() - last > ttl;
   const isOtherHost = typeof lock.host === 'string' && typeof me.host === 'string' && lock.host !== me.host;
-  if (isOtherHost) return isAged;
+  if (isOtherHost || (lock.space ?? null) !== me.space) return isAged;
   if (lock.pid !== me.pid) return alive(lock.pid) === false || isAged;
   const isEarlierIncarnation =
     typeof lock.started === 'number' &&
@@ -227,6 +237,7 @@ const takeClaim = async (store, keys, claimKey, me, ttl, depth) => {
     pid: me.pid,
     host: me.host,
     started: me.started,
+    space: me.space,
     since: Date.now(),
     ttl,
   });
@@ -281,8 +292,7 @@ const unsupported = (message, details) => new DataError(message, { code: 'ALX_ER
 // Whether the lease over `keys` of `store` is a live holder's now: read, never taken — what an opener that must not
 // take the lock asks (several writers of one writer's lock, one writer of the slots).
 const peekKey = async ({ store, keys, staleAfter = DEFAULT_STALE }) => {
-  const info = processInfo();
-  const me = { pid: globalThis.process?.pid ?? null, host: info.host, started: info.started };
+  const me = whoAmI();
   const seen = await readState(store, keys);
   return seen.lock !== null && !stale(seen.lock, seen.beat, staleAfter, me);
 };
@@ -309,8 +319,7 @@ const peekLock = async ({ store, path, staleAfter = DEFAULT_STALE }) => {
 const acquireKey = async (given) => {
   const { store, keys, path, mode, staleAfter, poll, timeout, signal, onLost, errors, isGated = false } = given;
   const id = random();
-  const info = processInfo();
-  const me = { pid: globalThis.process?.pid ?? null, host: info.host, started: info.started };
+  const me = whoAmI();
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
   for (;;) {
     if (signal?.aborted) throw signal.reason;
@@ -319,9 +328,10 @@ const acquireKey = async (given) => {
       const body = JSON.stringify({
         id,
         pid: me.pid,
-        threadId: info.threadId,
+        threadId: me.threadId,
         host: me.host,
         started: me.started,
+        space: me.space,
         since: Date.now(),
         ttl: staleAfter,
       });

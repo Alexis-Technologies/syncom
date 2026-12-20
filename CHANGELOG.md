@@ -92,7 +92,7 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 - **The lock key is a lease that frees itself.** A `lock.json` was held for as long as its pid was alive, whatever
   its age: a worker thread that crashed or was `terminate()`d without `close()`, a container restarted under the same
   pid, or a pid another process took kept the database locked until the process restarted. `lock.json` now names its
-  holder (`{ id, pid, threadId, host, started, since, ttl }`) and is never written again; the holder beats under a key
+  holder (`{ id, pid, threadId, host, started, space, since, ttl }`) and is never written again; the holder beats under a key
   of its own (`lock.<id>.beat`) every third of `lock.staleAfter`, which is 30 s now (it was 30 minutes for a lock whose
   pid could not be checked). A lock is stale once its process is known gone (another pid of the host, dead; this pid
   of an earlier start) or once it was not beaten for its holder's lease. The holder fences itself: two thirds of the
@@ -2600,6 +2600,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Two containers given one host name no longer take each other's live lock.** A lock key is stale at once where
+  its process is known gone — another pid of this host that is dead, or this very pid with another start time, "the
+  pid's last incarnation". "This host" was `os.hostname()` alone, and a pid is a pid of one pid namespace: two
+  containers with the same `hostname:` over one volume each run as pid 1, started at their own time, so each read
+  the other's live `lock.json` as its own pid's earlier incarnation and took it over at the open — two writers of
+  one directory, which is what the lock exists to prevent. A lock names the SPACE its pid is a pid of now (`space`:
+  on Linux the kernel's boot id and the pid namespace, `/proc/sys/kernel/random/boot_id` and `/proc/self/ns/pid`;
+  `null` where the platform tells neither), and a lock of another space is judged as another host's is: by its
+  beat alone. The cost is a container that crashed: the next one waits out the lease (`lock.staleAfter`, 30 s)
+  where a restart under the same pid was taken over at once — it cannot see whether that process is gone. The same
+  for a named lock of the `locks` namespace, a slot and a claim. Budgets raised by measure: `/sync` 51.65 (51.604 KB,
+  8 B of it).
 - **A stale lock is taken over under a claim on the lock that was read, a store that fails loses no lease, and a
   listener that throws ends no beat.** Three things of the lock key's lease (the database's `lock.json`, a named
   lock of the `locks` namespace, a slot). (1) The takeover's guard was ONE key for every incarnation of the lock,

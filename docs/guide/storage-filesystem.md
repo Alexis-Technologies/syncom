@@ -103,8 +103,13 @@ instead:
 
 <<< @/examples/storage-filesystem.mjs#wait
 
-`lock: false` turns the lock off when you coordinate instances yourself. The lock is per machine, so on a
-network file system shared by several machines, coordinate them yourself.
+`lock: false` turns the lock off when you coordinate instances yourself. A process id means something on one
+machine and in one container only, so a lock made anywhere else is judged by its renewals alone: two containers
+that share a volume are told apart even under the same `hostname` (on Linux the lock names the kernel's boot and
+the pid namespace), and a container that crashed keeps the directory until its lease runs out, 30 seconds at most:
+the next one cannot see whether that process is gone. Renewals are compared
+across clocks, so machines that share a network file system keep their clocks within a third of the lease (10
+seconds) of each other, or you coordinate them yourself.
 
 ## Limitations
 

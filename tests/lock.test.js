@@ -56,7 +56,10 @@ describe('Exclusive open (lockfile)', () => {
 
   it('should take over a stale lockfile: a dead pid, or an old one with no pid', async (t2) => {
     const { dir, open: createDatabase } = await openTemp(t2);
-    await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify({ pid: 2 ** 31 - 1, id: 'gone', since: Date.now() }));
+    // A pid means something within one space of pids (src/runtime.js): the lock names this process's.
+    const { space } = require('../src/runtime.js').processInfo();
+    const gone = { pid: 2 ** 31 - 1, id: 'gone', since: Date.now(), space };
+    await fs.writeFile(path.join(dir, LOCK_FILE), JSON.stringify(gone));
     const takenOver = await createDatabase();
     assert.notStrictEqual(JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8')).id, 'gone');
     await takenOver.close();
@@ -278,12 +281,14 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
 describe('Exclusive open: the lock key is a lease', () => {
   const { Worker } = require('node:worker_threads');
   const { memory } = require('../src/memory/memory.js');
-  const { processInfo } = require('../src/runtime.js');
+  const { processInfo, spaceFrom } = require('../src/runtime.js');
   const { beatKeyOf, claimKeyOf, isLockKey } = require('../src/lock.js');
   // The claims on the lock (or on a claim) a directory holds now.
   const claimsIn = async (fsi, dir) => (await fsi.list(dir)).filter((name) => name.startsWith('lock.json.takeover.'));
   const me = processInfo();
-  const bodyOf = (fields) => JSON.stringify({ id: 'other', host: me.host, since: Date.now(), ttl: 60_000, ...fields });
+  // A lock of this machine's own space unless a test says another: a pid and a start mean something within one.
+  const bodyOf = (fields) =>
+    JSON.stringify({ id: 'other', host: me.host, space: me.space, since: Date.now(), ttl: 60_000, ...fields });
   const waitFor = async (check, ms = 3000) => {
     const deadline = Date.now() + ms;
     while (!(await check())) {
@@ -296,7 +301,17 @@ describe('Exclusive open: the lock key is a lease', () => {
     const { dir, open: createDatabase } = await openTemp(t2);
     const db = await createDatabase({ lock: { staleAfter: 300 } });
     const lock = JSON.parse(await fs.readFile(path.join(dir, LOCK_FILE), 'utf8'));
-    assert.deepStrictEqual(Object.keys(lock).sort(), ['host', 'id', 'pid', 'since', 'started', 'threadId', 'ttl']);
+    assert.deepStrictEqual(Object.keys(lock).sort(), [
+      'host',
+      'id',
+      'pid',
+      'since',
+      'space',
+      'started',
+      'threadId',
+      'ttl',
+    ]);
+    assert.strictEqual(lock.space, me.space);
     assert.strictEqual(lock.host, me.host);
     assert.strictEqual(lock.started, me.started);
     assert.strictEqual(lock.ttl, 300);
@@ -342,7 +357,7 @@ describe('Exclusive open: the lock key is a lease', () => {
     await db.close();
   });
 
-  it("should take over this pid's lock of an earlier start at once: a container restarted under the same pid", async (t2) => {
+  it("should take over this pid's lock of an earlier start at once, within one space of pids", async (t2) => {
     const { dir, open: createDatabase } = await openTemp(t2);
     await fs.writeFile(path.join(dir, LOCK_FILE), bodyOf({ pid: process.pid, started: me.started - 60_000 }));
     const db = await createDatabase();
@@ -355,6 +370,49 @@ describe('Exclusive open: the lock key is a lease', () => {
     const after = await createDatabase();
     await after.close();
     await assert.rejects(() => fs.stat(path.join(dir, beatKeyOf('other'))), { code: 'ENOENT' }, 'its beat taken too');
+  });
+
+  it("should judge a lock of another space under this host's name by its beat alone: two containers of one hostname, each its own pid 1", async () => {
+    const fsi = memory();
+    const elsewhere = 'another-boot pid:[4026532999]';
+    // The other container's lock: this host's name, this very pid, another start — and live, by its beat.
+    for (const pid of [process.pid, 2 ** 31 - 1]) {
+      await fsi.write('twin', LOCK_FILE, bodyOf({ pid, started: me.started - 60_000, space: elsewhere }));
+      await assert.rejects(
+        () => acquireLock({ fsi, path: 'twin', mode: 'fail' }),
+        { code: 'ALX_ERR_LOCKED' },
+        `pid ${pid}: neither "this pid's last incarnation" nor "no such process" across two spaces`,
+      );
+      await fsi.remove('twin', LOCK_FILE);
+    }
+    // A lock that names no space, read where this process has one (or one that names one, read where it has none).
+    const other = me.space === null ? elsewhere : null;
+    await fsi.write('twin', LOCK_FILE, bodyOf({ pid: process.pid, started: me.started - 60_000, space: other }));
+    await assert.rejects(() => acquireLock({ fsi, path: 'twin', mode: 'fail' }), { code: 'ALX_ERR_LOCKED' });
+    // Its beat alone decides: once it is past its lease, the lock is taken.
+    await fsi.write('twin', beatKeyOf('other'), JSON.stringify({ at: Date.now() - 61_000 }));
+    const taken = await acquireLock({ fsi, path: 'twin', mode: 'fail' });
+    assert.strictEqual(JSON.parse(await fsi.read('twin', LOCK_FILE)).space, me.space, 'a lock names its space');
+    await taken.release();
+  });
+
+  it('should name a space by the boot and the pid namespace where the platform tells them, and none where it does not', () => {
+    const linux = {
+      readFileSync: () => 'b6a4c1d2-0000-4000-8000-000000000001\n',
+      readlinkSync: () => 'pid:[4026531836]',
+    };
+    assert.strictEqual(spaceFrom(linux), 'b6a4c1d2-0000-4000-8000-000000000001 pid:[4026531836]');
+    const container = { ...linux, readlinkSync: () => 'pid:[4026532999]' };
+    assert.notStrictEqual(spaceFrom(container), spaceFrom(linux), 'another pid namespace of one kernel');
+    const absent = () => {
+      throw Object.assign(new Error('no such file'), { code: 'ENOENT' });
+    };
+    assert.strictEqual(spaceFrom({ readFileSync: absent, readlinkSync: absent }), null);
+    assert.strictEqual(spaceFrom({ ...linux, readlinkSync: absent }), null, 'half an answer is none');
+    assert.strictEqual(spaceFrom({ ...linux, readFileSync: () => '\n' }), null);
+    // This process reads its own once, and every thread of it reads the same.
+    assert.strictEqual(processInfo().space, me.space);
+    assert.ok(me.space === null || / pid:\[\d+\]$/.test(me.space), String(me.space));
   });
 
   it("should judge another host's lock by its beat alone, and keep to the holder's own lease", async () => {

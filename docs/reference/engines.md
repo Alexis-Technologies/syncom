@@ -140,7 +140,7 @@ What the root namespace's keys hold:
 | `name.json` | `{ name }`: what the database is called, written by its first writer (see the [`name` option](./api#createdatabase-options)) |
 | `slot.<name>.json` | `{ origin }`: the node of slot `<name>` of a database several instances write, written by the slot's holder once its identity is read. Every instance reads them: an op naming a sibling slot's origin is the database's own, whatever peer brought it |
 | `writers.json` | `{ mode: 'many' }`: the database is several instances' (`writers: 'many'`), written before its first slot is taken and kept. An open without `writers: 'many'` is refused while it is there (`ALX_ERR_MANY_WRITERS`); `writers: 'one'` given by name takes it off once no slot is held |
-| `lock.json` | `{ id, pid, threadId, host, started, since, ttl }` while an instance holds the database through the lock key outside a browser, never written again; its holder beats under `lock.<id>.beat` (`{ at }`) (see [One instance per database](#one-instance-per-database)) |
+| `lock.json` | `{ id, pid, threadId, host, started, space, since, ttl }` while an instance holds the database through the lock key outside a browser, never written again; its holder beats under `lock.<id>.beat` (`{ at }`) (see [One instance per database](#one-instance-per-database)) |
 | `revoked.json` | `{ v: 1, nodes: { [node]: scopes } }`: the scopes a host took back, per peer |
 | `moved.json` | `{ to: { path, engine }, at }`: where `rotateAtRest()` copied the database; the directory opens nowhere until `dropDatabase()` (`ALX_ERR_MOVED`) |
 | `copy.json` | `{ from, started }` while `copyEngine()` writes a target; a target that holds it without an identity is a copy cut short |
@@ -713,13 +713,17 @@ it reads anything, with one of two mechanisms:
 - **The lock key** (`capabilities.lock: 'kv'`). In a browser context (`window` or `self` defined) with Web
   Locks, a Web Lock named `syncom:<path>`, released when the tab or worker dies (Node.js's `navigator.locks` is one
   thread's, so it is not used there). Elsewhere, `lock.json` in the database's root namespace, made once with
-  `kv.create` and never written again: `{ id, pid, threadId, host, started, since, ttl }`, `ttl` the holder's
-  `staleAfter`. The lock is a lease: its holder beats under a key of its own, `lock.<id>.beat` (`{ at }`), every
+  `kv.create` and never written again: `{ id, pid, threadId, host, started, space, since, ttl }`, `ttl` the holder's
+  `staleAfter` and `space` the space its pid is a pid of — on Linux the kernel's boot id and the pid namespace
+  (`/proc/sys/kernel/random/boot_id`, `/proc/self/ns/pid`), `null` where the platform tells neither. The lock is a lease: its holder beats under a key of its own, `lock.<id>.beat` (`{ at }`), every
   third of `ttl` — a key nobody else writes, so a beat never lands over a lock another opener took, with no
-  compare-and-set in the kv. It is stale once its process is known gone (another pid of this host, dead; this very
-  pid with another `started`, the pid's earlier incarnation, as when a container restarts under the same pid), or
-  once it was not beaten for `ttl` (a worker thread that died or was terminated, a pid another process took,
-  another host, whose pids say nothing here). Two openers racing for a free lock lose deterministically; a stale one
+  compare-and-set in the kv. It is stale once its process is known gone (another pid of this host and space, dead;
+  this very pid with another `started`, the pid's earlier incarnation), or once it was not beaten for `ttl` (a
+  worker thread that died or was terminated, a pid another process took, another host, whose pids say nothing here
+  — and another space under one host name: two containers given the same `hostname` over one volume each have a
+  pid 1 of their own, started at their own time, so a lock of another space is judged by its beat alone, as a
+  machine's own lock is after its reboot). A beat is the holder's clock read by the opener's: machines that share a
+  volume keep their clocks within a third of the lease of each other. Two openers racing for a free lock lose deterministically; a stale one
   is taken over by one opener at a time, under a claim on the incarnation it read — `lock.json.takeover.<id>`, the
   id that lock named, made by `kv.create` — and only if the lock and its beat are still the ones it judged. A claim
   is the right to move ONE incarnation: two openers that judged one lock stale cannot both make it, and one made for
@@ -784,7 +788,7 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   another holds it (at once under `mode: 'fail'`, past `timeout` under `'wait'`); `onLost` hears `ALX_ERR_LOCK_LOST`
   once. A name is a text; `remove(path)` deletes the path's mutexes.
 - **The `locks` kv namespace**, everywhere else: the [lock key's lease](#one-instance-per-database) over the
-  name's own keys. `<name>` is the lock, `{ id, pid, threadId, host, started, since, ttl }`, made once by `kv.create`;
+  name's own keys. `<name>` is the lock, `{ id, pid, threadId, host, started, space, since, ttl }`, made once by `kv.create`;
   `<name>~<id>~beat` its holder's beat, `{ at }`, every third of `ttl`; `<name>~takeover~<id>` the claim on the
   incarnation `<id>` of the lock, made by the one opener that takes that stale lock over, or by its holder while it
   takes its own again past two thirds of `ttl` or lets it go; `<name>~gen`

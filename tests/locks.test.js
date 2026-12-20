@@ -25,6 +25,7 @@ const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { openShared } = require('../src/shared/shared.js');
 const { acquireNamed } = require('../src/named-lock.js');
 const { acquireSlot } = require('../src/slot.js');
+const { processInfo } = require('../src/runtime.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
 const { createFakeLocks } = require('./utils/fake-locks.js');
 const { createLeaderPort } = require('./utils/fake-port.js');
@@ -127,6 +128,7 @@ describe('Named locks', () => {
       // A holder of this process that stopped beating (a terminated worker) left its lock and its count.
       const since = Date.now() - 1000;
       const body = { id: 'dead', pid: process.pid, threadId: 9, host: os.hostname(), started: null, since, ttl: 200 };
+      body.space = processInfo().space;
       await raw.kv.create('locks', 'nightly', JSON.stringify(body));
       await raw.kv.put('locks', 'nightly~gen', JSON.stringify({ gen: 41 }));
       await raw.kv.put('locks', 'nightly~dead~beat', JSON.stringify({ at: since }));

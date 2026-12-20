@@ -1470,7 +1470,8 @@ const ENTRIES = [
   // raised by measure.
   // 51.6 with a pipeline of several writers follows the shared log's topic: the hub's turns, the seam's topic and
   // refresh, the pipeline's reader (51.597 KB measured, 224 B of it). 51.6, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.6 },
+  // 51.65 with a lock names the space its pid is a pid of (51.604 KB measured, 8 B of it). 51.65, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.65 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in

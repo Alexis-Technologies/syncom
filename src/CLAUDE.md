@@ -52,9 +52,9 @@ src/crypto/keys.js        loadKeyPair — the on-disk key pairs (RSA for sealing
 src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there is one) for the browser crypto halves of signing and encryption, and
                           the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
 src/scope.js              GLOBAL_SCOPE, isInScope, isOpInScope — the one definition of "in scope" — no requires
-src/runtime.js            processInfo — the host, the process's start and the thread a lock key names; taskScope — a task's async
+src/runtime.js            processInfo — the host, the process's start, the thread and the pid space (`spaceFrom`: Linux's boot and pid namespace) a lock key names; taskScope — a task's async
                           context; src/runtime.browser.js answers nulls and none (a tab locks through Web Locks) — requires
-                          node:os, node:worker_threads and node:async_hooks only
+                          node:fs, node:os, node:worker_threads and node:async_hooks only
 src/random.js             randomText — base 36 of crypto.getRandomValues: the ids an instance draws (an epoch, a token, a lock's owner) — no requires
 src/blame.js              lastEditorOf, editorsOf — who wrote what, from a record's meta (registers' clocks, counters' sums, sets' slots, the plugins' `editors` hook); never the log
 src/crc32.js              CRC-32 of a string's UTF-8, 8 hex digits — the checksum every log file carries; zlib's in Node.js, the table of src/crc32.browser.js where it is absent and in the browser (package.json#browser)
@@ -537,7 +537,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
   Locks through the request's signal). `createDatabase({ lock: { ... } })` is the object form (`normalizeLock`). The lock
   key is a LEASE: `lock.json` is made once and never written again; its holder beats under `lock.<id>.beat` (nobody
   else writes it: the kv has no compare-and-set) every third of its `ttl` (30 s); a lock is stale by its process (another
-  pid of the host dead, this pid of another `started`) or by a beat older than the HOLDER's `ttl`. `leasedDb` asks
+  pid of the host dead, this pid of another `started` — within one `space` of pids alone: another host's or space's lock by its beat) or by a beat older than the HOLDER's `ttl`. `leasedDb` asks
   `check()` before every write; past two thirds of `ttl` a plain beat is the two-writers bug, so the lease takes its lock
   again under the claim on its own id (writes wait), and is lost (`#lostLease`) only where the lock or the claim is another
   opener's: a STORE that fails is no loss where writes are gated (`isGated`: this lock, a slot) — late, the write refused with the store's error, asked again every `poll`; a named lock nothing asks is lost there, `late`. `release()` lets go under the same claim; `#tell` contains a listener. `close()` halts the beats before a sweep. A NAMED lock (src/named-lock.js, `/locks`) is the same lease over
