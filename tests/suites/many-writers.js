@@ -661,6 +661,49 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     await waitUntil(() => handledSids().has(late), { timeout: 5000 });
   });
 
+  it('should open over the records without a chain block read a record, and still check a record when it is read', async (t) => {
+    const inner = medium();
+    // The chain blocks read (the blocks are the database's; a slot's index of them is under its own namespace).
+    let blockReads = 0;
+    const engine = {
+      ...inner,
+      open: async (path, options) => {
+        const db = await inner.open(path, options);
+        const get = (ns, key) => {
+          if (ns === 'blockchain') blockReads++;
+          return db.kv.get(ns, key);
+        };
+        return { ...db, kv: { ...db.kv, get } };
+      },
+    };
+    const path = `rebuild-${process.pid}-${++n}`;
+    const open = async () => {
+      const db = await createDatabase({ engine, path, logger: false, writers: 'many' });
+      t.after(() => db.close().catch(() => {}));
+      return db;
+    };
+    const first = await open();
+    const sids = [];
+    for (let i = 0; i < 40; i++) sids.push(await first.insert({ i }));
+    // Every instance builds its catalog from the records at its open: their rows, not a check of each against its
+    // block — with several writers a block a record, read and hashed, which was most of an open.
+    blockReads = 0;
+    const second = await open();
+    assert.ok(blockReads <= 2, `the open read ${blockReads} chain blocks over 40 records`);
+    assert.strictEqual(await second.has(sids[39]), true);
+    // The check is the read's: a record is held to its block the first time it is read.
+    blockReads = 0;
+    assert.strictEqual((await second.get(sids[3])).i, 3);
+    assert.strictEqual(blockReads, 1);
+    // So one edited under its block is refused where it is read, whatever row an open put for it.
+    const raw = await inner.open(path);
+    const stored = await raw.records.get(sids[7]);
+    await raw.write({ records: [{ sid: sids[7], stored: { ...stored, data: { ...stored.data, i: -1 } } }] });
+    const third = await open();
+    assert.strictEqual((await third.get(sids[0])).i, 0);
+    await assert.rejects(third.get(sids[7]), { code: 'ALX_ERR_INTEGRITY' });
+  });
+
   it('should refuse what one writer alone may do', async (t) => {
     const { open, engine, path } = cluster(t);
     // A tag's copies are one writer's: a tag is refused (`/all` registers the versions plugin: history reads on).

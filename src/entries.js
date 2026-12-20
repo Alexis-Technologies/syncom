@@ -562,10 +562,11 @@ class EntryStore {
   }
 
   // A stored record (the engine's, parsed) as an entry: checked against its
-  // chain block, decrypted when sealed, its pieces made whole.
-  async #fromStored(sid, stored) {
+  // chain block (unless `isChecked` is false: a rebuild's row, never an entry
+  // a reader is handed), decrypted when sealed, its pieces made whole.
+  async #fromStored(sid, stored, isChecked = true) {
     const { data, meta, encrypted, block } = stored;
-    if (this.#verify !== null) {
+    if (isChecked && this.#verify !== null) {
       const isValid = await this.#verify(sid, data, block);
       if (!isValid) throw new SyncomError(`Record ${sid} is invalid`, { code: 'ALX_ERR_INTEGRITY', sid });
     }
@@ -789,11 +790,17 @@ class EntryStore {
   }
 
   // Puts what the record `sid` is now; a record that fails its integrity
-  // check is left out, like a replay leaves it alone.
-  async index(sid, stored = undefined) {
+  // check is left out, like a replay leaves it alone. `{ verify: false }` with
+  // the record a page read (`stored`) puts its row WITHOUT the check against
+  // the chain and without keeping the entry: several writers rebuild at every
+  // open, a record read for its row alone, and the check — a block read and
+  // two hashes a record — was most of that open; the record is verified when
+  // it is read, as any cold read.
+  async index(sid, stored = undefined, { verify = true } = {}) {
     let entry = null;
     try {
-      entry = await this.load(sid, stored);
+      const isBare = !verify && stored !== undefined && stored !== null;
+      entry = isBare ? await this.#fromStored(sid, stored, false) : await this.load(sid, stored);
     } catch (error) {
       return void this.#logger.warn({ event: 'catalog.skipped', sid, err: error });
     }

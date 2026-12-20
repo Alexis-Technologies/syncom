@@ -2558,6 +2558,20 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An instance of several writers no longer checks every record against the chain at its open.** Such an
+  instance builds its catalog from the records at EVERY open (none saves one), and it verified each record against
+  its chain block on the way: a block read and two hashes a record — a block a record there — through a cache of
+  eight blocks that a walk in sid order over blocks laid in write order missed almost every time. One more instance
+  of `writers: 'many'` over SQLite opened in 0.8 s over 10 000 records, 4.4 s over 20 000 and 8.3 s over 30 000; it
+  takes 54, 92 and 166 ms now (the same machine, the review's probe). The rebuild of several writers — and their
+  reading of every record again after a lost change stream — puts the rows alone and keeps no entry
+  (`EntryStore.index(sid, stored, { verify: false })`); a record is held to its block when it is READ, as any cold
+  read: one edited under its block is `ALX_ERR_INTEGRITY` there, as before. One writer's rebuild (an open with no
+  catalog to read back) checks every record still and leaves out one that fails — over blocks kept by the records
+  they name now (16 384 between them, the least lately used let go of first) instead of the last eight whatever
+  they held: a block is read once a batch there, not once a record. `bench/engines.js` measures the open of one
+  more instance of several writers, chain on, over 10 000 and 50 000 records (24 and 4 opens a second).
+  Budgets raised by measure: the main entry 100.35 (100.350 KB, 161 B of it), `/all` 245.5 (245.490 KB, 111 B).
 - **A pipeline of several writers handles every instance's writes, and no longer begins anew at a change of
   leader.** Under `db.maintenance` it followed the op log of the instance that led — its own slot's ops alone — so
   the writes of every other instance were never handed to the handler, and each new leader, whose log is another

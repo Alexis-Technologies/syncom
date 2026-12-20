@@ -187,8 +187,8 @@ options, settings, logger }`, run after the replay — hands back `sync` (the Sy
   with it, `core.chain` is null: `land`/`seal` in `src/commit.js` and `#persistBatch` write `block: null`,
   `verify` is forced off, `validate()` throws `ALX_ERR_NO_CHAIN` (the message says which of the two). A new place that reads
   the chain must take null. A cold read is verified against its block (`validate(sid, data, block)` through
-  `EntryStore`'s `verify`): the block read, parsed and hashed once and kept (`#blockOf`, `VERIFIED_BLOCKS`), so the N
-  records of a batch cost one hash each, never N parses of a block N long.
+  `EntryStore`'s `verify`): the block read, parsed and hashed once and kept (`#blockOf`: least lately used out past `VERIFIED_RECORDS` records named), so the N
+  records of a batch cost one hash each, never N parses of a block N long. Several writers' REBUILD of the catalog (every open, `#catchUp`) puts rows without that check and keeps no entry (`index(sid, stored, { verify: false })`): the check a record was most of an open, the record is verified when read; one writer's rebuild checks, and leaves out a record that fails.
 - **Live Records are weak.** `#records` holds `WeakRef`s (a `FinalizationRegistry` clears the slot); go through
   `#live(sid)`, never `#records.get`. A Record the application still holds pins its cache entry; one it dropped is
   collected with its pin. A write path hands `core.refresh` the entry: with a lens or a read hook in play the Record is

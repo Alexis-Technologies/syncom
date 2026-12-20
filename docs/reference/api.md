@@ -288,8 +288,12 @@ live `Document` is never evicted. What leaves the database leaves as a **copy**,
 `get()` returns, a cursor's rows — and what comes in (`set()`, `update()`) is copied the same way.
 `getCachedData()` and `snapshot()` hand out the raw objects, for callers that know not to touch them. A
 cold read re-verifies the record against the chain block that committed it — the block read, parsed and
-hashed once for the records of its batch (the last eight blocks verified are kept), one hash of the
-record's data each; `integrity: 'lazy'` trusts the file instead.
+hashed once for the records of its batch (the blocks verified are kept, the least lately used let go of past
+16 384 records named between them), one hash of the record's data each; `integrity: 'lazy'` trusts the file
+instead. One writer's rebuild of the catalog (an open with no catalog to read back) checks every record so, and
+leaves out one that fails. An instance of several writers builds its catalog at every open, and after a lost
+change stream: it reads the records for their rows alone and verifies none there — a record is held to its block
+when it is read.
 
 #### When a record file lags the log
 

@@ -10,6 +10,10 @@
  * - `update — one field`, `get — cached`;
  * - `open — 10k records`: a cold open over what the inserts left (the
  *   catalog read back or rebuilt, the log loaded);
+ * - `open — 10k / 50k records — several writers, chain on`: a cold open of
+ *   one more instance of `writers: 'many'` over SQLite, whose catalog is
+ *   built from the records at every open (their rows; a record is checked
+ *   against its chain block when it is read, not there);
  * - `round trips per write`: how many transactions, statements or bulk writes
  *   the medium takes per awaited insert — printed, not timed.
  *
@@ -147,6 +151,28 @@ const main = async () => {
       );
       console.log();
     }
+    // One more instance of several writers: its catalog built from the records at its open, the chain ON.
+    const many = { logger: false, sync: { signatures: false }, writers: 'many' };
+    for (const records of [10_000, 50_000]) {
+      const engine = sqliteEngine({ file: path.join(root, `many-${records}.sqlite`) });
+      const first = await createDatabase({ path: 'many', engine, ...many });
+      for (let done = 0; done < records; done += 100) {
+        await first.transact(async (tx) => {
+          for (let i = 0; i < 100; i++) await tx.insert(record);
+        });
+      }
+      await bench(
+        `open — ${records.toLocaleString('en-US')} records — sqlite, several writers, chain on`,
+        async () => {
+          const cold = await createDatabase({ path: 'many', engine, ...many });
+          await cold.close();
+        },
+        { warmup: 1, measureMs: 2000 },
+      );
+      await first.close();
+      await engine.close?.();
+    }
+    console.log();
   } finally {
     for (const { engine, client } of engines) {
       if (client === undefined) continue;

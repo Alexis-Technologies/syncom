@@ -13,6 +13,24 @@ const all = require('../src/all/all.js');
 const { chain } = require('../src/chain/chain.js');
 const { memory } = require('../src/memory/memory.js');
 
+// A backend that counts the reads of chain blocks beside the one given (the chain's own index is no block).
+const countingBlocks = (fsi) => {
+  const blockReads = [];
+  const counted = {
+    read: (dir, name) => {
+      if (dir.endsWith('blockchain') && name !== '.blockchain.json') blockReads.push(name);
+      return fsi.read(dir, name);
+    },
+    write: (dir, name, content, options) => fsi.write(dir, name, content, options),
+    append: (dir, name, content) => fsi.append(dir, name, content),
+    exists: (dir, name) => fsi.exists(dir, name),
+    remove: (dir, name) => fsi.remove(dir, name),
+    list: (dir) => fsi.list(dir),
+    create: (dir, name, content) => fsi.create(dir, name, content),
+  };
+  return { counted, blockReads };
+};
+
 describe('chain as a plugin', () => {
   it('should write no block without the plugin, with stats().chain null and validate() naming the plugin', async (t2) => {
     const fsi = memory();
@@ -39,19 +57,7 @@ describe('chain as a plugin', () => {
 
   it('should verify the records of one batch against their block parsed and hashed once', async (t2) => {
     const fsi = memory();
-    const blockReads = [];
-    const counted = {
-      read: (dir, name) => {
-        if (dir.endsWith('blockchain')) blockReads.push(name);
-        return fsi.read(dir, name);
-      },
-      write: (dir, name, content, options) => fsi.write(dir, name, content, options),
-      append: (dir, name, content) => fsi.append(dir, name, content),
-      exists: (dir, name) => fsi.exists(dir, name),
-      remove: (dir, name) => fsi.remove(dir, name),
-      list: (dir) => fsi.list(dir),
-      create: (dir, name, content) => fsi.create(dir, name, content),
-    };
+    const { counted, blockReads } = countingBlocks(fsi);
     const options = {
       defer: 0,
       path: 'batch',
@@ -80,6 +86,52 @@ describe('chain as a plugin', () => {
     t2.after(() => again.close().catch(() => {}));
     assert.strictEqual((await again.get(ids[0])).i, 0);
     await assert.rejects(() => again.get(ids[7]), { code: 'ALX_ERR_INTEGRITY' });
+  });
+
+  it('should keep the verified blocks by the records they name, and read a block once a batch where the catalog is rebuilt', async (t2) => {
+    const fsi = memory();
+    const { counted, blockReads } = countingBlocks(fsi);
+    const options = { defer: 0, path: 'blocks', fsi: counted, logger: false, schema: { entities: { Post: {} } } };
+    const storage = await all.createDatabase(options);
+    // Eighteen batches of a thousand: eighteen blocks, 18 000 records named between them.
+    const BLOCKS = 18;
+    const picked = [];
+    for (let b = 0; b < BLOCKS; b++) {
+      const rows = [];
+      for (let i = 0; i < 1000; i++) rows.push({ b, i });
+      const { success } = await storage.Post.bulkInsert(rows);
+      picked.push([success[0], success[1]]);
+    }
+    await storage.close();
+    const reopened = await all.createDatabase(options);
+    t2.after(() => reopened.close().catch(() => {}));
+    blockReads.length = 0;
+    for (let b = 0; b < BLOCKS; b++) assert.strictEqual((await reopened.get(picked[b][0])).b, b);
+    assert.strictEqual(blockReads.length, BLOCKS, 'a block read once a batch');
+    // The blocks kept name 16 384 records at most: the two used least lately were let go of, the others answer
+    // another record of theirs with no read — in any order, where eight blocks kept would miss most.
+    blockReads.length = 0;
+    for (let b = BLOCKS - 1; b >= 2; b--) assert.strictEqual((await reopened.get(picked[b][1])).b, b);
+    assert.strictEqual(blockReads.length, 0, 'sixteen blocks kept');
+    assert.strictEqual((await reopened.get(picked[0][1])).b, 0);
+    assert.strictEqual(blockReads.length, 1, 'the block let go of read again');
+    await reopened.close();
+    // No catalog to read back: one writer's rebuild checks every record against its block — read once a batch,
+    // though the records come in sid order and the blocks were laid in the order written.
+    const small = { ...options, path: 'rebuilt' };
+    const seeded = await all.createDatabase(small);
+    for (let b = 0; b < 5; b++) {
+      const rows = [];
+      for (let i = 0; i < 300; i++) rows.push({ b, i });
+      await seeded.Post.bulkInsert(rows);
+    }
+    await seeded.close();
+    await fsi.remove('rebuilt/index', 'catalog.json');
+    blockReads.length = 0;
+    const rebuilt = await all.createDatabase(small);
+    t2.after(() => rebuilt.close().catch(() => {}));
+    assert.strictEqual(await rebuilt.Post.count({}), 1500);
+    assert.strictEqual(blockReads.length, 5, `the rebuild read ${blockReads.length} blocks for five batches`);
   });
 
   it('should give every write its block with the plugin and walk them in validate(); chain: false keeps it off', async (t2) => {

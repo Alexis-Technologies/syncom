@@ -138,8 +138,14 @@ const NOOP = () => {};
 
 // How many records a collection defined after the open indexes at a time, inside the queue.
 const REINDEX_PAGE = 500;
-// How many chain blocks a cold read verified are kept parsed: the records of a batch are read close together.
-const VERIFIED_BLOCKS = 8;
+// The chain blocks cold reads verified are kept parsed, the least lately used let go of past this many RECORDS
+// named between them: a block of a batch names hundreds, a block of several writers one — eight blocks whatever
+// they held was a miss a record for a scan in sid order over blocks laid in write order.
+const VERIFIED_RECORDS = 16_384;
+// What a rebuild of several writers asks of `EntryStore.index`: the row of a record a page read, without its check
+// against the chain and without the entry kept — a read of the record verifies it, as any cold read. One writer's
+// rebuild (no catalog to read back: the rare path) checks every record still, and leaves out one that fails.
+const BARE = Object.freeze({ verify: false });
 
 // The root namespace's key that says what the database is called (src/database.js #loadName).
 const NAME_FILE = 'name.json';
@@ -212,9 +218,11 @@ class Database extends Emitter {
   #sync = null;
   #cacheMax;
   #verify;
-  // The chain blocks cold reads verified lately, by hash — each parsed and hashed ONCE: a batch of N records is one
-  // block N long, and N reads of its records parsed and hashed it N times (10 000 records read in 19 s).
+  // The chain blocks cold reads verified lately, by hash (`{ block, weight }`, the records it names) — each parsed
+  // and hashed ONCE: a batch of N records is one block N long, and N reads of its records parsed and hashed it N
+  // times (10 000 records read in 19 s). `#blocksWeight` is the records the kept blocks name between them.
   #blocks = new Map();
+  #blocksWeight = 0;
   #catalog = null;
   #catalogSave = null;
   #flushEvery;
@@ -1291,8 +1299,11 @@ class Database extends Emitter {
           const sids = await this.#db.records.sids({ after, limit: page });
           if (sids.length === 0) break;
           const found = await this.#db.records.getMany(sids);
+          // Several writers build this at EVERY open: the rows alone, a record checked against its chain block
+          // when it is read, not here — a block a record there, a kv read and two hashes each, was most of an open.
+          const how = this.#isMany ? BARE : undefined;
           for (let i = 0; i < sids.length; i++) {
-            await this.#entries.index(sids[i], found.get(sids[i]) ?? null);
+            await this.#entries.index(sids[i], found.get(sids[i]) ?? null, how);
             count++;
           }
           if (sids.length < page) break;
@@ -1469,12 +1480,17 @@ class Database extends Emitter {
 
   // One record as the engine holds it now: the cache dropped, the row made
   // again (a record gone loses it), a live Document refreshed.
-  async #reread(sid, stored = undefined) {
+  async #reread(sid, stored = undefined, isBare = false) {
     // An entry held — logged here and not landed, kept for the next open's replay — is the only copy of what its
     // batch made: never dropped for what another instance wrote since.
     if (this.#entries.held(sid)) return;
     try {
       this.#entries.forget(sid);
+      // Several writers, every record read again (a catch-up): one no Document is held of needs its row alone —
+      // verified when it is read.
+      if (isBare && stored !== undefined && stored !== null && this.#live(sid) === undefined) {
+        return void (await this.#entries.index(sid, stored, BARE));
+      }
       await this.#entries.index(sid, stored);
       const entry = this.#entries.peek(sid) ?? null;
       const isLiveRecord = entry !== null && isAlive(entry);
@@ -1528,7 +1544,7 @@ class Database extends Emitter {
       }
       for (let i = 0; i < sids.length; i++) {
         seen.add(sids[i]);
-        await this.#reread(sids[i], found.get(sids[i]) ?? null);
+        await this.#reread(sids[i], found.get(sids[i]) ?? null, this.#isMany);
       }
       if (sids.length < page) break;
       after = sids[sids.length - 1];
@@ -2836,15 +2852,29 @@ class Database extends Emitter {
   }
 
   // The block filed under `blockHash`, verified — it must hash to the name it is filed under: a file planted beside
-  // the chain with the right `records` map is not a commit — and kept, the last VERIFIED_BLOCKS of them; null for
-  // one that is not there or is not what it claims.
+  // the chain with the right `records` map is not a commit — and kept, the least lately used let go of past
+  // VERIFIED_RECORDS records named between them (the one just read stays, whatever it names); null for one that
+  // is not there or is not what it claims.
   async #blockOf(blockHash) {
     const kept = this.#blocks.get(blockHash);
-    if (kept !== undefined) return kept;
+    if (kept !== undefined) {
+      // Used last: the map's newest again.
+      this.#blocks.delete(blockHash);
+      this.#blocks.set(blockHash, kept);
+      return kept.block;
+    }
     const block = await this.#chain.readBlock(blockHash);
     if (!block || (await sha256(block)) !== blockHash) return null;
-    if (this.#blocks.size >= VERIFIED_BLOCKS) this.#blocks.delete(this.#blocks.keys().next().value);
-    this.#blocks.set(blockHash, block);
+    // Two reads of one block that both missed: kept, and counted, once.
+    if (this.#blocks.has(blockHash)) return block;
+    const weight = block.data?.records ? Object.keys(block.data.records).length : 1;
+    this.#blocks.set(blockHash, { block, weight });
+    this.#blocksWeight += weight;
+    for (const pair of this.#blocks) {
+      if (this.#blocksWeight <= VERIFIED_RECORDS || pair[0] === blockHash) break;
+      this.#blocks.delete(pair[0]);
+      this.#blocksWeight -= pair[1].weight;
+    }
     return block;
   }
 
