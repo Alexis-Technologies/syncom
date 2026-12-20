@@ -299,7 +299,10 @@ const ENTRIES = [
   // 98.5 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`, `heldNames`,
   // a lock read and never taken; review №11, M-1; 2026-12-20) (98.471 KB measured, 1004 B of it). 98.5, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 98.5 },
+  // 98.85 with the slots' origins the database's own (`slot.<name>.json` in the root, `core.siblings`,
+  // `core.learnOrigins`) and one name across slots (review №11, S-5 and L-7; 2026-12-20) (98.830 KB measured, 368 B
+  // of it). 98.85, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 98.85 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -954,7 +957,10 @@ const ENTRIES = [
   // 243.15 with one writer and several kept apart over one database (the `writers.json` mark, `peekLock`,
   // `heldNames`, a lock read and never taken; review №11, M-1; 2026-12-20) (243.132 KB measured, 978 B of it).
   // 243.15, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.15 },
+  // 243.5 with the slots' origins the database's own (`slot.<name>.json` in the root, `core.siblings`,
+  // `core.learnOrigins`) and one name across slots (review №11, S-5 and L-7; 2026-12-20) (243.483 KB measured, 360 B
+  // of it). 243.5, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 243.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).

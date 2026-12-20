@@ -37,7 +37,7 @@ const { withFields } = require('./logger.js');
 const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock, peekLock } = require('./lock.js');
-const { WRITERS_FILE, isMarkedMany, heldSlots, slotView, acquireSlot } = require('./slot.js');
+const { WRITERS_FILE, slotFile, readOrigins, isMarkedMany, heldSlots, slotView, acquireSlot } = require('./slot.js');
 const { acquireNamed } = require('./named-lock.js');
 const { Maintenance } = require('./maintenance.js');
 const { Catalog, isTextIndex } = require('./catalog.js');
@@ -133,6 +133,8 @@ const VERIFIED_BLOCKS = 8;
 
 // The root namespace's key that says what the database is called (src/database.js #loadName).
 const NAME_FILE = 'name.json';
+// How many origins that are no slot's an instance of several writers remembers before it starts over.
+const STRANGERS_MAX = 10_000;
 
 // What several writers cannot do (`writers: 'many'`): ALX_ERR_MANY_WRITERS, naming it.
 const manyWriters = (what, feature) =>
@@ -216,6 +218,9 @@ class Database extends Emitter {
   // Several writers (`writers: 'many'`): this instance's slot — its name, and the handle of the engine its lock is
   // held through (the database's own, apart from the slot's) — and how many times a write is tried again.
   #isMany = false;
+  // Several writers: the origins of the database's slots, and the origins known to be no slot's (`#learnOrigins`).
+  #siblings = null;
+  #strangers = null;
   // What writes for the database as a whole runs where this says (`db.maintenance`): this instance with one writer,
   // the holder of the named lock `@maintenance` with several.
   #maintenance = null;
@@ -449,11 +454,48 @@ class Database extends Emitter {
     registry.forget(this.#medium, this.#path, this);
   }
 
+  // The database's own root namespace: the handle's — or, with several writers, the un-slotted handle's (a slot's
+  // view lays the root under `~<slot>`, the node's; what is the DATABASE's — its name, its mark, its slots — is not).
+  #rootDb() {
+    return this.#isMany ? this.#slotHandle : this.#db;
+  }
+
+  // Several writers: this slot's node said in the root (`slot.<name>.json`), and every slot's origin read — a
+  // sibling's op is the database's own (src/apply.js `admit`).
+  async #joinSlots() {
+    const store = kvNamespace(this.#slotHandle.kv, '');
+    const text = JSON.stringify({ origin: this.#nodeId });
+    const key = slotFile(this.#slot);
+    if ((await store.get(key)) !== text) await store.put(key, text, { atomic: true });
+    this.#siblings = await readOrigins(this.#slotHandle, new Set([this.#nodeId]));
+    this.#strangers = new Set();
+  }
+
+  // The origins a peer's page names that this instance never met: the root is read once for them (a slot taken
+  // since this instance opened), and what is no slot's is a stranger from here on — a page costs a look at the
+  // root only where it names an origin for the first time.
+  async #learnOrigins(ops) {
+    const siblings = this.#siblings;
+    const strangers = this.#strangers;
+    let isNews = false;
+    for (let i = 0; i < ops.length && !isNews; i++) {
+      const origin = ops[i]?.origin;
+      isNews = typeof origin === 'string' && !siblings.has(origin) && !strangers.has(origin);
+    }
+    if (!isNews) return;
+    await readOrigins(this.#slotHandle, siblings);
+    if (strangers.size > STRANGERS_MAX) strangers.clear();
+    for (let i = 0; i < ops.length; i++) {
+      const origin = ops[i]?.origin;
+      if (typeof origin === 'string' && !siblings.has(origin)) strangers.add(origin);
+    }
+  }
+
   // The name the database was first opened with (`name.json` of its root namespace): one given that is another is
   // refused (ALX_ERR_NAME_MISMATCH), none given takes it. Whether one was there: a writer of a database that has none
   // writes its own once the identity is read (a moved source writes nothing).
   async #loadName() {
-    const store = kvNamespace(this.#db.kv, '');
+    const store = kvNamespace(this.#rootDb().kv, '');
     const text = await store.get(NAME_FILE);
     let stored = null;
     if (text !== null) {
@@ -957,8 +999,9 @@ class Database extends Emitter {
       concurrent: this.#isMany,
     });
     await this.#loadIdentity();
+    if (this.#isMany) await this.#joinSlots();
     if (!isNameStored && !this.#isReadOnly) {
-      await kvNamespace(this.#db.kv, '').put(NAME_FILE, JSON.stringify({ name: this.#name }), { atomic: true });
+      await kvNamespace(this.#rootDb().kv, '').put(NAME_FILE, JSON.stringify({ name: this.#name }), { atomic: true });
     }
     await this.#loadSchema();
     // The folded tombstones listed before the catalog loads: what a read of a gone row falls back to.
@@ -1063,6 +1106,10 @@ class Database extends Emitter {
       entries: this.#entries,
       catalog: this.#catalog,
       nodeId: this.#nodeId,
+      // Several writers: the origins of the database's slots (this one's among them), an op of which is its own,
+      // and what reads them again for a page that names an origin never met; null with one writer.
+      siblings: this.#siblings,
+      learnOrigins: this.#isMany ? (ops) => this.#learnOrigins(ops) : null,
       version: this.#version,
       // A record of an older version a local write is about to change: migrated first, in the write's transaction
       // (the schema plugin's migrateRecord; null without a schema).

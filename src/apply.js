@@ -410,7 +410,9 @@ const admit = (batch, op, fp) => {
   }
   if (op.ts > batch.horizon) return skewed(batch, op, op.ts);
   const key = opKey(op);
-  if (op.origin === core.nodeId || seqIn(batch, key) >= op.seq) {
+  // This node's own — or, with several writers, any slot's of its database: whatever brought it back, a duplicate.
+  const isOwn = core.siblings === null ? op.origin === core.nodeId : core.siblings.has(op.origin);
+  if (isOwn || seqIn(batch, key) >= op.seq) {
     const held = heldAt(batch, key, op.seq);
     if (held !== undefined && held !== fp) return equivocates(batch, op, 'seq', held, fp);
     batch.duplicates++;
@@ -787,6 +789,8 @@ const announce = async (batch, result) => {
 };
 
 const applyRemote = async (core, ops, options) => {
+  // Several writers: a slot taken since this instance opened is learnt of before the page is judged.
+  if (core.learnOrigins !== null) await core.learnOrigins(ops);
   const batch = openBatch(core, options);
   const { verdicts, fps, headers } = await checkPage(batch, ops);
   for (let i = 0; i < ops.length; i++) {

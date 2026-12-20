@@ -113,7 +113,7 @@ sweeps):
 
 | Namespace | Keys |
 | --- | --- |
-| `''` | `node.json`, `name.json`, `writers.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json` (and its holder's `lock.<id>.beat`), `revoked.json`, `moved.json`, `copy.json` |
+| `''` | `node.json`, `name.json`, `writers.json`, `slot.<name>.json`, `schema.json`, `tags.json` (and `tags.corrupt.json`), `branch.json`, `lock.json` (and its holder's `lock.<id>.beat`), `revoked.json`, `moved.json`, `copy.json` |
 | `keys` | `public.pem`, `private.pem` (RSA, the encryption plugin), `sign-public.pem`, `sign-private.pem` (Ed25519, the signing plugin) |
 | `blockchain` | `<hash>.json` per block, `.blockchain.json` the tail |
 | `index` | `catalog.json` |
@@ -137,6 +137,7 @@ What the root namespace's keys hold:
 | `tags.json` | `{ format: 1, tags: [{ name, eventId, seq, ts, vector, createdAt }] }`, oldest first; `tags.corrupt.json` once it could not be read (see [Tags](./versions#tags)) |
 | `branch.json` | `{ format: 1, parent, forkedAt, createdAt }`, in a branch only (see [Branches](./versions#branches)) |
 | `name.json` | `{ name }`: what the database is called, written by its first writer (see the [`name` option](./api#createdatabase-options)) |
+| `slot.<name>.json` | `{ origin }`: the node of slot `<name>` of a database several instances write, written by the slot's holder once its identity is read. Every instance reads them: an op naming a sibling slot's origin is the database's own, whatever peer brought it |
 | `writers.json` | `{ mode: 'many' }`: the database is several instances' (`writers: 'many'`), written before its first slot is taken and kept. An open without `writers: 'many'` is refused while it is there (`ALX_ERR_MANY_WRITERS`); `writers: 'one'` given by name takes it off once no slot is held |
 | `lock.json` | `{ id, pid, threadId, host, started, since, ttl }` while an instance holds the database through the lock key outside a browser, never written again; its holder beats under `lock.<id>.beat` (`{ at }`) (see [One instance per database](#one-instance-per-database)) |
 | `revoked.json` | `{ v: 1, nodes: { [node]: scopes } }`: the scopes a host took back, per peer |

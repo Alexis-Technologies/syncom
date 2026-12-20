@@ -2537,6 +2537,16 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A database several instances write is one database: its slots' origins its own, one name.** Each slot is a node,
+  and a slot knew its own origin alone: a peer's op that named a SIBLING slot's origin was applied and logged by
+  another slot — two different ops under one `(origin, seq)`, which every reader of the feed then refused as an
+  equivocation (one writer has always taken its own origin from a peer as a duplicate). A slot now says its node in
+  the database's root namespace (`slot.<name>.json`, `{ origin }`) and every instance reads them — again at the first
+  page that names an origin it never met, so a slot taken later is known — and `admit` takes any slot's origin as the
+  database's own: a duplicate, neither applied nor logged. And the name: `name.json` was read through the slot's
+  view, so each slot kept a name of its own and a second instance under another name opened; it is the root's now,
+  `ALX_ERR_NAME_MISMATCH` across slots as for one writer. Budgets raised by measure: the main entry 98.85 (98.830 KB,
+  368 B of it), `/all` 243.5 (243.483 KB, 360 B).
 - **One writer and several never write one database at once.** The lock of one writer and the slots of several were
   two exclusions that never asked each other: a default `createDatabase()` — a script, a tool, an instance left on
   the old option — opened beside live `writers: 'many'` instances. Over SQLite and IndexedDB both wrote, one of them

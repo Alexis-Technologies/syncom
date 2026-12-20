@@ -24,6 +24,32 @@ const SLOT_LOCKS = '@slot.';
 // refused while it is there, and `writers: 'one'` given by name takes it off once no slot is held.
 const WRITERS_FILE = 'writers.json';
 
+// A slot's node, said in the database's root namespace: `slot.<name>.json`, `{ origin }` — written by the slot's
+// holder once its identity is read. Every instance reads them: an op that names a sibling slot's origin is the
+// database's own, however it came back (src/apply.js `admit`).
+const SLOT_FILE = 'slot.';
+const SLOT_SUFFIX = '.json';
+
+/** The key of the root namespace that says which node slot `slot` is. */
+const slotFile = (slot) => `${SLOT_FILE}${slot}${SLOT_SUFFIX}`;
+
+/** The origins of every slot the database's root namespace names, added to `origins` (a Set). */
+const readOrigins = async (db, origins) => {
+  const keys = await db.kv.list('');
+  for (let i = 0; i < keys.length; i++) {
+    if (!keys[i].startsWith(SLOT_FILE) || !keys[i].endsWith(SLOT_SUFFIX)) continue;
+    const text = await db.kv.get('', keys[i]);
+    let origin = null;
+    try {
+      origin = JSON.parse(text)?.origin ?? null;
+    } catch {
+      origin = null;
+    }
+    if (typeof origin === 'string') origins.add(origin);
+  }
+  return origins;
+};
+
 /** Whether the database is marked as several instances' (`writers.json` of its root namespace). */
 const isMarkedMany = async (db) => {
   const text = await db.kv.get('', WRITERS_FILE);
@@ -147,4 +173,14 @@ const acquireSlot = async ({ db, path, instance, slots, mode, staleAfter, poll =
   }
 };
 
-module.exports = { WRITERS_FILE, isMarkedMany, heldSlots, NODE_NAMESPACES, nodeNamespace, slotView, acquireSlot };
+module.exports = {
+  WRITERS_FILE,
+  slotFile,
+  readOrigins,
+  isMarkedMany,
+  heldSlots,
+  NODE_NAMESPACES,
+  nodeNamespace,
+  slotView,
+  acquireSlot,
+};

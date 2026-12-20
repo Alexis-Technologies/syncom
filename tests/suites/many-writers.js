@@ -12,7 +12,7 @@
 
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createDatabase, dropDatabase } = require('../../src/all/all.js');
+const { createDatabase, dropDatabase, memoryEngine } = require('../../src/all/all.js');
 const { versions } = require('../../src/versions/versions.js');
 const { cleanup } = require('../../src/cleanup/cleanup.js');
 const { createPipeline } = require('../../src/pipeline/pipeline.js');
@@ -160,6 +160,60 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     const pooled = await open({ writers: { slots: 1 } });
     await assert.rejects(open({ writers: { slots: 1 } }), { code: 'ALX_ERR_LOCKED' });
     await pooled.close();
+  });
+
+  it('should keep one name for the database, whichever slot opens it', async (t) => {
+    const { open } = cluster(t);
+    const a = await open({ name: 'orders' });
+    assert.strictEqual(a.name, 'orders');
+    // Another slot under another name is the mismatch one writer is told of; one that names none takes the name.
+    await assert.rejects(open({ name: 'billing' }), (error) => {
+      assert.strictEqual(error.code, 'ALX_ERR_NAME_MISMATCH');
+      assert.deepStrictEqual(
+        { name: error.details.name, stored: error.details.stored },
+        { name: 'billing', stored: 'orders' },
+      );
+      return true;
+    });
+    const b = await open();
+    assert.strictEqual(b.name, 'orders');
+    assert.notStrictEqual(b.stats().writers.slot, a.stats().writers.slot);
+  });
+
+  it("should take a peer's op that names a sibling slot's origin as the database's own: neither applied nor logged", async (t) => {
+    const { engine, path, open } = cluster(t);
+    const x = await open({ writers: { instance: 'x' } });
+    const y = await open({ writers: { instance: 'y' } });
+    await x.set('real-1', { by: 'x' });
+    const { origin } = x.stats().writers;
+    // What a peer made, sent to Y under X's origin: the seq X holds, and the next one.
+    const peer = await createDatabase({ engine: memoryEngine(), path: `peer-${++n}`, logger: false, defer: 0 });
+    t.after(() => peer.close().catch(() => {}));
+    const made = [];
+    peer.on('commit', (commit) => made.push(commit.op));
+    await peer.set('forged-1', { by: 'peer' });
+    await peer.set('forged-2', { by: 'peer' });
+    const forged = (op, seq) => {
+      const { prev: _prev, sig: _sig, ...rest } = structuredClone(op);
+      return { ...rest, origin, seq };
+    };
+    for (const seq of [1, 2]) {
+      const told = await y.applyRemote([forged(made[seq - 1], seq)]);
+      assert.strictEqual(told.applied, 0, `seq ${seq} applied`);
+      assert.strictEqual(told.duplicates, 1, `seq ${seq}: the database's own`);
+    }
+    assert.strictEqual(await y.get('forged-1'), null);
+    assert.strictEqual(await y.get('forged-2'), null);
+    // X writes on at the seq the page claimed, and Y's log holds nothing of X's stream.
+    await x.set('real-2', { by: 'x' });
+    const raw = await engine.open(path, { slot: 'y' });
+    const { entries } = await raw.log.load({ readOnly: true });
+    for (const entry of entries) assert.notStrictEqual(entry.op.origin, origin, `logged ${entry.op.sid}`);
+    // A slot taken after Y opened is learnt of at the first page that names it.
+    const z = await open({ writers: { instance: 'z' } });
+    const late = forged(made[0], 1);
+    late.origin = z.stats().writers.origin;
+    assert.strictEqual((await y.applyRemote([late])).duplicates, 1);
   });
 
   it('should keep one writer and several apart over one database: a mark, and each reading the other', async (t) => {
