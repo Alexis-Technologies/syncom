@@ -1,7 +1,7 @@
 // The Leader election page (docs/guide/leader-election.md) shows the regions of this file in "Lead across
 // servers": three servers in one Node.js process over one memory engine (on machines, mongoEngine({ client }) on
 // each), electing over a BroadcastChannel that stands in for a pub/sub they share, the leader serving its writers
-// over wrpc on 127.0.0.1 (ports 8221 to 8223) and its address kept in a Map that stands in for a service registry.
+// over wrpc on 127.0.0.1 (ports 8231 to 8233) and its address kept in a Map that stands in for a service registry.
 // tests/package/docs-examples.test.js runs it from an empty temporary directory.
 import assert from 'node:assert/strict';
 import { waitUntil } from '@alexify/syncom/testing';
@@ -94,12 +94,12 @@ const openServer = async (port) => {
   return { shared, close };
 };
 
-const a = await openServer(8221);
-const b = await openServer(8222);
-const c = await openServer(8223);
+const a = await openServer(8231);
+const b = await openServer(8232);
+const c = await openServer(8233);
 console.log(a.shared.isLeader(), b.shared.isLeader(), c.shared.isLeader()); // true false false
 // #endregion open
-await waitUntil(() => registry.get('board') === 'ws://127.0.0.1:8221/api', { timeout: 5000 });
+await waitUntil(() => registry.get('board') === 'ws://127.0.0.1:8231/api', { timeout: 5000 });
 assert.deepEqual(log, ['true false false']);
 log.length = 0;
 
@@ -124,7 +124,7 @@ await markDone().catch((error) => {
 assert.ok(b.shared.isLeader() !== c.shared.isLeader(), 'one of the two leads');
 const leader = b.shared.isLeader() ? b : c;
 assert.deepEqual(await leader.shared.get(id), { $type: 'Task', title: 'Written on server C', done: true });
-assert.equal(registry.get('board'), leader === b ? 'ws://127.0.0.1:8222/api' : 'ws://127.0.0.1:8223/api');
+assert.equal(registry.get('board'), leader === b ? 'ws://127.0.0.1:8232/api' : 'ws://127.0.0.1:8233/api');
 const follower = leader === b ? c : b;
 await waitUntil(async () => (await follower.shared.get(id))?.done === true, { timeout: 5000 });
 assert.ok(leader.shared.generation >= 1);

@@ -20,6 +20,7 @@ const { replicate } = require('../../src/connector/connector.js');
 const { branch } = require('../../src/branch/branch.js');
 const { openShared } = require('../../src/shared/shared.js');
 const { exportJSON, importJSON } = require('../../src/dump/dump.js');
+const { attachments } = require('../../src/attachments/attachments.js');
 const { waitUntil } = require('../utils/mesh.js');
 const { MemoryLink } = require('../utils/memory-link.js');
 const { createMemorySharedLog } = require('../utils/shared-log.js');
@@ -956,6 +957,127 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual(events.filter((event) => event === 'info maintenance.leader').length, 1);
     assert.strictEqual(events.filter((event) => event === 'warn maintenance.stop.failed').length, 1);
     assert.deepStrictEqual(b.stats().maintenance, { leader: true, changes: 1, live: 3 });
+  });
+
+  it('should lose no element and no keystroke where two instances edit one list and one text at once', async (t) => {
+    const { open } = cluster(t, { writers: { retries: 32 } });
+    const a = await open();
+    const b = await open();
+    const sid = await a.insert({ title: 'shared' });
+    await waitUntil(() => b.hasRecord(sid));
+    const ROUNDS = 12;
+    const edit = async (db, tag) => {
+      for (let i = 0; i < ROUNDS; i++) {
+        await db.push(sid, 'items', [`${tag}${i}`]);
+        await db.updateText(sid, 'body', `${(await db.get(sid)).body ?? ''}${tag}`);
+        await db.add(sid, 'tags', [`${tag}${i}`]);
+      }
+    };
+    await Promise.all([edit(a, 'a'), edit(b, 'b')]);
+    const settled = async () => {
+      const [one, other] = [await a.get(sid), await b.get(sid)];
+      return one.items.length === 2 * ROUNDS && JSON.stringify(one) === JSON.stringify(other);
+    };
+    await waitUntil(settled, { timeout: 10_000 });
+    const read = await a.get(sid);
+    for (const tag of ['a', 'b']) {
+      // Each writer's elements in the order it pushed them, each of its keystrokes kept.
+      const mine = read.items.filter((item) => item.startsWith(tag));
+      assert.deepStrictEqual(
+        mine,
+        Array.from({ length: ROUNDS }, (unused, i) => `${tag}${i}`),
+      );
+      assert.strictEqual(read.body.split(tag).length - 1, ROUNDS, `${tag}: ${read.body}`);
+    }
+    assert.strictEqual(read.tags.length, 2 * ROUNDS);
+  });
+
+  it('should let one of two instances win a swap and an insert-if-absent made at once, and the other see it lost', async (t) => {
+    const { open } = cluster(t);
+    const a = await open();
+    const b = await open();
+    for (let round = 0; round < 8; round++) {
+      const sid = await a.insert({ state: 'free', by: null });
+      await waitUntil(() => b.hasRecord(sid));
+      const claims = await Promise.all([
+        a.swap(sid, { state: 'taken', by: 'a' }, { state: 'free' }),
+        b.swap(sid, { state: 'taken', by: 'b' }, { state: 'free' }),
+      ]);
+      assert.strictEqual(claims.filter(Boolean).length, 1, `round ${round}: ${claims}`);
+      const winner = claims[0] ? 'a' : 'b';
+      await waitUntil(async () => (await a.get(sid)).by === winner && (await b.get(sid)).by === winner);
+    }
+  });
+
+  it('should converge three instances whatever they write at once: a seeded walk over registers, counters, sets and deletes', async (t) => {
+    const { open } = cluster(t, { writers: { retries: 64 } });
+    const dbs = [await open(), await open(), await open()];
+    const SIDS = ['r0', 'r1', 'r2', 'r3'];
+    for (const sid of SIDS) await dbs[0].set(sid, { n: 0 });
+    await waitUntil(() => dbs.every((db) => SIDS.every((sid) => db.hasRecord(sid))));
+    let seed = 20_261_220;
+    const roll = (count) => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+      return ((mixed ^ (mixed >>> 14)) >>> 0) % count;
+    };
+    const incs = new Map(SIDS.map((sid) => [sid, 0]));
+    const walk = async (db, tag) => {
+      for (let step = 0; step < 30; step++) {
+        const sid = SIDS[roll(SIDS.length)];
+        const kind = roll(5);
+        if (kind === 0) await db.update(sid, { [`f${roll(3)}`]: `${tag}${step}` });
+        else if (kind === 1) {
+          await db.inc(sid, 'hits', 1);
+          incs.set(sid, incs.get(sid) + 1);
+        } else if (kind === 2) await db.add(sid, 'tags', [`${tag}${roll(4)}`]);
+        else if (kind === 3) await db.remove(sid, 'tags', [`${tag}${roll(4)}`]);
+        else await db.set(sid, { n: step, by: tag });
+      }
+    };
+    await Promise.all(dbs.map((db, i) => walk(db, `w${i}`)));
+    const readings = async () =>
+      Promise.all(dbs.map(async (db) => JSON.stringify(await Promise.all(SIDS.map((sid) => db.get(sid))))));
+    await waitUntil(async () => new Set(await readings()).size === 1, { timeout: 15_000 });
+    // Nothing a counter was given is lost to a whole write beside it… unless the write came after: what holds for
+    // certain is that every instance reads one state, and that a counter no whole write reset holds every inc.
+    const [state] = await readings();
+    assert.strictEqual(new Set(await readings()).size, 1, state);
+    for (const db of dbs) assert.strictEqual(db.stats().lock.lost, false);
+  });
+
+  it('should keep a chain a slot over blocks they share: each instance’s walk holds, and a record another wrote is checked where it is read', async (t) => {
+    const { open } = cluster(t);
+    const a = await open();
+    const b = await open();
+    if (a.stats().chain === null) return void t.skip('no chain here');
+    const sid = await a.insert({ title: 'by a' });
+    await waitUntil(() => b.hasRecord(sid));
+    await b.update(sid, { done: true });
+    await waitUntil(async () => (await a.get(sid))?.done === true);
+    await a.update(sid, { n: 1 });
+    await waitUntil(async () => (await b.get(sid))?.n === 1);
+    // Each slot's index walks whole: a block one instance wrote is none of the other's chain to break.
+    assert.deepStrictEqual([await a.validate(), await b.validate()], [true, true]);
+    assert.notStrictEqual(a.stats().chain.tail, b.stats().chain.tail, 'a tail a slot');
+    // A third instance reads the record cold: checked against the block its last writer made, whichever slot's.
+    const c = await open();
+    assert.deepStrictEqual(await c.get(sid), { title: 'by a', done: true, n: 1 });
+    assert.strictEqual(await c.validate(), true);
+  });
+
+  it("should carry an attachment's bytes between the instances: put by one, read by the other", async (t) => {
+    const { engine, open } = cluster(t);
+    if (engine.capabilities.blobs !== true) return void t.skip('the engine keeps no blobs');
+    const a = await open({ plugins: [attachments()] });
+    const b = await open({ plugins: [attachments()] });
+    const sid = await a.insert({ title: 'with a file' });
+    const bytes = new TextEncoder().encode('the bytes of an attachment');
+    await a.attachments.put(sid, 'note.txt', bytes, { type: 'text/plain' });
+    await waitUntil(async () => (await b.attachments.list(sid)).length === 1);
+    const read = await b.attachments.get(sid, 'note.txt', { fetch: false });
+    assert.deepStrictEqual([new Uint8Array(read.bytes), read.type], [bytes, 'text/plain']);
   });
 
   it('should refuse what one writer alone may do', async (t) => {

@@ -395,7 +395,7 @@ describe('Storage id generation', () => {
     assert.notStrictEqual(id, syncom.Database.generateSid());
   });
 
-  it('should use a custom getId once per insert', async () => {
+  it('should use a custom getSid once per insert', async () => {
     const tempDir = await createTemp();
     try {
       let calls = 0;
@@ -411,7 +411,7 @@ describe('Storage id generation', () => {
     }
   });
 
-  it('should take a custom getId that is async', async () => {
+  it('should take a custom getSid that is async', async () => {
     const tempDir = await createTemp();
     try {
       const getSid = async () => 'async-id';
@@ -425,7 +425,7 @@ describe('Storage id generation', () => {
     }
   });
 
-  it('should reach Collection insert with a custom getId', async () => {
+  it('should reach Collection insert with a custom getSid', async () => {
     const tempDir = await createTemp();
     try {
       let calls = 0;
@@ -444,7 +444,7 @@ describe('Storage id generation', () => {
     }
   });
 
-  it('should refuse a non-function getId at open', async () => {
+  it('should refuse a non-function getSid at open', async () => {
     const tempDir = await createTemp();
     try {
       await assert.rejects(async () => syncom.createDatabase({ defer: 0, path: tempDir, getSid: 'nope' }), {

@@ -25,7 +25,7 @@ const collect = () => {
 };
 
 describe('signing as a plugin', () => {
-  it('should mint the node id with getId without the plugin, a UUID by default, and carry no signature on its ops', async (t2) => {
+  it('should mint the node id with getSid without the plugin, a UUID by default, and carry no signature on its ops', async (t2) => {
     const fsi = memory();
     const storage = await core.createDatabase({ path: 'plain', fsi, logger: false });
     t2.after(() => storage.close().catch(() => {}));

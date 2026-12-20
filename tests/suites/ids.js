@@ -43,7 +43,7 @@ const runIdTests = (assert, createStorage) => {
     assert.deepStrictEqual((await storage.list()).sort(), [...GOOD_IDS].sort());
   });
 
-  it('should require getId to mint a valid id', async (t2) => {
+  it('should require getSid to mint a valid sid', async (t2) => {
     const storage = await createStorage(t2, 'B', { getSid: () => '../minted' });
     await assert.rejects(() => storage.insert({ a: 1 }), {
       name: 'DataError',

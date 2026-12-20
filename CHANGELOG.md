@@ -4475,6 +4475,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Tooling
 
+- **The suite no longer needs port 8222, and says what several writers hold.** The leader-election example of
+  the docs listened on 8221–8223, and 8222 is the port a NATS server's monitor answers on: the package gate was red
+  on every machine that ran one. It listens on 8231–8233, and `tests/package/docs-ports.test.js` holds the examples
+  that run to ports no common service takes by default and to a port each. The several-writers suite gained what it
+  lacked — a list and a text edited by two instances at once, a swap raced, a seeded walk of three instances, a
+  chain a slot, an attachment between instances — and runs over every medium; the maintenance's failure paths (an
+  ask that fails, a lock stolen, a close mid-ask) and the named locks over the lean core (`tests/locks.lean.test.js`)
+  have tests of their own; test titles that still said `getId` and `findByIds()` say `getSid` and `findBySids()`.
 - **The size tables are measured again, and what an entry may weigh is guarded (code review №8, G-5).** The
   README's table and the one of the entry points' page were a branch behind: `/blobs` at 2.6 KB against 7.0
   measured, `/sync` at 31.5 against 48.7, seventeen rows of fifty-two. Both are pasted from `pnpm size` as of this

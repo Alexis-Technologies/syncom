@@ -466,7 +466,7 @@ const runCollectionTests = (assert, createStorage) => {
     assert.strictEqual(await db.Other.count(), 0);
   });
 
-  it('should never name another record by a data field named id: writes by query and ifMatch go by the record’s id', async (t2) => {
+  it('should never name another record by a data field named id: writes by query and ifMatch go by the record’s sid', async (t2) => {
     const db = await createStorage(t2, 'A', { fsi: memory(), schema: { entities: { Post: {} } } });
     const p1 = (await db.Post.insert({ t: 'one' })).sid;
     const p2 = (await db.Post.insert({ t: 'two' })).sid;
@@ -930,7 +930,7 @@ const runCollectionTests = (assert, createStorage) => {
     await assert.rejects(dropDatabase(path, { fsi, engine: db.engine }), INVALID_ARGUMENT);
   });
 
-  it('should read many records in one call with findByIds(): live ones of the collection, by id', async (t2) => {
+  it('should read many records in one call with findBySids(): live ones of the collection, by sid', async (t2) => {
     const fsi = memory();
     let reads = 0;
     const counting = {

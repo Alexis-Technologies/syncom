@@ -242,6 +242,11 @@ describe('the storage-local _id of a record', () => {
     // The contract: `fresh` is true or absent, and of a row that names no _id.
     const row = (more) => ({ records: [{ sid: 'a', stored: stored(1), ...more }] });
     assert.doesNotThrow(() => checkWriteSet(row({ fresh: true }), isRecordSid, 'write()'));
+    // The rev a row is based on, and the rev a removal was judged at: a count, 0 or more.
+    assert.doesNotThrow(() => checkWriteSet(row({ rev: 0 }), isRecordSid, 'write()'));
+    for (const rev of [-1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1, null]) {
+      assert.throws(() => checkWriteSet(row({ rev }), isRecordSid, 'write()'), { name: 'ArgumentError' }, String(rev));
+    }
     for (const more of [{ fresh: false }, { fresh: 'yes' }, { fresh: 1 }, { fresh: true, _id: 7 }]) {
       assert.throws(
         () => checkWriteSet(row(more), isRecordSid, 'write()'),
