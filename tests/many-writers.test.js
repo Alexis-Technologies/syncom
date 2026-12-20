@@ -24,6 +24,16 @@ let clientOf = () => createFakeMongo();
 // A medium of its own per test: a fresh fake, or the server's database (each test opens a path of its own).
 const medium = () => mongoEngine({ client: clientOf(), name: 'syncom_many', transactions: true, changes: true });
 
+// The lease of a slot is the engine's own here (`db.mutex`, a document of `mutexes`): lapsed on the server, as a
+// holder away past it would leave it.
+const lapse = async (engine, path, slot) => {
+  const lease = { p: path, name: `@slot.${slot}` };
+  const { matchedCount } = await engine.database
+    .collection('mutexes')
+    .updateOne(lease, { $set: { expires: new Date(0) } });
+  return matchedCount === 1;
+};
+
 // What only MongoDB has here: the shared log every instance hosts over.
 const runMongoTests = () => {
   it('should host from every instance over the shared log: a client reads what both wrote, and resumes on the other', async (t) => {
@@ -77,7 +87,7 @@ const runMongoTests = () => {
 };
 
 describe('Several writers (MongoDB, the fake)', () => {
-  runManyWriterTests(medium);
+  runManyWriterTests(medium, { lapse });
   runMongoTests();
 });
 
@@ -94,6 +104,6 @@ describe('Several writers (MongoDB, the driver)', { skip: serviceSkip('MONGODB_U
     await client.db('syncom_many').dropDatabase();
     await client.close();
   });
-  runManyWriterTests(medium);
+  runManyWriterTests(medium, { lapse });
   runMongoTests();
 });

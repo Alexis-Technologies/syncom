@@ -89,6 +89,7 @@ export type {
   LockRequestOptions,
   LocksSnapshot,
   EngineMutex,
+  EngineHolder,
   EngineUniques,
   Maintenance,
   AttachmentEntry,

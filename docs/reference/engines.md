@@ -369,6 +369,16 @@ instances write one database at once (`createDatabase({ writers: 'many' })`), ea
   handle's `log` store is the slot's own — its entries, its index and its segments, apart from every other slot's
   and from the log of a handle opened without one — and every other store (`kv`, `records`, `pieces`, `copies`,
   `uniques`, `catalog`, `blobs`) is the path's, shared. `remove(path)` takes every slot's log.
+- **`engine.open(path, { slot, holder })`.** A slot is held by a named lock (`@slot.<name>`), and its handle is
+  opened as that lock's holder: `holder` is what the lock answered — `EngineMutex.holder` where the engine holds
+  named locks itself (MongoDB: `{ name, owner, gen }`), `{ name, id }` where the lock is a key of the `locks` kv
+  namespace (SQLite, IndexedDB without Web Locks), none under Web Locks, which are never lost. Every writing
+  transaction of the handle — a log group, a write set, a seal, the index, a kv put outside the `locks` namespace —
+  asks the medium first whether the lock is still that holder's (MongoDB: a write to the lock's document inside the
+  transaction, so a takeover and the transaction conflict; SQLite and IndexedDB: the lock's row read under the
+  transaction's own write lock) and lands nothing where it is not: `ALX_ERR_LEASE_LOST` with `slot`. A holder that
+  was away past its lease — a process stopped, an event loop blocked — would otherwise write on under the origin
+  the next holder has, one op over the other in the slot's log.
 - **A record counts its writes.** A stored record answers `rev` beside `_id`: a positive integer, 1 at its insert,
   one up at every write; a record removed and made again counts from 1. It is never in the record's text.
 - **A row is based on a rev.** A record row of a write set MAY carry `rev`, the rev it was prepared against — `0`

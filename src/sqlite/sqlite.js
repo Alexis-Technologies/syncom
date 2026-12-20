@@ -204,6 +204,20 @@ const writeConflict = (sids, uniques) =>
     uniques,
   });
 
+// A slot's handle whose slot is another holder's now: nothing of its write landed.
+const slotLost = (path, slot) =>
+  new SyncomError(`Database at ${path}: slot ${slot} is another instance's now, the write was refused`, {
+    code: 'ALX_ERR_LEASE_LOST',
+    path,
+    slot,
+  });
+
+// The kv namespace of the named locks (src/lock.js LOCKS_NAMESPACE, said again here: this module requires no lock.js),
+// and who holds one as the kv lease names it (src/named-lock.js `holder`): the lock's name and its owner's id.
+const LOCKS = 'locks';
+const isHolder = (value) =>
+  typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.id === 'string';
+
 // A reader of the changes whose next row was trimmed before it read it: what landed there is not known.
 const changesLost = (path) =>
   new SyncomError(`The changes of ${path} were trimmed past this reader`, {
@@ -549,13 +563,36 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
   // segments are the meta keys `index:<slot>` and `segments:<slot>` — and every other store the path's. A slot's
   // handle notes every set that writes or removes a record in `changes` under its token (`writer`), which is how the
   // others' `db.changes` tell its sets from theirs; a handle without one notes nothing and has no `changes`.
-  const openDb = (path, logger, slot) => {
+  // `holder` (a slot's, or null): who holds the slot's lock, as the kv lease names it. Every writing transaction of
+  // the handle reads the lock's row first — under the file's write lock (BEGIN IMMEDIATE), so a takeover cannot land
+  // between the read and the commit — and writes nothing once the slot is another's (ALX_ERR_LEASE_LOST). A named
+  // lock's own keys (the `locks` namespace) are the medium's: written whoever holds the slot.
+  const openDb = (path, logger, slot, holder) => {
     const logSlot = slot ?? '';
     const indexKey = slot === null ? 'index' : `index:${slot}`;
     const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
     const writer = slot === null ? null : randomText(16);
     const following = new Set();
     let noted = 0;
+    const holds = async (tx) => {
+      const row = await tx.get(SQL.kvGet, [path, LOCKS, holder.name]);
+      let id = null;
+      if (!isMissingRow(row)) {
+        try {
+          id = JSON.parse(row.value)?.id ?? null;
+        } catch {
+          id = null;
+        }
+      }
+      if (id !== holder.id) throw slotLost(path, slot);
+    };
+    const asHolder = async (tx, fn) => {
+      await holds(tx);
+      return fn(tx);
+    };
+    // A writing transaction and a writing statement of this handle: as they are without a holder to answer for.
+    const writing = holder === null ? transaction : (fn) => transaction((tx) => asHolder(tx, fn));
+    const put = holder === null ? run : (sql, params) => writing((tx) => tx.run(sql, params));
     const kv = {
       get: async (ns, key) => {
         const row = await get(SQL.kvGet, [path, ns, key]);
@@ -563,11 +600,11 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       },
       has: async (ns, key) => !isMissingRow(await get(SQL.kvGet, [path, ns, key])),
       list: async (ns) => sortedColumn(await all(SQL.kvList, [path, ns]), 'key'),
-      put: (ns, key, value) => run(SQL.kvPut, [path, ns, key, `${value}`]),
-      remove: (ns, key) => run(SQL.kvRemove, [path, ns, key]),
+      put: (ns, key, value) => (ns === LOCKS ? run : put)(SQL.kvPut, [path, ns, key, `${value}`]),
+      remove: (ns, key) => (ns === LOCKS ? run : put)(SQL.kvRemove, [path, ns, key]),
       // The exclusive create the lock needs: the key read and made in one transaction.
       create: (ns, key, value) =>
-        transaction(async (tx) => {
+        (ns === LOCKS ? transaction : writing)(async (tx) => {
           if (!isMissingRow(await tx.get(SQL.kvGet, [path, ns, key]))) throw eexist(`${ns}/${key}`);
           await tx.run(SQL.kvInsert, [path, ns, key, `${value}`]);
         }),
@@ -618,7 +655,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         }
         return found;
       },
-      remove: (sid, name) => run(SQL.pieceRemove, [path, sid, name]),
+      remove: (sid, name) => put(SQL.pieceRemove, [path, sid, name]),
     };
 
     const copies = {
@@ -628,9 +665,9 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
       },
       has: async (tag, sid) => !isMissingRow(await get(SQL.copyGet, [path, tag, sid])),
       sids: async (tag) => sortedColumn(await all(SQL.copySids, [path, tag]), 'sid'),
-      put: (tag, sid, text) => run(SQL.copyPut, [path, tag, sid, text]),
-      remove: (tag, sid) => run(SQL.copyRemove, [path, tag, sid]),
-      drop: (tag) => run(SQL.copyDrop, [path, tag]),
+      put: (tag, sid, text) => put(SQL.copyPut, [path, tag, sid, text]),
+      remove: (tag, sid) => put(SQL.copyRemove, [path, tag, sid]),
+      drop: (tag) => put(SQL.copyDrop, [path, tag]),
     };
 
     // A unique key's reservations: a row each, `(entity, key, value)` → sid; a listing one statement over the key.
@@ -811,7 +848,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           let set = null;
           try {
             const based = isLanding && landing.records !== undefined ? basedOf(landing.records) : null;
-            set = await transaction(async (tx) => {
+            set = await writing(async (tx) => {
               const made = isLanding ? await landSet(tx, landing, based) : null;
               for (let i = 0; i < entries.length; i++) {
                 await tx.run(SQL.logPut, [path, logSlot, entries[i].seq, first, JSON.stringify(entries[i])]);
@@ -829,7 +866,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         // The list in memory moves once the medium has it: a seal or a drop that fails leaves it as it was.
         async seal(entries, from, to) {
           const next = segments.concat([{ from, to, count: entries.length }]);
-          await transaction((tx) => saveSegments(tx, next));
+          await writing((tx) => saveSegments(tx, next));
           segments = next;
         },
         async sealed(to) {
@@ -842,18 +879,18 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         async drop(segment) {
           if (segments[0] !== segment) throw new ArgumentError('drop(segment): the oldest segment goes first');
           const rest = segments.slice(1);
-          await transaction(async (tx) => {
+          await writing(async (tx) => {
             await tx.run(SQL.logDrop, [path, logSlot, segment.from, segment.to]);
             await saveSegments(tx, rest);
           });
           segments = rest;
           for (let seq = segment.from; seq <= segment.to; seq++) firstOf.delete(seq);
         },
-        saveIndex: (index) => run(SQL.metaPut, [path, indexKey, JSON.stringify(index)]),
+        saveIndex: (index) => put(SQL.metaPut, [path, indexKey, JSON.stringify(index)]),
         // The rows at `seqs` written again as the entries are now (a scrub stripped them).
         async scrub(seqs, { entriesBetween }) {
           if (seqs.length === 0) return;
-          await transaction(async (tx) => {
+          await writing(async (tx) => {
             for (let i = 0; i < seqs.length; i++) {
               const held = entriesBetween(seqs[i], seqs[i]);
               if (held.length === 1) {
@@ -997,7 +1034,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
         return { assigned: new Map(), revs: new Map() };
       }
       const based = batch.records === undefined ? null : basedOf(batch.records);
-      return landed(batch, await transaction((tx) => landSet(tx, batch, based)));
+      return landed(batch, await writing((tx) => landSet(tx, batch, based)));
     };
 
     // The catalog's rows, a row of the catalog table each — a save writes the rows
@@ -1024,7 +1061,7 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
           return { indexes: head.indexes, stamp: head.stamp, rows: out };
         }),
       save: (indexes, stamp, { all: allRows, changed, whole }) =>
-        transaction(async (tx) => {
+        writing(async (tx) => {
           if (whole) {
             await tx.run(SQL.catalogDrop, [path]);
             const rows = allRows();
@@ -1105,17 +1142,24 @@ const sqliteEngine = ({ file = MEMORY, database = null, driver = null, durable =
     capabilities,
     /** The file every database opened through the engine lives in. */
     file,
-    /** The database at `path`; `slot` names the instance's own log where several write it at once. */
-    async open(path, { durable: wanted = false, logger = null, slot = null } = {}) {
+    /**
+     * The database at `path`; `slot` names the instance's own log where several write it at once, `holder` who holds
+     * the slot (`{ name, id }` of its lock in the `locks` namespace): a write of the handle lands only while the lock
+     * names that holder.
+     */
+    async open(path, { durable: wanted = false, logger = null, slot = null, holder = null } = {}) {
       if (slot !== null && !isRecordSid(slot)) {
         throw new ArgumentError("sqliteEngine().open(): a slot is a text of a record sid's class");
+      }
+      if (holder !== null && !isHolder(holder)) {
+        throw new ArgumentError('sqliteEngine().open(): holder is { name, id } — who holds the lock of the slot');
       }
       // `durable: true` on any database makes every write of the connection wait for the disk.
       if (wanted && !full) {
         full = true;
         if (connection !== null) await serial(() => connection.exec('PRAGMA synchronous = FULL'));
       }
-      return openDb(path, logger, slot);
+      return openDb(path, logger, slot, slot === null ? null : holder);
     },
     /** Every row of the database at `path`, in every table, in one transaction. */
     remove: (path) =>

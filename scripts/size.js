@@ -293,7 +293,10 @@ const ENTRIES = [
   // 97.4 with the collection hook (`collection: { methods, writers }`, src/writes.js `withCollectionMethods`, bound on
   // every Collection), the operators' `$mul` and `$push` modifiers, `sid` narrowed by the catalog's rows (2026-12-19)
   // (97.393 KB measured, 1258 B of it). 97.4, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 97.4 },
+  // 97.5 with a slot's holder handed to its handle (`holder` of a named lock's grant, `open(path, { slot, holder })`)
+  // and a medium's ALX_ERR_LEASE_LOST read-only at once (review №11, L-1; 2026-12-20) (97.490 KB measured, 94 B of
+  // it). 97.5, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 97.5 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -337,7 +340,9 @@ const ENTRIES = [
   // 8.55, raised by measure.
   // 9.4 with several writers over IndexedDB (a slot's log, `rev` and the check of a set in its own transaction,
   // `uniques.claim`, `with`; 2026-12-19) (9.387 KB measured, 881 B of it). 9.4, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 9.4 },
+  // 9.65 with a slot's handle written as the holder of its lock (the lock's row read first in every readwrite
+  // transaction of the handle; review №11, L-1; 2026-12-20) (9.642 KB measured, 261 B of it). 9.65, raised by measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 9.65 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -935,7 +940,9 @@ const ENTRIES = [
   // by measure.
   // 242.1 with a transaction run again after a conflict telling what it did once (a bulk's verdicts, migrate()'s
   // counts, /mql's; 2026-12-19) (242.082 KB measured, 106 B of it). 242.1, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 242.1 },
+  // 242.2 with a slot's holder handed to its handle (review №11, L-1; 2026-12-20) (242.177 KB measured, 97 B of it).
+  // 242.2, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 242.2 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1545,7 +1552,9 @@ const ENTRIES = [
   // 6.453 measured; 6.5.
   // 6.55 with syncom's own locks named apart (`@slot.<name>`, `@maintenance`, refused by `db.locks`) and a conflict
   // logged at debug (2026-12-19) (6.512 KB measured, 17 B of it). 6.55, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 6.55 },
+  // 6.6 with a grant naming its holder (`holder`, what a slot's handle is opened with; review №11, L-1; 2026-12-20)
+  // (6.559 KB measured, 48 B of it). 6.6, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 6.6 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

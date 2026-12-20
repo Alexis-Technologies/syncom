@@ -7,6 +7,8 @@
 // do refused, the maintenance on one instance.
 //
 // `medium()` → an engine over a fresh medium: every `open()` of a test is another instance of one database over it.
+// `lapse(engine, path, slot)` → makes the slot's lease lapse on a medium that holds the lock itself (MongoDB), as a
+// holder away past its lease would leave it; a kv lease is aged here.
 
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -19,7 +21,20 @@ const { waitUntil } = require('../utils/mesh.js');
 
 let n = 0;
 
-const runManyWriterTests = (medium) => {
+const runManyWriterTests = (medium, { lapse = null } = {}) => {
+  // The slot's lease lapsed on the medium, as its holder away past it would leave it — a process stopped, a loop
+  // blocked — and before its next renewal: the engine's own lease by `lapse`, a kv lease by its holder's beat, two
+  // minutes old. False where the medium has neither (Web Locks: a lock there is never lost).
+  const lapsed = async (engine, path, slot) => {
+    if (lapse !== null) return lapse(engine, path, slot);
+    const raw = await engine.open(path);
+    const name = `@slot.${slot}`;
+    const text = await raw.kv.get('locks', name);
+    if (text === null) return false;
+    await raw.kv.put('locks', `${name}~${JSON.parse(text).id}~beat`, JSON.stringify({ at: Date.now() - 120_000 }));
+    return true;
+  };
+
   // One medium, and an instance over it at a time: `open()` is another instance of the same database.
   const cluster = (t, { path = `many-${process.pid}-${++n}`, ...given } = {}) => {
     const engine = medium();
@@ -145,6 +160,33 @@ const runManyWriterTests = (medium) => {
     const pooled = await open({ writers: { slots: 1 } });
     await assert.rejects(open({ writers: { slots: 1 } }), { code: 'ALX_ERR_LOCKED' });
     await pooled.close();
+  });
+
+  it("should refuse a write of a slot's former holder where it lands: the log keeps the next holder's ops", async (t) => {
+    const { engine, path, open } = cluster(t);
+    const a = await open();
+    await a.set('r1', { by: 'a' });
+    const { slot, origin } = a.stats().writers;
+    // A is away past its lease, and the next instance takes its slot: the same node.
+    if (!(await lapsed(engine, path, slot))) return void t.skip('a lock of this medium is never lost');
+    const told = [];
+    a.on('error', (error) => told.push(error.code));
+    const b = await open();
+    assert.deepStrictEqual(b.stats().writers, { mode: 'many', slot, origin }, "the slot's node, the next holder's");
+    await b.set('r2', { by: 'b' });
+    // A is back and writes before its lease's next renewal says the slot is gone: the medium refuses the write.
+    await assert.rejects(a.set('r3', { by: 'a' }), { code: 'ALX_ERR_LEASE_LOST' });
+    assert.deepStrictEqual(told, ['ALX_ERR_LEASE_LOST'], 'told once, at the refusal');
+    assert.strictEqual(a.stats().lock.lost, true);
+    await assert.rejects(a.set('r3', { by: 'a' }), { code: 'ALX_ERR_READ_ONLY' });
+    await b.set('r4', { by: 'b' });
+    assert.strictEqual(await b.get('r3'), null, 'nothing of the refused write landed');
+    // The slot's log holds what its holders were answered for, each seq once.
+    const raw = await engine.open(path, { slot });
+    const { entries } = await raw.log.load({ readOnly: true });
+    const logged = [];
+    for (const entry of entries) logged.push(`${entry.seq}:${entry.op.sid}`);
+    assert.deepStrictEqual(logged, ['1:r1', '2:r2', '3:r4']);
   });
 
   it('should refuse what one writer alone may do', async (t) => {

@@ -56,6 +56,11 @@ src/idb/engine.js         idbEngine({ name, indexedDB, IDBKeyRange, durability, 
   set's `drop` is a range delete over the key, its `remove` a delete, its `put` a put, made in that order (IndexedDB
   runs a transaction's requests as they were made) and aborted with the set. `list` is one `getAll` over the key's
   range, after `after` exclusive, in IndexedDB's order of keys: a text's code units.
+- **A slot's handle writes as the holder of its lock.** `open(path, { slot, holder })` (`{ name, id }` of the kv
+  lease, `isHolder`; none under Web Locks, where a lock is never lost): every readwrite transaction of the handle
+  (`writing`) joins the `kv` store and reads the lock's row first (`heldBy`) — IndexedDB runs two readwrite
+  transactions over one store one at a time — and an id that is not the holder's is `slotLost`: ALX_ERR_LEASE_LOST with
+  `slot`, the transaction aborted. A write of the `locks` namespace is the medium's (`plain`); a blob's is not asked.
 - **Several writers: a slot's log, a record's count, a set checked inside its transaction.** `concurrent` is
   `canBroadcast`: IndexedDB's transactions make every check atomic, but an instance learns what the others wrote
   through the channel alone — without one its cache and catalog would never hear of them. `open(path, { slot })` (a

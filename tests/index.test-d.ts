@@ -1239,6 +1239,9 @@ storage.document<Post>('id').then((record) => {
   // Several writers: a slot's handle, a row based on a rev, a claim, the revs answered.
   expectType<boolean>(engine.capabilities.concurrent);
   expectType<Promise<syncom.EngineDb>>(engine.open('app', { slot: '0' }));
+  // A slot's handle opened as the holder of the slot's lock: the medium refuses its writes once the slot is another's.
+  expectType<Promise<syncom.EngineDb>>(engine.open('app', { slot: '0', holder: { name: '@slot.0', id: 'x' } }));
+  expectError(engine.open('app', { slot: '0', holder: { id: 'x' } }));
   expectAssignable<syncom.EngineWriteSet>({
     records: [{ sid: 'a', text: '{}', rev: 3 }],
     uniques: { claim: [['User', 'email', '"a"', 'a']] },

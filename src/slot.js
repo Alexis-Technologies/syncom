@@ -9,7 +9,10 @@
 // `slotView` lays over the engine's database — the store calls, a write set's kv member, and the kv of the rest of a
 // landing that rides with a log group (`with`, src/log.js). What is the DATABASE's is shared by every slot:
 // records, pieces, the catalog's rows, reservations, tombstones, locks, the pipelines' and connectors'
-// checkpoints, uploads, blobs. Requires named-lock.js and errors.js only.
+// checkpoints, uploads, blobs. The slot's handle is opened with the lock's `holder` (`open(path, { slot, holder })`):
+// the MEDIUM refuses a write of a holder it no longer knows (ALX_ERR_LEASE_LOST) — a holder that paused past its
+// lease would otherwise write on under the origin the next holder has, one op over the other in the slot's log.
+// Requires named-lock.js and errors.js only.
 
 const { acquireNamed } = require('./named-lock.js');
 const { SyncomError } = require('./errors.js');

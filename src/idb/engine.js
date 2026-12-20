@@ -111,6 +111,20 @@ const isSlot = (value) => typeof value === 'string' && SLOT.test(value);
 // names its `_id`: one writer, whom nobody compares against) holds none, and counts as 1.
 const revOf = (row) => (typeof row.rev === 'number' ? row.rev : 1);
 
+// A slot's handle whose slot is another holder's now: nothing of its write landed.
+const slotLost = (path, slot) =>
+  new SyncomError(`Database at ${path}: slot ${slot} is another instance's now, the write was refused`, {
+    code: 'ALX_ERR_LEASE_LOST',
+    path,
+    slot,
+  });
+
+// The kv namespace of the named locks (src/lock.js LOCKS_NAMESPACE, said again here), and who holds one as the kv
+// lease names it (src/named-lock.js `holder`): the lock's name and its owner's id.
+const LOCKS = 'locks';
+const isHolder = (value) =>
+  typeof value === 'object' && value !== null && typeof value.name === 'string' && typeof value.id === 'string';
+
 // A write set that found a record or a reservation moved by another writer since it was made: nothing of it landed.
 // `sids` the records whose rev is not the one a row was based on, `uniques` the claims another sid holds the value of.
 const writeConflict = (sids, uniques) =>
@@ -293,7 +307,12 @@ const idbEngine = ({
 
   // `slot` (a text of the sid class, or null): the handle's log is the slot's own — its rows keyed by it, its index
   // and segments the meta keys `index:<slot>` and `segments:<slot>` — and every other store the path's.
-  const openDb = (path, slot) => {
+  // `holder` (a slot's, or null — under Web Locks a slot's lock is never lost, and names none): who holds the slot's
+  // lock, as the kv lease names it. Every readwrite transaction of the handle joins the `kv` store and reads the
+  // lock's row first — IndexedDB runs two readwrite transactions over one store one at a time, so a takeover cannot
+  // land between the read and the commit — and writes nothing once the slot is another's (ALX_ERR_LEASE_LOST). A
+  // named lock's own keys (the `locks` namespace) are the medium's: written whoever holds the slot.
+  const openDb = (path, slot, holder) => {
     const logSlot = slot ?? '';
     const indexKey = slot === null ? 'index' : `index:${slot}`;
     const segmentsKey = slot === null ? 'segments' : `segments:${slot}`;
@@ -301,6 +320,26 @@ const idbEngine = ({
     const isCounting = slot !== null;
     // What this handle tells the others carries its token, so its own subscription leaves it out.
     const writer = mint();
+    const heldBy = async (stores, tx, fn) => {
+      const row = await request(stores.kv.get([path, LOCKS, holder.name]));
+      let id = null;
+      try {
+        id = JSON.parse(row?.value ?? 'null')?.id ?? null;
+      } catch {
+        id = null;
+      }
+      if (id !== holder.id) throw slotLost(path, slot);
+      return fn(stores, tx);
+    };
+    // A writing transaction of this handle over the stores named: as it is without a holder to answer for.
+    const writing =
+      holder === null
+        ? (names, fn) => transaction(names, 'readwrite', fn)
+        : (names, fn) =>
+            transaction(names.indexOf('kv') === -1 ? names.concat(['kv']) : names, 'readwrite', (stores, tx) =>
+              heldBy(stores, tx, fn),
+            );
+    const plain = (names, fn) => transaction(names, 'readwrite', fn);
 
     const kv = {
       get: (ns, key) =>
@@ -323,11 +362,15 @@ const idbEngine = ({
           return names;
         }),
       put: (ns, key, value) =>
-        transaction(['kv'], 'readwrite', ({ kv: store }) => void store.put({ p: path, ns, key, value: `${value}` })),
-      remove: (ns, key) => transaction(['kv'], 'readwrite', ({ kv: store }) => void store.delete([path, ns, key])),
+        (ns === LOCKS ? plain : writing)(
+          ['kv'],
+          ({ kv: store }) => void store.put({ p: path, ns, key, value: `${value}` }),
+        ),
+      remove: (ns, key) =>
+        (ns === LOCKS ? plain : writing)(['kv'], ({ kv: store }) => void store.delete([path, ns, key])),
       // `add` refuses a key that is there: the exclusive create the lock needs.
       create: (ns, key, value) =>
-        transaction(['kv'], 'readwrite', async ({ kv: store }) => {
+        (ns === LOCKS ? plain : writing)(['kv'], async ({ kv: store }) => {
           try {
             await request(store.add({ p: path, ns, key, value: `${value}` }));
           } catch (error) {
@@ -402,8 +445,7 @@ const idbEngine = ({
           }
           return found;
         }),
-      remove: (sid, name) =>
-        transaction(['pieces'], 'readwrite', ({ pieces: store }) => void store.delete([path, sid, name])),
+      remove: (sid, name) => writing(['pieces'], ({ pieces: store }) => void store.delete([path, sid, name])),
     };
 
     const copies = {
@@ -426,11 +468,9 @@ const idbEngine = ({
           for (let i = 0; i < keys.length; i++) sids.push(keys[i][2]);
           return sids;
         }),
-      put: (tag, sid, text) =>
-        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.put({ p: path, tag, sid, text })),
-      remove: (tag, sid) =>
-        transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete([path, tag, sid])),
-      drop: (tag) => transaction(['copies'], 'readwrite', ({ copies: store }) => void store.delete(under([path, tag]))),
+      put: (tag, sid, text) => writing(['copies'], ({ copies: store }) => void store.put({ p: path, tag, sid, text })),
+      remove: (tag, sid) => writing(['copies'], ({ copies: store }) => void store.delete([path, tag, sid])),
+      drop: (tag) => writing(['copies'], ({ copies: store }) => void store.delete(under([path, tag]))),
     };
 
     // A unique key's reservations: a row each under `[p, entity, key, value]`, a listing one range over the key — in
@@ -516,9 +556,8 @@ const idbEngine = ({
           async ({ meta: store }) => (await request(store.get([path, 'catalog'])))?.value ?? null,
         ),
       save: (indexes, stamp, { all }) =>
-        transaction(
+        writing(
           ['meta'],
-          'readwrite',
           ({ meta: store }) => void store.put({ p: path, key: 'catalog', value: { indexes, stamp, rows: all() } }),
         ),
     };
@@ -607,7 +646,7 @@ const idbEngine = ({
           try {
             const plan = answer === null ? null : planOf(landing, isCounting);
             const names = answer === null ? ['log'] : storesOf(landing).concat(['log']);
-            sids = await transaction(names, 'readwrite', (stores) => {
+            sids = await writing(names, (stores) => {
               for (let i = 0; i < entries.length; i++) putRow(stores.log, entries[i], first);
               return plan === null ? null : landSet(stores, plan, landing, answer);
             });
@@ -624,7 +663,7 @@ const idbEngine = ({
         // The list in memory moves once the medium has it: a seal or a drop that fails leaves it as it was.
         async seal(entries, from, to) {
           const next = segments.concat([{ from, to, count: entries.length }]);
-          await transaction(['meta'], 'readwrite', ({ meta: metaStore }) => void saveSegments(metaStore, next));
+          await writing(['meta'], ({ meta: metaStore }) => void saveSegments(metaStore, next));
           segments = next;
         },
         async sealed(to) {
@@ -637,7 +676,7 @@ const idbEngine = ({
         async drop(segment) {
           if (segments[0] !== segment) throw new ArgumentError('drop(segment): the oldest segment goes first');
           const rest = segments.slice(1);
-          await transaction(['log', 'meta'], 'readwrite', ({ log: logStore, meta: metaStore }) => {
+          await writing(['log', 'meta'], ({ log: logStore, meta: metaStore }) => {
             logStore.delete(KeyRange.bound([path, logSlot, segment.from], [path, logSlot, segment.to]));
             saveSegments(metaStore, rest);
           });
@@ -645,15 +684,11 @@ const idbEngine = ({
           for (let seq = segment.from; seq <= segment.to; seq++) firstOf.delete(seq);
         },
         saveIndex: (index) =>
-          transaction(
-            ['meta'],
-            'readwrite',
-            ({ meta: metaStore }) => void metaStore.put({ p: path, key: indexKey, value: index }),
-          ),
+          writing(['meta'], ({ meta: metaStore }) => void metaStore.put({ p: path, key: indexKey, value: index })),
         // The rows at `seqs` written again as the entries are now (a scrub stripped them).
         async scrub(seqs, { entriesBetween }) {
           if (seqs.length === 0) return;
-          await transaction(['log'], 'readwrite', ({ log: logStore }) => {
+          await writing(['log'], ({ log: logStore }) => {
             for (let i = 0; i < seqs.length; i++) {
               const held = entriesBetween(seqs[i], seqs[i]);
               if (held.length === 1) putRow(logStore, held[0], firstOf.get(seqs[i]) ?? seqs[i]);
@@ -799,7 +834,7 @@ const idbEngine = ({
       const answer = { assigned: new Map(), revs: new Map() };
       const names = storesOf(batch);
       if (names.length === 0) return answer;
-      const sids = await transaction(names, 'readwrite', (stores) => landSet(stores, plan, batch, answer));
+      const sids = await writing(names, (stores) => landSet(stores, plan, batch, answer));
       if (sids.length > 0) post({ p: path, records: sids, token: writer });
       return answer;
     };
@@ -845,12 +880,19 @@ const idbEngine = ({
   return Object.freeze({
     name: 'idb',
     capabilities,
-    /** The database at `path`; `slot` names the instance's own log where several write it at once. */
-    open: async (path, { slot = null } = {}) => {
+    /**
+     * The database at `path`; `slot` names the instance's own log where several write it at once, `holder` who holds
+     * the slot (`{ name, id }` of its lock in the `locks` namespace; none under Web Locks): a write of the handle
+     * lands only while the lock names that holder.
+     */
+    open: async (path, { slot = null, holder = null } = {}) => {
       if (slot !== null && !isSlot(slot)) {
         throw new ArgumentError("idbEngine().open(): a slot is a text of a record sid's class");
       }
-      return openDb(path, slot);
+      if (holder !== null && !isHolder(holder)) {
+        throw new ArgumentError('idbEngine().open(): holder is { name, id } — who holds the lock of the slot');
+      }
+      return openDb(path, slot, slot === null ? null : holder);
     },
     /** Every row of the database at `path`, in every store, in one transaction. */
     remove: (path) =>

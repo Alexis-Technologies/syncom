@@ -2537,6 +2537,21 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A slot is its holder's where a write lands (several writers).** A slot of `writers: 'many'` is held by a named
+  lock, and nothing asked that lock before a write: an instance away past its lease — a process stopped, an event
+  loop blocked, a laptop asleep — came back and wrote on while the next instance held its slot, under the same
+  origin. Both writes were answered, and one op lay over the other in the slot's log (MongoDB wiped the entries at
+  and past its first seq, SQLite replaced the row): an acknowledged op gone from the log, the stream's chain broken
+  for every peer. The slot's handle is now opened as the HOLDER of its lock — `engine.open(path, { slot, holder })`,
+  `holder` what the lock answered (`EngineMutex.holder`, MongoDB's `{ name, owner, gen }`; `{ name, id }` of a lock
+  kept in the `locks` kv namespace; none under Web Locks, which are never lost) — and the MEDIUM refuses a write of a
+  holder it no longer knows: `ALX_ERR_LEASE_LOST` with `slot`, nothing landed, the instance read-only at once
+  instead of at its lease's next renewal. MongoDB writes to the lock's document inside every transaction of the
+  handle (a write, so a takeover and the transaction conflict; a read would leave a window between the snapshot and
+  the commit) and wipes after a failed group under the same check; SQLite and IndexedDB read the lock's row first in
+  every writing transaction, under the transaction's own write lock. A handle opened without a holder — one writer,
+  a tool reading a slot's log — is as it was. Budgets raised by measure: the main entry 97.5 (97.490 KB, 94 B of it),
+  `/idb` 9.65 (9.642 KB, 261 B), `/locks` 6.6 (6.559 KB, 48 B), `/all` 242.2 (242.177 KB, 97 B).
 - **`diffSpans` never pairs a block's slot with an embed.** The diff read a block marker's slot and an embed's as one
   character, so a block that gave way to an image could stay as the image's slot, the marker set over it. The field
   keeps marks on a block's slot that no reading shows; they came to show on the image, and a peer's change to the image

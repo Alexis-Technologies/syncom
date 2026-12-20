@@ -128,6 +128,14 @@ const mutexErrors = (path, name) => {
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Who holds a named lock, as `mutex()` answers it: the name, its holder's token and the lease's generation.
+const isHolder = (value) =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof value.name === 'string' &&
+  typeof value.owner === 'string' &&
+  Number.isSafeInteger(value.gen);
+
 const unreadable = (sid, cause = null) => unreadableRecord(SyncomError, sid, cause);
 
 // A record's text read back: the object it parses to, or ALX_ERR_INTEGRITY.
@@ -431,7 +439,9 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
 
   // `slot` (a text of the sid class, or null): the handle's log is the slot's own — its documents carry `s`, its
   // index and segments are the meta keys `index:<slot>` and `segments:<slot>` — and every other store the path's.
-  const openDb = async (path, logger, slot) => {
+  // `holder` (a slot's, or null): what `mutex()` answered for the slot's lock — every transaction of the handle
+  // begins by writing to that lease document as its holder, and lands nothing once the slot is another's.
+  const openDb = async (path, logger, slot, holder) => {
     await ensure();
     const logSlot = slot ?? '';
     const indexKey = slot === null ? 'index' : `index:${slot}`;
@@ -467,6 +477,16 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         path,
         cause,
       });
+    // A slot's handle is its holder's while the slot's lease document names that holder. The check is a WRITE to
+    // the document inside the transaction — a read would leave a takeover free to land between the transaction's
+    // snapshot and its commit; a write makes the two conflict, so one of them waits for the other or runs again.
+    const slotMatch = holder === null ? null : { p: path, name: holder.name, owner: holder.owner, gen: holder.gen };
+    const slotLost = () =>
+      new SyncomError(`Database at ${path}: slot ${slot} is another instance's now, the write was refused`, {
+        code: 'ALX_ERR_LEASE_LOST',
+        path,
+        slot,
+      });
     // Every statement of this handle: under the fence, in a transaction where asked.
     const fenced = async (fn) => {
       try {
@@ -474,6 +494,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           if (session !== undefined && owner !== null) {
             const held = await locks.findOne({ p: path, owner, gen }, { session, projection: { _id: 1 } });
             if (held === null) throw leaseLost(null);
+          }
+          if (session !== undefined && slotMatch !== null) {
+            const touched = await mutexes.updateOne(slotMatch, { $inc: { writes: 1 } }, { session });
+            if (touched.matchedCount === 0) throw slotLost();
           }
           return fn(session);
         });
@@ -795,7 +819,10 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
             });
           } catch (error) {
             try {
-              await collections.log.deleteMany(atOrPast(first));
+              // A slot's handle wipes as its holder alone — under the fence a wipe by a holder the slot no longer
+              // knows would take the next holder's entries, which carry the same generation: nothing to tell them by.
+              if (slotMatch === null) await collections.log.deleteMany(atOrPast(first));
+              else await fenced((session) => bulk(collections.log, [wipeFrom(first)], session));
             } catch {
               // The next group wipes it; a reopen before that leaves a group short of its documents out.
             }
@@ -1321,6 +1348,8 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
       const held = await hold(mutexes, { p: path, name: lockName }, options, mutexErrors(path, lockName));
       return {
         token: held.gen,
+        // Who holds the name, as the lease document says it: what a slot's handle is opened with (`open`'s `holder`).
+        holder: Object.freeze({ name: lockName, owner: held.owner, gen: held.gen }),
         get expiresAt() {
           return held.expiresAt;
         },
@@ -1400,12 +1429,18 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
     capabilities,
     /** The MongoDB database every path lives in. */
     database,
-    /** The database at `path`; `slot` names the instance's own log where several write it at once. */
-    open: async (path, { logger = null, slot = null } = {}) => {
+    /**
+     * The database at `path`; `slot` names the instance's own log where several write it at once, `holder` who holds
+     * the slot (what `mutex()` answered for its lock): a write of the handle lands only while the slot is that holder's.
+     */
+    open: async (path, { logger = null, slot = null, holder = null } = {}) => {
       if (slot !== null && !isRecordSid(slot)) {
         throw new ArgumentError("mongoEngine().open(): a slot is a text of a record sid's class");
       }
-      return openDb(path, logger, slot);
+      if (holder !== null && !isHolder(holder)) {
+        throw new ArgumentError('mongoEngine().open(): holder is what mutex() answered — { name, owner, gen }');
+      }
+      return openDb(path, logger, slot, slot === null ? null : holder);
     },
     /**
      * Every document of the database at `path`, in every collection, its lease document too — in one transaction

@@ -755,7 +755,8 @@ class Database extends Emitter {
       this.#slot = held.slot;
       this.#lock = held.lock;
       this.#lockKind = 'slot';
-      const opened = await engine.open(this.#path, { ...options, slot: held.slot });
+      // The handle carries the slot's holder: the medium refuses its writes once the slot is another's.
+      const opened = await engine.open(this.#path, { ...options, slot: held.slot, holder: held.lock.holder ?? null });
       const db = slotView(checkEngineDb(opened, 'createDatabase({ engine })'), held.slot);
       this.#rawBlobs = db.blobs;
       this.#db = db;
@@ -868,7 +869,7 @@ class Database extends Emitter {
       onRoll: (roll) => notify(this, this.#logger, 'log', { kind: 'roll', ...roll }),
       // A group that did not reach the disk: what was built on its seqs is
       // dropped before the tickets reject, so the next write starts over.
-      onFail: (_error, from) => this.#takenBack(from),
+      onFail: (error, from) => this.#groupFailed(error, from),
       keepProofs: (proofs) => this.#proofs.keep(proofs),
       // Several writers: a local write's records ride with its group, one transaction (src/log.js `land`).
       land: this.#isMany
@@ -2225,6 +2226,14 @@ class Database extends Emitter {
     }
   }
 
+  // A group the medium did not take: what was built on its seqs is dropped; and where the medium refused it as
+  // another holder's (the engine's fence, a slot taken while this instance was away), the instance is read-only
+  // from here on — at once, not at its lease's next renewal.
+  #groupFailed(error, from) {
+    this.#takenBack(from);
+    if (error?.code === 'ALX_ERR_LEASE_LOST') this.#lostLease(error);
+  }
+
   // A group of appends failed: every in-flight entry at or past `from` was
   // built on seqs taken back, and goes before any ticket rejects.
   #takenBack(from) {
@@ -2410,6 +2419,8 @@ class Database extends Emitter {
       if (this.#isLeaseLost) throw this.#refused('a landing');
       await this.#persistBatch(touched, fromSeq, toSeq);
     } catch (error) {
+      // The medium refused the set as another holder's: read-only from here on, the batch held like any other.
+      if (error?.code === 'ALX_ERR_LEASE_LOST') this.#lostLease(error);
       await this.#unpersisted(touched, error);
       return false;
     }

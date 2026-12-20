@@ -97,12 +97,20 @@ src/mongodb/shared-log.js mongoSharedLog({ client, db, name, collection, changes
   the fake runs a client's transactions one at a time, which comes to the same for these statements. `log.append`'s
   `with` is a write set landed in the group's transaction (`landOf`, then the group's bulk): the answer
   `{ assigned, revs }` where it was `true`, a conflict to `onFail` as any failed group. A slot's handle never locks:
-  it writes with the generation the lease document held at its open.
+  it writes with the generation the lease document held at its open — so the generation tells one holder of a slot
+  from the next no more than it tells two slots apart. It is opened as the HOLDER of the slot's lock instead
+  (`open(path, { slot, holder })`, `holder` what `mutex()` answered: `{ name, owner, gen }`, `isHolder`), and every
+  transaction of it begins in `fenced` with a WRITE to that `mutexes` document (`$inc` of `writes` under `slotMatch`):
+  no document matched is `slotLost` — ALX_ERR_LEASE_LOST with `slot`, nothing written. A write, never a read: a
+  takeover is a write to the same document, so the server makes the two conflict (one waits, or runs again) where a
+  read would let the takeover land between the transaction's snapshot and its commit. The best-effort wipe after a
+  failed group goes through `fenced` too for such a handle: unfenced, it took the next holder's entries.
 - **A named lock is the lease over another key, without the fence.** `db.mutex(name, options)` is `hold()` over
   `mutexes` `{ p, name }` — made, taken once lapsed with `gen` one up, renewed on the engine's one tick (a bulk write
   per collection), let lapse at a release — and answers `{ token: gen, expiresAt, subscribe, release }`
-  (src/named-lock.js hands `token` out as the fencing token). Nothing is fenced by it: it guards the application's
-  work, not this handle's documents. `ALX_ERR_LOCKED { path, lock }` while held, `onLost` hears `ALX_ERR_LOCK_LOST` once;
+  (src/named-lock.js hands `token` out as the fencing token), and `holder` — who holds the name, for a handle opened
+  as it. Nothing is fenced by it but such a handle (a slot's, the rule above): it guards the application's work, not
+  this handle's documents. `ALX_ERR_LOCKED { path, lock }` while held, `onLost` hears `ALX_ERR_LOCK_LOST` once;
   `remove(path)` deletes the path's mutexes. A wait never sleeps past its deadline.
 - **The shared log numbers in the head, tells a hole, and is not the engine's log.** `mongoSharedLog` keeps a
   topic's entries apart from the engine's `log` collection (a follower never reads the writer's op log — it hosts

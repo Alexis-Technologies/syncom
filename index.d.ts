@@ -190,10 +190,22 @@ export interface EngineLease {
   subscribe?(listener: (event: { state: 'renewed' | 'late'; error?: Error }) => void): () => void;
 }
 
+/**
+ * Who holds a named lock, as the medium knows it: the engine's own word (`EngineMutex.holder`: MongoDB's
+ * `{ name, owner, gen }`), or `{ name, id }` of a lock held in the `locks` kv namespace. Opaque to the core, which
+ * hands a slot's to `engine.open(path, { slot, holder })`.
+ */
+export interface EngineHolder {
+  readonly name: string;
+  readonly [field: string]: unknown;
+}
+
 /** A named lock an engine holds (`EngineDb.mutex`). */
 export interface EngineMutex {
   /** The generation of the lock's document: one up at every grant of the name. */
   readonly token: number;
+  /** Who holds the name, for a handle opened as its holder (`engine.open(path, { slot, holder })`). */
+  readonly holder?: EngineHolder;
   /** When the lease lapses unless renewed, on this clock; `null` once let go or lost. */
   readonly expiresAt?: number | null;
   /** The lease's life, as `EngineLease.subscribe`. */
@@ -354,8 +366,9 @@ export interface EngineDb {
   /**
    * A named lock the engine holds itself (MongoDB: a lease over `{ p, name }` on the server's clock): `token` its
    * generation, one up at every grant — the fencing token `db.locks` hands out. `ALX_ERR_LOCKED` (with `lock`) while
-   * another instance holds it; `onLost` hears `ALX_ERR_LOCK_LOST` once. No fence on the engine's own documents: the
-   * lock guards the application's work. Without it, `db.locks` holds a name in the `locks` kv namespace.
+   * another instance holds it; `onLost` hears `ALX_ERR_LOCK_LOST` once. No fence on the engine's own documents — the
+   * lock guards the application's work — but for a slot's handle, opened with the lock's `holder`. Without it,
+   * `db.locks` holds a name in the `locks` kv namespace.
    */
   mutex?(name: string, options?: LockOptions & { onLost?: (error: Error) => void }): Promise<EngineMutex>;
   /**
@@ -438,8 +451,15 @@ export interface Engine {
   readonly capabilities: EngineCapabilities;
   /** The files engine's backend; absent on a native engine. */
   readonly fsi?: Fsi;
-  /** `slot`: where `capabilities.concurrent`, a handle whose op log is the slot's own (several writers). */
-  open(path: string, options?: { logger?: unknown; durable?: boolean; slot?: string | null }): Promise<EngineDb>;
+  /**
+   * `slot`: where `capabilities.concurrent`, a handle whose op log is the slot's own (several writers). `holder`: who
+   * holds the slot's lock — every write of the handle lands only while the medium still knows that holder, and
+   * rejects with `ALX_ERR_LEASE_LOST` (`slot`) once the slot is another instance's.
+   */
+  open(
+    path: string,
+    options?: { logger?: unknown; durable?: boolean; slot?: string | null; holder?: EngineHolder | null },
+  ): Promise<EngineDb>;
   /** Every store of the database at `path`, gone. */
   remove(path: string): Promise<void>;
   close?(): Promise<void>;

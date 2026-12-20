@@ -2,7 +2,7 @@ import { expectType, expectError } from 'tsd';
 import { locks } from '../src/locks/locks.js';
 import type { Plugin, Locks, HeldLock, LocksSnapshot } from '../src/locks/locks.js';
 import { createDatabase } from '../index.js';
-import type { EngineDb, EngineMutex } from '../index.js';
+import type { EngineDb, EngineHolder, EngineMutex } from '../index.js';
 
 expectType<Plugin>(locks);
 const db = await createDatabase({ plugins: [locks] });
@@ -32,5 +32,6 @@ if (engineDb.mutex !== undefined) {
   const held = await engineDb.mutex('nightly', { mode: 'wait', timeout: 1_000, onLost: (error) => void error });
   expectType<EngineMutex>(held);
   expectType<number>(held.token);
+  expectType<EngineHolder | undefined>(held.holder);
   expectType<Promise<void>>(held.release());
 }

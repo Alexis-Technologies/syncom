@@ -10,7 +10,10 @@
 // count `<name>~gen` the holder bumps once it holds the lock — the lock read again after it, so an opener that paused
 // past its lease since it made the lock hands out nothing. A name is a sid's class (`isLockName`: letters, digits,
 // `_ @ - .`, 128 at most, no leading `.` — a kv key and a file name on every platform, as a sid is): `~` is in none,
-// so the derived keys never meet a name. Requires lock.js, engine.js and errors.js only.
+// so the derived keys never meet a name. A grant also names its HOLDER as the medium knows it (`holder`: the engine's
+// own word from `db.mutex`, `{ name, id }` of the kv lease, null under Web Locks, which are never lost): what a slot's
+// handle is opened with (src/slot.js), so the medium refuses a write of a holder it no longer knows. Requires
+// lock.js, engine.js and errors.js only.
 
 const { SyncomError } = require('./errors.js');
 const { kvNamespace } = require('./engine.js');
@@ -55,6 +58,17 @@ const countGrant = async (store, key) => {
   return token;
 };
 
+// A grant over the kv lease: its holder as the medium names it — the lock's name and its owner's id.
+const kvGrant = (name, token, lease) => ({
+  name,
+  token,
+  holder: Object.freeze({ name, id: lease.id }),
+  get expiresAt() {
+    return lease.expiresAt;
+  },
+  release: () => lease.release(),
+});
+
 const letGo = async (lease) => {
   try {
     await lease.release();
@@ -90,7 +104,8 @@ const acquireNamed = async ({
     const lock = await webLock(locks, id, mode, timeout, signal, () => errors.still(timeout));
     if (lock === null) throw errors.held();
     try {
-      return { name, token: await countGrant(store, keys.gen), expiresAt: null, release: () => lock.release() };
+      const token = await countGrant(store, keys.gen);
+      return { name, token, holder: null, expiresAt: null, release: () => lock.release() };
     } catch (error) {
       await letGo(lock);
       throw error;
@@ -101,6 +116,7 @@ const acquireNamed = async ({
     return {
       name,
       token: held.token,
+      holder: held.holder ?? null,
       get expiresAt() {
         return held.expiresAt ?? null;
       },
@@ -136,16 +152,7 @@ const acquireNamed = async ({
       throw error;
     }
     // Still this opener's once counted: one that paused past its lease since it made the lock hands out nothing.
-    if (parseLock(await store.get(keys.lock))?.id === lease.id) {
-      return {
-        name,
-        token,
-        get expiresAt() {
-          return lease.expiresAt;
-        },
-        release: () => lease.release(),
-      };
-    }
+    if (parseLock(await store.get(keys.lock))?.id === lease.id) return kvGrant(name, token, lease);
     await letGo(lease);
     if (mode === 'fail') throw errors.held();
     if (Date.now() >= deadlineMs) throw errors.still(timeout);

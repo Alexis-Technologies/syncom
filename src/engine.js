@@ -46,7 +46,12 @@
 // lands nothing and fails ALX_ERR_WRITE_CONFLICT (`sids`, `uniques`); the log
 // store's `append(…, { with })` lands a write set in the group's transaction;
 // and a set answers `revs` beside `assigned`, sid → the rev each record it wrote
-// now has.
+// now has. A slot is held by a named lock, and its handle is opened as that
+// lock's HOLDER — `open(path, { slot, holder })`, `holder` what the lock answered
+// (the engine's own `mutex()`, or `{ name, id }` of the kv lease): every writing
+// transaction of the handle asks the medium first whether the lock is still that
+// holder's, and lands nothing where it is not (ALX_ERR_LEASE_LOST, `slot`) — two
+// holders of one slot are two writers under one origin.
 //   estimate optional: `{ usage, quota }` in bytes, what the medium can say of
 //            the room (`db.quota()` asks it; the files engine asks its volume)
 //
