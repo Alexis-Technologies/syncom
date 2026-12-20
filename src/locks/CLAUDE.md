@@ -39,6 +39,10 @@ src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup ha
   aborts `lock.signal` with `ALX_ERR_LOCK_LOST`, and `request()` rejects with it whatever `fn` answered; `close()` —
   the database's, before its engine closes — rejects what waits and aborts what is held with `ALX_ERR_CLOSED`, each
   let go of at once. A release the medium failed is `locks.release.failed` (warn): the lock goes stale on its own.
+  A store that fails at the fence (two thirds of the lease) IS a loss here, `late` — decided, not an omission (the
+  owner, 2026-12-20): nothing gates `fn`'s work as `leasedDb` gates a database's writes, so the one protection is
+  to tell `fn` while the name is still its own, a third of the lease before anyone may take it. Never make a named
+  lock wait a failing store out as the database's lock and a slot do (`isGated`, src/lock.js).
 - **A request from inside its own `fn` is refused** where there is an async context (`taskScope`, src/runtime.js):
   it would wait for itself. The browser half has none, and waits for good, as Web Locks would. ONE scope serves
   every name (`#scope`: `run(fn, name)`, `holds(name)` up the frames) — a scope a name was a context a name, kept

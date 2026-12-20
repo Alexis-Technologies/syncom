@@ -126,6 +126,15 @@ time because the medium failed. Check the signal between steps of long work, or 
 one). Whatever `fn` returns after that, `request()` rejects with the loss: what `fn` did after it, it did without
 the lock. A Web Lock is never lost.
 
+A lock is called lost before another instance may take the name, on purpose. Its holder renews the lease every
+third of it; once two thirds have gone by without a renewal that got through — the medium is down, or the process
+was frozen — the holder tries to take the lock again, and where the medium still does not answer the lock is
+given up there (`reason: 'late'`), with a third of the lease left: 10 seconds of the default 30. syncom does not
+guard what your lock guards, so it cannot refuse your `fn`'s work as it refuses the writes of a database whose own
+lock is in doubt; what it can do is tell `fn` while the name is still its own. A holder that kept trying to the
+end of its lease would learn of the loss at the moment another instance may already hold the name. So a short
+failure of the medium can end a lock that nobody else took: stop on the signal, and run the job again.
+
 Closing the database ends the locks too. Every request still waiting rejects with `ALX_ERR_CLOSED`, the signal of
 every lock held aborts with that error and the lock is let go of at once, and a request after `close()` rejects
 the same way.
