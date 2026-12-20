@@ -51,59 +51,59 @@
 <text class="tick" x="676" y="424" text-anchor="middle">10M</text>
 <line class="axis" x1="312" y1="88" x2="312" y2="408"/>
 <g><title>append · one op
-56,292 ops/s
-17.8 µs per operation</title>
+52,803 ops/s
+18.9 µs per operation</title>
 <text class="label primary" x="20" y="105">append</text>
 <text class="sublabel" x="20" y="120">one op</text>
-<path class="bar primary" d="M312,101H555.0232273077288A4,4 0 0 1 559.0232273077288,105V111A4,4 0 0 1 555.0232273077288,115H312Z"/>
-<text class="value" x="565.0232273077288" y="114">56.3k</text>
+<path class="bar primary" d="M312,101H553.5782470780941A4,4 0 0 1 557.5782470780941,105V111A4,4 0 0 1 553.5782470780941,115H312Z"/>
+<text class="value" x="563.5782470780941" y="114">52.8k</text>
 </g>
 <g><title>append · batch of 100
-1,034,453 ops/s
-967 ns per operation</title>
+1,012,945 ops/s
+987 ns per operation</title>
 <text class="label primary" x="20" y="145">append</text>
 <text class="sublabel" x="20" y="160">batch of 100</text>
-<path class="bar primary" d="M312,141H620.7649596986935A4,4 0 0 1 624.7649596986935,145V151A4,4 0 0 1 620.7649596986935,155H312Z"/>
-<text class="value" x="630.7649596986935" y="154">1.03M</text>
+<path class="bar primary" d="M312,141H620.2904649830797A4,4 0 0 1 624.2904649830797,145V151A4,4 0 0 1 620.2904649830797,155H312Z"/>
+<text class="value" x="630.2904649830797" y="154">1.01M</text>
 </g>
 <g><title>since · last 500 entries
-826,466 ops/s
-1.21 µs per operation</title>
+837,274 ops/s
+1.19 µs per operation</title>
 <text class="label primary" x="20" y="185">since</text>
 <text class="sublabel" x="20" y="200">last 500 entries</text>
-<path class="bar primary" d="M312,181H615.6956995749659A4,4 0 0 1 619.6956995749659,185V191A4,4 0 0 1 615.6956995749659,195H312Z"/>
-<text class="value" x="625.6956995749659" y="194">826k</text>
+<path class="bar primary" d="M312,181H615.9891154705798A4,4 0 0 1 619.9891154705798,185V191A4,4 0 0 1 615.9891154705798,195H312Z"/>
+<text class="value" x="625.9891154705798" y="194">837k</text>
 </g>
 <g><title>since · everything (no cursor)
-455 ops/s
-2.2 ms per operation</title>
+425 ops/s
+2.35 ms per operation</title>
 <text class="label primary" x="20" y="225">since</text>
 <text class="sublabel" x="20" y="240">everything (no cursor)</text>
-<path class="bar primary" d="M312,221H446.21659262616987A4,4 0 0 1 450.21659262616987,225V231A4,4 0 0 1 446.21659262616987,235H312Z"/>
-<text class="value" x="456.21659262616987" y="234">455</text>
+<path class="bar primary" d="M312,221H444.6762243626162A4,4 0 0 1 448.6762243626162,225V231A4,4 0 0 1 444.6762243626162,235H312Z"/>
+<text class="value" x="454.6762243626162" y="234">425</text>
 </g>
 <g><title>readSegment · 64 lines of 16 ops, checksums before the parse
-2,080 ops/s
+2,079 ops/s
 481 µs per operation</title>
 <text class="label primary" x="20" y="265">readSegment</text>
 <text class="sublabel" x="20" y="280">64 lines of 16 ops, checksums before the parse</text>
-<path class="bar primary" d="M312,261H480.5392934180636A4,4 0 0 1 484.5392934180636,265V271A4,4 0 0 1 480.5392934180636,275H312Z"/>
-<text class="value" x="490.5392934180636" y="274">2,080</text>
+<path class="bar primary" d="M312,261H480.5284334452364A4,4 0 0 1 484.5284334452364,265V271A4,4 0 0 1 480.5284334452364,275H312Z"/>
+<text class="value" x="490.5284334452364" y="274">2,079</text>
 </g>
 <g><title>since · 20 from the middle, scoped
-4,619,660 ops/s
-216 ns per operation</title>
+4,644,204 ops/s
+215 ns per operation</title>
 <text class="label primary" x="20" y="305">since</text>
 <text class="sublabel" x="20" y="320">20 from the middle, scoped</text>
-<path class="bar primary" d="M312,301H654.5597206923406A4,4 0 0 1 658.5597206923406,305V311A4,4 0 0 1 654.5597206923406,315H312Z"/>
-<text class="value" x="664.5597206923406" y="314">4.62M</text>
+<path class="bar primary" d="M312,301H654.6793869855114A4,4 0 0 1 658.6793869855114,305V311A4,4 0 0 1 654.6793869855114,315H312Z"/>
+<text class="value" x="664.6793869855114" y="314">4.64M</text>
 </g>
 <g><title>append with a roll every 8 batches
-19,929 ops/s
-50.2 µs per operation</title>
+19,984 ops/s
+50 µs per operation</title>
 <text class="label primary" x="20" y="352">append with a roll every 8 batches</text>
-<path class="bar primary" d="M312,341H531.573246372383A4,4 0 0 1 535.573246372383,345V351A4,4 0 0 1 531.573246372383,355H312Z"/>
-<text class="value" x="541.573246372383" y="354">19.9k</text>
+<path class="bar primary" d="M312,341H531.6354858935631A4,4 0 0 1 535.6354858935631,345V351A4,4 0 0 1 531.6354858935631,355H312Z"/>
+<text class="value" x="541.6354858935631" y="354">20k</text>
 </g>
 <g><title>reopen · index + segments + tail
 3 ops/s

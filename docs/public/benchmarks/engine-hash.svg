@@ -42,68 +42,68 @@
 <text class="tick" x="676" y="407" text-anchor="middle">10M</text>
 <line class="axis" x1="253" y1="71" x2="253" y2="391"/>
 <g><title>calculateHash · empty genesis block
-1,648,007 ops/s
-607 ns per operation</title>
+1,674,778 ops/s
+597 ns per operation</title>
 <text class="label primary" x="20" y="88">calculateHash</text>
 <text class="sublabel" x="20" y="103">empty genesis block</text>
-<path class="bar primary" d="M253,84H561.5912263397006A4,4 0 0 1 565.5912263397006,88V94A4,4 0 0 1 561.5912263397006,98H253Z"/>
-<text class="value" x="571.5912263397006" y="97">1.65M</text>
+<path class="bar primary" d="M253,84H562.5779718741248A4,4 0 0 1 566.5779718741248,88V94A4,4 0 0 1 562.5779718741248,98H253Z"/>
+<text class="value" x="572.5779718741248" y="97">1.67M</text>
 </g>
 <g><title>calculateHash · small record (5 x 16 B)
-1,465,661 ops/s
-682 ns per operation</title>
+1,452,073 ops/s
+689 ns per operation</title>
 <text class="label primary" x="20" y="128">calculateHash</text>
 <text class="sublabel" x="20" y="143">small record (5 x 16 B)</text>
-<path class="bar primary" d="M253,124H554.4107279832365A4,4 0 0 1 558.4107279832365,128V134A4,4 0 0 1 554.4107279832365,138H253Z"/>
-<text class="value" x="564.4107279832365" y="137">1.47M</text>
+<path class="bar primary" d="M253,124H553.8403714753342A4,4 0 0 1 557.8403714753342,128V134A4,4 0 0 1 553.8403714753342,138H253Z"/>
+<text class="value" x="563.8403714753342" y="137">1.45M</text>
 </g>
 <g><title>calculateHash · medium record (50 x 64 B)
-187,922 ops/s
-5.32 µs per operation</title>
+190,643 ops/s
+5.25 µs per operation</title>
 <text class="label primary" x="20" y="168">calculateHash</text>
 <text class="sublabel" x="20" y="183">medium record (50 x 64 B)</text>
-<path class="bar primary" d="M253,164H428.6308452470885A4,4 0 0 1 432.6308452470885,168V174A4,4 0 0 1 428.6308452470885,178H253Z"/>
-<text class="value" x="438.6308452470885" y="177">188k</text>
+<path class="bar primary" d="M253,164H429.51114175988056A4,4 0 0 1 433.51114175988056,168V174A4,4 0 0 1 429.51114175988056,178H253Z"/>
+<text class="value" x="439.51114175988056" y="177">191k</text>
 </g>
 <g><title>calculateHash · large record (200 x 256 B)
-19,666 ops/s
-50.8 µs per operation</title>
+19,858 ops/s
+50.4 µs per operation</title>
 <text class="label primary" x="20" y="208">calculateHash</text>
 <text class="sublabel" x="20" y="223">large record (200 x 256 B)</text>
-<path class="bar primary" d="M253,204H290.41396091048136A4,4 0 0 1 294.41396091048136,208V214A4,4 0 0 1 290.41396091048136,218H253Z"/>
-<text class="value" x="300.41396091048136" y="217">19.7k</text>
+<path class="bar primary" d="M253,204H291.0089063967103A4,4 0 0 1 295.0089063967103,208V214A4,4 0 0 1 291.0089063967103,218H253Z"/>
+<text class="value" x="301.0089063967103" y="217">19.9k</text>
 </g>
 <g><title>calculateHash · deeply nested record
-887,919 ops/s
-1.13 µs per operation</title>
+871,460 ops/s
+1.15 µs per operation</title>
 <text class="label primary" x="20" y="248">calculateHash</text>
 <text class="sublabel" x="20" y="263">deeply nested record</text>
-<path class="bar primary" d="M253,244H523.7206422474051A4,4 0 0 1 527.7206422474051,248V254A4,4 0 0 1 523.7206422474051,258H253Z"/>
-<text class="value" x="533.7206422474051" y="257">888k</text>
+<path class="bar primary" d="M253,244H522.5748915489178A4,4 0 0 1 526.5748915489178,248V254A4,4 0 0 1 522.5748915489178,258H253Z"/>
+<text class="value" x="532.5748915489178" y="257">871k</text>
 </g>
 <g><title>sha256Now · an op’s header, in JavaScript
-752,893 ops/s
-1.33 µs per operation</title>
+758,186 ops/s
+1.32 µs per operation</title>
 <text class="label primary" x="20" y="288">sha256Now</text>
 <text class="sublabel" x="20" y="303">an op’s header, in JavaScript</text>
-<path class="bar primary" d="M253,284H513.6193895640586A4,4 0 0 1 517.6193895640586,288V294A4,4 0 0 1 513.6193895640586,298H253Z"/>
-<text class="value" x="523.6193895640586" y="297">753k</text>
+<path class="bar primary" d="M253,284H514.0483822815612A4,4 0 0 1 518.0483822815612,288V294A4,4 0 0 1 514.0483822815612,298H253Z"/>
+<text class="value" x="524.0483822815612" y="297">758k</text>
 </g>
 <g><title>crc32 · a log line of 64 ops, the table half
-19,022 ops/s
-52.6 µs per operation</title>
+19,286 ops/s
+51.9 µs per operation</title>
 <text class="label primary" x="20" y="328">crc32</text>
 <text class="sublabel" x="20" y="343">a log line of 64 ops, the table half</text>
-<path class="bar primary" d="M253,324H288.37512100472946A4,4 0 0 1 292.37512100472946,328V334A4,4 0 0 1 288.37512100472946,338H253Z"/>
-<text class="value" x="298.37512100472946" y="337">19k</text>
+<path class="bar primary" d="M253,324H289.21914490198344A4,4 0 0 1 293.21914490198344,328V334A4,4 0 0 1 289.21914490198344,338H253Z"/>
+<text class="value" x="299.21914490198344" y="337">19.3k</text>
 </g>
 <g><title>crc32 · a log line of 64 ops, zlib’s
-535,327 ops/s
-1.87 µs per operation</title>
+540,520 ops/s
+1.85 µs per operation</title>
 <text class="label primary" x="20" y="368">crc32</text>
 <text class="sublabel" x="20" y="383">a log line of 64 ops, zlib’s</text>
-<path class="bar primary" d="M253,364H492.73529989804103A4,4 0 0 1 496.73529989804103,368V374A4,4 0 0 1 492.73529989804103,378H253Z"/>
-<text class="value" x="502.73529989804103" y="377">535k</text>
+<path class="bar primary" d="M253,364H493.32645930112784A4,4 0 0 1 497.32645930112784,368V374A4,4 0 0 1 493.32645930112784,378H253Z"/>
+<text class="value" x="503.32645930112784" y="377">541k</text>
 </g>
 <text class="caption" x="20" y="432">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

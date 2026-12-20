@@ -41,84 +41,84 @@
 <text class="tick" x="676" y="504" text-anchor="middle">1M</text>
 <line class="axis" x1="372" y1="88" x2="372" y2="488"/>
 <g><title>inc · a counter, awaited, memory()
-202,483 ops/s
-4.94 µs per operation</title>
+188,900 ops/s
+5.29 µs per operation</title>
 <text class="label primary" x="20" y="105">inc</text>
 <text class="sublabel" x="20" y="120">a counter, awaited, memory()</text>
-<path class="bar primary" d="M372,101H566.5710621430167A4,4 0 0 1 570.5710621430167,105V111A4,4 0 0 1 566.5710621430167,115H372Z"/>
-<text class="value" x="576.5710621430167" y="114">202k</text>
+<path class="bar primary" d="M372,101H561.9872576041187A4,4 0 0 1 565.9872576041187,105V111A4,4 0 0 1 561.9872576041187,115H372Z"/>
+<text class="value" x="571.9872576041187" y="114">189k</text>
 </g>
 <g><title>update · one field, awaited, memory()
-173,129 ops/s
-5.78 µs per operation</title>
+177,705 ops/s
+5.63 µs per operation</title>
 <text class="label primary" x="20" y="145">update</text>
 <text class="sublabel" x="20" y="160">one field, awaited, memory()</text>
-<path class="bar primary" d="M372,141H556.2322127210683A4,4 0 0 1 560.2322127210683,145V151A4,4 0 0 1 556.2322127210683,155H372Z"/>
-<text class="value" x="566.2322127210683" y="154">173k</text>
+<path class="bar primary" d="M372,141H557.954346421807A4,4 0 0 1 561.954346421807,145V151A4,4 0 0 1 557.954346421807,155H372Z"/>
+<text class="value" x="567.954346421807" y="154">178k</text>
 </g>
 <g><title>splice · a keystroke at the end of a text, awaited, memory()
-132,585 ops/s
-7.54 µs per operation</title>
+138,232 ops/s
+7.23 µs per operation</title>
 <text class="label primary" x="20" y="185">splice</text>
 <text class="sublabel" x="20" y="200">a keystroke at the end of a text, awaited, memory()</text>
-<path class="bar primary" d="M372,181H538.6191477291198A4,4 0 0 1 542.6191477291198,185V191A4,4 0 0 1 538.6191477291198,195H372Z"/>
-<text class="value" x="548.6191477291198" y="194">133k</text>
+<path class="bar primary" d="M372,181H541.3725059270078A4,4 0 0 1 545.3725059270078,185V191A4,4 0 0 1 541.3725059270078,195H372Z"/>
+<text class="value" x="551.3725059270078" y="194">138k</text>
 </g>
 <g><title>splice · a keystroke at the start of a text, awaited, memory()
-81,980 ops/s
-12.2 µs per operation</title>
+80,632 ops/s
+12.4 µs per operation</title>
 <text class="label primary" x="20" y="225">splice</text>
 <text class="sublabel" x="20" y="240">a keystroke at the start of a text, awaited, memory()</text>
-<path class="bar primary" d="M372,221H506.8836029250334A4,4 0 0 1 510.8836029250334,225V231A4,4 0 0 1 506.8836029250334,235H372Z"/>
-<text class="value" x="516.8836029250334" y="234">82k</text>
+<path class="bar primary" d="M372,221H505.7891296935088A4,4 0 0 1 509.7891296935088,225V231A4,4 0 0 1 505.7891296935088,235H372Z"/>
+<text class="value" x="515.7891296935088" y="234">80.6k</text>
 </g>
 <g><title>splice · a keystroke anywhere in a text (seeded), awaited, memory()
-64,734 ops/s
-15.4 µs per operation</title>
+58,464 ops/s
+17.1 µs per operation</title>
 <text class="label primary" x="20" y="265">splice</text>
 <text class="sublabel" x="20" y="280">a keystroke anywhere in a text (seeded), awaited, memory…</text>
-<path class="bar primary" d="M372,261H491.2921314091138A4,4 0 0 1 495.2921314091138,265V271A4,4 0 0 1 491.2921314091138,275H372Z"/>
-<text class="value" x="501.2921314091138" y="274">64.7k</text>
+<path class="bar primary" d="M372,261H484.5670559022115A4,4 0 0 1 488.5670559022115,265V271A4,4 0 0 1 484.5670559022115,275H372Z"/>
+<text class="value" x="494.5670559022115" y="274">58.5k</text>
 </g>
 <g><title>splice · keystrokes at the end, pipelined by 1,024, memory()
-361,960 ops/s
-2.76 µs per operation</title>
+381,846 ops/s
+2.62 µs per operation</title>
 <text class="label primary" x="20" y="305">splice</text>
 <text class="sublabel" x="20" y="320">keystrokes at the end, pipelined by 1,024, memory()</text>
-<path class="bar primary" d="M372,301H604.9164080902532A4,4 0 0 1 608.9164080902532,305V311A4,4 0 0 1 604.9164080902532,315H372Z"/>
-<text class="value" x="614.9164080902532" y="314">362k</text>
+<path class="bar primary" d="M372,301H608.4470133224127A4,4 0 0 1 612.4470133224127,305V311A4,4 0 0 1 608.4470133224127,315H372Z"/>
+<text class="value" x="618.4470133224127" y="314">382k</text>
 </g>
 <g><title>transact · 64 keystrokes at the end as one transaction, memory()
-286,645 ops/s
-3.49 µs per operation</title>
+273,770 ops/s
+3.65 µs per operation</title>
 <text class="label primary" x="20" y="345">transact</text>
 <text class="sublabel" x="20" y="360">64 keystrokes at the end as one transaction, memory()</text>
-<path class="bar primary" d="M372,341H589.5163443464676A4,4 0 0 1 593.5163443464676,345V351A4,4 0 0 1 589.5163443464676,355H372Z"/>
-<text class="value" x="599.5163443464676" y="354">287k</text>
+<path class="bar primary" d="M372,341H586.4826501068909A4,4 0 0 1 590.4826501068909,345V351A4,4 0 0 1 586.4826501068909,355H372Z"/>
+<text class="value" x="596.4826501068909" y="354">274k</text>
 </g>
 <g><title>push · one element onto a list of 10,000, awaited, memory()
-77,556 ops/s
-12.9 µs per operation</title>
+73,172 ops/s
+13.7 µs per operation</title>
 <text class="label primary" x="20" y="385">push</text>
 <text class="sublabel" x="20" y="400">one element onto a list of 10,000, awaited, memory()</text>
-<path class="bar primary" d="M372,381H503.2215410994853A4,4 0 0 1 507.2215410994853,385V391A4,4 0 0 1 503.2215410994853,395H372Z"/>
-<text class="value" x="513.2215410994853" y="394">77.6k</text>
+<path class="bar primary" d="M372,381H499.3804287072674A4,4 0 0 1 503.3804287072674,385V391A4,4 0 0 1 499.3804287072674,395H372Z"/>
+<text class="value" x="509.3804287072674" y="394">73.2k</text>
 </g>
 <g><title>inc · a counter, awaited, node:fs
-50,489 ops/s
-19.8 µs per operation</title>
+49,949 ops/s
+20 µs per operation</title>
 <text class="label primary" x="20" y="425">inc</text>
 <text class="sublabel" x="20" y="440">a counter, awaited, node:fs</text>
-<path class="bar primary" d="M372,421H474.88590889047566A4,4 0 0 1 478.88590889047566,425V431A4,4 0 0 1 474.88590889047566,435H372Z"/>
-<text class="value" x="484.88590889047566" y="434">50.5k</text>
+<path class="bar primary" d="M372,421H474.1760732793932A4,4 0 0 1 478.1760732793932,425V431A4,4 0 0 1 474.1760732793932,435H372Z"/>
+<text class="value" x="484.1760732793932" y="434">49.9k</text>
 </g>
 <g><title>splice · a keystroke at the end of a text, awaited, node:fs
-44,395 ops/s
-22.5 µs per operation</title>
+43,359 ops/s
+23.1 µs per operation</title>
 <text class="label primary" x="20" y="465">splice</text>
 <text class="sublabel" x="20" y="480">a keystroke at the end of a text, awaited, node:fs</text>
-<path class="bar primary" d="M372,461H466.39477716930696A4,4 0 0 1 470.39477716930696,465V471A4,4 0 0 1 466.39477716930696,475H372Z"/>
-<text class="value" x="476.39477716930696" y="474">44.4k</text>
+<path class="bar primary" d="M372,461H464.8360471245235A4,4 0 0 1 468.8360471245235,465V471A4,4 0 0 1 464.8360471245235,475H372Z"/>
+<text class="value" x="474.8360471245235" y="474">43.4k</text>
 </g>
 <text class="caption" x="20" y="529">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

@@ -40,60 +40,60 @@
 <text class="tick" x="676" y="367" text-anchor="middle">100M</text>
 <line class="axis" x1="265" y1="71" x2="265" y2="351"/>
 <g><title>emit awaited · 0 listeners
-20,446,646 ops/s
-48.9 ns per operation</title>
+21,005,045 ops/s
+47.6 ns per operation</title>
 <text class="label primary" x="20" y="88">emit awaited</text>
 <text class="sublabel" x="20" y="103">0 listeners</text>
-<path class="bar primary" d="M265,84H530.33283702062A4,4 0 0 1 534.33283702062,88V94A4,4 0 0 1 530.33283702062,98H265Z"/>
-<text class="value" x="540.33283702062" y="97">20.4M</text>
+<path class="bar primary" d="M265,84H532.7375031460581A4,4 0 0 1 536.7375031460581,88V94A4,4 0 0 1 532.7375031460581,98H265Z"/>
+<text class="value" x="542.7375031460581" y="97">21M</text>
 </g>
 <g><title>emit awaited · 1 sync listener
-5,340,512 ops/s
-187 ns per operation</title>
+5,244,283 ops/s
+191 ns per operation</title>
 <text class="label primary" x="20" y="128">emit awaited</text>
 <text class="sublabel" x="20" y="143">1 sync listener</text>
-<path class="bar primary" d="M265,124H410.5182849743757A4,4 0 0 1 414.5182849743757,128V134A4,4 0 0 1 410.5182849743757,138H265Z"/>
-<text class="value" x="420.5182849743757" y="137">5.34M</text>
+<path class="bar primary" d="M265,124H408.8954976007778A4,4 0 0 1 412.8954976007778,128V134A4,4 0 0 1 408.8954976007778,138H265Z"/>
+<text class="value" x="418.8954976007778" y="137">5.24M</text>
 </g>
 <g><title>emit awaited · 1 listener, (data, delta)
-5,554,437 ops/s
-180 ns per operation</title>
+5,594,152 ops/s
+179 ns per operation</title>
 <text class="label primary" x="20" y="168">emit awaited</text>
 <text class="sublabel" x="20" y="183">1 listener, (data, delta)</text>
-<path class="bar primary" d="M265,164H414.0235292972012A4,4 0 0 1 418.0235292972012,168V174A4,4 0 0 1 414.0235292972012,178H265Z"/>
-<text class="value" x="424.0235292972012" y="177">5.55M</text>
+<path class="bar primary" d="M265,164H414.65939094617636A4,4 0 0 1 418.65939094617636,168V174A4,4 0 0 1 414.65939094617636,178H265Z"/>
+<text class="value" x="424.65939094617636" y="177">5.59M</text>
 </g>
 <g><title>dispatch · 1 sync listener, contained, no promise
-89,806,338 ops/s
-11.1 ns per operation</title>
+91,673,114 ops/s
+10.9 ns per operation</title>
 <text class="label primary" x="20" y="208">dispatch</text>
 <text class="sublabel" x="20" y="223">1 sync listener, contained, no promise</text>
-<path class="bar primary" d="M265,204H662.4045859690509A4,4 0 0 1 666.4045859690509,208V214A4,4 0 0 1 662.4045859690509,218H265Z"/>
-<text class="value" x="672.4045859690509" y="217">89.8M</text>
+<path class="bar primary" d="M265,204H664.2407276999602A4,4 0 0 1 668.2407276999602,208V214A4,4 0 0 1 664.2407276999602,218H265Z"/>
+<text class="value" x="674.2407276999602" y="217">91.7M</text>
 </g>
 <g><title>emit awaited · 1 async listener
-4,867,611 ops/s
-205 ns per operation</title>
+4,892,461 ops/s
+204 ns per operation</title>
 <text class="label primary" x="20" y="248">emit awaited</text>
 <text class="sublabel" x="20" y="263">1 async listener</text>
-<path class="bar primary" d="M265,244H402.24341002467327A4,4 0 0 1 406.24341002467327,248V254A4,4 0 0 1 402.24341002467327,258H265Z"/>
-<text class="value" x="412.24341002467327" y="257">4.87M</text>
+<path class="bar primary" d="M265,244H402.6978750256972A4,4 0 0 1 406.6978750256972,248V254A4,4 0 0 1 402.6978750256972,258H265Z"/>
+<text class="value" x="412.6978750256972" y="257">4.89M</text>
 </g>
 <g><title>emit awaited · 2 sync listeners
-4,683,180 ops/s
-214 ns per operation</title>
+4,605,586 ops/s
+217 ns per operation</title>
 <text class="label primary" x="20" y="288">emit awaited</text>
 <text class="sublabel" x="20" y="303">2 sync listeners</text>
-<path class="bar primary" d="M265,284H398.79614475608975A4,4 0 0 1 402.79614475608975,288V294A4,4 0 0 1 398.79614475608975,298H265Z"/>
-<text class="value" x="408.79614475608975" y="297">4.68M</text>
+<path class="bar primary" d="M265,284H397.30504618685643A4,4 0 0 1 401.30504618685643,288V294A4,4 0 0 1 397.30504618685643,298H265Z"/>
+<text class="value" x="407.30504618685643" y="297">4.61M</text>
 </g>
 <g><title>emit fire-and-forget · 1 sync listener
-6,507,592 ops/s
-154 ns per operation</title>
+6,617,385 ops/s
+151 ns per operation</title>
 <text class="label primary" x="20" y="328">emit fire-and-forget</text>
 <text class="sublabel" x="20" y="343">1 sync listener</text>
-<path class="bar primary" d="M265,324H428.1578750593907A4,4 0 0 1 432.1578750593907,328V334A4,4 0 0 1 428.1578750593907,338H265Z"/>
-<text class="value" x="438.1578750593907" y="337">6.51M</text>
+<path class="bar primary" d="M265,324H429.65105574808774A4,4 0 0 1 433.65105574808774,328V334A4,4 0 0 1 429.65105574808774,338H265Z"/>
+<text class="value" x="439.65105574808774" y="337">6.62M</text>
 </g>
 <text class="caption" x="20" y="392">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

@@ -41,28 +41,28 @@
 <text class="tick" x="676" y="224" text-anchor="middle">100k</text>
 <line class="axis" x1="206" y1="88" x2="206" y2="208"/>
 <g><title>update · no undo manager
-17,816 ops/s
-56.1 µs per operation</title>
+17,566 ops/s
+56.9 µs per operation</title>
 <text class="label primary" x="20" y="105">update</text>
 <text class="sublabel" x="20" y="120">no undo manager</text>
-<path class="bar primary" d="M206,101H495.94039794610563A4,4 0 0 1 499.94039794610563,105V111A4,4 0 0 1 495.94039794610563,115H206Z"/>
-<text class="value" x="505.94039794610563" y="114">17.8k</text>
+<path class="bar primary" d="M206,101H494.49812642778585A4,4 0 0 1 498.49812642778585,105V111A4,4 0 0 1 494.49812642778585,115H206Z"/>
+<text class="value" x="504.49812642778585" y="114">17.6k</text>
 </g>
 <g><title>update · captured by the undo manager
-16,746 ops/s
-59.7 µs per operation</title>
+16,928 ops/s
+59.1 µs per operation</title>
 <text class="label primary" x="20" y="145">update</text>
 <text class="sublabel" x="20" y="160">captured by the undo manager</text>
-<path class="bar primary" d="M206,141H489.6191054149846A4,4 0 0 1 493.6191054149846,145V151A4,4 0 0 1 489.6191054149846,155H206Z"/>
-<text class="value" x="499.6191054149846" y="154">16.7k</text>
+<path class="bar primary" d="M206,141H490.7223278334465A4,4 0 0 1 494.7223278334465,145V151A4,4 0 0 1 490.7223278334465,155H206Z"/>
+<text class="value" x="500.7223278334465" y="154">16.9k</text>
 </g>
 <g><title>undo + redo · one step of four kinds
-1,112 ops/s
-899 µs per operation</title>
+1,065 ops/s
+939 µs per operation</title>
 <text class="label primary" x="20" y="185">undo + redo</text>
 <text class="sublabel" x="20" y="200">one step of four kinds</text>
-<path class="bar primary" d="M206,181H212.8346250028191A4,4 0 0 1 216.8346250028191,185V191A4,4 0 0 1 212.8346250028191,195H206Z"/>
-<text class="value" x="222.8346250028191" y="194">1,112</text>
+<path class="bar primary" d="M206,181H208.42715782706776A4,4 0 0 1 212.42715782706776,185V191A4,4 0 0 1 208.42715782706776,195H206Z"/>
+<text class="value" x="218.42715782706776" y="194">1,065</text>
 </g>
 <text class="caption" x="20" y="249">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

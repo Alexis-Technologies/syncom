@@ -46,36 +46,36 @@
 <text class="tick" x="676" y="1001" text-anchor="middle">100k</text>
 <line class="axis" x1="335" y1="105" x2="335" y2="985"/>
 <g><title>insert · files (node:fs)
-12,652 ops/s
-79 µs per operation</title>
+12,026 ops/s
+83.2 µs per operation</title>
 <text class="label primary" x="20" y="122">insert</text>
 <text class="sublabel" x="20" y="137">files (node:fs)</text>
-<path class="bar primary" d="M335,118H595.4590703715241A4,4 0 0 1 599.4590703715241,122V128A4,4 0 0 1 595.4590703715241,132H335Z"/>
-<text class="value" x="605.4590703715241" y="131">12.7k</text>
+<path class="bar primary" d="M335,118H593.5803322581833A4,4 0 0 1 597.5803322581833,122V128A4,4 0 0 1 593.5803322581833,132H335Z"/>
+<text class="value" x="603.5803322581833" y="131">12k</text>
 </g>
 <g><title>update · one field — files (node:fs)
-17,121 ops/s
-58.4 µs per operation</title>
+17,016 ops/s
+58.8 µs per operation</title>
 <text class="label primary" x="20" y="162">update</text>
 <text class="sublabel" x="20" y="177">one field — files (node:fs)</text>
-<path class="bar primary" d="M335,158H606.6583580996498A4,4 0 0 1 610.6583580996498,162V168A4,4 0 0 1 606.6583580996498,172H335Z"/>
-<text class="value" x="616.6583580996498" y="171">17.1k</text>
+<path class="bar primary" d="M335,158H606.4305999052708A4,4 0 0 1 610.4305999052708,162V168A4,4 0 0 1 606.4305999052708,172H335Z"/>
+<text class="value" x="616.4305999052708" y="171">17k</text>
 </g>
 <g><title>get · cached — files (node:fs)
-66,993 ops/s
-14.9 µs per operation</title>
+68,772 ops/s
+14.5 µs per operation</title>
 <text class="label primary" x="20" y="202">get</text>
 <text class="sublabel" x="20" y="217">cached — files (node:fs)</text>
-<path class="bar primary" d="M335,198H657.1690085903724A4,4 0 0 1 661.1690085903724,202V208A4,4 0 0 1 657.1690085903724,212H335Z"/>
-<text class="value" x="667.1690085903724" y="211">67k</text>
+<path class="bar primary" d="M335,198H658.1393435465832A4,4 0 0 1 662.1393435465832,202V208A4,4 0 0 1 658.1393435465832,212H335Z"/>
+<text class="value" x="668.1393435465832" y="211">68.8k</text>
 </g>
 <g><title>transact · 1000 inserts — files (node:fs)
-17,300 ops/s
-57.8 µs per operation</title>
+17,247 ops/s
+58 µs per operation</title>
 <text class="label primary" x="20" y="242">transact</text>
 <text class="sublabel" x="20" y="257">1000 inserts — files (node:fs)</text>
-<path class="bar primary" d="M335,238H607.0434302917298A4,4 0 0 1 611.0434302917298,242V248A4,4 0 0 1 607.0434302917298,252H335Z"/>
-<text class="value" x="617.0434302917298" y="251">17.3k</text>
+<path class="bar primary" d="M335,238H606.9298312769206A4,4 0 0 1 610.9298312769206,242V248A4,4 0 0 1 606.9298312769206,252H335Z"/>
+<text class="value" x="616.9298312769206" y="251">17.2k</text>
 </g>
 <g><title>open · 10,000 records — files (node:fs)
 51 ops/s
@@ -86,116 +86,116 @@
 <text class="value" x="401.32035751234906" y="291">51</text>
 </g>
 <g><title>insert · memory
-86,197 ops/s
-11.6 µs per operation</title>
+85,802 ops/s
+11.7 µs per operation</title>
 <text class="label primary" x="20" y="322">insert</text>
 <text class="sublabel" x="20" y="337">memory</text>
-<path class="bar primary" d="M335,318H666.5007058646127A4,4 0 0 1 670.5007058646127,322V328A4,4 0 0 1 666.5007058646127,332H335Z"/>
-<text class="value" x="676.5007058646127" y="331">86.2k</text>
+<path class="bar primary" d="M335,318H666.3306543001297A4,4 0 0 1 670.3306543001297,322V328A4,4 0 0 1 666.3306543001297,332H335Z"/>
+<text class="value" x="676.3306543001297" y="331">85.8k</text>
 </g>
 <g><title>update · one field — memory
-23,545 ops/s
-42.5 µs per operation</title>
+22,597 ops/s
+44.3 µs per operation</title>
 <text class="label primary" x="20" y="362">update</text>
 <text class="sublabel" x="20" y="377">one field — memory</text>
-<path class="bar primary" d="M335,358H618.4543637298877A4,4 0 0 1 622.4543637298877,362V368A4,4 0 0 1 618.4543637298877,372H335Z"/>
-<text class="value" x="628.4543637298877" y="371">23.5k</text>
+<path class="bar primary" d="M335,358H616.9328294733178A4,4 0 0 1 620.9328294733178,362V368A4,4 0 0 1 616.9328294733178,372H335Z"/>
+<text class="value" x="626.9328294733178" y="371">22.6k</text>
 </g>
 <g><title>get · cached — memory
-68,799 ops/s
-14.5 µs per operation</title>
+68,305 ops/s
+14.6 µs per operation</title>
 <text class="label primary" x="20" y="402">get</text>
 <text class="sublabel" x="20" y="417">cached — memory</text>
-<path class="bar primary" d="M335,398H658.1538762218789A4,4 0 0 1 662.1538762218789,402V408A4,4 0 0 1 658.1538762218789,412H335Z"/>
-<text class="value" x="668.1538762218789" y="411">68.8k</text>
+<path class="bar primary" d="M335,398H657.887075256015A4,4 0 0 1 661.887075256015,402V408A4,4 0 0 1 657.887075256015,412H335Z"/>
+<text class="value" x="667.887075256015" y="411">68.3k</text>
 </g>
 <g><title>transact · 1000 inserts — memory
-80,275 ops/s
+79,873 ops/s
 12.5 µs per operation</title>
 <text class="label primary" x="20" y="442">transact</text>
 <text class="sublabel" x="20" y="457">1000 inserts — memory</text>
-<path class="bar primary" d="M335,438H663.8654717888355A4,4 0 0 1 667.8654717888355,442V448A4,4 0 0 1 663.8654717888355,452H335Z"/>
-<text class="value" x="673.8654717888355" y="451">80.3k</text>
+<path class="bar primary" d="M335,438H663.6795997167217A4,4 0 0 1 667.6795997167217,442V448A4,4 0 0 1 663.6795997167217,452H335Z"/>
+<text class="value" x="673.6795997167217" y="451">79.9k</text>
 </g>
 <g><title>open · 10,000 records — memory
-259 ops/s
-3.86 ms per operation</title>
+289 ops/s
+3.46 ms per operation</title>
 <text class="label primary" x="20" y="482">open</text>
 <text class="sublabel" x="20" y="497">10,000 records — memory</text>
-<path class="bar primary" d="M335,478H451.48380488792674A4,4 0 0 1 455.48380488792674,482V488A4,4 0 0 1 451.48380488792674,492H335Z"/>
-<text class="value" x="461.48380488792674" y="491">259</text>
+<path class="bar primary" d="M335,478H455.5415410949957A4,4 0 0 1 459.5415410949957,482V488A4,4 0 0 1 455.5415410949957,492H335Z"/>
+<text class="value" x="465.5415410949957" y="491">289</text>
 </g>
 <g><title>insert · sqlite (a file)
-19,544 ops/s
-51.2 µs per operation</title>
+19,573 ops/s
+51.1 µs per operation</title>
 <text class="label primary" x="20" y="522">insert</text>
 <text class="sublabel" x="20" y="537">sqlite (a file)</text>
-<path class="bar primary" d="M335,518H611.5588969505486A4,4 0 0 1 615.5588969505486,522V528A4,4 0 0 1 611.5588969505486,532H335Z"/>
-<text class="value" x="621.5588969505486" y="531">19.5k</text>
+<path class="bar primary" d="M335,518H611.6137930177109A4,4 0 0 1 615.6137930177109,522V528A4,4 0 0 1 611.6137930177109,532H335Z"/>
+<text class="value" x="621.6137930177109" y="531">19.6k</text>
 </g>
 <g><title>update · one field — sqlite (a file)
-16,819 ops/s
-59.5 µs per operation</title>
+16,623 ops/s
+60.2 µs per operation</title>
 <text class="label primary" x="20" y="562">update</text>
 <text class="sublabel" x="20" y="577">one field — sqlite (a file)</text>
-<path class="bar primary" d="M335,558H605.9994645411389A4,4 0 0 1 609.9994645411389,562V568A4,4 0 0 1 605.9994645411389,572H335Z"/>
-<text class="value" x="615.9994645411389" y="571">16.8k</text>
+<path class="bar primary" d="M335,558H605.565476765983A4,4 0 0 1 609.565476765983,562V568A4,4 0 0 1 605.565476765983,572H335Z"/>
+<text class="value" x="615.565476765983" y="571">16.6k</text>
 </g>
 <g><title>get · cached — sqlite (a file)
-68,055 ops/s
-14.7 µs per operation</title>
+71,917 ops/s
+13.9 µs per operation</title>
 <text class="label primary" x="20" y="602">get</text>
 <text class="sublabel" x="20" y="617">cached — sqlite (a file)</text>
-<path class="bar primary" d="M335,598H657.7513182669247A4,4 0 0 1 661.7513182669247,602V608A4,4 0 0 1 657.7513182669247,612H335Z"/>
-<text class="value" x="667.7513182669247" y="611">68.1k</text>
+<path class="bar primary" d="M335,598H659.7948907129567A4,4 0 0 1 663.7948907129567,602V608A4,4 0 0 1 659.7948907129567,612H335Z"/>
+<text class="value" x="669.7948907129567" y="611">71.9k</text>
 </g>
 <g><title>transact · 1000 inserts — sqlite (a file)
-23,946 ops/s
-41.8 µs per operation</title>
+23,471 ops/s
+42.6 µs per operation</title>
 <text class="label primary" x="20" y="642">transact</text>
 <text class="sublabel" x="20" y="657">1000 inserts — sqlite (a file)</text>
-<path class="bar primary" d="M335,638H619.0796113887936A4,4 0 0 1 623.0796113887936,642V648A4,4 0 0 1 619.0796113887936,652H335Z"/>
-<text class="value" x="629.0796113887936" y="651">23.9k</text>
+<path class="bar primary" d="M335,638H618.3378183410223A4,4 0 0 1 622.3378183410223,642V648A4,4 0 0 1 618.3378183410223,652H335Z"/>
+<text class="value" x="628.3378183410223" y="651">23.5k</text>
 </g>
 <g><title>open · 10,000 records — sqlite (a file)
-39 ops/s
-25.6 ms per operation</title>
+40 ops/s
+25 ms per operation</title>
 <text class="label primary" x="20" y="682">open</text>
 <text class="sublabel" x="20" y="697">10,000 records — sqlite (a file)</text>
-<path class="bar primary" d="M335,678H381.38825774900903A4,4 0 0 1 385.38825774900903,682V688A4,4 0 0 1 381.38825774900903,692H335Z"/>
-<text class="value" x="391.38825774900903" y="691">39</text>
+<path class="bar primary" d="M335,678H382.3256142607088A4,4 0 0 1 386.3256142607088,682V688A4,4 0 0 1 382.3256142607088,692H335Z"/>
+<text class="value" x="392.3256142607088" y="691">40</text>
 </g>
 <g><title>insert · idb (fake-indexeddb)
-8,880 ops/s
-113 µs per operation</title>
+8,547 ops/s
+117 µs per operation</title>
 <text class="label primary" x="20" y="722">insert</text>
 <text class="sublabel" x="20" y="737">idb (fake-indexeddb)</text>
-<path class="bar primary" d="M335,718H582.3522053326258A4,4 0 0 1 586.3522053326258,722V728A4,4 0 0 1 582.3522053326258,732H335Z"/>
-<text class="value" x="592.3522053326258" y="731">8,880</text>
+<path class="bar primary" d="M335,718H580.9371182625166A4,4 0 0 1 584.9371182625166,722V728A4,4 0 0 1 580.9371182625166,732H335Z"/>
+<text class="value" x="590.9371182625166" y="731">8,547</text>
 </g>
 <g><title>update · one field — idb (fake-indexeddb)
-13,114 ops/s
-76.3 µs per operation</title>
+14,072 ops/s
+71.1 µs per operation</title>
 <text class="label primary" x="20" y="762">update</text>
 <text class="sublabel" x="20" y="777">one field — idb (fake-indexeddb)</text>
-<path class="bar primary" d="M335,758H596.7869240379248A4,4 0 0 1 600.7869240379248,762V768A4,4 0 0 1 596.7869240379248,772H335Z"/>
-<text class="value" x="606.7869240379248" y="771">13.1k</text>
+<path class="bar primary" d="M335,758H599.3973342048117A4,4 0 0 1 603.3973342048117,762V768A4,4 0 0 1 599.3973342048117,772H335Z"/>
+<text class="value" x="609.3973342048117" y="771">14.1k</text>
 </g>
 <g><title>get · cached — idb (fake-indexeddb)
-71,199 ops/s
-14 µs per operation</title>
+69,440 ops/s
+14.4 µs per operation</title>
 <text class="label primary" x="20" y="802">get</text>
 <text class="sublabel" x="20" y="817">cached — idb (fake-indexeddb)</text>
-<path class="bar primary" d="M335,798H659.4233994594439A4,4 0 0 1 663.4233994594439,802V808A4,4 0 0 1 659.4233994594439,812H335Z"/>
-<text class="value" x="669.4233994594439" y="811">71.2k</text>
+<path class="bar primary" d="M335,798H658.4972279623591A4,4 0 0 1 662.4972279623591,802V808A4,4 0 0 1 658.4972279623591,812H335Z"/>
+<text class="value" x="668.4972279623591" y="811">69.4k</text>
 </g>
 <g><title>transact · 1000 inserts — idb (fake-indexeddb)
-10,465 ops/s
-95.6 µs per operation</title>
+10,021 ops/s
+99.8 µs per operation</title>
 <text class="label primary" x="20" y="842">transact</text>
 <text class="sublabel" x="20" y="857">1000 inserts — idb (fake-indexeddb)</text>
-<path class="bar primary" d="M335,838H588.4327695855186A4,4 0 0 1 592.4327695855186,842V848A4,4 0 0 1 588.4327695855186,852H335Z"/>
-<text class="value" x="598.4327695855186" y="851">10.5k</text>
+<path class="bar primary" d="M335,838H586.8276680466868A4,4 0 0 1 590.8276680466868,842V848A4,4 0 0 1 586.8276680466868,852H335Z"/>
+<text class="value" x="596.8276680466868" y="851">10k</text>
 </g>
 <g><title>open · 10,000 records — idb (fake-indexeddb)
 19 ops/s

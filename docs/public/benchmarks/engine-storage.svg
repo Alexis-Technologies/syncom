@@ -51,155 +51,155 @@
 <text class="tick" x="676" y="944" text-anchor="middle">100M</text>
 <line class="axis" x1="372" y1="88" x2="372" y2="928"/>
 <g><title>insert · small record
-8,976 ops/s
-111 µs per operation</title>
+8,645 ops/s
+116 µs per operation</title>
 <text class="label primary" x="20" y="105">insert</text>
 <text class="sublabel" x="20" y="120">small record</text>
-<path class="bar primary" d="M372,101H496.2481692213249A4,4 0 0 1 500.2481692213249,105V111A4,4 0 0 1 496.2481692213249,115H372Z"/>
-<text class="value" x="506.2481692213249" y="114">8,976</text>
+<path class="bar primary" d="M372,101H495.5395084676317A4,4 0 0 1 499.5395084676317,105V111A4,4 0 0 1 495.5395084676317,115H372Z"/>
+<text class="value" x="505.5395084676317" y="114">8,645</text>
 </g>
 <g><title>insert · small record, layered([memory(), node:fs], write: back)
-5,069 ops/s
-197 µs per operation</title>
+5,183 ops/s
+193 µs per operation</title>
 <text class="label primary" x="20" y="145">insert</text>
 <text class="sublabel" x="20" y="160">small record, layered([memory(), node:fs], write: back)</text>
-<path class="bar primary" d="M372,141H485.4709109331306A4,4 0 0 1 489.4709109331306,145V151A4,4 0 0 1 485.4709109331306,155H372Z"/>
-<text class="value" x="495.4709109331306" y="154">5,069</text>
+<path class="bar primary" d="M372,141H485.89038392674536A4,4 0 0 1 489.89038392674536,145V151A4,4 0 0 1 485.89038392674536,155H372Z"/>
+<text class="value" x="495.89038392674536" y="154">5,183</text>
 </g>
 <g><title>get · cached
-72,141 ops/s
+71,819 ops/s
 13.9 µs per operation</title>
 <text class="label primary" x="20" y="185">get</text>
 <text class="sublabel" x="20" y="200">cached</text>
-<path class="bar primary" d="M372,181H535.5553394375966A4,4 0 0 1 539.5553394375966,185V191A4,4 0 0 1 535.5553394375966,195H372Z"/>
-<text class="value" x="545.5553394375966" y="194">72.1k</text>
+<path class="bar primary" d="M372,181H535.470966220551A4,4 0 0 1 539.470966220551,185V191A4,4 0 0 1 535.470966220551,195H372Z"/>
+<text class="value" x="545.470966220551" y="194">71.8k</text>
 </g>
 <g><title>get · cold (re-verifies the block)
-37 ops/s
-27 ms per operation</title>
+38 ops/s
+26.3 ms per operation</title>
 <text class="label primary" x="20" y="225">get</text>
 <text class="sublabel" x="20" y="240">cold (re-verifies the block)</text>
-<path class="bar primary" d="M372,221H392.67618915948094A4,4 0 0 1 396.67618915948094,225V231A4,4 0 0 1 392.67618915948094,235H372Z"/>
-<text class="value" x="402.67618915948094" y="234">37</text>
+<path class="bar primary" d="M372,221H393.17917333878717A4,4 0 0 1 397.17917333878717,225V231A4,4 0 0 1 393.17917333878717,235H372Z"/>
+<text class="value" x="403.17917333878717" y="234">38</text>
 </g>
 <g><title>update · one field
-10,705 ops/s
-93.4 µs per operation</title>
+10,450 ops/s
+95.7 µs per operation</title>
 <text class="label primary" x="20" y="265">update</text>
 <text class="sublabel" x="20" y="280">one field</text>
-<path class="bar primary" d="M372,261H499.5706211679513A4,4 0 0 1 503.5706211679513,265V271A4,4 0 0 1 499.5706211679513,275H372Z"/>
-<text class="value" x="509.5706211679513" y="274">10.7k</text>
+<path class="bar primary" d="M372,261H499.1159074708443A4,4 0 0 1 503.1159074708443,265V271A4,4 0 0 1 499.1159074708443,275H372Z"/>
+<text class="value" x="509.1159074708443" y="274">10.4k</text>
 </g>
 <g><title>history · 50 versions
-15,165 ops/s
-65.9 µs per operation</title>
+15,455 ops/s
+64.7 µs per operation</title>
 <text class="label primary" x="20" y="305">history</text>
 <text class="sublabel" x="20" y="320">50 versions</text>
-<path class="bar primary" d="M372,301H506.1394420075131A4,4 0 0 1 510.1394420075131,305V311A4,4 0 0 1 506.1394420075131,315H372Z"/>
-<text class="value" x="516.139442007513" y="314">15.2k</text>
+<path class="bar primary" d="M372,301H506.49671126534207A4,4 0 0 1 510.49671126534207,305V311A4,4 0 0 1 506.49671126534207,315H372Z"/>
+<text class="value" x="516.4967112653421" y="314">15.5k</text>
 </g>
 <g><title>tag
-275 ops/s
-3.64 ms per operation</title>
+312 ops/s
+3.21 ms per operation</title>
 <text class="label primary" x="20" y="352">tag</text>
-<path class="bar primary" d="M372,341H430.5081627034857A4,4 0 0 1 434.5081627034857,345V351A4,4 0 0 1 430.5081627034857,355H372Z"/>
-<text class="value" x="440.5081627034857" y="354">275</text>
+<path class="bar primary" d="M372,341H432.8889995116581A4,4 0 0 1 436.8889995116581,345V351A4,4 0 0 1 432.8889995116581,355H372Z"/>
+<text class="value" x="442.8889995116581" y="354">312</text>
 </g>
 <g><title>get · at a tag (a copy)
-15,671 ops/s
-63.8 µs per operation</title>
+15,850 ops/s
+63.1 µs per operation</title>
 <text class="label primary" x="20" y="385">get</text>
 <text class="sublabel" x="20" y="400">at a tag (a copy)</text>
-<path class="bar primary" d="M372,381H506.7584857180006A4,4 0 0 1 510.7584857180006,385V391A4,4 0 0 1 506.7584857180006,395H372Z"/>
-<text class="value" x="516.7584857180007" y="394">15.7k</text>
+<path class="bar primary" d="M372,381H506.9726995760494A4,4 0 0 1 510.9726995760494,385V391A4,4 0 0 1 506.9726995760494,395H372Z"/>
+<text class="value" x="516.9726995760494" y="394">15.8k</text>
 </g>
 <g><title>get · at an event id (25 ops back)
-17,946 ops/s
-55.7 µs per operation</title>
+18,569 ops/s
+53.9 µs per operation</title>
 <text class="label primary" x="20" y="425">get</text>
 <text class="sublabel" x="20" y="440">at an event id (25 ops back)</text>
-<path class="bar primary" d="M372,421H509.3151670968783A4,4 0 0 1 513.3151670968783,425V431A4,4 0 0 1 509.3151670968783,435H372Z"/>
-<text class="value" x="519.3151670968783" y="434">17.9k</text>
+<path class="bar primary" d="M372,421H509.9588155617099A4,4 0 0 1 513.9588155617099,425V431A4,4 0 0 1 509.9588155617099,435H372Z"/>
+<text class="value" x="519.9588155617099" y="434">18.6k</text>
 </g>
 <g><title>set · whole record
-12,763 ops/s
-78.4 µs per operation</title>
+12,450 ops/s
+80.3 µs per operation</title>
 <text class="label primary" x="20" y="465">set</text>
 <text class="sublabel" x="20" y="480">whole record</text>
-<path class="bar primary" d="M372,461H502.8870916925774A4,4 0 0 1 506.8870916925774,465V471A4,4 0 0 1 502.8870916925774,475H372Z"/>
-<text class="value" x="512.8870916925774" y="474">12.8k</text>
+<path class="bar primary" d="M372,461H502.4187832621791A4,4 0 0 1 506.4187832621791,465V471A4,4 0 0 1 502.4187832621791,475H372Z"/>
+<text class="value" x="512.4187832621791" y="474">12.4k</text>
 </g>
 <g><title>swap · match (writes)
-13,389 ops/s
-74.7 µs per operation</title>
+13,060 ops/s
+76.6 µs per operation</title>
 <text class="label primary" x="20" y="505">swap</text>
 <text class="sublabel" x="20" y="520">match (writes)</text>
-<path class="bar primary" d="M372,501H503.7902050048998A4,4 0 0 1 507.7902050048998,505V511A4,4 0 0 1 503.7902050048998,515H372Z"/>
-<text class="value" x="513.7902050048998" y="514">13.4k</text>
+<path class="bar primary" d="M372,501H503.32096082706755A4,4 0 0 1 507.32096082706755,505V511A4,4 0 0 1 503.32096082706755,515H372Z"/>
+<text class="value" x="513.3209608270676" y="514">13.1k</text>
 </g>
 <g><title>swap · mismatch (reads only)
-67,797 ops/s
-14.7 µs per operation</title>
+72,588 ops/s
+13.8 µs per operation</title>
 <text class="label primary" x="20" y="545">swap</text>
 <text class="sublabel" x="20" y="560">mismatch (reads only)</text>
-<path class="bar primary" d="M372,541H534.3839978527229A4,4 0 0 1 538.3839978527229,545V551A4,4 0 0 1 534.3839978527229,555H372Z"/>
-<text class="value" x="544.3839978527229" y="554">67.8k</text>
+<path class="bar primary" d="M372,541H535.6718440698161A4,4 0 0 1 539.6718440698161,545V551A4,4 0 0 1 535.6718440698161,555H372Z"/>
+<text class="value" x="545.6718440698161" y="554">72.6k</text>
 </g>
 <g><title>has · existing id
-70,378 ops/s
-14.2 µs per operation</title>
+68,683 ops/s
+14.6 µs per operation</title>
 <text class="label primary" x="20" y="585">has</text>
 <text class="sublabel" x="20" y="600">existing id</text>
-<path class="bar primary" d="M372,581H535.0886891365027A4,4 0 0 1 539.0886891365027,585V591A4,4 0 0 1 535.0886891365027,595H372Z"/>
-<text class="value" x="545.0886891365027" y="594">70.4k</text>
+<path class="bar primary" d="M372,581H534.628881993174A4,4 0 0 1 538.628881993174,585V591A4,4 0 0 1 534.628881993174,595H372Z"/>
+<text class="value" x="544.628881993174" y="594">68.7k</text>
 </g>
 <g><title>document · cached Document instance
-11,266,894 ops/s
-88.8 ns per operation</title>
+12,211,421 ops/s
+81.9 ns per operation</title>
 <text class="label primary" x="20" y="625">document</text>
 <text class="sublabel" x="20" y="640">cached Document instance</text>
-<path class="bar primary" d="M372,621H630.8212113385267A4,4 0 0 1 634.8212113385267,625V631A4,4 0 0 1 630.8212113385267,635H372Z"/>
-<text class="value" x="640.8212113385267" y="634">11.3M</text>
+<path class="bar primary" d="M372,621H632.339560868241A4,4 0 0 1 636.339560868241,625V631A4,4 0 0 1 632.339560868241,635H372Z"/>
+<text class="value" x="642.339560868241" y="634">12.2M</text>
 </g>
 <g><title>list · 2000 ids (catalog)
-14,835,310 ops/s
-67.4 ns per operation</title>
+15,944,122 ops/s
+62.7 ns per operation</title>
 <text class="label primary" x="20" y="665">list</text>
 <text class="sublabel" x="20" y="680">2000 ids (catalog)</text>
-<path class="bar primary" d="M372,661H636.0105963206765A4,4 0 0 1 640.0105963206765,665V671A4,4 0 0 1 636.0105963206765,675H372Z"/>
-<text class="value" x="646.0105963206765" y="674">14.8M</text>
+<path class="bar primary" d="M372,661H637.3700835824357A4,4 0 0 1 641.3700835824357,665V671A4,4 0 0 1 637.3700835824357,675H372Z"/>
+<text class="value" x="647.3700835824357" y="674">15.9M</text>
 </g>
 <g><title>hasRecord · 2000 ids (catalog)
-8,818,141 ops/s
-113 ns per operation</title>
+9,260,049 ops/s
+108 ns per operation</title>
 <text class="label primary" x="20" y="705">hasRecord</text>
 <text class="sublabel" x="20" y="720">2000 ids (catalog)</text>
-<path class="bar primary" d="M372,701H626.1992313998535A4,4 0 0 1 630.1992313998535,705V711A4,4 0 0 1 626.1992313998535,715H372Z"/>
-<text class="value" x="636.1992313998535" y="714">8.82M</text>
+<path class="bar primary" d="M372,701H627.1214912246621A4,4 0 0 1 631.1214912246621,705V711A4,4 0 0 1 627.1214912246621,715H372Z"/>
+<text class="value" x="637.1214912246621" y="714">9.26M</text>
 </g>
 <g><title>select · covered eq over 2000
-30,729 ops/s
-32.5 µs per operation</title>
+359,845 ops/s
+2.78 µs per operation</title>
 <text class="label primary" x="20" y="745">select</text>
 <text class="sublabel" x="20" y="760">covered eq over 2000</text>
-<path class="bar primary" d="M372,741H519.4592459915373A4,4 0 0 1 523.4592459915373,745V751A4,4 0 0 1 519.4592459915373,755H372Z"/>
-<text class="value" x="529.4592459915373" y="754">30.7k</text>
+<path class="bar primary" d="M372,741H565.865586238605A4,4 0 0 1 569.865586238605,745V751A4,4 0 0 1 565.865586238605,755H372Z"/>
+<text class="value" x="575.865586238605" y="754">360k</text>
 </g>
 <g><title>select · eq + order + limit over 2000
-88,282 ops/s
-11.3 µs per operation</title>
+90,007 ops/s
+11.1 µs per operation</title>
 <text class="label primary" x="20" y="785">select</text>
 <text class="sublabel" x="20" y="800">eq + order + limit over 2000</text>
-<path class="bar primary" d="M372,781H539.3635910962857A4,4 0 0 1 543.3635910962857,785V791A4,4 0 0 1 539.3635910962857,795H372Z"/>
-<text class="value" x="549.3635910962857" y="794">88.3k</text>
+<path class="bar primary" d="M372,781H539.7285701602841A4,4 0 0 1 543.7285701602841,785V791A4,4 0 0 1 539.7285701602841,795H372Z"/>
+<text class="value" x="549.7285701602841" y="794">90k</text>
 </g>
 <g><title>select · uncovered filter over 2000
-21,577 ops/s
-46.3 µs per operation</title>
+21,038 ops/s
+47.5 µs per operation</title>
 <text class="label primary" x="20" y="825">select</text>
 <text class="sublabel" x="20" y="840">uncovered filter over 2000</text>
-<path class="bar primary" d="M372,821H512.79046895959A4,4 0 0 1 516.79046895959,825V831A4,4 0 0 1 512.79046895959,835H372Z"/>
-<text class="value" x="522.79046895959" y="834">21.6k</text>
+<path class="bar primary" d="M372,821H512.3133361479013A4,4 0 0 1 516.3133361479013,825V831A4,4 0 0 1 512.3133361479013,835H372Z"/>
+<text class="value" x="522.3133361479013" y="834">21k</text>
 </g>
 <g><title>open · catalog caught up from the log (2000 records)
 31 ops/s

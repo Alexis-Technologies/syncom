@@ -47,33 +47,33 @@
 <text class="tick" x="676" y="344" text-anchor="middle">100k</text>
 <line class="axis" x1="372" y1="88" x2="372" y2="328"/>
 <g><title>write on A, applied on B (one hop)
-1,018 ops/s
-982 µs per operation</title>
+1,000 ops/s
+1 ms per operation</title>
 <text class="label primary" x="20" y="112">write on A, applied on B (one hop)</text>
-<path class="bar primary" d="M372,101H550.871064902445A4,4 0 0 1 554.871064902445,105V111A4,4 0 0 1 550.871064902445,115H372Z"/>
-<text class="value" x="560.871064902445" y="114">1,018</text>
+<path class="bar primary" d="M372,101H550.4A4,4 0 0 1 554.4,105V111A4,4 0 0 1 550.4,115H372Z"/>
+<text class="value" x="560.4" y="114">1,000</text>
 </g>
 <g><title>write on A, applied on C (two hops)
-1,157 ops/s
-864 µs per operation</title>
+1,028 ops/s
+973 µs per operation</title>
 <text class="label primary" x="20" y="152">write on A, applied on C (two hops)</text>
-<path class="bar primary" d="M372,141H554.2506682242664A4,4 0 0 1 558.2506682242664,145V151A4,4 0 0 1 554.2506682242664,155H372Z"/>
-<text class="value" x="564.2506682242664" y="154">1,157</text>
+<path class="bar primary" d="M372,141H551.1291813712828A4,4 0 0 1 555.1291813712828,145V151A4,4 0 0 1 551.1291813712828,155H372Z"/>
+<text class="value" x="561.1291813712828" y="154">1,028</text>
 </g>
 <g><title>update on A, applied on C (two hops)
-1,213 ops/s
-824 µs per operation</title>
+1,097 ops/s
+912 µs per operation</title>
 <text class="label primary" x="20" y="192">update on A, applied on C (two hops)</text>
-<path class="bar primary" d="M372,181H555.4987366926877A4,4 0 0 1 559.4987366926877,185V191A4,4 0 0 1 555.4987366926877,195H372Z"/>
-<text class="value" x="565.4987366926877" y="194">1,213</text>
+<path class="bar primary" d="M372,181H552.8445629565424A4,4 0 0 1 556.8445629565424,185V191A4,4 0 0 1 552.8445629565424,195H372Z"/>
+<text class="value" x="562.8445629565424" y="194">1,097</text>
 </g>
 <g><title>snapshot · one page of 500 out of 2000 (host side)
-12,532 ops/s
-79.8 µs per operation</title>
+11,793 ops/s
+84.8 µs per operation</title>
 <text class="label primary" x="20" y="225">snapshot</text>
 <text class="sublabel" x="20" y="240">one page of 500 out of 2000 (host side)</text>
-<path class="bar primary" d="M372,221H617.1596394815479A4,4 0 0 1 621.1596394815479,225V231A4,4 0 0 1 617.1596394815479,235H372Z"/>
-<text class="value" x="627.1596394815479" y="234">12.5k</text>
+<path class="bar primary" d="M372,221H615.554757351217A4,4 0 0 1 619.554757351217,225V231A4,4 0 0 1 615.554757351217,235H372Z"/>
+<text class="value" x="625.554757351217" y="234">11.8k</text>
 </g>
 <g><title>bootstrap · a new node joins a host of 2000 records
 4 ops/s
@@ -84,11 +84,11 @@
 <text class="value" x="414.60524747274013" y="274">4</text>
 </g>
 <g><title>append of another scope's op while a scoped feed listens
-9,367 ops/s
-107 µs per operation</title>
+8,974 ops/s
+111 µs per operation</title>
 <text class="label primary" x="20" y="312">append of another scope's op while a scoped fe…</text>
-<path class="bar primary" d="M372,301H609.4733116299876A4,4 0 0 1 613.4733116299876,305V311A4,4 0 0 1 609.4733116299876,315H372Z"/>
-<text class="value" x="619.4733116299876" y="314">9,367</text>
+<path class="bar primary" d="M372,301H608.341552763981A4,4 0 0 1 612.341552763981,305V311A4,4 0 0 1 608.341552763981,315H372Z"/>
+<text class="value" x="618.341552763981" y="314">8,974</text>
 </g>
 <text class="caption" x="20" y="369">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

@@ -4587,7 +4587,14 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
   the catalog carries its record's `_id` now, which a tag writes, a covered select answers and an open loads and
   indexes. The rows that moved in the sequence and tree engines (untouched here) stand as far apart between two
   runs of one tree as between the trees. New rows: an open of several writers over SQLite with the chain on —
-  10 000 records in 14 ms, 50 000 in 71 ms. The charts and tables of the benchmarks page are from these runs.
+  10 000 records in 14 ms, 50 000 in 71 ms. Measured once more after the round that followed (the branch before
+  it against its end, twice each, by the best run of a row): 225 of 237 rows within 10 %, and the three rows found
+  slower above are back — a covered `select` at twelve times what it was (359 000 a second), `tag()` 11 to 19 %
+  faster, the open 15 % (under Changed: "A tag, an open and a covered select…"). Two rows say nothing of the code:
+  `history(id, { limit: 50 })` and a keystroke's `diff` of a text give one of two numbers each (860 or 1 120, and
+  405 000 or 620 000 a second) by the directory one and the same commit is run from — V8 collects the old
+  generation 44 times in one and 4 times in the other. The charts and tables of the benchmarks page are from the
+  last run.
 - **A guide page for several writers, and the pages that were a branch behind (code review №11, G-15).**
   [Several writers](docs/guide/several-writers.md): how to open one database from every process, how to name the
   instances and size the pool of slots, what happens when two instances write one record and the four levers over

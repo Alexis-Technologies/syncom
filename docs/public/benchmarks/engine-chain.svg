@@ -45,60 +45,60 @@
 <text class="tick" x="676" y="384" text-anchor="middle">100k</text>
 <line class="axis" x1="202" y1="88" x2="202" y2="368"/>
 <g><title>addBlock · small payload
-3,593 ops/s
-278 µs per operation</title>
+3,708 ops/s
+270 µs per operation</title>
 <text class="label primary" x="20" y="105">addBlock</text>
 <text class="sublabel" x="20" y="120">small payload</text>
-<path class="bar primary" d="M202,101H500.82168023875096A4,4 0 0 1 504.82168023875096,105V111A4,4 0 0 1 500.82168023875096,115H202Z"/>
-<text class="value" x="510.82168023875096" y="114">3,593</text>
+<path class="bar primary" d="M202,101H502.4430574684864A4,4 0 0 1 506.4430574684864,105V111A4,4 0 0 1 502.4430574684864,115H202Z"/>
+<text class="value" x="512.4430574684864" y="114">3,708</text>
 </g>
 <g><title>addBlock · 4 KB payload
-3,565 ops/s
-281 µs per operation</title>
+3,265 ops/s
+306 µs per operation</title>
 <text class="label primary" x="20" y="145">addBlock</text>
 <text class="sublabel" x="20" y="160">4 KB payload</text>
-<path class="bar primary" d="M202,141H500.4190548012643A4,4 0 0 1 504.4190548012643,145V151A4,4 0 0 1 500.4190548012643,155H202Z"/>
-<text class="value" x="510.4190548012643" y="154">3,565</text>
+<path class="bar primary" d="M202,141H495.8951574949145A4,4 0 0 1 499.8951574949145,145V151A4,4 0 0 1 495.8951574949145,155H202Z"/>
+<text class="value" x="505.8951574949145" y="154">3,265</text>
 </g>
 <g><title>readBlock · single block
-18,731 ops/s
-53.4 µs per operation</title>
+18,700 ops/s
+53.5 µs per operation</title>
 <text class="label primary" x="20" y="185">readBlock</text>
 <text class="sublabel" x="20" y="200">single block</text>
-<path class="bar primary" d="M202,181H585.7984742175945A4,4 0 0 1 589.7984742175945,185V191A4,4 0 0 1 585.7984742175945,195H202Z"/>
-<text class="value" x="595.7984742175945" y="194">18.7k</text>
+<path class="bar primary" d="M202,181H585.713230374575A4,4 0 0 1 589.713230374575,185V191A4,4 0 0 1 585.713230374575,195H202Z"/>
+<text class="value" x="595.713230374575" y="194">18.7k</text>
 </g>
 <g><title>validate · last 1 block
-15,023 ops/s
-66.6 µs per operation</title>
+15,275 ops/s
+65.5 µs per operation</title>
 <text class="label primary" x="20" y="225">validate</text>
 <text class="sublabel" x="20" y="240">last 1 block</text>
-<path class="bar primary" d="M202,221H574.4456650685631A4,4 0 0 1 578.4456650685631,225V231A4,4 0 0 1 574.4456650685631,235H202Z"/>
-<text class="value" x="584.4456650685631" y="234">15k</text>
+<path class="bar primary" d="M202,221H575.3017744413792A4,4 0 0 1 579.3017744413792,225V231A4,4 0 0 1 575.3017744413792,235H202Z"/>
+<text class="value" x="585.3017744413792" y="234">15.3k</text>
 </g>
 <g><title>validate · last 10 blocks
-1,542 ops/s
-649 µs per operation</title>
+1,514 ops/s
+661 µs per operation</title>
 <text class="label primary" x="20" y="265">validate</text>
 <text class="sublabel" x="20" y="280">last 10 blocks</text>
-<path class="bar primary" d="M202,261H457.28799828522017A4,4 0 0 1 461.28799828522017,265V271A4,4 0 0 1 457.28799828522017,275H202Z"/>
-<text class="value" x="467.28799828522017" y="274">1,542</text>
+<path class="bar primary" d="M202,261H456.3449162069404A4,4 0 0 1 460.3449162069404,265V271A4,4 0 0 1 456.3449162069404,275H202Z"/>
+<text class="value" x="466.3449162069404" y="274">1,514</text>
 </g>
 <g><title>validate · last 100 blocks
-148 ops/s
-6.76 ms per operation</title>
+153 ops/s
+6.54 ms per operation</title>
 <text class="label primary" x="20" y="305">validate</text>
 <text class="sublabel" x="20" y="320">last 100 blocks</text>
-<path class="bar primary" d="M202,301H336.6760132743025A4,4 0 0 1 340.6760132743025,305V311A4,4 0 0 1 336.6760132743025,315H202Z"/>
-<text class="value" x="346.6760132743025" y="314">148</text>
+<path class="bar primary" d="M202,301H338.3859345518855A4,4 0 0 1 342.3859345518855,305V311A4,4 0 0 1 338.3859345518855,315H202Z"/>
+<text class="value" x="348.3859345518855" y="314">153</text>
 </g>
 <g><title>validate · full 200-block chain
-75 ops/s
-13.3 ms per operation</title>
+76 ops/s
+13.2 ms per operation</title>
 <text class="label primary" x="20" y="345">validate</text>
 <text class="sublabel" x="20" y="360">full 200-block chain</text>
-<path class="bar primary" d="M202,341H301.69475971191645A4,4 0 0 1 305.69475971191645,345V351A4,4 0 0 1 301.69475971191645,355H202Z"/>
-<text class="value" x="311.69475971191645" y="354">75</text>
+<path class="bar primary" d="M202,341H302.37641068527375A4,4 0 0 1 306.37641068527375,345V351A4,4 0 0 1 302.37641068527375,355H202Z"/>
+<text class="value" x="312.37641068527375" y="354">76</text>
 </g>
 <text class="caption" x="20" y="409">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

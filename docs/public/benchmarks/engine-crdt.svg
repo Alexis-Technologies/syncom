@@ -42,76 +42,76 @@
 <text class="tick" x="676" y="447" text-anchor="middle">10M</text>
 <line class="axis" x1="202" y1="71" x2="202" y2="431"/>
 <g><title>diff · 20 flat keys, all changed
-442,906 ops/s
-2.26 µs per operation</title>
+446,919 ops/s
+2.24 µs per operation</title>
 <text class="label primary" x="20" y="88">diff</text>
 <text class="sublabel" x="20" y="103">20 flat keys, all changed</text>
-<path class="bar primary" d="M202,84H458.1172270591173A4,4 0 0 1 462.1172270591173,88V94A4,4 0 0 1 458.1172270591173,98H202Z"/>
-<text class="value" x="468.1172270591173" y="97">443k</text>
+<path class="bar primary" d="M202,84H458.73615329818693A4,4 0 0 1 462.73615329818693,88V94A4,4 0 0 1 458.73615329818693,98H202Z"/>
+<text class="value" x="468.73615329818693" y="97">447k</text>
 </g>
 <g><title>diff · 20 flat keys, one changed
-607,238 ops/s
+604,531 ops/s
 1.65 µs per operation</title>
 <text class="label primary" x="20" y="128">diff</text>
 <text class="sublabel" x="20" y="143">20 flat keys, one changed</text>
-<path class="bar primary" d="M202,124H479.7707127102592A4,4 0 0 1 483.7707127102592,128V134A4,4 0 0 1 479.7707127102592,138H202Z"/>
-<text class="value" x="489.7707127102592" y="137">607k</text>
+<path class="bar primary" d="M202,124H479.4641350297469A4,4 0 0 1 483.4641350297469,128V134A4,4 0 0 1 479.4641350297469,138H202Z"/>
+<text class="value" x="489.4641350297469" y="137">605k</text>
 </g>
 <g><title>diff · depth 3, width 4
-46,972 ops/s
-21.3 µs per operation</title>
+49,852 ops/s
+20.1 µs per operation</title>
 <text class="label primary" x="20" y="168">diff</text>
 <text class="sublabel" x="20" y="183">depth 3, width 4</text>
-<path class="bar primary" d="M202,164H304.1505702490972A4,4 0 0 1 308.1505702490972,168V174A4,4 0 0 1 304.1505702490972,178H202Z"/>
-<text class="value" x="314.1505702490972" y="177">47k</text>
+<path class="bar primary" d="M202,164H308.23384864323435A4,4 0 0 1 312.23384864323435,168V174A4,4 0 0 1 308.23384864323435,178H202Z"/>
+<text class="value" x="318.23384864323435" y="177">49.9k</text>
 </g>
 <g><title>diff · array as a grow-only set
-4,706,105 ops/s
-212 ns per operation</title>
+4,592,671 ops/s
+218 ns per operation</title>
 <text class="label primary" x="20" y="208">diff</text>
 <text class="sublabel" x="20" y="223">array as a grow-only set</text>
-<path class="bar primary" d="M202,204H620.2805348042746A4,4 0 0 1 624.2805348042746,208V214A4,4 0 0 1 620.2805348042746,218H202Z"/>
-<text class="value" x="630.2805348042746" y="217">4.71M</text>
+<path class="bar primary" d="M202,204H618.6063230038685A4,4 0 0 1 622.6063230038685,208V214A4,4 0 0 1 618.6063230038685,218H202Z"/>
+<text class="value" x="628.6063230038685" y="217">4.59M</text>
 </g>
 <g><title>merge · 20 flat keys
-807,651 ops/s
-1.24 µs per operation</title>
+795,261 ops/s
+1.26 µs per operation</title>
 <text class="label primary" x="20" y="248">merge</text>
 <text class="sublabel" x="20" y="263">20 flat keys</text>
-<path class="bar primary" d="M202,244H499.3413501512458A4,4 0 0 1 503.3413501512458,248V254A4,4 0 0 1 499.3413501512458,258H202Z"/>
-<text class="value" x="509.3413501512458" y="257">808k</text>
+<path class="bar primary" d="M202,244H498.28053022286343A4,4 0 0 1 502.28053022286343,248V254A4,4 0 0 1 498.28053022286343,258H202Z"/>
+<text class="value" x="508.28053022286343" y="257">795k</text>
 </g>
 <g><title>merge · depth 3, width 4
-3,760,867 ops/s
-266 ns per operation</title>
+3,594,504 ops/s
+278 ns per operation</title>
 <text class="label primary" x="20" y="288">merge</text>
 <text class="sublabel" x="20" y="303">depth 3, width 4</text>
-<path class="bar primary" d="M202,284H604.8955000852559A4,4 0 0 1 608.8955000852559,288V294A4,4 0 0 1 604.8955000852559,298H202Z"/>
-<text class="value" x="614.8955000852559" y="297">3.76M</text>
+<path class="bar primary" d="M202,284H601.7909574551404A4,4 0 0 1 605.7909574551404,288V294A4,4 0 0 1 601.7909574551404,298H202Z"/>
+<text class="value" x="611.7909574551404" y="297">3.59M</text>
 </g>
 <g><title>merge · numeric counter increment
-9,319,239 ops/s
-107 ns per operation</title>
+8,993,440 ops/s
+111 ns per operation</title>
 <text class="label primary" x="20" y="328">merge</text>
 <text class="sublabel" x="20" y="343">numeric counter increment</text>
-<path class="bar primary" d="M202,324H667.1621110583753A4,4 0 0 1 671.1621110583753,328V334A4,4 0 0 1 667.1621110583753,338H202Z"/>
-<text class="value" x="677.1621110583753" y="337">9.32M</text>
+<path class="bar primary" d="M202,324H664.7202829720256A4,4 0 0 1 668.7202829720256,328V334A4,4 0 0 1 664.7202829720256,338H202Z"/>
+<text class="value" x="674.7202829720256" y="337">8.99M</text>
 </g>
 <g><title>apply · 100 inc records
-174,521 ops/s
-5.73 µs per operation</title>
+173,871 ops/s
+5.75 µs per operation</title>
 <text class="label primary" x="20" y="368">apply</text>
 <text class="sublabel" x="20" y="383">100 inc records</text>
-<path class="bar primary" d="M202,364H394.21193546493265A4,4 0 0 1 398.21193546493265,368V374A4,4 0 0 1 394.21193546493265,378H202Z"/>
-<text class="value" x="404.21193546493265" y="377">175k</text>
+<path class="bar primary" d="M202,364H393.9558900043986A4,4 0 0 1 397.9558900043986,368V374A4,4 0 0 1 393.9558900043986,378H202Z"/>
+<text class="value" x="403.9558900043986" y="377">174k</text>
 </g>
 <g><title>apply · 100 delta records
-11,718 ops/s
-85.3 µs per operation</title>
+11,380 ops/s
+87.9 µs per operation</title>
 <text class="label primary" x="20" y="408">apply</text>
 <text class="sublabel" x="20" y="423">100 delta records</text>
-<path class="bar primary" d="M202,404H208.8788520000967A4,4 0 0 1 212.8788520000967,408V414A4,4 0 0 1 208.8788520000967,418H202Z"/>
-<text class="value" x="218.8788520000967" y="417">11.7k</text>
+<path class="bar primary" d="M202,404H206.87047740533023A4,4 0 0 1 210.87047740533023,408V414A4,4 0 0 1 206.87047740533023,418H202Z"/>
+<text class="value" x="216.87047740533023" y="417">11.4k</text>
 </g>
 <text class="caption" x="20" y="472">pnpm bench --save · Apple M3 Max · 16 cores · Node v24.14.1 · 1 s per row · 2026-12-20</text>
 </svg>

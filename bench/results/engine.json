@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-20T15:45:14.008Z",
+  "generatedAt": "2026-12-20T23:49:01.092Z",
   "machine": {
     "cpu": "Apple M3 Max",
     "cores": 16,
@@ -11,52 +11,52 @@
     {
       "subject": "apply",
       "name": "applyOp — set one field on a 5-field entry",
-      "opsPerSec": 2299111
+      "opsPerSec": 2306704
     },
     {
       "subject": "apply",
       "name": "applyOp — inc a counter",
-      "opsPerSec": 1781134
+      "opsPerSec": 1781008
     },
     {
       "subject": "apply",
       "name": "applyOp — add to a 20-element set",
-      "opsPerSec": 442011
+      "opsPerSec": 430420
     },
     {
       "subject": "apply",
       "name": "applyOp — remove from a 20-element set",
-      "opsPerSec": 442827
+      "opsPerSec": 441059
     },
     {
       "subject": "apply",
       "name": "applyOp — write the whole record",
-      "opsPerSec": 353190
+      "opsPerSec": 349306
     },
     {
       "subject": "apply",
       "name": "applyOp — merge a peer entry",
-      "opsPerSec": 518247
+      "opsPerSec": 502351
     },
     {
       "subject": "apply",
       "name": "packOps — 500 writes",
-      "opsPerSec": 77053
+      "opsPerSec": 77929
     },
     {
       "subject": "apply",
       "name": "unpackOps — 500 writes",
-      "opsPerSec": 62121
+      "opsPerSec": 61640
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 writes, new records",
-      "opsPerSec": 15675
+      "opsPerSec": 14194
     },
     {
       "subject": "apply",
       "name": "applyRemote — 500 writes, new records",
-      "opsPerSec": 15968
+      "opsPerSec": 15790
     },
     {
       "subject": "apply",
@@ -66,322 +66,322 @@
     {
       "subject": "apply",
       "name": "verifyOp — 100 signed writes",
-      "opsPerSec": 45720
+      "opsPerSec": 45955
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 sets on cached records",
-      "opsPerSec": 31565
+      "opsPerSec": 25910
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 incs on cached records",
-      "opsPerSec": 30043
+      "opsPerSec": 28025
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 adds on cached records",
-      "opsPerSec": 11502
+      "opsPerSec": 11011
     },
     {
       "subject": "apply",
       "name": "applyRemote — 500 random inserts into a 5K text",
-      "opsPerSec": 82545
+      "opsPerSec": 78008
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 writes, new records (chain: false)",
-      "opsPerSec": 17197
+      "opsPerSec": 16663
     },
     {
       "subject": "apply",
       "name": "applyRemote — 500 writes, new records (chain: false)",
-      "opsPerSec": 16496
+      "opsPerSec": 16119
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 signed writes, new records (chain: false)",
-      "opsPerSec": 24702
+      "opsPerSec": 24662
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 sets on cached records (chain: false)",
-      "opsPerSec": 33673
+      "opsPerSec": 31493
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 incs on cached records (chain: false)",
-      "opsPerSec": 34012
+      "opsPerSec": 31030
     },
     {
       "subject": "apply",
       "name": "applyRemote — 100 adds on cached records (chain: false)",
-      "opsPerSec": 12188
+      "opsPerSec": 12353
     },
     {
       "subject": "apply",
       "name": "applyRemote — 500 random inserts into a 5K text (chain: false)",
-      "opsPerSec": 86912
+      "opsPerSec": 81303
     },
     {
       "subject": "attachments",
       "name": "put — 16 MiB plain: the blob stored by its digest, the register written",
-      "opsPerSec": 167
+      "opsPerSec": 153
     },
     {
       "subject": "attachments",
       "name": "get — 16 MiB plain: the bytes read back, checked against the register",
-      "opsPerSec": 1059
+      "opsPerSec": 1056
     },
     {
       "subject": "attachments",
       "name": "put — 16 MiB at rest: the blob stored by its digest, the register written",
-      "opsPerSec": 98
+      "opsPerSec": 97
     },
     {
       "subject": "attachments",
       "name": "get — 16 MiB at rest: the bytes read back, checked against the register",
-      "opsPerSec": 209
+      "opsPerSec": 203
     },
     {
       "subject": "branch",
       "name": "branch — fork at the present (200 records)",
-      "opsPerSec": 42
+      "opsPerSec": 43
     },
     {
       "subject": "branch",
       "name": "merge — 20 ops from the branch into the parent",
-      "opsPerSec": 872
+      "opsPerSec": 852
     },
     {
       "subject": "branch",
       "name": "merge — nothing to hand over",
-      "opsPerSec": 188059
+      "opsPerSec": 185099
     },
     {
       "subject": "catalog",
       "name": "insert, then remove — a row among 100000, two sorted indexes",
-      "opsPerSec": 458902
+      "opsPerSec": 442451
     },
     {
       "subject": "catalog",
       "name": "put — a field changed, 100000 rows (the index that reads it re-keyed, the other kept)",
-      "opsPerSec": 2435288
+      "opsPerSec": 2156565
     },
     {
       "subject": "catalog",
       "name": "load — 100000 rows, two sorted indexes built once",
-      "opsPerSec": 721286
+      "opsPerSec": 704652
     },
     {
       "subject": "catalog",
       "name": "define — 100000 rows under another key (the rows bare, the indexes built once)",
-      "opsPerSec": 1303603
+      "opsPerSec": 1241359
     },
     {
       "subject": "catalog",
       "name": "scan — 20 rows by prefix, of 100000 (two seeks, the entries pulled)",
-      "opsPerSec": 14886980
+      "opsPerSec": 14951622
     },
     {
       "subject": "catalog",
       "name": "page — 100 rows after the edge of page 100, of 20000 (sought, not filtered)",
-      "opsPerSec": 2456525
+      "opsPerSec": 2480975
     },
     {
       "subject": "catalog",
       "name": "count — by a prefix and a range, of 20000 (the index's, no record read)",
-      "opsPerSec": 496071
+      "opsPerSec": 491383
     },
     {
       "subject": "chain",
       "name": "addBlock — small payload",
-      "opsPerSec": 3593
+      "opsPerSec": 3708
     },
     {
       "subject": "chain",
       "name": "addBlock — 4 KB payload",
-      "opsPerSec": 3565
+      "opsPerSec": 3265
     },
     {
       "subject": "chain",
       "name": "readBlock — single block",
-      "opsPerSec": 18731
+      "opsPerSec": 18700
     },
     {
       "subject": "chain",
       "name": "validate — last 1 block",
-      "opsPerSec": 15023
+      "opsPerSec": 15275
     },
     {
       "subject": "chain",
       "name": "validate — last 10 blocks",
-      "opsPerSec": 1542
+      "opsPerSec": 1514
     },
     {
       "subject": "chain",
       "name": "validate — last 100 blocks",
-      "opsPerSec": 148
+      "opsPerSec": 153
     },
     {
       "subject": "chain",
       "name": "validate — full 200-block chain",
-      "opsPerSec": 75
+      "opsPerSec": 76
     },
     {
       "subject": "connector",
       "name": "pull — 5000 documents of the backend landed (one transaction a page), their digests kept",
-      "opsPerSec": 30351
+      "opsPerSec": 29285
     },
     {
       "subject": "connector",
       "name": "push — 1000 local inserts pushed in batches of 100 (a call a batch), the backend's state learned",
-      "opsPerSec": 7623
+      "opsPerSec": 7549
     },
     {
       "subject": "connector",
       "name": "restart — 1000 edits made offline pushed as probes (the digests kept, the texts not), then landed",
-      "opsPerSec": 5959
+      "opsPerSec": 5274
     },
     {
       "subject": "crdt",
       "name": "diff — 20 flat keys, all changed",
-      "opsPerSec": 442906
+      "opsPerSec": 446919
     },
     {
       "subject": "crdt",
       "name": "diff — 20 flat keys, one changed",
-      "opsPerSec": 607238
+      "opsPerSec": 604531
     },
     {
       "subject": "crdt",
       "name": "diff — depth 3, width 4",
-      "opsPerSec": 46972
+      "opsPerSec": 49852
     },
     {
       "subject": "crdt",
       "name": "diff — array as a grow-only set",
-      "opsPerSec": 4706105
+      "opsPerSec": 4592671
     },
     {
       "subject": "crdt",
       "name": "merge — 20 flat keys",
-      "opsPerSec": 807651
+      "opsPerSec": 795261
     },
     {
       "subject": "crdt",
       "name": "merge — depth 3, width 4",
-      "opsPerSec": 3760867
+      "opsPerSec": 3594504
     },
     {
       "subject": "crdt",
       "name": "merge — numeric counter increment",
-      "opsPerSec": 9319239
+      "opsPerSec": 8993440
     },
     {
       "subject": "crdt",
       "name": "apply — 100 inc records",
-      "opsPerSec": 174521
+      "opsPerSec": 173871
     },
     {
       "subject": "crdt",
       "name": "apply — 100 delta records",
-      "opsPerSec": 11718
+      "opsPerSec": 11380
     },
     {
       "subject": "editor",
       "name": "open, lines a second — 200 lines",
-      "opsPerSec": 32078
+      "opsPerSec": 30873
     },
     {
       "subject": "editor",
       "name": "keystroke — 200 lines",
-      "opsPerSec": 5579
+      "opsPerSec": 5489
     },
     {
       "subject": "editor",
       "name": "keystroke, Quill alone — 200 lines",
-      "opsPerSec": 8386
+      "opsPerSec": 8057
     },
     {
       "subject": "editor",
       "name": "Enter — 200 lines",
-      "opsPerSec": 1132
+      "opsPerSec": 1120
     },
     {
       "subject": "editor",
       "name": "Enter, Quill alone — 200 lines",
-      "opsPerSec": 2599
+      "opsPerSec": 2515
     },
     {
       "subject": "editor",
       "name": "a peer's keystroke — 200 lines",
-      "opsPerSec": 2401
+      "opsPerSec": 2235
     },
     {
       "subject": "editor",
       "name": "a peer's keystroke over a fit — 200 lines",
-      "opsPerSec": 506
+      "opsPerSec": 504
     },
     {
       "subject": "editor",
       "name": "open, lines a second — 2,000 lines",
-      "opsPerSec": 17502
+      "opsPerSec": 16968
     },
     {
       "subject": "editor",
       "name": "keystroke — 2,000 lines",
-      "opsPerSec": 567
+      "opsPerSec": 580
     },
     {
       "subject": "editor",
       "name": "keystroke, Quill alone — 2,000 lines",
-      "opsPerSec": 627
+      "opsPerSec": 616
     },
     {
       "subject": "editor",
       "name": "Enter — 2,000 lines",
-      "opsPerSec": 152
+      "opsPerSec": 149
     },
     {
       "subject": "editor",
       "name": "Enter, Quill alone — 2,000 lines",
-      "opsPerSec": 554
+      "opsPerSec": 537
     },
     {
       "subject": "editor",
       "name": "a peer's keystroke — 2,000 lines",
-      "opsPerSec": 526
+      "opsPerSec": 495
     },
     {
       "subject": "editor",
       "name": "a peer's keystroke over a fit — 2,000 lines",
-      "opsPerSec": 82
+      "opsPerSec": 77
     },
     {
       "subject": "editor",
       "name": "open, lines a second — 10,000 lines",
-      "opsPerSec": 5662
+      "opsPerSec": 5408
     },
     {
       "subject": "editor",
       "name": "keystroke — 10,000 lines",
-      "opsPerSec": 47
+      "opsPerSec": 46
     },
     {
       "subject": "editor",
       "name": "keystroke, Quill alone — 10,000 lines",
-      "opsPerSec": 49
+      "opsPerSec": 47
     },
     {
       "subject": "editor",
       "name": "Enter — 10,000 lines",
-      "opsPerSec": 20
+      "opsPerSec": 17
     },
     {
       "subject": "editor",
       "name": "Enter, Quill alone — 10,000 lines",
-      "opsPerSec": 45
+      "opsPerSec": 42
     },
     {
       "subject": "editor",
@@ -396,57 +396,57 @@
     {
       "subject": "emitter",
       "name": "emit awaited — 0 listeners",
-      "opsPerSec": 20446646
+      "opsPerSec": 21005045
     },
     {
       "subject": "emitter",
       "name": "emit awaited — 1 sync listener",
-      "opsPerSec": 5340512
+      "opsPerSec": 5244283
     },
     {
       "subject": "emitter",
       "name": "emit awaited — 1 listener, (data, delta)",
-      "opsPerSec": 5554437
+      "opsPerSec": 5594152
     },
     {
       "subject": "emitter",
       "name": "dispatch — 1 sync listener, contained, no promise",
-      "opsPerSec": 89806338
+      "opsPerSec": 91673114
     },
     {
       "subject": "emitter",
       "name": "emit awaited — 1 async listener",
-      "opsPerSec": 4867611
+      "opsPerSec": 4892461
     },
     {
       "subject": "emitter",
       "name": "emit awaited — 2 sync listeners",
-      "opsPerSec": 4683180
+      "opsPerSec": 4605586
     },
     {
       "subject": "emitter",
       "name": "emit fire-and-forget — 1 sync listener",
-      "opsPerSec": 6507592
+      "opsPerSec": 6617385
     },
     {
       "subject": "engines",
       "name": "insert — files (node:fs)",
-      "opsPerSec": 12652
+      "opsPerSec": 12026
     },
     {
       "subject": "engines",
       "name": "update — one field — files (node:fs)",
-      "opsPerSec": 17121
+      "opsPerSec": 17016
     },
     {
       "subject": "engines",
       "name": "get — cached — files (node:fs)",
-      "opsPerSec": 66993
+      "opsPerSec": 68772
     },
     {
       "subject": "engines",
       "name": "transact — 1000 inserts — files (node:fs)",
-      "opsPerSec": 17300
+      "opsPerSec": 17247
     },
     {
       "subject": "engines",
@@ -456,72 +456,72 @@
     {
       "subject": "engines",
       "name": "insert — memory",
-      "opsPerSec": 86197
+      "opsPerSec": 85802
     },
     {
       "subject": "engines",
       "name": "update — one field — memory",
-      "opsPerSec": 23545
+      "opsPerSec": 22597
     },
     {
       "subject": "engines",
       "name": "get — cached — memory",
-      "opsPerSec": 68799
+      "opsPerSec": 68305
     },
     {
       "subject": "engines",
       "name": "transact — 1000 inserts — memory",
-      "opsPerSec": 80275
+      "opsPerSec": 79873
     },
     {
       "subject": "engines",
       "name": "open — 10,000 records — memory",
-      "opsPerSec": 259
+      "opsPerSec": 289
     },
     {
       "subject": "engines",
       "name": "insert — sqlite (a file)",
-      "opsPerSec": 19544
+      "opsPerSec": 19573
     },
     {
       "subject": "engines",
       "name": "update — one field — sqlite (a file)",
-      "opsPerSec": 16819
+      "opsPerSec": 16623
     },
     {
       "subject": "engines",
       "name": "get — cached — sqlite (a file)",
-      "opsPerSec": 68055
+      "opsPerSec": 71917
     },
     {
       "subject": "engines",
       "name": "transact — 1000 inserts — sqlite (a file)",
-      "opsPerSec": 23946
+      "opsPerSec": 23471
     },
     {
       "subject": "engines",
       "name": "open — 10,000 records — sqlite (a file)",
-      "opsPerSec": 39
+      "opsPerSec": 40
     },
     {
       "subject": "engines",
       "name": "insert — idb (fake-indexeddb)",
-      "opsPerSec": 8880
+      "opsPerSec": 8547
     },
     {
       "subject": "engines",
       "name": "update — one field — idb (fake-indexeddb)",
-      "opsPerSec": 13114
+      "opsPerSec": 14072
     },
     {
       "subject": "engines",
       "name": "get — cached — idb (fake-indexeddb)",
-      "opsPerSec": 71199
+      "opsPerSec": 69440
     },
     {
       "subject": "engines",
       "name": "transact — 1000 inserts — idb (fake-indexeddb)",
-      "opsPerSec": 10465
+      "opsPerSec": 10021
     },
     {
       "subject": "engines",
@@ -541,102 +541,102 @@
     {
       "subject": "hash",
       "name": "calculateHash — empty genesis block",
-      "opsPerSec": 1648007
+      "opsPerSec": 1674778
     },
     {
       "subject": "hash",
       "name": "calculateHash — small record (5 x 16 B)",
-      "opsPerSec": 1465661
+      "opsPerSec": 1452073
     },
     {
       "subject": "hash",
       "name": "calculateHash — medium record (50 x 64 B)",
-      "opsPerSec": 187922
+      "opsPerSec": 190643
     },
     {
       "subject": "hash",
       "name": "calculateHash — large record (200 x 256 B)",
-      "opsPerSec": 19666
+      "opsPerSec": 19858
     },
     {
       "subject": "hash",
       "name": "calculateHash — deeply nested record",
-      "opsPerSec": 887919
+      "opsPerSec": 871460
     },
     {
       "subject": "hash",
       "name": "sha256Now — an op’s header, in JavaScript",
-      "opsPerSec": 752893
+      "opsPerSec": 758186
     },
     {
       "subject": "hash",
       "name": "crc32 — a log line of 64 ops, the table half",
-      "opsPerSec": 19022
+      "opsPerSec": 19286
     },
     {
       "subject": "hash",
       "name": "crc32 — a log line of 64 ops, zlib’s",
-      "opsPerSec": 535327
+      "opsPerSec": 540520
     },
     {
       "subject": "history",
       "name": "history(id, { limit: 50 }) — a record with 2 000 ops",
-      "opsPerSec": 1102
+      "opsPerSec": 845
     },
     {
       "subject": "history",
       "name": "history(id, { limit: Infinity }) — every version materialized",
-      "opsPerSec": 547
+      "opsPerSec": 473
     },
     {
       "subject": "history",
       "name": "get(id, { at: eventId }) — 1 000 ops back",
-      "opsPerSec": 2140
+      "opsPerSec": 1626
     },
     {
       "subject": "history",
       "name": "get(id, { at: { vector } }) — the present, folded",
-      "opsPerSec": 1077
+      "opsPerSec": 855
     },
     {
       "subject": "history",
       "name": "diff(id, at) — against 1 000 ops back",
-      "opsPerSec": 2104
+      "opsPerSec": 1614
     },
     {
       "subject": "log",
       "name": "append — one op",
-      "opsPerSec": 56292
+      "opsPerSec": 52803
     },
     {
       "subject": "log",
       "name": "append — batch of 100",
-      "opsPerSec": 1034453
+      "opsPerSec": 1012945
     },
     {
       "subject": "log",
       "name": "since — last 500 entries",
-      "opsPerSec": 826466
+      "opsPerSec": 837274
     },
     {
       "subject": "log",
       "name": "since — everything (no cursor)",
-      "opsPerSec": 455
+      "opsPerSec": 425
     },
     {
       "subject": "log",
       "name": "readSegment — 64 lines of 16 ops, checksums before the parse",
-      "opsPerSec": 2080
+      "opsPerSec": 2079
     },
     {
       "subject": "log",
       "name": "since — 20 from the middle, scoped",
-      "opsPerSec": 4619660
+      "opsPerSec": 4644204
     },
     {
       "subject": "log",
       "name": "append with a roll every 8 batches",
-      "opsPerSec": 19929
+      "opsPerSec": 19984
     },
     {
       "subject": "log",
@@ -646,337 +646,337 @@
     {
       "subject": "sealed",
       "name": "Catalog.sealed() after a plain write — 100000 rows, one sealed: the listing kept, not rebuilt",
-      "opsPerSec": 502271
+      "opsPerSec": 491365
     },
     {
       "subject": "sealed",
       "name": "count({ tag }) right after a write — 100000 records, no sealed: the index's estimate",
-      "opsPerSec": 20283
+      "opsPerSec": 20251
     },
     {
       "subject": "sealed",
       "name": "order('n').limit(10) — 100000 records, no sealed record",
-      "opsPerSec": 186940
+      "opsPerSec": 185537
     },
     {
       "subject": "sealed",
       "name": "order('n').limit(10) — 100000 records, ONE sealed record: the page stays the index's",
-      "opsPerSec": 181475
+      "opsPerSec": 176611
     },
     {
       "subject": "sealed",
       "name": "count({ tag }) right after a write — 100000 records, one sealed record",
-      "opsPerSec": 20377
+      "opsPerSec": 19841
     },
     {
       "subject": "search",
       "name": "index.put — a 43-word record",
-      "opsPerSec": 23837
+      "opsPerSec": 24720
     },
     {
       "subject": "search",
       "name": "index.query — one word over 2000",
-      "opsPerSec": 2385
+      "opsPerSec": 2294
     },
     {
       "subject": "search",
       "name": "index.query — two words over 2000",
-      "opsPerSec": 1938
+      "opsPerSec": 1964
     },
     {
       "subject": "search",
       "name": "index.query — a typo over 2000",
-      "opsPerSec": 10330
+      "opsPerSec": 10191
     },
     {
       "subject": "search",
       "name": "insert — 2 search fields (43 words)",
-      "opsPerSec": 7577
+      "opsPerSec": 7215
     },
     {
       "subject": "search",
       "name": "select — $text one word over 2000, limit 20",
-      "opsPerSec": 67631
+      "opsPerSec": 69129
     },
     {
       "subject": "search",
       "name": "select — $text + eq narrowing over 2000",
-      "opsPerSec": 16479
+      "opsPerSec": 16390
     },
     {
       "subject": "search",
       "name": "count — $text over 2000",
-      "opsPerSec": 1604
+      "opsPerSec": 1539
     },
     {
       "subject": "search",
       "name": "open — catalog reloaded with text (2000 records)",
-      "opsPerSec": 100
+      "opsPerSec": 89
     },
     {
       "subject": "sequence",
       "name": "applyOp — append one char to a 1 000-char text (one run)",
-      "opsPerSec": 865774
+      "opsPerSec": 831182
     },
     {
       "subject": "sequence",
       "name": "applyOp — insert one char at a random index of a 1 000-char text (one run)",
-      "opsPerSec": 121810
+      "opsPerSec": 127337
     },
     {
       "subject": "sequence",
       "name": "applyOp — replace one char at a random index of a 1 000-char text (a cut, an insert)",
-      "opsPerSec": 200456
+      "opsPerSec": 193214
     },
     {
       "subject": "sequence",
       "name": "applyOp — prepend one char to a 1 000-run text",
-      "opsPerSec": 234808
+      "opsPerSec": 217932
     },
     {
       "subject": "sequence",
       "name": "applyOp — append one char to an older block (a fork: the rope re-hinted)",
-      "opsPerSec": 777672
+      "opsPerSec": 779248
     },
     {
       "subject": "sequence",
       "name": "applyOp — merge two pictures of a 1 000-char text",
-      "opsPerSec": 504
+      "opsPerSec": 571
     },
     {
       "subject": "sequence",
       "name": "hydrate + render — a 1 000-char text from its JSON",
-      "opsPerSec": 752277
+      "opsPerSec": 790073
     },
     {
       "subject": "sequence",
       "name": "hydrate + render — a 100 KB text (one run) from its JSON",
-      "opsPerSec": 31141
+      "opsPerSec": 33101
     },
     {
       "subject": "sequence",
       "name": "applyOp — insert one char at a random index of a 100 KB text (one run)",
-      "opsPerSec": 118227
+      "opsPerSec": 108340
     },
     {
       "subject": "sequence",
       "name": "applyOp — insert one char at a random index of a 100 KB text (10 000 runs)",
-      "opsPerSec": 115226
+      "opsPerSec": 105907
     },
     {
       "subject": "sequence",
       "name": "applyOp — prepend one char to a 10 000-run text",
-      "opsPerSec": 231521
+      "opsPerSec": 230928
     },
     {
       "subject": "sequence",
       "name": "applyOp — replace one char at a random index of a 100 KB text (10 000 runs)",
-      "opsPerSec": 146493
+      "opsPerSec": 139456
     },
     {
       "subject": "sequence",
       "name": "hydrate + render — a 100 KB text (10 000 runs) from its JSON",
-      "opsPerSec": 82
+      "opsPerSec": 79
     },
     {
       "subject": "sequence",
       "name": "spans — 1 000 chars, 50 overlapping marks",
-      "opsPerSec": 9425
+      "opsPerSec": 9207
     },
     {
       "subject": "sequence",
       "name": "applyOp — insert one char mid-text into 20 000 chars under 5 000 marks",
-      "opsPerSec": 66040
+      "opsPerSec": 62892
     },
     {
       "subject": "sequence",
       "name": "applyOp — a mark over 20 000 chars under 5 000 marks",
-      "opsPerSec": 9422
+      "opsPerSec": 8715
     },
     {
       "subject": "sequence",
       "name": "applyOp — setAt in a 50 000-element list",
-      "opsPerSec": 226851
+      "opsPerSec": 189842
     },
     {
       "subject": "sequence",
       "name": "applyOp — move in a 50 000-element list",
-      "opsPerSec": 36235
+      "opsPerSec": 44496
     },
     {
       "subject": "sequence",
       "name": "applyOp — push onto a 50 000-element list",
-      "opsPerSec": 113212
+      "opsPerSec": 83813
     },
     {
       "subject": "sequence",
       "name": "applyOp — insert at a random index of a 50 000-element list",
-      "opsPerSec": 58172
+      "opsPerSec": 43100
     },
     {
       "subject": "sequence",
       "name": "applyOp — type into a run 200 000 long, a char inside it read per keystroke",
-      "opsPerSec": 692223
+      "opsPerSec": 640562
     },
     {
       "subject": "sequence",
       "name": "applyOp — the first op on a record read from its JSON (20 000 edits)",
-      "opsPerSec": 21
+      "opsPerSec": 22
     },
     {
       "subject": "sequence",
       "name": "diff — one keystroke in a 1 KB text",
-      "opsPerSec": 402650
+      "opsPerSec": 383370
     },
     {
       "subject": "sequence",
       "name": "applyOp — the B4 editing trace, every version kept (259 778 edits)",
-      "opsPerSec": 356608
+      "opsPerSec": 362754
     },
     {
       "subject": "sequence",
       "name": "applyOp — the B4 trace's ops applied by a replica that starts empty",
-      "opsPerSec": 401563
+      "opsPerSec": 384178
     },
     {
       "subject": "sequence",
       "name": "storage.push — one char (memory fsi, defer: 0)",
-      "opsPerSec": 13432
+      "opsPerSec": 13365
     },
     {
       "subject": "sequence",
       "name": "storage.updateText — one keystroke in a 1 KB text (memory fsi, defer: 0)",
-      "opsPerSec": 6325
+      "opsPerSec": 6428
     },
     {
       "subject": "sequence",
       "name": "storage.move — in a 100-element list (memory fsi, defer: 0)",
-      "opsPerSec": 4961
+      "opsPerSec": 4062
     },
     {
       "subject": "sequence",
       "name": "storage.push — one char into a 10 KB text (memory fsi, defer: 0)",
-      "opsPerSec": 11569
+      "opsPerSec": 11187
     },
     {
       "subject": "sequence",
       "name": "storage.push — one char into a 10 KB text (memory fsi, defer: 16, the default)",
-      "opsPerSec": 25635
+      "opsPerSec": 25750
     },
     {
       "subject": "sequence",
       "name": "storage.push — one char into a 10 KB text, pipelined by 1 000 (memory fsi)",
-      "opsPerSec": 62782
+      "opsPerSec": 60853
     },
     {
       "subject": "shared-log",
       "name": "relay — one insert on a hub, offered and appended to the topic (the second hub applies it later)",
-      "opsPerSec": 22022
+      "opsPerSec": 21422
     },
     {
       "subject": "shared-log",
       "name": "lag — a write on one hub read on the other through the topic (insert, then wait for the record)",
-      "opsPerSec": 6387
+      "opsPerSec": 6346
     },
     {
       "subject": "shared-log",
       "name": "snapshot positioned at a marker on the writing hub — 5000 records, the first page (500) under a burst of writes",
-      "opsPerSec": 121
+      "opsPerSec": 120
     },
     {
       "subject": "storage",
       "name": "insert — small record",
-      "opsPerSec": 8976
+      "opsPerSec": 8645
     },
     {
       "subject": "storage",
       "name": "insert — small record, layered([memory(), node:fs], write: back)",
-      "opsPerSec": 5069
+      "opsPerSec": 5183
     },
     {
       "subject": "storage",
       "name": "get — cached",
-      "opsPerSec": 72141
+      "opsPerSec": 71819
     },
     {
       "subject": "storage",
       "name": "get — cold (re-verifies the block)",
-      "opsPerSec": 37
+      "opsPerSec": 38
     },
     {
       "subject": "storage",
       "name": "update — one field",
-      "opsPerSec": 10705
+      "opsPerSec": 10450
     },
     {
       "subject": "storage",
       "name": "history — 50 versions",
-      "opsPerSec": 15165
+      "opsPerSec": 15455
     },
     {
       "subject": "storage",
       "name": "tag",
-      "opsPerSec": 275
+      "opsPerSec": 312
     },
     {
       "subject": "storage",
       "name": "get — at a tag (a copy)",
-      "opsPerSec": 15671
+      "opsPerSec": 15850
     },
     {
       "subject": "storage",
       "name": "get — at an event id (25 ops back)",
-      "opsPerSec": 17946
+      "opsPerSec": 18569
     },
     {
       "subject": "storage",
       "name": "set — whole record",
-      "opsPerSec": 12763
+      "opsPerSec": 12450
     },
     {
       "subject": "storage",
       "name": "swap — match (writes)",
-      "opsPerSec": 13389
+      "opsPerSec": 13060
     },
     {
       "subject": "storage",
       "name": "swap — mismatch (reads only)",
-      "opsPerSec": 67797
+      "opsPerSec": 72588
     },
     {
       "subject": "storage",
       "name": "has — existing id",
-      "opsPerSec": 70378
+      "opsPerSec": 68683
     },
     {
       "subject": "storage",
       "name": "document — cached Document instance",
-      "opsPerSec": 11266894
+      "opsPerSec": 12211421
     },
     {
       "subject": "storage",
       "name": "list — 2000 ids (catalog)",
-      "opsPerSec": 14835310
+      "opsPerSec": 15944122
     },
     {
       "subject": "storage",
       "name": "hasRecord — 2000 ids (catalog)",
-      "opsPerSec": 8818141
+      "opsPerSec": 9260049
     },
     {
       "subject": "storage",
       "name": "select — covered eq over 2000",
-      "opsPerSec": 30729
+      "opsPerSec": 359845
     },
     {
       "subject": "storage",
       "name": "select — eq + order + limit over 2000",
-      "opsPerSec": 88282
+      "opsPerSec": 90007
     },
     {
       "subject": "storage",
       "name": "select — uncovered filter over 2000",
-      "opsPerSec": 21577
+      "opsPerSec": 21038
     },
     {
       "subject": "storage",
@@ -991,22 +991,22 @@
     {
       "subject": "sync",
       "name": "write on A, applied on B (one hop)",
-      "opsPerSec": 1018
+      "opsPerSec": 1000
     },
     {
       "subject": "sync",
       "name": "write on A, applied on C (two hops)",
-      "opsPerSec": 1157
+      "opsPerSec": 1028
     },
     {
       "subject": "sync",
       "name": "update on A, applied on C (two hops)",
-      "opsPerSec": 1213
+      "opsPerSec": 1097
     },
     {
       "subject": "sync",
       "name": "snapshot — one page of 500 out of 2000 (host side)",
-      "opsPerSec": 12532
+      "opsPerSec": 11793
     },
     {
       "subject": "sync",
@@ -1016,192 +1016,192 @@
     {
       "subject": "sync",
       "name": "append of another scope's op while a scoped feed listens",
-      "opsPerSec": 9367
+      "opsPerSec": 8974
     },
     {
       "subject": "tabs",
       "name": "forward — a follower’s set() carried to the leader and answered (the call kept for a retry)",
-      "opsPerSec": 24083
+      "opsPerSec": 23272
     },
     {
       "subject": "tabs",
       "name": "transact — a follower’s recorded transaction of 10 sets, carried whole",
-      "opsPerSec": 45873
+      "opsPerSec": 45503
     },
     {
       "subject": "tabs",
       "name": "read — a follower’s get() of what the leader wrote (its own instance)",
-      "opsPerSec": 482505
+      "opsPerSec": 472836
     },
     {
       "subject": "tags",
       "name": "tag() + untag() — over 1 000 records (memory fsi)",
-      "opsPerSec": 3093
+      "opsPerSec": 3339
     },
     {
       "subject": "tags",
       "name": "update — under a tag; the first write of a record copies its file",
-      "opsPerSec": 27226
+      "opsPerSec": 27064
     },
     {
       "subject": "tags",
       "name": "at(tag).get — a record copied at the tag",
-      "opsPerSec": 196854
+      "opsPerSec": 194930
     },
     {
       "subject": "tags",
       "name": "get(id, { at: { tag } }) — through the read hooks",
-      "opsPerSec": 241777
+      "opsPerSec": 238562
     },
     {
       "subject": "tags",
       "name": "at(tag).list — the tag’s catalog, 1 000 ids",
-      "opsPerSec": 971748
+      "opsPerSec": 958236
     },
     {
       "subject": "tree",
       "name": "applyOp — one move on a tree of 5 000 moves",
-      "opsPerSec": 1022272
+      "opsPerSec": 897392
     },
     {
       "subject": "tree",
       "name": "the fold of 5 000 moves from the block’s JSON, anew",
-      "opsPerSec": 1251
+      "opsPerSec": 1258
     },
     {
       "subject": "tree",
       "name": "renderTree — the reading the block keeps",
-      "opsPerSec": 12396392
+      "opsPerSec": 12629016
     },
     {
       "subject": "tree",
       "name": "applyOp — one move on a random tree of 2,000 nodes",
-      "opsPerSec": 813039
+      "opsPerSec": 744096
     },
     {
       "subject": "tree",
       "name": "applyOp — one move on a random tree of 8,000 nodes",
-      "opsPerSec": 628016
+      "opsPerSec": 597539
     },
     {
       "subject": "tree",
       "name": "applyOp — one move on a random tree of 32,000 nodes",
-      "opsPerSec": 372383
+      "opsPerSec": 417297
     },
     {
       "subject": "tree",
       "name": "applyOp — a peer’s page of 100 moves in stamp order, 8 000 nodes",
-      "opsPerSec": 668588
+      "opsPerSec": 684295
     },
     {
       "subject": "tree",
       "name": "applyOp — a move, then a peer’s ten moves late, 8 000 nodes (the pair)",
-      "opsPerSec": 24940
+      "opsPerSec": 24496
     },
     {
       "subject": "tree",
       "name": "applyOp — one move after a chain of 10 000 nodes",
-      "opsPerSec": 1229340
+      "opsPerSec": 1071554
     },
     {
       "subject": "tree",
       "name": "the fold of MAX_MOVES (65536) moves from JSON, the worst shape",
-      "opsPerSec": 18
+      "opsPerSec": 17
     },
     {
       "subject": "tree",
       "name": "storage.treeMove — among 300 siblings (memory fsi)",
-      "opsPerSec": 22643
+      "opsPerSec": 22218
     },
     {
       "subject": "tree",
       "name": "storage.treeMove — a random tree of 2,000 nodes (memory fsi)",
-      "opsPerSec": 22272
+      "opsPerSec": 22273
     },
     {
       "subject": "tree",
       "name": "storage.treeMove — a random tree of 8,000 nodes (memory fsi)",
-      "opsPerSec": 27034
+      "opsPerSec": 25787
     },
     {
       "subject": "tree",
       "name": "storage.treeMove — a random tree of 32,000 nodes (memory fsi)",
-      "opsPerSec": 23240
+      "opsPerSec": 25369
     },
     {
       "subject": "tree",
       "name": "storage.transact — an outline of 2,000 nodes in one transaction (per move)",
-      "opsPerSec": 53892
+      "opsPerSec": 47614
     },
     {
       "subject": "tree",
       "name": "storage.transact — an outline of 8,000 nodes in one transaction (per move)",
-      "opsPerSec": 48112
+      "opsPerSec": 47714
     },
     {
       "subject": "undo",
       "name": "update — no undo manager",
-      "opsPerSec": 17816
+      "opsPerSec": 17566
     },
     {
       "subject": "undo",
       "name": "update — captured by the undo manager",
-      "opsPerSec": 16746
+      "opsPerSec": 16928
     },
     {
       "subject": "undo",
       "name": "undo + redo — one step of four kinds",
-      "opsPerSec": 1112
+      "opsPerSec": 1065
     },
     {
       "subject": "write",
       "name": "inc — a counter, awaited, memory()",
-      "opsPerSec": 202483
+      "opsPerSec": 188900
     },
     {
       "subject": "write",
       "name": "update — one field, awaited, memory()",
-      "opsPerSec": 173129
+      "opsPerSec": 177705
     },
     {
       "subject": "write",
       "name": "splice — a keystroke at the end of a text, awaited, memory()",
-      "opsPerSec": 132585
+      "opsPerSec": 138232
     },
     {
       "subject": "write",
       "name": "splice — a keystroke at the start of a text, awaited, memory()",
-      "opsPerSec": 81980
+      "opsPerSec": 80632
     },
     {
       "subject": "write",
       "name": "splice — a keystroke anywhere in a text (seeded), awaited, memory()",
-      "opsPerSec": 64734
+      "opsPerSec": 58464
     },
     {
       "subject": "write",
       "name": "splice — keystrokes at the end, pipelined by 1,024, memory()",
-      "opsPerSec": 361960
+      "opsPerSec": 381846
     },
     {
       "subject": "write",
       "name": "transact — 64 keystrokes at the end as one transaction, memory()",
-      "opsPerSec": 286645
+      "opsPerSec": 273770
     },
     {
       "subject": "write",
       "name": "push — one element onto a list of 10,000, awaited, memory()",
-      "opsPerSec": 77556
+      "opsPerSec": 73172
     },
     {
       "subject": "write",
       "name": "inc — a counter, awaited, node:fs",
-      "opsPerSec": 50489
+      "opsPerSec": 49949
     },
     {
       "subject": "write",
       "name": "splice — a keystroke at the end of a text, awaited, node:fs",
-      "opsPerSec": 44395
+      "opsPerSec": 43359
     }
   ]
 }
