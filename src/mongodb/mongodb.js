@@ -114,6 +114,8 @@ const leaseErrors = (path) => ({
 // fencing token, the larger of one up and the server's clock in ms: a name whose document is gone (swept once long
 // unused) is granted above every token handed out before, never from 1 again.
 const EPOCH = new Date(0);
+// How long the document of a named lock nobody asks for is kept, in seconds: a week.
+const MUTEX_KEEP = 7 * 24 * 60 * 60;
 const COUNTED = { $add: [{ $ifNull: ['$gen', 0] }, 1] };
 const TIMED = { $max: [COUNTED, { $toLong: '$$NOW' }] };
 
@@ -427,7 +429,12 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
         if (typeof collection.createIndex === 'function') await collection.createIndex(INDEXES[COLLECTIONS[i]], UNIQUE);
       }
       if (typeof locks.createIndex === 'function') await locks.createIndex(INDEXES[LOCKS], UNIQUE);
-      if (typeof mutexes.createIndex === 'function') await mutexes.createIndex(INDEXES[MUTEXES], UNIQUE);
+      if (typeof mutexes.createIndex === 'function') {
+        await mutexes.createIndex(INDEXES[MUTEXES], UNIQUE);
+        // A name nobody asked for in a week leaves the collection (the server's TTL): a lock an order, a tenant, a
+        // day once left a document each for good. Its token is the clock's when it is asked for again (TIMED).
+        await mutexes.createIndex({ expires: 1 }, { expireAfterSeconds: MUTEX_KEEP });
+      }
     })().catch((error) => {
       indexed = null;
       throw error;
@@ -1415,8 +1422,13 @@ const mongoEngine = ({ client = null, db = null, name = 'syncom', transactions =
           leases.delete(mine);
           arm();
           if (retry !== null) clearTimeout(retry);
-          // The document stays, lapsed: the generation counts on from it, so a later holder is a newer one.
-          await collection.updateOne(match, { $set: { expires: new Date(0) } });
+          // The document stays, lapsed: the generation counts on from it, so a later holder is a newer one. The
+          // database's lapses at the epoch; a named lock's a millisecond ago on the server's clock (a take in this
+          // very millisecond finds it lapsed) — what its TTL counts a week from (at the epoch, the monitor would
+          // take it within the minute).
+          const now = [{ $set: { expires: { $add: ['$$NOW', -1] } } }];
+          const lapse = collection === mutexes ? now : { $set: { expires: EPOCH } };
+          await collection.updateOne(match, lapse);
         },
       };
     };

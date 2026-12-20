@@ -53,7 +53,7 @@ src/crypto/pem.js         base64/PEM helpers over btoa/atob (Buffer where there 
                           the one base64 of a blob's bytes (the files engine, the at-rest wrapper, the host's `blob` answer) — no requires
 src/scope.js              GLOBAL_SCOPE, isInScope, isOpInScope — the one definition of "in scope" — no requires
 src/runtime.js            processInfo — the host, the process's start, the thread and the pid space (`spaceFrom`: Linux's boot and pid namespace) a lock key names; taskScope — a task's async
-                          context; src/runtime.browser.js answers nulls and none (a tab locks through Web Locks) — requires
+                          context (`holds(tag)`: one scope for many names); src/runtime.browser.js answers nulls and none (a tab locks through Web Locks) — requires
                           node:fs, node:os, node:worker_threads and node:async_hooks only
 src/random.js             randomText — base 36 of crypto.getRandomValues: the ids an instance draws (an epoch, a token, a lock's owner) — no requires
 src/blame.js              lastEditorOf, editorsOf — who wrote what, from a record's meta (registers' clocks, counters' sums, sets' slots, the plugins' `editors` hook); never the log
@@ -80,7 +80,7 @@ src/slot.js               slotView, acquireSlot, nodeNamespace — several write
 src/maintenance.js        Maintenance — `db.maintenance`: where what writes for the whole database runs (the `@maintenance` lock with
                           several writers, the writer with one), a leader's shape (`db`, `isLeader`, `live`) — no requires
 src/named-lock.js         acquireNamed, isLockName — one named lock of a database: Web Locks, the engine's `mutex`, or acquireKey over the
-                          `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read — requires lock.js, engine.js and errors.js only
+                          `locks` kv namespace, a fencing token at every grant; heldNames, the names held now, read; sweepCounts, the counts of names long unused taken out — requires lock.js, engine.js and errors.js only
 src/catalog.js            the record catalog: live sids, collections, indexed values, the sorted indexes; catalog.json through a kv store — requires engine.js, sorted.js only
 src/sorted.js             SortedIndex — a sorted (keys, sid) index over chunked sorted arrays: seek, insert, remove, build, iterate (forward, or backward by group of equal keys), ordinal; compare/rankOf, the one order of values — requires argument-errors.js only
 src/database.js           Database — the facade: open sequence, the mutation queue, the public API, the `core` it lends; `createDatabase()`

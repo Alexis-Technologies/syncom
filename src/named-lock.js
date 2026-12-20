@@ -35,6 +35,10 @@ const {
 const WEB_PREFIX = 'syncom:lock:';
 
 const LOCK_NAME = /^[A-Za-z0-9_@-][A-Za-z0-9._@-]{0,127}$/;
+// A name's count of grants, beside its lock.
+const GEN_SUFFIX = '~gen';
+// How long the count of a name nobody asks for is kept: a week.
+const GEN_KEEP = 7 * 24 * 60 * 60 * 1000;
 
 /** Whether `value` names a lock: a sid's class. */
 const isLockName = (value) => typeof value === 'string' && LOCK_NAME.test(value);
@@ -44,7 +48,7 @@ const namedKeys = (name) => ({
   lock: name,
   claimOf: (key, id) => `${key}~takeover~${id}`,
   beat: (id) => `${name}~${id}~beat`,
-  gen: `${name}~gen`,
+  gen: `${name}${GEN_SUFFIX}`,
 });
 
 const namedErrors = (path, name) => {
@@ -139,6 +143,33 @@ const heldNames = async ({ db, path, prefix, staleAfter = DEFAULT_STALE }) => {
     if (await peekKey({ store, keys: namedKeys(name), staleAfter })) names.push(name);
   }
   return names;
+};
+
+/**
+ * The counts of the names nobody asked for in `keep` ms taken out of the `locks` kv namespace: how many. A name
+ * asked for once left its count (`<name>~gen`) for good — a key, a file of the files engine, a name. A count whose
+ * name is locked now stays, and so does one counted lately. The kv has no compare-and-set, so a count laid this
+ * very moment may go with it: the next grant of its name is the clock's, above it all the same (`countGrant`). An
+ * engine that holds named locks itself keeps no counts here.
+ */
+const sweepCounts = async ({ db, keep = GEN_KEEP }) => {
+  if (typeof db.mutex === 'function') return 0;
+  const store = kvNamespace(db.kv, LOCKS_NAMESPACE);
+  const keys = await store.list();
+  const locked = new Set();
+  for (let i = 0; i < keys.length; i++) if (keys[i].indexOf('~') === -1) locked.add(keys[i]);
+  const before = Date.now() - keep;
+  let removed = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (!key.endsWith(GEN_SUFFIX) || locked.has(key.slice(0, -GEN_SUFFIX.length))) continue;
+    const counted = parseLock(await store.get(key));
+    // A count that says no time is no count of this build's: as old as any.
+    if (typeof counted?.at === 'number' && counted.at > before) continue;
+    await store.remove(key);
+    removed++;
+  }
+  return removed;
 };
 
 const letGo = async (lease) => {
@@ -239,4 +270,4 @@ const acquireNamed = async ({
   }
 };
 
-module.exports = { isLockName, namedErrors, heldNames, acquireNamed };
+module.exports = { isLockName, namedErrors, heldNames, sweepCounts, acquireNamed };

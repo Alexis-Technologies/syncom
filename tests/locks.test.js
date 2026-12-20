@@ -23,7 +23,7 @@ const { mongoEngine } = require('../src/mongodb/mongodb.js');
 const { serveEngine, remoteEngine, copyEngine } = require('../src/engines/engines.js');
 const { blobsEngine, memoryBlobs } = require('../src/blobs/blobs.js');
 const { openShared } = require('../src/shared/shared.js');
-const { acquireNamed } = require('../src/named-lock.js');
+const { acquireNamed, sweepCounts } = require('../src/named-lock.js');
 const { acquireSlot } = require('../src/slot.js');
 const { processInfo } = require('../src/runtime.js');
 const { createFakeMongo } = require('./utils/fake-mongo.js');
@@ -335,6 +335,80 @@ describe('Named locks', () => {
       }
       // Each is the clock's reading at its count: a count that was laid back cannot bring one of them again.
       assert.deepStrictEqual(tokens, counts);
+    });
+
+    it('should take the counts of names nobody asked for in a week out of the medium, and keep a held name’s and a late one’s', async (t) => {
+      const raw = await memoryEngine().open('names');
+      t.after(() => raw.close());
+      const week = 7 * 24 * 60 * 60 * 1000;
+      const grant = async (name) => {
+        const held = await acquireNamed({ db: raw, path: 'names', name, mode: 'fail' });
+        await held.release();
+        return held.token;
+      };
+      const old = await grant('order-1');
+      await grant('order-2');
+      await grant('order-3');
+      const backdate = async (name, ms) => {
+        const counted = JSON.parse(await raw.kv.get('locks', `${name}~gen`));
+        await raw.kv.put('locks', `${name}~gen`, JSON.stringify({ ...counted, at: counted.at - ms }));
+      };
+      await backdate('order-1', week + 1000);
+      await backdate('order-2', week + 1000);
+      // order-2 is held now, however old its count; order-3 was counted lately; a count of no time is as old as any.
+      const holding = await acquireNamed({ db: raw, path: 'names', name: 'order-2', mode: 'fail' });
+      await backdate('order-2', week + 1000);
+      await raw.kv.put('locks', 'order-4~gen', JSON.stringify({ gen: 9 }));
+      assert.strictEqual(await sweepCounts({ db: raw }), 2);
+      const left = (await raw.kv.list('locks')).filter((key) => key.endsWith('~gen')).sort();
+      assert.deepStrictEqual(left, ['order-2~gen', 'order-3~gen']);
+      await holding.release();
+      // A name whose count went is granted above what it handed out before: the clock is in the token.
+      assert.ok((await grant('order-1')) > old);
+      // An engine that holds named locks itself keeps no counts in the kv.
+      const mongo = await mongoEngine({ client: createFakeMongo() }).open('names');
+      t.after(() => mongo.close());
+      assert.strictEqual(await sweepCounts({ db: mongo }), 0);
+    });
+
+    it('should sweep at an instance’s first release and every 256th, and keep nothing of a name it let go of', async (t) => {
+      const engine = memoryEngine();
+      const raw = await engine.open('many');
+      t.after(() => raw.close());
+      const week = 7 * 24 * 60 * 60 * 1000;
+      // What a process before this one left: a count nobody asked for in a week.
+      await raw.kv.put('locks', 'left~gen', JSON.stringify({ gen: 1, at: Date.now() - week - 1000 }));
+      const warned = [];
+      const logger = { debug() {}, info() {}, warn: (record) => warned.push(record), error() {} };
+      const db = await createDatabase({ engine, path: 'many', plugins: [locks], logger, defer: 0 });
+      t.after(() => db.close());
+      await db.locks.request('order-0', () => {});
+      await waitUntil(async () => (await raw.kv.get('locks', 'left~gen')) === null);
+      // 300 names a lock each, their counts a week old by the time the next sweep is due (the 257th release).
+      const counts = async () => (await raw.kv.list('locks')).filter((key) => key.endsWith('~gen')).length;
+      for (let i = 1; i <= 255; i++) await db.locks.request(`order-${i}`, () => {});
+      assert.strictEqual(await counts(), 256, 'a count a name until the sweep is due');
+      const keys = await raw.kv.list('locks');
+      for (const key of keys) {
+        const counted = JSON.parse(await raw.kv.get('locks', key));
+        await raw.kv.put('locks', key, JSON.stringify({ ...counted, at: counted.at - week - 1000 }));
+      }
+      await db.locks.request('order-256', () => {});
+      await waitUntil(async () => (await counts()) === 1);
+      assert.deepStrictEqual(db.locks.query(), { held: [], pending: [] });
+      // A medium that fails the sweep fails no release: said, and the lock let go of.
+      const flaky = {
+        ...engine,
+        open: async (...args) => {
+          const handle = await engine.open(...args);
+          const list = (ns) => (ns === 'locks' ? Promise.reject(new Error('the medium is down')) : handle.kv.list(ns));
+          return { ...handle, kv: { ...handle.kv, list } };
+        },
+      };
+      const other = await createDatabase({ engine: flaky, path: 'other', plugins: [locks], logger, defer: 0 });
+      t.after(() => other.close());
+      assert.strictEqual(await other.locks.request('job', () => 'ran'), 'ran');
+      await waitUntil(() => warned.some((record) => record.event === 'locks.sweep.failed'));
     });
 
     it('should refuse a named lock over a kv without an exclusive create, naming it', async () => {

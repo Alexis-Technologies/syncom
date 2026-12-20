@@ -53,14 +53,24 @@ const runInFrame = async (fn, frame) => {
 // made meanwhile by anyone else. The context follows every timer and promise
 // the function makes, so it carries a frame that is active only while the
 // function runs: a write scheduled inside and made after it is not inside.
+// A frame may carry a `tag` — `run(fn, tag)` — and `holds(tag)` says whether
+// a function run under that tag is still running around the caller, however
+// many frames up: ONE scope then tells the functions of many names apart (the
+// named locks': a scope a name was a context a name, kept for good).
 const taskScope = () => {
   const store = new AsyncLocalStorage();
   return {
-    run: (fn) => {
-      const frame = { active: true };
+    run: (fn, tag) => {
+      const frame = { active: true, tag, outer: store.getStore() };
       return store.run(frame, () => runInFrame(fn, frame));
     },
     inside: () => store.getStore()?.active === true,
+    holds: (tag) => {
+      for (let frame = store.getStore(); frame !== undefined; frame = frame.outer) {
+        if (frame.active && frame.tag === tag) return true;
+      }
+      return false;
+    },
   };
 };
 

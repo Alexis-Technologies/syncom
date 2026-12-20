@@ -660,16 +660,42 @@ class FakeCollection {
     return result;
   }
 
+  // The TTL monitor's pass: a document whose indexed date is `expireAfterSeconds` behind the server's clock goes.
+  expire() {
+    const now = this.#clock().getTime();
+    let taken = 0;
+    for (const index of this.#indexes.values()) {
+      if (index.ttl === null) continue;
+      for (const doc of [...this.docs.values()]) {
+        const at = valueAt(doc, index.fields[0]);
+        if (!(at instanceof Date) || at.getTime() + index.ttl * 1000 > now) continue;
+        this.#change(doc._id, undefined, undefined);
+        taken++;
+      }
+    }
+    return taken;
+  }
+
   async createIndex(keys, options = {}) {
     for (const option of Object.keys(options)) {
-      if (option !== 'unique') throw new Error(`fake-mongo: index option ${option} is not supported`);
+      if (option !== 'unique' && option !== 'expireAfterSeconds') {
+        throw new Error(`fake-mongo: index option ${option} is not supported`);
+      }
     }
     const fields = Object.keys(keys);
     const name = fields.map((field) => `${field}_${keys[field]}`).join('_');
     const unique = options.unique === true;
+    const ttl = options.expireAfterSeconds ?? null;
+    if (ttl !== null && fields.length !== 1) {
+      throw serverError(
+        'TTL indexes are single-field indexes, compound indexes do not support TTL',
+        67,
+        'CannotCreateIndex',
+      );
+    }
     const held = this.#indexes.get(name);
     if (held !== undefined) {
-      if (held.unique !== unique) {
+      if (held.unique !== unique || held.ttl !== ttl) {
         throw serverError(
           `An existing index has the same name as the requested index: ${name}`,
           86,
@@ -678,7 +704,7 @@ class FakeCollection {
       }
       return name;
     }
-    const index = { fields, unique, held: new Map() };
+    const index = { fields, unique, ttl, held: new Map() };
     if (unique) {
       for (const [key, doc] of this.docs) {
         const tuple = tupleOf(doc, fields);
@@ -785,6 +811,12 @@ class FakeDb {
     }
     return collection;
   }
+  // The TTL monitor's pass over the database's collections.
+  expire() {
+    let taken = 0;
+    for (const collection of this.#collections.values()) taken += collection.expire();
+    return taken;
+  }
   // The server's major version: what an option of 6.0 asks.
   #major() {
     return Number.parseInt(this.#server.version, 10);
@@ -881,6 +913,12 @@ class FakeMongoClient {
   /** Moves the server's clock (`$$NOW`) forward by `ms`, the client's untouched. */
   advance(ms) {
     this.#skew += ms;
+  }
+  /** One pass of the server's TTL monitor over every collection: how many documents it took. */
+  expire() {
+    let taken = 0;
+    for (const db of this.#dbs.values()) taken += db.expire();
+    return taken;
   }
   startSession() {
     return new FakeSession((task) => {

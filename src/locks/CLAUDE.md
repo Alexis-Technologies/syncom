@@ -31,6 +31,13 @@ src/locks/locks.js        @alexify/syncom/locks — the `locks` plugin: setup ha
   the database's, before its engine closes — rejects what waits and aborts what is held with `ALX_ERR_CLOSED`, each
   let go of at once. A release the medium failed is `locks.release.failed` (warn): the lock goes stale on its own.
 - **A request from inside its own `fn` is refused** where there is an async context (`taskScope`, src/runtime.js):
-  it would wait for itself. The browser half has none, and waits for good, as Web Locks would.
+  it would wait for itself. The browser half has none, and waits for good, as Web Locks would. ONE scope serves
+  every name (`#scope`: `run(fn, name)`, `holds(name)` up the frames) — a scope a name was a context a name, kept
+  for good (434 B each).
+- **A name leaves nothing behind.** Nothing of it stays in the instance once it is let go of, and the medium keeps
+  its count alone, for a week: `sweepCounts` (src/named-lock.js) takes the counts older than that out of the `locks`
+  namespace, at the first release here and every 256th (`SWEEP_EVERY`), one sweep at a time, `close()` waiting for
+  it; a failure is `locks.sweep.failed` (warn), never a release's. MongoDB's documents go by a TTL index. A count
+  taken out too early costs nothing — the next token is the clock's — which is why a sweep needs no lock.
 - **A lock store over another handle** (`[OVER](db)`, `Symbol.for('syncom.locks.over')`) is what `/shared` opens for
   `shared.locks`: a handle of the engine of its own, so a lock outlives a promotion of its instance. Its owner closes it.

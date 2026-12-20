@@ -8,14 +8,18 @@
 // beat). Every grant hands a fencing token above every one before. In one instance, the requests of a name queue
 // (FIFO), as Web Locks' do; a request from inside `fn` of the same name would wait for itself, and is an
 // ArgumentError where there is an async context (Node). A lock lost while held aborts `lock.signal`, and `request()`
-// rejects with the loss whatever `fn` answered; `close()` aborts what waits and what is held. Requires named-lock.js,
-// errors.js and runtime.js only.
+// rejects with the loss whatever `fn` answered; `close()` aborts what waits and what is held. A name leaves nothing
+// here once it is let go of — one async context tells every name's `fn` apart (it was a context a name, kept for
+// good: 434 B a name) — and the count the medium keeps of it goes once nobody asked for the name in a week
+// (`sweepCounts`, at the first release here and every 256th). Requires named-lock.js, errors.js and runtime.js only.
 
-const { isLockName, acquireNamed, namedErrors } = require('../named-lock.js');
+const { isLockName, acquireNamed, namedErrors, sweepCounts } = require('../named-lock.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { taskScope } = require('../runtime.js');
 
 const DEFAULT_TIMEOUT = 60_000;
+// How many releases between two sweeps of the counts nobody asked for in a week.
+const SWEEP_EVERY = 256;
 const OPTIONS = new Set(['ifAvailable', 'timeout', 'signal']);
 // What `/shared` asks for a lock store over a handle of the engine of its own: `locks[OVER](db)`.
 const OVER = Symbol.for('syncom.locks.over');
@@ -74,8 +78,11 @@ class Locks {
   #held = new Map();
   // The requests waiting, in the order they came.
   #pending = new Set();
-  // A name's async context: what tells a request from inside its own `fn`.
-  #scopes = new Map();
+  // The async context of every `fn`, its name the frame's tag: what tells a request from inside its own `fn`.
+  #scope = taskScope();
+  // How many locks were let go of here, and the sweep they are due (one at a time).
+  #released = 0;
+  #sweeping = null;
   #closing = new AbortController();
   #isClosed = false;
 
@@ -128,6 +135,8 @@ class Locks {
       this.#lose(held[i], error);
       await this.#release(held[i]);
     }
+    // A sweep under way reads the medium its owner closes next.
+    await this.#sweeping;
   }
 
   /** The same locks over another handle of the engine (`/shared`'s own): a store of its own, closed by its owner. */
@@ -135,19 +144,9 @@ class Locks {
     return new Locks({ db, path: this.#path, lease: this.#lease, logger: this.#logger });
   }
 
-  #scopeOf(name) {
-    let scope = this.#scopes.get(name);
-    if (scope === undefined) {
-      scope = taskScope();
-      this.#scopes.set(name, scope);
-    }
-    return scope;
-  }
-
   async #request(name, options, fn) {
     if (this.#isClosed) throw closed();
-    const scope = this.#scopeOf(name);
-    if (scope.inside()) {
+    if (this.#scope.holds(name)) {
       throw new ArgumentError(`locks.request(${name}) from inside its own fn would wait for itself`);
     }
     // Held or asked for here: not available, whatever the medium says.
@@ -167,7 +166,7 @@ class Locks {
     }
     if (record === null) return fn(null);
     try {
-      return await this.#run(record, scope, fn);
+      return await this.#run(record, fn);
     } finally {
       this.#leave(name, lane, turn);
     }
@@ -219,13 +218,13 @@ class Locks {
 
   // `fn` under the lock, in the name's async context; the lock let go of once it settled, and its loss said over
   // whatever `fn` answered.
-  async #run(record, scope, fn) {
+  async #run(record, fn) {
     const lock = Object.freeze({ name: record.name, token: record.token, signal: record.controller.signal });
     let value;
     let failure = null;
     let isFailed = false;
     try {
-      value = await scope.run(() => fn(lock));
+      value = await this.#scope.run(() => fn(lock), record.name);
     } catch (error) {
       failure = error;
       isFailed = true;
@@ -251,6 +250,22 @@ class Locks {
     } catch (error) {
       // The medium failed: the lock is stale once its beats stop, or its lease lapses.
       this.#logger.warn({ event: 'locks.release.failed', lock: record.name, err: error });
+    }
+    // The first release here and every 256th after: a database of many names (a lock an order) keeps the counts of a
+    // week's, whichever process let them go.
+    if (this.#released++ % SWEEP_EVERY === 0 && this.#sweeping === null && !this.#isClosed) {
+      this.#sweeping = this.#sweep();
+    }
+  }
+
+  // The counts of the names nobody asked for in a week, out of the medium; never a release's failure.
+  async #sweep() {
+    try {
+      await sweepCounts({ db: this.#db });
+    } catch (error) {
+      this.#logger.warn({ event: 'locks.sweep.failed', err: error });
+    } finally {
+      this.#sweeping = null;
     }
   }
 }

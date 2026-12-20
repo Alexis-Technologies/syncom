@@ -507,6 +507,51 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     await second.close();
   });
 
+  it('should let the document of a named lock nobody asked for in a week go, its next token above the last — and keep the database’s lease', async () => {
+    const client = createFakeMongo();
+    const engine = mongoEngine({ client, name: 'names' });
+    const db = await engine.open('app');
+    const mutexes = client.db('names').collection('mutexes');
+    const locks = client.db('names').collection('locks');
+    const lease = await db.lock({ staleAfter: 60_000 });
+    await lease.release();
+    const tokens = [];
+    for (const name of ['order-1', 'order-2']) {
+      const held = await db.mutex(name, { staleAfter: 60_000 });
+      tokens.push(held.token);
+      await held.release();
+    }
+    const kept = await db.mutex('kept', { staleAfter: 60_000 });
+    // Let go of: lapsed NOW on the server's clock — the week counts from here, never from the epoch.
+    const lapsed = await mutexes.findOne({ p: 'app', name: 'order-1' });
+    assert.ok(Math.abs(lapsed.expires.getTime() - Date.now()) < 5000, String(lapsed.expires));
+    assert.strictEqual(client.expire(), 0, 'nothing is a week old yet');
+    client.advance(6 * 24 * 60 * 60 * 1000);
+    assert.strictEqual(client.expire(), 0);
+    assert.strictEqual(await mutexes.countDocuments({ p: 'app' }), 3);
+    // order-2 is asked for again within its week: its document stays another one.
+    const again = await db.mutex('order-2', { staleAfter: 60_000 });
+    assert.ok(again.token > tokens[1]);
+    await again.release();
+    client.advance(2 * 24 * 60 * 60 * 1000);
+    assert.strictEqual(client.expire(), 2, 'order-1, and the lock its holder stopped renewing eight days ago');
+    assert.deepStrictEqual(
+      (await mutexes.find({ p: 'app' }).toArray()).map((doc) => doc.name),
+      ['order-2'],
+    );
+    assert.strictEqual(
+      await locks.countDocuments({ p: 'app' }),
+      1,
+      'the database’s lease is never swept: its generation is the fence',
+    );
+    // A name whose document went is granted from the server's clock: above every token it handed out.
+    const next = await db.mutex('order-1', { staleAfter: 60_000 });
+    assert.ok(next.token > tokens[0], `${next.token} above ${tokens[0]}`);
+    await next.release();
+    await kept.release();
+    await db.close();
+  });
+
   it('should renew on past a listener of the lease that throws: neither late nor lost for it, the others told', async () => {
     const client = createFakeMongo();
     const engine = mongoEngine({ client, name: 'loud' });

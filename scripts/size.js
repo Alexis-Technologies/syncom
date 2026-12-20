@@ -333,7 +333,9 @@ const ENTRIES = [
   // contained (102.366 KB measured, 296 B of it). 102.4, raised by measure.
   // 102.45 with a fencing token is one up or the clock in ms, counted a tick past the lock's making (102.425 KB
   // measured, 56 B of it). 102.45, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.45 },
+  // 102.6 with a named lock leaves nothing behind: one async scope, the counts of a week swept (102.579 KB measured,
+  // 158 B of it). 102.6, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 102.6 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1038,7 +1040,9 @@ const ENTRIES = [
   // refusal names the plugin (247.559 KB measured, 253 B of it). 247.6, raised by measure.
   // 247.95 with the lock's takeover under a claim on one incarnation, a store's failure no lost lease, listeners
   // contained (247.913 KB measured, 340 B of it). 247.95, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 247.95 },
+  // 248.15 with a named lock leaves nothing behind: one async scope, the counts of a week swept (248.136 KB
+  // measured, 211 B of it). 248.15, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 248.15 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1688,7 +1692,9 @@ const ENTRIES = [
   // contained (7.326 KB measured, 307 B of it). 7.35, raised by measure.
   // 7.4 with a fencing token is one up or the clock in ms, counted a tick past the lock's making (7.385 KB measured,
   // 49 B of it). 7.4, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.4 },
+  // 7.65 with a named lock leaves nothing behind: one async scope, the counts of a week swept (7.603 KB measured,
+  // 223 B of it). 7.65, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 7.65 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

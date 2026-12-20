@@ -158,6 +158,12 @@ that work writes tells a current holder from a stale one.
   tokens above the earlier ones, because a token is never below the clock. A clock set back by more than the time
   since the last grant is what breaks the order: what remembers the newest token then refuses holders until the
   clock has caught up.
+- **A grant takes a millisecond, outside a browser and MongoDB.** A lock kept in the `locks` namespace counts its
+  token one tick of the clock after it was taken, so that two grants never share a millisecond; that is what keeps
+  the tokens in order. Give a name to a job, not to every row of a hot loop.
+- **A name is remembered for a week.** A name leaves one small entry behind (its last token) once it is let go of,
+  and syncom removes the entries of names nobody asked for in a week. A lock per order or per tenant is fine; the
+  database holds a week of them.
 - **Exclusive only.** No shared mode, no stealing a lock, no request of a name from inside its own `fn`.
 
 ## Coming from RxDB

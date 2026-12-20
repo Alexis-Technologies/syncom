@@ -784,7 +784,10 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   `expires`, by the one statement, with `gen` the larger of one up and the server's clock in ms (`$toLong` of
   `$$NOW`: a name whose document is gone is never granted from 1 again), renewed on the server's clock in the engine's one renewal tick, lost
   where a renewal finds it another owner's (`reason: 'taken'`) or renewals failed for two thirds of `staleAfter`
-  (`'late'`), and left lapsed by a release so the count goes on. The token is `gen`. Nothing is fenced by it: a
+  (`'late'`), and left lapsed by a release (`expires` a millisecond back on the server's clock) so the count goes
+  on. A TTL index on `expires` (`expireAfterSeconds`: a week) takes the document of a name nobody asked for since —
+  a lock an order or a tenant once left a document each for good — and a name asked for again after it is granted
+  from the server's clock, above every token it handed out. The token is `gen`. Nothing is fenced by it: a
   named lock guards the application's work, not the engine's documents. `ALX_ERR_LOCKED` with `path` and `lock` while
   another holds it (at once under `mode: 'fail'`, past `timeout` under `'wait'`); `onLost` hears `ALX_ERR_LOCK_LOST`
   once. A name is a text; `remove(path)` deletes the path's mutexes.
@@ -797,7 +800,10 @@ instance over the medium, and hands a fencing token out at every grant. Its medi
   one up and its clock in ms, read a tick past the lock's making, so two grants never count in one millisecond —
   and the lock read again after it, so an opener that lost the lock meanwhile hands out no token. The kv has no
   compare-and-set: a holder whose write of the count stalled past its lease lays an old number over newer ones,
-  and the clock is what keeps the next token above them. Stale and taken as the database's lock is, and lost
+  and the clock is what keeps the next token above them. A count is all a name leaves once it is let go of, and
+  one nobody asked for in a week is taken out (`{ at }` says when it was last counted): every instance sweeps the
+  namespace at its first release and every 256th after, skipping a name that is locked now. A count taken out the
+  moment it was laid costs nothing: the next grant is the clock's. Stale and taken as the database's lock is, and lost
   where the lock or the claim is another opener's (`reason: 'taken'`) — or `'late'` where the medium failed the
   reclaim: nothing asks a named lock before its holder's work goes on, so it is told lost while the lock is still its
   own, before another opener may take it (a slot's lock is the exception: the medium asks its holder at every write,

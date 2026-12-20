@@ -2600,6 +2600,17 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A named lock leaves nothing behind for good.** Every name ever asked of `db.locks` stayed: in the instance, an
+  async context a name (434 B each, measured over 20 000 names), and in the medium its count — a key of the `locks`
+  kv namespace, a file of the files engine, a document of MongoDB's `mutexes` — so a lock an order or a tenant grew
+  a database without bound. One async context tells every name's `fn` apart now (`taskScope().holds(tag)`), and a
+  name's count is kept a week: every instance takes the counts older than that out of the `locks` namespace at its
+  first release and every 256th after (a name locked now is skipped; a failure is the `locks.sweep.failed` warning,
+  never a release's), and MongoDB's documents go by a TTL index on `expires` — a release lapses its document a
+  millisecond back on the server's clock, where it was the epoch. A name asked for again after its count went is
+  granted from the clock, above every token it handed out. The database's own lease document is never swept: its
+  generation is the fence. Budgets raised by measure: the main entry 102.6 (102.579 KB, 158 B of it), `/locks` 7.65
+  (7.603 KB, 223 B), `/all` 248.15 (248.136 KB, 211 B).
 - **A fencing token never comes again: the clock is in it.** `lock.token` of a named lock was a count, one up at
   every grant — and over the `locks` kv namespace a count can go BACK: the kv has no compare-and-set, so a holder
   whose write of the count stalled past its lease (a process stopped, a mount that hung) laid its old number over

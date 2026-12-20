@@ -187,7 +187,26 @@ const runLockTests = (make, deps) => {
         );
         // Another name is no deadlock.
         assert.strictEqual(await mine.request('inner', () => 2), 2);
+        // Two names deep: the outer one is told from inside the inner one's fn, and the inner from inside itself.
+        await mine.request('inner', async () => {
+          for (const name of ['outer', 'inner']) {
+            await assert.rejects(
+              mine.request(name, () => 1),
+              { name: 'ArgumentError', message: /would wait for itself/ },
+              name,
+            );
+          }
+          assert.strictEqual(await mine.request('third', () => 3), 3);
+        });
+        // The inner one let go of: asked for again from inside the outer one alone.
+        assert.strictEqual(await mine.request('inner', () => 4), 4);
       });
+      // What a fn started and left running is not inside it once it settled.
+      let later = null;
+      await mine.request('outer', () => {
+        later = new Promise((resolve) => setTimeout(resolve, 5)).then(() => mine.request('outer', () => 5));
+      });
+      assert.strictEqual(await later, 5);
     }
     for (const name of ['', '.hidden', '@slot.0', 'a/b', 'a~b', 'x'.repeat(129), 7]) {
       await assert.rejects(
