@@ -12,21 +12,23 @@ src/mql/mql.js            @alexify/syncom/mql — the `mql` plugin (requires `qu
                           writes.js only
 src/mql/reads.js          findOf, countOf, aggregateOf; a record as a document (`documentFrom`: `{ _id, sid, ...data }`, `$type`
                           left out), `landed` (an `_id` once the record landed), `matcherOf`, `selectOf`, `optionsOf` — requires
-                          filter.js, expressions.js, aggregate.js, cursor.js and argument-errors.js only
+                          filter.js, base.js, expressions.js, aggregate.js and cursor.js only
 src/mql/writes.js         writersOf: insertOne/Many, updateOne/Many, replaceOne, deleteOne/Many, findOneAnd…, bulkWrite as
-                          transactions of the database's; ROW_CODES — requires filter.js, update.js, expressions.js, reads.js,
-                          shape.js and errors.js only
-src/mql/names.js          isName, isDotted, isOwnKey — the zone's one rule of a name from outside before it is a property's: a
-                          path's segment of the core's (never `__proto__`), and no operator — requires paths.js only
+                          transactions of the database's; ROW_CODES — requires filter.js, base.js, update.js, expressions.js,
+                          reads.js, shape.js and errors.js only
+src/mql/base.js           what the zone says once: refuse (its ArgumentError), isPlainObject (never an array, a Date or a
+                          RegExp), valueOf (a value as stored: a Date its ISO text, its depth bounded), and the rule of a name
+                          from outside — isName, isDotted, isOwnKey: a path's segment of the core's (never `__proto__`), and no
+                          operator — requires paths.js and argument-errors.js only
 src/mql/filter.js         toQuery (a filter of MongoDB's as syncom's query), toSort, seedOf (an upsert's equalities) — requires
-                          names.js and argument-errors.js only
+                          base.js only
 src/mql/update.js         updateOf (checked), deltaOf (syncom's operators over a field, a path into one in memory), upsertOf,
-                          applyTo (one operator in memory, MongoDB's walk), documentOf — requires filter.js, names.js, shape.js,
-                          sorted.js and argument-errors.js only
-src/mql/expressions.js    evaluate (an aggregation expression), checkExpression, projectionOf, fieldValue — requires names.js,
-                          shape.js, sorted.js and argument-errors.js only
+                          applyTo (one operator in memory, MongoDB's walk), documentOf — requires base.js, operators.js and
+                          shape.js only
+src/mql/expressions.js    evaluate (an aggregation expression), checkExpression, projectionOf, fieldValue — requires base.js,
+                          shape.js and sorted.js only
 src/mql/aggregate.js      planOf (what the cursor answers of a pipeline), runStages (the rest in memory), MAX_STAGE_ROWS — requires
-                          filter.js, names.js, expressions.js, sorted.js and errors.js only
+                          filter.js, base.js, expressions.js, sorted.js and errors.js only
 src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the driver's cursor shapes — requires argument-errors.js only
 ```
 
@@ -35,7 +37,7 @@ src/mql/cursor.js         MqlCursor, FindCursor, AggregationCursor — the drive
 - **A name from outside is held to one rule before it is a property's, and nothing of the input sizes the process.** A
   filter, an update, a projection and a pipeline come from a request's caller as often as from code. Every name they
   bring — a path's segment, an output field of a stage, a key of an expression's object, of a document, of a value —
-  goes through ./names.js (`isName`, `isDotted`: the core's segment, never `__proto__`, no operator; `isOwnKey` for a
+  goes through ./base.js (`isName`, `isDotted`: the core's segment, never `__proto__`, no operator; `isOwnKey` for a
   key copied) where it is PARSED, and every walk that makes or reads a property on the way reads own keys alone
   (`Object.hasOwn` in `layAt`, `compute`, `withValue`, the update's `holderOf`): `out['__proto__']` read is
   `Object.prototype`, and a write under it was every object's of the process. A new place that takes a name checks it
@@ -67,7 +69,12 @@ $options }`, which the filter takes). A reader reads through `this.select` alone
   operators by the field's kind (src/operators.js — `$inc` a counter's, a register refuses it). A path into a field
   (`address.city`, `items.0`): the field's value changed in memory (`applyTo`, MongoDB's walk) and set whole — a
   value a register holds is one value, and a path field of syncom's beside it reads over it (an unset falls back to it,
-  an index of an array makes the array an object). Never translate a dotted update path into syncom's `a/b`.
+  an index of an array makes the array an object). Never translate a dotted update path into syncom's `a/b`. What an
+  operator MEANS is said once all the same: `applyTo` runs `$push` with its modifiers and `$min`/`$max` through the
+  core's own `pushOf`, `pushedInto` and `better` (src/operators.js exports them), so an operator gives one verdict
+  over a field and over a path into one — a second implementation here took `$sort: "asc"`, `$slice: 1.5` and a
+  number against a text the core refuses. And the zone has ONE `refuse`, ONE `isPlainObject` and ONE `valueOf`
+  (./base.js): a second `isPlainObject` took a Date for an object of no fields.
 - **Every write is the database's transaction, matched again inside it.** The sids a filter matches are read first (the
   covered rows), each read again inside the transaction and matched by the cursor's predicate there; PAGE (500) records
   a transaction. A refusal of a row's own (ROW_CODES, kept equal to src/collection.js's by tests/mql.test.js) is a bulk's

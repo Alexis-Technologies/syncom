@@ -9,13 +9,12 @@
 // memory as MongoDB runs it (`applyTo`) and sets the field whole; `$setOnInsert` is left for an insert. An upsert that
 // inserts lays the equalities of its filter, `$setOnInsert`, `$set` and `$currentDate` as the new record (`upsertOf`)
 // and runs the rest over it as an update of the record, but what names a field of the record it starts as: that runs
-// here, in memory, too. Requires filter.js, names.js, shape.js, sorted.js and argument-errors.js only.
+// here, in memory, too — `$push` with its modifiers, `$min` and `$max` by the core's own functions (src/operators.js):
+// an operator gives one verdict, on a field and on a path into one. Requires base.js, operators.js and shape.js only.
 
-const { isPlainObject, valueOf } = require('./filter.js');
-const { isName } = require('./names.js');
+const { refuse, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
+const { better, pushOf, pushedInto } = require('../operators.js');
 const { deepEqual } = require('../shape.js');
-const { compare } = require('../sorted.js');
-const { ArgumentError } = require('../argument-errors.js');
 
 const OPERATORS = new Set([
   '$set',
@@ -37,8 +36,6 @@ const OPERATORS = new Set([
 const LAID = new Set(['$set', '$setOnInsert', '$currentDate']);
 const PUSH_KEYS = new Set(['$each', '$position', '$slice', '$sort']);
 
-const refuse = (what) => new ArgumentError(`mql: ${what}`);
-
 // A `$push`'s `$sort` key, dotted, as syncom's operators read an element's fields: by `/`.
 const slashed = (path) => path.replaceAll('.', '/');
 
@@ -49,7 +46,7 @@ const checkPath = (path, op) => {
     if (parts[i] === '$' || parts[i].startsWith('$[')) {
       throw refuse(`${op} ${path}: positional updates are not supported`);
     }
-    // The zone's one rule of a name (./names.js): no operator, never `__proto__`.
+    // The zone's one rule of a name (./base.js): no operator, never `__proto__`.
     if (!isName(parts[i])) throw refuse(`${op} ${path} is no field path`);
   }
   if (parts[0] === '_id') throw refuse(`${op} ${path}: _id is the storage's, never written`);
@@ -126,17 +123,6 @@ const updateOf = (update, method) => {
   return update;
 };
 
-// The value at a dotted path of a record as it reads: objects by key, an array by an index.
-const valueAtPath = (doc, path) => {
-  const parts = path.split('.');
-  let at = doc;
-  for (let i = 0; i < parts.length; i++) {
-    if (at === null || typeof at !== 'object' || !Object.hasOwn(at, parts[i])) return undefined;
-    at = at[parts[i]];
-  }
-  return at;
-};
-
 // A `$pull`'s condition — a pattern, a filter of an element's fields, operators — or null for a value to remove.
 const isCondition = (value) =>
   value instanceof RegExp || (isPlainObject(value) && !(value instanceof Date) && Object.keys(value).length > 0);
@@ -149,7 +135,10 @@ const pushValue = (value) => {
   if (value.$slice !== undefined) out.$slice = value.$slice;
   if (isPlainObject(value.$sort)) {
     out.$sort = {};
-    for (const key of Object.keys(value.$sort)) out.$sort[slashed(key)] = value.$sort[key];
+    for (const key of Object.keys(value.$sort)) {
+      if (!isDotted(key)) throw refuse(`$push $sort: ${key} is no field path`);
+      out.$sort[slashed(key)] = value.$sort[key];
+    }
   } else if (value.$sort !== undefined) out.$sort = value.$sort;
   return out;
 };
@@ -321,33 +310,6 @@ const layIn = (holder, key, value, path) => {
   holder[key] = value;
 };
 
-const pushInto = (array, value) => {
-  const isEach = isPlainObject(value) && Object.hasOwn(value, '$each');
-  const elements = isEach ? valueOf(value.$each) : [valueOf(value)];
-  const next = array.slice();
-  const length = next.length;
-  let at = length;
-  if (isEach && value.$position !== undefined) {
-    at = value.$position < 0 ? Math.max(0, length + value.$position) : Math.min(value.$position, length);
-  }
-  for (let i = 0; i < elements.length; i++) next.splice(at + i, 0, elements[i]);
-  if (isEach && value.$sort !== undefined) next.sort(sorterOf(value.$sort));
-  if (!isEach || value.$slice === undefined) return next;
-  return value.$slice >= 0 ? next.slice(0, value.$slice) : next.slice(Math.max(0, next.length + value.$slice));
-};
-
-const sorterOf = (sort) => {
-  if (!isPlainObject(sort)) return (a, b) => sort * compare(a, b);
-  const keys = Object.keys(sort);
-  return (a, b) => {
-    for (let i = 0; i < keys.length; i++) {
-      const order = compare(valueAtPath(a, keys[i]), valueAtPath(b, keys[i]));
-      if (order !== 0) return sort[keys[i]] * order;
-    }
-    return 0;
-  };
-};
-
 const numberAt = (op, path, current) => {
   if (current !== undefined && typeof current !== 'number') {
     throw refuse(`${op} ${path} takes a field that holds a number`);
@@ -372,9 +334,9 @@ const applyTo = (doc, op, path, value, matcherOf) => {
   } else if (op === '$inc') layIn(holder, last, (numberAt(op, path, current) ?? 0) + value, path);
   else if (op === '$mul') layIn(holder, last, (numberAt(op, path, current) ?? 0) * value, path);
   else if (op === '$min' || op === '$max') {
+    // The core's rule, as over a field: a number, a string or a boolean against a value of its own type.
     const given = valueOf(value);
-    const order = current === undefined ? 0 : compare(given, current);
-    if (current === undefined || (op === '$min' ? order < 0 : order > 0)) layIn(holder, last, given, path);
+    if (better(op, current, given)) layIn(holder, last, given, path);
   } else if (op === '$rename') {
     if (current === undefined) return;
     delete holder[last];
@@ -383,7 +345,9 @@ const applyTo = (doc, op, path, value, matcherOf) => {
     if (current !== undefined && !Array.isArray(current)) {
       throw refuse(`${op} ${path} takes a field that holds an array`);
     }
-    layIn(holder, last, op === '$push' ? pushInto(current ?? [], value) : addedTo(current ?? [], value), path);
+    // `$push` and its modifiers are the core's (`pushOf` checks them, `pushedInto` lays them), as over a field.
+    const next = op === '$push' ? pushedInto(current ?? [], pushOf(pushValue(value))) : addedTo(current ?? [], value);
+    layIn(holder, last, next, path);
   } else if (Array.isArray(current)) holder[last] = shrunk(op, current, value, matcherOf);
 };
 

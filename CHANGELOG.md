@@ -2581,6 +2581,21 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A wait for a named lock that is given up says the time that was asked for.** `ALX_ERR_LOCKED` of a
+  `db.locks.request(name, { timeout })` over the `locks` kv namespace said "still held after 39 ms" for a timeout of
+  40: the message was made from what was left of the time when the key was asked for, a millisecond or more short.
+  It names the timeout its caller gave.
+- **An update operator of `/mql` gives one verdict, over a field and over a path into one; a Date in an expression
+  is a Date.** The driver syntax ran an operator over a field (`count`) through syncom's own operators and over a
+  path into a field (`o.count`) through a second implementation of them, written anew — and the two had parted in
+  one `updateOne`: over a path, `$min` and `$max` compared a number with a text, and `$push` took `$sort: "asc"`,
+  `$slice: 1.5` and `$position: "x"`, each of which the core refuses over a field. `applyTo` runs `$push` with its
+  modifiers and `$min`/`$max` through the core's `pushOf`, `pushedInto` and `better` now (src/operators.js exports
+  them); the copies are gone. And the zone had two meanings of "a plain object": the expressions' took a Date for
+  one, so `{ $gte: ['$at', new Date(…)] }` compared against an object of no fields — always false — and a Date
+  projected as a literal read `{}`. One `isPlainObject`, one `valueOf` and one `refuse` a zone now (src/mql/base.js):
+  a Date in an expression is the ISO text it is stored and compared as. Budgets raised by measure: `/mql` 21.7 (21.661
+  KB, 2649 B of it).
 - **A live thing of the maintenance that throws no longer takes the others, or the process, with it.** With
   several writers, what writes for the whole database follows the named lock `@maintenance` through
   `db.maintenance.live(make)`: at every change of the lock each live thing is stopped and made again. One whose

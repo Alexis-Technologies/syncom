@@ -8,12 +8,11 @@
 // `$concat`, `$toLower`, `$toUpper`, `$size`, `$arrayElemAt`, `$in` — anything else an ArgumentError naming it, as
 // is an operator over a value of the wrong type. Values compare in the order a query sorts by (src/sorted.js
 // `compare`: nothing, booleans, numbers, strings, then the rest) and are equal as JSON is (src/shape.js
-// `deepEqual`). Requires names.js, shape.js, sorted.js and argument-errors.js only.
+// `deepEqual`). Requires base.js, shape.js and sorted.js only.
 
-const { isName, isDotted } = require('./names.js');
+const { refuse, isDate, isPlainObject, isName, isDotted, valueOf } = require('./base.js');
 const { canonical, deepEqual, nestsWithin } = require('../shape.js');
 const { compare } = require('../sorted.js');
-const { ArgumentError } = require('../argument-errors.js');
 
 const OPERATORS = new Set([
   '$literal',
@@ -47,8 +46,6 @@ const REMOVE = Symbol('mql.remove');
 // ended it as a RangeError with no code.
 const MAX_EXPRESSION_DEPTH = 64;
 
-const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-const refuse = (what) => new ArgumentError(`mql: ${what}`);
 const isNothing = (value) => value === undefined || value === null;
 
 // The value at a dotted path of a document, MongoDB's walk: through an object by its key, through an array by each
@@ -242,6 +239,8 @@ const evaluate = (expression, doc) => {
     return expression;
   }
   if (Array.isArray(expression)) return evaluateAll(expression, doc);
+  // A Date is the ISO text it is stored and compared as (it once read as an object of no fields).
+  if (isDate(expression)) return valueOf(expression);
   if (!isPlainObject(expression)) return expression;
   const keys = Object.keys(expression);
   if (keys.length === 1 && keys[0].startsWith('$')) {

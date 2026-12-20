@@ -10,14 +10,15 @@
 // inserts in a row as one transaction a page; an operation refused on its own account (src/collection.js ROW_CODES,
 // the TypeError family) is a verdict, the rest go on unless `ordered` — and once all ran, `ALX_ERR_BULK_WRITE` says
 // which (`writeErrors`, JSON) and what the others did (`result`); a failure of the batch is thrown as it is.
-// Requires filter.js, update.js, expressions.js, reads.js, shape.js and errors.js only.
+// Requires filter.js, base.js, update.js, expressions.js, reads.js, shape.js and errors.js only.
 
-const { isPlainObject, toQuery, toSort, seedOf } = require('./filter.js');
+const { toQuery, toSort, seedOf } = require('./filter.js');
+const { refuse, isPlainObject } = require('./base.js');
 const { updateOf, deltaOf, upsertOf, documentOf } = require('./update.js');
 const { projectionOf } = require('./expressions.js');
 const { optionsOf, documentFrom, rowFor, landed, matcherOf, selectOf } = require('./reads.js');
 const { deepEqual } = require('../shape.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError } = require('../errors.js');
 
 // How many records one transaction of a write by filter takes, and one of an insert of many.
 const PAGE = 500;
@@ -39,7 +40,6 @@ const UPDATE_OPTIONS = ['upsert', 'sort'];
 const FIND_AND_OPTIONS = ['upsert', 'sort', 'projection', 'returnDocument', 'includeResultMetadata'];
 const BULK_OPS = new Set(['insertOne', 'updateOne', 'updateMany', 'replaceOne', 'deleteOne', 'deleteMany']);
 
-const refuse = (what) => new ArgumentError(`mql: ${what}`);
 const isOwnVerdict = (error) => error instanceof TypeError || ROW_CODES.has(error?.code);
 // What a method's transaction takes of its options: who and why, and the call's own tries (several writers).
 const transactOf = (options) => ({

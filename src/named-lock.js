@@ -187,6 +187,9 @@ const acquireNamed = async ({
     });
   }
   const deadlineMs = Number.isFinite(timeout) ? Date.now() + timeout : Infinity;
+  // A wait given up says the time its caller asked for — never what was left of it when the key was asked, a
+  // millisecond or more short of that.
+  const asked = { ...errors, still: () => errors.still(timeout) };
   for (;;) {
     const left = Number.isFinite(deadlineMs) ? Math.max(0, deadlineMs - Date.now()) : Infinity;
     const lease = await acquireKey({
@@ -199,7 +202,7 @@ const acquireNamed = async ({
       timeout: left,
       signal,
       onLost,
-      errors,
+      errors: asked,
     });
     let token = 0;
     try {

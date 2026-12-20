@@ -148,10 +148,11 @@ operators (a replacement: `replaceOne()`'s), an empty one, a pipeline (an array)
 
 | Operator | Over a field of the record | Over a path into a field (`a.b`, `items.0`) |
 | --- | --- | --- |
-| `$set`, `$unset`, `$min`, `$max`, `$rename` | syncom's operators ([`update()`](./api#database)): a register written, a field unset | In memory, as MongoDB: the key set, removed (an array's element left `null`), compared, moved |
+| `$set`, `$unset`, `$rename` | syncom's operators ([`update()`](./api#database)): a register written, a field unset | In memory, as MongoDB: the key set, removed (an array's element left `null`), moved |
+| `$min`, `$max` | A set only where the comparison holds: a number, a string or a boolean against a value of the same type, anything else an `ArgumentError` | In memory, by the same rule |
 | `$inc` | A counter's `inc()`; over a register (a number written as a value) `ALX_ERR_FIELD_KIND` | In memory: the number added, nothing there the amount |
 | `$mul` | A register's number multiplied, nothing there `0`; another kind an `ArgumentError` | In memory, the same |
-| `$push` | A list's `push()` (`$position` a `splice`, `$slice` the cuts after; `$sort` an `ArgumentError`: a list keeps its order), a text's, a register's array rewritten with `$each`, `$position`, `$slice` and `$sort` as MongoDB lays them | In memory, the same modifiers |
+| `$push` | A list's `push()` (`$position` a `splice`, `$slice` the cuts after; `$sort` an `ArgumentError`: a list keeps its order), a text's, a register's array rewritten with `$each`, `$position`, `$slice` and `$sort` as MongoDB lays them | In memory, the same modifiers by the same checks: `$position` and `$slice` integers, `$sort` `1`, `-1` or `{ field: 1 \| -1 }`, a modifier only beside `$each` |
 | `$addToSet` | A set's `add()`, a register's array rewritten; `$each` | In memory |
 | `$pull` | A value removed — a set's `remove()`, a register's array rewritten; a condition (a pattern, operators, a filter of an element's fields) the elements it matches now | In memory |
 | `$pullAll`, `$pop` | A `$pull` of the list; the last (`1`) or first (`-1`) element | In memory |

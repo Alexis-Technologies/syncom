@@ -8,13 +8,13 @@
 // projection, so a covered query reads the catalog alone), read `BATCH` rows a page; `aggregateOf` an
 // AggregationCursor over the cursor of a pipeline's first stages and the rest run in memory. A call's options are
 // checked here (`optionsOf`): the ones that change nothing are left, the ones that mean what syncom has not
-// refused. Requires filter.js, expressions.js, aggregate.js, cursor.js and argument-errors.js only.
+// refused. Requires filter.js, base.js, expressions.js, aggregate.js and cursor.js only.
 
-const { isPlainObject, toQuery, toSort } = require('./filter.js');
+const { toQuery, toSort } = require('./filter.js');
+const { refuse, isPlainObject } = require('./base.js');
 const { projectionOf } = require('./expressions.js');
 const { planOf, runStages } = require('./aggregate.js');
 const { FindCursor, AggregationCursor } = require('./cursor.js');
-const { ArgumentError } = require('../argument-errors.js');
 
 // How many rows a cursor reads at once from the collection's.
 const BATCH = 100;
@@ -44,8 +44,6 @@ const REFUSED = Object.freeze({
   bypassDocumentValidation: "bypassDocumentValidation: a collection's validator always runs",
 });
 const FIND_OPTIONS = ['sort', 'skip', 'limit', 'projection'];
-
-const refuse = (what) => new ArgumentError(`mql: ${what}`);
 
 /** A call's options checked: the keys `allowed` names, syncom's, the ones that change nothing; the rest refused. */
 const optionsOf = (method, given, allowed) => {

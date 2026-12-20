@@ -1296,6 +1296,95 @@ describe('mql: the corners', () => {
   });
 });
 
+describe('mql: one implementation', () => {
+  it('should give an update operator one verdict, over a field and over a path into one', async (t) => {
+    const db = await open(t);
+    const { User } = db;
+    // The same value under a field (`n`, `list`) and under a path into one (`o.n`, `o.list`), and the same operator
+    // over each: refused alike, or laid alike.
+    const fresh = async () => {
+      await User.deleteMany({});
+      const held = { n: 5, word: 'm', list: [3, 1, 2], rows: [{ k: 2 }, { k: 1 }] };
+      await User.insertOne({ sid: 'u', ...held, o: { ...held } });
+    };
+    const verdicts = async (operator, field, value) => {
+      const out = [];
+      for (const path of [field, `o.${field}`]) {
+        await fresh();
+        try {
+          await User.updateOne({ sid: 'u' }, { [operator]: { [path]: value } });
+          const doc = await User.findOne({ sid: 'u' });
+          out.push(JSON.stringify(path === field ? doc[field] : doc.o[field]));
+        } catch (error) {
+          out.push(error.code);
+        }
+      }
+      return out;
+    };
+    const refusedAlike = [
+      ['$min', 'word', 3],
+      ['$max', 'n', 'x'],
+      ['$min', 'n', { a: 1 }],
+      ['$push', 'list', { $each: [4], $sort: 'asc' }],
+      ['$push', 'list', { $each: [4], $slice: 1.5 }],
+      ['$push', 'list', { $each: [4], $position: 'x' }],
+      ['$push', 'list', { $each: [4], $sort: { k: 'up' } }],
+      ['$push', 'list', { $sort: 1 }],
+    ];
+    for (const [operator, field, value] of refusedAlike) {
+      const what = `${operator} ${field} ${JSON.stringify(value)}`;
+      assert.deepStrictEqual(
+        await verdicts(operator, field, value),
+        [INVALID_ARGUMENT.code, INVALID_ARGUMENT.code],
+        what,
+      );
+    }
+    const laidAlike = [
+      ['$min', 'n', 3, '3'],
+      ['$min', 'n', 9, '5'],
+      ['$max', 'word', 'z', '"z"'],
+      ['$max', 'missing', 1, '1'],
+      ['$push', 'list', 4, '[3,1,2,4]'],
+      ['$push', 'list', { $each: [0, 9], $position: 1 }, '[3,0,9,1,2]'],
+      ['$push', 'list', { $each: [0], $sort: 1 }, '[0,1,2,3]'],
+      ['$push', 'list', { $each: [0], $sort: -1, $slice: 2 }, '[3,2]'],
+      ['$push', 'list', { $each: [9], $slice: -2 }, '[2,9]'],
+      ['$push', 'rows', { $each: [{ k: 0 }], $sort: { k: 1 } }, '[{"k":0},{"k":1},{"k":2}]'],
+    ];
+    for (const [operator, field, value, expected] of laidAlike) {
+      const what = `${operator} ${field} ${JSON.stringify(value)}`;
+      assert.deepStrictEqual(await verdicts(operator, field, value), [expected, expected], what);
+    }
+  });
+
+  it('should read a Date in an expression as the text it is stored as, never as an object of no fields', async (t) => {
+    const db = await open(t);
+    const { User } = db;
+    const since = new Date('2026-06-01T00:00:00.000Z');
+    await User.insertMany([
+      { sid: 'early', at: new Date('2026-01-15T00:00:00.000Z') },
+      { sid: 'late', at: new Date('2026-09-15T00:00:00.000Z') },
+    ]);
+    const projection = { sid: 1, late: { $gte: ['$at', since] }, since: { $literal: 1 }, mark: since };
+    const rows = await User.find({}, { projection, sort: { sid: 1 } }).toArray();
+    assert.deepStrictEqual(
+      rows.map((row) => [row.sid, row.late, row.mark]),
+      [
+        ['early', false, since.toISOString()],
+        ['late', true, since.toISOString()],
+      ],
+    );
+    const pipeline = [
+      { $project: { sid: 1, when: { $cond: [{ $lt: ['$at', since] }, 'before', since] } } },
+      { $sort: { sid: 1 } },
+    ];
+    assert.deepStrictEqual(
+      (await User.aggregate(pipeline).toArray()).map((row) => row.when),
+      ['before', since.toISOString()],
+    );
+  });
+});
+
 // A filter, an update, a projection and a pipeline come from a request's caller as often as from code: a name is
 // held to one rule before it is a property's, and nothing of it sizes what the process holds.
 describe('mql: what comes from outside', () => {

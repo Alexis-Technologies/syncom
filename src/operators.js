@@ -413,4 +413,4 @@ const HANDLERS = {
   },
 };
 
-module.exports = { isOperators, expand };
+module.exports = { isOperators, better, expand, pushOf, pushedInto };

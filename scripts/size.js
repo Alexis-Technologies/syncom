@@ -1667,7 +1667,9 @@ const ENTRIES = [
   // (2026-12-19) (18.403 KB measured, 73 B of it). 18.45, raised by measure.
   // 19.1 with mql: one rule of a name from outside (names.js), own-key walks, the bounds of an array's backfill and
   // of a value's and an expression's depth (19.074 KB measured, 661 B of it). 19.1, raised by measure.
-  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 19.1 },
+  // 21.7 with mql: one base module of the zone; $push, $min and $max over a path by the core's own functions (21.661
+  // KB measured, 2649 B of it). 21.7, raised by measure.
+  { label: 'mql — browser (@alexify/syncom/mql)', entry: 'src/mql/mql.js', platform: 'browser', budget: 21.7 },
   // Persistent app state by name and path, over a record or a local document — measured with the paths and the
   // shapes it shares with the core (collections plan, C4.2). 2.9 measured; 3.
   // 3.1 (over by bytes) with isQuotaError's walk of the cause in errors.js, which it bundles (review №7, E7.3; 2026-11-07).

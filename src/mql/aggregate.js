@@ -7,13 +7,13 @@
 // `$count`), `$sort`, `$skip`, `$limit`, `$count`, `$unwind`, the expressions `expressions.js` evaluates. A stage
 // that holds rows — `$group`'s groups and the values its `$push`/`$addToSet` keep, a `$sort` (all its rows, or as
 // many as the `$limit` after it) — holds MAX_STAGE_ROWS of them at most, `ALX_ERR_STAGE_LIMIT` past it; any other
-// stage is an ArgumentError naming it. Requires filter.js, names.js, expressions.js, sorted.js and errors.js only.
+// stage is an ArgumentError naming it. Requires filter.js, base.js, expressions.js, sorted.js and errors.js only.
 
 const { toQuery, toSort } = require('./filter.js');
-const { isName, isDotted } = require('./names.js');
+const { refuse, isPlainObject, isName, isDotted } = require('./base.js');
 const { evaluate, fieldValue, keyOf, projectionOf, checkExpression, REMOVE } = require('./expressions.js');
 const { compare } = require('../sorted.js');
-const { SyncomError, ArgumentError } = require('../errors.js');
+const { SyncomError } = require('../errors.js');
 
 /** How many rows (or groups and the values they keep) one stage holds at most. */
 const MAX_STAGE_ROWS = 100_000;
@@ -32,8 +32,6 @@ const STAGES = new Set([
 ]);
 const ACCUMULATORS = new Set(['$sum', '$avg', '$min', '$max', '$first', '$last', '$push', '$addToSet', '$count']);
 
-const isPlainObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-const refuse = (what) => new ArgumentError(`mql: ${what}`);
 const limited = (stage) =>
   new SyncomError(`aggregate(): ${stage} holds more than ${MAX_STAGE_ROWS} rows`, {
     code: 'ALX_ERR_STAGE_LIMIT',
