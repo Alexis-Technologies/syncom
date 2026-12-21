@@ -30,6 +30,8 @@ class Maintenance {
   #isClosed = false;
   // How often the lock changed hands here: granted, or lost.
   #changes = 0;
+  // The asks that failed in a row, said once.
+  #failures = 0;
   // Cuts an ask that waits short at the close.
   #stop = new AbortController();
 
@@ -87,13 +89,16 @@ class Maintenance {
 
   #ask() {
     if (this.#acquire === null || this.#asking !== null || this.#held !== null || this.#isClosed) return;
-    this.#asking = this.#acquire(() => this.#lost(), this.#stop.signal)
+    this.#asking = this.#acquire((error) => this.#lost(error), this.#stop.signal)
       .then(
         (lock) => this.#granted(lock),
         (error) => {
           this.#asking = null;
           if (this.#isClosed) return;
-          this.#logger.warn({ event: 'maintenance.ask.failed', err: error });
+          // Said once a run of failures (once a second it was 3 600 lines an hour while the medium was away), and
+          // its end said too (`maintenance.ask.recovered`).
+          this.#failures++;
+          if (this.#failures === 1) this.#logger.warn({ event: 'maintenance.ask.failed', err: error });
           this.#retry = setTimeout(() => this.#ask(), RETRY);
           this.#retry.unref?.();
         },
@@ -106,28 +111,63 @@ class Maintenance {
   #granted(lock) {
     this.#asking = null;
     if (this.#isClosed) return void lock.release().catch(NOOP);
+    if (this.#failures > 0) this.#logger.info({ event: 'maintenance.ask.recovered', failures: this.#failures });
+    this.#failures = 0;
     this.#held = lock;
-    this.#changed(lock.token ?? null);
+    this.#changed(lock.token ?? null, null, null);
     return undefined;
   }
 
-  #lost() {
+  #lost(error = null) {
     this.#held = null;
     if (this.#isClosed) return;
-    this.#changed(null);
+    this.#changed(null, 'lost', error);
     this.#ask();
   }
 
-  // The lock changed hands — said (`maintenance.leader`) — and every live thing is stopped and made again over it,
-  // each on its own: one that throws is said and left without a stop, the rest made as ever.
-  #changed(token) {
-    this.#changes++;
-    this.#logger.info({ event: 'maintenance.leader', leader: this.#held !== null, token });
+  /**
+   * The lead given up — the instance lost the slot it writes through (src/database.js `#lostLease`): it writes
+   * nothing more, and another instance takes the lock. Its live things stop; it asks for the lock no more.
+   */
+  async giveUp(error = null) {
+    if (this.#isClosed) return;
+    this.#isClosed = true;
+    this.#stop.abort();
+    if (this.#retry !== null) clearTimeout(this.#retry);
+    await this.#asking;
+    const held = this.#held;
+    this.#held = null;
+    if (held !== null) {
+      this.#changes++;
+      this.#logger.info({ event: 'maintenance.leader', leader: false, token: null, reason: 'lease', err: error });
+      this.#tellSafely(false);
+      for (const entry of this.#lives) this.#stopOf(entry.stop);
+      try {
+        await held.release();
+      } catch (cause) {
+        this.#logger.warn({ event: 'maintenance.stop.failed', err: cause });
+      }
+    }
+    for (const entry of this.#lives) entry.stop = null;
+  }
+
+  #tellSafely(isLeader) {
     try {
-      this.#told(this.#held !== null);
+      this.#told(isLeader);
     } catch (error) {
       this.#logger.warn({ event: 'maintenance.told.failed', err: error });
     }
+  }
+
+  // The lock changed hands — said (`maintenance.leader`, a loss with its `reason` and `err`) — and every live
+  // thing is stopped and made again over it, each on its own: one that throws is said and left without a stop, the
+  // rest made as ever.
+  #changed(token, reason, cause) {
+    this.#changes++;
+    const isLeader = this.#held !== null;
+    if (reason === null) this.#logger.info({ event: 'maintenance.leader', leader: isLeader, token });
+    else this.#logger.info({ event: 'maintenance.leader', leader: isLeader, token, reason, err: cause });
+    this.#tellSafely(isLeader);
     for (const entry of this.#lives) {
       this.#stopOf(entry.stop);
       try {

@@ -387,7 +387,9 @@ const ENTRIES = [
   // 109.2 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
   // twice, deep claims taken (code review №12, cluster 8) (109.185 KB measured, 521 B of it). 109.2, raised by
   // measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 109.2 },
+  // 109.45 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12,
+  // cluster 9) (109.406 KB measured, 231 B of it). 109.45, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 109.45 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -1208,7 +1210,9 @@ const ENTRIES = [
   // 258.6 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read
   // twice, deep claims taken (code review №12, cluster 8) (258.591 KB measured, 578 B of it). 258.6, raised by
   // measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 258.6 },
+  // 258.9 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12,
+  // cluster 9) (258.880 KB measured, 302 B of it). 258.9, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 258.9 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1961,7 +1965,9 @@ const ENTRIES = [
   // 9.05, raised by measure.
   // 9.5 with a lease neither hangs nor lies: a hung beat late at its fence, renewals bounded, torn reads read twice,
   // deep claims taken (code review №12, cluster 8) (9.500 KB measured, 495 B of it). 9.5, raised by measure.
-  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 9.5 },
+  // 9.6 with a slot's lease, the maintenance and the named locks say what happens to them (code review №12, cluster
+  // 9) (9.571 KB measured, 77 B of it). 9.6, raised by measure.
+  { label: 'locks — browser (@alexify/syncom/locks)', entry: 'src/locks/locks.js', platform: 'browser', budget: 9.6 },
   // MongoDB's driver syntax over the collections: the filter, update and pipeline translated, the cursors, the
   // expressions — measured with the shapes, the order of values and the errors it shares with the core (2026-12-19).
   // 18.332 measured; 18.35.

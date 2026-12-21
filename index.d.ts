@@ -2233,7 +2233,14 @@ export interface StorageStats {
    * writers, a slot (`'slot'`) — when the lease lapses unless renewed (`null` under Web Locks, or once lost) and
    * whether it was lost; `null` for a follower or `lock: false`.
    */
-  lock: { kind: 'kv' | 'native' | 'slot'; mode: 'fail' | 'wait'; expiresAt: number | null; lost: boolean } | null;
+  /** How the database is held; `late` while its renewals fail, until one lands. */
+  lock: {
+    kind: 'kv' | 'native' | 'slot';
+    mode: 'fail' | 'wait';
+    expiresAt: number | null;
+    lost: boolean;
+    late: boolean;
+  } | null;
   /** The engine the database stores through, and what its write sets cost so far: how many, how many failed, their time in ms. */
   engine: { name: string; capabilities: EngineCapabilities; writes: number; failures: number; ms: number };
 }

@@ -83,6 +83,13 @@ const checkedLease = (lock) => {
   return lease;
 };
 
+// How a hold ended: let go of, lost (another instance took it, its renewals gave up), or let go of by the close —
+// `closed`: every lock held at a deploy's close was counted `lost`, and an alert on lost locks went off at each.
+const endOf = (record) => {
+  if (record.lost === null) return 'released';
+  return record.lost?.code === 'ALX_ERR_CLOSED' ? 'closed' : 'lost';
+};
+
 class Locks {
   #db;
   #path;
@@ -251,8 +258,12 @@ class Locks {
       return record;
     } catch (error) {
       const isHeld = error?.code === 'ALX_ERR_LOCKED';
+      // How the wait ended: the medium's failure alone is an `error` — the caller's signal is `aborted`, a close
+      // `closed` (an alert on errors went off at every deploy, and at every request a caller cut short).
       let result = 'error';
       if (isHeld) result = ifAvailable ? 'unavailable' : 'timeout';
+      else if (this.#closing.signal.aborted) result = 'closed';
+      else if (signal?.aborted) result = 'aborted';
       this.#timed('wait', Date.now() - askedMs, result);
       if (!isHeld) throw error;
       if (ifAvailable) return null;
@@ -280,8 +291,10 @@ class Locks {
         otel.endSpan(handle, { 'syncom.result': 'released' });
         return value;
       } catch (error) {
-        otel.recordError(handle, error);
-        otel.endSpan(handle, { 'syncom.result': record.lost === null ? 'released' : 'lost' });
+        const result = endOf(record);
+        // A lock the database's close let go of is no failure of the span.
+        if (result !== 'closed') otel.recordError(handle, error);
+        otel.endSpan(handle, { 'syncom.result': result });
         throw error;
       }
     });
@@ -316,7 +329,7 @@ class Locks {
     if (this.#held.get(record.name) === record) this.#held.delete(record.name);
     if (record.isReleased) return;
     record.isReleased = true;
-    if (record.since > 0) this.#timed('held', Date.now() - record.since, record.lost === null ? 'released' : 'lost');
+    if (record.since > 0) this.#timed('held', Date.now() - record.since, endOf(record));
     try {
       await record.lease.release();
     } catch (error) {

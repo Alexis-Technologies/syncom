@@ -110,7 +110,7 @@ describe('what the instances say of themselves', () => {
       Date.now = real;
     }
     assert.strictEqual(of('storage.lease.fenced').length, 1);
-    assert.strictEqual(of('storage.lease.fenced')[0].level, 'info');
+    assert.strictEqual(of('storage.lease.fenced')[0].level, 'warn');
     assert.ok(!states.includes('fenced'), states.join(','));
     await db.close();
   });

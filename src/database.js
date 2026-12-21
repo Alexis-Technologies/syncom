@@ -290,6 +290,8 @@ class Database extends Emitter {
   #relaying = null;
   #retries = 0;
   #unleash = null;
+  // Whether the lease's renewals are failing now (`late`, until one lands): `stats().lock.late`.
+  #isLeaseLate = false;
   // A follower (`readOnly: true`), or a writer whose lease was lost: every write is ALX_ERR_READ_ONLY.
   #isReadOnly = false;
   #isLeaseLost = false;
@@ -1122,6 +1124,8 @@ class Database extends Emitter {
       this.#slot = held.slot;
       this.#lock = held.lock;
       this.#lockKind = 'slot';
+      // The slot's lease tells of its renewals as one writer's lock does: the `lease` events, `late` too.
+      this.#unleash = this.#lock.subscribe?.((event) => this.#leaseState(event)) ?? null;
       // Which slot, how long the wait for it, the token of its grant: the slot is in every record of this instance's
       // log from here on, and the wait is the open's lock wait.
       this.#lockWaitMs = now() - slotAskedMs;
@@ -1704,6 +1708,9 @@ class Database extends Emitter {
     this.#db = readOnlyDb(this.#db, (what) => this.#refused(what));
     this.#log?.readOnly(this.#db.log);
     this.#logger.error({ event: 'storage.lease.lost', path: this.#path, err: cause });
+    // Several writers: the lead goes with the slot. Kept, the cleanup and the pipelines stood still on an instance
+    // that writes nothing, and no other instance led until this one was restarted.
+    if (this.#isMany) void this.#maintenance?.giveUp(cause);
     const message = `Database ${this.#where()} lost its lease: read-only from here on`;
     notify(
       this,
@@ -1739,8 +1746,16 @@ class Database extends Emitter {
   #leaseState({ state, error }) {
     if (this.#isClosed || this.#isLeaseLost) return;
     // Past its fence and its lock taken again: the writes that waited go on. A log record, no state of the event.
-    if (state === 'fenced') return void this.#logger.info({ event: 'storage.lease.fenced', path: this.#path });
-    if (state === 'late') this.#logger.warn({ event: 'storage.lease.late', path: this.#path, err: error });
+    if (state === 'fenced') return void this.#logger.warn({ event: 'storage.lease.fenced', path: this.#path });
+    if (state === 'late') {
+      this.#isLeaseLate = true;
+      this.#logger.warn({ event: 'storage.lease.late', path: this.#path, err: error });
+    }
+    // The end of a run of late renewals, said once — `late` had no word of its end.
+    if (state === 'renewed' && this.#isLeaseLate) {
+      this.#isLeaseLate = false;
+      this.#logger.info({ event: 'storage.lease.renewed', path: this.#path });
+    }
     notify(this, this.#logger, 'lease', { state, path: this.#path, name: this.#name });
   }
 
@@ -2898,6 +2913,8 @@ class Database extends Emitter {
             mode: this.#lockOptions.mode,
             expiresAt: this.#lock.expiresAt ?? null,
             lost: this.#isLeaseLost,
+            // Its renewals failing now: until one lands.
+            late: this.#isLeaseLate,
           }
         : null,
       readOnly: this.#isReadOnly,

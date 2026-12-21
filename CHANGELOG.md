@@ -57,6 +57,9 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Changed (breaking)
 
+- **`syncom.lock.wait` is `syncom.open.lock.wait` (code review №12, cluster 9; the owner's decision 11).** What
+  `createDatabase()` spent taking its lock or slot had a name one letter from the named locks' `syncom.locks.wait`;
+  renamed, no alias.
 - **Sixteen names are no longer free for an entity's `statics` under `/all`.** `@alexify/syncom/all` registers the
   `mql` plugin, which puts MongoDB's driver methods on every collection: `find`, `findOne`, `countDocuments`,
   `estimatedDocumentCount`, `aggregate`, `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`,
@@ -2751,6 +2754,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **A slot's lease, the maintenance and the named locks say what happens to them (code review №12, cluster 9).** A
+  slot's lease told nothing until it was lost — six beats that failed made no line and no event: it tells `late`,
+  `renewed` and the rest as one writer's lock does (the grants' `subscribe`), `stats().lock.late` says a run of late
+  renewals is on, and `storage.lease.renewed` says it ended. An instance that lost its slot kept `@maintenance`: the
+  cleanup and the pipelines stood still, and no other instance led until it was restarted — it gives the lead up with
+  the slot (`Maintenance.giveUp`). `maintenance.ask.failed` was a line a second while the medium was away: once a run,
+  and `maintenance.ask.recovered` at its end; `maintenance.leader` of a loss says its `reason` and `err`. A
+  named lock the database's close let go of was counted `lost` — an alert on lost locks at every deploy — and a wait
+  its caller cut short an `error`: they are `closed` and `aborted`, and the span of a closed hold carries no error
+  status. `storage.lease.fenced` is warn. LOCK-3, MANY-24.
+  Budgets raised by measure: the main entry 109.45 (109.406 KB, 231 B of it), `/all` 258.9 (258.880 KB, 302 B),
+  `/locks` 9.6 (9.571 KB, 77 B).
 - **A lease neither hangs nor lies (code review №12, cluster 8).** A beat the medium never answered — a call that
   hangs rather than fails — was never late and never lost: the holder of a named lock went on while another instance
   took the name once the beat was stale, two holders at once. A beat not answered by the fence is `late` now; a lease

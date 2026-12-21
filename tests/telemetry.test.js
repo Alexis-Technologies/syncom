@@ -1225,7 +1225,7 @@ describe('What the engine adds beyond the write path', () => {
     const hooks = await points('syncom.hook.duration');
     assert.strictEqual(point(hooks, { 'syncom.hook': 'beforeWrite' }).value.count, 2);
     assert.ok(point(hooks, { 'syncom.hook': 'beforeWrite' }).value.sum >= 2);
-    assert.strictEqual((await points('syncom.lock.wait'))[0].value.count, 1);
+    assert.strictEqual((await points('syncom.open.lock.wait'))[0].value.count, 1);
     // Refusals before the handler, by code.
     const unit = storage.sync.unit({ access: 'public', authorize: (context, hello) => hello.token === 'ok' });
     const link = new MemoryLink(unit);

@@ -42,6 +42,7 @@ const GEN_SUFFIX = '~gen';
 const GEN_KEEP = 7 * 24 * 60 * 60 * 1000;
 // How many polls apart a wait that may last for good comes to ask (`isPatient`); a slot's wait the same.
 const PATIENT_POLLS = 20;
+const NOOP = () => {};
 // The wait for the clock to pass the lock's making is bounded: a clock set back spun here for as long as it went back
 // (the token is `last + 1` past it all the same).
 const MAX_TICK_WAIT = 50;
@@ -111,6 +112,7 @@ const kvGrant = (name, token, lease) => ({
   get expiresAt() {
     return lease.expiresAt;
   },
+  subscribe: (listener) => lease.subscribe(listener),
   release: () => lease.release(),
 });
 
@@ -122,6 +124,9 @@ const mutexGrant = (name, held) => ({
   get expiresAt() {
     return held.expiresAt ?? null;
   },
+  // Its renewals told where the engine's mutex tells them (MongoDB's lease): `late`, `renewed` — a slot's lease said
+  // nothing until it was lost.
+  subscribe: (listener) => (typeof held.subscribe === 'function' ? held.subscribe(listener) : NOOP),
   release: () => held.release(),
 });
 

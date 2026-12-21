@@ -114,6 +114,43 @@ describe('Named locks', () => {
   });
 
   describe("what a medium's own", () => {
+    it('should count a lock the close let go of as closed and a wait its caller cut short as aborted, never as lost or failed', async () => {
+      // A telemetry writer of the application's own: what the locks record, how each ended.
+      const recorded = [];
+      const telemetry = {
+        enabled: true,
+        withSpan: (name, attributes, fn) => fn(null),
+        endSpan() {},
+        recordError() {},
+        recordLock: (phase, ms, result) => void recorded.push(`${phase}:${result}`),
+      };
+      const db = await createDatabase({
+        engine: memoryEngine(),
+        path: 'results',
+        plugins: [locks],
+        logger: false,
+        telemetry,
+      });
+      const holding = Promise.withResolvers();
+      const held = db.locks.request('job', (lease) => {
+        holding.resolve();
+        return new Promise((resolve) => lease.signal.addEventListener('abort', resolve, { once: true }));
+      });
+      held.catch(() => {});
+      await holding.promise;
+      // A wait for the name the caller gives up.
+      const controller = new AbortController();
+      const waiting = db.locks.request('job', { signal: controller.signal }, () => 'never');
+      controller.abort(new Error('the caller went away'));
+      await assert.rejects(waiting);
+      await db.close();
+      await assert.rejects(held, { code: 'ALX_ERR_CLOSED' });
+      assert.ok(recorded.includes('held:closed'), recorded.join(' '));
+      assert.ok(!recorded.includes('held:lost'), recorded.join(' '));
+      assert.ok(recorded.includes('wait:aborted'), recorded.join(' '));
+      assert.ok(!recorded.includes('wait:error'), recorded.join(' '));
+    });
+
     it('should let go of a name whose grant could not read its lock back: free for the next request', async (t) => {
       const inner = memoryEngine();
       // The read of the lock just made, after its count, fails once: the medium hiccups.

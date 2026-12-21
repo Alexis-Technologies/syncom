@@ -47,6 +47,7 @@ describe('introspection', () => {
         mode: 'fail',
         expiresAt: 'number',
         lost: false,
+        late: false,
       },
     );
     assert.strictEqual(pinned.i, 0);

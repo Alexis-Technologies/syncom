@@ -45,6 +45,7 @@ describe('a read-only database', () => {
         mode: 'fail',
         expiresAt: 'number',
         lost: false,
+        late: false,
       },
     );
     assert.strictEqual(follower.nodeId, writer.nodeId, 'the same node: it is the same database');
@@ -756,7 +757,7 @@ describe('the lease an engine holds a database by (MongoDB)', () => {
     assert.strictEqual(errors[0].path, 'app');
     assert.deepStrictEqual(states, ['lost'], 'the lease event, once');
     assert.strictEqual(a.stats().readOnly, true);
-    assert.deepStrictEqual(a.stats().lock, { kind: 'native', mode: 'fail', expiresAt: null, lost: true });
+    assert.deepStrictEqual(a.stats().lock, { kind: 'native', mode: 'fail', expiresAt: null, lost: true, late: false });
     await assert.rejects(() => a.insert({ n: 2 }), { code: 'ALX_ERR_READ_ONLY', lease: true });
     await assert.rejects(() => a.update(id, { n: 2 }), { code: 'ALX_ERR_READ_ONLY' });
     assert.deepStrictEqual(await a.get(id), { n: 1 }, 'reads go on');

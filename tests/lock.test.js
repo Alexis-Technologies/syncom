@@ -253,7 +253,7 @@ describe('Exclusive open: the knobs, the race, the timeout', () => {
       message: /still locked/,
     });
     const { expiresAt, ...held } = first.stats().lock;
-    assert.deepStrictEqual(held, { kind: 'kv', mode: 'fail', lost: false });
+    assert.deepStrictEqual(held, { kind: 'kv', mode: 'fail', lost: false, late: false });
     assert.ok(expiresAt > Date.now() && expiresAt <= Date.now() + 30_000, 'the lease lapses within its 30 s');
     await first.close();
     // A stale lock by age: staleAfter tunable, pid absent.
@@ -565,7 +565,7 @@ describe('Exclusive open: the lock key is a lease', () => {
       assert.strictEqual(errors.length, 1, taker);
       assert.strictEqual(errors[0].code, 'ALX_ERR_LEASE_LOST');
       assert.strictEqual(errors[0].cause.reason, 'taken');
-      assert.deepStrictEqual(db.stats().lock, { kind: 'kv', mode: 'fail', expiresAt: null, lost: true });
+      assert.deepStrictEqual(db.stats().lock, { kind: 'kv', mode: 'fail', expiresAt: null, lost: true, late: false });
       await db.close();
       if (taker === 'lock') assert.strictEqual(await fsi.read('reclaim', LOCK_FILE), theirs, 'theirs left as it was');
     }

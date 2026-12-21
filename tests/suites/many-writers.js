@@ -363,6 +363,65 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     assert.strictEqual(await fresh.get('r'), null);
   });
 
+  it('should tell of the slot’s lease as of one writer’s lock: late while its beats fail, renewed once one lands', async (t) => {
+    const { engine, path, open } = cluster(t, { lock: { staleAfter: 300, poll: 20 } });
+    // The slot's beats fail while `failing`: the kv key of a beat is the one refused.
+    let failing = false;
+    const flaky = {
+      ...engine,
+      open: async (at, options) => {
+        const db = await engine.open(at, options);
+        const put = (ns, key, ...rest) =>
+          failing && ns === 'locks' && key.endsWith('~beat')
+            ? Promise.reject(new Error('EIO: the medium failed a write'))
+            : db.kv.put(ns, key, ...rest);
+        return { ...db, kv: { ...db.kv, put } };
+      },
+    };
+    const a = await open({ engine: flaky });
+    a.on('error', () => {});
+    // A slot of a medium that leases by its own mutex (MongoDB) or Web Locks beats no kv key.
+    const raw = await engine.open(path);
+    const isBeaten = (await raw.kv.get('locks', `@slot.${a.stats().writers.slot}`)) !== null;
+    await raw.close();
+    if (!isBeaten) return void t.skip('a slot of this medium beats no kv key: its lease is the engine’s own');
+    const states = [];
+    a.on('lease', (event) => states.push(event.state));
+    failing = true;
+    await waitUntil(() => states.includes('late'), { timeout: 3000 });
+    assert.strictEqual(a.stats().lock.late, true);
+    failing = false;
+    await waitUntil(() => states.includes('renewed'), { timeout: 3000 });
+    assert.strictEqual(a.stats().lock.late, false);
+    assert.strictEqual(a.stats().lock.lost, false);
+  });
+
+  it('should give up the maintenance with the slot: an instance that lost its slot leads nothing, another leads', async (t) => {
+    const { engine, path, open } = cluster(t, { lock: { poll: 20 } });
+    const a = await open();
+    a.on('error', () => {});
+    // Something lives on the maintenance of each: the lock is asked for only then.
+    const ran = { a: 0, b: 0 };
+    a.maintenance.live((db) => {
+      if (db.maintenance.isLeader()) ran.a++;
+      return null;
+    });
+    await waitUntil(() => a.maintenance.isLeader());
+    const { slot } = a.stats().writers;
+    if (!(await lapsed(engine, path, slot))) return void t.skip('a lock of this medium is never lost');
+    const b = await open();
+    b.on('error', () => {});
+    b.maintenance.live((db) => {
+      if (db.maintenance.isLeader()) ran.b++;
+      return null;
+    });
+    // A writes once more: the medium refuses it, the slot is B's — and A's lead goes with it.
+    await assert.rejects(a.set('r', { by: 'a' }), { code: 'ALX_ERR_LEASE_LOST' });
+    await waitUntil(() => !a.maintenance.isLeader() && b.maintenance.isLeader(), { timeout: 5000 });
+    assert.strictEqual(a.stats().readOnly, true);
+    assert.ok(ran.b >= 1, 'what lives on the maintenance runs where it leads now');
+  });
+
   it("should refuse a write of a slot's former holder where it lands: the log keeps the next holder's ops", async (t) => {
     const { engine, path, open } = cluster(t);
     const a = await open();

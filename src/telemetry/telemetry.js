@@ -315,7 +315,7 @@ const createTelemetry = (telemetry, { name: dbName = null, slot = null } = {}) =
         unit: 'ms',
         description: 'Duration of a storage hook, by hook name',
       });
-      lockWait = meter.createHistogram('syncom.lock.wait', {
+      lockWait = meter.createHistogram('syncom.open.lock.wait', {
         unit: 'ms',
         description: 'Time createDatabase() spent taking the directory lock',
       });
