@@ -27,6 +27,12 @@ name becomes the slot, and a slot's origin lives in the database for good, so a 
 deploy (a container id, a timestamp) leaves a new origin behind each time. If you leave `instance` out, the
 process takes the first free slot of `slots` (64 unless you say otherwise).
 
+A name matters more where a process keeps state of its own. What belongs to a node rather than to the database —
+its [local documents](./local), the nodes it [dials](./replication), its keys — lives in its slot. A
+process without a name takes whichever slot is free, so after a restart it may come back as another slot and find
+none of what it kept, while another process reads it in the old one. The first time an unnamed instance writes
+such state, it says so once in the log (`storage.slot.unnamed`).
+
 Size the pool for a restart. A process that crashes keeps its slot until its lease runs out, 30 seconds by
 default, and a rolling deploy runs old and new processes side by side. Twice as many slots as processes is a
 safe number.
@@ -85,8 +91,7 @@ read, or write the hot field from one instance.
 ## Work that only one instance should do
 
 Some work writes for the whole database: [cleaning up tombstones](./cleanup), running a
-[pipeline](./pipeline), keeping a collection in step with [another backend](./replication). Run it from every
-instance and let `db.maintenance` pick the one that does it:
+[pipeline](./pipeline). Run it from every instance and let `db.maintenance` pick the one that does it:
 
 <<< @/examples/several-writers.mjs#maintenance
 
@@ -125,9 +130,11 @@ keeps track of.
 - **Hosting other nodes needs a shared log.** An instance serves [replication](./replication-server) to
   laptops and phones only with `sync.sharedLog`, so that a client reads what every instance wrote and not one
   slot's part of it. [Scaling](./server-scaling) shows the setup.
-- **Some things belong to one writer.** [Tags](./versions), `drop()`, [branches](./branches), rotating an
-  at-rest key and `openShared()` are refused with `ALX_ERR_MANY_WRITERS`. Do them from a maintenance window
-  with one writer.
+- **Some things belong to one writer.** [Tags](./versions), `drop()`, [branches](./branches),
+  `openShared()`, a [connector](./replication) (`replicate()`), [encrypted records](./encryption) and
+  `copyEngine()` (and so rotating an at-rest key) are refused with `ALX_ERR_MANY_WRITERS`. An encrypted record is
+  sealed with one node's key, and every instance is a node of its own: what one sealed, the others could never
+  read. Do these from a maintenance window with one writer.
 - **One mode per database.** A database that several writers have opened refuses a plain open, and the other
   way round, so that a process started with the wrong option cannot write beside the rest.
 - **Unique keys are checked by the storage.** With several writers every unique key is reserved in the

@@ -364,7 +364,11 @@ const ENTRIES = [
   // 106.25 with several writers land what the medium holds: a staged set the group's own, a strict reread of a
   // conflict, a reading held to this instance's landings, held batches landed again (code review №12, cluster 1)
   // (106.224 KB measured, 579 B of it). 106.25, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 106.25 },
+  // 106.8 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (106.785 KB measured, 575 B of it). 106.8, raised by
+  // measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 106.8 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -422,7 +426,11 @@ const ENTRIES = [
   // (10.548 KB measured, 94 B of it). 10.55, raised by measure.
   // 10.6 with the engines count their reservations (uniques.count), stats().uniques (10.570 KB measured, 23 B of
   // it). 10.6, raised by measure.
-  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.6 },
+  // 10.75 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (10.710 KB measured, 143 B of it). 10.75, raised by
+  // measure.
+  { label: 'idb backend — browser (@alexify/syncom/idb)', entry: 'src/idb/idb.js', platform: 'browser', budget: 10.75 },
   // The engine over SQLite (src/sqlite/sqlite.js): node:sqlite required inside the factory, so a node-only row with no
   // browser budget (engines plan, E4).
   { label: 'sqlite engine — node (@alexify/syncom/sqlite)', entry: 'src/sqlite/sqlite.js', platform: 'node' },
@@ -500,7 +508,11 @@ const ENTRIES = [
     // 122 B of it). 17.3, raised by measure.
     // 17.35 with the mark of a key pair being made (src/crypto/keys.js): a pair cut short between its halves is made
     // again (17.326 KB measured, 45 B of it). 17.35, raised by measure.
-    budget: 17.35,
+    // 17.75 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+    // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
+    // a node's state told the slot's (code review №12, cluster 2) (17.713 KB measured, 380 B of it). 17.75, raised
+    // by measure.
+    budget: 17.75,
   },
   // A store of their own for the attachments' bytes: the contract's check, the engine wrapper and its door, the store
   // in memory — with the engine contract (engine.js) and the blobs' door it stands on (2.633 KB measured,
@@ -1136,7 +1148,11 @@ const ENTRIES = [
   // 253.85 with several writers land what the medium holds: a staged set the group's own, a strict reread of a
   // conflict, a reading held to this instance's landings, held batches landed again (code review №12, cluster 1)
   // (253.831 KB measured, 544 B of it). 253.85, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 253.85 },
+  // 254.5 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (254.500 KB measured, 685 B of it). 254.5, raised by
+  // measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 254.5 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1339,7 +1355,11 @@ const ENTRIES = [
     // again (17.637 KB measured, 40 B of it). 17.65, raised by measure.
     // 17.7 with the temporary files a crash left are swept (fsi.sweep, db.sweep, Database#tidy) (17.663 KB measured,
     // 27 B of it). 17.7, raised by measure.
-    budget: 17.7,
+    // 18.05 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+    // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
+    // a node's state told the slot's (code review №12, cluster 2) (18.020 KB measured, 365 B of it). 18.05, raised
+    // by measure.
+    budget: 18.05,
   },
   // The backends as blocks: the Map in memory; the multi-level cache over
   // several (with the contract check it shares with the core).
@@ -1783,7 +1803,11 @@ const ENTRIES = [
     // 84 B of it). 46.85, raised by measure.
     // 46.9 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (46.883 KB measured, 45 B of
     // it). 46.9, raised by measure.
-    budget: 46.9,
+    // 47.25 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+    // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid,
+    // a node's state told the slot's (code review №12, cluster 2) (47.223 KB measured, 348 B of it). 47.25, raised
+    // by measure.
+    budget: 47.25,
   },
   // Local documents: a store over the `local` kv namespace, the plugin — measured with the kv namespace and the
   // contained event it shares with the core (collections plan, C4.1). 2.3 measured; 2.5.
@@ -1932,7 +1956,11 @@ const ENTRIES = [
   // again (14.511 KB measured, 44 B of it). 14.55, raised by measure.
   // 14.6 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (14.562 KB measured, 35 B of it).
   // 14.6, raised by measure.
-  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.6 },
+  // 14.9 with the instances of a database several write fenced by nothing from outside: the slots asked before a
+  // drop's lock, a copy refused, an open's own mark taken off, an encrypted record refused and said with its sid, a
+  // node's state told the slot's (code review №12, cluster 2) (14.895 KB measured, 341 B of it). 14.9, raised by
+  // measure.
+  { label: 'dump — browser (@alexify/syncom/dump)', entry: 'src/dump/dump.js', platform: 'browser', budget: 14.9 },
   // Connectors: a collection kept in step with a backend through pull/push handlers, the checkpoint in the `connector`
   // kv namespace (sync-parity plan, S2). The plan said 5; measured alone it brings shape.js (the id check, the canonical
   // JSON it compares a document by) and the emitter — 7.0; 7.5, raised by name.

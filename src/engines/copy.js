@@ -16,7 +16,7 @@
 // medium's own name of the record, and the target names it its own way; nor is
 // a unique key's reservation (the `uniques` store and kv namespace): derived from
 // the records, made again by the target's open. Requires
-// engine.js, local-id.js, errors.js, lock.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
+// engine.js, local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js (the keys' file mode) and crypto/hasher.js only. A
 // target without a blobs store while the source holds blobs is refused
 // (ALX_ERR_BLOBS_UNSUPPORTED) before anything is written.
 
@@ -26,6 +26,7 @@ const { KEY_FILE_MODE } = require('../crypto/keys.js');
 const { createHasher } = require('../crypto/hasher.js');
 const { SyncomError, ArgumentError } = require('../errors.js');
 const { acquireLock, isLockKey, LOCKS_NAMESPACE, WAITS_NAMESPACE } = require('./../lock.js');
+const { isMarkedMany, manyWriters } = require('../concurrent.js');
 
 const NODE_FILE = 'node.json';
 // The mark of a copy in flight on its target (written first, taken away last): a target that carries one and no
@@ -243,6 +244,12 @@ const copyEngine = async (from, to, { path, targetPath = path, batch = 500, blob
   if (!Number.isInteger(batch) || batch < 1) throw new ArgumentError('copyEngine(): batch must be a positive integer');
   if (blobs !== 'verify' && blobs !== 'carry') throw new ArgumentError("copyEngine(): blobs is 'verify' or 'carry'");
   const source = checkEngineDb(await from.open(path, {}), 'copyEngine(from)');
+  // A database several instances write is no one writer's to copy: its nodes are its slots', and the lease taken to
+  // hold it fenced every instance of it over MongoDB. Refused before anything is held.
+  if (await isMarkedMany(source)) {
+    await source.close();
+    throw manyWriters(`copyEngine() of the database at ${path}`, 'copy', { path });
+  }
   let target = checkEngineDb(await to.open(targetPath, {}), 'copyEngine(to)');
   const held = [];
   const counts = { records: 0, pieces: 0, copies: 0, kv: 0, entries: 0, blobs: 0 };

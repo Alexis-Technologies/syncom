@@ -2751,6 +2751,26 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **Nothing from outside fences the instances of a database several write (code review №12, cluster 2).** A
+  `dropDatabase()` of such a database took the engine's lease before it asked whether a slot was held: it refused
+  as it should (`ALX_ERR_LOCKED`), but over MongoDB the lease's generation was one up already, and every instance
+  opened before it lost its lease at its next write — read-only until restarted. `copyEngine()` (and so
+  `rotateAtRest()`) never asked at all: it copied a live database of several writers, slots and all, behind their
+  backs, and fenced them the same way. The slots are asked before any lock now — one helper for an open, a drop and a
+  copy (`refuseHeldSlots`) — and a copy of such a database is refused (`ALX_ERR_MANY_WRITERS`, `details.feature:
+  'copy'`, `path`). An open of several writers that failed after it marked the database (`writers.json`) left the
+  mark, and the next plain open was refused although nobody had written it as several: the mark it made is taken
+  off where no slot is held. An encrypted record is one node's — sealed under that node's key — and under several
+  writers every instance is a node of its own: what one sealed, the next could not read, nor the same process back
+  as another slot, and the error was the cipher's own, with no code (`ERR_OSSL_RSA_OAEP_DECODING_ERROR`).
+  `encrypted: true` under `writers: 'many'` is refused (`ALX_ERR_MANY_WRITERS`, `'encrypted'`), and a sealed record
+  this node's key does not open is `ALX_ERR_DECRYPT_FAILED` with its `sid` and `reason: 'key'`, under one writer too.
+  What is a node's — its local documents, the nodes it dials, its keys — is its slot's: an instance that took the
+  first free slot rather than one it names says so once, at the first such write (`storage.slot.unnamed`). MANY-3,
+  MANY-11.
+  Budgets raised by measure: the main entry 106.8 (106.785 KB, 575 B of it), `/all` 254.5 (254.500 KB, 685 B),
+  `/engines` 17.75 (17.713 KB, 380 B), `/encryption` 18.05 (18.020 KB, 365 B), `/versions` 47.25 (47.223 KB, 348 B),
+  `/dump` 14.9 (14.895 KB, 341 B), `/idb` 10.75 (10.710 KB, 143 B).
 - **What several writers land is what the medium holds (code review №12, cluster 1).** Five ways an instance of
   `writers: 'many'` came to read, or to leave on the medium, something no write made. A group given up after a
   conflict left its staged set to the next group handed its seqs — a peer's page, which stages nothing — and that

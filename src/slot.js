@@ -12,19 +12,15 @@
 // checkpoints, uploads, blobs. The slot's handle is opened with the lock's `holder` (`open(path, { slot, holder })`):
 // the MEDIUM refuses a write of a holder it no longer knows (ALX_ERR_LEASE_LOST) — a holder that paused past its
 // lease would otherwise write on under the origin the next holder has, one op over the other in the slot's log.
-// Requires named-lock.js, lock.js and errors.js only.
+// Requires named-lock.js, lock.js, concurrent.js and errors.js only.
 
 const { PATIENT_POLLS, acquireNamed, heldNames } = require('./named-lock.js');
 const { DEFAULT_STALE, sleep } = require('./lock.js');
 const { SyncomError } = require('./errors.js');
+const { WRITERS_FILE, isMarkedMany } = require('./concurrent.js');
 
 // The named lock a slot is held by: `@slot.<name>`.
 const SLOT_LOCKS = '@slot.';
-// The key of the database's root namespace that marks it as several instances' (`{ mode: 'many' }`): written before
-// the first slot is taken and kept — one writer over such a database would write beside them, so a default open is
-// refused while it is there, and `writers: 'one'` given by name takes it off once no slot is held.
-const WRITERS_FILE = 'writers.json';
-
 // A slot's node, said in the database's root namespace: `slot.<name>.json`, `{ origin }` — written by the slot's
 // holder once its identity is read. Every instance reads them: an op that names a sibling slot's origin is the
 // database's own, however it came back (src/apply.js `admit`).
@@ -51,23 +47,28 @@ const readOrigins = async (db, origins) => {
   return origins;
 };
 
-/** Whether the database is marked as several instances' (`writers.json` of its root namespace). */
-const isMarkedMany = async (db) => {
-  const text = await db.kv.get('', WRITERS_FILE);
-  if (text === null) return false;
-  try {
-    return JSON.parse(text)?.mode === 'many';
-  } catch {
-    return false;
-  }
-};
-
 /** The slots of the database at `path` a live instance holds now, by name — read, none taken (`heldNames`). */
 const heldSlots = async ({ db, path, staleAfter }) => {
   const names = await heldNames({ db, path, prefix: SLOT_LOCKS, staleAfter });
   const slots = [];
   for (let i = 0; i < names.length; i++) slots.push(names[i].slice(SLOT_LOCKS.length));
   return slots;
+};
+
+/**
+ * A database several instances write, taken as one writer's (an open with `writers: 'one'`, a drop): refused while a
+ * live instance holds a slot (ALX_ERR_LOCKED naming the slot's lock) — read, never taken. Asked BEFORE any lock of the
+ * database and again under it: the engine's lease is what fences every slot over MongoDB, and taken to look it fenced
+ * the instances it then refused to drop. `where` says the database (`Database at <path>`, or its name).
+ */
+const refuseHeldSlots = async ({ db, path, where = `Database at ${path}`, staleAfter }) => {
+  const slots = await heldSlots({ db, path, staleAfter });
+  if (slots.length === 0) return;
+  throw new SyncomError(`${where}: slot ${slots[0]} is held by another instance`, {
+    code: 'ALX_ERR_LOCKED',
+    path,
+    lock: `${SLOT_LOCKS}${slots[0]}`,
+  });
 };
 
 // The kv namespaces that are a node's: its identity and name (the root), its keys, the proofs of its log, its
@@ -191,10 +192,11 @@ const acquireSlot = async (given) => {
 
 module.exports = {
   WRITERS_FILE,
+  isMarkedMany,
   slotFile,
   readOrigins,
-  isMarkedMany,
   heldSlots,
+  refuseHeldSlots,
   NODE_NAMESPACES,
   nodeNamespace,
   slotView,

@@ -187,11 +187,13 @@ const local = Object.freeze({
   setup({ db, storage, logger }) {
     const store = kvNamespace(db.kv, NAMESPACE);
     const told = (key, value) => notify(storage, logger, 'local', { key, value });
-    // The database's refusal of a write (closed, read-only), taken from its seam at the first write.
-    let refuse = null;
+    // The database's refusal of a write (closed, read-only), taken from its seam at the first write; and its word that
+    // a local document is the slot's under several writers (`slotBound`: told once where the slot is no named one).
+    let seam = null;
     const guard = (what) => {
-      refuse ??= storage[SOURCE].guard;
-      refuse(what);
+      seam ??= storage[SOURCE];
+      seam.guard(what);
+      seam.slotBound('a local document');
     };
     return { local: new LocalStore(store, '', told, logger, guard) };
   },

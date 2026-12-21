@@ -257,6 +257,8 @@ class SyncManager extends Emitter {
   async addNode(nodeData) {
     const { url, token, scopes, direction = 'both' } = nodeData ?? {};
     if (typeof url !== 'string' || url.length === 0) throw new ArgumentError('Node URL is required');
+    // The nodes a node dials are its own: under several writers, its slot's (told once where the slot is no named one).
+    this.#storage[SOURCE].slotBound('a registered node');
     if (this.#nodes.has(url)) {
       throw new SyncomError(`Node with URL ${url} already exists`, { code: 'ALX_ERR_NODE_EXISTS', url });
     }

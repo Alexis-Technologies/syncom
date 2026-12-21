@@ -617,6 +617,26 @@ class EntryStore {
   }
 
   // A stored record (the engine's, parsed) as an entry: checked against its
+  // A sealed record's data as this node's key opens it. One the key does not open — another node sealed it (a slot of
+  // several writers, a process back as another slot), or its ciphertext is torn — is said with a code and the record,
+  // never as the cipher's own words (`ERR_OSSL_RSA_OAEP_DECODING_ERROR`). The plugin missing is said as it is.
+  async #opened(sid, data) {
+    try {
+      return await this.#decrypt(data);
+    } catch (cause) {
+      if (cause?.code === 'ALX_ERR_PLUGIN_MISSING') throw cause;
+      throw new SyncomError(
+        `Record ${sid} does not open with this node's key (another node sealed it, or it is torn)`,
+        {
+          code: 'ALX_ERR_DECRYPT_FAILED',
+          sid,
+          reason: 'key',
+          cause,
+        },
+      );
+    }
+  }
+
   // chain block (unless `isChecked` is false: a rebuild's row, never an entry
   // a reader is handed), decrypted when sealed, its pieces made whole.
   async #fromStored(sid, stored, isChecked = true) {
@@ -627,7 +647,7 @@ class EntryStore {
     }
     const rev = this.#isConcurrent && typeof stored.rev === 'number' ? stored.rev : undefined;
     if (encrypted) {
-      const sealed = { data: await this.#decrypt(data), meta: null, encrypted: true, block };
+      const sealed = { data: await this.#opened(sid, data), meta: null, encrypted: true, block };
       if (stored._id !== undefined) sealed._id = stored._id;
       if (rev !== undefined) sealed.rev = rev;
       return sealed;

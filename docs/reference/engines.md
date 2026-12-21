@@ -386,7 +386,12 @@ instances write one database at once (`createDatabase({ writers: 'many' })`), ea
 - **`engine.open(path, { slot })`.** The slot is a text of a record sid's class (an `ArgumentError` otherwise). The
   handle's `log` store is the slot's own — its entries, its index and its segments, apart from every other slot's
   and from the log of a handle opened without one — and every other store (`kv`, `records`, `pieces`, `copies`,
-  `uniques`, `catalog`, `blobs`) is the path's, shared. `remove(path)` takes every slot's log.
+  `uniques`, `catalog`, `blobs`) is the path's, shared. `remove(path)` takes every slot's log. Above the engine the
+  core lays a NODE's kv namespaces under the slot (`~<slot>`, `~<slot>/<ns>`: its identity and name, its keys, the
+  proofs of its log, its shared log's cursor, its local documents, the nodes it dials, its chain's index): what is a
+  node's is its slot's, whichever process holds it — an instance that takes the first free slot rather than one it
+  names is told so once at the first such write (`storage.slot.unnamed`), and an encrypted record, sealed under
+  one node's key, is refused under several writers (`ALX_ERR_MANY_WRITERS` `encrypted`).
 - **`engine.open(path, { slot, holder })`.** A slot is held by a named lock (`@slot.<name>`), and its handle is
   opened as that lock's holder: `holder` is what the lock answered — `EngineMutex.holder` where the engine holds
   named locks itself (MongoDB: `{ name, owner, gen }`), `{ name, id }` where the lock is a key of the `locks` kv

@@ -25,6 +25,7 @@ const { waitUntil } = require('../utils/mesh.js');
 const { MemoryLink } = require('../utils/memory-link.js');
 const { createMemorySharedLog } = require('../utils/shared-log.js');
 const { SOURCE } = require('../../src/symbols.js');
+const { copyEngine } = require('../../src/engines/copy.js');
 
 let n = 0;
 
@@ -1189,6 +1190,87 @@ const runManyWriterTests = (medium, { lapse = null } = {}) => {
     refuse(0);
     await db.update(sid, { n: 4 });
     assert.strictEqual((await db.get(sid)).n, 4, 'the seqs taken back: the next write goes on');
+  });
+
+  it('should leave every instance writing where a drop is refused, and refuse a copy of a database several write', async (t) => {
+    const { engine, path, open } = cluster(t);
+    const a = await open();
+    a.on('error', () => {});
+    await a.set('r1', { by: 'a' });
+    // Neither takes the engine's lease of a database several instances write: taken, it fenced every instance
+    // opened before it (MongoDB), each read-only from its next write on.
+    await assert.rejects(dropDatabase(path, { engine }), { code: 'ALX_ERR_LOCKED' });
+    await assert.rejects(copyEngine(engine, memoryEngine(), { path }), {
+      code: 'ALX_ERR_MANY_WRITERS',
+      details: { feature: 'copy', path },
+    });
+    const b = await open();
+    await b.set('r1', { by: 'b' });
+    await waitUntil(async () => (await a.get('r1'))?.by === 'b');
+    await a.set('r2', { by: 'a' });
+    assert.strictEqual(a.readOnly, false, 'the instance opened before writes on');
+    await waitUntil(async () => (await b.get('r2'))?.by === 'a');
+  });
+
+  it('should take off the mark an open of several writers made and then failed, while no slot is held', async (t) => {
+    const inner = medium();
+    let isFailing = true;
+    // The slot's handle fails once to open: the open fails after it marked the database several instances'.
+    const failing = {
+      ...inner,
+      open: (at, options) => {
+        if (options?.slot !== undefined && isFailing) {
+          isFailing = false;
+          return Promise.reject(Object.assign(new Error('the medium is away'), { code: 'EIO' }));
+        }
+        return inner.open(at, options);
+      },
+    };
+    const path = `unmark-${process.pid}-${++n}`;
+    await assert.rejects(createDatabase({ engine: failing, path, logger: false, writers: 'many' }), { code: 'EIO' });
+    // Nobody wrote it as several instances: one writer opens it as ever.
+    const one = await createDatabase({ engine: inner, path, logger: false });
+    t.after(() => one.close());
+    assert.deepStrictEqual(one.stats().writers, { mode: 'one' });
+  });
+
+  it('should refuse an encrypted record under several writers, and say which record a node’s key does not open', async (t) => {
+    const engine = medium();
+    const path = `sealed-${process.pid}-${++n}`;
+    const one = await createDatabase({ engine, path, logger: false });
+    const sealed = await one.insert({ pin: '1234' }, { encrypted: true });
+    await one.close();
+    const many = await createDatabase({ engine, path, logger: false, writers: 'many' });
+    t.after(() => many.close());
+    // A sealed record is one node's: under several writers every instance is a node of its own, with its own keys.
+    await assert.rejects(many.insert({ pin: '5678' }, { encrypted: true }), {
+      code: 'ALX_ERR_MANY_WRITERS',
+      details: { feature: 'encrypted' },
+    });
+    // What another node sealed is not this one's to open — said with a code and the record, never the cipher's words.
+    await assert.rejects(many.get(sealed), { code: 'ALX_ERR_DECRYPT_FAILED', sid: sealed, reason: 'key' });
+  });
+
+  it('should warn once an instance that keeps a node’s own state in a slot it did not name', async (t) => {
+    const told = [];
+    const logger = { debug() {}, info() {}, warn: (record) => told.push(record), error() {} };
+    const { open } = cluster(t);
+    const unnamed = await open({ logger });
+    await unnamed.local.set('cursor', 1);
+    await unnamed.local.set('cursor', 2);
+    await unnamed.sync.addNode({ url: 'mem://elsewhere' });
+    const said = told.filter((record) => record.event === 'storage.slot.unnamed');
+    assert.strictEqual(said.length, 1, JSON.stringify(said));
+    assert.deepStrictEqual([said[0].slot, said[0].what], [unnamed.stats().writers.slot, 'a local document']);
+    told.length = 0;
+    const named = await open({ logger, writers: { mode: 'many', instance: 'worker' } });
+    await named.local.set('cursor', 1);
+    await named.sync.addNode({ url: 'mem://elsewhere' });
+    assert.deepStrictEqual(
+      told.filter((record) => record.event === 'storage.slot.unnamed'),
+      [],
+      'a slot the process names is its own',
+    );
   });
 
   it('should lay nothing a failed group staged, whatever group comes next at its seqs: a peer page, a reopen', async (t) => {

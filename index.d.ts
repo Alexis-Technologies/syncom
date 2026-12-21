@@ -2352,9 +2352,12 @@ export interface StorageOptions<S extends Schema = Schema> {
    * write lands at once (`defer: 0`), and the others' writes are heard through the engine's change stream. Needs an
    * engine with `capabilities.concurrent` (MongoDB with `transactions` and `changes`, SQLite, IndexedDB with a
    * channel). What one writer alone may do is refused (`ALX_ERR_MANY_WRITERS`, `details.feature`): `tag()` and a
-   * database that has tags, `drop()`, `branch()`, `openShared()`, `replicate()`, and `sync.unit()` and
-   * `createPipeline()` without a `sync.sharedLog` (`'hosting'`, `'pipeline'`: an instance's own log is its slot's
-   * writes alone); a follower (`readOnly`),
+   * database that has tags, `drop()`, `branch()`, `openShared()`, `replicate()`, an encrypted record (`'encrypted'`:
+   * a sealed record is one node's, and every instance a node of its own), `copyEngine()` and `rotateAtRest()` of such a
+   * database (`'copy'`), and `sync.unit()` and `createPipeline()` without a `sync.sharedLog` (`'hosting'`,
+   * `'pipeline'`: an instance's own log is its slot's writes alone). What is a node's — its local documents, the nodes
+   * it dials, its keys — is its SLOT's: name the instance (`instance`) where such state must follow the process, or a
+   * restart into another free slot finds none of it (`storage.slot.unnamed`, told once); a follower (`readOnly`),
    * `lock: false` and `closeDuplicates` are `TypeError`s. One writer and several never write one database
    * at once: the first `'many'` open marks the database, an open without `writers: 'many'` is refused from then on
    * (`ALX_ERR_MANY_WRITERS`, `details.feature: 'one'`), and `'one'` given by name makes it one writer's again once no

@@ -22,6 +22,7 @@ const { traced, now } = require('./telemetry/writer.js');
 const { GLOBAL_SCOPE } = require('./scope.js');
 const { ENTRIES } = require('./symbols.js');
 const { keepRev } = require('./local-id.js');
+const { manyWriters } = require('./concurrent.js');
 const { isPlainObject, asJson, VALIDATED, MAX_MESSAGE, isRecordSid, invalidSid } = require('./shape.js');
 const { nestsWithin, MAX_JSON_DEPTH, MAX_WIRE_DEPTH } = require('./shape.js');
 const { ancestorsOf, isUnderLocalId } = require('./paths.js');
@@ -766,8 +767,12 @@ const visibleOf = (core, current, when) =>
 
 const prepare = async (core, type, sid, payload, options) => {
   const { source = null, via = null, from = null, encrypted = false, actor, expect = null, message } = options;
+  // A sealed record is one node's, under that node's key; every instance of several writers is a node of its own,
+  // with keys of its own: what one sealed the others never open, nor one that came back as another slot.
+  if (encrypted && core.many) throw manyWriters('An encrypted record', 'encrypted');
   const opMessage = messageArg(message);
   const current = await core.current(sid);
+  if (current?.encrypted === true && core.many) throw manyWriters('A write of an encrypted record', 'encrypted');
   if (expect === ABSENT && current && (current.encrypted || isAlive(current))) {
     throw new SyncomError(`Record ${sid} exists already`, {
       code: 'ALX_ERR_EXISTS',

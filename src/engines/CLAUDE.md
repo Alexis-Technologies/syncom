@@ -17,7 +17,8 @@ src/engines/copy.js       copyEngine(from, to, { path, batch, blobs }): the data
                           the blobs (a read piped into a session where both engines stream, hashed as it goes), records with their pieces, a tag's
                           copies, the log (sealed entries as one segment, `batch` a group; open groups as they were) and its
                           index — both held for the copy, the target empty (ALX_ERR_TARGET_NOT_EMPTY), a failure
-                          taken away again — requires engine.js, local-id.js, errors.js, lock.js, crypto/keys.js, crypto/hasher.js only
+                          taken away again; a database several instances write refused (ALX_ERR_MANY_WRITERS `copy`) — requires engine.js,
+                          local-id.js, errors.js, lock.js, concurrent.js, crypto/keys.js, crypto/hasher.js only
 ```
 
 ## Rules

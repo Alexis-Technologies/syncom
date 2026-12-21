@@ -46,7 +46,17 @@ const { withFields } = require('./logger.js');
 const registry = require('./registry.js');
 const { filesEngine } = require('./files/files.js');
 const { acquireLock, peekLock } = require('./lock.js');
-const { WRITERS_FILE, slotFile, readOrigins, isMarkedMany, heldSlots, slotView, acquireSlot } = require('./slot.js');
+const { manyWriters } = require('./concurrent.js');
+const {
+  WRITERS_FILE,
+  slotFile,
+  readOrigins,
+  isMarkedMany,
+  heldSlots,
+  refuseHeldSlots,
+  slotView,
+  acquireSlot,
+} = require('./slot.js');
 const { acquireNamed, sweepCounts } = require('./named-lock.js');
 const { reservedKeys, syncReservations } = require('./reservations.js');
 const { Maintenance } = require('./maintenance.js');
@@ -171,13 +181,6 @@ const NAME_FILE = 'name.json';
 // How many origins that are no slot's an instance of several writers remembers before it starts over.
 const STRANGERS_MAX = 10_000;
 
-// What several writers cannot do (`writers: 'many'`): ALX_ERR_MANY_WRITERS, naming it.
-const manyWriters = (what, feature) =>
-  new DataError(`${what} is one writer's: writers: 'many' refuses it`, {
-    code: 'ALX_ERR_MANY_WRITERS',
-    details: { feature },
-  });
-
 const createDatabase = (options) => new Database(options);
 
 // Whether a proper prefix of the path `field` is among `prefixes` (a Set): `a` or `a/b` for `a/b/c`.
@@ -261,6 +264,8 @@ class Database extends Emitter {
   // local write meets one of their records. Held until the next open, the instance could not write such a record:
   // its entry carries no rev, so every try of a write of it met the conflict, the medium healthy (review №12, R-6).
   #heldBatches = [];
+  // Whether `storage.slot.unnamed` was told (`#slotBound`).
+  #isSlotTold = false;
   #relanding = { timer: null, tries: 0, running: null };
   // The write sets staged for the groups on their way, by the group's own entries (`#stageLanding`): a group that
   // failed leaves its set to nobody. Keyed by first seq, the next group handed those seqs — a peer's page, which
@@ -638,6 +643,16 @@ class Database extends Emitter {
     );
   }
 
+  // Several writers: what is a NODE's — its local documents, the nodes it dials, its keys — lives under its slot
+  // (src/slot.js NODE_NAMESPACES). A slot taken as the first free one of the pool is whichever was free: the process
+  // back after a restart may be another slot, and find none of what it kept, while another process reads it. Told once
+  // an instance, the first time such state is written, so the application names its instances (`writers.instance`).
+  #slotBound(what) {
+    if (!this.#isMany || this.#settings.writers.instance !== null || this.#isSlotTold) return;
+    this.#isSlotTold = true;
+    this.#logger.warn({ event: 'storage.slot.unnamed', path: this.#path, slot: this.#slot, what });
+  }
+
   // A duplicate a backfill found: counted, and told — where anybody listens yet.
   #duplicateFound(event) {
     this.#uniqueStats.duplicates++;
@@ -879,13 +894,12 @@ class Database extends Emitter {
         details: { feature: 'one', path: this.#path },
       });
     }
-    const slots = await heldSlots({ db, path: this.#path, staleAfter: this.#lockOptions?.staleAfter });
-    if (slots.length > 0) {
-      throw new SyncomError(`Database ${this.#where()}: slot ${slots[0]} is held by another instance`, {
-        code: 'ALX_ERR_LOCKED',
-        path: this.#path,
-      });
-    }
+    await refuseHeldSlots({
+      db,
+      path: this.#path,
+      where: `Database ${this.#where()}`,
+      staleAfter: this.#lockOptions?.staleAfter,
+    });
     return true;
   }
 
@@ -905,11 +919,29 @@ class Database extends Emitter {
     });
   }
 
-  // The database marked as several instances': written once, before the first slot is taken, and kept.
+  // The database marked as several instances': written once, before the first slot is taken, and kept. Whether this
+  // open wrote it.
   async #markMany() {
-    if (await isMarkedMany(this.#slotHandle)) return;
+    if (await isMarkedMany(this.#slotHandle)) return false;
     const store = kvNamespace(this.#slotHandle.kv, '');
     await store.put(WRITERS_FILE, JSON.stringify({ mode: 'many' }), { atomic: true });
+    return true;
+  }
+
+  // An open of several writers that failed after it marked the database: the mark taken off again where no slot is
+  // held — nobody wrote the database as several instances, and one writer opens it as ever. A mark that was there
+  // before stays: it is the database's.
+  async #unmarkFailed() {
+    try {
+      const slots = await heldSlots({
+        db: this.#slotHandle,
+        path: this.#path,
+        staleAfter: this.#lockOptions?.staleAfter,
+      });
+      if (slots.length === 0) await kvNamespace(this.#slotHandle.kv, '').remove(WRITERS_FILE);
+    } catch (cause) {
+      this.#logger.warn({ event: 'open.unmark.failed', path: this.#path, err: cause });
+    }
   }
 
   // Several writers: the named lock `@maintenance`, waited for as long as it takes (the close cuts it short).
@@ -945,12 +977,13 @@ class Database extends Emitter {
     const lock = this.#lockOptions ?? {};
     const options = { logger: this.#logger, durable: this.#settings.durable };
     this.#slotHandle = checkEngineDb(await engine.open(this.#path, options), 'createDatabase({ engine })');
+    let isMarked = false;
     try {
       // One writer and several never write one database at once: the one writer's lock is read (never taken) before
       // the database is marked several instances', and again once the slot is held — each side takes its own, then
       // reads the other's, so of two that open at once at least one sees the other.
       await this.#refuseBesideOne();
-      await this.#markMany();
+      isMarked = await this.#markMany();
       const slotAskedMs = now();
       const held = await acquireSlot({
         db: this.#slotHandle,
@@ -990,6 +1023,7 @@ class Database extends Emitter {
     } catch (error) {
       this.#unhear?.();
       await this.#lock?.release().catch((cause) => this.#logger.warn({ event: 'open.release.failed', err: cause }));
+      if (isMarked) await this.#unmarkFailed();
       await this.#db?.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
       await this.#slotHandle.close().catch((cause) => this.#logger.warn({ event: 'open.close.failed', err: cause }));
       throw error;
@@ -2208,6 +2242,9 @@ class Database extends Emitter {
         this.#closers.add(fn);
         return () => this.#closers.delete(fn);
       },
+      // A node's own state written in this instance's slot (`what`: a local document, a registered node): told once an
+      // instance where the slot is the first free one of the pool rather than one the process names.
+      slotBound: (what) => this.#slotBound(what),
       // A plugin's own write (a local document) refused as the queue would refuse a write: closed, or read-only.
       guard: (what) => {
         if (this.#isClosed) throw new SyncomError('Storage is closed', { code: 'ALX_ERR_CLOSED' });
