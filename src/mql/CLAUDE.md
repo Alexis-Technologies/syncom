@@ -24,7 +24,7 @@ src/mql/base.js           what the zone says once: refuse (its ArgumentError, `d
                           isPlainObject (never an array, a Date or a RegExp), valueOf (a value as stored: a Date its ISO text,
                           its depth bounded, MAX_VALUE_DEPTH), and the rule of a name from outside — isName, isDotted (64
                           segments at most), isOwnKey: a path's segment of the core's (never `__proto__`), and no operator —
-                          requires paths.js and argument-errors.js only
+                          requires paths.js, shape.js and argument-errors.js only
 src/mql/filter.js         toQuery (a filter of MongoDB's as syncom's query), toSort, seedOf (an upsert's equalities) — requires
                           base.js only
 src/mql/update.js         updateOf (checked), deltaOf (syncom's operators over a field, a path into one in memory), upsertOf,
@@ -123,6 +123,8 @@ $options }`, which the filter takes). A reader reads through `this.select` alone
   shapes are written from the MongoDB manual and the Node.js driver's documented signatures (driver Apache-2.0,
   server SSPL: `THIRD_PARTY_NOTICES.md` says so); no code, no test and no message of theirs is taken. A behaviour
   the manual does not settle is settled by `tests/mql.mongodb.test.js` against a real server, and written here.
-- **What is out of scope is refused by name:** `watch()` as a change stream, `createIndex`, `listCollections`,
-  `db.collection()`, `$out`, `$merge`, `$lookup`, `$graphLookup`, `$facet`, window functions, positional updates and
-  `arrayFilters`, sessions, collations, BSON types (the numeric aliases are one `number`, the rest match nothing).
+- **What is out of scope is refused by name, or absent:** an operator, a stage or an option of it is an ArgumentError
+  naming it — `$out`, `$merge`, `$lookup`, `$graphLookup`, `$facet`, window functions, positional updates and
+  `arrayFilters`, sessions, collations, BSON types (the numeric aliases are one `number`, the rest match nothing) —
+  and a method of it is not on the collection at all: `watch()` as a change stream, `createIndex`, `listCollections`,
+  `db.collection()` (no stub of each: the bundle carries none, and the guide says so).

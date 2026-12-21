@@ -2751,6 +2751,18 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Fixed
 
+- **An `insertMany` of documents that name no sid reads them in one read; one bound, one list (code review №12,
+  cluster 4).** Each document an `insertMany()` or a `bulkWrite()` inserted without a `sid` was a point read of its
+  own — the sid minted at its insert, read to see it absent: 500 of 2 012 statements of one call. The sids of a page's
+  unnamed documents are minted ahead and read with the named ones in the page's one read (a transaction's
+  `tx[MINT](count)`, beside `tx[WARM]`). `/mql`'s bound of a value's depth is taken from the core's
+  (`MAX_JSON_DEPTH`), and a test holds a pattern's to the cursor's (`MAX_REGEX`) and the methods walked at the door
+  (`WALKED`) to the plugin's methods. The guide said `watch()`, `createIndex()`, `listCollections()` and
+  `db.collection()` were an `ArgumentError` that names them: they are not on a collection at all, as it says now.
+  TXN-5.
+  Budgets raised by measure: the main entry 107.25 (107.233 KB, 79 B of it), `/all` 256.35 (256.305 KB, 159 B),
+  `/sync` 51.8 (51.762 KB, 17 B), `/query` 19.25 (19.201 KB, 16 B), `/attachments` 12.35 (12.301 KB, 16 B), `/undo`
+  9.55 (9.503 KB, 14 B), `/local` 3.45 (3.409 KB, 14 B), `/cleanup` 4.05 (4.006 KB, 14 B).
 - **A pattern the database refuses is refused wherever it is, and nothing of a stored value is a prototype (code
   review №12, cluster 4).** `regex: false` and `limits.pattern` went round two ways: the walk for a pattern stopped,
   silent, past 64 levels, and a filter of 32 `$and`s — one the translation takes, two levels each — ran `^(a+)+$` at

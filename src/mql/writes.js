@@ -10,8 +10,9 @@
 // inserts in a row as one transaction a page; an operation refused on its own account (src/collection.js ROW_CODES,
 // the TypeError family) is a verdict, the rest go on unless `ordered` — and once all ran, `ALX_ERR_BULK_WRITE` says
 // which (`writeErrors`, JSON) and what the others did (`result`); a failure of the batch is thrown as it is.
-// The records a page's writes name are read ahead in ONE read of the engine (`tx[WARM]`, src/symbols.js), and an
-// update by operators is held to the fields it touched (`[VIEW]`, `tx[CHANGED]`): no reading copied to compare.
+// The records a page's writes name are read ahead in ONE read of the engine (`tx[WARM]`, src/symbols.js) — the sids
+// of the inserts that name none minted ahead and read in it too (`tx[MINT]`) — and an update by operators is held to
+// the fields it touched (`[VIEW]`, `tx[CHANGED]`): no reading copied to compare.
 // Requires filter.js, base.js, update.js, expressions.js, reads.js, shape.js, errors.js and symbols.js only.
 
 const { toQuery, toSort, seedOf } = require('./filter.js');
@@ -21,7 +22,7 @@ const { projectionOf } = require('./expressions.js');
 const { optionsOf, documentFrom, rowFor, landed, matcherOf, selectOf } = require('./reads.js');
 const { deepEqual } = require('../shape.js');
 const { SyncomError } = require('../errors.js');
-const { WARM, VIEW, CHANGED } = require('../symbols.js');
+const { WARM, MINT, VIEW, CHANGED } = require('../symbols.js');
 
 // How many records one transaction of a write by filter takes, and one of an insert of many.
 const PAGE = 500;
@@ -95,10 +96,15 @@ const insertRows = async (storage, name, docs, indexes, isOrdered, options) => {
       // The records of the documents that name their sid, read in ONE read of the engine (a follower's recorded
       // transaction reads none: its leader's does).
       const known = [];
+      let unnamed = 0;
       for (let i = from; i < Math.min(from + PAGE, docs.length); i++) {
         if (typeof docs[i].sid === 'string') known.push(docs[i].sid);
+        else unnamed++;
       }
       if (known.length > 0) await tx[WARM]?.(known);
+      // The sids of the documents that name none, minted and read ahead in that one read too (a composite sid's
+      // collection mints none: its sids left are never used).
+      if (unnamed > 0) await tx[MINT]?.(unnamed);
       for (let i = from; i < Math.min(from + PAGE, docs.length); i++) {
         try {
           page.sids.push([indexes[i], await tx.insert({ ...docs[i], $type: name }, { actor: options.actor })]);

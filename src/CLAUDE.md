@@ -133,8 +133,9 @@ src/                      ships as-is — no build step, CommonJS, 'use strict';
   `schema`, `telemetry`, `query`, `versions` (`setup(ctx)`, before the log), `sync` (`open(ctx)`,
   after the replay); `memory` and `layered` are backends, not plugins. Every suite of a block runs
   twice — over `/all` and over the lean core with the plugins given by hand
-  (`tests/*.lean.test.js`) — and `scripts/size.js` checks that the core and every block bundled
-  together weigh what `/all` weighs (nothing bundled twice).
+  (`tests/*.lean.test.js`) — but `/mql`'s, whose suite stands on `schema`, `query`, the text search and /shared at once:
+  its lean run is the plugins by hand read and written through (`tests/mql.lean.test.js`) — and `scripts/size.js`
+  checks that the core and every block bundled together weigh what `/all` weighs (nothing bundled twice).
 - **The security blocks are api plugins over one seam.** A plugin that is not a kind has
   `setup(ctx)` — `{ fsi, db, path, logger, options, settings, storage, slot, hash, catalogOf }`, run in `#open` before the
   log opens, in registration order — and hands back hooks the core takes: `identity` (`{ id,

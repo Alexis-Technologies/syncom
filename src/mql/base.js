@@ -10,14 +10,15 @@
 // pipeline come from the caller of a request as often as from code: a name that reached `out[name]` unchecked wrote
 // `Object.prototype`, for every object of the process. A dotted path has MAX_VALUE_DEPTH segments at most: it reaches
 // no deeper than a value nests, and one of 20 001 ended the walks of an upsert and a projection as a RangeError of
-// the stack. Requires ../paths.js and ../argument-errors.js only.
+// the stack. Requires ../paths.js, ../shape.js and ../argument-errors.js only.
 
 const { isSegment } = require('../paths.js');
+const { MAX_JSON_DEPTH } = require('../shape.js');
 const { ArgumentError } = require('../argument-errors.js');
 
-// How deep a value may nest: the core's bound of a local write (src/shape.js MAX_JSON_DEPTH), said again here — the
-// write path refuses a deeper one, and one nested by the thousand ended the copy below as a RangeError with no code.
-const MAX_VALUE_DEPTH = 64;
+// How deep a value may nest: the core's bound of a local write (src/shape.js), taken from it — the write path
+// refuses a deeper one, and one nested by the thousand ended the copy below as a RangeError with no code.
+const MAX_VALUE_DEPTH = MAX_JSON_DEPTH;
 
 // `details` says which setting of the database refused the call, where one did (`{ setting }`).
 const refuse = (what, details = null) => new ArgumentError(`mql: ${what}`, { details });

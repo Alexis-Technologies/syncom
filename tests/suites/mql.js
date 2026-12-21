@@ -1683,6 +1683,37 @@ const runMqlTests = () => {
       });
       assert.strictEqual(await db.User.countDocuments({ sid: 'fresh' }), 1);
       assert.strictEqual(asked.one, 0, 'no point read for a document that names its sid');
+      // The documents that name none: their sids minted ahead and read in the page's one read, not a read each.
+      const unnamed = [];
+      for (let i = 0; i < 500; i++) unnamed.push({ n: i });
+      asked.page = 0;
+      const many = await db.User.insertMany(unnamed);
+      assert.strictEqual(many.insertedCount, 500);
+      assert.deepStrictEqual([asked.one, asked.page], [0, 1], 'one read of the minted sids');
+      assert.strictEqual(new Set(Object.values(many.insertedSids)).size, 500, 'each its own sid');
+      assert.strictEqual(await db.User.countDocuments({ n: { $gte: 0 } }), 560);
+      // Some named and some not: one read a page all the same, the named ones' and the minted ones' together.
+      asked.page = 0;
+      await db.User.insertMany([{ sid: 'named', n: -1 }, { n: -2 }, { n: -3 }]);
+      assert.deepStrictEqual([asked.one, asked.page <= 2], [0, true]);
+    });
+  });
+
+  describe('mql: one bound, one list', () => {
+    it('should take its bounds from the modules that own them, and walk every method that takes a filter', () => {
+      const { MAX_PATTERN, WALKED } = require('../../src/mql/settings.js');
+      const { MAX_REGEX } = require('../../src/query/cursor.js');
+      const { MAX_JSON_DEPTH } = require('../../src/shape.js');
+      const { MAX_VALUE_DEPTH } = require('../../src/mql/base.js');
+      assert.strictEqual(MAX_PATTERN, MAX_REGEX, 'a pattern is no longer than the cursor takes');
+      assert.strictEqual(MAX_VALUE_DEPTH, MAX_JSON_DEPTH, 'a value nests as deep as a local write');
+      // Every method of the plugin that takes a filter, an update, a projection or a pipeline is walked at its door;
+      // the inserts take documents alone, the estimate nothing.
+      const db = { select: () => null };
+      const methods = Object.keys(mql.setup({ storage: db, options: {} }).collection.methods);
+      const unwalked = methods.filter((name) => !Object.hasOwn(WALKED, name));
+      assert.deepStrictEqual(unwalked.sort(), ['estimatedDocumentCount', 'insertMany', 'insertOne']);
+      for (const name of Object.keys(WALKED)) assert.ok(methods.includes(name), `${name} is a method`);
     });
   });
 

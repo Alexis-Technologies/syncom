@@ -372,7 +372,9 @@ const ENTRIES = [
   // it goes and stopped before the lock goes, a key of a temporary file refused, a stale mark of a key pair taken
   // away, an open on its way waited for, a pipeline stopped with its database, a slow close step said (code review
   // №12, cluster 3) (107.150 KB measured, 376 B of it). 107.2, raised by measure.
-  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.2 },
+  // 107.25 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (107.233 KB measured, 79 B of it). 107.25, raised by measure.
+  { label: 'main entry — browser (@alexify/syncom)', entry: 'browser.js', platform: 'browser', budget: 107.25 },
   { label: 'main entry — node (@alexify/syncom)', entry: 'index.js', platform: 'node' },
   // Platform-neutral (no node builtins, no browser-only globals): one file
   // serves both, bundled as a browser entry so the self-contained check
@@ -605,7 +607,9 @@ const ENTRIES = [
   // measured, 79 B of it). 9.45, raised by measure.
   // 9.5 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (9.479 KB measured, 33 B of it).
   // 9.5, raised by measure.
-  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.5 },
+  // 9.55 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (9.503 KB measured, 14 B of it). 9.55, raised by measure.
+  { label: 'undo — browser (@alexify/syncom/undo)', entry: 'src/undo/undo.js', platform: 'browser', budget: 9.55 },
   // A fork opened through the parent's constructor, merged as ops: the
   // selection a push makes, the shape helpers, the protocol constants.
   // 5.1 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1169,7 +1173,9 @@ const ENTRIES = [
   // 256.15 with a pattern refused wherever it is, a cursor builder's spec held, nothing of a stored value a
   // prototype, a filter's levels and a path's segments counted (code review №12, cluster 4) (256.149 KB measured,
   // 268 B of it). 256.15, raised by measure.
-  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.15 },
+  // 256.35 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (256.305 KB measured, 159 B of it). 256.35, raised by measure.
+  { label: 'all — browser (@alexify/syncom/all)', entry: 'src/all/all.js', platform: 'browser', budget: 256.35 },
   // The list and text kinds alone: the sequence engine over its rope
   // (src/text/rope.js, ids.js, cow.js), its patches and its methods;
   // in an app bundle the core they stand on is shared (21.4 measured).
@@ -1642,7 +1648,9 @@ const ENTRIES = [
   // of it: 52 890 bytes against the 52 889.6 of 51.65). 51.7, raised by measure.
   // 51.75 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (51.703 KB measured, 24 B of it).
   // 51.75, raised by measure.
-  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.75 },
+  // 51.8 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (51.762 KB measured, 17 B of it). 51.8, raised by measure.
+  { label: 'sync — browser (@alexify/syncom/sync)', entry: 'src/sync/sync.js', platform: 'browser', budget: 51.8 },
   // The schema: the definitions read once, the validator adapters, the lens.
   // 4.3 with a set folded back by path (src/schema/entity.js over src/paths.js).
   // 8.75 with the alexiskills 1.1 conventions (2026-11-25): argument-errors.js, the ALX_ERR_ codes, index reads in
@@ -1749,7 +1757,9 @@ const ENTRIES = [
   // measured, 281 B of it). 19.1, raised by measure.
   // 19.2 with the catalog's map of local ids made at its first asking; a projected row copied as it is built (19.155
   // KB measured, 86 B of it). 19.2, raised by measure.
-  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 19.2 },
+  // 19.25 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (19.201 KB measured, 16 B of it). 19.25, raised by measure.
+  { label: 'query — browser (@alexify/syncom/query)', entry: 'src/query/query.js', platform: 'browser', budget: 19.25 },
   // Versions: the fold of the log, the tags, the view at a tag — measured
   // ALONE with the write path, the snapshot pages and the patches it shares
   // with the core.
@@ -1860,7 +1870,9 @@ const ENTRIES = [
   // measured, 9 B of it). 3.35, raised by measure.
   // 3.4 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (3.358 KB measured, 39 B of it).
   // 3.4, raised by measure.
-  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.4 },
+  // 3.45 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+  // review №12, cluster 4) (3.409 KB measured, 14 B of it). 3.45, raised by measure.
+  { label: 'local — browser (@alexify/syncom/local)', entry: 'src/local/local.js', platform: 'browser', budget: 3.45 },
   // Named locks over the database's medium: Web Locks, the engine's own (MongoDB's mutex), or the `locks` kv
   // namespace held as the database's lock is — measured with the lock's lease it shares with the core (2026-12-18).
   // 6.453 measured; 6.5.
@@ -2166,7 +2178,9 @@ const ENTRIES = [
     // 39 B of it). 12.25, raised by measure.
     // 12.3 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (12.276 KB measured, 31 B of
     // it). 12.3, raised by measure.
-    budget: 12.3,
+    // 12.35 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+    // review №12, cluster 4) (12.301 KB measured, 16 B of it). 12.35, raised by measure.
+    budget: 12.35,
   },
   // Several instances over one database: the election, the facade over a leader or a follower, the forwarded writes
   // and the recorded transaction — the plan said 6 KB (sync-parity plan, S3).
@@ -2330,7 +2344,9 @@ const ENTRIES = [
     // measured, 272 B of it). 3.95, raised by measure.
     // 4 with /mql holds an update to the fields it touched ([VIEW], tx[CHANGED]) (3.982 KB measured, 38 B of it). 4,
     // raised by measure.
-    budget: 4,
+    // 4.05 with an insertMany's unnamed documents minted ahead and read in one read, one bound and one list (code
+    // review №12, cluster 4) (4.006 KB measured, 14 B of it). 4.05, raised by measure.
+    budget: 4.05,
   },
 ];
 

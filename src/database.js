@@ -94,6 +94,7 @@ const {
   DB,
   CREATE,
   WARM,
+  MINT,
   VIEW,
   CHANGED,
   LISTEN,
@@ -4050,6 +4051,15 @@ class Database extends Emitter {
       return tx.current(sid);
     };
     api[WARM] = (sids) => tx.warm(sids);
+    // The sids minted ahead for the inserts that name none (`tx[MINT]`), taken in order.
+    const minted = [];
+    let next = 0;
+    api[MINT] = async (count) => {
+      const sids = [];
+      for (let i = 0; i < count; i++) sids.push(await this.#mint());
+      await tx.warm(sids);
+      for (let i = 0; i < sids.length; i++) minted.push(sids[i]);
+    };
     api[CHANGED] = (sid) => tx.changed(sid);
     api.get = async (sid) => patchMethods.reading(tx, sid, await current(sid));
     api.has = async (sid) => {
@@ -4060,7 +4070,7 @@ class Database extends Emitter {
       if (!isPlainObject(data)) throw new ArgumentError('insert() takes a plain object');
       const named = this.#named(data);
       if (named === null) {
-        const sid = await this.#mint();
+        const sid = next < minted.length ? minted[next++] : await this.#mint();
         await tx.commit('write', sid, { data }, { actor: options.actor });
         return sid;
       }

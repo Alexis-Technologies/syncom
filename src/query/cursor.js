@@ -1289,4 +1289,4 @@ class Cursor {
   }
 }
 
-module.exports = { compileQuery, fieldsOf, compareRows, Cursor };
+module.exports = { MAX_REGEX, compileQuery, fieldsOf, compareRows, Cursor };

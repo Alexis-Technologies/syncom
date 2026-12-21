@@ -163,4 +163,4 @@ const narrowed = (methods, settings) => {
   return out;
 };
 
-module.exports = { MAX_PATTERN, settingsOf, checkPatterns, narrowed };
+module.exports = { MAX_PATTERN, WALKED, settingsOf, checkPatterns, narrowed };

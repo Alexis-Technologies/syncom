@@ -47,6 +47,10 @@ const TOPIC = Symbol('syncom.topic');
 // (`records.getMany`), so the writes after it ask it for none — a bulk of the collection's, /mql's inserts and its
 // writes by filter. A follower's recorded transaction (/shared) has none: its leader's has.
 const WARM = Symbol('syncom.warm');
+// A transaction's `tx[MINT](count)`: `count` sids minted ahead for the inserts of a page that name none, read ahead
+// as `tx[WARM]` reads — ONE read of the engine, where each minted at its insert was a point read of its own (500 of
+// 2 012 statements of an insertMany). An insert that names no sid takes the next of them; a sid left is never used.
+const MINT = Symbol('syncom.mint');
 // An option of a transaction's `update(sid, delta, { [VIEW]: reading })`: the record as its caller just read it in
 // this transaction, taken as the reading the operators are decided over — no second read of it. And
 // `tx[CHANGED](sid)`: the fields the transaction's ops changed in the record so far with the values they left (a
@@ -70,6 +74,7 @@ module.exports = {
   COLLECTION_METHODS,
   TOPIC,
   WARM,
+  MINT,
   VIEW,
   CHANGED,
 };

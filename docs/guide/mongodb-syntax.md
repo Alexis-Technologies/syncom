@@ -146,7 +146,8 @@ of the collection.
   `listCollections()` ([schemas](./schema) declare indexes), `db.collection()`, sessions (use
   [`transact()`](./transactions-conflicts)), collations, positional updates (`$`, `$[]`, `arrayFilters`), `$where`,
   `$expr`, `$jsonSchema`, geospatial operators, and the `$out`, `$merge`, `$lookup`, `$graphLookup`, `$facet` and
-  window stages. Each is an `ArgumentError` that names it.
+  window stages. An operator, a stage or an option of these is an `ArgumentError` that names it; a method of these is
+  not on the collection at all (`db.Task.createIndex` is `undefined`).
 
 Every method, option, operator and stage, and how each is translated, is in the
 [MongoDB syntax reference](../reference/mql).
