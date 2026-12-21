@@ -532,7 +532,7 @@ position)`) and `land` (outside the queue, through `core.landing`, in log
 - **`createDatabase()` is exclusive by default (`lock: 'fail'`).** A test that opens the same directory twice must
   `close()` the first storage or pass `lock: false`; `bench/storage.js` does the latter. Never weaken the default to
   make a test pass — two instances minting the same seq is the bug the lock exists for. `acquireLock` takes Web Locks
-  in a browser (never Node's `navigator.locks`: it is one thread's) and otherwise needs the store's exclusive `create`:
+  in a browser (`syncom:<path>`, the ORIGIN's: one path is one database whatever the medium, where a lock key is its medium's — left so by the owner, 2026-12-21; never Node's `navigator.locks`: it is one thread's) and otherwise needs the store's exclusive `create`:
   a backend without it is `ALX_ERR_LOCK_UNSUPPORTED` (it once wrote the lock and read it back, and two openers each read
   their own); a stale lock is taken over under a CLAIM on the incarnation read (`takeClaim`: `lock.json.takeover.<id>`, exclusive; a stale claim moved the same way, under its own — never a read, a remove and a create), and only if
   the lock and its holder's beat are still the ones judged; `'wait'` gives up after `timeout` (60 s by default; Web

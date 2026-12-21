@@ -108,7 +108,9 @@ A collection can also take the sid from the record's own data, from one field or
 Two instances writing to one database would number their ops the same way, and peers would drop
 one of them as a duplicate. So `createDatabase()` holds the path while it is open: through the Web Locks
 API in the browser, and through a lock file elsewhere. A second open of the same path rejects with
-`ALX_ERR_LOCKED`:
+`ALX_ERR_LOCKED`. The lock file lies in the storage, so one path in two storages is two databases; a Web Lock
+is the origin's, so in a browser one path is one database whatever stores it
+([IndexedDB](./storage-indexeddb) says more):
 
 <<< @/examples/database.mjs#lock
 

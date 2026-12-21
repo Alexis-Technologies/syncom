@@ -4578,6 +4578,12 @@ is unchanged (`err.code`, `err.id`, `err.details`). A connector adapter's error 
 
 ### Documentation
 
+- **In a browser a path is held once in the origin, and the guide says so.** The lock of an open database is a Web
+  Lock named after its `path`, and a Web Lock is the origin's: two IndexedDB engines of different `name`s, or an
+  IndexedDB engine and OPFS, cannot hold one `path` at a time — the second open is `ALX_ERR_LOCKED`, where two
+  storages elsewhere hold one path each (a lock file lies in its storage). Nothing changes in the code: the
+  browser twin of the database-name suite found it, and it is left so by decision. The IndexedDB page and "Open one
+  instance per path" tell it: give every database of an origin a `path` of its own.
 - **The engine's benchmarks, measured again at the end of this branch (code review №11, 12.9).** The whole
   `pnpm bench` twice on `main` and twice here (Apple M3 Max, Node.js 24.14.1), compared by the best run of a row:
   218 of 235 rows within 10 % — `applyOp`, `OpLog.append` and `packOps` among them. Faster: a transaction of 1 000

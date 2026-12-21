@@ -17,6 +17,11 @@ in the browsers or contexts you target, or when your app already lives in Indexe
 `idbEngine()` comes from `@alexify/syncom/idb`, part of the package. `name` is the IndexedDB database; every
 syncom database opened through the engine lives in it, its rows keyed by its `path`.
 
+A `path` is held once in the origin, not once in each IndexedDB database. The lock that keeps a second writer out
+is a Web Lock named after the path, and a Web Lock belongs to the origin: two engines of different `name`s, or an
+IndexedDB engine and [OPFS](./storage-opfs), cannot hold the same `path` at one time. The second open rejects with
+`ALX_ERR_LOCKED`, or waits with `lock: 'wait'`. Give every database of an origin a `path` of its own.
+
 <<< @/examples/storage-indexeddb.mjs#open
 
 ### Close it
